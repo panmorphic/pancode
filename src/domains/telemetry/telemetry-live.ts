@@ -212,6 +212,7 @@ interface Owned {
 	present: boolean;
 	/** The records a reader goes back to; `span` counts them all. */
 	records: TelemetryRecord[];
+	lastOfKind: Map<string, TelemetryRecord>;
 	span: RecordSpan;
 	modes: Mode[];
 	skipped: number;
@@ -260,6 +261,7 @@ function owned(owner: string): Owned {
 		runId: owner.startsWith("run:") ? owner.slice(4) : undefined,
 		present: false,
 		records: [],
+		lastOfKind: new Map(),
 		span: spanRecords([]),
 		modes: [],
 		skipped: 0,
@@ -301,9 +303,22 @@ const UNREAD_KINDS: ReadonlySet<TelemetryRecord["k"]> = new Set<TelemetryRecord[
 	"tool.decided",
 ]);
 
+/** `value`, with each part that equals the same part of `like` given way to it. Readers never change a record. */
+function sharing<T>(value: T, like: unknown): T {
+	if (typeof value !== "object" || typeof like !== "object" || value === null || like === null) return value;
+	const [parts, others] = [value as Record<string, unknown>, like as Record<string, unknown>];
+	const [keys, otherKeys] = [Object.keys(parts), Object.keys(others)];
+	let same = keys.length === otherKeys.length && Array.isArray(value) === Array.isArray(like);
+	for (const [index, key] of keys.entries()) {
+		parts[key] = parts[key] === others[key] ? others[key] : sharing(parts[key], others[key]);
+		same &&= key === otherKeys[index] && parts[key] === others[key];
+	}
+	return same ? (like as T) : value;
+}
+
 /** What the live view keeps of an owner's records: those a reader goes back to, without the evidence only disk serves. */
 function kept(entry: Owned, records: readonly TelemetryRecord[]): TelemetryRecord[] {
-	return records.flatMap((record): TelemetryRecord[] => {
+	const kept = records.flatMap((record): TelemetryRecord[] => {
 		if (entry.runId === undefined && UNREAD_KINDS.has(record.k)) return [];
 		if (record.k === "call.started") {
 			const { objects: _objects, ...data } = record.data;
@@ -320,6 +335,8 @@ function kept(entry: Owned, records: readonly TelemetryRecord[]): TelemetryRecor
 		}
 		return [record];
 	});
+	for (const record of kept) entry.lastOfKind.set(record.k, sharing(record, entry.lastOfKind.get(record.k)));
+	return kept;
 }
 
 /** Fold one written batch as a cold read of its lines would; a run journal keeps only its run's records. */
