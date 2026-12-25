@@ -458,7 +458,13 @@ export function createAgentEventHandler(
 			);
 			return;
 		}
-		if (publicEvent) deps.emit(publicEvent);
+		try {
+			// Recorded first, so the transcript keeps the ledger's tree of the result. A failed write still shows the call.
+			if (enrichedEvent.type === "tool_execution_end")
+				publicEvent = { ...enrichedEvent, ...persistence.appendToolResultTurn(enrichedEvent) };
+		} finally {
+			if (publicEvent) deps.emit(publicEvent);
+		}
 		if (enrichedEvent.type === "message_start") {
 			callPreparation.messageStarted();
 			text = streamedBlocks("text");
@@ -625,7 +631,6 @@ export function createAgentEventHandler(
 			persistence.appendToolCallTurn(enrichedEvent);
 		}
 		if (enrichedEvent.type === "tool_execution_end") {
-			persistence.appendToolResultTurn(enrichedEvent);
 			const resultDetails =
 				isRecord(enrichedEvent.result) && isRecord(enrichedEvent.result.details) ? enrichedEvent.result.details : null;
 			const completion = enrichedEvent.isError

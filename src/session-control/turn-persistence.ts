@@ -127,7 +127,7 @@ export interface TurnPersistence {
 			unresolved?: true;
 			protocolRetry?: true;
 		},
-	): void;
+	): { result?: unknown; resultSummary?: unknown };
 	/** Synthesized terminal row for a turn ended by a terminating tool result. */
 	appendTerminalToolAssistantTurn(
 		terminal: { toolCallId: string; toolName: string },
@@ -454,8 +454,8 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			shownToolCalls.set(event.toolCallId, shown);
 		},
 
-		appendToolResultTurn(event): void {
-			if (!deps.session) return;
+		appendToolResultTurn(event) {
+			if (!deps.session) return {};
 			const owner = toolOwners.get(event.toolCallId);
 			toolOwners.delete(event.toolCallId);
 			const payload: Record<string, unknown> = {
@@ -500,6 +500,8 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 							viaGateway: terminalStep !== undefined || shown.viaGateway,
 						}
 					: null;
+			const recorded = turn.payload as typeof payload;
+			return { result: recorded.result, resultSummary: recorded.resultSummary };
 		},
 
 		appendTerminalToolAssistantTurn(terminal, deliveryId): string | undefined {
