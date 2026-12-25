@@ -117,7 +117,10 @@ const EXACT_PATHS: ReadonlyArray<
  */
 const MS_PER_MEGABYTE = 25;
 const MS_PER_FILE = 0.33;
-/** pi-ai, the heaviest external, links 125 files in about 25 ms; every external package is costed as that megabyte. */
+/**
+ * Every external package is costed as a megabyte: pi-ai linked 125 files in about 25 ms while it was one. Most of it
+ * is bundled now (scripts/build/pi-ai-bundle.ts), so the weight errs on the side of a load that needs no package.
+ */
 const EXTERNAL_PACKAGE_BYTES = 1_000_000;
 const ALLOWANCE_FLOOR_MS = 3;
 const ALLOWANCE_SHARE = 0.08;
@@ -645,24 +648,7 @@ async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[];
 					const loaded = order.length;
 					// Imports first, in statement order: the order Node evaluates the same graph in.
 					for (const source of roots(PRELOADED_STAGES)) visit(fileOf.get(sourceOf(source)));
-					// A package root that re-exports its subpaths links them all in one task: pi-ai's root alone held
-					// the loop for about 150 ms, against at most 22 ms when each subpath loads first on its own turn. A
-					// subpath first imported by a file visited after the root was claimed moves up to just before it.
-					const preloaded = order.slice(loaded);
-					const isPackage = (file: string): boolean => meta.chunks[file] === undefined;
-					const hoisted = new Set<string>();
-					const files: string[] = [];
-					for (const [at, file] of preloaded.entries()) {
-						if (hoisted.has(file)) continue;
-						if (isPackage(file) && file === packageRoot(file)) {
-							for (const subpath of preloaded.slice(at + 1)) {
-								if (!isPackage(subpath) || subpath === file || packageRoot(subpath) !== file) continue;
-								hoisted.add(subpath);
-								files.push(subpath);
-							}
-						}
-						files.push(isPackage(file) ? file : `./${file}`);
-					}
+					const files = order.slice(loaded).map((file) => (meta.chunks[file] === undefined ? file : `./${file}`));
 					return { code: text.replaceAll(STAGE1_FILES_MARKER, files.join(",")), map: null };
 				},
 			},

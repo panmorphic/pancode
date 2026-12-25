@@ -9,7 +9,6 @@ const START_FILES: ReadonlyArray<readonly [directory: string, files: RegExp]> = 
 	["dist", /^boot-(?:launch|shell)/],
 	["dist", /^(?:boot-(?!launch|shell)|shared-)/],
 	["node_modules/@earendil-works", /\.js$/],
-	["node_modules/smol-toml/dist", /\.js$/],
 	["src/domains/prompts/fragments", /\.md$/],
 	["src/domains/agents", /\.md$/],
 	["hub/packs/skills", /SKILL\.md$/],
