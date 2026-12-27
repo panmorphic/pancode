@@ -43,7 +43,7 @@ The words in the statement pick its scope:
 | --- | --- | --- |
 | Session | `for now`, `in this session`, `temporarily`, `for this task` | In the session file, until the session ends |
 | Project | `in this repo`, `in this project`, or no scope words | `<dataDir>/memory/records.json`, for this repository. Outside a repository it is refused; say `everywhere`. |
-| Global | `everywhere`, `globally`, `in all my projects` | The same file, for every project |
+| Global | `everywhere`, `globally`, `in all projects`, `for all my projects`, `across my projects` | The same file, for every project |
 
 A memory model may move a statement without scope words to another scope and tells you when it does. It never moves a scope you named.
 
