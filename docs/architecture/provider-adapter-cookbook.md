@@ -1,4 +1,4 @@
-# Provider adapter: write a runtime for a model server
+# Provider adapter: write a runtime plugin
 
 A runtime tells PanCode how to list the models of a server and how to send requests to it. A server with an
 OpenAI-compatible or Anthropic-compatible API needs none: use `openai-compat` or `anthropic-compat`
@@ -116,7 +116,7 @@ It returns the model object of the example. `api` picks the request format: `ope
 `anthropic-messages` or another value of `RUNTIME_API_FAMILIES` in `src/core/runtime-vocabulary.ts`. Put no key in it; PanCode
 adds the key to each request. The third argument is what the model's profile says, or null.
 
-## Adapter requests: how `behavior.thinking` becomes fields
+## Adapter requests: `behavior.thinking` fields
 
 How a thinking level becomes request fields is set per model, not per runtime: `behavior.thinking` in a
 [model profile](../guide/configuration-and-connections.md#model-profiles).

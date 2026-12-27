@@ -883,7 +883,7 @@ the whole machine.
 | `pancode fleet verify <runId\|root> [--exit-code]` | seal state; with the flag exits 0 verified, 1 failed or unavailable, 75 pending |
 | `pancode fleet wait <root> [--timeout <duration>]` | waits, then exits with the fleet's code; 75 on timeout, 1 when its process died |
 | `pancode fleet stop <root>` | stops a fleet; it stays resumable |
-| `pancode fleet cancel <runId\|root>` | cancels a run, or a fleet as `stop` does |
+| `pancode fleet cancel <runId\|root> [--reason <text>]` | cancels a run, or a fleet as `stop` does |
 
 `cancel` and `stop` ask the owning process, wait up to 15 seconds and exit 75 while the request is pending. When that
 process is gone, `cancel` ends the orphaned worker itself. A run on another host is refused.
