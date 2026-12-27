@@ -678,7 +678,7 @@ has not declared a command it needs.
 
 Built in: `build-review`, `build-test`, `build-test-review`, `build-verify`, `build-verify-review-fix`, `debug-fix`,
 `docs-review`, `plan-build`, `plan-build-review`, `review-fix`, `scout-build-review`, `sdlc`,
-[`seat-stretch`](seat-stretch.md), `tdd`, `test-fix`, `tests-add`. `sdlc` needs the commands `test` and `commit`;
+[`seat-stretch`](#make-a-subscription-quota-last-the-seat-stretch-playbook), `tdd`, `test-fix`, `tests-add`. `sdlc` needs the commands `test` and `commit`;
 `build-test`, `build-test-review`, `debug-fix`, `tdd`, `test-fix` and `tests-add` need `test`.
 
 ### Playbook authoring
@@ -787,6 +787,36 @@ task worktree starts at once.
 
 `pancode fleet events <root> [--follow] [--json]` prints the fleet's hash-chained journal. It exits 0 when sealed and
 intact, 1 when broken, 3 when not sealed yet and 4 when following a fleet that can no longer seal.
+
+### Make a subscription quota last: the `seat-stretch` playbook
+
+`seat-stretch` keeps a reserve of a subscription's quota window (Codex, Copilot, Claude) for your own work. It runs a
+read-only look, a build in a task worktree and a review with one revision, one worker at a time, and stops at the first
+failure. The reserve is text in the playbook, which the main agent applies before the start. PanCode enforces none, and
+`fleet run` alone starts the steps without checking it. So copy it, ask for the decision, then run it:
+
+```bash
+pancode playbook new my-stretch --from seat-stretch
+pancode run "Act as coordinator for .pancode/playbooks/my-stretch.md: apply its coordinator section to \
+context(scope=\"budget\") and answer start or deferred, with the routes and the facts you used. Do not dispatch."
+pancode fleet run my-stretch --var task="Fix the off-by-one in pager.ts"
+```
+
+In the copy, edit `Reserve` (20%), `Preference` (`cheapest-adequate` or `best-supported`) and `Width` together with
+`maxWorkers`. With the default reserve a window is full at 80% used. The answer is `deferred` when the quota reading is
+stale or missing, when the provider denies the pool, when a window is at its line, or when a step's route is on another
+connection than the chat route, because only the chat route's quota is read. The steps run `coder` and `reviewer`; set
+those routes, or a route set, to move the chain.
+
+`context(scope="budget")` holds the facts under `economics`:
+
+| Field | Meaning |
+| --- | --- |
+| `spend` | `usd`, `basis`, `ceilingUsd`, `headroomUsd` of the session. `basis: unobserved` with `usd: null` is unknown, not zero. |
+| `pool` | The chat route's quota: `access`, `overage`, per window `usedPct` (0 to 100) and `resetsAt`, then `ageMs` and `fresh`. Without a fresh reading PanCode polls the provider once; that is no model call. |
+| `forecasts` | Cost and quota per accepted job for the agents' routes, as the plan card's `forecast:` lines show them. |
+
+A percentage says nothing about what one job draws, and with `overage: permitted` the provider may charge past the quota.
 
 ## Measured route ordering
 
