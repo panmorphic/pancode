@@ -97,47 +97,32 @@ export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly stri
 	],
 };
 
-/**
- * Whole-value JSON editors that a guided row already fronts, or that no person
- * should meet before the rest of a section. The guided row keeps the human
- * area; the raw twin lands in Advanced.
- */
+/** Whole-value JSON editors that no person should meet before the rest of a section. */
 const RAW_COLLECTIONS: ReadonlySet<string> = new Set([
 	"fleet.rosters",
 	"fleet.hosts",
 	"routes",
 	"routeSets",
-	"integrations.externalAgents.entries",
 	"funding",
 ]);
-const GUIDED_ROW_IDS: ReadonlySet<string> = new Set(["integrations.externalAgents.entries"]);
-
 const place = (area: SettingsAreaId, group = ""): SettingsPlacement => ({ area, group });
 
 /**
- * Where one row lives. `id` is the row id and `path` its canonical settings
- * path; both are needed because a guided row and its raw JSON twin share a
- * path. A settings path takes the place the schema states for it; anything
- * unplaced falls into Advanced "Other" so no row is unreachable.
+ * Where a setting or an entry row lives on every surface that lists settings. A settings path takes the place the
+ * schema states for it; anything unplaced falls into Advanced "Other" so no row is unreachable.
  */
-export function settingsPlacementForRow(id: string, path: string): SettingsPlacement {
+export function settingsPlacementForPath(path: string): SettingsPlacement {
 	if (path === "connections[].funding") return place("models", "Funding");
-	if (path === "connections[].data") return place("models", "Connections");
-	if (id === "connections" || id === "connections.add-cta" || path === "connections" || path.startsWith("connections."))
+	if (path === "connections[].data" || path === "connections" || path.startsWith("connections."))
 		return place("models", "Connections");
-	if (id.startsWith("maintenance.")) return place("advanced", "Maintenance");
-	if (RAW_COLLECTIONS.has(path) && !GUIDED_ROW_IDS.has(id)) return place("advanced", "Raw collections");
+	if (path.startsWith("maintenance.")) return place("advanced", "Maintenance");
+	if (RAW_COLLECTIONS.has(path)) return place("advanced", "Raw collections");
 	if (path === "safetyNet") return place("safety", "Autonomy");
 	if (path === "fleet.endpoints" || path.startsWith("fleet.endpoints.")) return place("workers", "Hosts");
 	return settingsLeafPlacement(path) ?? place("advanced", "Other");
 }
 
-/** Where a setting path lives on every surface that lists settings: its guided row's place when one exists. */
-export function settingsPlacementForPath(path: string): SettingsPlacement {
-	return settingsPlacementForRow(GUIDED_ROW_IDS.has(path) ? path : `setting.${path}`, path);
-}
-
-/** The area a person is sent to for a setting path, which is its guided row when one exists. */
+/** The area a person is sent to for a setting path. */
 export function settingsAreaForPath(path: string): SettingsAreaId {
 	return settingsPlacementForPath(path).area;
 }

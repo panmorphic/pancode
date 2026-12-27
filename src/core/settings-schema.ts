@@ -95,14 +95,13 @@ export interface SettingsPlacement {
 }
 
 /**
- * Surface facts about a leaf. `menu`: it has a /settings row. `offMenu`: its hand-written /settings row left the
- * menu. `structured`: a whole-value JSON collection. `readOnly`: only its confirmation flow writes it. `portable`:
- * `pancode config export` carries it. `guiHidden` / `guiReadOnly`: the graphical app hides it or shows it without an
- * editor. `everyday`: the /settings landing view lists it. `noControl`: no control row on any surface.
+ * Surface facts about a leaf. `menu`: it has a /settings row. `structured`: a whole-value JSON collection.
+ * `readOnly`: only its confirmation flow writes it. `portable`: `pancode config export` carries it. `guiHidden` /
+ * `guiReadOnly`: the graphical app hides it or shows it without an editor. `everyday`: the /settings landing view
+ * lists it. `noControl`: no control row on any surface.
  */
 export type SettingsFlag =
 	| "menu"
-	| "offMenu"
 	| "structured"
 	| "readOnly"
 	| "portable"
@@ -453,7 +452,7 @@ export const SETTINGS_SCHEMA = {
 					place: at("models", "Quick switch"),
 					fields: {
 						cycleSet: { check: custom("cycleSet"), default: [], flags: ["menu"] },
-						favorites: { check: custom("favorites"), default: [], flags: ["offMenu"] },
+						favorites: { check: custom("favorites"), default: [] },
 						recentLimit: { check: int(1), default: 12, flags: ["menu", "portable"], presets: ["6", "12", "20", "50"] },
 					},
 				},
@@ -674,7 +673,7 @@ export const SETTINGS_SCHEMA = {
 							check: int(0),
 							default: 15000,
 							place: at("advanced", "Worker timing"),
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["0", "5000", "15000", "30000", "60000"],
 						},
 						breakerThreshold: {
@@ -757,7 +756,7 @@ export const SETTINGS_SCHEMA = {
 						policy: {
 							check: oneOf(["age-horizon", "structural-v1", "structural-v2"]),
 							default: "structural-v2",
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							shown: ["structural-v1", "structural-v2", "age-horizon"],
 							labels: {
 								"structural-v1": "Structure (classic)",
@@ -796,7 +795,7 @@ export const SETTINGS_SCHEMA = {
 						protectLastSteps: {
 							check: int(1),
 							default: 8,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["4", "8", "12", "20"],
 						},
 						// The procedural floor sweep found marker break-even near 50 tokens. A zero floor saved only 0.167
@@ -805,7 +804,7 @@ export const SETTINGS_SCHEMA = {
 						minEvictableTokens: {
 							check: int(0),
 							default: 200,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["0", "100", "200", "500", "1000"],
 						},
 						// A checkpoint runs before every model request, and each applied event cold-starts the prefix cache
@@ -815,7 +814,7 @@ export const SETTINGS_SCHEMA = {
 						rearmFraction: {
 							check: within({ min: 0, below: 1 }),
 							default: 0.1,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["0", "0.02", "0.05", "0.1"],
 						},
 					},
@@ -936,19 +935,19 @@ export const SETTINGS_SCHEMA = {
 						trajectorySteps: {
 							check: int(1),
 							default: 8,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["4", "8", "12", "20"],
 						},
 						maxOutputTokens: {
 							check: int(1),
 							default: 2000,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["500", "1000", "2000", "4000"],
 						},
 						timeoutMs: {
 							check: int(1),
 							default: 60_000,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["5000", "10000", "20000", "30000", "60000"],
 						},
 					},
@@ -1796,7 +1795,7 @@ export const SETTINGS_SCHEMA = {
 						confirmedRemote: {
 							check: custom("hubReference"),
 							default: null,
-							flags: ["offMenu", "readOnly", "guiReadOnly"],
+							flags: ["readOnly", "guiReadOnly"],
 						},
 						sync: { check: BOOL, default: false, flags: ["menu", "portable"] },
 						// Base URL of the signed hub index; "" turns remote index refresh off.

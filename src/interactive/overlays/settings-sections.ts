@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForRow } from "../../core/settings-areas.js";
+import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForPath } from "../../core/settings-areas.js";
 /** buildSettingsSections: suggested and shortcut rows, row placement, and the in-place refresh of built items. */
 import { orderAreaEntries } from "../../core/settings-controls.js";
 import { settingsLeaf } from "../../core/settings-schema.js";
@@ -12,7 +12,7 @@ import { groupHeader } from "./settings-item-rows.js";
 /** Curated starting points, in order, for people who have not pinned or changed anything yet. */
 const SUGGESTED_SETTING_IDS: readonly string[] = [
 	"interface.outputDetail",
-	"setting.chat.replyLanguage",
+	"chat.replyLanguage",
 	"interface.desktopNotifications",
 	"safety.autonomy",
 	"safety.limits.sessionCostUsd",
@@ -159,11 +159,11 @@ export function buildSettingsSections(
 			items.filter(
 				(item) => item.section === section.id && (item.id === "connections" || item.presentationKind !== "group-header"),
 			),
-			(item) => ({ id: item.id, path: item.configPath ?? item.id }),
+			(item) => ({ path: item.configPath }),
 		);
 		const groups = new Map<string, SettingsCenterItem[]>();
 		for (const item of rows) {
-			const group = settingsPlacementForRow(item.id, item.configPath ?? item.id).group;
+			const group = settingsPlacementForPath(item.configPath).group;
 			const entries = groups.get(group) ?? [];
 			entries.push(item);
 			groups.set(group, entries);
