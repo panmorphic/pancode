@@ -328,7 +328,7 @@ the same connection, model and host, and does not retry a context overflow.
 After `fleet.retry.breakerThreshold` failures (default 1) a route rests for `fleet.retry.routeCooldownMs` (default
 15000), then one dispatch probes it; each failed probe doubles the rest, up to five minutes. `/settings` shows the
 cooldown; `pancode connections` runs in its own process and cannot. The class table is in
-[worker-dispatch-mechanics.md](../architecture/worker-dispatch-mechanics.md#51-failure-classification-and-retries).
+[worker-dispatch-mechanics.md](../architecture/worker-dispatch-mechanics.md#failure-classification-and-retries).
 
 ### Outcome codes
 
