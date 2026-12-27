@@ -10683,7 +10683,7 @@
 															"$ref": "#/components/schemas/Union_66216c2f"
 														},
 														"seal": {
-															"$ref": "#/components/schemas/Union_4dc8870f"
+															"$ref": "#/components/schemas/Union_c1a24d90"
 														},
 														"result": {
 															"$ref": "#/components/schemas/Union_9dfbe02a"
@@ -23894,9 +23894,6 @@
 													"promptTurn": {
 														"type": "boolean",
 														"const": true
-													},
-													"promptTurnSubcommands": {
-														"$ref": "#/components/schemas/Array_56672dbe"
 													}
 												},
 												"additionalProperties": false
@@ -28827,7 +28824,7 @@
 															"$ref": "#/components/schemas/Union_66216c2f"
 														},
 														"seal": {
-															"$ref": "#/components/schemas/Union_4dc8870f"
+															"$ref": "#/components/schemas/Union_c1a24d90"
 														},
 														"result": {
 															"$ref": "#/components/schemas/Union_9dfbe02a"
@@ -44780,12 +44777,12 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_id_kind_3cf65008": {
+			"Object_id_kind_53769a1a": {
 				"type": "object",
 				"required": ["kind", "id"],
 				"properties": {
 					"kind": {
-						"enum": ["session", "run", "process"]
+						"$ref": "#/components/schemas/Enum_ff787272"
 					},
 					"id": {
 						"type": "string",
@@ -44795,12 +44792,12 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_id_kind_53769a1a": {
+			"Object_id_kind_8285ffb1": {
 				"type": "object",
 				"required": ["kind", "id"],
 				"properties": {
 					"kind": {
-						"$ref": "#/components/schemas/Enum_ff787272"
+						"enum": ["session", "run"]
 					},
 					"id": {
 						"type": "string",
@@ -45911,7 +45908,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_objects_records_scope_5c3c9512": {
+			"Object_objects_records_scope_0b2f83fb": {
 				"type": "object",
 				"required": ["status", "scope", "sealedAt", "seal", "records", "segments", "objects"],
 				"properties": {
@@ -45920,7 +45917,7 @@
 						"const": "verified"
 					},
 					"scope": {
-						"$ref": "#/components/schemas/Object_id_kind_3cf65008"
+						"$ref": "#/components/schemas/Object_id_kind_8285ffb1"
 					},
 					"sealedAt": {
 						"type": "string"
@@ -47018,7 +47015,7 @@
 						"$ref": "#/components/schemas/Union_66216c2f"
 					},
 					"seal": {
-						"$ref": "#/components/schemas/Union_4dc8870f"
+						"$ref": "#/components/schemas/Union_c1a24d90"
 					},
 					"result": {
 						"$ref": "#/components/schemas/Union_9dfbe02a"
@@ -48923,19 +48920,6 @@
 					}
 				]
 			},
-			"Union_0ee6ba7d": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_objects_records_scope_5c3c9512"
-					},
-					{
-						"$ref": "#/components/schemas/Object_reason_status_dcbfeb44"
-					},
-					{
-						"$ref": "#/components/schemas/Object_mismatch_status_59160a04"
-					}
-				]
-			},
 			"Union_0ff92656": {
 				"anyOf": [
 					{
@@ -49039,6 +49023,19 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_1989258a": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_objects_records_scope_0b2f83fb"
+					},
+					{
+						"$ref": "#/components/schemas/Object_reason_status_dcbfeb44"
+					},
+					{
+						"$ref": "#/components/schemas/Object_mismatch_status_59160a04"
 					}
 				]
 			},
@@ -49769,16 +49766,6 @@
 					},
 					{
 						"$ref": "#/components/schemas/Object_payload_type_9d057ff6"
-					}
-				]
-			},
-			"Union_4dc8870f": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Union_0ee6ba7d"
-					},
-					{
-						"type": "null"
 					}
 				]
 			},
@@ -51188,6 +51175,16 @@
 				"anyOf": [
 					{
 						"$ref": "#/components/schemas/Object_bytes_state_structured_3d47b2d8"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
+			"Union_c1a24d90": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Union_1989258a"
 					},
 					{
 						"type": "null"
