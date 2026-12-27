@@ -31,7 +31,7 @@ export function jsonDocument<T extends object & { version?: never }>(
 	return { version: JSON_DOCUMENT_VERSION, ...fields };
 }
 
-export function jsonFailure(slug: ErrorSlug, message: string): JsonFailureDocument {
+function jsonFailure(slug: ErrorSlug, message: string): JsonFailureDocument {
 	return { version: JSON_DOCUMENT_VERSION, ok: false, error: { code: slug, message } };
 }
 
