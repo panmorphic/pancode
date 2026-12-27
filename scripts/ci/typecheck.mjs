@@ -9,10 +9,9 @@
 //
 //   node scripts/ci/typecheck.mjs [extra compiler flags; -p <project> replaces tsconfig.tests.json]
 //
-// PANCODE_TYPECHECK=tsc forces the reference compiler. The exit code is the
+// PANCODE_TYPECHECK=tsc forces the reference compiler, as the gate does. The exit code is the
 // checker's: 0 clean; tsrs exits 2 and tsc exits 1 on type errors.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,12 +20,7 @@ export const root = fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(join(root, "package.json"));
 
 /** The tsrs native binary, or the reason it is unavailable. */
-export async function resolveTsrs() {
-	if (process.env.TSRS_BIN) {
-		return existsSync(process.env.TSRS_BIN)
-			? { path: process.env.TSRS_BIN }
-			: { reason: `TSRS_BIN=${process.env.TSRS_BIN} does not exist` };
-	}
+async function resolveTsrs() {
 	try {
 		const directory = dirname(require.resolve("tsrs/package.json"));
 		const { default: getExePath } = await import(pathToFileURL(join(directory, "lib", "getExePath.js")).href);
@@ -35,23 +29,6 @@ export async function resolveTsrs() {
 		return { reason: String(error?.message ?? error).split("\n")[0] };
 	}
 }
-
-/** The reference `tsc`, run through this Node: `@typescript/native`, the TypeScript 7 compiler. */
-export function resolveTsc() {
-	return join(dirname(require.resolve("@typescript/native/package.json")), "bin", "tsc");
-}
-
-/** The TypeScript release tsrs ports, from its package metadata. */
-export function tsrsTypescriptVersion() {
-	return require("tsrs/package.json").tsrs.typescriptVersion;
-}
-
-function runTsc(args, options = {}) {
-	return spawnSync(process.execPath, [resolveTsc(), ...args], { cwd: root, ...options });
-}
-
-// tsrs exits 0 clean, 1 or 2 on diagnostics; anything else (a panic exits 101) is a crash, not a verdict.
-export const tsrsVerdict = (result) => !result.error && result.signal === null && [0, 1, 2].includes(result.status);
 
 async function main() {
 	const extra = process.argv.slice(2);
@@ -64,14 +41,17 @@ async function main() {
 		const tsrs = await resolveTsrs();
 		if (tsrs.path) {
 			const result = spawnSync(tsrs.path, [...project, "--fast", ...extra], { stdio: "inherit" });
-			if (tsrsVerdict(result)) return result.status;
+			// 0 is clean, 1 or 2 is diagnostics; anything else (a panic exits 101) is a crash, not a verdict.
+			if ([0, 1, 2].includes(result.status)) return result.status;
 			reason = result.error
 				? `tsrs failed to start: ${result.error.message}`
 				: `tsrs crashed (${result.signal ?? `exit ${result.status}`})`;
 		} else reason = tsrs.reason;
 	}
 	process.stderr.write(`typecheck: using tsc, the slower reference compiler, because ${reason}.\n`);
-	const result = runTsc([...project, ...extra], { cwd: process.cwd(), stdio: "inherit" });
+	// `@typescript/native` is the TypeScript 7 compiler, run through this Node.
+	const tsc = join(dirname(require.resolve("@typescript/native/package.json")), "bin", "tsc");
+	const result = spawnSync(process.execPath, [tsc, ...project, ...extra], { stdio: "inherit" });
 	if (result.error) throw result.error;
 	return result.status ?? 1;
 }

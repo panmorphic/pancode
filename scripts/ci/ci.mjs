@@ -30,8 +30,7 @@ import { pnpmArgv } from "./pnpm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 // lint holds the hub pins (check-hygiene runs `pin-hub.ts --check`).
-// typecheck:compare runs authoritative tsc beside tsrs --fast in parallel.
-const CHECKS = ["typecheck:compare", "lint", "check:gui"];
+const CHECKS = ["typecheck", "lint", "check:gui"];
 
 /** Always a process of its own: the test runner's event loop starts the next test file, so nothing here may block it. */
 function run(label, command, args, cwd = root) {
@@ -175,6 +174,8 @@ async function all({ waitForWindow, packageOnly }) {
 
 // Checks, tests and the install smoke all run under one zone and locale, here and in CI.
 pinGateEnv();
+// tsrs is the fast local check; the gate takes the reference compiler's verdict.
+process.env.PANCODE_TYPECHECK = "tsc";
 try {
 	const { values } = parseArgs({
 		options: { "wait-for-window": { type: "boolean", default: false }, part: { type: "string" } },
