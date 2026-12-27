@@ -21,7 +21,8 @@
  */
 
 import { isAbsolute, resolve } from "node:path";
-import { commandName, wrappedCommand } from "../../core/command-words.js";
+import { readWrapper, wrappedCommand } from "../../core/command-token.js";
+import { commandName } from "../../core/command-words.js";
 import { sha256Hex } from "../../core/hash.js";
 import { sameDirectory, withoutLeadingCdTo } from "../../core/leading-cd.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
@@ -233,8 +234,6 @@ function segmentKey(assignments: readonly string[], argv: readonly string[]): st
 	return sha256Hex(JSON.stringify([assignments, argv]));
 }
 
-/** Package managers `corepack <manager>` runs with the rest of the words unchanged (the finish gate's set, CLI-P24). */
-const COREPACK_MANAGERS: ReadonlySet<string> = new Set(["npm", "npx", "pnpm", "yarn"]);
 /** Package managers whose output-only flags are dropped from an identity. */
 const OUTPUT_FLAG_MANAGERS: ReadonlySet<string> = new Set(["npm", "pnpm", "yarn", "bun"]);
 /**
@@ -261,7 +260,8 @@ function outputFlagWidth(args: readonly string[], index: number): number {
  */
 export function identityArgv(argv: readonly string[]): readonly string[] {
 	let words = [...argv];
-	if (commandName(words[0] ?? "") === "corepack" && COREPACK_MANAGERS.has(words[1] ?? "")) words = words.slice(1);
+	const wrapper = readWrapper(words, 0);
+	if (wrapper?.name === "corepack") words = words.slice(wrapper.next ?? 0);
 	if (!OUTPUT_FLAG_MANAGERS.has(commandName(words[0] ?? ""))) return words;
 	const kept = [words[0] ?? ""];
 	let index = 1;

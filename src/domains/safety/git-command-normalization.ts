@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	ENV_VALUE_OPTIONS,
-	isEnvAssignment,
-	PRIVILEGE_VALUE_OPTIONS,
-	SHELL_RESERVED_PREFIXES,
-	TRANSPARENT_WRAPPERS,
-} from "../../core/command-token.js";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
 
 /**
@@ -47,90 +40,9 @@ export interface GitArgv {
 	rest: string[];
 }
 
-/**
- * Words a shell runs as a wrapper around the command that follows them, with
- * the options each wrapper reads before that command. Built from the shared
- * tables in `src/core/command-token.ts` with Git-only deltas kept local so
- * non-Git callers of `commandTokenIndex` keep their existing readings:
- * path-spelled basenames, `command` without `-v`/`-V` short-circuit, `env`
- * stopping on `--`, `sudo` `-R`/`--chroot`, narrower `doas` (`-u`, `-C`),
- * `stdbuf` long options, `ionice` target selectors, and `exec`/`time`/`taskset`/`chrt`/`xargs`.
- */
-const GIT_WRAPPER_VALUE_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-	["env", ENV_VALUE_OPTIONS],
-	["command", new Set<string>()],
-	["exec", new Set(["-a"])],
-	["nice", TRANSPARENT_WRAPPERS.get("nice") ?? new Set<string>()],
-	["nohup", TRANSPARENT_WRAPPERS.get("nohup") ?? new Set<string>()],
-	["time", new Set(["-f", "--format", "-o", "--output"])],
-	["sudo", new Set([...PRIVILEGE_VALUE_OPTIONS, "-R", "--chroot"])],
-	["doas", new Set(["-u", "-C"])],
-	["timeout", TRANSPARENT_WRAPPERS.get("timeout") ?? new Set<string>()],
-	["stdbuf", new Set([...(TRANSPARENT_WRAPPERS.get("stdbuf") ?? []), "--input", "--output", "--error"])],
-	["ionice", new Set([...(TRANSPARENT_WRAPPERS.get("ionice") ?? []), "-p", "--pid", "-P", "--pgid", "-u", "--uid"])],
-	["taskset", new Set<string>()],
-	["chrt", new Set(["-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"])],
-	[
-		"xargs",
-		new Set([
-			"-a",
-			"--arg-file",
-			"-d",
-			"--delimiter",
-			"-E",
-			"-I",
-			"-L",
-			"-n",
-			"--max-args",
-			"-P",
-			"--max-procs",
-			"-s",
-			"--max-chars",
-		]),
-	],
-]);
-
 /** Git named bare, by path, or as the Windows executable. */
 export function isGitExecutable(word: string): boolean {
 	return /^git(?:\.exe)?$/iu.test(word.split(/[\\/]/u).pop() ?? "");
-}
-
-/** Index of the command word once shell keywords, wrappers and assignments are stripped. */
-export function commandWordIndex(words: ReadonlyArray<string>): number {
-	let index = 0;
-	while (index < words.length) {
-		const word = words[index] ?? "";
-		// `time` is handled as a wrapper below so GNU `-f`/`--format`/`-o`/`--output` values are skipped.
-		if ((word !== "time" && SHELL_RESERVED_PREFIXES.has(word)) || isEnvAssignment(word)) {
-			index++;
-			continue;
-		}
-		const wrapper = word.split("/").pop() ?? "";
-		const valueOptions = GIT_WRAPPER_VALUE_OPTIONS.get(wrapper);
-		if (valueOptions === undefined) return index;
-		index++;
-		while (index < words.length) {
-			const option = words[index] ?? "";
-			if (option === "--") {
-				index++;
-				break;
-			}
-			if (wrapper === "env" && isEnvAssignment(option)) {
-				index++;
-				continue;
-			}
-			// A lone `-` is env's spelling of -i.
-			if (wrapper === "env" && option === "-") {
-				index++;
-				continue;
-			}
-			if (!option.startsWith("-")) break;
-			index += valueOptions.has(option) ? 2 : 1;
-		}
-		// timeout names its duration, taskset its CPU mask and chrt its priority before the command.
-		if (wrapper === "timeout" || wrapper === "taskset" || wrapper === "chrt") index++;
-	}
-	return index;
 }
 
 export const GIT_NORMALIZED_SUBCOMMANDS = new Set([

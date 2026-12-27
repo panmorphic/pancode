@@ -2,13 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-	basenameToken,
-	commandTokenIndex,
-	ENV_VALUE_OPTIONS,
-	isEnvAssignment,
-	PRIVILEGE_VALUE_OPTIONS,
-} from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, readWrapper } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
 import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
@@ -542,27 +536,7 @@ function someCheckStep(
  * `env -S '...'`, `sudo -D dir`), so where the check ran is unknown (SF-2).
  */
 function wrapperMovesDirectory(prefix: ReadonlyArray<string>): boolean {
-	let wrapper = "";
-	for (let position = 0; position < prefix.length; position += 1) {
-		const word = prefix[position] ?? "";
-		const name = basenameToken(word);
-		if (name === "env" || name === "sudo" || name === "doas") {
-			wrapper = name;
-			continue;
-		}
-		if (wrapper === "") continue;
-		if (/^--(?:chdir|split-string)(?:=|$)/u.test(word)) return true;
-		if (wrapper === "env" && /^-[a-zA-Z]*[CS]/u.test(word)) return true;
-		if (wrapper === "sudo" && /^-[a-zA-Z]*D/u.test(word)) return true;
-		if (word.startsWith("-")) {
-			if ((wrapper === "env" ? ENV_VALUE_OPTIONS : PRIVILEGE_VALUE_OPTIONS).has(word)) position += 1;
-			continue;
-		}
-		if (wrapper === "env" && isEnvAssignment(word)) continue;
-		// The wrapper's options end at the command it runs, so a later word's flags are that command's own.
-		wrapper = "";
-	}
-	return false;
+	return prefix.some((_word, at) => (readWrapper(prefix, at)?.moves.length ?? 0) > 0);
 }
 
 /** A check's own options that run it in, or read its project from, another directory; `--manifest-path` names a file. */

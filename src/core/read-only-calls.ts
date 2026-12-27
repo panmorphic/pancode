@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { awkOnlyPrints, commandName, sedOnlyPrints, wrappedCommand } from "./command-words.js";
+import { wrappedCommand } from "./command-token.js";
+import { awkOnlyPrints, commandName, sedOnlyPrints } from "./command-words.js";
 import { gitCallIdentity } from "./git-inspect.js";
 import {
 	COMMAND_SEPARATORS,

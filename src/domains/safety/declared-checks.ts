@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { relative, resolve, sep } from "node:path";
+import { WRAPPER_NAMES } from "../../core/command-token.js";
 import { expandHome } from "../../core/expand-home.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
@@ -134,25 +135,7 @@ const SHELL_STATE_WORDS = new Set([
  * A leading `time`, `timeout`, `nice` or `xvfb-run` is read through to the
  * command it runs, as every check reader reads it (x10-1).
  */
-const COMMAND_PREFIX_WORDS = new Set([
-	"!",
-	"busybox",
-	"chroot",
-	"coproc",
-	"doas",
-	"env",
-	"ionice",
-	"nice",
-	"nohup",
-	"setsid",
-	"stdbuf",
-	"sudo",
-	"taskset",
-	"time",
-	"timeout",
-	"unbuffer",
-	"xargs",
-]);
+const COMMAND_PREFIX_WORDS = new Set([...WRAPPER_NAMES, "!", "chroot", "coproc"]);
 
 export const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/u;
 
