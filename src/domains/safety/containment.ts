@@ -11,6 +11,7 @@ import {
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { classifyBashGit } from "./git-policy.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { segmentShellScript } from "./shell-segments.js";
 
 /**
@@ -254,9 +255,10 @@ function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>)
  * only sends the call through the safety judge.
  */
 export function outwardShellReason(command: string): string | null {
-	const steps = readCommand(command).steps();
-	const rebound = reboundNames(command, steps);
-	if (!rebound("git") && classifyBashGit(command)?.effects.pushes === true) {
+	const read = withoutDataHeredocBodies(command);
+	const steps = readCommand(read).steps();
+	const rebound = reboundNames(read, steps);
+	if (!rebound("git") && classifyBashGit(read)?.effects.pushes === true) {
 		return "git push publishes commits";
 	}
 	for (const step of steps) {
