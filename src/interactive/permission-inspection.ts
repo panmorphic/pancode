@@ -5,6 +5,7 @@
  * behind the inspect key with its window over the rows.
  */
 
+import { lastingApproval } from "../core/views/approval-words.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { targetRows } from "./island-command.js";
@@ -86,7 +87,8 @@ export function permissionTermsRows(theme: PancodeTheme, view: ApprovalRequestVi
 	const wrapTerm = (text: string): string[] => wrapTextWithAnsi(theme.fg("decisionExplanation", text), width);
 	return [
 		...(view.task !== undefined ? wrapTerm(`Task: ${taskRowValue(view.task)}`) : []),
-		...wrapTerm(presentation.authorizationCopy),
+		// A lasting approval's row above already says what it grants.
+		...(lastingApproval(presentation.answers) === undefined ? wrapTerm(presentation.authorizationCopy) : []),
 		...wrapTerm(`Consequence: ${presentation.consequenceCopy}`),
 		...wrapTerm(presentation.reversibilityCopy),
 		...wrapTerm("Hard-blocked actions remain blocked."),
