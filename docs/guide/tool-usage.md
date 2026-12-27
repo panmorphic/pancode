@@ -942,243 +942,124 @@ A fleet host must run a compatible PanCode; `pancode fleet hosts install <id> --
 
 ## evidence: inspect canonical evidence and trust status
 
-Reads evidence as JSON. A run's evidence is its sealed telemetry run scope, read through the read model's run record; see [Evidence](../architecture/telemetry.md#evidence). Source: [evidence.ts](../../src/tools/evidence.ts). Read class; sequential. It shares the trust projection behind `pancode evidence inspect`, so the model and the operator read the same record.
-
-Arguments:
-
-- `mode` (required). `list`, `inspect`, or `session`.
-- `runId` (required for `inspect`). A dispatch run id.
-- `sessionId` (required for `session`). This session's id; returns a bounded session summary.
-- `cursor` (`list`). The next cursor from a prior page.
-
-`list` returns a bounded newest-first page of at most 12 runs: run id, agent, outcome, seal integrity (`verified`, `unsealed` or `failed`), first-pass success, tags, totals with the renderer's token and cost wording, and a trust verdict per run, never finding prose or task text. `inspect` returns one run's seal integrity, trust axes, findings, gate verdicts, provenance, totals and, when the run's worktree authenticates, its worktree. `session` returns this session's runs and its task-board counts, and refuses another session's id with `evidence_foreign`. A session sees the runs it dispatched and the runs that ran in its project, also after their ledger rows age out. A run that has not settled has no evidence yet and is reported absent with `artifactAbsent: true` in the details. Results are capped at 16KB, and a truncated result stays valid JSON with a `preview`. Provenance requires this tool and Verifier may use it.
+Reads the sealed evidence of dispatched runs as JSON, the same record `pancode evidence inspect` shows. Source: [evidence.ts](../../src/tools/evidence.ts); what evidence is: [Evidence](../architecture/telemetry.md#evidence).
 
 ```text
 gateway(op="call", capability="evidence", args={mode: "list"})
 gateway(op="call", capability="evidence", args={mode: "inspect", runId: "r-42"})
-gateway(op="call", capability="evidence", args={mode: "session", sessionId: "<this session id>"})
 ```
+
+`list` returns at most 12 runs per page, newest first, with outcome, seal (`verified`, `unsealed` or `failed`) and trust verdict; continue with `cursor`. `inspect` returns one run's trust, findings, verdicts and totals. `session` returns this session's runs and refuses another session's id with `evidence_foreign`. A run that has not settled is reported with `artifactAbsent: true`. Results stop at 16 KiB.
 
 ## limitation: record what a turn could not verify
 
-Records a typed limitation receipt for the finish contract. Source: [limitation.ts](../../src/tools/limitation.ts). Read class; parallel. The tool is pure: it touches no filesystem and runs no shell, so the successful receipt in the session ledger is its whole effect.
-
-Arguments:
-
-- `scope` (required). What could not be verified, in one sentence.
-- `reason` (required). `no-runner` (no runner exists or no project check applies to this change), `blocked` (a gate or denial stopped the check), `out-of-scope` (the task excluded it), `environment` (it cannot run here), `write-root` (the change needs paths outside the write roots), or `other`.
-- `paths` (optional). Repository-relative paths left unverified, or for `write-root` the paths the change needs to write.
-
-A dispatched write worker uses `write-root` when the change needs paths outside its write roots: it stops before editing, and the coordinator can widen the roots and continue the assignment as a new attempt ([fleet-dispatch.md](fleet-dispatch.md#asking-for-wider-write-roots)).
-
-The first `reason` in a session that is not one of these values, such as one written as prose, is refused: the error lists each value with its meaning and nothing is recorded, so the model retries with a typed value. A later off-list reason in that session is filed under the closest category (`blocked` when it mentions a block, denial, permission, policy, safety or approval, otherwise `other`, never `no-runner`) and its text joins `scope`, so a model that repeats it still lands the call. In `pancode run` a recorded limitation fails the run with cause `limitation` unless its reason is `no-runner`. Call it once, before the final reply, when files changed and validation could not run. The finish contract accepts a successful `limitation` receipt inside the same window as the mutation scan in place of validation evidence. A rejected call (empty scope, unknown reason) leaves no receipt and does not count, and the assistant's prose never does. See [the safety model](../architecture/safety-model.md) for the finish gate.
+Records that changed files could not be validated, and why. Call it once, before the final reply. [`finish`](#finish-declare-how-the-turn-ended) accepts it in place of a check; saying so in prose does not count. Source: [limitation.ts](../../src/tools/limitation.ts).
 
 ```text
 limitation(scope="CUDA kernels changed but no GPU is available here", reason="environment", paths=["src/kernels/solve.cu"])
 ```
 
+`reason` is `no-runner` (no check applies), `blocked`, `out-of-scope`, `environment`, `write-root` or `other`. A worker uses `write-root` when it needs paths outside its write roots, and the coordinator can [widen them](fleet-dispatch.md#asking-for-wider-write-roots). In `pancode run` a limitation fails the run with cause `limitation`, unless the reason is `no-runner`.
+
 ## finish: declare how the turn ended
 
-The main agent's completion declaration. Source: [finish.ts](../../src/tools/finish.ts). Orchestrate plane, read class, sequential. It registers only on the main session's registry and is always attached there; a dispatched worker never has it and declares its outcome in its report. The tool is pure: the call and its result in the session ledger are its whole effect.
-
-Arguments:
-
-- `state` (required). `done`, `partly_done` or `not_done`.
-- `limitations` (optional). `{what, why}` entries, `why` one of `blocked_by_policy`, `missing_access`, `needs_decision`, `out_of_scope`, `out_of_budget`, `not_reproducible`, `tool_unavailable` or `other`. A `why` written as prose is filed as `other`, and its text joins `what`.
-- `unverified`, `remaining` (optional). String arrays: what the turn left unchecked, and what is left to do.
-
-The model calls `finish` as the only tool call in its response, with the final reply beside it or as text in the response that follows. A `finish` beside other calls is refused while its siblings run, and the model declares once it has their results; that sibling refusal is the model's own retry, so the session record and the model's context keep it while the transcript shows no row for it and the exit summary does not count it as a failed tool. `finish` is never a chain step either. When the current user turn already carries reply text, including text in the same response, the result reads `completion declared: <state>`, or `completion declared: <state> (<N> limitation(s))` when limitations are given, and ends the turn: no further model round runs.
-
-A `finish` called before any reply text in the current user turn is not refused. It records its declaration, and its result adds `No reply has reached the operator yet: write it now as text, with no tool call.` instead of ending the turn. The next response, when it is text with no tool call, is the reply and ends the turn on that declaration; the declaration closes the turn only when that reply directly follows it. The `turn.settled` journal record counts these calls in `bareFinishRefusals`, and the loop guard's repeat detector treats every `finish` call as the same call whatever its arguments, so a run of bare calls stays bounded. The declaration comes only from the call's arguments; PanCode never reads a completion state from the reply text.
-
-`finish` applies only to a turn that called another tool. A reply that called none (a greeting, an answer, a question back) is complete as text and never calls it; the tool description, the tool contract line and the unattended report rule state that same scope. An attended turn may leave `finish` out. An unattended turn (a headless `run`, a job, or a yolo continuation the host started, not a turn a middleware continuation request carries onward) that called a tool, wrote a reply, and ended without declaring gets one more round whose reminder asks for the declaration. That round runs at most once per operator prompt, and never when tools are locked or the turn ended on a turn-ending tool.
-
-### Completion states
-
-The host seals every ended turn as the claim beside its assessment. An undeclared turn is `declared: false`, assessed `unknown`. A declared turn is assessed as claimed, except that a `done` claim over an open obligation of the coordinator is assessed `partly_done`, and the sealed `facts` name each one:
-
-| Fact | What is still open |
-| --- | --- |
-| `unvalidated_mutation` | The finish contract found a change with no validation or limitation after it. |
-| `failed_check` | A check failed since the last change. |
-| `uncollected_run` | A detached dispatch batch is ready to collect, or on a declared turn still running. |
-| `open_task` | The task board still has pending or active items, or on a declared turn blocked ones. |
-| `observation_budget` | A headless run's last read or search calls were refused by the spent observation pool, so what they would have shown went unseen. |
-| `missing_output` | A file the operator named as an output does not exist when the turn is sealed. |
-
-In the terminal a declared `done` the seal lowered shows one footer warning naming its facts, with open board tasks by id and title (three at most, then `+N more`) and who closes them: `declared done, assessed partly done: tasks still open: t2 Add a regression test, t3 Update the README (ask the agent to mark them done or dropped)`. `/tasks` shows the board.
-
-A declared turn takes no continuation. The high-rigor finish gate does not re-prompt a turn that declared `partly_done` or `not_done`, and on a declared `done` what the gate would have asked for becomes a sealed fact, while the gate's reminder is still injected as a warning. An undeclared work turn keeps the existing continuations: the open-tasks nudge carries it onward once per operator prompt while board items stay open. A headless run carries the sealed completion in its `run_end` envelope, and `run --exit-code` maps an unfinished state to exit 1 ([Completion and `--exit-code`](exit-codes-and-output.md#completion-and---exit-code)).
+Ends the main agent's turn with a declared state. Workers do not have it; they declare in their report. Source: [finish.ts](../../src/tools/finish.ts).
 
 ```text
 finish(state="partly_done", limitations=[{what: "GPU kernels untested", why: "tool_unavailable"}], remaining=["port the solver tests"])
 ```
 
+- `state` is `done`, `partly_done` or `not_done`. `why` is `blocked_by_policy`, `missing_access`, `needs_decision`, `out_of_scope`, `out_of_budget`, `not_reproducible`, `tool_unavailable` or `other`.
+- Call it as the only tool call of the response, with the final reply beside it. Beside other calls it is refused.
+- Without reply text the result says `No reply has reached the operator yet: write it now as text, with no tool call.`, and the next text ends the turn.
+- A turn that called no tool needs no `finish`. An unattended turn that worked and did not declare is asked once.
+
+### Completion states
+
+PanCode seals its own assessment beside the declared state. A `done` with something still open is assessed `partly_done`, and a turn without a declaration `unknown`. PanCode never reads a state from the reply text.
+
+| Fact | What is still open |
+| --- | --- |
+| `unvalidated_mutation` | A change with no check or limitation after it. |
+| `failed_check` | A check failed since the last change. |
+| `uncollected_run` | A detached dispatch is not collected. |
+| `open_task` | The task board has open items. |
+| `observation_budget` | A headless run's last reads were refused by the spent pool. |
+| `missing_output` | A file the operator asked for does not exist. |
+
+The terminal shows a lowered `done` as `declared done, assessed partly done: ...`. For exit codes see [Completion and `--exit-code`](exit-codes-and-output.md#completion-and---exit-code).
+
 ## memory_note: keep a note for later sessions
 
-Writes one unverified note about this repository for later sessions. Source: [memory-note.ts](../../src/tools/memory-note.ts) and [notes.ts](../../src/domains/memory/notes.ts). Orchestrate plane, read class, sequential. It is attached only to a main session that starts with `context.memory.surfaces.lessons` set to `agent` or `side` (the default) and memory on; a worker never has it. It never approves, promotes or rewrites a lesson or an operator's decision.
-
-| Argument | Contract |
-| --- | --- |
-| `note` | Required. What a later session should know, at most 480 characters. |
-| `command` | Optional. A command that succeeded from the workspace root in this session. The host binds it as the note's evidence. |
-| `path` | Optional. A repository file read in this session. The host binds one quoted span of it as evidence. |
-| `applies_when` | Optional. The condition the note holds under. |
-
-Give `command` or `path`, not both. A `command` that has not succeeded from the workspace root in this session is refused, and so is a help, version or always-succeeding command such as `ls` or `echo`. A note with neither is stored for `memory_recall` only and is never promoted without the operator. The result names the note and what it is bound to, for example `Noted [mem-…], unverified, bound to the command that succeeded here.` Writing a claim the store already holds returns `Already noted […]`, or says that the claim is already a kept lesson or that the operator rejected it, and changes nothing.
-
-A note becomes a lesson only after other sessions demonstrate it or the operator approves it; see [Notes, lessons and claims](proactive-memory.md#notes-lessons-and-claims). Once `context.memory.surfaces.lessons` leaves `agent` and `side` or memory is turned off, an attached tool refuses with `memory_note: note writing is off for this session`.
+Saves one unverified note about this repository, at most 480 characters. It never changes a lesson or an operator's decision. Source: [memory-note.ts](../../src/tools/memory-note.ts).
 
 ```text
-memory_note(note="Run the contract tests with the slot wrapper.", command="scripts/test-slot.sh pnpm run test:contracts")
 memory_note(note="The retry budget is set in one place.", path="src/core/defaults.ts", applies_when="changing retry behaviour")
 ```
 
+`command` (one that succeeded from the workspace root in this session) or `path` (a file read in this session) binds evidence to the note; not both. A note without evidence is found by `memory_recall` only. How a note becomes a lesson is in [Notes, lessons and claims](proactive-memory.md#notes-lessons-and-claims). When the setting or memory is turned off it refuses with `memory_note: note writing is off for this session`.
+
 ## memory_recall: search task, lesson and note memory
 
-`gateway(op="call", capability="memory_recall", args={query:"…", limit:8})`
-searches this session's task-memory knowledge and procedural entries and the
-durable records eligible for the current repository, runtime and agent: lessons,
-and notes labelled `note, unverified`.
-`query` is required; `limit` defaults to 8, with a maximum of 20. This is a
-read-only orchestrator capability. It cannot save, propose or approve memory,
-and workers do not receive it. No matches returns
-`No task memory, lesson or note matched the query.` With
-`context.memory.enabled: false` it refuses with `memory is off`. Source:
-`src/tools/memory-recall.ts` and `src/domains/memory/recall.ts`.
+Searches this session's task memory and the lessons and notes for this repository, by `query`. `limit` is 8 by default and at most 20. It cannot save or approve anything. With `context.memory.enabled: false` it refuses with `memory is off`. Source: [memory-recall.ts](../../src/tools/memory-recall.ts).
 
 ## scratchpad: Panos's per-repository working scratchpad
 
-`gateway(op="call", capability="scratchpad", args={op: "list"|"get"|"set"|"retire", ...})`
-manages Panos's per-repository working notes for confirmed, non-shallow Git repositories, separate from operator durable memory (`records.json`). Orchestrator-only (workers do not receive it); `set` and `retire` require a writable turn and are classified as `write` actions while `list` and `get` are `read`. Each repository store lives at `<stateDir>/memory/scratchpad/<repoKey>.json` (up to `64` entries, `<= 512` characters per note, key slug matching `/^[a-z0-9][a-z0-9._:/-]{0,63}$/`, default `30`-day lifetime clamped to at most `90` days). Writes refuse secrets and credentials, and scratchpad entries are never evidence for `memory_note`. With `context.memory.enabled: false`, calls refuse with `scratchpad: memory is disabled (context.memory.enabled is false).` Sources: [scratchpad.ts](../../src/tools/scratchpad.ts), [scratchpad.ts](../../src/domains/memory/scratchpad.ts).
+Keeps Panos's short working notes for one Git repository, apart from memory: `list`, `get`, `set` and `retire`. At most 64 entries of 512 characters, kept 30 days by default and 90 at most. Secrets are refused, and an entry is never evidence for `memory_note`. Source: [scratchpad.ts](../../src/domains/memory/scratchpad.ts).
 
 ## decide: record a design decision
 
-Appends the model's own design choice to the session decision board beside operator `ask_user` answers. Source: [decide.ts](../../src/tools/decide.ts). Read class; sequential, so two decisions in one batch cannot race the supersede lookup. Attached directly in an interactive TUI coordinator and behind the gateway in headless and ACP sessions. The call succeeds only in a session with a decision board; a worker's call is refused.
-
-Arguments:
-
-- `key` (required). Stable kebab-case name, at most 64 bytes (uppercase and underscores normalize to kebab-case).
-- `value` (required). The option chosen, at most 512 bytes.
-- `alternatives` (required). One to six rejected options, at most 256 bytes each.
-- `rationale` (required). Why the choice won, at most 1024 bytes.
-- `label` (optional). Short title, at most 128 bytes.
-- `operator_words` (optional). Exact operator phrasing that motivated the choice.
-
-Sizes are counted in UTF-8 bytes after trimming. A field over its cap is refused, and the error names the cap and the size sent, such as `decide: value exceeds the 512-byte cap (513 bytes)` or `decide: alternatives exceeds the 6-entry cap (7 entries)`.
-
-The call appends one `decisionLedger` entry with `origin: "agent"` and returns the decision ref `<interviewId>/<key>`. A repeat key supersedes the earlier agent decision with the new rationale as its correction; an operator decision with the same key is never overwritten and the call fails. Dispatch seals every active ref onto the run request, envelope, and run record, and PanCode-controlled commits carry one `PanCode-Decision:` trailer per ref.
+Records the agent's own design choice on the session's decision board. Source: [decide.ts](../../src/tools/decide.ts).
 
 ```text
-decide(key="cache-key-shape", value="capability tuple", alternatives=["host id"], rationale="matches the existing buckets and survives fleet changes", label="Cache key")
+decide(key="cache-key-shape", value="capability tuple", alternatives=["host id"], rationale="matches the existing buckets and survives fleet changes")
 ```
+
+`key`, `value`, one to six `alternatives` and `rationale` are required. A field over its limit is refused with the limit and the size sent. The same key replaces the agent's earlier decision, never the operator's. Active decisions travel with dispatched runs and become `PanCode-Decision:` trailers on PanCode's commits.
 
 ## ask_user: host-owned operator interviews
 
-Runs a host-owned interactive interview or single-question prompt with the operator, recording decisions and/or free-form answers. Source: [ask-user.ts](../../src/tools/ask-user.ts). Read class; sequential.
-
-Arguments:
-
-- `action` (optional). `ask` (default) to present questions; `complete` to finalise the interview and record compact decisions.
-- `mode` (optional). `round` (default) to batch multiple questions; `single_question` for exactly one question.
-- `questions` (optional array). For `action="ask"`, up to four question objects (always an array, also for one question; a bare string in it is read as that question's text) containing:
-  - `question` (required): Question text prompt.
-  - `header` (optional): Short header.
-  - `options` (optional array): Suggested choices (`{label, description}`).
-  - `multi_select` (optional boolean): Allows multiple selections.
-  - `operator_only` (optional boolean): Marks a choice only the operator makes, such as which research question or hypothesis to pursue, or confirmation of a hazardous experiment. It must be the only question of its call. See below for how it is answered and recorded.
-- `decisions` (optional array). For `action="complete"`, key-value objects representing settled configurations.
-- `summary` (optional). Closeout explanation for `action="complete"`.
-- `max_rounds` (optional number). Round limit for this interview (default 6, max 24).
-- `exposure` (optional). `local` (default) or `outward`. `outward` marks a gate whose answer publishes or sends something outside the workspace (filing an issue or PR, posting a comment, pushing, releasing). In `default`, an outward gate parks for the operator, and the safety judge never answers it. See [safety-model.md](../architecture/safety-model.md).
-
-After `action="complete"` closes an interview, a later `mode="single_question"` ask in the same turn opens a standalone question instead of returning `already_complete`. A repeated identical round is ignored, and the round limit closes the interview. The tool manages a stateful operator interview. The UI presents choices (with an implicit "Other" option for custom text input). Once completed, the final decisions are persisted as standard configurations in the session ledger, allowing the agent to proceed with the operator's answers.
-
-What the operator sees is one box above the composer, sized to the round: the question header, the question with bold spans and hanging numbered lists, then every option with its whole description. A round of several questions names them all in a strip at the top. A question longer than the box scrolls with PgUp/PgDn while its options stay on screen. Enter records the focused option; `+` adds a note to it; `t`, or any words you type, opens a multi-line answer field (Shift+Enter for a newline, Esc back to the options, and a second Enter to answer with a slash command, which does not run here); an option whose label says the operator will type, such as "Provided details" or "Other", opens the field on Enter. Space toggles a multi-select option, Tab and Shift+Tab move between the questions of a round, `a` opens the answers recorded so far, and `?` shows the decision's tier, effect, and reversibility. Each answered round is recorded in the transcript as the question headers and the answers.
-
-In the TUI a round nobody answers within `safety.unattendedAfterMs` (default `300000`, 5 minutes; `0` waits forever) closes on its own and never picks an option: each open question closes unanswered (`timed out, no answer`), free-text questions included, an outward question is answered no, and a question whose recommended option leaves the workspace is answered that the step is not approved ([ask-user.ts](../../src/tools/ask-user.ts)). A round reaches the operator at `yolo` too; yolo removes approval cards, not questions. At `yolo` a `0` window reads as 300 seconds, and after a window lapses with no key pressed since, later rounds wait at most 30 seconds. A GUI or ACP client's round waits the shorter of the window and the client's request timeout, then resolves the same way. At `default` and at contained yolo an `exposure: "outward"` round shows no approval card before the question: the question is the operator's gate, and the outward call itself keeps its own. Either way the model is told that nothing was chosen and not to act as if it were; it does not take a declined outward or outside-the-workspace step and names it as an open decision in its final reply. Only those two answers are recorded on the decision board, as PanCode's; a question that closed unanswered records nothing. List the recommended option first.
-
-An `operator_only` question is the exception. Nobody answers it for an absent operator: in the TUI the card shows no recommended pick and no countdown, so it waits for you however long `safety.unattendedAfterMs` is, and it waits at `yolo` too, with no countdown. When it closes unanswered, as an ACP interview request that times out does, the tool returns `operator_choice_unanswered`, records no decision, and ends the turn. Only the operator's own answer becomes a decision, and the decision board marks it `operator_choice`. `decide` cannot set that mark, and an `action=complete` decision with the same key leaves the operator's answer unchanged. A headless run has no `ask_user` unless `pancode run --answers` scripts the author. That file answers only `operator_only` questions and extension interviews, and an ordinary round is refused as having no operator. A scripted answer to an `operator_only` question keeps the `operator_choice` mark and also records `scripted` with the file and the entry that answered it ([Script the author with --answers](commands-and-modes.md#script-the-author-with---answers)).
-
-Ask only when blocked on a decision the request does not answer. Never ask about anything the operator already stated: a request that names its own scope ("all tools", "read only") has answered the interview before it starts.
+Asks the operator up to four questions in one round and records the answers. Ask only for a decision the request does not already answer, and put the recommended option first. Source: [ask-user.ts](../../src/tools/ask-user.ts).
 
 ```text
-ask_user(action="ask", questions=[{question: "Which database should we use?", options: [{label: "SQLite", description: "Local database"}, {label: "PostgreSQL"}]}])
+ask_user(questions=[{question: "Which database should we use?", options: [{label: "SQLite", description: "Local database"}, {label: "PostgreSQL"}]}])
 ask_user(action="complete", summary="Operator selected SQLite.", decisions=[{key: "db_choice", value: "SQLite"}])
 ```
 
+- An interview has 6 rounds by default and at most 24 (`max_rounds`). `action: "complete"` records the decisions.
+- `exposure: "outward"` marks a question whose answer publishes or sends something. The safety judge never answers it.
+- **No answer.** After `safety.unattendedAfterMs` (default 5 minutes, `0` waits) a round in the terminal closes without choosing, and outward steps count as not approved. At `yolo`, `0` means 5 minutes, and later rounds wait 30 seconds until a key is pressed.
+- **`operator_only: true`** marks a choice only the operator may make, alone in its call. It has no countdown at any level. Unanswered, it returns `operator_choice_unanswered` and ends the turn.
+- A headless run has no `ask_user`, except with [`--answers`](commands-and-modes.md#script-the-author-with---answers), which answers `operator_only` questions and extension interviews.
+
+In the terminal, Enter chooses, `+` adds a note, `t` or typing opens a free answer, Space toggles, Tab changes the question, and `?` explains the decision.
+
 ## page_operator: push a short alert to attached operators
 
-Sends one short push alert per run over the attach v2 `page` channel. Source: [page-operator.ts](../../src/tools/page-operator.ts) and [host.ts](../../src/domains/attach/host.ts). Interact plane, read class, sequential. Registered directly only while an interactive TUI session has an attach host open at ceiling `approver` or `pair` (`/attach approve` or `/attach pair`); headless `pancode run`, ACP sessions and workers never list it.
-
-| Argument | Contract |
-| --- | --- |
-| `text` | Required. Nonempty message, trimmed to at most 200 characters. |
-| `urgency` | Required. `low`, `normal`, or `high`. |
-
-At most one page is allowed per run; a duplicate call in the same run, or calling after the attach host closes or drops below `approver`, returns an error. Pages reach connected attach v2 `approver` and `pair` clients immediately and remain retained in memory (up to 10 pages, default 1-hour expiry) for replay when an eligible client connects. The first valid `page.ack` removes the page, posts a host notice and records a best-effort session entry.
-
-```text
-page_operator(text="Benchmark finished with a 12% regression; awaiting go/no-go.", urgency="high")
-```
+Sends one alert per run, at most 200 characters, to clients attached with `/attach approve` or `/attach pair`. `urgency` is `low`, `normal` or `high`. Up to 10 unread alerts are kept for an hour for a client that connects later. Source: [page-operator.ts](../../src/tools/page-operator.ts).
 
 ## report: draft a PanCode report for the operator
 
-Reached through the gateway in the main session only; workers never get it. Source: [report-surface.ts](../../src/tools/report-surface.ts), [report.ts](../../src/tools/report.ts). It is for problems with PanCode itself, not provider errors, rate limits, failing tests, or the operator's project, and it never sends or deletes anything silently.
+Drafts a report about a problem with PanCode itself. The agent can never send one; only the operator's review does. Source: [report.ts](../../src/tools/report.ts).
 
-- `action: "draft"` takes `kind` (`bug`, `feature`, or `question`), `title`, `happened`, `not_known` (required, `[]` when everything was verified), and optional `operator_words`, `expected`, `reproduce`, and `area`. Call it once per distinct PanCode issue when reporting multiple issues together. PanCode adds versions and what it recorded, drops escape sequences and hidden characters, scrubs the text, saves the draft (up to 8 unsent agent drafts per session and 12 unsent agent drafts per install), and queues operator review once the turn settles. The result tells the agent it cannot send the draft. Only the operator's own review sends an agent's draft, in a terminal or in the desktop app's report dialog: never `report send --yes`, a session's `bash`, or ACP.
-- `action: "status"` lists this session's reports (up to 15 newest rows as `id | state | kind | title` plus URL when sent).
-- `action: "review"` queues the operator's review overlay once the turn settles (or falls back to a `/report send` notice when another panel is active, or prints the terminal `pancode report send` command when no interactive surface is attached). Pass `draft_id` for one `rpt_...` draft from this session, pass `draft_ids` (non-empty array) to review specific drafts together, or omit both `draft_id` and `draft_ids` to batch all unsent drafts in this session in creation order. Passing both `draft_id` and `draft_ids` is refused, non-owned ids from other sessions are refused without revealing cross-session state, and drafts already `sending`, `sent`, or `withdrawn` are skipped.
-- `action: "offer"` asks the operator once through `ask_user` (Draft it, Not now, Don't ask again) under the same budget as PanCode's own suggestions. A no tells the agent not to raise it again, and "Don't ask again" sets `report.offers: off`.
+- `draft` needs `kind` (`bug`, `feature` or `question`), `title`, `happened` and `not_known` (`[]` when everything was verified). PanCode adds versions and removes secrets. Up to 8 unsent drafts per session.
+- `status` lists this session's reports, `review` opens the operator's review, and `offer` asks the operator once whether to draft one.
 
-A `bash` command that files a `gh` issue against panmorphic/pancode still runs, and its result gains a note naming `/report`. See [Report a problem to the maintainers](troubleshooting.md#report-a-problem-to-the-maintainers).
+See [Report a problem to the maintainers](troubleshooting.md#report-a-problem-to-the-maintainers).
 
 ## artifact: plans, reviews, and reports
 
-Named document writers reached through `gateway(op="call", capability="artifact", args={...})`. Atomic publication uses the same publisher as write and reports any post-publication durability warning. Source: [artifact.ts](../../src/tools/artifact.ts).
-
-Arguments:
-
-- `kind` (required). `plan`, `review`, or `report`.
-- `content` (required). Full Markdown body.
-- `title` (optional). Document title.
-- `path` (optional). Override the default path under `.pancode/artifacts/`.
-
-`kind=plan|review|report` writes a Markdown document to `.pancode/artifacts/PLAN.md`, `REVIEW.md`, or `REPORT.md` by default, so a turn nobody asked a file from never litters the working tree; `path` may override the destination but must stay inside the workspace. See [artifact-placement.md](../architecture/artifact-placement.md) for the full contract. When `content` does not already start with `#`, a non-empty `title` is prepended as an H1. The gateway preserves `details.kind` and `details.paths`. Writing an artifact does not end the turn: the turn continues so the model writes a reply the operator can read (one line is enough).
-
-Skills are not artifacts. A skill is a `SKILL.md` folder, and the active skill trees (`.pancode/skills/`, `.pancode/plugins/`, `.pancode/extensions/`, and their user-scope counterparts) are operator-owned: model-side writes and deletes there are refused, reads are not. Draft a skill somewhere else in the workspace, check it with `pancode hub validate <path>`, and leave installation to the operator through `pancode hub install` or `/hub`. The `skill-authoring` shipped skill documents the format and craft rules.
+Writes a Markdown document to `.pancode/artifacts/PLAN.md`, `REVIEW.md` or `REPORT.md`, by `kind`, or to `path` inside the workspace. It does not end the turn; close with a short reply. Source: [artifact.ts](../../src/tools/artifact.ts); rules: [artifact placement](../architecture/artifact-placement.md).
 
 ```text
-gateway(op="call", capability="artifact", args={kind: "plan", content: "# Migration plan\n\n## Step 1 ..."})
 gateway(op="call", capability="artifact", args={kind: "report", title: "Benchmark results", path: "docs/reports/bench.md", content: "..."})
-gateway(op="call", capability="artifact", args={kind: "review", content: "# Review: toolkit-v2\n\n## Findings ..."})
 ```
+
+A skill is not an artifact. Model-side writes to the active skill trees are refused: draft it elsewhere, check it with `pancode hub validate <path>`, and leave the installation to the operator.
 
 ## configure_pancode: propose PanCode settings and connections with an approved diff
 
-`configure_pancode` is how PanCode edits routes and configures itself: it previews one change or an atomic batch of changes, applies the reviewed proposal after operator approval, or rolls back a logged change to its recorded `before` snapshot. Source: [configure-pancode.ts](../../src/tools/configure-pancode.ts). Reached through the gateway; `preview` is read class and `apply` and `rollback` are write class; sequential.
-
-| Argument | Contract |
-| --- | --- |
-| `action` | Required: `preview`, `apply`, or `rollback`. |
-| `scope` | Optional: `user` (default, writes `settings.yaml`), `project` (writes `.pancode/settings.local.yaml` for `routes`, `routes.<key>` or `routeSets`), or live-only `session` / `thread` (applies `routes.<key>` without touching files; clear with `value=""` or `action="rollback"`). A `thread` route or a `session` `main`, `side`, `judge` or `use` route requires an operator approval card. |
-| `path` | `preview` (single change, mutually exclusive with `changes`): the settings path. Eligible: `routes`, `routes.*`, `routeSets`, `chat.modelPicker.*`, `chat.maxOutputTokens`, `chat.prewarm`, `chat.cacheKeepalive`, `chat.replyLanguage`, `chat.retry.*`, `fleet.rosters`, `fleet.concurrency`, `fleet.limits.*`, `fleet.retry.*`, `context.compaction.*`, the `interface` display settings (`exitSummary`, `terminalProgress`, `outputDetail`, `mode`, `frameRate`, `fullscreenScrollbar`, `smoothStreaming`, `desktopNotifications`, `home`), and `connections.<id>`. |
-| `value` | `preview` (single change): the new value as text. For `connections.<id>`, a JSON object with any of `runtime`, `url`, `defaultModel`, `wireModels`, `modelRouter`, `capabilities` and `auth` holding only `apiKeyEnvVar` (the name of an environment variable) or `oauthProfile`. |
-| `changes` | `preview` (atomic batch, mutually exclusive with `path`/`value`): non-empty array of up to 25 `{ path, value }` objects with unique eligible paths, validated and applied together in one transaction and one approval card. |
-| `proposalId` | `apply`: the id the preview returned. |
-| `changeId` | `rollback`: optional id from `<state>/settings-changes.jsonl`; omitted defaults to the latest non-rolled-back `configure_pancode` change (or clears a live `session`/`thread` route). |
-
-Each value is at most 8192 bytes. `preview` validates the whole resulting settings document and returns the changed values alongside a structured `details.diffDoc` (and `apply` and `rollback` attach one as well). Each changed leaf is one `path: old → new` line, an object value is compared key by key, unchanged batch entries are skipped from snapshots, and the preview shows at most 20 lines of 160 characters with `… N more changed values` after them. A `connections.<id>` proposal merges into the saved connection, so fields the tool cannot set (pricing, cache, lifecycle, concurrency, `trustedUnmediated`, runtime sub-settings) survive; a new connection needs a known runtime, a URL may not carry a user, password or key in its query, and removing or renaming a connection stays with the operator.
-
-Where an operator can approve, `preview` returns a `proposalId`: an attended session at either `default` or `yolo` autonomy. `apply` then parks on the registry's confirmation rail with the exact diff on one approval card, `fleet-routing-settings` when any path in the proposal touches fleet routing and `pancode-settings` otherwise. Only the operator answers either card (the safety judge never sees them, they hold across unconfined yolo, and unattended cards auto-deny on a bounded window even if `safety.unattendedAfterMs` is `0`), and the approval is journaled. One proposal is pending per session, it expires after 10 minutes, and `apply` fails when any targeted saved value changed since the preview. Persistent saves write the whole batch atomically through the settings writer and append one line naming the change id, session, paths, changed values and `before`/`absentBefore` snapshots to `<state>/settings-changes.jsonl`.
-
-`rollback` locates the named `changeId` (or the most recent non-rolled-back `configure_pancode` entry, pinning that resolved id for the approval card), validates every restored key against the eligible allowlist and connection field rules, shows an operator approval card with the restored values, restores the recorded `before` snapshot (removing keys recorded in `absentBefore`), and appends a `rollback` entry naming `rolledBackId` to `<state>/settings-changes.jsonl`.
-
-Where nobody can approve, `preview` is a proposal only: a headless `pancode run` (including `--answers`) or a read-only run. It returns the diff and the operator's steps (the `/settings` area, `/routes`, `pancode routes set`, `pancode configure --edit`, or for a connection the `pancode configure --id ...` command) and no `proposalId`, and `apply` and `rollback` are refused for persistent edits and approval-gated live routes. The one function that decides this is `configurePancodeApplyRefusal`.
-
-The tool refuses `safety.*`, `fleet.permissions.*`, `fleet.hosts`, `integrations.*`, `telemetry.*`, keybindings, auto-update and arbitrary paths, and never accepts a credential: the operator stores a key with `pancode auth login`, and only the operator changes autonomy, through `/settings`, `pancode configure` or `--autonomy`. A model shell call that runs PanCode's own mutating settings, credential, trust, verifier, fleet-host, doctor-fix, program, upgrade or `interop adopt -y` CLI is blocked at every autonomy level under `settings-authority`, however it is launched. Never edit routes for a one-off dispatch: pass `route` on the `dispatch` call instead.
-
-A saved `apply` or `rollback` reports when the change takes effect, by the setting's effect timing. A live setting is picked up automatically once the settings watcher reads the save. A next-turn setting applies to the next request or dispatch, and running workers keep their settings. A restart-required setting needs a new session. `/reload [settings|hub|extensions|prompts|mcp|all]` re-reads those resources and reports what changed and what still needs a new session.
+Changes PanCode's own settings in two steps: `preview` shows a diff and returns a `proposalId`, and `apply` asks the operator on a card, at `yolo` too. `rollback` restores the values before a change. Source: [configure-pancode.ts](../../src/tools/configure-pancode.ts).
 
 ```text
 gateway(op="call", capability="configure_pancode", args={action: "preview", scope: "user", path: "routes.coder", value: "copilot/claude-sonnet-5.5"})
@@ -1187,69 +1068,68 @@ gateway(op="call", capability="configure_pancode", args={action: "apply", propos
 gateway(op="call", capability="configure_pancode", args={action: "rollback"})
 ```
 
+- **What it can set.** `routes`, `routeSets`, `chat.modelPicker.*`, `chat.maxOutputTokens`, `chat.prewarm`, `chat.cacheKeepalive`, `chat.replyLanguage`, `chat.retry.*`, `fleet.rosters`, `fleet.concurrency`, `fleet.limits.*`, `fleet.retry.*`, `context.compaction.*`, display settings under `interface`, and `connections.<id>`. Up to 25 changes in one proposal.
+- **What it refuses.** Everything else, among it `safety.*`, `fleet.permissions.*`, `fleet.hosts`, `integrations.*` and `telemetry.*`, and any credential. A key is stored with `pancode auth login`. The same changes through a shell are blocked under `settings-authority`.
+- **`scope`.** `user` (default), `project` (`.pancode/settings.local.yaml`, routes only), or `session` and `thread` for routes without a file.
+- **Validity.** One proposal at a time, for 10 minutes. `apply` fails when the saved value changed since the preview.
+- **No operator.** A headless or read-only run gets the diff and the manual steps, and no `proposalId`.
+- Changes are logged in `<state>/settings-changes.jsonl`. The result says whether a change is live, starts with the next turn or needs a new session.
+
+For one dispatch with another model, pass `route` to [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents) instead.
+
 ## restart_session: restart onto a rebuilt PanCode checkout
 
-`restart_session(continuation, reason?)` asks to restart the session onto the build on disk after the model rebuilt the PanCode tree this session runs from. Source: [restart-session.ts](../../src/tools/restart-session.ts). Reached through the gateway; write class; sequential.
-
-It registers only when the workspace is PanCode's own source tree and the session runs from that tree's build, and never on a worker. The operator approves the request on a card that shows the continuation and the optional reason; `continuation` is required and kept to its first 2000 characters. Approval never restarts mid-turn: the interactive terminal restarts once the turn ends and nothing is busy, the session resumes with its history, and the continuation arrives as its next message, the same path as `/restart <text>`. The tool is refused outside an interactive terminal session, at autonomy `yolo`, where nobody approves it, and after three model-requested restarts in a row; the last two refusals ask the operator to type `/restart`, which also starts that count over.
+Asks the operator to restart the session onto a new build. It exists only when the session runs from PanCode's own source tree. After approval the restart waits for the end of the turn, and `continuation` (first 2000 characters) becomes the next message. It is refused at `yolo`, outside the terminal, and after three such restarts in a row; `/restart` then still works. Source: [restart-session.ts](../../src/tools/restart-session.ts).
 
 ## self_compact: save a handoff note and compact context
 
-`self_compact(note_to_self)` saves an exact handoff note, then the turn runs the same compaction as `/context compact` and the task continues. Source: [self-compact.ts](../../src/tools/self-compact.ts). Read class; sequential.
-
-`note_to_self` is required, nonblank, and at most 8192 UTF-8 bytes. It is preserved exactly, so include the objective, decisions, evidence, paths and next steps. Call it alone: it is a standalone gateway call, never a chain step or a sibling in a tool batch. The receipt says the note is saved, not that the work is done. See [what happens to the note](context-continuity.md#what-happens-to-the-note).
+Saves `note_to_self` (at most 8192 bytes, kept exactly) and compacts the context as `/context compact` does; the task goes on. Put the objective, decisions, evidence, paths and next steps in the note. Call it alone. See [what happens to the note](context-continuity.md#what-happens-to-the-note).
 
 ## vision: ask the configured vision model about an image
 
-`vision(question, path?)` asks the separately configured vision model a question about a PNG, JPEG, GIF or WebP file. Source: [vision.ts](../../src/tools/vision.ts). Read class; parallel.
-
-`question` is required. Omit `path` to inspect the most recent image attached in the session. Images over 20,000,000 bytes are refused. The result carries structured observations, an answer and the model's provenance, and the image contents are not sent to the main model. The tool errors with `vision: no \`vision\` route is set` until `routes.vision` (or `routes.side`) resolves to an image-capable model ([Routes](configuration-and-connections.md#routes)).
+Asks the model of `routes.vision` a `question` about a PNG, JPEG, GIF or WebP file, or about the last image in the session when `path` is left out. Images above 20,000,000 bytes are refused. The image does not go to the main model. Without a usable route the error is ``vision: no `vision` route is set``; see [Routes](configuration-and-connections.md#routes).
 
 ## consult: ask a fast decision model
 
-`consult` asks the targets `routes.decide` resolves to. It is a direct tool in the main session, present only when `routes.decide` is bound at startup. `consult` ships as experimental. Nothing yet measures whether agents reach for it or whether it speeds anything up. Source: [consult.ts](../../src/tools/consult.ts). Read class; parallel. See the [System One guide](system-one.md) for the opt-in and the limits.
-
-A call takes one form. `filter` scores things you do not hold against one criterion and returns only ids and scores:
-
-| Field | Contract |
-| --- | --- |
-| `criterion` | One claim judged on each item alone, up to 200 characters. |
-| `source` | `files` (with `paths`, workspace paths or globs), `output` (with `path`, an offload a truncated result named, and optional `chunkLines`), `capabilities` (MCP and gateway tools) or `items` (with `items`, your own id-to-text map). |
-| `limit` | Matches returned, default 16, at most 32. `matchCount` still counts them all. |
-
-A filter answers what a file is for, from its path and a digest of its leading comment, exports and imports. It misses behavior inside a body, which is a question for `grep`, and between a third and more than half of matches can be wrong, so treat filter as a way to narrow a list and read what it returns. An LLM route returns a label, so its matches carry no score.
-
-`questions` asks typed questions over evidence you supply:
-
-| Argument | Contract |
-| --- | --- |
-| `questions` | 1 to 4 items. Each has an `id`, a `kind` (`yesNo`, `pick` or `rate`), a `question`, and per kind `whenTrue` and `whenFalse` (both required), `options` (2 to 8 name-to-description entries) or `ladder` (2 to 8 rungs, lowest first). |
-| `state` | Optional evidence object, at most 2048 bytes as JSON. The model sees nothing else. |
-| `paths` | Optional, up to 8 workspace files whose head is sent as evidence with secrets redacted. |
-
-A turn may make 3 consult calls. The tool changes nothing. It returns `answered: true` with what the engine said and the answering build, or `answered: false` with a note to proceed on your own judgment when no route gives a usable answer. The answer is advice, not a decision.
-
-## Headless declared verifier commands
-
-Declared and derived checks pass through the conservative action classifier and autonomy policy, and are admitted exactly as `bash` admits the same command. The policy engine resolves the call with the tool's own resolver, so the argv it scans, including any model `args`, is the argv that runs. A recognized test runner such as `python -m pytest` resolved through PATH runs in both modes. An unrecognized argv, such as `uv run python -m unittest discover -s tests` or an absolute interpreter path, asks in `default`, where a headless run denies it, and runs in `yolo`. Non-bare argv and project `requireConfirmation` entries also ask in `default` and run in `yolo`; damage-control rules still ask or block in both modes. Declaring a check does not bypass those gates. A TUI verify approval card names the resolved command beside the check id when resolution succeeds, and a worker's verify card names the command its policy resolved. Model `args` print as `args=<argv>`, masked as a refused command is and cut only by the card's length, unless the resolved command already ends with them. Prepare the environment before the run and inspect actual verifier receipts before claiming edit-and-verify success.
+Asks the model of `routes.decide` for a quick judgment; experimental. `filter` scores files, output, capabilities or your own items against one criterion. `questions` asks up to four typed questions over evidence you supply. The answer is advice: check what a filter returns, and use `grep` for behavior inside files. `answered: false` means to go on without it. The opt-in and its limits are in the [System One guide](system-one.md).
 
 ## Bounded main-runner jobs
 
+The `job` capability repeats a prompt, polls a command or waits for an MCP event while the session is open. Reach it with `gateway(op="call", capability="job", args=...)`. Source: [job.ts](../../src/tools/job.ts).
+
+| `runner` | What each start does |
+| --- | --- |
+| `main` | Runs `prompt` as a turn of the main conversation. |
+| `command` | Runs `argv` without a shell and outside the sandbox, and checks its output against `until`. |
+| `mcp_event` | Handles events of an MCP server. |
+
+```json
+{
+  "action": "create",
+  "runner": "main",
+  "every_ms": 30000,
+  "count": 10,
+  "timeout_ms": 60000,
+  "prompt": "Poll agent events and respond to new mentions.",
+  "allow": ["mcp_chat__poll_agent_events", "mcp_chat__send_message"]
+}
+```
+
+`allow` limits a main job to these capabilities, also at `yolo`; `allow: []` gives it none. The wording of the prompt limits nothing. To widen a job, create a new one.
+
 ### Repeat a task with /loop and the job tool
 
-To repeat a task, enter `/loop <every> <task>` in the terminal, or call the `job` capability through the gateway. A bare `/loop` lists recurring jobs, and `/loop status`, `/loop pause`, `/loop resume` and `/loop cancel` control them; `/loop cancel` without an id acts on the one active loop and asks for an id when several are active, and `--now` also aborts the current run. The notice that confirms a new loop names `/loop status`, `/loop cancel` and `--now`. The job tool's `every_ms`, `count` and `timeout_ms` bound repeated work. A main job created without `timeout_ms` gives each occurrence an hour, and a `main_turn` follow-up gets its own hour instead of a command job's 60-second poll bound; an explicit `timeout_ms` bounds both. At `yolo`, when a main job's final occurrence or a follow-up stops and no later occurrence would pick it up, PanCode queues another turn, with a transcript notice and a `turn.continued` journal record, and a stop on the default clock also writes `job.clock_resumed`. The default clock, a loop guard lock or stop (the hard tool-call ceiling included) and a failed turn each spend one of 3 continuations per job, and a failed turn waits 1, 5, then 15 minutes first, or the provider's Retry-After if that is longer. Reaching the per-turn tool budget spends none, so that job continues until the cost ceiling or the loop guard ends it. A command job with a `main_turn` follow-up that runs out of starts before its condition matches wakes the main turn once with its last poll, and spends none either. It also wakes once after 5 consecutive failed polls while the job keeps polling, and no poll runs during that turn. The footer and `/loop status` show a job's failing polls and last exit code at every autonomy level. An explicit timeout never resumes. A job command, including a `/loop --command` poll, gets the environment `bash` gets: the process environment with credentials scrubbed by the sandbox rule, connection key variables removed and `safety.sandboxPassEnv` honored, so cluster variables such as `SLURM_CONF`, `MODULEPATH` or `LD_LIBRARY_PATH` reach it. At `yolo` it also gets `GH_TOKEN` and `GITHUB_TOKEN` when they are set. A job command always runs outside the sandbox. A failed poll's summary carries its first stderr line, which `/loop status` and the footer show next to the exit code. Below `yolo`, three consecutive infrastructure failures pause a recurring job; a turn the loop guard or the tool budget stopped does not count as one. At `yolo` it backs off until its count or deadline ends it.
+`/loop <every> <task>` repeats a task in the terminal. `/loop` lists loops; `/loop status`, `pause`, `resume` and `cancel` control them, and `cancel --now` also stops the current run.
 
-A job created without `count` or `for_ms` stops after five starts. `/loop <every> --until-stopped <task>` and the job tool's `until_stopped: true` instead run a loop until you cancel it with `/loop cancel` or `/loop cancel <id> --now`, its `--until` condition matches, or the session ends. With `chat.loopsUntilStopped: true`, every loop or job created without a count or duration runs that way. Such a loop has no start count, no deadline and no continuation cap; past the 3 continuations the cap would allow, each further continuation waits 1, 5, then 15 minutes first, and one after a failed turn waits 15, so a loop guard lock on a free route does not restart the turn at once. After three consecutive infrastructure failures it backs off, up to five minutes between runs, instead of pausing; `until_stopped` cannot be combined with `count` or `for_ms`, and an explicit `until_stopped: false` overrides the setting. `/loop status` shows its runs so far. The session cost ceiling, the loop guard, each run's timeout and the pause on a permission refusal still apply. Otherwise monitoring stops at the first explicit limit reached: the start count, the `for_ms` (`--for`) deadline, a match, a stop or cancel, or the cost ceiling. `for_ms` bounds polling and follow-ups that have not started yet; a follow-up turn already running when the deadline passes keeps its own timeout and finishes. A loop that uses up its runs before its `--until` condition matches says so instead of reporting it finished. At `yolo`, a command job with an `until` and a `main_turn` follow-up that reaches its deadline before the condition matches wakes the main turn once with its last poll to report or continue; this spends no continuation and grants no further polling.
-
-To wait on several conditions, such as CI and a cluster job, give one command job `also`: up to 7 further `{argv, until}` conditions next to its own `argv` and `until`. Each condition's executable is pinned and admitted like the job's own command. Every poll, PanCode runs each command and checks each predicate itself, and the job matches only when every condition holds in the same poll, so one command saying it is done never ends the wait for the others. `timeout_ms` bounds the whole poll, and a failing condition command fails the poll. The job tool result says how many conditions the job waits on, `/loop status` lists each one, and a deadline or out-of-starts wake names the conditions the last poll saw unmet. The job tool and yolo guidance tell the agent to wire every condition this way and never leave one only in the conversation, and to use `until_stopped` for open-ended waits. `/loop --until` takes one condition. PanCode does not check that every condition you named in the conversation is wired into a job.
+- **How often.** Five starts unless `count` or `for_ms` (`--for`) says otherwise. `until_stopped: true` or `--until-stopped` runs until you cancel, a condition matches or the session ends; `chat.loopsUntilStopped: true` makes that the default.
+- **Conditions.** `until` ends a command job on a match. `also` adds up to 7 more `{argv, until}`; all must hold in the same poll. PanCode does not check that every condition you mentioned is in the job.
+- **On a match.** `on_match: "main_turn"` with `follow_up` wakes the main turn; `"notice"` posts a notice.
+- **Time.** A main job's start and a follow-up get one hour each, a command poll 60 seconds, unless `timeout_ms` is set.
+- **Failures.** Below `yolo` three infrastructure failures in a row pause the job; at `yolo`, or with `until_stopped`, it waits longer between runs. The session's cost ceiling, the loop guard and permission refusals apply always.
 
 ### Wait on an MCP event
 
-A `job` with `runner: "mcp_event"` subscribes to one event of an MCP server that offers the MCP Events extension (`io.modelcontextprotocol/events`) and starts nothing on a clock. Give it `server`, `event` and the `arguments` the event's `inputSchema` asks for; `gateway(op="find", kind="server", query=<server>)` lists the events a server offers and their delivery modes, and `pancode mcp test <server>` prints one `event` line for each. Creating or resuming the job checks that the server is trusted, that the creating turn may reach that server, that the event is listed with poll or push delivery, and that the arguments validate, and refuses otherwise. `prompt`, `argv`, `cwd`, `also` and `allow` do not apply.
-
-Each batch of arrivals is one start. `until` is checked against one occurrence's `data`, and the job matches on the first arrival whose data meets it, or on any arrival when the job has no `until`. `on_match: "main_turn"` with a `follow_up` then wakes the main turn once, with the server, event name, event id, timestamp and data (at most 8 KiB, neutralized as server text) in the turn's preamble; `on_match: "notice"` posts a transcript notice. `every_ms`, 1000 by default, is only the least spacing between starts, so a burst of arrivals wakes the turn once. `count`, `for_ms`, `until_stopped` and `timeout_ms` bound the job as they bound a command job, and an event job holds no run slot while it waits.
-
-PanCode uses push delivery (`events/stream`) when the event offers it and polls (`events/poll`) otherwise, at the server's `nextPollMs`, never faster than once a second, and again at once when the server says more are waiting. Event ids already seen are dropped, so a repeated delivery wakes nothing. A payload that does not match the event's `payloadSchema` is dropped and counted. When the server says events were lost (`truncated`), or PanCode's own buffer of 64 waiting arrivals overflows, the job posts one notice and the next wake says a gap occurred. The subscription cursor is saved with the job, at most every ten seconds, and a resumed job or a server that exits and is restarted resumes from it; a stdio stream is never ended for being quiet. A server error `NotFound`, `InvalidParams`, or `Unsupported` after the event list is read again ends the job, and `Forbidden` ends it as a permission failure; at `yolo`, an event job with a `main_turn` follow-up that ends this way wakes the turn once to say so, and `/loop status` shows the error. `ResourceExhausted` backs off and retries without failing the job. A subscription that was working and ends, because the server exited or closed the stream, subscribes again from the cursor about a second later. A connection that cannot be made backs off from one second up to five minutes, and each failed attempt is one failed run that spends a start, so below `yolo` three in a row pause the job unless it runs `until_stopped`; the first run after the subscription works again says so. Stopping or cancelling the job ends its subscription (`notifications/cancelled` for a stream). Event jobs run in the TUI and ACP sessions that own jobs; `pancode run` does not own jobs.
+`runner: "mcp_event"` waits for one event of a server that offers `io.modelcontextprotocol/events`, without polling the model. `gateway(op="find", server="<id>")` lists a server's events, and so does `pancode mcp test <id>`.
 
 ```json
 {
@@ -1265,21 +1145,4 @@ PanCode uses push delivery (`events/stream`) when the event offers it and polls 
 }
 ```
 
-A `job` with `runner: "main"` repeats its prompt on the main conversation lane. Prompt wording does not restrict capabilities. Set `allow` to an explicit list of capability names to enforce a tool boundary on every occurrence, including in YOLO:
-
-```json
-{
-  "action": "create",
-  "runner": "main",
-  "every_ms": 30000,
-  "count": 10,
-  "timeout_ms": 60000,
-  "prompt": "Poll agent events and respond to new mentions.",
-  "allow": [
-    "mcp_chat__poll_agent_events",
-    "mcp_chat__send_message"
-  ]
-}
-```
-
-Call this capability through `gateway(op="call", capability="job", args=...)`. The allowlist is saved with the job and intersected with its creator's and current host constraints. It permits the gateway transport for the named capabilities; naming `gateway` alone does not authorize the tools behind it. Shell, file, dispatch and other MCP capabilities are denied unless included, and each denial is journaled as a `tool.decided` record. `allow: []` creates a main job with no tool capabilities. The create result and `monitor(job_id=...)` show the stored allowlist. To widen a job, create a new one; resume preserves its bounds.
+`prompt`, `argv`, `cwd`, `also` and `allow` do not apply. The server must be trusted. Without `until` the first event matches. The woken turn sees the event's data, at most 8 KiB, as server text. When events were lost, the job says so. `pancode run` has no jobs.
