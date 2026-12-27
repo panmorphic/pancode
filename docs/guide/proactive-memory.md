@@ -254,12 +254,18 @@ A command that cannot fail, such as `echo`, `printf`, `true`, `ls`, `cat`,
 proves nothing and is never evidence. Source:
 `src/domains/memory/command-evidence.ts`.
 
-Retention records its bounded progress under `<stateDir>/memory/retention/`.
-A process that finds an unsettled retention can recover the completed task from
-that session's ledger. A dead extraction owner becomes pending; saved candidates
-are revalidated before retention continues. This uses the same memory route,
-deadline and evidence gate rather than making the bank durable. Source:
-`src/domains/memory/runtime.ts`.
+A completed task waits as a due entry in `<stateDir>/memory/history-review.json`,
+the same progress file Look back uses, whether Look back is on or off. The entry
+goes once the task's lessons are in the store, and the calls it covered are
+recorded there, so Look back does not pay for them again. A headless run, or a
+session that closes early, leaves its entry behind; the next attended session in
+the same repository, linked worktrees included, rebuilds the task from that
+session's ledger and reviews it. A session still open in another process keeps
+its own task, and a lock per session lets only one process review a task. A
+review that dies mid-call counts as one of the task's two attempts. When the
+store refuses the lessons, the second attempt asks the model again. At most 256
+tasks wait per repository; the oldest fall off first. Source:
+`src/domains/memory/history-review.ts` and `src/domains/memory/runtime.ts`.
 
 Retention that extracted lessons but could bind none of them to a receipt or a
 quoted source settles as `abstained` with reason `missing-source-evidence`
@@ -711,8 +717,8 @@ record carries no label and reaches every later route. `pancode memory propose
 --from-evidence` refuses the same way when the run carries a label or its
 dispatching session does. Text recorded before the label can still be filed or
 gain evidence: history review stops at the label, and a retention already
-running, an interrupted one for a task finished before the label or a record
-already filed holds only what came before it. See [Information flow](information-flow.md).
+running or a record already filed holds only what came before it. A task still
+waiting for its review when the label lands is dropped. See [Information flow](information-flow.md).
 
 A runtime notice names the selected chat fallback and its reason. Routing stays
 session-local and does not edit saved settings. Each attempted call records its
