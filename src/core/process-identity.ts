@@ -121,23 +121,6 @@ export function processAlive(pid: number): boolean {
 	}
 }
 
-/**
- * Whether the process a record names is still the one running: true while its pid lives with the same birth token,
- * false once it is gone or the pid was reused, and null for another host, which cannot be probed from here. A
- * missing token cannot disprove a live pid, the same call `liveSessionOwner` makes.
- */
-export function processIdentityAlive(identity: {
-	host: string;
-	pid: number;
-	birthToken: string | null;
-}): boolean | null {
-	if (identity.host !== hostname()) return null;
-	if (!processAlive(identity.pid)) return false;
-	if (identity.birthToken === null) return true;
-	const current = processBirthToken(identity.pid);
-	return current === null || current === identity.birthToken;
-}
-
 /** True when `birth` is a kernel-backed birth token, never null/empty or a synthetic `pid-*` fallback. */
 export function isRealBirthToken(birth: string | null | undefined): birth is string {
 	return typeof birth === "string" && birth.length > 0 && !birth.startsWith("pid-");
@@ -330,6 +313,18 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
 	return scan;
 }
 
+function locateOwner({ pid, birthToken, pidNs }: OwnerIdentity): NamespaceScan {
+	if (!pidNs || PID_NAMESPACE === null || pidNs === PID_NAMESPACE) return { visible: true, hostPid: pid };
+	return findInNamespace(pidNs, pid, birthToken);
+}
+
+/** The pid a live owner has here, checked against its birth token right before a caller signals it; null when unproven. */
+export function verifiedOwnerPid(owner: OwnerIdentity): number | null {
+	if (!isRealBirthToken(owner.birthToken) || ownerState(owner) !== "alive") return null;
+	const { hostPid } = locateOwner(owner);
+	return hostPid !== null && processBirthToken(hostPid) === owner.birthToken ? hostPid : null;
+}
+
 /**
  * Whether a recorded owner still runs: `alive`, `gone`, or `unknown` when it cannot be probed from here. Another host
  * is unknown. On this host a record from another boot is gone. A record from our own pid namespace, or one that names
@@ -342,15 +337,9 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
 export function ownerState(owner: OwnerIdentity): OwnerState {
 	if (!ownerInSameEnvironment(owner)) return "unknown";
 	if (owner.bootId && BOOT_ID !== null && owner.bootId !== BOOT_ID) return "gone";
-	let pid = owner.pid;
-	if (owner.pidNs && PID_NAMESPACE !== null && owner.pidNs !== PID_NAMESPACE) {
-		const found = findInNamespace(owner.pidNs, owner.pid, owner.birthToken);
-		if (found.hostPid === null) return found.visible ? "gone" : "unknown";
-		pid = found.hostPid;
-	} else if (processIsZombie(pid)) {
-		return "gone";
-	}
-	if (!processAlive(pid)) return "gone";
+	const { visible, hostPid: pid } = locateOwner(owner);
+	if (pid === null) return visible ? "gone" : "unknown";
+	if (!processAlive(pid) || processIsZombie(pid)) return "gone";
 	// A token that proves nothing, on either side, cannot disprove a live pid.
 	const current = processBirthToken(pid);
 	if (!isRealBirthToken(owner.birthToken) || !isRealBirthToken(current)) return "alive";

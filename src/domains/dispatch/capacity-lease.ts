@@ -210,7 +210,7 @@ export function validReservationRecord(value: unknown): value is DispatchReserva
 		Number.isInteger(record.ownerPid) &&
 		record.ownerPid > 0 &&
 		typeof record.host === "string" &&
-		typeof record.processBirthToken === "string" &&
+		(record.processBirthToken === undefined || typeof record.processBirthToken === "string") &&
 		(record.topology === "parallel" ||
 			record.topology === "detached" ||
 			record.topology === "sequential" ||
