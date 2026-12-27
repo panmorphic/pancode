@@ -270,7 +270,7 @@ PanCode's official indexes, the bundled one and the verified remote one, hold a 
 | Tier | Which packages | Installs as |
 | --- | --- | --- |
 | `core` | Bundled packages, publisher `pancode` | `trusted` |
-| `verified` | External packages that passed the full review, licence on the allowlist (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, CC-BY-4.0, CC0-1.0) | `trusted` |
+| `verified` | External packages that passed the full review, licence on the allowlist (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, CC-BY-4.0, CC0-1.0, LicenseRef-Panmorphic-1.0) | `trusted` |
 | `listed` | External packages with a valid row, a reachable commit and a matching digest | `foreign`: skills and prompts load only while `integrations.hub.trustProjectImports` is true |
 
 A licence outside the allowlist on a non-core row reads `licence: <id>` in `hub search` and the review, so it reads as a fact to check. A listing at any tier is not an endorsement, and review tier is independent of authorship `lineage`.

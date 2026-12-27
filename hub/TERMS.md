@@ -47,11 +47,11 @@ states the pack's license as an SPDX license identifier or SPDX expression, matc
 pack without a stated license is not listed.
 
 These licenses qualify a pack for the verified tier: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`,
-`MPL-2.0`, `CC-BY-4.0` and `CC0-1.0`. A pack under any other license can be listed only in the listed tier, and PanCode
-shows its license identifier plainly next to the pack, so an operator reads it before installing.
+`MPL-2.0`, `CC-BY-4.0`, `CC0-1.0` and the Panmorphic License 1.0 (`LicenseRef-Panmorphic-1.0`). A pack under any other
+license can be listed only in the listed tier, and PanCode shows its license identifier plainly next to the pack, so an
+operator reads it before installing.
 
-First-party packs are published by `pancode` under the Panmorphic License 1.0 (`LicenseRef-Panmorphic-1.0`), like the rest of
-PanCode.
+First-party packs are published by `pancode` under the Panmorphic License 1.0, like the rest of PanCode.
 
 ## Tiers
 
