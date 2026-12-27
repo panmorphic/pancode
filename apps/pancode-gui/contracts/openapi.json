@@ -14250,20 +14250,26 @@
 													"confirmValue": {
 														"type": "string"
 													},
-													"minimum": {
-														"type": "number"
-													},
-													"exclusiveMinimum": {
-														"type": "number"
-													},
-													"maximum": {
-														"type": "number"
-													},
-													"exclusiveMaximum": {
-														"type": "number"
-													},
-													"integer": {
-														"type": "boolean"
+													"range": {
+														"type": "object",
+														"properties": {
+															"whole": {
+																"type": "boolean"
+															},
+															"min": {
+																"type": "number"
+															},
+															"max": {
+																"type": "number"
+															},
+															"above": {
+																"type": "number"
+															},
+															"below": {
+																"type": "number"
+															}
+														},
+														"additionalProperties": false
 													}
 												},
 												"additionalProperties": false
@@ -14546,20 +14552,26 @@
 															"confirmValue": {
 																"type": "string"
 															},
-															"minimum": {
-																"type": "number"
-															},
-															"exclusiveMinimum": {
-																"type": "number"
-															},
-															"maximum": {
-																"type": "number"
-															},
-															"exclusiveMaximum": {
-																"type": "number"
-															},
-															"integer": {
-																"type": "boolean"
+															"range": {
+																"type": "object",
+																"properties": {
+																	"whole": {
+																		"type": "boolean"
+																	},
+																	"min": {
+																		"type": "number"
+																	},
+																	"max": {
+																		"type": "number"
+																	},
+																	"above": {
+																		"type": "number"
+																	},
+																	"below": {
+																		"type": "number"
+																	}
+																},
+																"additionalProperties": false
 															}
 														},
 														"additionalProperties": false
@@ -25044,7 +25056,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a06b2d40"
 								}
 							}
 						},
@@ -26140,7 +26152,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a06b2d40"
 								}
 							}
 						},
@@ -26409,7 +26421,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a06b2d40"
 								}
 							}
 						},
@@ -27177,7 +27189,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_a06b2d40"
 									}
 								}
 							}
@@ -27753,7 +27765,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a06b2d40"
 								}
 							}
 						},
@@ -31387,6 +31399,11 @@
 										},
 										"truncated": {
 											"type": "boolean"
+										},
+										"original": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
 										}
 									},
 									"additionalProperties": false
@@ -31477,6 +31494,9 @@
 												},
 												"kept": {
 													"$ref": "#/components/schemas/Array_d390febe"
+												},
+												"outside": {
+													"$ref": "#/components/schemas/Array_dccae6b5"
 												},
 												"refs": {
 													"type": "array",
@@ -32589,12 +32609,6 @@
 					"$ref": "#/components/schemas/Object_cacheShare_calls_compactions_9c3dc61b"
 				}
 			},
-			"Array_1f8b282d": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_admission_durationMs_heading_6dd452a0"
-				}
-			},
 			"Array_271ea871": {
 				"type": "array",
 				"items": {
@@ -32924,6 +32938,12 @@
 					"$ref": "#/components/schemas/Object_consequence_id_label_b8d509a5"
 				},
 				"maxItems": 4
+			},
+			"Array_880d8e73": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_admission_durationMs_heading_40214c10"
+				}
 			},
 			"Array_881efca5": {
 				"type": "array",
@@ -35050,7 +35070,7 @@
 										"minimum": 1
 									},
 									"item": {
-										"$ref": "#/components/schemas/Object_admission_durationMs_heading_6dd452a0"
+										"$ref": "#/components/schemas/Object_admission_durationMs_heading_40214c10"
 									}
 								},
 								"additionalProperties": false
@@ -36918,7 +36938,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_admission_durationMs_heading_6dd452a0": {
+			"Object_admission_durationMs_heading_40214c10": {
 				"type": "object",
 				"required": ["id", "turnId", "sequence", "kind", "text", "status", "origin"],
 				"properties": {
@@ -36981,6 +37001,9 @@
 					"durationMs": {
 						"type": "integer",
 						"minimum": 0
+					},
+					"notRun": {
+						"$ref": "#/components/schemas/Union_d1f282bb"
 					},
 					"admission": {
 						"type": "string",
@@ -42344,7 +42367,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_3aa3cca2": {
+			"Object_config_contextWork_fleet_a06b2d40": {
 				"type": "object",
 				"required": [
 					"id",
@@ -42377,7 +42400,7 @@
 						"minimum": 0
 					},
 					"timeline": {
-						"$ref": "#/components/schemas/Array_1f8b282d"
+						"$ref": "#/components/schemas/Array_880d8e73"
 					},
 					"timelineTruncated": {
 						"type": "boolean"
@@ -51401,6 +51424,26 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_d1f282bb": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "denied"
+					},
+					{
+						"type": "string",
+						"const": "refused"
+					},
+					{
+						"type": "string",
+						"const": "output_limit"
+					},
+					{
+						"type": "string",
+						"const": "no_checks"
 					}
 				]
 			},
