@@ -4,14 +4,16 @@ PanCode writes what each session and each worker run did to local journals under
 
 Code: `src/core/telemetry/` (events, envelope, rendering) and `src/domains/telemetry/` (journals, seals, read model, sharing).
 
-## Which telemetry command answers which question
+## Session model usage, tokens, cost and health: which command
 
 | Question | Command |
 | --- | --- |
 | What did this session or run do and cost? | `pancode telemetry inspect <session>`, or `--run <run-id>` |
 | Which model calls were made? | `pancode telemetry calls <session>`, with `--role`, `--disposition`, `--turn` |
 | What did it cost, by role, model or turn? | `pancode telemetry cost <session> --by role\|model\|turn` |
-| What did the last 30 days cost? | `pancode usage --days 30`, with `--repo <path>` for one repository |
+| Tokens, cost, models and workers of the running session? | `/usage session`, `/usage models`, `/usage workers` |
+| What did all sessions use in the last 30 days? | `pancode usage report --days 30` (`pancode usage` is the same), with `--repo <path>` for one repository |
+| How much of my subscription is left? | `/usage accounts`, or `pancode telemetry quota` for the last readings on this machine |
 | Why was the prompt cache lost? | `pancode telemetry cache <session>` |
 | Why did it stop? | `pancode telemetry why-stopped <session>` |
 | Where did the prompt tokens go? | `pancode telemetry tokens <session> --by-source` (the split is estimated) |
@@ -19,7 +21,9 @@ Code: `src/core/telemetry/` (events, envelope, rendering) and `src/domains/telem
 | What happened, in order? | `pancode telemetry timeline <session>` |
 | Where does a figure come from? | `pancode telemetry explain <ref>` |
 | What kind of work was it? | `pancode telemetry insights` ([Research insights](../guide/commands-and-modes.md#research-insights)) |
+| Which worker runs did a session start? | `pancode telemetry runs <session>` |
 | Is recording healthy? | `pancode telemetry doctor` |
+| How is the machine doing? | `/usage health`. `pancode telemetry health` shows only its own short process |
 
 `<session>` is an id or a session directory. `--json` prints the same data ACP and the GUI serve. A session's cost includes the worker runs it started.
 
@@ -82,7 +86,7 @@ A usage error exits 2. `pancode fleet verify <runId>` gives the verdict for a wo
 
 ## Share and import
 
-`pancode telemetry share` packs sealed sessions and runs into a `.tar.gz` in the current directory. It uploads nothing; `--send` prints `Report sharing is turned off in this build.` and exits 2. `--dry-run` shows what would go in. A scope still open is skipped unless you name it with `--live`.
+`pancode telemetry share` packs sealed sessions and runs into a `.tar.gz` in the current directory. It uploads nothing; `--send` prints `Report sharing is turned off in this build.` and exits 2. Choose with `--session`, `--run`, `--repo` or a time range with `--since` and `--until`. `--dry-run` shows what would go in. A scope still open is skipped unless you name it with `--live`.
 
 | `--profile` | Keeps |
 | --- | --- |
@@ -97,7 +101,7 @@ Below `research`, free text becomes `[withheld]`, and hosts, users, paths, endpo
 
 ## Retention
 
-Once a day, and with `pancode telemetry prune --apply`, PanCode removes scopes older than 90 days, then the oldest while all telemetry is over 1 GiB: first runs no kept session refers to, then sessions with their runs. No setting changes this; `--days` and `--max-gib` apply to one manual prune. Without `--apply`, `prune` only lists.
+Once a day, and with `pancode telemetry prune --apply`, PanCode removes scopes older than 90 days, then the oldest while all telemetry is over 1 GiB: first runs no kept session refers to, then sessions with their runs. No setting changes this; `--days`, `--max-gib`, `--research-days` and `--research-max-gib` apply to one manual prune. Without `--apply`, `prune` only lists.
 
 In sessions never sealed it also removes research content older than 30 days or over 4 GiB, and objects nothing refers to. Kept in any case: open or locked scopes, parents of a kept fork, runs a kept journal refers to, and sessions whose `meta.json` cannot be read.
 

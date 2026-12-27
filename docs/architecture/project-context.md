@@ -71,7 +71,7 @@ Verdicts (`verified`, `stale`, `contradicted`, `unverifiable`) are stored in `.p
 
 ## Codemap
 
-The codemap is the code index `code_nav` searches. `pancode context index` builds it without a model; `context refresh` updates it, and sessions refresh it at start and after edits. A missing, damaged or stale index does not break `code_nav`, which builds its own in memory.
+The codemap is the code index `code_nav` searches. `pancode context index` builds it without a model; `pancode context refresh` updates it, with `--wiki` the wiki too, and sessions refresh it at start and after edits. A missing, damaged or stale index does not break `code_nav`, which builds its own in memory.
 
 - Files over 2 MiB get no symbols. Files over 512 Ki characters, and files whose parse takes over a second, are read by line patterns instead of a parser.
 - Grammars for Ruby and C# are downloaded the first time such a file is indexed and checked by SHA-256. When that fails, symbols may be incomplete, the result says so, and PanCode tries again after 10 minutes.

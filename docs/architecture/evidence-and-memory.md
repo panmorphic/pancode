@@ -90,11 +90,11 @@ Output of `bash`, `run_script` and operator shell lines is masked before the mod
 | `promote --from-handoff <path> [--entry <id>] --scope <scope>` | Creates unapproved records from a handoff snapshot |
 | `approve <id>` | Approves and clears regressions |
 | `reject <id>` | Clears the approval and marks the record rejected |
-| `forget <id>...` | Removes; `--after 7d` sets an expiry, `--into "<text>"` replaces several with one, `--purge` deletes without undo |
+| `forget <id>...` | Removes; `--after 7d` sets an expiry, `--into "<text>"` replaces several with one, `--purge` deletes without undo, `--reason <text>` goes into the log |
 | `undo <decisionId>` | Reverses that decision within 30 days; `log` shows the ids |
 | `log` | Every decision made on records |
 | `consolidate [--distill]` | [Tidies the store](../guide/proactive-memory.md#consolidate-the-store) |
-| `scratchpad list\|export\|clear` | The [repository scratchpad](../guide/proactive-memory.md#repository-working-scratchpad) |
+| `scratchpad list\|export\|clear` | The [repository scratchpad](../guide/proactive-memory.md#repository-working-scratchpad); `clear` takes `--id <id>`, `--key <key>`, or `--yes` for all |
 
 Usage errors exit 2, other failures 1.
 

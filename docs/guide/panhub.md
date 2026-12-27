@@ -19,7 +19,7 @@ pancode hub install plugin:hpc --project --dry-run # show the plan only
 pancode hub install plugin:hpc --project           # this project; default is --user
 ```
 
-`pancode hub --help` lists all commands and filters. A running session picks a change up after `/reload hub`; an extension needs `/reload`.
+`pancode hub components` lists every skill, agent, prompt and playbook you can use now, also those that belong to no package, with the command that starts each; `--kind` and `--source` filter. `pancode hub search` filters with `--kind`, `--domain`, `--lineage` and `--provides`. `pancode hub --help` lists the rest. A running session picks a change up after `/reload hub`; an extension needs `/reload`.
 
 - Packages a package requires are installed first, in the same scope. A missing one is refused with `hub_requirement_missing`, a disabled or broken one with `hub_requirement_inactive`.
 - An installed package is not overwritten without `--force`, which keeps your edited files in a recovery folder. `--force` does not accept content that differs from the catalog's checksum.

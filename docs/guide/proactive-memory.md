@@ -9,7 +9,7 @@ PanCode remembers three things: what you tell it to remember, what happens in th
 | See lessons, this task's bank, review candidates, forgotten records and diagnostics | `/memory` (tabs Lessons, This task, Review, Forgotten, Diagnostics) |
 | Remember or forget something | `/remember <text>`, `/forget <text>`, or say it (below) |
 | Propose a bank entry as a lasting lesson | `/memory`, select a row, then `p` for this repository or `g` for all projects |
-| List, approve, reject or forget records | `pancode memory list`, `approve <id>`, `reject <id>`, `forget <id>` |
+| List, approve, reject or forget records | `pancode memory list`, `pancode memory approve <id>`, `pancode memory reject <id>`, `pancode memory forget <id>` with `--reason <text>` |
 | Undo a forget, or see past decisions | `pancode memory undo <decisionId>`, `pancode memory log` |
 | Tidy the store | `pancode memory consolidate` |
 | Take over the task memory of the newest handoff | `/memory seed` |
@@ -81,9 +81,9 @@ With `context.memory.surfaces.lessons: side` (the default), PanCode reviews a ta
 
 A task whose review did not happen, for example in a headless run, waits in `<stateDir>/memory/history-review.json` for the next attended session in that repository. At most 256 wait.
 
-### When a note becomes a lesson
+### Memory promotion: when a note becomes a lesson
 
-A command or fix note becomes a lesson of its repository after two other sessions demonstrated its current wording and none contradicted it. For a plain command note, a session that had already been shown the note does not count. Everything else waits for `pancode memory approve <id>`:
+PanCode promotes a note by itself when sessions prove it, and you promote one with `pancode memory approve <id>`. A command or fix note becomes a lesson of its repository after two other sessions demonstrated its current wording and none contradicted it. For a plain command note, a session that had already been shown the note does not count. Everything else waits for `pancode memory approve <id>`:
 
 - global, runtime and agent scope, and procedural entries;
 - notes with only a source quote or no evidence;
