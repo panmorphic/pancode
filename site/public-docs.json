@@ -30,7 +30,7 @@
 		"title": "Show me around",
 		"group": "Start",
 		"excerpt": "Ask PanCode to walk you through itself, one stop at a time.",
-		"description": "Ask PanCode to show you around in your own words: it checks its live settings, asks what you want, and shows one stop at a time.",
+		"description": "Two ways to learn PanCode from inside: the four cards of /tour, or a conversation in which Panos shows one stop at a time.",
 		"summary": "show-me-around.md"
 	},
 	{
@@ -38,9 +38,18 @@
 		"source": "docs/guide/commands-and-modes.md",
 		"title": "Commands and shortcuts",
 		"group": "Everyday use",
-		"excerpt": "Navigate the terminal, choose models, and control a session.",
-		"description": "Navigate the terminal, choose models, and control a session: launch flags, everyday slash commands, and the keys worth learning first.",
+		"excerpt": "What the terminal shows, which command does what, and the keys to learn first.",
+		"description": "Use the PanCode terminal: what the screen shows, slash commands by task, keys worth learning, how to steer a running turn, and how to leave.",
 		"summary": "commands.md"
+	},
+	{
+		"path": "guide/keyboard-and-terminals.md",
+		"source": "docs/guide/keyboard-and-terminals.md",
+		"title": "Keyboard and terminals",
+		"group": "Everyday use",
+		"excerpt": "Fix shortcuts that do nothing, on a Mac, in VS Code, in tmux and on other keyboard layouts.",
+		"description": "What to do when a PanCode shortcut does nothing: the Ctrl+G menu, Option on a Mac, VS Code, tmux, other layouts, and changing a key.",
+		"summary": "keyboard.md"
 	},
 	{
 		"path": "guide/tool-usage.md",
