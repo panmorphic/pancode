@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type CommandSpec, defineCommandSpec, type FlagDeclarations, type PositionalDeclaration } from "../lib/help.js";
+import { defineCommandSpec, defineLeaf } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["extensions"],
@@ -11,22 +11,9 @@ export const spec = defineCommandSpec({
 const json = { json: { kind: "boolean" } } as const;
 const path = [{ name: "path" }] as const;
 
-const leaf = <
-	const P extends readonly [string, ...string[]],
-	const O extends readonly PositionalDeclaration[],
-	const F extends FlagDeclarations,
->(
-	path: P,
-	positionals: O,
-	flags: F,
-	summary: string,
-	effects?: CommandSpec["effects"],
-) =>
-	defineCommandSpec({ path, summary, hidden: false, positionals, flags, ...(effects !== undefined ? { effects } : {}) });
-
 /** Every extensions leaf in the order `pancode extensions --help` lists them; `--help --all` and `help --json` read these. */
 export const leaves = [
-	leaf(
+	defineLeaf(
 		["extensions", "init"],
 		[{ name: "id" }],
 		{
@@ -35,16 +22,16 @@ export const leaves = [
 		},
 		"scaffold a new extension directory",
 	),
-	leaf(["extensions", "discover"], path, json, "scan a package directory or its children for extension manifests"),
-	leaf(["extensions", "validate"], path, json, "run an extension's startup registration check", ["read"]),
-	leaf(["extensions", "test"], path, {}, "run an extension package's tests", ["read", "write-local", "network"]),
-	leaf(
+	defineLeaf(["extensions", "discover"], path, json, "scan a package directory or its children for extension manifests"),
+	defineLeaf(["extensions", "validate"], path, json, "run an extension's startup registration check", ["read"]),
+	defineLeaf(["extensions", "test"], path, {}, "run an extension package's tests", ["read", "write-local", "network"]),
+	defineLeaf(
 		["extensions", "run"],
 		[{ name: "id" }, { name: "command" }, { name: "argument", optional: true, variadic: true }],
 		json,
 		"invoke an installed extension's operator command",
 	),
-	leaf(
+	defineLeaf(
 		["extensions", "services"],
 		[{ name: "id" }],
 		{

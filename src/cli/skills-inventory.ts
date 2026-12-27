@@ -18,7 +18,7 @@ import {
 	skillCatalogValidity,
 } from "../domains/hub/index.js";
 import { readCommand } from "./lib/flags.js";
-import { type CommandSpec, leafSpec } from "./lib/help.js";
+import { leafSpec } from "./lib/help.js";
 import { formatSkillTable } from "./skills.js";
 import { leaves as hubLeaves } from "./specs/hub.js";
 
@@ -214,9 +214,9 @@ function printHumanInventory(all: boolean): number {
 }
 
 export function runSkillsInventory(args: ReadonlyArray<string>): number {
-	const command = readCommand<CommandSpec>(leafSpec(hubLeaves, "hub inventory"), args, INVENTORY_HELP);
+	const command = readCommand(leafSpec(hubLeaves, "hub inventory"), args, INVENTORY_HELP);
 	if (typeof command === "number") return command;
-	const { json, all } = command.flags as { json?: boolean; all?: boolean };
+	const { json, all } = command.flags;
 	if (json) {
 		process.stdout.write(`${JSON.stringify(skillsInventorySnapshot(), null, 2)}\n`);
 		return 0;

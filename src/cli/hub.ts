@@ -81,7 +81,7 @@ import { createProcessJournal } from "../domains/telemetry/process-journal.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import { readCommand } from "./lib/flags.js";
-import { type CommandSpec, helpRequested } from "./lib/help.js";
+import { helpRequested } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { leaves as hubLeaves } from "./specs/hub.js";
 import { terminalColumns, truncate, wrapPlain } from "./text-layout.js";
@@ -164,7 +164,7 @@ type ProvidesFilter = HubComponentKind | "mcp";
 /** What a hub command was given; its spec already refused every flag and value it does not take. */
 interface Parsed {
 	command: string;
-	positional: readonly string[];
+	positional: ReadonlyArray<string | undefined>;
 	scope?: PluginScope;
 	kind?: string;
 	domain?: HubDomain;
@@ -186,26 +186,20 @@ function parse(command: string, args: ReadonlyArray<string>): Parsed | number {
 		writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: args.includes("--json") });
 		return EXIT_CODES.notStarted;
 	}
-	const read = readCommand<CommandSpec>(leaf, args.slice(words.length - 1), HELP);
+	const read = readCommand(leaf, args.slice(words.length - 1), HELP);
 	if (typeof read === "number") return read;
-	const flags = read.flags as Pick<Parsed, "kind" | "domain" | "lineage" | "provides" | "source" | "from"> &
-		Record<string, string | boolean | undefined>;
-	const { kind, domain, lineage, provides, source, from } = flags;
-	const scope: PluginScope | undefined = flags.user ? "user" : flags.project ? "project" : undefined;
+	const given: Partial<Omit<Parsed, "dryRun">> & { user?: boolean; project?: boolean; "dry-run"?: boolean } = read.flags;
+	const { user, project, "dry-run": dryRun = false, all = false, force = false, json = false, ...filters } = given;
+	const scope: PluginScope | undefined = user ? "user" : project ? "project" : undefined;
 	return {
+		...filters,
 		command,
 		positional: read.positional,
 		...(scope !== undefined ? { scope } : {}),
-		...(kind !== undefined ? { kind } : {}),
-		...(domain !== undefined ? { domain } : {}),
-		...(lineage !== undefined ? { lineage } : {}),
-		...(provides !== undefined ? { provides } : {}),
-		...(source !== undefined ? { source } : {}),
-		...(from !== undefined ? { from } : {}),
-		all: flags.all === true,
-		force: flags.force === true,
-		json: flags.json === true,
-		dryRun: flags["dry-run"] === true,
+		all,
+		force,
+		json,
+		dryRun,
 	};
 }
 

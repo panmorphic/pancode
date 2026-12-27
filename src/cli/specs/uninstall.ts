@@ -11,7 +11,11 @@ export const spec = defineCommandSpec({
 		"keep-package": { kind: "boolean" },
 		"keep-config": { kind: "boolean" },
 		"keep-data": { kind: "boolean" },
-		inactive: { kind: "boolean" },
+		/** Keeps this installation, its config and its data by itself. */
+		inactive: {
+			kind: "boolean",
+			conflicts: ["--keep-binary", "--keep-package", "--keep-config", "--keep-data"],
+		},
 		"dry-run": { kind: "boolean" },
 		yes: { kind: "boolean", short: "y" },
 		json: { kind: "boolean" },

@@ -128,7 +128,7 @@ type Verb = (typeof tasksLeaves)[number]["path"][1];
 type TaskLeaf<V extends Verb> = Extract<(typeof tasksLeaves)[number], { readonly path: readonly ["tasks", V] }>;
 type TaskCommand<V extends Verb> = Exclude<ReturnType<typeof readCommand<TaskLeaf<V>>>, number>;
 
-/** What each verb does with its arguments once they are read. Without `hand` and `unblock` an odd id is not found. */
+/** What each verb does with its arguments once they are read. `done` and `remove` leave an odd id to the store. */
 const VERBS: { readonly [V in Verb]: (store: UserTasksStore, command: TaskCommand<V>, json: boolean) => void } = {
 	list: (store, { flags }, json) => printList(store.snapshot(), flags.all === true, json),
 	add: (store, { flags, positional }, json) => {

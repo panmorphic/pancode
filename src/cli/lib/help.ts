@@ -237,6 +237,20 @@ export function defineCommandSpec<const S extends CommandSpec>(spec: S): S & { r
 	return Object.freeze({ ...spec, usage: spec.usage ?? renderUsage(spec) });
 }
 
+/** One visible command of a group, with what it takes given in reading order. */
+export const defineLeaf = <
+	const P extends CommandSpec["path"],
+	const O extends readonly PositionalDeclaration[],
+	const F extends FlagDeclarations,
+>(
+	path: P,
+	positionals: O,
+	flags: F,
+	summary = "",
+	effects?: CommandSpec["effects"],
+) =>
+	defineCommandSpec({ path, summary, hidden: false, positionals, flags, ...(effects !== undefined ? { effects } : {}) });
+
 type Words<P extends string> = P extends `${infer Head} ${infer Tail}` ? readonly [Head, ...Words<Tail>] : readonly [P];
 
 /** The leaf at a space-joined command path, failing loudly if renamed or omitted. */
