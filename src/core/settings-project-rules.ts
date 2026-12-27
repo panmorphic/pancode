@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What a project's settings files may do, read from the `project`, `strictness`, `limitless` and `userKeys` facts of
- * the schema. A repository may ask for more care than the user's own settings and never for less, and it cannot
+ * What a project's settings files may do, read from the `project`, `strictness`, `limitless`, `userKeys` and
+ * `entryRules` facts of the schema. A repository may ask for more care than the user's own settings and never for less, and it cannot
  * describe the user's machine, money or consent (R2-safety-secrets-19).
  */
 
@@ -50,7 +50,20 @@ function hasRule(node: SettingsNode): boolean {
 	return "fields" in node ? Object.values(node.fields).some(hasRule) : node.userKeys !== undefined;
 }
 
-type Refuse = (path: string, message: string) => void;
+/** A list entry's id as the validator reads it. */
+export const entryId = (entry: unknown): string | undefined =>
+	isRecord(entry) && typeof entry.id === "string" ? entry.id.trim() : undefined;
+
+/** The ids of the list at `path` in one settings document. */
+export function entryIds(document: unknown, path: string): Set<string | undefined> {
+	const list = getAtPath(document, path);
+	const ids = new Set(Array.isArray(list) ? list.map(entryId) : []);
+	ids.delete(undefined);
+	return ids;
+}
+
+/** `notice` marks a refusal that is no fault of the file. */
+type Refuse = (path: string, message: string, notice?: true) => void;
 
 /** `blob`, one project file, without what the schema's rules refuse; each refused value is reported once. */
 export function applyProjectRules(
@@ -59,23 +72,55 @@ export function applyProjectRules(
 	user: Record<string, unknown> | undefined,
 	refuse: Refuse,
 ): Record<string, unknown> {
-	const keepLeaf = (leaf: SettingsLeafNode, path: string, value: unknown, rule: ProjectRule | undefined): unknown => {
-		if (leaf.userKeys !== undefined && Array.isArray(value)) return value.map(entryWithout(leaf.userKeys, path, refuse));
+	/** `at` is where the file holds the value, when an entry's field follows the rule of the setting at `path`. */
+	const keepLeaf = (
+		leaf: SettingsLeafNode,
+		path: string,
+		value: unknown,
+		rule: ProjectRule | undefined,
+		at = path,
+	): unknown => {
+		if (leaf.userKeys !== undefined && Array.isArray(value)) return keepEntries(leaf, path, value, rule);
 		if (rule === undefined) return value;
 		const { parsed, problem } = checkSetting(leaf, path, value);
 		// Left in, it would put the default in place of the user's value. A list with one bad entry keeps the others.
-		if (problem !== undefined && parsed === null) return void refuse(path, problem);
+		if (problem !== undefined && parsed === null) return void refuse(at, problem);
 		if (rule === "any" || rule === "tracked") return value;
 		if (rule === "strictest") {
 			if (looseness(leaf, parsed) === 0) return value;
-			return void refuse(path, `a project may only set this to ${describe((leaf.strictness as readonly unknown[])[0])}`);
+			return void refuse(at, `a project may only set this to ${describe((leaf.strictness as readonly unknown[])[0])}`);
 		}
 		const own = checkSetting(leaf, path, getAtPath(user, path) ?? leaf.default ?? null);
-		if (own.problem !== undefined)
-			return void refuse(path, "your own setting is not valid, so nothing counts as tighter");
-		if (parsed === leaf.limitless) return void refuse(path, "a project may not turn a limit off");
+		if (own.problem !== undefined) return void refuse(at, "your own setting is not valid, so nothing counts as tighter");
+		if (parsed === leaf.limitless) return void refuse(at, "a project may not turn a limit off");
 		if (!looserThan(path, own.parsed, parsed)) return value;
-		return void refuse(path, `a project may only tighten your own setting, which is ${describe(own.parsed)}`);
+		return void refuse(at, `a project may only tighten your own setting, which is ${describe(own.parsed)}`);
+	};
+	/** A list without the entries the user's own list holds, and each entry without what only the user sets in it. */
+	const keepEntries = (leaf: SettingsLeafNode, path: string, list: unknown[], rule?: ProjectRule): unknown[] => {
+		const taken = rule === "adds" ? entryIds(user, path) : new Set();
+		return list.flatMap((entry, index) => {
+			if (!isRecord(entry)) return [entry];
+			const at = `${path}[${index}]`;
+			const id = entryId(entry);
+			if (taken.has(id)) {
+				refuse(`${at}.id`, `'${id}' is in your own settings, and yours stays`, true);
+				return [];
+			}
+			const own = { ...entry };
+			for (const userKey of leaf.userKeys ?? []) {
+				const [key, value] = typeof userKey === "string" ? [userKey] : userKey;
+				if (!Object.hasOwn(own, key) || (value !== undefined && own[key] !== value)) continue;
+				refuse(`${at}.${key}`, `${value ?? key} is set only in user settings`);
+				delete own[key];
+			}
+			for (const [key, setting] of Object.entries(leaf.entryRules ?? {})) {
+				const like = settingsLeaf(setting);
+				if (like === undefined || !Object.hasOwn(own, key)) continue;
+				if (keepLeaf(like, setting, own[key], settingsProjectRule(setting), `${at}.${key}`) === undefined) delete own[key];
+			}
+			return [own];
+		});
 	};
 	const keepMap = (node: SettingsMapNode, path: string, value: unknown, inherited?: ProjectRule): unknown => {
 		if (!isRecord(value)) {
@@ -99,18 +144,3 @@ export function applyProjectRules(
 	};
 	return (keepMap(SETTINGS_SCHEMA, "", blob) ?? {}) as Record<string, unknown>;
 }
-
-/** One list entry without what only the user sets, such as `trustedUnmediated` on a connection. */
-const entryWithout =
-	(keys: NonNullable<SettingsLeafNode["userKeys"]>, path: string, refuse: Refuse) =>
-	(entry: unknown, index: number): unknown => {
-		if (!isRecord(entry)) return entry;
-		const own = { ...entry };
-		for (const userKey of keys) {
-			const [key, value] = typeof userKey === "string" ? [userKey] : userKey;
-			if (!Object.hasOwn(own, key) || (value !== undefined && own[key] !== value)) continue;
-			refuse(`${path}[${index}].${key}`, `${value ?? key} is set only in user settings`);
-			delete own[key];
-		}
-		return own;
-	};

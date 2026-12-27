@@ -19,7 +19,8 @@
  * Merge semantics, documented and explicit: objects deep-merge key by key;
  * arrays and scalars replace wholesale (a later layer's array wins entirely).
  * Replacing arrays keeps the result predictable and avoids ambiguous element
- * identity. Reads are best-effort: a missing file is skipped, and a malformed
+ * identity. A list whose schema rule is `adds` is the exception: the user's
+ * entries stay, and those of the last project file to set it follow. Reads are best-effort: a missing file is skipped, and a malformed
  * file degrades to the lower layers with an issue rather than throwing.
  */
 
@@ -62,7 +63,7 @@ import { parseRouteTable, type RouteLayer } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import type { HomeReadList, SandboxMode } from "./sandbox/types.js";
-import { getAtPath, settingPathSegments } from "./session-routing.js";
+import { getAtPath, setAtPath, settingPathSegments } from "./session-routing.js";
 import type { SettingsDocumentRead, SettingsTextRead } from "./settings-document.js";
 import {
 	attachSettingsIssueLocations,
@@ -77,7 +78,8 @@ import {
 	yamlErrorSummary,
 } from "./settings-issues.js";
 import { formatSettingsLayerIssue } from "./settings-layer-diagnostics.js";
-import { applyProjectRules } from "./settings-project-rules.js";
+import { applyProjectRules, entryId, entryIds } from "./settings-project-rules.js";
+import { SETTINGS_LEAVES } from "./settings-schema.js";
 import { validateSettings } from "./settings-validate.js";
 import { filterKnownAgentRouteTable, knownAgentsCacheKey } from "./settings-validate-sections.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -154,6 +156,14 @@ export interface LayeredSettings {
 // stray secrets. Stripped from project layers with a diagnostic.
 const CREDENTIAL_KEYS: ReadonlySet<string> = new Set(["auth", "apikey", "api_key", "token", "secret", "password"]);
 
+/** The lists a project adds entries to and never replaces. */
+const ADDED_LISTS: readonly string[] = SETTINGS_LEAVES.flatMap(({ path, node }) =>
+	node.project === "adds" ? [path] : [],
+);
+
+const entriesAt = (settings: PancodeSettings, list: string) =>
+	getAtPath(settings, list) as ReadonlyArray<{ readonly id: string }>;
+
 function settingPath(segments: readonly string[]): string {
 	return segments.reduce(
 		(path, key) => (/^[\w-]+$/u.test(key) ? `${path ? `${path}.` : ""}${key}` : `${path}[${JSON.stringify(key)}]`),
@@ -188,6 +198,8 @@ interface RawLayer {
 	path: string;
 	blob: Record<string, unknown> | undefined;
 	text?: string;
+	/** A project file's settings before the project rules took anything out. */
+	written?: Record<string, unknown> | undefined;
 }
 
 function rawLayerGraphIssue(value: unknown): { path: string; message: string } | undefined {
@@ -464,7 +476,7 @@ function addProjectConfine(blob: Record<string, unknown>, below: unknown): Recor
 
 /**
  * Deep-merge raw layer blobs in precedence order, recording the origin that last
- * set each leaf. Objects recurse; arrays and scalars replace.
+ * set each leaf. Objects recurse; arrays and scalars replace. The user's layer comes first.
  */
 function mergeLayersWithSources(layers: ReadonlyArray<RawLayer>): {
 	merged: Record<string, unknown>;
@@ -475,6 +487,12 @@ function mergeLayersWithSources(layers: ReadonlyArray<RawLayer>): {
 	for (const layer of layers) {
 		if (layer.blob === undefined) continue;
 		mergeInto(merged, layer.blob, layer.origin, [], sources);
+	}
+	for (const list of ADDED_LISTS) {
+		const own = getAtPath(layers[0]?.blob, list);
+		const added = getAtPath(merged, list);
+		if (sources[list] === "user" || !Array.isArray(own) || !Array.isArray(added)) continue;
+		setAtPath(merged as unknown as PancodeSettings, list, [...own, ...added]);
 	}
 	return { merged, sources };
 }
@@ -551,7 +569,9 @@ function cleanProjectLayer(
 	userBlob: Record<string, unknown> | undefined,
 	below: Record<string, unknown> | undefined = userBlob,
 ): Record<string, unknown> {
-	const ruled = applyProjectRules(blob, origin, userBlob, (path, message) => issues.push({ origin, path, message }));
+	const ruled = applyProjectRules(blob, origin, userBlob, (path, message, notice) =>
+		issues.push({ origin, path, message, ...(notice ? { notice } : {}) }),
+	);
 	const priced = stripProjectPricing(stripProjectJudgeRoutes(ruled, origin, issues, userBlob), origin, issues);
 	const confined = addProjectConfine(
 		priced,
@@ -591,7 +611,7 @@ function prepareProjectLayers(
 			issues.push({ origin, path, message: projectSurfaceTrustNotice(snapshot, file.path) });
 			return { origin, path, blob: undefined };
 		}
-		return { ...raw, blob };
+		return { ...raw, blob, written: raw.blob };
 	};
 	const project = readProjectLayer("project", projectFile, snapshot.files[0]);
 	const local = readProjectLayer("project.local", localFile, snapshot.files[1], project.blob);
@@ -800,13 +820,27 @@ function validateLayerStack(
 		}
 		return locators.get(origin)?.(path);
 	};
+	/** The layer an issue belongs to, and its path in that layer's file, whose list lacks the user's entries. */
+	const placeOf = (path: string): { origin: SettingsOrigin; path: string } => {
+		const origin = settingsSourceFor(sources, path);
+		const list = ADDED_LISTS.find((list) => path.startsWith(`${list}[`));
+		const written = list === undefined ? undefined : getAtPath(layersByOrigin.get(origin)?.written, list);
+		if (list === undefined || !Array.isArray(written)) return { origin, path };
+		const [index = "", ...field] = path.slice(list.length + 1).split("]");
+		const own = getAtPath(user.blob, list);
+		const added = Number(index) - (Array.isArray(own) ? own.length : 0);
+		if (added < 0) return { origin: "user", path };
+		const ids = entryIds(user.blob, list);
+		const entry = written.filter((entry) => !ids.has(entryId(entry)))[added];
+		return { origin, path: `${list}[${written.indexOf(entry)}]${field.join("]")}` };
+	};
 	for (const issue of validation.issues) {
 		if (downgraded.has(issue.path)) continue;
-		const origin = settingsSourceFor(sources, issue.path);
-		const line = (issue.kind ?? "schema") === "schema" ? lineFor(origin, issue.path) : undefined;
+		const { origin, path } = placeOf(issue.path);
+		const line = (issue.kind ?? "schema") === "schema" ? lineFor(origin, path) : undefined;
 		issues.push({
 			origin,
-			path: issue.path,
+			path,
 			message: issue.message,
 			...(issue.unknownConnection !== undefined ? { unknownConnection: issue.unknownConnection } : {}),
 			...(issue.notice ? { notice: true } : {}),
@@ -829,6 +863,15 @@ function validateLayerStack(
 			pruneSources(sources, path);
 			recordSources(effective, settingPathSegments(path), "built-in", sources);
 		}
+	}
+	for (const list of ADDED_LISTS) {
+		const origin = sources[list];
+		if (origin === undefined || !origin.startsWith("project")) continue;
+		const own = entryIds(user.blob, list);
+		const origins = entriesAt(validation.settings, list).map(({ id }) => (own.has(id) ? "user" : origin));
+		if (!origins.includes("user")) continue;
+		if (!origins.includes(origin)) sources[list] = "user";
+		else for (const [index, entryOrigin] of origins.entries()) sources[`${list}.${index}`] = entryOrigin;
 	}
 	const externalAgentIds = new Set(validation.settings.integrations.externalAgents.entries.map((entry) => entry.id));
 	const routeLayers = buildPerOriginRouteLayers(
@@ -1090,6 +1133,41 @@ function assertUserDocumentStandsAlone(
 	);
 }
 
+/** `settings` without the entries another file holds, which a save must not copy into its own. */
+function withoutEntries(settings: PancodeSettings, foreign: (list: string, id: string) => boolean): PancodeSettings {
+	const own = structuredClone(settings);
+	for (const list of ADDED_LISTS)
+		setAtPath(
+			own,
+			list,
+			entriesAt(own, list).filter(({ id }) => !foreign(list, id)),
+		);
+	return own;
+}
+
+/**
+ * Whether the layers give what a change asked for. A list a project adds to counts by id, because each file's entries
+ * stand together, and an entry the change left alone may follow a default it changed.
+ */
+function givesWanted(final: PancodeSettings, wanted: PancodeSettings, before: PancodeSettings): boolean {
+	const expected = structuredClone(wanted);
+	for (const list of ADDED_LISTS) {
+		const asked = new Map(entriesAt(wanted, list).map((entry) => [entry.id, entry]));
+		const had = new Map(entriesAt(before, list).map((entry) => [entry.id, entry]));
+		const now = entriesAt(final, list);
+		if (now.length !== asked.size) return false;
+		setAtPath(
+			expected,
+			list,
+			now.map((entry) => {
+				const want = asked.get(entry.id);
+				return want !== undefined && settingsValuesEqual(want, had.get(entry.id)) ? entry : want;
+			}),
+		);
+	}
+	return settingsValuesEqual(final, expected);
+}
+
 /**
  * Atomically persist a mutation of the effective workspace settings into the
  * user layer. The candidate user document is re-layered with the same project
@@ -1121,16 +1199,20 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 		const candidateValidation = validateSettings(JSON.parse(JSON.stringify(next)));
 		if (candidateValidation.issues.length > 0) throw new SettingsChangeError(candidateValidation.issues);
 
-		const nextSaved = applySettingsDelta(saved, before, candidateValidation.settings);
+		const wanted = candidateValidation.settings;
+		const own = (settings: PancodeSettings) =>
+			withoutEntries(settings, (list, id) => entryIds(before, list).has(id) && !entryIds(saved, list).has(id));
+		const nextSaved = applySettingsDelta(saved, own(before), own(wanted));
 		assertUserDocumentStandsAlone(nextSaved, cwd, standingNotices);
 		const finalIssues: SettingsLayerIssue[] = [];
 		const final = validateLayerStack(
 			{ origin: "user", path: settingsPath(), blob: isRecord(nextSaved) ? nextSaved : {} },
-			prepared,
+			// What the project may set follows the user's settings, so its layers are read against the changed ones.
+			prepareProjectLayers(cwd, finalIssues, isRecord(nextSaved) ? nextSaved : undefined),
 			finalIssues,
 			thread,
 		).settings;
-		if (!settingsValuesEqual(final, candidateValidation.settings)) {
+		if (!givesWanted(final, wanted, before)) {
 			throw new Error("a higher-precedence project setting prevents this settings update");
 		}
 		committed = final;
@@ -1219,12 +1301,14 @@ export function updateProjectLocalSettings(
 		const current = layered.settings;
 		const candidate = structuredClone(current);
 		const next = mutate(candidate) ?? candidate;
-		const validation = validateSettings(JSON.parse(JSON.stringify(next)));
-		if (validation.issues.length > 0) throw new SettingsChangeError(validation.issues);
-		const delta = applySettingsDelta(readBlob(), current, validation.settings);
-		const saved = options.pin !== undefined ? pinSettingsLeaf(delta, validation.settings, options.pin) : delta;
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
+		const isUsers = (list: string, id: string) => entryIds(user.blob, list).has(id);
+		const validation = validateSettings(JSON.parse(JSON.stringify(next)));
+		if (validation.issues.length > 0) throw new SettingsChangeError(validation.issues);
+		const wanted = validation.settings;
+		const delta = applySettingsDelta(readBlob(), withoutEntries(current, isUsers), withoutEntries(wanted, isUsers));
+		const saved = options.pin !== undefined ? pinSettingsLeaf(delta, wanted, options.pin) : delta;
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
 		const candidateIssues: SettingsLayerIssue[] = [];
@@ -1235,25 +1319,26 @@ export function updateProjectLocalSettings(
 			user.blob,
 			prepared.project.blob,
 		);
-		if (candidateIssues.length > 0) throw new SettingsChangeError(candidateIssues);
+		const refused = candidateIssues.filter((issue) => !issue.notice);
+		if (refused.length > 0) throw new SettingsChangeError(refused);
 		stackIssues.push(...userIssues);
 		const final = validateLayerStack(
 			user,
 			{
 				...prepared,
-				local: { origin: "project.local", path: file, blob: strippedLocal },
+				local: { origin: "project.local", path: file, blob: strippedLocal, written: saved as Record<string, unknown> },
 			},
 			stackIssues,
 			threadLayerSource?.() ?? null,
 		).settings;
 		const brought = stackIssues.filter((issue) => !issue.notice);
 		if (brought.length > 0) throw layerRefusal(layered.layers, brought);
-		if (!settingsValuesEqual(final, validation.settings)) {
+		if (!givesWanted(final, wanted, current)) {
 			throw new Error("project settings save would not produce the requested effective settings");
 		}
 		commit(saved);
 		const committed = readStrictLayeredSettings(cwd).settings;
-		if (!settingsValuesEqual(committed, validation.settings)) {
+		if (!settingsValuesEqual(committed, final)) {
 			throw new Error("project settings save was overridden by another settings layer");
 		}
 		return committed;

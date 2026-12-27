@@ -22,7 +22,7 @@ export function projectSettingsRows(settings: unknown, sources: Record<string, S
 			"",
 		);
 		// Object parents are also present in sources; they do not set absent default children.
-		// Arrays replace wholesale, so their origin applies to every contained leaf.
+		// An array's origin applies to every contained leaf, unless its entries have origins of their own.
 		const source = sources[key] ?? arrayOrigin ?? "built-in";
 		if (segments.some((part) => privateSegment.test(part) || secretSuffix.test(part))) {
 			rows.push({ key, source, value: "[redacted]", redacted: true });
@@ -32,7 +32,8 @@ export function projectSettingsRows(settings: unknown, sources: Record<string, S
 			const entries = Object.entries(value);
 			if (!entries.length) rows.push({ key, source, value: Array.isArray(value) ? [] : {}, redacted: false });
 			else
-				for (const [child, item] of entries) visit(item, [...segments, child], Array.isArray(value) ? source : arrayOrigin);
+				for (const [child, item] of entries)
+					visit(item, [...segments, child], Array.isArray(value) || arrayOrigin ? source : undefined);
 			return;
 		}
 		if (typeof value === "string") {

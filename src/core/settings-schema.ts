@@ -155,10 +155,10 @@ export type SettingsCheck =
 
 /**
  * `user`: nothing, only user settings set it. `tracked`: only the project's tracked file sets it. `stricter`: a value no
- * looser than the user's own. `strictest`: only the strictest value, whatever the user's is. `any`: every value of
- * the right type.
+ * looser than the user's own. `strictest`: only the strictest value, whatever the user's is. `adds`: list entries after
+ * the user's own, under ids the user's list does not hold. `any`: every value of the right type.
  */
-export type ProjectRule = "user" | "tracked" | "stricter" | "strictest" | "any";
+export type ProjectRule = "user" | "tracked" | "stricter" | "strictest" | "adds" | "any";
 
 interface NodeFacts {
 	readonly kind?: ChangeKind;
@@ -193,6 +193,8 @@ export interface SettingsLeafNode extends NodeFacts {
 	readonly limitless?: 0 | null;
 	/** Fields of each list entry that only user settings set; a pair is a field and its one value that only they set. */
 	readonly userKeys?: readonly (string | readonly [key: string, value: string])[];
+	/** Fields of each list entry that keep the project rule of another setting, by that setting's path. */
+	readonly entryRules?: Readonly<Record<string, string>>;
 }
 
 export interface SettingsMapNode extends NodeFacts {
@@ -1719,7 +1721,9 @@ export const SETTINGS_SCHEMA = {
 					order: ["defaults", "entries"],
 					fields: {
 						entries: {
+							project: "adds",
 							userKeys: ["trustedUnmediated", ["toolGovernance", "agent-managed"]],
+							entryRules: { toolGovernance: "integrations.externalAgents.defaults.toolGovernance" },
 							check: custom("externalAgents"),
 							default: [],
 							place: at("workspace", "External agents"),

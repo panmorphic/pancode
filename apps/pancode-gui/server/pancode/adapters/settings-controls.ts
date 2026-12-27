@@ -131,7 +131,12 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 				source === "project" || source === "project.local" || source === "thread" || source === "cli"
 					? `Set by the ${source} layer, which outranks your user settings. Change it there.`
 					: undefined;
-			const fullValue = text(control, at(layered.settings, control.path));
+			const current = at(layered.settings, control.path);
+			// A list the user's file and the project both fill has an origin per entry.
+			const added = Array.isArray(current)
+				? current.filter((_, index) => layered.sources[`${control.path}.${index}`]?.startsWith("project")).length
+				: 0;
+			const fullValue = `${text(control, current)}${added > 0 ? `, ${added} from this project` : ""}`;
 			const oversized =
 				fullValue.length > 65536
 					? "This value exceeds the desktop editor's 64 KiB limit. Edit it in your user settings file."

@@ -1579,6 +1579,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 	if (deps.getRouteBreakers) buildOptions.getRouteBreakers = deps.getRouteBreakers;
 	if (deps.connectConnection) buildOptions.connectConnection = deps.connectConnection;
 	if (deps.getInteropProposals) buildOptions.getInteropProposals = deps.getInteropProposals;
+	if (deps.settingOrigin) buildOptions.settingOrigin = deps.settingOrigin;
 	const items = buildSettingItems(deps.getSettings(), buildOptions);
 	const center = new SettingsCenter(items, {
 		getBodyHeight: () => dockBodyRows(tui),

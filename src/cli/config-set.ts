@@ -176,6 +176,8 @@ interface Reading {
 	scope: "effective" | "user" | "project";
 	value: unknown;
 	source: Source;
+	/** The layer of each entry, for a list more than one file fills. */
+	entrySources?: Source[];
 	file?: string;
 	trusted?: boolean;
 }
@@ -203,11 +205,16 @@ function getEffective(path: string, cwd: string): Reading {
 	}
 	const source = sourceOf(settingsSourceFor(layered.sources, path));
 	const file = layered.layers.find((layer) => layer.origin === source)?.path;
+	const value = getAtPath(layered.settings, path) ?? null;
+	const entrySources = Array.isArray(value)
+		? value.flatMap((_, index) => layered.sources[`${path}.${index}`] ?? []).map(sourceOf)
+		: [];
 	return {
 		path,
 		scope: "effective",
-		value: getAtPath(layered.settings, path) ?? null,
+		value,
 		source,
+		...(entrySources.length > 0 ? { entrySources } : {}),
 		...(file !== undefined ? { file } : {}),
 	};
 }
@@ -365,7 +372,8 @@ export async function runConfigSettingCommand(
 			const redacted: Reading = { ...reading, value: redactSettingValue(path, reading.value) };
 			if (json) writeJson(process.stdout, jsonDocument(redacted));
 			else {
-				const where = redacted.file !== undefined ? `${redacted.source}: ${redacted.file}` : redacted.source;
+				const from = redacted.file !== undefined ? `${redacted.source}: ${redacted.file}` : redacted.source;
+				const where = redacted.entrySources?.map((source, index) => `${index}: ${source}`).join(", ") ?? from;
 				const untrusted = redacted.trusted === false ? ", untrusted and not applied" : "";
 				process.stdout.write(`${path} = ${renderValue(redacted.value)}  [${where}${untrusted}]\n`);
 			}
