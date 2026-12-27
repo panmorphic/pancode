@@ -219,6 +219,8 @@ function readHeredoc(tokens: ReadonlyArray<ShellToken>, operatorIndex: number): 
 	while (start > 0 && !separates(start - 1)) start -= 1;
 	let end = operatorIndex;
 	while (end < tokens.length && (!separates(end) || pipes(end))) end += 1;
+	// A pipe at the end of the line goes on to a command after the body.
+	if (pipes(end - 1)) return { reader: "unknown", copies: [] };
 	const stages = splitSegments(tokens.slice(start, end));
 	if (stages.flat().some((token) => token.substitutions && token.value.startsWith(">(")))
 		return { reader: "shell", copies: [] };
