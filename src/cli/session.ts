@@ -58,29 +58,29 @@ import {
 } from "../lib/heartbeat/heartbeat.js";
 import { cleanupManagedRemoteTabForOwner, stopLiveSessionOwner } from "../lib/heartbeat/session-stop.js";
 import { createManagedRemoteTabOwnerLookup, findManagedRemoteTabForOwner } from "../lib/herdr/remote-tab-host.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
-import { jsonDocument, jsonFailure, writeJson } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { SessionHistoryVerb } from "./session-history.js";
 import { canonicalExistingDir, liveOwnerControl, startHostSession } from "./session-host.js";
 import { leaves as sessionLeaves } from "./specs/session.js";
 
-const USAGE = `usage: pancode ${leafUsage(sessionLeaves, "session list")}
-       pancode ${leafUsage(sessionLeaves, "session start")}
-       pancode ${leafUsage(sessionLeaves, "session inspect")}
-       pancode ${leafUsage(sessionLeaves, "session attach")}
-       pancode ${leafUsage(sessionLeaves, "session reattach")}
-       pancode ${leafUsage(sessionLeaves, "session terminate")}
-       pancode ${leafUsage(sessionLeaves, "session history")}
-       pancode ${leafUsage(sessionLeaves, "session show")}
-       pancode ${leafUsage(sessionLeaves, "session export")}
-       pancode ${leafUsage(sessionLeaves, "session prompts")}
-       pancode ${leafUsage(sessionLeaves, "session artifacts")}
-       pancode ${leafUsage(sessionLeaves, "session rename")}
-       pancode ${leafUsage(sessionLeaves, "session fork")}
-       pancode session remove <session> [--yes|-y] [--json]
-       pancode ${leafUsage(sessionLeaves, "session compact")}
+const USAGE = `usage: pancode ${leafSpec(sessionLeaves, "session list").usage}
+       pancode ${leafSpec(sessionLeaves, "session start").usage}
+       pancode ${leafSpec(sessionLeaves, "session inspect").usage}
+       pancode ${leafSpec(sessionLeaves, "session attach").usage}
+       pancode ${leafSpec(sessionLeaves, "session reattach").usage}
+       pancode ${leafSpec(sessionLeaves, "session terminate").usage}
+       pancode ${leafSpec(sessionLeaves, "session history").usage}
+       pancode ${leafSpec(sessionLeaves, "session show").usage}
+       pancode ${leafSpec(sessionLeaves, "session export").usage}
+       pancode ${leafSpec(sessionLeaves, "session prompts").usage}
+       pancode ${leafSpec(sessionLeaves, "session artifacts").usage}
+       pancode ${leafSpec(sessionLeaves, "session rename").usage}
+       pancode ${leafSpec(sessionLeaves, "session fork").usage}
+       pancode ${leafSpec(sessionLeaves, "session remove").usage}
+       pancode ${leafSpec(sessionLeaves, "session compact").usage}
 <session> is an id, a unique id prefix or a session name in this directory; --all-projects widens reads only.
 attach opens a reduced view. reattach returns to the full terminal started with --persist (Linux with herdr).
 Use the id from session list. Over SSH: ssh -t <host> pancode session reattach <id>
@@ -103,22 +103,9 @@ const HISTORY_VERBS: ReadonlySet<string> = new Set([
 
 export async function runSessionCommand(args: ReadonlyArray<string>): Promise<number> {
 	const [sub, ...rest] = args;
-	const historyVerb = sub !== undefined && HISTORY_VERBS.has(sub);
-	if (
-		(sub === "list" ||
-			sub === "start" ||
-			sub === "inspect" ||
-			sub === "terminate" ||
-			sub === "reattach" ||
-			historyVerb) &&
-		(rest.includes("--help") || rest.includes("-h"))
-	) {
-		process.stdout.write(USAGE);
-		return 0;
-	}
-	if (historyVerb) {
+	if (sub !== undefined && HISTORY_VERBS.has(sub)) {
 		const { runSessionHistoryCommand } = await import("./session-history.js");
-		return runSessionHistoryCommand(sub as SessionHistoryVerb, rest);
+		return runSessionHistoryCommand(sub as SessionHistoryVerb, rest, USAGE);
 	}
 	if (sub === "list") return runList(rest);
 	if (sub === "start") return runStart(rest);
@@ -126,11 +113,10 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 	if (sub === "terminate") return runTerminate(rest);
 	if (sub === "attach") return (await import("./session-attach.js")).runSessionAttach(rest);
 	if (sub === "reattach") {
-		const [id] = rest;
-		if (rest.length !== 1 || !id || id.startsWith("-") || !isSafeSessionSelector(id)) {
-			process.stderr.write(`usage: pancode ${leafUsage(sessionLeaves, "session reattach")}\n`);
-			return 2;
-		}
+		const command = readCommand(leafSpec(sessionLeaves, "session reattach"), rest, USAGE);
+		if (typeof command === "number") return command;
+		const [id] = command.positional;
+		if (!isSafeSessionSelector(id)) return command.usageError(`'${id}' is not a session id`);
 		return (await import("./remote-tab.js")).runPersistentTerminal({ id });
 	}
 	if (sub === undefined || sub === "--help" || sub === "-h") {
@@ -166,12 +152,6 @@ function writeAlignedTable(rows: ReadonlyArray<ReadonlyArray<string>>): void {
 			`${row.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column] ?? 0))).join("  ")}\n`,
 		);
 	}
-}
-
-function listFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
-	if (json) writeJson(process.stdout, jsonFailure(slug, message));
-	process.stderr.write(`pancode session list: ${message}\n${usage}`);
-	return code;
 }
 
 function projectUnifiedSessionRow(entry: WorkspaceSessionEntry, lookup: PersistentHostLookup): Record<string, unknown> {
@@ -316,30 +296,21 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 	return 0;
 }
 
+/** A leaf that ends before any report: the stderr line, and under `--json` the failure document on stdout. */
+function failure(verb: string, json: boolean, slug: ErrorSlug, message: string, code: number): number {
+	writeCliFailure({ path: ["session", verb], slug, message, json });
+	return code;
+}
+
 function runList(args: ReadonlyArray<string>): number {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		stale: { kind: "boolean" },
-		"include-saved": { kind: "boolean" },
-		all: { kind: "boolean" },
-		cwd: { kind: "value" },
-	});
-	if (!parsed.ok) return listFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
-	const json = parsed.flags.json === true;
-	if (parsed.positional.length > 0) {
-		return listFailure(json, "usage", `unexpected argument: ${parsed.positional[0]}`, 2, USAGE);
-	}
-	const cwdArg = parsed.flags.cwd;
-	if (cwdArg !== undefined && (cwdArg.length === 0 || cwdArg.startsWith("-"))) {
-		return listFailure(json, "usage", "--cwd requires a directory path", 2, USAGE);
-	}
-	const staleOnly = parsed.flags.stale === true;
-	const includeSaved = parsed.flags["include-saved"] === true;
-	const all = parsed.flags.all === true;
+	const command = readCommand(leafSpec(sessionLeaves, "session list"), args, USAGE);
+	if (typeof command === "number") return command;
+	const { json = false, stale: staleOnly = false, all = false, cwd: cwdArg } = command.flags;
+	const includeSaved = command.flags["include-saved"] === true;
 	let canonicalCwd: string | null = null;
 	if (cwdArg !== undefined) {
 		const dir = canonicalExistingDir(cwdArg);
-		if (!dir.ok) return listFailure(json, "usage", dir.error, 2);
+		if (!dir.ok) return command.usageError(dir.error);
 		canonicalCwd = dir.cwd;
 	}
 	if (includeSaved || all) {
@@ -421,72 +392,23 @@ function runList(args: ReadonlyArray<string>): number {
 	return 0;
 }
 
-function startFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
-	if (json) writeJson(process.stdout, jsonFailure(slug, message));
-	process.stderr.write(`pancode session start: ${message}\n${usage}`);
-	return code;
-}
-
 async function runStart(args: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		cwd: { kind: "value" },
-		resume: { kind: "value" },
-		"request-id": { kind: "value" },
-	});
-	if (!parsed.ok) return startFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
-	const json = parsed.flags.json === true;
-	if (parsed.positional.length > 0) {
-		return startFailure(json, "usage", `unexpected argument: ${parsed.positional[0]}`, 2, USAGE);
-	}
-	const cwd = parsed.flags.cwd;
-	const resume = parsed.flags.resume;
-	const requestId = parsed.flags["request-id"];
-	for (const [flag, value] of [
-		["--cwd", cwd],
-		["--resume", resume],
-		["--request-id", requestId],
-	] as const) {
-		if (value !== undefined && (value.length === 0 || value.startsWith("-"))) {
-			return startFailure(json, "usage", `${flag} requires a value`, 2, USAGE);
-		}
-	}
-	if (cwd === undefined) {
-		return startFailure(json, "usage", "missing --cwd <path>", 2, USAGE);
-	}
+	const command = readCommand(leafSpec(sessionLeaves, "session start"), args, USAGE);
+	if (typeof command === "number") return command;
+	const { cwd, resume, json = false } = command.flags;
+	const requestId = command.flags["request-id"];
 	const result = await startHostSession({
 		cwd,
 		...(resume !== undefined ? { resume } : {}),
 		...(requestId !== undefined ? { requestId } : {}),
 	});
-	if (!result.ok) return startFailure(json, result.slug, result.message, result.exitCode);
+	if (!result.ok) return failure("start", json, result.slug, result.message, result.exitCode);
 	if (json) {
 		writeJson(process.stdout, jsonDocument({ ok: true, deduplicated: result.deduplicated, session: result.session }));
 	} else {
 		process.stdout.write(`${result.session.id}\n`);
 	}
 	return 0;
-}
-
-interface InspectArgs {
-	id: string;
-	json: boolean;
-}
-
-function parseInspect(args: ReadonlyArray<string>): InspectArgs | { slug: ErrorSlug; message: string } {
-	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
-	if (!parsed.ok) return { slug: parsed.slug, message: parsed.message };
-	const [id, extra] = parsed.positional;
-	if (extra !== undefined) return { slug: "usage", message: `unexpected argument: ${extra}` };
-	if (id === undefined) return { slug: "usage", message: "missing <id>" };
-	if (id.trim().length === 0) return { slug: "usage", message: "<id> is empty" };
-	return { id, json: parsed.flags.json === true };
-}
-
-function inspectFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
-	if (json) writeJson(process.stdout, jsonFailure(slug, message));
-	process.stderr.write(`pancode session inspect: ${message}\n${usage}`);
-	return code;
 }
 
 function isSafeSessionSelector(id: string): boolean {
@@ -518,15 +440,15 @@ function resolveLiveInspectTarget(
 }
 
 function runInspect(args: ReadonlyArray<string>): number {
-	const parsed = parseInspect(args);
-	if ("slug" in parsed) {
-		return inspectFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
-	}
-	const { id, json } = parsed;
+	const command = readCommand(leafSpec(sessionLeaves, "session inspect"), args, USAGE);
+	if (typeof command === "number") return command;
+	const [id] = command.positional;
+	const json = command.flags.json === true;
 	const listed = listLiveSessions();
 	const resolved = resolveLiveInspectTarget(id, listed.sessions);
 	if (resolved.kind === "malformed") {
-		return inspectFailure(
+		return failure(
+			"inspect",
 			json,
 			"io",
 			`live record ${resolved.path} is malformed or names another session; run pancode session list to see what is open`,
@@ -534,7 +456,8 @@ function runInspect(args: ReadonlyArray<string>): number {
 		);
 	}
 	if (resolved.kind === "ambiguous") {
-		return inspectFailure(
+		return failure(
+			"inspect",
 			json,
 			"ambiguous",
 			`session '${id}' matches multiple live sessions: ${resolved.ids.join(", ")}`,
@@ -542,7 +465,8 @@ function runInspect(args: ReadonlyArray<string>): number {
 		);
 	}
 	if (resolved.kind === "not_found") {
-		return inspectFailure(
+		return failure(
+			"inspect",
 			json,
 			"not_found",
 			`no live session ${id} under ${liveSessionsDir()}; run pancode session list to see open sessions`,
@@ -632,32 +556,6 @@ function runInspect(args: ReadonlyArray<string>): number {
 	return 0;
 }
 
-interface TerminateArgs {
-	id: string;
-	force: boolean;
-	reason: string | null;
-	json: boolean;
-}
-
-function parseTerminate(args: ReadonlyArray<string>): TerminateArgs | { slug: ErrorSlug; message: string } {
-	const parsed = parseCommandFlags(args, {
-		force: { kind: "boolean" },
-		json: { kind: "boolean" },
-		reason: { kind: "value", freeText: true },
-	});
-	if (!parsed.ok) return { slug: parsed.slug, message: parsed.message };
-	const [id, extra] = parsed.positional;
-	if (extra !== undefined) return { slug: "usage", message: `unexpected argument: ${extra}` };
-	if (id === undefined) return { slug: "usage", message: "missing <id>" };
-	if (id.trim().length === 0) return { slug: "usage", message: "<id> is empty" };
-	let reason: string | null = null;
-	if (parsed.flags.reason !== undefined) {
-		if (parsed.flags.reason.trim().length === 0) return { slug: "usage", message: "--reason needs a value" };
-		reason = printable(parsed.flags.reason);
-	}
-	return { id, force: parsed.flags.force === true, reason, json: parsed.flags.json === true };
-}
-
 interface TerminateReport {
 	id: string;
 	host: string;
@@ -676,27 +574,21 @@ function emit(report: TerminateReport, json: boolean, code: number): number {
 	return code;
 }
 
-/** A terminate that ends before any report: the stderr line, and under `--json` the failure document on stdout. */
-function terminateFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
-	if (json) writeJson(process.stdout, jsonFailure(slug, message));
-	process.stderr.write(`pancode session terminate: ${message}\n${usage}`);
-	return code;
-}
-
 async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseTerminate(args);
-	if ("slug" in parsed) {
-		return terminateFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
-	}
-	const { id, force, reason, json } = parsed;
+	const command = readCommand(leafSpec(sessionLeaves, "session terminate"), args, USAGE);
+	if (typeof command === "number") return command;
+	const [id] = command.positional;
+	const { force = false, json = false } = command.flags;
+	const reason = command.flags.reason !== undefined ? printable(command.flags.reason) : null;
 	try {
 		assertSafeId(id, "session");
 	} catch (error) {
-		return terminateFailure(json, "not_found", error instanceof Error ? error.message : String(error), 1);
+		return failure("terminate", json, "not_found", error instanceof Error ? error.message : String(error), 1);
 	}
 	const view: ReleasableSession | null = liveSessionView(id) ?? (force ? unrecordedSession(id) : null);
 	if (view === null && existsSync(liveRecordPath(id))) {
-		return terminateFailure(
+		return failure(
+			"terminate",
 			json,
 			"io",
 			`live record ${liveRecordPath(id)} is malformed or names another session; nothing done. A running owner rewrites it on its next beat; run pancode session list to see what is open`,
@@ -704,7 +596,8 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 		);
 	}
 	if (view === null) {
-		return terminateFailure(
+		return failure(
+			"terminate",
 			json,
 			"not_found",
 			`no live session ${id} under ${liveSessionsDir()}; run pancode session list to see open sessions`,
@@ -790,7 +683,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 
 	const stopped = await stopLiveSessionOwner(id, { reason, allowSelf: true });
 	if (!stopped.ok) {
-		return terminateFailure(json, stopped.kind === "malformed" ? "io" : "not_found", stopped.message, 1);
+		return failure("terminate", json, stopped.kind === "malformed" ? "io" : "not_found", stopped.message, 1);
 	}
 	return emit(
 		{
