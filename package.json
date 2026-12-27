@@ -118,7 +118,6 @@
 		"check": "node scripts/ci/check.mjs",
 		"doctor:dev": "node scripts/maint/doctor-dev.mjs",
 		"typecheck": "node scripts/ci/typecheck.mjs",
-		"typecheck:compare": "node scripts/ci/typecheck-compare.mjs",
 		"format": "biome format --write .",
 		"lint": "biome check --error-on-warnings . && node --import tsx scripts/ci/check-hygiene.ts",
 		"pi:surface-diff": "node --import tsx scripts/maint/pi-surface-diff.ts",

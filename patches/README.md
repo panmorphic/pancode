@@ -230,8 +230,8 @@ Pi 1.10.0 and 1.11.0 changed six of the fourteen patched files: `components/edit
   `WeakMap` because an ES2022 class field would reset when `super()` returns.
   The design depends on stock `TuiAltScreen` keeping that registration public,
   which the policy-first ordering tests in
-  `tests/extended/keyboard-routing.test.ts` and the installed-package keyboard
-  check in `tests/smoke/installed-package.test.ts` pin. Removing every
+  `tests/extended/keyboard-routing.test.ts` and the keyboard probe in
+  `scripts/ci/check-packed-install.mjs` pin. Removing every
   overlapping viewport binding was rejected because it also disables native
   behavior that PanCode deliberately retains.
 - **Synthesize control-key sequences:** goes through another configurable
@@ -333,8 +333,7 @@ compare the installed declarations with that snapshot; `pnpm run pi:surface-diff
 does. Run
 `pnpm run test:file -- tests/extended/keyboard-routing.test.ts tests/extended/keyboard-drafts.test.ts` (keyboard routing and drafts: deletion under submit
 overrides, search ownership and navigation, editor undo, and policy-first
-ordering through the gate) and the
-installed-package test, which drives the bundled executable. These cover the
+ordering through the gate) and `check:packed-install`, which drives the bundled TUI of a packed tarball. These cover the
 semantic edit and search hunks and the gate. No PanCode test pins the render memo;
 `node --import tsx scripts/evals/bench-tui.ts --workload reply-500k --mode regular --verify` (add `--echo` for keystroke
 frames) checks the kept-rows hook against a fresh render of the same frames and must report 0 mismatches;

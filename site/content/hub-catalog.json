@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "18d3b7cd1f95ea789cccaac4deed6432b58e04c5e80f5fbd76305c1f001eeafd",
+		"sha256": "2f3085e2014f977730b5fb7a16ce922f592085ff87218ed9d31abd0ed2727461",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -388,7 +388,7 @@
 			"kind": "skill",
 			"name": "pancode-test",
 			"publisher": "pancode",
-			"version": "0.6.5",
+			"version": "0.6.6",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -405,7 +405,7 @@
 					"name": "pancode-test"
 				}
 			],
-			"sha256": "5edfc6dfbaae6d27f7cdf7204dbc9c8a42a4ce2e818982fec73c6c0b12bfe6e7",
+			"sha256": "ee46b75ce34e5ef1b32cb15769eccbdaa3fdaca7c78b8039931f8712fffe4e08",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{

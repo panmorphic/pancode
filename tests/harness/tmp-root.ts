@@ -23,6 +23,7 @@
  * a root removes it.
  */
 import {
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -254,7 +255,7 @@ if (inherited !== null) {
 	shareTsxCache(root);
 	process.env[ROOT_ENV] = root;
 	process.env.TMPDIR = root;
-	// Same worker constraint as the git guard below; a worker never creates a root anyway.
+	// Same worker constraint as the import above; a worker never creates a root anyway.
 	const strays = isMainThread ? await import("./stray-processes.js") : null;
 	const endRun = (): void => {
 		// At exit every test child has exited, and on a signal the run is ending,
@@ -267,6 +268,15 @@ if (inherited !== null) {
 					.map((stray) => `${stray.pid} ${stray.argv.join(" ")}`)
 					.join("; ")}\n`,
 			);
+		}
+		// Every scratch directory sits below these two, so a `.git` in one makes src/tools/ignore-policy.ts take them all
+		// for repositories, and other test files fail (#205). None was there at the start, or the check above had refused.
+		for (const dir of [systemTmp, root]) {
+			if (!existsSync(join(dir, ".git"))) continue;
+			process.stderr.write(
+				`tests/harness/tmp-root.ts: ${process.argv[1]} left a .git in ${dir}. Create it in the test's own mkdtemp directory (#205).\n`,
+			);
+			process.exitCode ||= 1;
 		}
 		if (!isRemovableRoot(root)) return;
 		try {
@@ -442,20 +452,7 @@ function assertPancodeDirsConfined(env: NodeJS.ProcessEnv, realRunRoot: string):
 	}
 }
 
-// Last, because the guard needs the run root this file just settled on. Both
-// the system temp dir and the run root sit on the parent walk that
-// src/tools/ignore-policy.ts does from a mkdtemp scratch, so a `.git` at either
-// level rewrites the answer for every path-walking OBSERVE tool contract. The
-// guard refuses one and names whoever tried. See issue #205.
-//
-// A worker thread inherits this preload through execArgv, but on Node 22 not
-// tsx's resolver, so a static `./tmp-git-guard.js` import killed every GUI
-// worker before its entry ran. The guard patches this thread's fs module, so
-// the main thread installs it and a worker, which never had it before the GUI
-// tier gained this preload, skips it.
 if (isMainThread) {
-	const { installTmpGitGuard } = await import("./tmp-git-guard.js");
-	installTmpGitGuard({ systemTmp, runRoot: process.env[ROOT_ENV] });
 	// Keep every test's isolated home from fetching https://pancode.dev/hub-index/ without creating settings.yaml on disk
 	// (fresh-home setup/configure tests assert settings.yaml does not exist yet).
 	const { DEFAULT_SETTINGS } = await import("../../src/core/defaults.js");

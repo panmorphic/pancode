@@ -13,5 +13,5 @@
 		"packages/*/tests/**/*",
 		"scripts/**/*.ts"
 	],
-	"exclude": ["node_modules", "dist", "tests/fixtures/typecheck-corpus"]
+	"exclude": ["node_modules", "dist"]
 }

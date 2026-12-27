@@ -23,7 +23,7 @@ Cut a focused branch from the current version branch (`v` plus the digits of `pa
 | --- | --- |
 | `pnpm run doctor:dev` | Check the local toolchain and installed dependencies. |
 | `pnpm run check` | Fast loop: `typecheck` (`tsrs --fast`) and Biome errors at once. |
-| `pnpm run typecheck` | Typecheck source, tests and scripts (`PANCODE_TYPECHECK=tsc` forces `tsc`; `typecheck:compare` holds `tsrs` against `tsc`). |
+| `pnpm run typecheck` | Typecheck source, tests and scripts (`PANCODE_TYPECHECK=tsc` forces `tsc`, which the gate runs). |
 | `pnpm run lint` | Biome formatting and warnings, architecture boundaries (`rule1` to `rule25`), license headers, hub pins and hygiene checks. |
 | `pnpm run check:gui` | GUI browser and server TypeScript, lint rules and client bundle budgets. |
 | `pnpm run build` | Incremental build of `dist/` safe beside a running checkout (`build:release` cleans `dist/` first for packaging). |
