@@ -245,21 +245,19 @@ export function createTurnContextProvider(shared: TurnContextAfterBudget) {
 					settings.context.compaction.auto !== false && shared.compactionTrigger.hasReadyBackground();
 				// S0 commits under the trigger on an uncached route, so the guard asks there too (SPEC §3.4).
 				const attempted =
-					mustFit || verdict.shouldCompact || hasReadyBackground || supersededStageApplies(agentRuntime.runtimeResolution);
-				if (!attempted) {
-					if (
+					mustFit ||
+					verdict.shouldCompact ||
+					hasReadyBackground ||
+					supersededStageApplies(agentRuntime.runtimeResolution) ||
+					(!shared.compactionTrigger.isBackgroundInFlight() &&
 						shouldPreCompact(
 							before.tokens,
 							route.economic.threshold,
 							route.economic.triggerWindow,
 							route.triggerReserve(before.tokens),
 							{ auto: settings.context.compaction.auto !== false },
-						).shouldPreCompact
-					) {
-						shared.late.maybeStartBackgroundCompaction(agentRuntime, undefined, before);
-					}
-					return { attempted: false as const, update: finish(beforeView) };
-				}
+						).shouldPreCompact);
+				if (!attempted) return { attempted: false as const, update: finish(beforeView) };
 				return { attempted: true as const };
 			});
 			if (!decision.attempted) return decision.update;

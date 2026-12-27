@@ -16,3 +16,12 @@ import { composePolicy, STRUCTURAL_V1_RUNGS, STRUCTURAL_V2_RUNGS } from "./compo
 
 export const structuralPolicy = composePolicy("structural-v1", STRUCTURAL_V1_RUNGS);
 export const structuralV2Policy = composePolicy("structural-v2", STRUCTURAL_V2_RUNGS);
+
+/**
+ * What a later result replaced or a closed step no longer needs, never what is only old: a marker carries no facts, so
+ * aged results leave below the trigger only through the summary that keeps them.
+ */
+export const replacedOnlyPolicy = composePolicy(
+	"structural-v2",
+	STRUCTURAL_V2_RUNGS.filter((rung) => rung !== "age_horizon" && rung !== "offloaded_body"),
+);
