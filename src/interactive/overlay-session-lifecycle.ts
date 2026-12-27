@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { hostname } from "node:os";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
 import { folderMoveEntry } from "../core/folder-move.js";
+import { ownerIsThisProcess } from "../core/process-identity.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { resolveSessionCwd } from "../domains/session/cwd-fallback.js";
@@ -158,7 +160,7 @@ function restorePriorSessionOrReopen(
  */
 function liveOwnerNotice(meta: SessionMeta): string | null {
 	const owner = liveSessionOwner(meta);
-	if (!owner || owner.pid === process.pid) return null;
+	if (!owner || ownerIsThisProcess(owner)) return null;
 	return `session ${meta.id.slice(0, 13)} is open in another terminal (pid ${owner.pid}${owner.host === hostname() ? "" : ` on ${owner.host}`}); end it there first`;
 }
 

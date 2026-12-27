@@ -213,11 +213,25 @@ export function ownerIdentity(): Required<OwnerIdentity> {
 }
 
 /**
+ * {@link OwnerIdentity} as the session, live and mailbox records spell it. Every PanCode process on the home reads those
+ * records, other installed versions included, and they know the birth token as `birth`.
+ */
+export interface SessionOwner extends OwnerOrigin {
+	pid: number;
+	birth: string | null;
+}
+
+export function sessionOwner(): SessionOwner {
+	const { birthToken, ...owner } = ownerIdentity();
+	return { ...owner, birth: birthToken };
+}
+
+/**
  * Whether `owner` belongs to this machine and OS pid space, so local pid probing is valid.
  * Returns false across different hosts and across native Windows (`win32`) vs WSL2 (`linux`), which share `hostname()`;
  * different WSL distros on the same kernel are already separated by `pidNs`.
  */
-export function ownerInSameEnvironment(owner: OwnerIdentity): boolean {
+export function ownerInSameEnvironment(owner: OwnerOrigin): boolean {
 	if (owner.host !== hostname()) return false;
 	if (owner.env !== undefined && owner.env !== process.platform) return false;
 	return true;
@@ -320,8 +334,12 @@ export function ownerState(owner: OwnerIdentity): OwnerState {
 	return current === owner.birthToken ? "alive" : "gone";
 }
 
+export function sessionOwnerState(owner: SessionOwner): OwnerState {
+	return ownerState({ ...owner, birthToken: owner.birth });
+}
+
 /** Whether a recorded owner is this very process: same host, pid and (when both are known) pid namespace. */
-export function ownerIsThisProcess(owner: OwnerIdentity): boolean {
+export function ownerIsThisProcess(owner: OwnerOrigin & { pid: number }): boolean {
 	if (owner.pid !== process.pid || !ownerInSameEnvironment(owner)) return false;
 	return !owner.pidNs || PID_NAMESPACE === null || owner.pidNs === PID_NAMESPACE;
 }

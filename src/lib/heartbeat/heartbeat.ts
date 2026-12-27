@@ -5,12 +5,12 @@ import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { readJsonFile } from "../../core/json-file.js";
 import { readPancodeVersion } from "../../core/package-root.js";
-import { processAlive, processBirthToken } from "../../core/process-identity.js";
+import { type OwnerState, type SessionOwner, sessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isInsideHerdr } from "../../core/terminal-host.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
-import type { PancodeSessionMeta, PancodeSessionOwner, PancodeSessionWriter } from "../../engine/session.js";
+import type { PancodeSessionMeta, PancodeSessionWriter } from "../../engine/session.js";
 
 /**
  * Session heartbeat on a shared state dir (#439). Every open session keeps
@@ -73,14 +73,11 @@ export interface LiveSessionActivity {
 	pendingInput: { queued: number; queuedTurns: number };
 }
 
-export interface LiveSessionRecord {
+export interface LiveSessionRecord extends SessionOwner {
 	schema: 1;
 	id: string;
 	cwd: string;
 	cwdHash: string;
-	host: string;
-	pid: number;
-	birth: string | null;
 	startedAt: string;
 	at: string;
 	surface: SessionSurface;
@@ -450,32 +447,29 @@ export function listLiveSessions(
 	return { sessions, malformed };
 }
 
-type OwnerOnThisHost = "alive" | "gone" | "foreign";
-
-export function hostOwnerState(owner: { host: string; pid: number; birth: string | null }): OwnerOnThisHost {
-	if (owner.host !== hostname()) return "foreign";
-	if (!processAlive(owner.pid)) return "gone";
-	if (owner.birth === null) return "alive";
-	const current = processBirthToken(owner.pid);
-	return current === null || current === owner.birth ? "alive" : "gone";
+export function ownerOnThisHost(view: { record: SessionOwner }): OwnerState {
+	return sessionOwnerState(view.record);
 }
 
-export function ownerOnThisHost(view: { record: PancodeSessionOwner }): OwnerOnThisHost {
-	const { host, pid, birth } = view.record;
-	return hostOwnerState({ host, pid, birth });
+/** Whether a session's owner still runs. Where the process cannot be judged from here, the session's heartbeat decides. */
+export function sessionOwnerRuns(id: string, owner: SessionOwner): boolean {
+	const state = sessionOwnerState(owner);
+	if (state !== "unknown") return state === "alive";
+	const view = liveSessionView(id);
+	return view !== null && !view.stale && ownerOnThisHost(view) !== "gone";
 }
 
 /**
  * Sessions that would keep writing into a state root removed under them: one
  * alive on this host however old its beat, since a stopped process still holds
- * its writers, and one still beating from another host on a shared state dir.
+ * its writers, and one still beating that cannot be judged from here, as on another host.
  * A dead owner's leftover record holds nothing. `stateDir` is explicit because
  * a lifecycle command must not create the root it is asking about.
  */
 export function openSessions(stateDir: string): LiveSessionView[] {
 	return listLiveSessions(Date.now(), join(stateDir, "live")).sessions.filter((view) => {
 		const owner = ownerOnThisHost(view);
-		return owner === "alive" || (owner === "foreign" && !view.stale);
+		return owner === "alive" || (owner === "unknown" && !view.stale);
 	});
 }
 
@@ -504,7 +498,7 @@ export function stateDirClockOffsetMs(): number | null {
 }
 
 /** True while the live record still names exactly this owner triple. */
-export function liveRecordNames(id: string, owner: PancodeSessionOwner): boolean {
+export function liveRecordNames(id: string, owner: SessionOwner): boolean {
 	const current = readLiveRecord(id);
 	return current !== null && sameOwner(current, owner);
 }
@@ -519,7 +513,7 @@ export function liveSessionView(id: string, nowMs = Date.now()): LiveSessionView
 	}
 }
 
-export function sameOwner(named: PancodeSessionOwner | undefined, owner: PancodeSessionOwner): boolean {
+export function sameOwner(named: SessionOwner | undefined, owner: SessionOwner): boolean {
 	return named?.host === owner.host && named.pid === owner.pid && named.birth === owner.birth;
 }
 
@@ -543,20 +537,18 @@ export function startSessionHeartbeat(input: {
 	writer: PancodeSessionWriter;
 }): () => void {
 	const { meta, writer } = input;
-	const owner: PancodeSessionOwner = meta.owner ?? { pid: process.pid, host: hostname(), birth: processBirthToken() };
+	const owner = meta.owner ?? sessionOwner();
 	const startedAt = new Date().toISOString();
 	const pantermPane =
 		surface === "tui" && !process.env.TMUX && !process.env.ZELLIJ && !process.env.STY && !isInsideHerdr()
 			? /^\d+$/u.exec(process.env.PANTERM_PANE?.trim() ?? "")?.[0]
 			: undefined;
 	const base = {
+		...owner,
 		schema: 1 as const,
 		id: meta.id,
 		cwd: meta.cwd,
 		cwdHash: meta.cwdHash,
-		host: owner.host,
-		pid: owner.pid,
-		birth: owner.birth,
 		startedAt,
 		surface,
 		version: readPancodeVersion(),

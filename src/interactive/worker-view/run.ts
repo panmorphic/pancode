@@ -11,6 +11,7 @@
 
 import { readSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
+import { sessionOwnerState } from "../../core/process-identity.js";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { renderUsdSum } from "../../core/telemetry/render.js";
 import type { SurfaceState } from "../../core/views/surface-state.js";
@@ -39,7 +40,6 @@ import { runTelemetry } from "../../domains/telemetry/read-model-runs.js";
 import { loadRunCallsTelemetrySource } from "../../domains/telemetry/telemetry-source.js";
 import { Input, matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { PassiveProcessTerminal } from "../../engine/tui-primitives.js";
-import { hostOwnerState } from "../../lib/heartbeat/heartbeat.js";
 import { focusPantermTab } from "../../lib/panterm/control.js";
 import { createLaneAutoClose, laneSelected, resolveLaneMode } from "../../lib/panterm/lane-view.js";
 import { createTabMarkPump, type TabMarkPump } from "../../lib/panterm/tab-mark-pump.js";
@@ -768,7 +768,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			snapshot = loadWorkerSnapshot(activeRunId, rows, seesRun, transitions);
 			if (snapshot !== null) {
 				awaitingStart = false;
-			} else if (awaitingStart && args.owner !== undefined && hostOwnerState(args.owner) === "gone") {
+			} else if (awaitingStart && args.owner !== undefined && sessionOwnerState(args.owner) === "gone") {
 				settleQueuedTerminal("ended");
 				return;
 			}

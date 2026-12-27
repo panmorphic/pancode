@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { forgetExtensionSessionState } from "../../../core/extension-session-files.js";
+import { ownerIsThisProcess } from "../../../core/process-identity.js";
 import { scheduleProviderCheckpointPrune } from "../../../core/provider-checkpoint.js";
 import { withStateFileLockSync } from "../../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
@@ -170,14 +171,12 @@ function tombstoneSession(sessionId: string, closing?: PancodeSessionWriter): st
 		const owner =
 			meta &&
 			liveSessionOwner({
+				id: sessionId,
 				endedAt: typeof meta.endedAt === "string" ? meta.endedAt : null,
 				...(meta.owner ? { owner: meta.owner } : {}),
 			});
 		const peer = localSessionWriter(sessionId, closing);
-		const held =
-			peer ||
-			(owner && (!closing || owner.host !== hostname() || owner.pid !== process.pid)) ||
-			registeredLiveOwner(sessionId);
+		const held = peer || (owner && (!closing || !ownerIsThisProcess(owner))) || registeredLiveOwner(sessionId);
 		// A successor owns the ledger: our parked writer must not seal it on the next tick.
 		if (held && !peer?.fenced) closing?.fence();
 		if (held || closing?.publishingClose || (meta?.endedAt === null && meta.owner === undefined)) {
