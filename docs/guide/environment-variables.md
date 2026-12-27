@@ -1,157 +1,140 @@
-# Environment Variables
+# Environment variables
 
-Environment variables change how one PanCode process behaves: where it keeps its files, how the terminal looks, which diagnostic traces it writes, which credentials it sees, and what it passes to the processes it starts. Standing policy belongs in `settings.yaml` instead (see the [configuration reference](configuration-reference.md)). This page lists every `PANCODE_*` variable PanCode reads, with its default and effect, followed by the upstream and OS variables PanCode honors. When prose and source disagree, trust the cited source file.
+Every variable PanCode reads, with its default and effect. A variable changes one process and what it starts; lasting choices belong in `settings.yaml` ([Settings](configuration-and-connections.md#settings-inventory)). For a variable that is a switch, `1` turns it on unless the row says otherwise. Installer variables are in [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables).
 
-A repository check ([check-hygiene.ts](https://github.com/panmorphic/pancode/blob/main/scripts/ci/check-hygiene.ts)) keeps the backticked `PANCODE_*` and `NO_COLOR` names on this page in step with what `src/` (plus `scripts/build/build-output.ts`) reads, in both directions. Variables read only outside `src/` appear in [Variables read outside src](#variables-read-outside-src) **without backticks** for that reason.
+## Where PanCode keeps its files
 
-## Layout and installation overrides
+`pancode paths` prints the result. `PANCODE_*_DIR` wins over `PANCODE_HOME`, which wins over the system's own variables ([xdg.ts](../../src/core/xdg.ts)).
 
-Precedence per directory role: `PANCODE_*_DIR` > `PANCODE_HOME/<role>` > XDG / Windows platform defaults ([xdg.ts](../../src/core/xdg.ts)). Use `pancode paths --json` to inspect resolved paths instead of re-implementing these rules ([paths.ts](../../src/cli/paths.ts)).
-
-| Variable | Default | Effect and validation |
+| Variable | Default | Effect |
 | --- | --- | --- |
-| `PANCODE_HOME` | unset | Single-tree root for `config`, `data`, `state`, `cache`. Setting it to `$HOME` or an ancestor is rejected as an unsafe layout ([xdg.ts](../../src/core/xdg.ts)). |
-| `PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR`, `PANCODE_STATE_DIR`, `PANCODE_CACHE_DIR` | Linux: `$XDG_*_HOME/pancode` (`~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache`); macOS: `~/Library/...`; Windows: `APPDATA` / `LOCALAPPDATA` | Per-role directory overrides; beat `PANCODE_HOME`. Must be four absolute, distinct, non-nesting paths ([xdg.ts](../../src/core/xdg.ts)). |
-| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache` | Linux base dirs when `PANCODE_*_DIR` and `PANCODE_HOME` are unset ([xdg.ts](../../src/core/xdg.ts)). |
-| `APPDATA`, `LOCALAPPDATA` | Windows profile defaults | Windows roaming/local base dirs when `PANCODE_*_DIR` and `PANCODE_HOME` are unset ([xdg.ts](../../src/core/xdg.ts)). |
-| `PANCODE_INTEROP_HOME` | unset | User home for sibling-agent roots (`~/.claude/skills`, `~/.codex/AGENTS.md`, quota credentials). Unset reads `HOME` even when `PANCODE_HOME` is set; a path redirects it; `none` disables all foreign user roots and sibling quota adapters (even if agent-specific home vars are set). Project roots (`<cwd>/.claude/skills`, etc.) are unaffected ([xdg.ts](../../src/core/xdg.ts)). |
-| `PANCODE_INSTALL_DIR` | Linux: `${XDG_DATA_HOME:-~/.local/share}/pancode-install`; macOS: `~/Library/Application Support/pancode/install`; Windows: `%LOCALAPPDATA%\pancode\install`; or `$PANCODE_HOME/install` | Native installer root checked by installers, `paths`, `doctor`, and `uninstall` ([install-method.ts](../../src/domains/install/install-method.ts)). |
-| `PANCODE_BIN_DIR` | `~/.local/bin` | Launcher directory created by installers and `install-local.sh` (`~` expands); inspected by `uninstall` when no installer record applies ([install-method.ts](../../src/domains/install/install-method.ts)). |
-| `PANCODE_CLAUDE_SDK_DIR` | unset | Absolute prefix containing `node_modules/@anthropic-ai/claude-agent-sdk` (never modified by PanCode). Beats the `pancode programs install claude-sdk` component dir and package-local fallback ([claude-sdk-install.ts](../../src/domains/install/claude-sdk-install.ts)). |
-| `PANCODE_PROGRAMS_DIR` | unset | Directory searched for the PanCode window before `<data>/tools`. It holds `panterm/<version>/`, laid out as in `<data>/tools` ([config.ts](../../src/lib/panterm/config.ts)). |
-| `PANCODE_PROGRAMS_MIRROR` | unset | Base directory, `file:` URL, or HTTP(S) URL for `pancode programs install` downloads. Each asset is read from `<program>/<version>/<name>` under it (e.g. `asciinema/3.2.1/asciinema-x86_64-unknown-linux-musl`, `asciinema/3.2.1/LICENSE`), so programs whose assets share a name (such as `LICENSE`) do not collide; a flat `<name>` at the mirror root is never read. The bytes must match the pinned SHA-256 or nothing is written ([install.ts](../../src/lib/programs/install.ts)). |
-| `PANCODE_VERIFICATION_SLOT_DIR` | `$XDG_RUNTIME_DIR/pancode`, else `<state>/verification-slot` | Absolute path for the machine-wide host-verification lock (`dispatch-verification-slot.lock`, mode `0700`, 30 min wait). Homes that resolve the same directory (this override or one `XDG_RUNTIME_DIR`) share the lock, so their parallel checks queue instead of contending; the `<state>` fallback is per home. Relative paths are ignored; bad ownership, symlinks, or group/other permissions fall back to unlocked execution with a diagnostic ([verification-slot.ts](../../src/domains/dispatch/verification-slot.ts)). |
-| `PANCODE_AUTO_UPDATE` | recorded choice | `0` disables background updates in-session, after quit (npm/pnpm/bun/volta), and in native installer runs; `1` enables updates on an unpinned install ([native-update.ts](../../src/domains/install/native-update.ts), [update-check.ts](../../src/domains/install/update-check.ts)). |
-| `PANCODE_PRODUCT_ANALYTICS` | saved choice, initially off | `1` opts in for one invocation unless you saved `off`. `0` disables product analytics for this invocation. `DO_NOT_TRACK` overrides opt-in except when empty, `0` or `false`. No collector is configured in this build. See `pancode analytics status` and `pancode analytics preview`. |
-| `PANCODE_VERSION` | channel | Exact semver (pins and disables background updates) or `latest` (clears pin) for installers. Stripped before background update runs ([native-update.ts](../../src/domains/install/native-update.ts)). |
-| `PANCODE_BUNDLE` | unset | Path of a downloaded bundle (`pancode-<version>-<target>.tar.gz`) for installers, which then fetch nothing and mark the install pinned. With it set, the post-install restores no SDK component from npm and names the missing ones with the command to run online. Stripped before background update runs ([native-update.ts](../../src/domains/install/native-update.ts)). |
-| `PANCODE_RELEASE_MIRROR` | unset | Base URL of a mirror of the releases, laid out as `<base>/channel/latest` and `<base>/v<version>/<release asset>`. The installers read the channel file and download from it (`https://`, `http://` or `file://`), and an installer install's update check reads `<base>/channel/latest` from it when it is an `http` or `https` URL ([release-version.ts](../../src/core/release-version.ts)). Unset reads `https://pancode.dev/channel/latest` and GitHub releases. |
-| `PANCODE_PACKAGE_ROOT` | auto-detected | Package root for bundled `docs/`, agents, playbooks, model catalog, and hub packs; set by `pancode gui` for the desktop app server and its background service ([package-root.ts](../../src/core/package-root.ts), [docs-engine.ts](../../src/tools/context/docs-engine.ts), [gui.ts](../../src/cli/gui.ts)). |
+| `PANCODE_HOME` | unset | One folder with `config`, `data`, `state` and `cache` inside. It may not be your home or a folder above it. |
+| `PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR`, `PANCODE_STATE_DIR`, `PANCODE_CACHE_DIR` | [system folders](installation-and-lifecycle.md#where-pancode-keeps-its-files) | One folder each. All four must be absolute and none inside another. |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache` | Base folders on Linux. |
+| `APPDATA`, `LOCALAPPDATA` | your profile | Base folders on Windows. |
+| `PANCODE_INSTALL_DIR`, `PANCODE_BIN_DIR` | [install root](installation-and-lifecycle.md#where-pancode-keeps-its-files), `~/.local/bin` | Where the installer put PanCode and its launcher. |
+| `PANCODE_INTEROP_HOME` | your home | The home in which PanCode looks for other agents' files, such as `~/.claude/skills`. `none` turns off all of them and their quota readers. A project's own folders are not affected. |
+| `PANCODE_PACKAGE_ROOT` | found | The package folder with the bundled docs, agents, playbooks and packs. |
 
-### Relocated-home isolation for sibling CLIs
+### Quota of other agents with a moved home
 
-When all PanCode directories are at platform/XDG defaults and `PANCODE_INTEROP_HOME` is not `none`, sibling CLI quota adapters (`claude-code` via `CLAUDE_CONFIG_DIR`/`.credentials.json`, `codex-cli` via `CODEX_HOME`/`auth.json`, `copilot` through the signed-in Copilot runtime, and `antigravity` via `agy usage --json` under `ANTIGRAVITY_HOME` or `~/.gemini/antigravity-cli`) are enabled ([registry.ts](../../src/domains/quota/registry.ts)). When any PanCode directory differs from its default, implicit sibling adapters are disabled unless their own env var (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `ANTIGRAVITY_HOME`) is explicitly set (and `PANCODE_INTEROP_HOME` is not `none`). PanCode's own stored logins (`anthropic-max`, `openai-codex`) stay active in relocated homes.
+With PanCode's folders in their default places it reads the quota of Claude Code, Codex, Copilot and Antigravity. When any folder is moved, it reads an agent's quota only if that agent's own variable is set: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `ANTIGRAVITY_HOME`.
 
-## Runtime, safety, and UI knobs
+## Updates, downloads and analytics
 
-| Variable | Default | Effect and validation |
+| Variable | Default | Effect |
 | --- | --- | --- |
-| `PANCODE_SANDBOXED` | unset | `1` attests the process is containerized/sandboxed, allowing `--autonomy yolo` under `euid === 0` when auto-detection (`container`, `KUBERNETES_SERVICE_HOST`, `/.dockerenv`, `/run/.containerenv`, `/proc/1/cgroup`) does not fire ([yolo-host.ts](../../src/core/yolo-host.ts)). |
-| `PANCODE_AUTONOMY_CEILING` | unset | Written by PanCode into tool child processes when live autonomy is below `yolo`. Causes a child `pancode run` to exit `2` on `--autonomy yolo` ([tool-env-controls.ts](../../src/core/tool-env-controls.ts), [yolo-host.ts](../../src/core/yolo-host.ts)). |
-| `PANCODE_YOLO_CONFINEMENT` | unset | Written by `contained` yolo sessions into child envs. Any non-empty value forces `contained` yolo regardless of `safety.yoloConfinement` ([autonomy.ts](../../src/lib/autonomy/autonomy.ts), [tool-env-controls.ts](../../src/core/tool-env-controls.ts)). |
-| `PANCODE_RIGOR` | repo-derived | Overrides finish-contract rigor with `normal` or `high` over the repo-derived default ([rigor.ts](../../src/domains/safety/rigor.ts)). |
-| `PANCODE_DISABLE_RETRIEVE_TOOLS` | off | `1` removes RETRIEVE-category tools from registries (does not isolate bash/hooks/providers). ([network-policy.ts](../../src/tools/network-policy.ts)). |
-| `PANCODE_WEB_FETCH_ALLOW_PRIVATE_NETWORK` | off | `1` permits `web_fetch` to target private/local addresses; process env only ([network-policy.ts](../../src/tools/network-policy.ts)). |
-| `PANCODE_ANTHROPIC_CACHE_RETENTION` | unset | `none`, `short`, or `long` for native `anthropic-messages` requests (`long` requests 1h cache TTL when model metadata supports it). Invalid values throw; per-call preferences override it ([provider-diagnostics.ts](../../src/engine/provider-diagnostics.ts)). |
-| `PANCODE_PROVIDER_DUMP_PATH` | unset | Absolute path for opt-in native-provider JSONL diagnostics (one record per completed call; mode `0600`, operator-owned regular file, non-symlink, existing parent dir; omits auth headers and redacts known credentials, **retains prompt content**, so keep it private and delete it when finished; external-CLI transports are not captured). Write/close failures emit process warning code `PANCODE_PROVIDER_DUMP_FAILED` without failing the call ([provider-diagnostics.ts](../../src/engine/provider-diagnostics.ts)). |
-| `PANCODE_LMSTUDIO_CORESIDENT_CONTEXT` | `131072` | Max context length requested when loading an LM Studio model alongside another resident model (LM Studio reports no VRAM and caps GPU offload instead of refusing, so oversized KV caches crawl on CPU). Positive int overrides; `off`, `false`, or `0` disables clamping; invalid/negative/empty keeps default ([lmstudio-residency.ts](../../src/engine/apis/lmstudio-residency.ts)). |
-| `PANCODE_ENDPOINT_SLOTS_TTL_MS` | `86400000` | TTL (ms) for persisted endpoint concurrency slot counts before expiry/pruning ([endpoint-slots-store.ts](../../src/domains/providers/endpoint-slots-store.ts)). |
-| `PANCODE_SKILL_CATALOG_DIR` | unset | Skill catalog directory override used by the skill provenance pin check ([provenance-pin.ts](../../src/domains/hub/skills/provenance-pin.ts)). |
-| `PANCODE_MODEL_CATALOG_DIRS` | unset | Extra model-catalog overlay directories separated by `path.delimiter` (`:` on POSIX) ([catalog-overlays.ts](../../src/domains/providers/catalog-overlays.ts)). |
-| `PANCODE_UPDATE_CHECK` | on | `0` suppresses the interactive and GUI update monitor, background/after-quit update triggers, and background GitHub report reply checks ([startup.ts](../../src/interactive/application/startup.ts), [update-check.ts](../../src/domains/install/update-check.ts), [follow-up.ts](../../src/domains/report/follow-up.ts)). |
-| `NO_COLOR` | unset | Any non-empty value disables foreground/background ANSI colors (keeps bold/dim/italic/underline). `TERM=dumb` or `TERM=unknown` does the same ([terminal-preferences.ts](../../src/core/terminal-preferences.ts)). |
-| `PANCODE_THEME` | unset | `dark`, `light`, or `neutral`; skips startup OSC 11 query. Unset uses OSC 11 then `COLORFGBG` ([terminal-background.ts](../../src/core/terminal-background.ts)). |
-| `PANCODE_REDUCE_MOTION` | off | `1` forces smooth-streaming `auto` to immediate coalescing and stops terminal animation ([terminal-preferences.ts](../../src/core/terminal-preferences.ts), [stream-pacing-policy.ts](../../src/interactive/stream-pacing-policy.ts)). |
-| `PANCODE_ASCII` | off | `1` (or `TERM=dumb`/`unknown`, or a bare `C` or `POSIX` locale via `LC_ALL`, `LC_CTYPE`, or `LANG`; `C.UTF-8` keeps Unicode) forces ASCII glyphs, meters, frames, identity-only welcome, and no animation ([terminal-preferences.ts](../../src/core/terminal-preferences.ts)). |
-| `PANCODE_SCREEN_READER` | off | `1` selects one-row identity welcome, textual thinking effort, no animation, and immediate coalescing ([terminal-preferences.ts](../../src/core/terminal-preferences.ts), [welcome-dashboard.ts](../../src/interactive/welcome-dashboard.ts)). |
-| `PANCODE_INSTANT_SHELL` | on | `0` disables the instant shell (Stage 0), which mounts the interactive terminal and editor before the rest of startup finishes ([terminal-lease.ts](../../src/interactive/terminal-lease.ts)). ACP, headless, ordinary non-TTY, and subcommand paths never mount it; `PANCODE_INTERACTIVE=1` keeps forced non-TTY TUI boot. |
-| `PANCODE_CLIPBOARD_OSC52` | off | `1` also sends every copy to the terminal clipboard as OSC 52, after a local clipboard tool confirms it, and reports a copy no tool confirmed as `Sent to terminal clipboard (OSC 52)`. Use it where a remote multiplexer or IDE daemon drops the SSH markers PanCode uses to detect a remote session ([clipboard.ts](../../src/engine/clipboard.ts)). |
-| `PANCODE_PROGRAM_STATUS` | query | OSC 7501 program status on the terminal tab (working, idle, or waiting on a permission). Unset sends the support query and reports only when the terminal answers; `1` reports without the query; `0` turns it off. It is always off under a multiplexer (herdr, tmux, screen, Zellij) and over SSH; pi-tui's own `PI_PROGRAM_STATUS` is not honored ([program-status.ts](../../src/interactive/program-status.ts)). |
-| `PANCODE_FORCE_COMPACT` | off | `1` forces context compaction before every interactive turn ([submit-fit.ts](../../src/session-control/chat-loop/submit-fit.ts)). |
-| `PANCODE_STATUS_STUCK_MS` | `180000` | Stuck-turn watchdog threshold in ms (must be positive number) ([watchdog.ts](../../src/interactive/status/watchdog.ts)). |
-| `PANCODE_SHUTDOWN_HOOK_MS` | `500` | Wall-clock budget in ms per shutdown hook / domain stop (positive integer) ([termination.ts](../../src/core/termination.ts)). |
-| `PANCODE_HOOK_BUDGET_MS` | per-phase built-in | Global middleware hook budget override (positive ms). Built-in defaults: `before_tool` 25, `after_tool` 25, `turn_start` 50, `turn_end` 75, `on_compaction` 150 ([budget.ts](../../src/domains/middleware/budget.ts)). |
-| `PANCODE_HOOK_BUDGET_<PHASE>_MS` | built-in / global | Phase-specific budget (e.g. `PANCODE_HOOK_BUDGET_TURN_END_MS`), overriding `PANCODE_HOOK_BUDGET_MS` ([budget.ts](../../src/domains/middleware/budget.ts)). |
-| `PANCODE_HOOK_BUDGET_WARMUP_CALLS` | `1` | Initial hook calls per key exempt from budget warnings (non-negative int) ([budget.ts](../../src/domains/middleware/budget.ts)). |
-| `PANCODE_HOOK_BUDGET_WINDOW` | `5` | Rolling window size (positive int) for steady-state hook-budget warnings ([budget.ts](../../src/domains/middleware/budget.ts)). |
-| `PANCODE_HOOK_BUDGET_THRESHOLD` | `3` | Overruns within window required to warn (positive int) ([budget.ts](../../src/domains/middleware/budget.ts)). |
-| `PANCODE_BUILD_VERBOSE` | off | `1` prints full tsup/Vite build logs and code-map stats ([build-output.ts](https://github.com/panmorphic/pancode/blob/main/scripts/build/build-output.ts)). |
+| `PANCODE_UPDATE_CHECK` | on | `0` stops the update check, background updates and the reply check of reports. `NO_UPDATE_NOTIFIER` or `CI` with any value does the same. |
+| `PANCODE_AUTO_UPDATE` | your saved choice | `0` stops background updates. |
+| `PANCODE_RELEASE_MIRROR` | pancode.dev and GitHub | Address of a mirror with `channel/latest` and `v<version>/<asset>`. The installers take `https://`, `http://` or `file://`; the update check only the first two. |
+| `PANCODE_VERSION`, `PANCODE_BUNDLE` | unset | Installer choices; PanCode removes them before a background update. |
+| `npm_config_registry`, `NPM_CONFIG_REGISTRY` | npm's registry | The registry the update check of an npm install asks. |
+| `PANCODE_PROGRAMS_MIRROR` | upstream | A folder or address for `pancode programs install`, laid out as `<program>/<version>/<file>`. The SHA-256 must still match. |
+| `PANCODE_PROGRAMS_DIR` | unset | A folder searched for the PanCode window (`panterm/<version>/`) before the data folder. |
+| `PANCODE_CLAUDE_SDK_DIR` | unset | A prepared folder that contains `node_modules/@anthropic-ai/claude-agent-sdk`. PanCode then uses no other copy. |
+| `PANCODE_PRODUCT_ANALYTICS` | off | `1` allows, `0` forbids product analytics for one command. `DO_NOT_TRACK` wins over `1`. This build has no collector and sends nothing. |
 
-## Debug toggles and file traces
+## Safety and tools
 
-Diagnostic toggles default off and activate on `1`:
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `PANCODE_SANDBOXED` | unset | States that this process is already isolated, which allows yolo for root. |
+| `PANCODE_RIGOR` | from the project | `normal` or `high`: how strictly finished work is checked. |
+| `PANCODE_DISABLE_RETRIEVE_TOOLS` | off | Removes the web and other retrieval tools. It is no network sandbox. |
+| `PANCODE_WEB_FETCH_ALLOW_PRIVATE_NETWORK` | off | Lets `web_fetch` reach private and local addresses. |
+| `PANCODE_FORCE_COMPACT` | off | Compacts before every turn. |
+| `PANCODE_VERIFICATION_SLOT_DIR` | `$XDG_RUNTIME_DIR/pancode`, else in the state folder | Folder of the lock that lets one host check run at a time. Homes with the same folder share the lock. |
 
-- `PANCODE_PROFILE_COMPARE`: logs configured routes missing from or differing from `models/profiles.yaml`, once per process ([extension.ts](../../src/domains/providers/extension.ts)).
-- `PANCODE_TRACE_BOOT`: stamps `[pancode:boot] +<ms> <phase>` lines to stderr ([boot-trace.ts](../../src/core/boot-trace.ts)).
-- `PANCODE_TIMING`: `1` prints the startup timing summary ([pipeline.ts](../../src/entry/boot/pipeline.ts)).
-- `PANCODE_DEBUG_SHUTDOWN`: logs shutdown hook timings/diagnostics ([termination.ts](../../src/core/termination.ts), [domain-loader.ts](../../src/core/domain-loader.ts)).
-- `PANCODE_HOOK_BUDGET_DEBUG`: records and prints every hook-budget overrun after a hook's warmup calls. Without it, an occasional overrun only counts toward the rolling window, and only steady-state slowness and stalls (10 times the budget or more) are recorded ([runtime.ts](../../src/domains/middleware/runtime.ts)).
-- `PANCODE_CONFIG_DEBUG`: prints full error/stack when settings hot-reload watcher fails instead of one summary line ([watcher.ts](../../src/domains/config/watcher.ts)).
+PanCode sets these two for the commands it runs, so a `pancode` started there cannot take more freedom than its session:
 
-File-writing trace:
+- `PANCODE_AUTONOMY_CEILING` names the session's level. Below yolo, `pancode run --autonomy yolo` and sending a report with `--yes` are refused.
+- `PANCODE_YOLO_CONFINEMENT` with any value keeps yolo contained.
 
-The render trace takes a path, not `1`. Setting it to `1` writes a file named `1` in the working directory. Unset or empty disables it; parent directories are created automatically and truncated per session.
+## Models and providers
 
-- `PANCODE_RENDER_TRACE`: versioned JSONL timing trace of the interactive render pipeline (no conversation text) ([render-trace.ts](../../src/interactive/render-trace.ts); see [tui-boot-performance.md](../architecture/tui-boot-performance.md#measuring-an-interactive-boot)).
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` and others | unset | API keys. [env-api-keys.ts](../../src/engine/env-api-keys.ts) lists the name for every provider. A key saved with `pancode auth login` is the usual way. |
+| `OLLAMA_API_KEY` | unset | Key for `https://ollama.com`. |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, also in lower case | unset | Proxy for all of PanCode's requests. `localhost`, `127.0.0.1` and `[::1]` never use it. `NO_PROXY` takes hosts, domains (`example.com` with its subdomains, `*.example.com` without the domain itself), a port, CIDR ranges, `192.168.*` and `*`. |
+| `PANCODE_ANTHROPIC_CACHE_RETENTION` | chosen per model | `none`, `short` or `long` prompt cache for the native Anthropic API. |
+| `PANCODE_LMSTUDIO_CORESIDENT_CONTEXT` | `131072` | Largest context PanCode asks LM Studio for when another model is loaded; `0` or `off` removes the limit. |
+| `PANCODE_ENDPOINT_SLOTS_TTL_MS` | `86400000` | How long a server's measured slot count is kept. |
+| `PANCODE_MODEL_CATALOG_DIRS` | unset | More model catalog folders, separated by `:` (`;` on Windows). |
+| `PANCODE_SKILL_CATALOG_DIR` | unset | Folder with the `registry.yaml` that installed skills are compared with. |
+| `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` | | Not passed to the GitHub Copilot runtime, which uses its own sign-in. |
+| `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`, `ANTIGRAVITY_HOME`, `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG` | each agent's own | Where that agent keeps its files ([Interoperability](interop.md)). |
 
-```bash
-PANCODE_RENDER_TRACE=/tmp/pancode-render.jsonl pancode
-```
+## Terminal
 
-## Ambient upstream and OS variables
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `NO_COLOR` | unset | Any value turns colors off, as do `TERM=dumb` and `TERM=unknown`. |
+| `PANCODE_THEME` | asks the terminal | `dark`, `light` or `neutral`. |
+| `PANCODE_ASCII` | off | Plain ASCII without animation. Also on with `TERM=dumb`, `TERM=unknown` and the locales `C` and `POSIX`. |
+| `PANCODE_REDUCE_MOTION` | off | No animation and no smooth streaming. |
+| `PANCODE_SCREEN_READER` | off | One-line welcome, words in place of pictures, no animation. |
+| `PANCODE_INSTANT_SHELL` | on | `0` shows the editor only after startup has finished. |
+| `PANCODE_CLIPBOARD_OSC52` | off | Also sends each copy through the terminal, for remote sessions PanCode does not recognize. |
+| `PANCODE_PROGRAM_STATUS` | asks the terminal | Working, idle or waiting on the terminal tab. `1` always sends it, `0` never. Never inside tmux, screen, Zellij or herdr, and never over SSH. |
+| `VISUAL`, `EDITOR` | unset | Your editor; `VISUAL` wins. |
+| `PI_TUI_ESC_TIMEOUT` | `50` when local | Milliseconds PanCode waits to tell Esc from a key sequence. |
+| `PI_IMAGE_PROTOCOL` | detected | Forces the picture protocol; `none` or `0` turns pictures off. |
+| `COLUMNS`, `TZ` | | Text width without a terminal, and the time zone. |
 
-These follow OS or upstream conventions; `settings.yaml` does not mirror them:
+PanCode recognizes the terminal, multiplexer and editor around it from `TERM`, `COLORTERM`, `COLORFGBG`, `TERM_PROGRAM`, `TERMINAL_EMULATOR`, `WT_SESSION`, `ZELLIJ`, `TMUX`, `STY`, `ZED_TERM`, `SSH_CONNECTION`, `SSH_TTY`, `CURSOR_TRACE_ID`, `VSCODE_IPC_HOOK_CLI`, `VSCODE_GIT_ASKPASS_NODE`, `VSCODE_GIT_ASKPASS_MAIN` and `VSCODE_CWD`. Inside your own herdr (`HERDR_ENV`, `HERDR_SOCKET_PATH`, `HERDR_PANE_ID`) it reports its state there; the commands it runs do not get these.
 
-| Variable / family | Read by and behavior |
+## Diagnostics
+
+| Variable | Effect |
 | --- | --- |
-| Provider keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, Google Vertex credentials) | Mapped per selected provider ([env-api-keys.ts](../../src/engine/env-api-keys.ts)). Managed auth (`pancode auth`) is preferred where supported. |
-| `OLLAMA_API_KEY` | Sent directly as `Bearer` token to `https://ollama.com` when no `authorization` header is already present ([ollama-http.ts](../../src/engine/apis/ollama-http.ts)). |
-| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (+ lowercase) | Proxy config for model requests, probes, OAuth, and `web_fetch`. `localhost`, `127.0.0.1`, `[::1]` bypass proxy; `NO_PROXY` matches exact host/IP (IPv6 bare or bracketed), domain suffixes (`example.com` and `.example.com` include the domain itself, `*.example.com` only its subdomains; optional `:port`, trailing dot ignored), `*`, CIDR (`10.0.0.0/8`, `fd00::/8`), and IPv4 wildcards (`192.168.*`) without DNS resolution ([proxy-env.ts](../../src/core/proxy-env.ts)). |
-| `NO_UPDATE_NOTIFIER`, `CI` | Any non-empty value suppresses the update monitor ([startup.ts](../../src/interactive/application/startup.ts), [follow-up.ts](../../src/domains/report/follow-up.ts)). |
-| `npm_config_registry`, `NPM_CONFIG_REGISTRY` | Valid `http:` / `https:` registry URL used by update checks (`https://registry.npmjs.org` fallback) ([release-version.ts](../../src/core/release-version.ts)). |
-| `VISUAL`, `EDITOR`, `SHELL`, `ComSpec` | External editor command (`VISUAL` beats `EDITOR`), run under `SHELL` (fallback `/bin/sh`) or `ComSpec` (Windows `!command` stored API keys, fallback `cmd.exe`) ([external-editor.ts](../../src/core/external-editor.ts), [resolve-config-value.ts](../../src/core/resolve-config-value.ts)). |
-| `TERM`, `COLORTERM`, `COLORFGBG`, `TERM_PROGRAM`, `WT_SESSION`, `ZELLIJ`, `SSH_CONNECTION`, `SSH_TTY`, `TMUX`, `STY` | Terminal capabilities, color depth, background detection, multiplexer mouse handling, and adaptive stream pacing ([terminal-preferences.ts](../../src/core/terminal-preferences.ts), [stream-pacing-policy.ts](../../src/interactive/stream-pacing-policy.ts), [instrumented-tui.ts](../../src/engine/instrumented-tui.ts)). |
-| `PI_TUI_ESC_TIMEOUT` | Lone-ESC wait time (ms) for pi-tui; set to `50` on local (non-SSH) terminals when unset ([interactive-shell.ts](../../src/interactive/interactive-shell.ts)). |
-| `TERM_PROGRAM=vscode`, `TERMINAL_EMULATOR=JetBrains-JediTerm`, `ZED_TERM` | An editor's integrated terminal (VS Code family, JetBrains, Zed). It shapes keys, pictures, links, and the external editor, and keeps a window launch from opening Home ([editor-terminal.ts](../../src/core/editor-terminal.ts)). |
-| `CURSOR_TRACE_ID`, `VSCODE_IPC_HOOK_CLI`, `VSCODE_GIT_ASKPASS_NODE`, `VSCODE_GIT_ASKPASS_MAIN`, `VSCODE_CWD` | Which editor of the VS Code family runs the terminal, so `/views`'s `o` and the external-editor fallback call `cursor`, `windsurf`, `codium`, `code-insiders` or `code`; `VSCODE_IPC_HOOK_CLI` is passed to that command so the file opens in the running window ([editor-opener.ts](../../src/core/editor-opener.ts)). |
-| `PI_IMAGE_PROTOCOL` | Forces pi-tui's image protocol; when set, PanCode keeps its choice in VS Code instead of drawing iTerm2 images from the terminal's reply, and `none` or `0` also drops the VS Code images hint ([interactive-shell.ts](../../src/interactive/interactive-shell.ts), [tool-images.ts](../../src/interactive/renderers/tool-images.ts)). |
-| `COLUMNS`, `TZ` | Non-TTY wrap width fallback ([text-layout.ts](../../src/cli/text-layout.ts)) and local time formatting ([format-time.ts](../../src/core/format-time.ts)). |
-| `VIRTUAL_ENV` | Fallback Python interpreter (`$VIRTUAL_ENV/bin/python` or `Scripts/python.exe`) for typed Python verify entries when neither uv lock nor `.venv` exists ([toolchain.ts](../../src/tools/verify/toolchain.ts)). |
-| `HERDR_ENV`, `HERDR_SOCKET_PATH`, `HERDR_PANE_ID` | Inside your own herdr (`HERDR_ENV=1` with both coordinates set), PanCode reports its agent state (idle, working, blocked) and session to that herdr over `HERDR_SOCKET_PATH` for the pane `HERDR_PANE_ID` names. Tool commands get no `HERDR_*` ([terminal-host.ts](../../src/core/terminal-host.ts), [outer-reporter.ts](../../src/lib/herdr/outer-reporter.ts), [tool-env-controls.ts](../../src/core/tool-env-controls.ts)). |
-| `USER`, `LOGNAME`, `USERNAME` | Fallbacks in order for local account name stamped into run records and prompts ([run-identity.ts](../../src/core/run-identity.ts)). |
-| `XDG_RUNTIME_DIR` | Tmpfs candidate (after `/dev/shm`) for `fleet.worktrees.root=tmpfs\|auto` and verification-slot fallback dir ([worktree-root.ts](../../src/tools/worktree-root.ts), [verification-slot.ts](../../src/domains/dispatch/verification-slot.ts)). |
-| `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ANTIGRAVITY_HOME`, `COPILOT_HOME`, `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG` | Override sibling agent config/home paths (`interop.md`); `CODEX_HOME` also locates Codex `auth.json` for the quota reader ([codex-cli-provider.ts](../../src/domains/quota/codex-cli-provider.ts)). `OPENCODE_CONFIG` / `OPENCODE_CONFIG_DIR` resolve `{env:NAME}` keys forwarded to OpenCode peers ([opencode.ts](../../src/engine/external-cli/opencode.ts)). |
-| `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` | Stripped from `copilot-sdk` child environments so auth uses signed-in `copilot` / `gh` accounts only ([client.ts](../../src/engine/copilot/client.ts)). |
-| `NODE_COMPILE_CACHE`, `NODE_DISABLE_COMPILE_CACHE` | Beat PanCode's managed V8 compile cache and pass through unchanged to workers ([compile-cache.ts](../../src/core/compile-cache.ts)). |
+| `PANCODE_TRACE_BOOT` | Prints `[pancode:boot] +<ms> <phase>` lines to stderr. |
+| `PANCODE_TIMING` | Prints a summary of the start. |
+| `PANCODE_RENDER_TRACE` | Writes a JSON-lines trace of drawing and input to the file you name, without conversation text. The render trace takes a path, not `1`. |
+| `PANCODE_PROVIDER_DUMP_PATH` | Appends each native provider call to the file you name (absolute path, existing folder). It holds your prompts, so delete it afterwards. |
+| `PANCODE_PROFILE_COMPARE` | Prints which configured routes differ from the bundled model profiles. |
+| `PANCODE_CONFIG_DEBUG` | Prints the full error when watching the settings file fails. |
+| `PANCODE_DEBUG_SHUTDOWN` | Prints how long each step of the exit took. |
+| `PANCODE_HOOK_BUDGET_DEBUG` | Prints every hook that was too slow. |
+| `PANCODE_BUILD_VERBOSE` | Prints the full log of a source build. |
+| `PANCODE_STATUS_STUCK_MS` | Time without progress before a turn is shown as stuck, `180000`. |
+| `PANCODE_SHUTDOWN_HOOK_MS` | Time each exit step may take, `500`. |
+
+Hook time limits in milliseconds are 25 for `before_tool` and `after_tool`, 50 for `turn_start`, 75 for `turn_end` and 150 for `on_compaction`. `PANCODE_HOOK_BUDGET_MS` sets all, `PANCODE_HOOK_BUDGET_<PHASE>_MS` one, such as `PANCODE_HOOK_BUDGET_TURN_END_MS`. A warning comes after `PANCODE_HOOK_BUDGET_THRESHOLD` (3) slow calls among the last `PANCODE_HOOK_BUDGET_WINDOW` (5), without the first `PANCODE_HOOK_BUDGET_WARMUP_CALLS` (1).
+
+## System variables PanCode follows
+
+| Variable | Use |
+| --- | --- |
+| `SHELL`, `ComSpec` | The shell that starts your editor and runs `!command` keys. |
+| `VIRTUAL_ENV` | The Python that `verify` uses when the project has neither a uv lock nor `.venv`. |
+| `USER`, `LOGNAME`, `USERNAME` | Your account name in run records and prompts. |
+| `XDG_RUNTIME_DIR` | Task worktrees in memory, when `/dev/shm` cannot be used, and the check lock. |
+| `NODE_COMPILE_CACHE`, `NODE_DISABLE_COMPILE_CACHE` | Win over PanCode's own compile cache. |
 
 ## Internal plumbing
 
-Managed automatically by PanCode; do not set manually unless debugging process boundaries:
+PanCode sets these itself. Do not set them, except `PANCODE_INTERACTIVE`.
 
-- `AI_AGENT`: Set to `pancode` at CLI/worker entry and child tools/hooks ([index.ts](../../src/cli/index.ts), [bash-exec.ts](../../src/core/bash-exec.ts)).
-- `CDPATH`, `BASH_ENV`: Stripped from bash tools, `run_script`, verify, and other `safe-exec` children ([tool-env-controls.ts](../../src/core/tool-env-controls.ts), [bash-exec.ts](../../src/core/bash-exec.ts)).
-- `PANCODE_INTERACTIVE`: Set to `1` by bare `pancode` when both stdin and stdout are TTYs; with `PANCODE_INTERACTIVE` unset, non-TTY stdin empty/EOF, and no stdin task, bare boot prints `(non-interactive boot. pass PANCODE_INTERACTIVE=1 to launch the TUI.)` and exits `0` ([orchestrator.ts](../../src/entry/orchestrator.ts)). `1` forces interactive TUI boot on non-TTY streams, silences non-interactive stderr hints/recovery lines, and is stripped from child tool processes ([pancode.ts](../../src/cli/pancode.ts), [tool-env-controls.ts](../../src/core/tool-env-controls.ts)). `0` also suppresses the passive loopback scan in `pancode models` ([models.ts](../../src/cli/models.ts)).
-- Git commit attribution plumbing ([git-commit-attribution.ts](../../src/core/git-commit-attribution.ts)): `PANCODE_GIT_COMMITS_ENABLED`, `PANCODE_GIT_COMMIT_AUTHOR`, `PANCODE_GIT_AUTHOR_MANAGED` (guards `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`), `PANCODE_COMMIT_ASSISTED`, `PANCODE_COMMIT_AUTHORED`, `PANCODE_COMMIT_DECISIONS`, `PANCODE_GIT_CONFIG_BASE_COUNT` (tracks pre-existing `GIT_CONFIG_COUNT`), `PANCODE_GIT_DEFAULT_HOOKS_EQUIVALENT`.
-- Installer/updater plumbing: `PANCODE_BACKGROUND_UPDATE`, `PANCODE_BACKGROUND_CURRENT`, `PANCODE_UPGRADE_PARENT`, `PANCODE_LAUNCHER_PID`, `PANCODE_MANAGER_UNINSTALL`, `PANCODE_PATH_REFRESH` (Windows user-env broadcast key), `PANCODE_INSTALL_GUI` (`install.sh` and `install.ps1` pass their choice to `upgrade --post-install`, which leaves an existing desktop app and its shortcut alone at `0`) ([native-update.ts](../../src/domains/install/native-update.ts), [upgrade.ts](../../src/cli/upgrade.ts), [uninstall.ts](../../src/cli/uninstall.ts), [install-method.ts](../../src/domains/install/install-method.ts)).
-- Worker and run transport: `PANCODE_RESTART_EXEC_PID` ([restart-intent.ts](../../src/core/restart-intent.ts)), `PANCODE_RUN_OVERRIDES` ([run-overrides.ts](../../src/core/run-overrides.ts)), `PANCODE_LAUNCHER_WINDOW` (one-launch marker set only by PanCode's window launcher so a new PanCode window opens on Home without trusting an inherited `TERM_PROGRAM=PanTerm`; consumed and deleted at boot and never forwarded to tools or restart handoffs, [terminal-host.ts](../../src/core/terminal-host.ts), [config.ts](../../src/lib/panterm/config.ts)), `PANCODE_WORKER_LABELS` and `PANCODE_WORKER_PGID` ([transport.ts](../../src/domains/dispatch/transport.ts), [entry.ts](../../src/worker/entry.ts)), `PANCODE_INJECTED_COMPILE_CACHE` ([compile-cache.ts](../../src/core/compile-cache.ts)).
-- `PANCODE_MAIL_LAUNCH`: Set by a PanCode session for a child PanCode it starts, to the token of the launch it staged under the state directory's `mailbox/.launch/`. The child's first session claims it once, records its creator for agent mail admission and takes the creator's first mail, and skips the interactive project trust card; the variable is then deleted from the child's environment and stripped from tool children, so nothing the child starts inherits it ([mail-host.ts](../../src/domains/agentives/mail-host.ts), [store.ts](../../src/lib/mailbox/store.ts), [pancode.ts](../../src/cli/pancode.ts), [tool-env-controls.ts](../../src/core/tool-env-controls.ts)).
-- `PANCODE_WORKER_CONTROL_TOKEN`: Internal per-session capability token passed to worker view tabs in the PanCode window for owner-authenticated steer and cancel requests through the session's `worker-control/<sessionId>/` mailbox; immediately read into memory and deleted from the tab's environment on startup ([worker-control-mailbox.ts](../../src/domains/dispatch/worker-control-mailbox.ts), [terminal-host.ts](../../src/session-control/terminal-host.ts), [run.ts](../../src/interactive/worker-view/run.ts)).
-- `PANCODE_BOARD_FACTS`: Set by the main session for bash tools, `run_script`, verify and other `safe-exec` children to the project's board facts directory in PanCode's state directory, which the main session's sandbox keeps writable; an inherited value is replaced, and dispatched workers' commands get none. Analysis scripts, such as the data-analytics pack's `grain_report.py` and the `modelling` skill's run record step that the `analysis-project` handbook expects, write `pancode.board.fact/v1` files there only when it is set ([tool-env-controls.ts](../../src/core/tool-env-controls.ts), [fact-files.ts](../../src/domains/board-facts/fact-files.ts), [board views](../architecture/board-views.md#board-fact-files)).
-- `PANCODE_LAUNCHER_NOTICE`: One-shot startup notice set by desktop launcher scripts when a launch falls back (for example, when a recent folder is missing) so the PanCode window that opens displays it once; consumed and deleted at boot and stripped from tool children. In an embedded-terminal window started from a vanished-folder fallback, additional tabs opened inside that same window still inherit the window process environment until it closes ([launcher-notice.ts](../../src/core/launcher-notice.ts), [pancode.ts](../../src/cli/pancode.ts), [tool-env-controls.ts](../../src/core/tool-env-controls.ts)).
+- `PANCODE_INTERACTIVE`: `1` starts the interactive screen without a terminal; `0` stops `pancode models` from looking for local servers.
+- `PANCODE_BOARD_FACTS`: the folder where a script's fact files for the Board go; set for the main session's commands ([Board views](../architecture/board-views.md#board-fact-files)).
+- `AI_AGENT`: `pancode` for everything PanCode starts. `CDPATH` and `BASH_ENV` are removed from tool commands.
+- Commits: `PANCODE_GIT_COMMITS_ENABLED`, `PANCODE_GIT_COMMIT_AUTHOR`, `PANCODE_GIT_AUTHOR_MANAGED`, `PANCODE_COMMIT_ASSISTED`, `PANCODE_COMMIT_AUTHORED`, `PANCODE_COMMIT_DECISIONS`, `PANCODE_GIT_CONFIG_BASE_COUNT`, `PANCODE_GIT_DEFAULT_HOOKS_EQUIVALENT`.
+- Installer and updates: `PANCODE_BACKGROUND_UPDATE`, `PANCODE_BACKGROUND_CURRENT`, `PANCODE_UPGRADE_PARENT`, `PANCODE_LAUNCHER_PID`, `PANCODE_MANAGER_UNINSTALL`, `PANCODE_PATH_REFRESH`, `PANCODE_INSTALL_GUI`.
+- Processes: `PANCODE_RESTART_EXEC_PID`, `PANCODE_RUN_OVERRIDES`, `PANCODE_LAUNCHER_WINDOW`, `PANCODE_LAUNCHER_NOTICE`, `PANCODE_WORKER_LABELS`, `PANCODE_WORKER_PGID`, `PANCODE_WORKER_CONTROL_TOKEN`, `PANCODE_INJECTED_COMPILE_CACHE`, `PANCODE_MAIL_LAUNCH`.
+- Tests: `PANCODE_WORKER_FAUX`, and `PANCODE_REQUIRE_HOME_PREFIX`, which stops PanCode when a folder lies outside `PANCODE_HOME`.
 
 ## Variables read outside src
 
-Written without backticks because `check-hygiene` scans `src/` and `scripts/build/build-output.ts` only:
+These have no code marks because the check that keeps this page complete reads only `src/`.
 
-| Name | Reader | Purpose |
-| --- | --- | --- |
-| PANCODE_NODE | [pancode.cjs](../../bin/pancode.cjs) | Path to a supported Node.js binary (`>=24.7.0 <26 \|\| >=26.15.1`, excluding 26.0.0–26.15.0); triggers single re-exec when different from current Node. |
-| PANCODE_NODE_GUARD | [pancode.cjs](../../bin/pancode.cjs) | Re-exec loop guard set by launcher; do not set manually. |
-| PANCODE_CHANNEL, PANCODE_MODIFY_PATH | [install.sh](../../scripts/install.sh), [install.ps1](../../scripts/install.ps1) | Installer overrides; see [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables). |
-| PANCODE_TARGET, PANCODE_INSTALL_ALLOW_SUDO | [install.sh](../../scripts/install.sh) | Unix installer target override (`linux-x64` or `darwin-arm64`) and sudo opt-in; see [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables). |
-| PANCODE_INSTALL_GUI | [install.sh](../../scripts/install.sh), [install.ps1](../../scripts/install.ps1) | `1` installs the graphical background service and launcher, `0` skips every desktop step, the post-install handover included, and unset sets up the desktop app on an interactive desktop session and skips otherwise (invalid values abort). |
-| PANCODE_INSTALL_MANAGER | [native-install.cjs](../../scripts/native-install.cjs) | Package-manager identifier (e.g. `winget`) recorded in `install.json`. |
-| PANCODE_BOOTSTRAP_FILE, PANCODE_BOOTSTRAP_EXIT, PANCODE_LAUNCHER_CP, PANCODE_LAUNCHER_EXIT | [install.cmd](../../scripts/install.cmd), [native-install.cjs](../../scripts/native-install.cjs) | Windows installer/launcher temp path, code page, and exit code plumbing. |
-| PANCODE_DESKTOP_NODE | [main.ts](https://github.com/panmorphic/pancode/blob/main/apps/pancode-gui/server/main.ts) | Node binary the launcher passes to the desktop app server; do not set manually. |
-| PANCODE_WEB_CLI | [process-policy.ts](https://github.com/panmorphic/pancode/blob/main/apps/pancode-gui/server/process-policy.ts) | Absolute PanCode CLI path the desktop app server starts as its ACP child (falls back to `dist/cli/index.js`, then `pancode` on PATH; see [gui.md](gui.md)). |
-| PANCODE_REAL_SYSTEMD | [process-policy.ts](https://github.com/panmorphic/pancode/blob/main/apps/pancode-gui/server/process-policy.ts) | `1` permits enabling systemd user unit pointing into a temporary directory. |
-| PANCODE_PANTERM_DIR | [panterm.mjs](https://github.com/panmorphic/pancode/blob/main/scripts/release/panterm.mjs) | Local directory (or `path.delimiter`-separated list of directories) holding prebuilt `panterm-<version>-<target>.(tar.gz\|zip)` archives ingested into release builds alongside `--panterm-dir`. |
-| PANCODE_CAPTURE_DENY, PANCODE_CAPTURE_DENY_FILE | [privacy.mjs](https://github.com/panmorphic/pancode/blob/main/site/capture/privacy.mjs) | Machine-local regexes (one per line, `#` comments) the site capture privacy scan refuses, such as host names and gateway prefixes; the second names a file of them, and an untracked `site/capture/deny.local` is read too. |
-| PANCODE_HYGIENE_DENY | [private-leaks.ts](https://github.com/panmorphic/pancode/blob/main/scripts/hygiene/private-leaks.ts) | Machine-local regexes (one per line, `#` comments) that `pnpm run lint` refuses in tracked files, for names that must never be written into the repository itself. |
+| Name | Use |
+| --- | --- |
+| PANCODE_NODE | Another Node.js for the `pancode` launcher ([pancode.cjs](../../bin/pancode.cjs)). |
+| PANCODE_WEB_CLI | The PanCode command the desktop app's server starts. |
+| PANCODE_REAL_SYSTEMD | 1 allows a background service that points into a temporary folder. |
+| PANCODE_PANTERM_DIR | Folders with ready-made PanCode window archives for a release build. |
+| PANCODE_HYGIENE_DENY | Patterns, one per line, that `pnpm run lint` refuses in tracked files. |
+| PANCODE_CAPTURE_DENY, PANCODE_CAPTURE_DENY_FILE | The same for site screenshots. |
 
-Desktop app test fixtures also read PANCODE_WEB_COMMAND_LOG, PANCODE_WEB_COMMAND_SCENARIO, PANCODE_WEB_FIXTURE_LOG, PANCODE_WEB_FIXTURE_SCENARIO, PANCODE_WEB_FIXTURE_ROUTE, PANCODE_WEB_FIXTURE_PROMPT_TURNS, PANCODE_WEB_FIXTURE_REPLAY_TURNS, PANCODE_WEB_FIXTURE_HUB_RELOAD, PANCODE_WEB_FIXTURE_TELEMETRY, PANCODE_WEB_FIXTURE_READOUTS_BAD, and PANCODE_TEST_OPENAI_KEY (unused in production builds).
-
-## Test-only (`src/`)
-
-- `PANCODE_WORKER_FAUX` (+ `_TEXT`): Registers faux worker model when `1` ([ai.ts](../../src/engine/ai.ts)).
-- `PANCODE_REQUIRE_HOME_PREFIX`: When `1`, aborts if resolved dirs escape `PANCODE_HOME` ([init.ts](../../src/core/init.ts)).
+Set by the launcher and installers themselves: PANCODE_NODE_GUARD, PANCODE_DESKTOP_NODE, PANCODE_INSTALL_MANAGER, PANCODE_BOOTSTRAP_FILE, PANCODE_BOOTSTRAP_EXIT, PANCODE_LAUNCHER_CP, PANCODE_LAUNCHER_EXIT.
