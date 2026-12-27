@@ -49,4 +49,4 @@ On Linux or WSL 2 with a systemd user session, run:
 pancode gui background install --open
 ```
 
-For an optional Linux desktop entry, run `pancode gui launcher install`. The background service and launcher each have an `uninstall` command. The [desktop app guide](/docs/guide/gui.html) covers those options.
+For an optional Linux desktop entry, run `pancode gui launcher install`. The background service and launcher each have an `uninstall` command. The [web app guide](/docs/guide/gui.html) covers those options.

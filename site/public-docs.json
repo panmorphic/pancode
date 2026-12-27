@@ -137,6 +137,7 @@
 		"title": "Workers and fleets",
 		"group": "Extend PanCode",
 		"excerpt": "Send one task to a second agent, take over its change, follow a playbook, and use another machine.",
+		"description": "Send one task to a worker, watch and steer it, land its change, run a playbook with several workers, and use another machine over SSH.",
 		"summary": "workers.md"
 	},
 	{
