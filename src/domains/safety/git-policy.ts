@@ -468,7 +468,7 @@ function walkGitNest(
 		const words = shellCommandArguments(segment);
 		const start = commandTokenIndex(words, 0, anyWrapper) ?? words.length;
 		const commandWords = words.slice(start);
-		const nested = segmentShellScript(commandWords);
+		const nested = segmentShellScript(commandWords) ?? segmentShellScript(words);
 		if (typeof nested === "string" && nested.trim().length > 0) {
 			if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) {
 				exceededDepth = true;

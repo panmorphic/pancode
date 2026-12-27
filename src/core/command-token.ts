@@ -144,7 +144,12 @@ export interface WrapperReading {
 	readonly operands: 0 | 1;
 	/** Values of the options that move the command, with the word that holds each and where in it the value starts. */
 	readonly moves: ReadonlyArray<{ option: string; value: string; index: number; prefix: number }>;
+	/** The string it hands `sh -c`: what follows `flock FILE -c`, or the words `watch` joins. */
+	readonly script: string | undefined;
 }
+
+/** A word a shell reads back as it stands. */
+const PLAIN_WORD = /^[\w@%+=:,./-]+$/u;
 
 /** Reads the wrapper standing at `at`, named bare or by path; undefined when the word there is none. */
 export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperReading | undefined {
@@ -156,6 +161,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 	let plain = true;
 	let readable = true;
 	let split = false;
+	let joins = name === "watch";
 	let index = at + 1;
 	for (; !split; index += 1) {
 		const word = argv[index] ?? "";
@@ -171,6 +177,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 			const equals = long ? word.indexOf("=") : -1;
 			const option = long ? word.slice(0, equals === -1 ? undefined : equals) : `-${word[letter]}`;
 			const known = options.get(option);
+			if (option === "-x" || option === "--exec") joins = false;
 			if (known?.kind !== "plain") plain = false;
 			if (known === undefined) {
 				readable = false;
@@ -192,9 +199,14 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 		if (!row.operand.test(argv[index] ?? "")) plain = false;
 		index += 1;
 	}
-	// `flock FILE -c SCRIPT` hands a script to a shell, so the dash word is no command.
+	const words = argv.slice(index);
+	let script: string | undefined;
+	if (joins && !words.every((word) => PLAIN_WORD.test(word))) script = words.join(" ");
+	else if (name === "flock" && /^(?:-c|--command)$/u.test(words[0] ?? "")) script = words[1];
+	// A dash word after the operand is no command, and a quoted first word of `watch` is more than one.
 	const describes =
-		(row.operand !== undefined && argv[index]?.startsWith("-") === true) ||
+		(row.operand !== undefined && words[0]?.startsWith("-") === true) ||
+		(script !== undefined && !PLAIN_WORD.test(words[0] ?? "")) ||
 		(name === "command" && argv.slice(at + 1, index).some((word) => /^-[a-zA-Z]*[vV]/u.test(word))) ||
 		(name === "corepack" && !COREPACK_MANAGERS.has(argv[index] ?? ""));
 	return {
@@ -206,6 +218,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 		readable,
 		operands: row.operand === undefined ? 0 : 1,
 		moves,
+		script,
 	};
 }
 
@@ -222,9 +235,9 @@ export function wrappedCommand(argv: ReadonlyArray<string>): ReadonlyArray<strin
 	return reading.plain ? argv.slice(reading.next ?? argv.length) : null;
 }
 
-/** The options that move the command, of every wrapper in `argv` up to and including the word at `through`. */
-export function wrapperMoves(argv: ReadonlyArray<string>, through: number): WrapperReading["moves"] {
-	return argv.slice(0, through + 1).flatMap((_word, at) => readWrapper(argv, at)?.moves ?? []);
+/** Every wrapper in `argv` up to and including the word at `through`. */
+export function wrappersThrough(argv: ReadonlyArray<string>, through: number): ReadonlyArray<WrapperReading> {
+	return argv.slice(0, through + 1).flatMap((_word, at) => readWrapper(argv, at) ?? []);
 }
 
 /**
