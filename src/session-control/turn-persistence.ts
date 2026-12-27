@@ -18,6 +18,7 @@ import { asRecord } from "../core/type-guards.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
 import type { MiddlewareToolChoiceControl } from "../domains/middleware/index.js";
 import { noteAnthropicStreamQuota, noteCodexStreamQuota } from "../domains/quota/index.js";
+import type { ToolDenial } from "../domains/safety/denial.js";
 import { endpointDigest } from "../domains/session/context-accounting.js";
 import type { SessionContract, TurnInput } from "../domains/session/contract.js";
 import type { BudgetBlockData, SessionEntry, TurnCollection } from "../domains/session/entries.js";
@@ -122,6 +123,7 @@ export interface TurnPersistence {
 			outcome?: string;
 			ruleId?: string;
 			blockReason?: string;
+			denial?: ToolDenial;
 			actionClass?: string;
 			autoApproved?: "yolo";
 			unresolved?: true;
@@ -473,6 +475,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (event.outcome !== undefined) payload.outcome = event.outcome;
 			if (event.ruleId !== undefined) payload.ruleId = event.ruleId;
 			if (event.blockReason !== undefined) payload.blockReason = event.blockReason;
+			if (event.denial !== undefined) payload.denial = event.denial;
 			// Admission's action class, so a resumed session classifies an unknown
 			// dynamic tool by the same rule the live row used.
 			if (event.actionClass !== undefined) payload.actionClass = event.actionClass;

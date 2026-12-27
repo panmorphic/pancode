@@ -874,7 +874,7 @@ export interface TurnActivity {
 	readonly toolMs: number;
 	readonly slowest: { readonly name: string; readonly ms: number } | null;
 	readonly compactions: number;
-	/** Changes settled at their approval gate, rejected or refused, so nothing reached the file. */
+	/** Changes whose call never ran, so nothing reached the file. */
 	readonly notApplied: number;
 }
 
