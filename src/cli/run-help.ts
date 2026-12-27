@@ -60,7 +60,7 @@ Flags:
   --full-usage              with --output-format json|stream-json: each usage scope as the read model folds it
                             (callIds, sums, economics); without it each scope carries its facts and economy displays
   -o, --output-last-message <path>
-                            with --output-format json|stream-json, write the final answer there on exit 0
+                            write the final answer there on exit 0
   --output <path>           repeatable: a file the run must write; the prompt gets an "output: <path>" line,
                             finish(done) is refused once while it is absent, and a run that ends without it
                             exits 1 with cause missing_output

@@ -53,7 +53,7 @@ const FROM_NOW_ON_FORM = /^(?:and\s+)?from\s+now\s+on\s*[,:]?\s+(\S[\s\S]*)$/iu;
 const FORGET_FORM = /^(?:please\s+)?forget\s+(?:that|about)\s+(\S[\s\S]*)$/iu;
 
 const GLOBAL_WORDS =
-	/\b(?:everywhere|globally|in\s+(?:all|every|any)\s+(?:of\s+my\s+)?(?:projects?|repos|repositories|repository|codebases?|sessions?)|across\s+(?:all\s+)?(?:my\s+)?(?:projects|repos|repositories)|for\s+(?:all|every)\s+(?:my\s+)?(?:projects?|repos|repositories))\b/iu;
+	/\b(?:everywhere|globally|in\s+(?:all|every|any)\s+(?:(?:of\s+)?my\s+)?(?:projects?|repos|repositories|repository|codebases?|sessions?)|across\s+(?:all\s+)?(?:my\s+)?(?:projects|repos|repositories)|for\s+(?:all|every)\s+(?:my\s+)?(?:projects?|repos|repositories))\b/iu;
 const SESSION_WORDS =
 	/\b(?:just\s+for\s+now|for\s+now|for\s+this\s+session|in\s+this\s+session|this\s+session\s+only|just\s+this\s+session|for\s+the\s+rest\s+of\s+(?:this|the)\s+session|temporarily|for\s+this\s+(?:task|conversation|chat))\b/iu;
 const PROJECT_WORDS = /\b(?:(?:in|for)\s+this\s+(?:project|repo|repository|codebase|workspace)|in\s+here)\b/iu;

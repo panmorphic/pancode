@@ -30,7 +30,7 @@ Source: `selectConnectionModelInventory` in `src/domains/providers/model-discove
 - `/model <pattern>` asks all connections first. On `model refresh failed; resolving cached catalog: <reason>` it uses the
   known lists.
 - `pancode models` asks live; `--offline` does not.
-- Profiles and sampler overlays are read once, at start. Restart PanCode after an edit.
+- Profiles and sampler overlays are read at start, and again when you refresh models in the `/model` picker or set a model with `/model <name>`.
 
 ## Short and misspelled model ids
 

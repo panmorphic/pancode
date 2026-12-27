@@ -219,7 +219,7 @@ At `default` and contained `yolo` the operator's session turns most [damage-cont
 | --- | --- |
 | Runs after a snapshot (`snapshot-recoverable`) | `git reset --hard`, `git checkout -f`, `git checkout .`, `git restore .`, `git stash drop`, `git clean` without `-x` or `-X`, and a lone `rm`, `rmdir` or `unlink` inside the workspace, build output and dependency trees included |
 | Runs without one (`scratch-disposable`) | A lone delete whose every target lies inside a scratch root |
-| Judge | Every other damage-control block, `delete-outside-workspace`, destructive git no rule names (`classification:git_destructive`), and confirmation rules such as `git branch -d` and `-D` |
+| Judge | Every other damage-control block, `delete-outside-workspace`, destructive git no rule names (`classification:git_destructive`), and confirmation rules such as `git branch -d`, `-D` and `--delete` |
 | Judge (`delete-without-snapshot`) | A workspace delete with no snapshot to undo it: no Git work tree, or `safety.snapshots: off` |
 | Blocked | The [floor](#the-yolo-floor), [path policy](#path-policy), authority rails, write roots and an invalid approved policy |
 
@@ -411,7 +411,7 @@ For a worker, `read`, `ls`, `grep`, `find` and `data` ask when a path resolves o
 The rules are in [damage-control-rules.yaml](../../damage-control-rules.yaml), each with `block` or `ask`. Patterns ignore upper and lower case. They match every command a line would run, inside `sh -c`, substitutions, wrappers and chains too. What the operator's session makes of them is in [Damage control at default](#damage-control-at-default).
 
 - **Block:** `rm` of `/` or the home directory, `sudo rm`, `find -delete`, `rsync --delete`, `shred`, `chmod 777`, `dd` to a device, `mkfs`, fork bombs, `kill -9 -1`, `killall -9`, `pkill -9`, clearing shell history, force pushes, `git reset --hard`, forced `git clean`, `git stash clear`, `git reflog expire`, `git gc --prune=now`, `git filter-branch`, `curl` or `wget` piped to a shell, writes to system roots, cloud deletions, and SQL `DROP`, `TRUNCATE` and `DELETE` without `WHERE`.
-- **Ask:** `git checkout -f`, `git checkout .`, `git restore .`, `git stash drop`, any other `git stash` that changes something (`git-stash-mutate`), `git branch -d` and `-D`, deleting a remote branch, `gcloud iam policies`, SQL `DELETE` by id, `truncate -s 0`, `:>`.
+- **Ask:** `git checkout -f`, `git checkout .`, `git restore .`, `git stash drop`, any other `git stash` that changes something (`git-stash-mutate`), `git branch -d`, `-D` and `--delete`, deleting a remote branch, `gcloud iam policies`, SQL `DELETE` by id, `truncate -s 0`, `:>`.
 - **Pass:** `git clean -n`, `git push --force-with-lease` (still an outward action), and restoring one named file.
 
 Only commands are scanned. A file that contains `rm -rf /` can be written; a script is judged when it runs. A match counts for nothing inside a quoted argument of `echo`, `printf`, a `git commit` or `git tag` message, or a `grep` or `rg` pattern.

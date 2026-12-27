@@ -13,7 +13,7 @@ How a script or CI job reads PanCode: the exit code of every command, what goes 
 | `4` | A spending, request, tool-call or autonomy limit was reached. |
 | `5` | `run --answers` met a question its file does not answer. |
 | `75` | Busy or still running; try again later. |
-| `124` | `--timeout` expired. |
+| `124` | `--timeout` expired. The model is told once when the last minute begins, or the last quarter of a limit under 4 minutes. |
 | `129`, `130`, `143`, `149` | Ended by SIGHUP, SIGINT (Ctrl+C), SIGTERM, or Ctrl+Break on Windows. |
 | `141` | The reader closed stdout, as in `pancode run ... \| head -1`. The run stops. |
 

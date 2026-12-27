@@ -800,6 +800,14 @@ export function createProvidersBundle(
 		onError: (message) => writeDiagnostic(`[providers:profiles] ${message}`),
 	});
 	const kb: KnowledgeBase = profileKb;
+	const rereadProfiles = (asked: boolean | undefined): void => {
+		if (asked !== true) return;
+		try {
+			profileKb.reload();
+		} catch (err) {
+			writeDiagnostic(`[providers:profiles] ${err instanceof Error ? err.message : String(err)}`);
+		}
+	};
 	let lastProfileComparison: string | null = null;
 	const statuses = new Map<string, ConnectionStatus>();
 	// Moves when a picker row could come out different; a check that only confirms what is known leaves it (#61).
@@ -1160,6 +1168,7 @@ export function createProvidersBundle(
 	}
 
 	async function probeAllLive(options?: LiveProbeOptions): Promise<void> {
+		rereadProfiles(options?.rereadProfiles);
 		const settings = readConfig();
 		const activeIds = new Set(settings.connections.map((ep) => ep.id));
 		let removed = false;
@@ -1230,6 +1239,7 @@ export function createProvidersBundle(
 			const settings = readConfig();
 			const connection = settings.connections.find((ep) => ep.id === id);
 			if (!connection) return null;
+			rereadProfiles(options?.rereadProfiles);
 			return probeConnectionInternal(connection, true, options);
 		},
 		getDetectedReasoning(connectionId, modelId) {

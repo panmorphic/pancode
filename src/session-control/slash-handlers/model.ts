@@ -72,7 +72,7 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (command.kind !== "model-set") return;
 			void (async () => {
 				try {
-					await ctx.providers.probeAllLive();
+					await ctx.providers.probeAllLive({ rereadProfiles: true });
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					ctx.notice("warn", `model refresh failed; resolving cached catalog: ${msg}`);

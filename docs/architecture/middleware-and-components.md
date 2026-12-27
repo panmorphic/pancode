@@ -37,6 +37,7 @@ Reminders are visible request text in a `<system-reminder>` block or a note on a
 | `nudge.read-streak`, `nudge.scout-survey` | [Long read runs](../guide/tool-usage.md#host-notes-on-long-read-runs) | To act, or to dispatch a scout. Also refuses reads in an unattended turn. |
 | `nudge.read-only-exploration` | `continue` within 5 minutes of a turn with nine or more reads of the workspace, no change and no scout | To dispatch a scout |
 | `nudge.worker-route` | The route of a worker role has a concurrency or quota limit now | The limit |
+| `observer.run-deadline` | Once, on the first tool result in the last minute of a `pancode run --timeout`, or in its last quarter when that is shorter | To report now what is done and what is not |
 | `nudge.sign-off` | Your message is only a thanks or goodbye | To answer in a few words; tools are locked for that turn |
 | `observer.rewind-context-note` | You restored files with `/rewind` | That the files changed |
 | `observer.folder-move-reminder` | First turn after the conversation moved to another folder | The old and the new folder |

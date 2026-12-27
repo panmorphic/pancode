@@ -146,4 +146,4 @@ The place needs free space for twice the tracked files plus 256 MiB. When it has
 
 Each `run_script` call writes `.pancode/runs/<runId>/` with `stdout.log`, `stderr.log` and `run.json`. The manifest has the script and its SHA-256, interpreter, arguments, working directory, names of environment variables without values, times, `outcome`, `exitCode`, and the inputs and outputs. Files over 64 MiB are listed without a hash. The logs are complete and have no size limit.
 
-The newest 100 finished runs are kept; a folder without a manifest goes after 24 hours. Copy a run elsewhere to keep it. Outcomes are explained in [Tools](../guide/tool-usage.md#runscript-stream-a-scientific-processing-step-to-disk).
+The newest 100 finished runs are kept; a folder without a manifest goes after 24 hours. Copy a run elsewhere to keep it. Outcomes are explained in [Tools](../guide/tool-usage.md#run_script-stream-a-scientific-processing-step-to-disk).

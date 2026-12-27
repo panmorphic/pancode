@@ -130,6 +130,8 @@ export interface LiveProbeOptions {
 	signal?: AbortSignal;
 	/** List models from the provider itself, never from a runtime's cached listing (row 384). */
 	fresh?: boolean;
+	/** Read the operator's model profiles and catalog overlays again first: a refresh the operator asked for. */
+	rereadProfiles?: boolean;
 }
 
 /** How long one connection's metadata probe may take; a caller that must not wait longer bounds its wait by this. */
