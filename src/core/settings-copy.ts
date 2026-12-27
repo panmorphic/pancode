@@ -1255,15 +1255,6 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			false: "do not record provider response headers",
 		},
 	},
-	"telemetry.research.busTrace": {
-		label: "Research: bus trace",
-		description:
-			"In research mode, journal the name of every live event the telemetry hub delivers as a bus.traced record.",
-		values: {
-			true: "log internal event names while research mode is on",
-			false: "do not log internal event trace records",
-		},
-	},
 	"report.offers": {
 		label: "Suggest reports",
 		description:

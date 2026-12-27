@@ -29,15 +29,12 @@ export const SegmentHeaderSchema = Type.Object(
 		k: Type.Literal("segment.open"),
 		schemaSet: Type.String({ minLength: 1 }),
 		mode: vocabulary(["standard", "research"]),
-		capture: Type.Object(
-			{
-				content: Type.Boolean(),
-				deltas: Type.Boolean(),
-				providerHeaders: Type.Boolean(),
-				busTrace: Type.Boolean(),
-			},
-			closed,
-		),
+		// Open: a header naming a flag this build does not have still opens its segment, so the records in it stay readable.
+		capture: Type.Object({
+			content: Type.Boolean(),
+			deltas: Type.Boolean(),
+			providerHeaders: Type.Boolean(),
+		}),
 		clockOrigin: ClockOriginSchema,
 		writer: Type.Object(
 			{
