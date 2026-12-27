@@ -41,18 +41,27 @@ On the phone, open the printed `https://` address, add it to the home screen, an
 
 In this session, run `/attach pair`. The session appears in the app's inbox; the operator taps **Watch** to get its pushes. `/attach off` closes every line.
 
-Done when the session shows in the app as watched.
+Watching is not control. One side at a time holds the session's input control, and this terminal starts with it, so until it is handed over a call can only ask. The app shows the command with the line's own id; the operator types it in this terminal:
+
+```text
+/attach handover <link-id>
+```
+
+If nobody holds control, `/attach reclaim` takes it back to this terminal first. PanVoice returns control when the operator stops watching.
+
+Done when the session shows in the app as watched and, if the call should give work or answer cards, the app no longer asks for the handover.
 
 ## 4. What a call can do
 
-- Ask a question or give an instruction. Panos answers in its own words; real work steers the running session the way a typed message does.
-- Say "stop" to interrupt a run, "yes" or "no" to an approval, or name an option to answer a question.
-- Text the same line with **Reply** in the app.
+- Ask about the session. Panos answers in its own words, with or without control.
+- With control, give an instruction: it steers the running session the way a typed message does. Without control Panos says that the call cannot start work.
+- With control, say "stop" to interrupt a run, "yes" or "no" to an approval, or name an option to answer a question.
+- Text the same line with **Reply** in the app; the same control rule holds.
 - A page from Panos arrives as a push; tapping it calls back and the call opens with the page.
 
 ## 5. Approvals by voice
 
-A spoken yes answers only actions classed `read`, `write`, `execute` or `dispatch`. Actions classed `system_modify`, `git_destructive`, `destructive` or `unknown` always wait for a tap on the screen, and the call says so. PanVoice checks the action class PanCode assigned, never the words spoken, so no phrasing can approve a destructive action by voice.
+A spoken yes answers only two kinds of card: a `write` or `edit` of a file whose path the card shows in full and that is not a sensitive file, and a `dispatch`. Every other card waits for a tap on the screen: shell commands (class `execute`), reads outside the project, web posts, and everything classed `system_modify`, `git_destructive`, `destructive` or `unknown`. A card only the operator may answer waits for this terminal. PanVoice checks the tool and the action class PanCode assigned, never the words spoken, so no phrasing can approve another action by voice.
 
 When a card is open during a call, mention it plainly and let the operator decide; never decide an approval for them.
 
