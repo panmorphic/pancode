@@ -633,6 +633,13 @@ function bindAttachScreenListeners(
 	};
 }
 
+/** Whether `by` presents the grant that holds input control now. */
+function checkActorGrant(machine: SessionControlMachine, by: AttachActor) {
+	return by.linkId === undefined || by.grantId === undefined
+		? ({ ok: false, reason: "only the current input holder can message the session" } as const)
+		: machine.checkInputGrant({ sessionId: machine.sessionId, linkId: by.linkId, grantId: by.grantId });
+}
+
 function executeAttachSay(input: {
 	text: string;
 	by: AttachActor;
@@ -646,17 +653,9 @@ function executeAttachSay(input: {
 	currentMachine: () => SessionControlMachine;
 }): AttachSayOutcome | Promise<AttachSayOutcome> {
 	const { text, by, voice, deps, screen, lastPhase, machine } = input;
-	const capturedLinkId = by.linkId;
-	const capturedGrantId = by.grantId;
-	if (capturedLinkId === undefined || capturedGrantId === undefined) {
-		return { status: "refused", detail: "only the current input holder can message the session" };
-	}
-	const grantCheck = machine.checkInputGrant({
-		sessionId: machine.sessionId,
-		linkId: capturedLinkId,
-		grantId: capturedGrantId,
-	});
+	const grantCheck = checkActorGrant(machine, by);
 	if (!grantCheck.ok) return { status: "refused", detail: grantCheck.reason };
+	const { linkId: capturedLinkId, grantId: capturedGrantId } = grantCheck;
 	const origin = `attach ${by.role} ${by.clientId}${by.label !== undefined ? ` (${by.label})` : ""}`;
 	if ((screen.cards?.().cardOnScreen() ?? null) !== null)
 		return { status: "refused", detail: "an approval card is open on the host; it is answered first" };
@@ -853,21 +852,12 @@ function createAttachComms(input: {
 		blocks: input.blocks,
 		brief: input.brief,
 		recall: input.recall,
-		steer: (instruction, by, channel) => {
-			const machine = input.ensureControl();
-			if (by.linkId === undefined || by.grantId === undefined) {
-				return { status: "refused", detail: "only the current input holder can hand work to the session" };
-			}
-			const check = machine.checkInputGrant({
-				sessionId: machine.sessionId,
-				linkId: by.linkId,
-				grantId: by.grantId,
-			});
-			if (!check.ok) return { status: "refused", detail: check.reason };
-			return looksLikeSlashCommand(instruction)
+		holdsControl: (by) => checkActorGrant(input.ensureControl(), by).ok,
+		// `say` checks the grant again, so one lost while the reply streamed refuses the hand-over.
+		steer: (instruction, by, channel) =>
+			looksLikeSlashCommand(instruction)
 				? { status: "refused", detail: "slash commands stay with the host operator" }
-				: input.say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice");
-		},
+				: input.say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice"),
 	});
 }
 
