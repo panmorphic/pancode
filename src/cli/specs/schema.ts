@@ -9,7 +9,6 @@ export const spec = defineCommandSpec({
 	positionals: [{ name: "name" }],
 	effects: ["read"],
 	outputs: [{ format: "json" }],
-	source: "spec",
 });
 
 /** The schema names `schema <name>` prints, each shipped as `schemas/<name>.json`. */

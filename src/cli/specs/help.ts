@@ -14,5 +14,4 @@ export const spec = defineCommandSpec({
 	},
 	effects: ["read"],
 	outputs: [{ format: "text" }, { format: "json", schema: "help" }],
-	source: "spec",
 });

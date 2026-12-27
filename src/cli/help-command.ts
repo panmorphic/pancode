@@ -7,9 +7,9 @@
  * `src/cli/specs/` alone, so it loads no command implementation. `help <path>` prints that path's own help by running
  * `pancode <path> --help` in a child, which keeps this module free of every command graph too.
  *
- * Behavioral facts (`effects`, `outputs`, `exit`, `longRunning`, `stdin`, `successMeans`, `defaultAction`, `exempt`,
- * `source`) are read from each spec with defaults when absent; `positionals` and `flags` are derived from the leaf's
- * synopsis unless the spec module supplies them directly, then overlaid with any curated `leafFlags`.
+ * Behavioral facts (`effects`, `outputs`, `exit`, `longRunning`, `stdin`, `successMeans`, `defaultAction`, `exempt`)
+ * are read from each spec with defaults when absent; `positionals` and `flags` are what the spec declares, except for
+ * `run`, whose module lists its own.
  */
 import { spawnSync } from "node:child_process";
 import { EXIT_CODES } from "../core/exit-codes.js";
@@ -20,7 +20,6 @@ import type {
 	CommandSpec,
 	CommandSpecLoaders,
 	FlagDeclaration,
-	FlagSpec,
 	ManifestFlag,
 	ManifestPositional,
 	ManifestValue,
@@ -50,9 +49,6 @@ to that path and the leaves under it. Reading the manifest loads no command impl
 --topics prints run's full reference prose.
 `;
 
-/** A leaf's flag row; `persistence` comes only from a spec's curated `leafFlags` (SPEC 6.4, review R08). */
-type LeafFlag = ManifestFlag & { readonly persistence?: FlagSpec["persistence"] };
-
 interface ManifestLeaf {
 	path: string[];
 	aliases: string[][];
@@ -66,13 +62,12 @@ interface ManifestLeaf {
 	usage?: string;
 	positionals: ManifestPositional[];
 	stdin: NonNullable<CommandSpec["stdin"]>;
-	flags: LeafFlag[];
+	flags: ManifestFlag[];
 	effects: CommandEffect[];
 	outputs: CommandOutput[];
 	exit: { codes: number[]; exitCodeMap?: Record<string, number> };
 	longRunning: boolean;
 	successMeans: NonNullable<CommandSpec["successMeans"]>;
-	source: "spec" | "usage";
 }
 
 const DEFAULT_EFFECTS: readonly CommandEffect[] = ["read", "write-local"];
@@ -82,99 +77,13 @@ function defaultOutputs(usage: string | undefined): CommandOutput[] {
 	return usage?.includes("--json") === true ? [{ format: "text" }, { format: "json" }] : [{ format: "text" }];
 }
 
-/**
- * Synopsis tokens. A space-free `a|b` word run stays one token, so a value set after a flag (`--method browser|device`)
- * reaches the flag as its choices; a `|` with spaces around it, or before a flag (`[--json|--text]`), stays its own
- * token and separates alternatives as before. `(` and `)` group alternatives that share what follows them
- * (`(--session | --verify) <id|path>`). An inline `=value` stops at a closing bracket.
- */
-const TOKEN =
-	/\[|\]|\(|\)|\||--[a-z][a-z0-9-]*(?:=[^\s\]]+)?|<[^>]+>(?:\.\.\.)?|\.\.\.|[^\s[\]|()]+(?:\|[^\s[\]|()-][^\s[\]|()]*)*/gu;
-/** A value set word: `a|b|c`, each choice a plain word such as `user-managed`. */
-const VALUE_SET = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\|[A-Za-z0-9][A-Za-z0-9-]*)+$/u;
-/** A metavariable spelled in capitals, such as `SHA256` or `N`. */
-const CAPS_VALUE = /^[A-Z][A-Z0-9_]*$/u;
-
-function synopsisValue(valueText: string): ManifestValue {
-	const bare = valueText.replace(/^<|>(?:\.\.\.)?$/gu, "");
-	return bare.includes("|") ? bare.split("|") : "string";
-}
-
-/**
- * Positionals and flags read from a synopsis such as `store put <tag> <file> [--blob <name>] [--json]`. A `( a | b )`
- * group's flags conflict with each other and take the value that follows the group; a positional on either side of
- * a top-level ` | ` is one alternative, so it is not required (`<session> | --run <run-id>`).
- */
-function fromUsage(usage: string, pathLength: number): { positionals: ManifestPositional[]; flags: ManifestFlag[] } {
-	const tokens = usage.split(/\s+/u).slice(pathLength).join(" ").match(TOKEN) ?? [];
-	const positionals: Array<{ name: string; required: boolean; variadic: boolean }> = [];
-	const flags = new Map<string, ManifestFlag>();
-	const groups: Array<{ names: string[]; alternatives: boolean }> = [];
-	let depth = 0;
-	for (let i = 0; i < tokens.length; i += 1) {
-		const token = tokens[i] ?? "";
-		if (token === "[") depth += 1;
-		else if (token === "]") depth = Math.max(0, depth - 1);
-		else if (token === "(") groups.push({ names: [], alternatives: false });
-		else if (token === ")") {
-			const group = groups.pop();
-			if (group === undefined) continue;
-			const next = tokens[i + 1];
-			const shared = next?.startsWith("<") ? synopsisValue(next) : undefined;
-			if (shared !== undefined) i += 1;
-			for (const name of group.names) {
-				const flag = flags.get(name);
-				if (flag === undefined) continue;
-				const conflicts = group.alternatives ? group.names.filter((other) => other !== name) : [];
-				flags.set(name, {
-					...flag,
-					...(shared !== undefined && flag.value === "boolean" ? { value: shared } : {}),
-					...(conflicts.length > 0 ? { conflicts } : {}),
-				});
-			}
-			groups.at(-1)?.names.push(...group.names);
-		} else if (token === "|") {
-			const group = groups.at(-1);
-			if (group !== undefined) group.alternatives = true;
-			else if (depth === 0 && tokens[i - 1]?.startsWith("<")) {
-				const last = positionals.at(-1);
-				if (last !== undefined) last.required = false;
-			}
-		} else if (token === "...") {
-			const last = positionals.at(-1);
-			if (last !== undefined) last.variadic = true;
-		} else if (/^--?[a-z]/u.test(token)) {
-			const [name = token, inline] = token.split("=", 2);
-			let value: ManifestValue = "boolean";
-			const next = tokens[i + 1];
-			const valueText =
-				inline ??
-				(next !== undefined && (next.startsWith("<") || VALUE_SET.test(next) || CAPS_VALUE.test(next)) ? next : undefined);
-			if (valueText !== undefined) {
-				if (inline === undefined) i += 1;
-				value = synopsisValue(valueText);
-			}
-			if (!flags.has(name)) flags.set(name, { name, value });
-			groups.at(-1)?.names.push(name);
-		} else if (token.startsWith("<")) {
-			positionals.push({
-				name: token.replace(/^<|>(?:\.\.\.)?$/gu, ""),
-				required: depth === 0 && !(groups.length === 0 && tokens[i - 1] === "|"),
-				variadic: token.endsWith("..."),
-			});
-		}
-	}
-	flags.set("--help", { name: "--help", aliases: ["-h"], value: "boolean" });
-	return { positionals, flags: [...flags.values()] };
-}
-
 function flagValue(flag: FlagDeclaration): ManifestValue {
 	if (flag.kind === "count") return "number";
 	return flag.kind === "value" ? (flag.choices ?? flag.type ?? "string") : flag.kind;
 }
 
 /** The manifest rows of the operands and flags a spec declares, with each conflict named from both sides. */
-function declaredArguments(spec: CommandSpec): { positionals: ManifestPositional[]; flags: LeafFlag[] } {
+function declaredArguments(spec: CommandSpec): { positionals: ManifestPositional[]; flags: ManifestFlag[] } {
 	const args = new Map(commandArguments(spec).map((arg) => [arg.name, arg]));
 	return {
 		positionals: (spec.positionals ?? []).map((positional) => ({
@@ -214,18 +123,10 @@ function leafEntry(
 		flags?: ReadonlyArray<ManifestFlag>;
 	},
 ): ManifestLeaf {
-	const declared = spec.flags !== undefined || spec.positionals !== undefined ? declaredArguments(spec) : null;
+	const declared = declaredArguments(spec);
+	const { positionals = declared.positionals, flags = declared.flags } = options;
 	// A bare group takes nothing itself, so it has no usage line of its own.
-	const usage = declared !== null || spec.usage !== spec.path.join(" ") ? spec.usage : undefined;
-	const derived =
-		declared ??
-		(options.positionals !== undefined && options.flags !== undefined
-			? null
-			: usage !== undefined
-				? fromUsage(usage, path.length)
-				: { positionals: [], flags: [{ name: "--help", aliases: ["-h"], value: "boolean" as const }] });
-	const positionals = options.positionals ?? derived?.positionals ?? [];
-	const flags = options.flags ?? derived?.flags ?? [];
+	const usage = spec.flags !== undefined || spec.usage !== spec.path.join(" ") ? spec.usage : undefined;
 	const exit =
 		spec.exit !== undefined
 			? {
@@ -250,22 +151,12 @@ function leafEntry(
 		exit,
 		longRunning: spec.longRunning ?? false,
 		successMeans: spec.successMeans ?? "completed",
-		source: spec.source ?? "usage",
 	};
-}
-
-/** A spec's curated rows over the flags read from the synopsis: a named flag is refined, a new one goes before `--help`. */
-function withCuratedFlags(derived: ReadonlyArray<LeafFlag>, curated: ReadonlyArray<FlagSpec>): LeafFlag[] {
-	const flags = new Map(derived.map((flag) => [flag.name, flag]));
-	const help = flags.get("--help");
-	flags.delete("--help");
-	for (const flag of curated) flags.set(flag.name, { ...flags.get(flag.name), ...flag });
-	return help !== undefined ? [...flags.values(), help] : [...flags.values()];
 }
 
 /** Every canonical leaf, top-level commands first in declaration order, then nested leaves by path. */
 async function buildManifest(specs: CommandSpecLoaders): Promise<ManifestLeaf[]> {
-	const { tops, nested, leafFlags } = await specTree(specs);
+	const { tops, nested } = await specTree(specs);
 	const hiddenTop = new Set(tops.filter((top) => top.spec.hidden).map((top) => top.name));
 	const topEffects = new Map<string, readonly CommandEffect[]>(
 		tops.map((top) => [top.name, top.spec.effects ?? DEFAULT_EFFECTS]),
@@ -295,11 +186,6 @@ async function buildManifest(specs: CommandSpecLoaders): Promise<ManifestLeaf[]>
 				inheritedEffects: topEffects.get(path[0] ?? "") ?? DEFAULT_EFFECTS,
 			}),
 		);
-	}
-	const byKey = new Map(entries.map((entry) => [entry.path.join(" "), entry]));
-	for (const [key, flags] of leafFlags) {
-		const entry = byKey.get(key);
-		if (entry !== undefined) entry.flags = withCuratedFlags(entry.flags, flags);
 	}
 	return entries;
 }

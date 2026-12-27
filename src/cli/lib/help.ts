@@ -93,7 +93,6 @@ export interface CommandSpec {
 	readonly successMeans?: "completed" | "accepted" | "allChildrenPassed";
 	readonly defaultAction?: boolean;
 	readonly exempt?: string;
-	readonly source?: "spec";
 }
 
 /** How a flag carries its value in `help --json`: a switch, free text, a number, a duration (C11), a path or one of a set. */
@@ -113,42 +112,17 @@ export interface ManifestFlag {
 	readonly value: ManifestValue;
 	readonly repeatable?: boolean;
 	readonly placement?: "leaf" | "both";
+	readonly persistence?: "ephemeral" | "persisted";
 	readonly appliesTo?: "main" | "agent" | "both";
 	readonly conflicts?: readonly string[];
-}
-
-/**
- * One flag a spec curates for `help --json` (SPEC 6.4, review R08). `placement` says where the flag may stand;
- * `persistence` says how long what it carries lives: `persisted` when the command writes it to disk, `ephemeral` when
- * it lives in memory for this process. Absent means the spec does not say.
- */
-export interface FlagSpec {
-	readonly name: string;
-	readonly aliases?: readonly string[];
-	readonly value: ManifestValue;
-	readonly repeatable?: boolean;
-	readonly placement?: "leaf" | "both";
-	readonly persistence?: "ephemeral" | "persisted";
-	readonly conflicts?: readonly string[];
-}
-
-/**
- * Curated flags for one leaf path, exported by a spec module as `leafFlags`. `help --json` lays each row over the flag
- * of the same name it reads from the leaf's synopsis and adds the rows the synopsis does not name.
- */
-export interface LeafFlagsSpec {
-	readonly path: readonly [string, ...string[]];
-	readonly flags: readonly FlagSpec[];
 }
 
 /** Shape of a light command spec module under `src/cli/specs/`. */
 export interface CommandSpecModule {
 	readonly spec: CommandSpec;
 	readonly leaves?: ReadonlyArray<CommandSpec>;
-	readonly leafFlags?: ReadonlyArray<LeafFlagsSpec>;
-	/** Explicit positionals when the top-level command's synopsis is not parsed by `help --json`. */
+	/** What `run` takes; its own parser reads it, so its spec declares none. */
 	readonly positionals?: ReadonlyArray<ManifestPositional>;
-	/** Explicit full flag list when the top-level command's synopsis is not parsed by `help --json`. */
 	readonly flags?: ReadonlyArray<ManifestFlag>;
 }
 
@@ -268,11 +242,4 @@ export function helpRequested(args: ReadonlyArray<string>): boolean {
 	const end = args.indexOf("--");
 	const options = end === -1 ? args : args.slice(0, end);
 	return options.includes("--help") || options.includes("-h");
-}
-
-/** Look up a leaf synopsis by its space-joined command path, failing loudly if renamed or omitted. */
-export function leafUsage(leaves: ReadonlyArray<CommandSpec>, path: string): string {
-	const usage = leaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
 }
