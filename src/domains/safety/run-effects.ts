@@ -643,8 +643,9 @@ function splitGroundingBashChecks(
 				(step.opens ?? 0) > 0 ||
 				(step.closes ?? 0) > 0 ||
 				step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true) ||
-				step.argv.slice(0, (step.index ?? step.argv.length) + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word)) ||
-				(step.index !== null && ERREXIT_ABORTING_BUILTINS.has(step.argv[step.index] ?? "")),
+				step.argv
+					.slice(0, (step.index ?? step.argv.length) + 1)
+					.some((word) => COMPOUND_COMMAND_WORDS.has(word) || ERREXIT_ABORTING_BUILTINS.has(word)),
 		)
 	) {
 		return { attributable: [], unattributable: all };

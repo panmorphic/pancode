@@ -577,12 +577,6 @@ export function yoloFloorScriptRuns(command: string, home?: string): YoloFloorSc
 			if (target !== undefined && !target.startsWith("-")) runs.push({ path: target, sourced: true });
 		} else if (step.commandPath !== undefined && !SCRIPT_SHELLS.has(step.executable)) {
 			runs.push({ path: step.commandPath, sourced: false });
-		} else if (step.executable === "exec") {
-			// `exec -a name ./x.sh` replaces the shell with the file; `-a` takes a value.
-			let at = 0;
-			while (step.args[at]?.startsWith("-") === true) at += step.args[at] === "-a" ? 2 : 1;
-			const target = step.args[at];
-			if (target?.includes("/") === true) runs.push({ path: target, sourced: false });
 		}
 	}
 	return runs;

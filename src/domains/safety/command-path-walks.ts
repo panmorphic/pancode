@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { basenameToken, commandTokenIndex, SHELL_RESERVED_PREFIXES } from "../../core/command-token.js";
+import {
+	anyWrapper,
+	basenameToken,
+	commandTokenIndex,
+	isEnvAssignment,
+	readWrapper,
+	SHELL_RESERVED_PREFIXES,
+} from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { COMMAND_SEPARATORS, scanShellLike, shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
 import { readCommand } from "./command-reading.js";
@@ -413,19 +420,6 @@ function collectSegmentPathEvents(
 	const deletesFrom = walk.events.length;
 	collectDeleteEvents(argv, walk.events);
 	const addedFrom = walk.events.length;
-	// An env spelled as a path (`/usr/bin/env`) or with clustered options (`env -iC ..`) hides the command it runs from
-	// the readers above, so it is read again from where env starts it (r261f-1).
-	const hidden =
-		env !== null &&
-		env.split === undefined &&
-		env.commandIndex < argv.length &&
-		env.commandIndex !== commandTokenIndex(argv)
-			? argv.slice(env.commandIndex)
-			: null;
-	if (hidden !== null) {
-		collectLinkEvents(hidden, walk.events);
-		collectDeleteEvents(hidden, walk.events);
-	}
 	// `xargs rm` removes what the stage piped into it prints: an echo's or printf's words, or a find's matches.
 	if (
 		walk.pipedFrom !== null &&
@@ -434,8 +428,6 @@ function collectSegmentPathEvents(
 		for (const event of pipedDeletes(walk.pipedFrom)) walk.events.push(event);
 	}
 	if (env?.split !== undefined) collectChildScript(env.split, depth, walk);
-	const hiddenScript = hidden === null ? null : segmentShellScript(hidden);
-	if (typeof hiddenScript === "string") collectChildScript(hiddenScript, depth, walk);
 	// What these readings add never counts toward a scratch-only call (r261e-4).
 	for (const event of walk.events.slice(addedFrom)) if (event.kind === "delete") event.added = true;
 	const cd = cdTarget(argv);
@@ -456,30 +448,11 @@ function collectSegmentPathEvents(
 		walk.heredocSeen = true;
 }
 
-/** Prefixes that run the command after them unchanged in the same directory, read past to find an `env`. */
-const ENV_PREFIXES: ReadonlySet<string> = new Set([
-	"!",
-	"command",
-	"builtin",
-	"exec",
-	"nohup",
-	"time",
-	"nice",
-	"timeout",
-	"stdbuf",
-	"ionice",
-	"setsid",
-	"chrt",
-	"taskset",
-	"unbuffer",
-]);
-
 /**
  * What an `env` does besides setting variables: `-C DIR` (`--chdir`) runs the command in DIR, and `-S STR`
- * (`--split-string`) runs the words of STR followed by the rest. Read past leading assignments and the prefixes that
- * run what follows (`command`, `!`, `timeout 5`, `nice -n 5`), and through nested `env`s, whose chdirs apply in turn.
- * A prefix's options and number-like values are skipped without knowing which take one. `commandIndex` is where the
- * command env runs stands. Null when no env stands there.
+ * (`--split-string`) runs the words of STR followed by the rest. Read through every wrapper but xargs,
+ * whose operands no word shows, and through nested `env`s, whose chdirs apply in turn. `commandIndex` is where the command env runs stands.
+ * Null when no env stands there.
  */
 function envInvocation(argv: ReadonlyArray<string>): {
 	chdirs: string[];
@@ -487,74 +460,28 @@ function envInvocation(argv: ReadonlyArray<string>): {
 	split?: string;
 	commandIndex: number;
 } | null {
-	const out: { chdirs: string[]; effectiveChdirs: Array<{ index: number; prefix: number }>; split?: string } = {
-		chdirs: [],
-		effectiveChdirs: [],
-	};
-	let index = 0;
+	const chdirs: string[] = [];
+	// Every -C joins chdirs; only the last -C of one env invocation takes effect.
+	const effectiveChdirs: Array<{ index: number; prefix: number }> = [];
+	let split: string | undefined;
 	let found = false;
-	for (let hop = 0; hop < 16 && index < argv.length; hop += 1) {
-		while (index < argv.length && /^[A-Za-z_]\w*=/u.test(argv[index] ?? "")) index += 1;
-		const name = basenameToken(argv[index]);
-		if (ENV_PREFIXES.has(name)) {
-			index += 1;
-			while (index < argv.length && /^(?:-.*|[\d.]+[smhd]?)$/u.test(argv[index] ?? "")) index += 1;
-			continue;
-		}
-		if (name !== "env") break;
+	let index = 0;
+	while (split === undefined) {
+		while (argv[index] === "!" || isEnvAssignment(argv[index] ?? "")) index += 1;
+		const wrapper = readWrapper(argv, index);
+		if (wrapper === undefined || wrapper.changes === "input") break;
+		index = wrapper.next ?? argv.length;
+		if (wrapper.name !== "env") continue;
 		found = true;
-		// Preserve every -C in out.chdirs for legacy walks; keep only the last -C per env invocation in effectiveChdirs.
-		let lastChdir: { index: number; prefix: number } | null = null;
-		for (index += 1; index < argv.length; index += 1) {
-			const word = argv[index] ?? "";
-			if (word === "--") {
-				index += 1;
-				break;
-			}
-			if (word.startsWith("--")) {
-				const eq = word.indexOf("=");
-				const option = eq === -1 ? word : word.slice(0, eq);
-				const takes = option === "--chdir" || option === "--split-string" || option === "--unset";
-				const value = eq !== -1 ? word.slice(eq + 1) : takes ? argv[++index] : undefined;
-				if (option === "--chdir" && value !== undefined) {
-					out.chdirs.push(value);
-					lastChdir = { index, prefix: eq !== -1 ? eq + 1 : 0 };
-				}
-				if (option === "--split-string" && value !== undefined) out.split = value;
-				if (out.split !== undefined) break;
-				continue;
-			}
-			if (word.startsWith("-") && word !== "-") {
-				for (let at = 1; at < word.length; at += 1) {
-					const flag = word[at] as string;
-					if (!"uCS".includes(flag)) continue;
-					const rest = word.slice(at + 1);
-					const value = rest.length > 0 ? rest : argv[++index];
-					if (flag === "C" && value !== undefined) {
-						out.chdirs.push(value);
-						lastChdir = { index, prefix: rest.length > 0 ? at + 1 : 0 };
-					}
-					if (flag === "S" && value !== undefined) out.split = value;
-					break;
-				}
-				if (out.split !== undefined) {
-					index += 1;
-					break;
-				}
-				continue;
-			}
-			if (/^[A-Za-z_]\w*=/u.test(word)) continue;
-			break;
-		}
-		if (lastChdir !== null) out.effectiveChdirs.push(lastChdir);
-		if (out.split !== undefined) break;
+		split = wrapper.moves.find(({ option }) => option === "-S" || option === "--split-string")?.value;
+		const moved = wrapper.moves.filter(({ option }) => option === "-C" || option === "--chdir");
+		for (const { value } of moved) chdirs.push(value);
+		for (const { index: at, prefix } of moved.slice(-1)) effectiveChdirs.push({ index: at, prefix });
 	}
 	if (!found) return null;
-	if (out.split !== undefined) {
-		const rest = argv.slice(index).map((word) => `'${word.replaceAll("'", `'\\''`)}'`);
-		out.split = [out.split, ...rest].join(" ");
-	}
-	return { ...out, commandIndex: index };
+	if (split === undefined) return { chdirs, effectiveChdirs, commandIndex: index };
+	const rest = argv.slice(index).map((word) => `'${word.replaceAll("'", `'\\''`)}'`);
+	return { chdirs, effectiveChdirs, split: [split, ...rest].join(" "), commandIndex: index };
 }
 
 /**
@@ -580,23 +507,6 @@ function pipedDeletes(producer: ReadonlyArray<string>): CommandPathEvent[] {
 		.map((target) => ({ kind: "delete", target, scope: "path" }) as CommandPathEvent);
 }
 
-/** Commands that run the command after them, possibly with options and arguments of their own. */
-const LINK_WRAPPERS: ReadonlySet<string> = new Set([
-	"nice",
-	"nohup",
-	"timeout",
-	"stdbuf",
-	"ionice",
-	"chrt",
-	"xargs",
-	"busybox",
-	"setsid",
-	"taskset",
-	"flock",
-	"exec",
-	"find",
-]);
-
 /** Commands that can make a link, or recreate one they move or copy. */
 const LINK_COMMANDS: ReadonlySet<string> = new Set(["ln", "link", "cp", "mv"]);
 
@@ -604,28 +514,17 @@ const LINK_COMMANDS: ReadonlySet<string> = new Set(["ln", "link", "cp", "mv"]);
 const DELETE_COMMANDS: ReadonlySet<string> = new Set(["rm", "rmdir", "unlink"]);
 
 /**
- * The index of the command in `commands` that a wrapper runs, and whether its
- * operands come from input. A wrapper's own options and arguments are skipped
- * by looking for the next word that names such a command or another wrapper;
- * `find` runs what follows `-exec`, `-execdir`, `-ok`, or `-okdir`.
+ * The index of the command that really runs, through every wrapper, and whether its operands come from input: behind
+ * `xargs`, or behind the `-exec`, `-execdir`, `-ok` or `-okdir` of a `find`.
  */
-function wrappedCommandIndex(
-	argv: ReadonlyArray<string>,
-	commands: ReadonlySet<string>,
-): { index: number; fromInput: boolean } | null {
-	let index = commandTokenIndex(argv);
-	let fromInput = false;
-	while (index !== null && LINK_WRAPPERS.has(basenameToken(argv[index]))) {
-		const wrapper = basenameToken(argv[index]);
-		if (wrapper === "xargs" || wrapper === "find") fromInput = true;
+function wrappedCommandIndex(argv: ReadonlyArray<string>): { index: number; fromInput: boolean } | null {
+	let index = commandTokenIndex(argv, 0, anyWrapper);
+	let fromInput = index !== commandTokenIndex(argv);
+	while (index !== null && basenameToken(argv[index]) === "find") {
 		const from = index;
-		const next =
-			wrapper === "find"
-				? argv.findIndex((word, at) => at > from && /^-(?:exec|execdir|ok|okdir)$/u.test(word)) + 1
-				: argv.findIndex(
-						(word, at) => at > from && (commands.has(basenameToken(word)) || LINK_WRAPPERS.has(basenameToken(word))),
-					);
-		index = next > from ? next : null;
+		const exec = argv.findIndex((word, at) => at > from && /^-(?:exec|execdir|ok|okdir)$/u.test(word));
+		index = exec === -1 ? null : commandTokenIndex(argv, exec + 1, anyWrapper);
+		fromInput = true;
 	}
 	return index === null ? null : { index, fromInput };
 }
@@ -656,7 +555,7 @@ function collectDeleteEvents(argv: ReadonlyArray<string>, out: CommandPathEvent[
 			out.push({ kind: "delete", target: operand, scope: remote ? "remote" : "children" });
 		}
 	}
-	const found = wrappedCommandIndex(argv, DELETE_COMMANDS);
+	const found = wrappedCommandIndex(argv);
 	if (found === null || !DELETE_COMMANDS.has(basenameToken(argv[found.index]))) return;
 	if (!found.fromInput) {
 		for (const target of pathArgs(argv, found.index).filter(isInterestingWriteTarget))
@@ -682,7 +581,7 @@ function collectDeleteEvents(argv: ReadonlyArray<string>, out: CommandPathEvent[
  * `-T` says it is never a directory.
  */
 function collectLinkEvents(argv: ReadonlyArray<string>, out: CommandPathEvent[]): void {
-	const found = wrappedCommandIndex(argv, LINK_COMMANDS);
+	const found = wrappedCommandIndex(argv);
 	if (found === null) return;
 	const cmdIndex = found.index;
 	const executable = basenameToken(argv[cmdIndex]);
