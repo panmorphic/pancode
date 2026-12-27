@@ -1,62 +1,112 @@
-# Project context: codemap, orientation, status, and guidance
+# Project context: handbooks, codemap, wiki and home map
 
-PanCode keeps structural navigation separate from authored guidance, current work evidence, and deeper explanations. An ordinary session gets a small orientation and retrieval pointers. It does not preload the structural index or the generated wiki bodies.
+PanCode knows a project through four sources: handbooks that people write (`PANCODE.md`, rules), a code index built without a model (`.pancode/codemap.json`), a wiki written by a model (`.pancode/wiki/`), and the task and run records of its sessions. `pancode context` prints the state of the handbook, preload, codemap and imported instruction files. The code is in `src/domains/context/`.
 
-| Artifact | Owner and purpose | Creation and updates | Model surface and failure behavior |
+## Which project files PanCode reads and writes
+
+| Path | What it is | Written by | Reaches the model |
 | --- | --- | --- | --- |
-| `.pancode/codemap.json` | Deterministic files, languages, roles, content identities, symbols, imports and dependency edges; schema v5 | `context index`, `context init`, `context refresh`; background session-start reconciliation; notified tool edits; demand navigation | `code_nav` returns bounded views. A missing, malformed or stale index is rebuilt privately for read-only navigation. Prompt presence is a snapshot availability hint, not a freshness certificate. |
-| `.pancode/state.json` | Deterministic lifecycle evidence: source fingerprint, recorded project type, index timestamps, imported guidance identities, bootstrap provenance and bounded orientation | The existing index transactions update orientation from the committed map and bounded root inputs. Stop updates the session timestamp under the index lease. | The prompt reads the small state, never the full map. Invalid lifecycle state is unavailable. A damaged or unknown optional orientation is discarded without discarding valid lifecycle evidence. |
-| `state.json` → `orientation` | Declared identity/purpose, declared command entry points, source/test counts, areas and entry candidates; no model summaries | Common root manifests and README, at most 64 KiB per input, plus the existing typed map; stored with an observation time, workspace identity and source identities | At most 2,100 characters of snapshot orientation. Changed or newly added checked root inputs and a copied worktree state invalidate the view. Unreadable or oversized inputs remain unknown; facts from other checked inputs can still appear with an explicit partial-coverage warning. Current source paths must be checked before editing. |
-| `.pancode/user-tasks.json` | Durable operator intent, acceptance declarations and recorded handoff/progress links; owned by the operator-task store | Explicit task operations and linked session reconciliation | `code_nav mode=project` reads a bounded, validated current snapshot. Recorded `done` is not evidence of passing checks. Missing tasks are absent; malformed/oversized/unreadable tasks are unknown. |
-| Session task boards, decisions and run evidence | Run/session progress, blockers, decisions, completion claims and actual check results | Their existing session operations and the run's sealed telemetry scope | `tasks action=list` and the existing evidence and telemetry surfaces retain ownership. Orientation does not copy these stores, merge different sessions or infer a global completion state. |
-| `PANCODE.md` and overrides/ancestor handbooks | Explicit project guidance; authored text remains authoritative guidance within its scope | Operator edits, explicit bootstrap/apply operations; automatic index refresh preserves them | Main prompt preload preserves authored bytes with omission metadata. Bounded workers receive sections selected by role/path, or a bounded prose prefix. Outside a Git repository the walk ends at the nearest ancestor holding `.pancode/` or `PANCODE.md` (only the working directory's handbook loads when none qualifies), and a handbook, override or `.pancode/rules` link that leaves the project is ignored with a diagnostic. At the root of PanCode's own checkout the hand-written `PANCODE-DEV.md` loads ahead of the generated names; `context init` still writes `PANCODE.md`, which that checkout ignores in Git. Walk, override and budget rules: [Context Engine](context-engine.md#project-handbooks--preload-hierarchy). |
-| `.pancode/state/compiled-handbook.md` with a `.json` sidecar | The handbook of a repository with no `PANCODE.md` (or `PANCODE-DEV.md`): the rules its checkers declare, the rules of other coding agents' handbooks (`AGENTS.md`, `CLAUDE.md` and the like) whose citations resolve in the tree, its verification commands and its tree facts. No model call | Compiled on a worker thread when a session starts, under a fingerprint of the file list, the instruction and checker files and the root manifests, and again in that session when one of those files or the root's entries change. Prompt assembly and dispatch only read the cache, and serve it while the files it was compiled from are unchanged, so a session that starts before the first compile lands runs as a repository without a handbook. A task worktree uses the source checkout's cache. A compile gets 120 s; one that runs out of time warns once per file list, recorded in `compiled-handbook-timeout.json` beside the cache, and a compile that lands clears that record. Written under `.pancode/` with its usual ignore file | The main prompt preloads it like a handbook, labeled as compiled; bounded workers and delegated peers get its rules by role and path. Attended sessions are told once how many rules it holds and from which files, and `pancode context` and `pancode config inspect` name it; inspect gives it reload class `restart`, since the main prompt takes in a new compile from the next session. A repository with no checker rule and no verified adopted rule gets none, and no notice. Writing `PANCODE.md` replaces it. |
-| `.pancode/proposals/`, `.pancode/handoffs/` | Ignored handbook drafts from `context init --propose` (each with a `.json` sidecar holding the source handbook's hash), and task-memory handoff exports | Explicit commands; `context init --accept` writes a draft to PANCODE.md only while that hash still matches | Not injected. `context reset` removes both; see [Proactive memory](../guide/proactive-memory.md) for handoff exports. |
-| `.pancode/wiki/**/*.md`, `meta.json`, plan/checkpoint | Deeper, model-generated explanations grounded in declared source inputs, including an `operations.md` page when repository operations files exist | Explicit generation/update via CLI or in-conversation `/context wiki`, plus opt-in idle updates when `context.wiki.autoUpdate` is enabled; per-page dispatch, validation, staged publication, and partial-page preservation when a run finishes only a subset of pages | A small checkpoint hint in prompts; `code_nav mode=wiki` resolves pages and checks freshness. Validated pages promote while pending or existing Markdown is preserved. Coverage without generation evidence is unknown. |
-| Packaged product Markdown (`docs/README.md`, `docs/guide/`, `docs/architecture/`) | PanCode product reference and browser documentation | Release packaging | Editors and the offline `pancode_docs` retrieval capability read these. They describe PanCode, not the current project's status. |
-| Packaged `src/**` and `dist/assets/source.pack` | Runtime-loaded prompt fragments, builtin agent and playbook definitions, extension runtime/API, and source for PanCode's own navigation | Release packaging. Every non-`.ts` file under `src/` and the extension scaffold templates ship loose; every other `.ts` file ships inside `dist/assets/source.pack`, one brotli stream per member behind a JSON index ([source-pack.ts](../../src/core/source-pack.ts)) | The fragment loader loads Markdown from `src/domains/prompts/fragments`. In an installed package, `read` serves a packed member when its loose file is absent, and `code_nav source=pancode` navigates it through the bundled map; `grep`, `find` and `bash` do not see packed files, and the main prompt's self-awareness section says so. A built checkout has a pack too, but its real files take precedence, so a checkout reads its real files. Removing all source would break these consumers. |
-| `dist/assets/codemap.json.gz` | PanCode's own deterministic, packed-file structural map, gzipped | Build after the executable/assets are built; file membership comes from `npm pack --dry-run` | `code_nav source=pancode` resolves shipped files against the installed package root, and falls back to a plain `dist/assets/codemap.json` or `dist/assets/codewiki.json` when a package carries no gzipped map ([code-nav.ts](../../src/tools/codewiki/code-nav.ts)). This is separate from the current workspace map and state. |
+| `PANCODE.md`, `PANCODE.override.md` | Handbook | You, or `pancode context init` | In the prompt |
+| `.pancode/rules/**/*.md` | Rules for matching paths (`paths:` frontmatter) | You | As a reminder once a matching file is in use |
+| `.pancode/profile.yaml` | Your preferences for this project | You | A short prompt section |
+| `.pancode/state/compiled-handbook.md` | Handbook compiled for a project without `PANCODE.md` | PanCode, no model | In the prompt |
+| `.pancode/codemap.json` | Files, symbols, imports (schema v5) | `context index`, `init`, `refresh`, session start, tool edits | Through `code_nav` |
+| `.pancode/state.json` | Index fingerprint, project type, orientation | The same commands | At most 2,100 characters of orientation |
+| `.pancode/wiki/` | Architecture pages | `context wiki`, or idle updates | A hint in the prompt; pages through `code_nav mode=wiki` |
+| `.pancode/user-tasks.json` | Operator tasks | Task operations | `code_nav mode=project` |
+| `.pancode/proposals/`, `.pancode/handoffs/` | Handbook drafts, exported handoffs | `context init --propose`, handoff export | Never automatically |
 
-## Storage and presentation
+`pancode context reset` deletes `codemap.json`, `state.json`, the compiled handbook, `state/handbook-ledger.json`, `handoffs/` and `proposals/`. It keeps handbooks, rules, profile, agents, skills, prompts, playbooks, artifacts and the wiki. `--all` also deletes `PANCODE.md` after a second confirmation.
 
-**Codemap** is the public name for the structural index. It is not a wiki. Compact JSON is its storage format, with native parsing, typed validation and deterministic normalization; a stored index of any schema other than v5 is not read. Navigation returns compact JSON containing the requested symbols, paths, outlines, or dependencies, keeping retrieval bounded independently of the stored index size.
+## Project handbooks (PANCODE.md)
 
-The workspace filename is `.pancode/codemap.json`, and the package ships its own map gzipped as `dist/assets/codemap.json.gz`. `pancode context index` writes `codemap.json`. For the bundled map, `code_nav source=pancode` reads `codemap.json.gz` ([code-nav.ts](../../src/tools/codewiki/code-nav.ts)). A malformed `codemap.json` reads as no index.
+PanCode loads every `PANCODE.md` from the repository root down to the working directory, outermost first (`loadProjectPancodeMd` in `src/domains/context/pancode-md.ts`).
 
-The normalized index shape is schema v5. The TypeScript API names, the state field `codewikiVersion` and bootstrap telemetry keys use the `codewiki` spelling; `context index --json` names the index file as `codemapPath`. State is version 1 with an optional, independently versioned orientation, and readers ignore additive state fields. Navigation validates actual source before answering.
+- **Repository root**: the nearest directory with a `.git` entry. Outside a repository the walk ends at the nearest ancestor that holds `.pancode/` or `PANCODE.md`, below the home directory, owned by you and not writable by others. Without one, only the working directory's handbook loads.
+- **`PANCODE.override.md`** is loaded instead of `PANCODE.md` in its directory and discards the handbooks above it. Handbooks below it are added again.
+- **Links** that leave the project are ignored with `<file> is a link that leaves the project; ignored`. The same holds for `.pancode/rules`.
+- **Size**: up to 200,000 characters go into the prompt. A longer handbook is cut with a marker naming the omitted lines, and `pancode context` says which lines were left out. Your own handbook, `<config>/PANCODE.md`, may be at most 32 KiB.
+- The text is kept as written, except that headings drop one level in the prompt.
+- In PanCode's own checkout, `PANCODE-DEV.md` is loaded first.
 
-## Freshness and concurrency
+Write in a handbook what an agent gets wrong after reading the code: invariants, unusual conventions, change recipes, verification that is not obvious.
 
-Prompt compilation and bounded dispatch do not enumerate/hash the whole project, parse the map, read wiki Markdown, or call a model. When state has no recorded project type, the foreground uses root filenames as a hint; source classification belongs to indexing. Root orientation input identities are checked with bounded reads. A partial view includes only identity/command facts whose declared source input has a captured content identity; unknown inputs are named and never certified. The prompt explicitly says that the structural snapshot and wiki source freshness have not been certified there.
+### Which handbook rules a worker gets
 
-CMake identity extraction ignores comments and quoted/bracket examples; it records literal declarations without evaluating CMake. Preset command hints preserve the declared name with POSIX shell quoting. Hidden presets and names over 80 characters or containing control characters are omitted rather than changed into a different command.
+A bounded worker gets at most 6,000 characters of the handbook, chosen by section title and path (`src/domains/context/handbook-units.ts`):
 
-Source reconciliation runs in the index build worker. Content identities, not mtimes alone, detect external edits, equal-size edits with restored mtimes, additions, deletions, renames, configuration/ignore changes and a different checked-out tree. Read-only navigation has a private, bounded artifact cache and reconciles current source before returning facts. A wiki read verifies its own broader source evidence and Git checkpoint. Background checks and tool retrieval perform the expensive work, so the prompt remains responsive.
+| Section title contains | Goes to |
+| --- | --- |
+| `invariant` | every worker, first |
+| `operat`, `harness`, `orchestrat`, `routing`, `fleet` | the main session and workers of the orchestration class |
+| `git`, `release`, `commit`, `branch`, `publish` | git workers |
+| `docs`, `documentation`, `prose`, `changelog` | documentation and writing workers |
+| `test`, `verif`, `CI`, `lint`, `check` | verifying and writing workers |
+| anything else | writing and verifying workers |
 
-Changed-file notifications first check the named inputs without parsing or building dependencies. An irrelevant or unchanged notification retains the old global baseline; it cannot hide unrelated external drift. A real change enters one coherent global reconciliation, including dependency-graph updates. Stable before/after fingerprints and bounded retries protect publication when files change during generation.
+When a dispatch names paths, a section that cites backticked repository paths goes only to workers whose paths match, except sections titled Conventions, Tests, Gotchas, Git or release, and Docs or prose. Override both on the line after the heading: `<!-- pancode: audience=verify paths=vendor/** -->`. The worker is told which sections it did not get. A handbook without `##` sections is cut to its first 1,500 characters. What else a worker receives is in [Worker context](worker-context.md).
 
-All codemap writers and reset share the existing queue and filesystem lease. Writes remain atomic replacements. A reader can observe state and map from adjacent commits because these are separate files; neither prompt availability nor a task status is a freshness certificate, and navigation repairs against source. Bootstrap completion preserves any newer leased index/state and records the handbook's separate `bootstrapFingerprint`. A late session timestamp cannot overwrite another process's newer source snapshot. Automatic updates preserve authored guidance.
+### Projects without a PANCODE.md: the compiled handbook
 
-`code_nav mode=project` obtains current Git HEAD, branch and porcelain status asynchronously and reads the operator-task store through its existing validator. It labels the observation time and provenance, caps task output, and leaves unavailable observations unknown. These independently owned stores are not one filesystem transaction: concurrent Git/task changes may occur between observations. There is no invented project objective, synthesized global blocker or automatic verified-completion summary.
+PanCode compiles a handbook without a model from the project's own checker rules, the rules in other agents' instruction files whose citations still resolve, its verification commands and its tree. It does this on a worker thread at session start and again when those files change, so the first session may start without it. The main prompt takes in a new compile from the next session; `pancode context` names its rules and sources. Writing a `PANCODE.md` replaces it.
 
-Git output is bounded to 24 complete status records; a rename/copy record includes its source path after an embedded NUL in the same `porcelain` string. A failed codemap reconstruction returns `orientation: null` and a `codemap` unknown reason while retaining available Git and operator-task observations.
+## Generate or check a handbook: pancode context init
 
-## Consumption
+`pancode context init` explores the repository with a model and writes `PANCODE.md` and the codemap. It never replaces an existing `PANCODE.md` unless you ask:
 
-Start with `pancode context index` for deterministic context without generating a handbook or calling a model. `context init` adds explicit handbook/bootstrap handling; `context refresh` refreshes the structural context while preserving handbooks, and `context refresh --wiki` also runs the wiki update. `context map` reconciles the index and writes a standalone interactive HTML map at `.pancode/artifacts/maps/<repo>.html` by default ([context-map.ts](../../src/cli/context-map.ts)), and `context reset` clears the accumulated artifacts (`codemap.json`, `codewiki.json` when present, `state.json`, `state/compiled-handbook*`, `state/handbook-ledger.json`, `handoffs/`, `proposals/`) while keeping handbooks, rules, profile, agents, skills, prompts, playbooks, artifacts and the wiki. `pancode context` with no subcommand prints the handbook state, preload class, codemap freshness and adoption status. Wiki generation is otherwise explicit. The commands are specified in [Context Engine](context-engine.md#codemap-and-architecture-wiki).
+| Flag | Effect |
+| --- | --- |
+| `--propose` | Writes a draft to `.pancode/proposals/` |
+| `--accept [<id>]` | Writes a reviewed draft to the handbook, byte for byte; refuses if the handbook changed since |
+| `--apply` | Replaces the handbook, using the old one as source |
+| `--rewrite` | Replaces it with a fresh draft; keeps only hard invariants whose cited paths and symbols still exist |
+| `--heuristic` | No model, offline |
+| `--adopt` | Refreshes only the managed "Imported agent context" section |
+| `--verify` | Checks every rule against the tree without a model; exits 1 when one is `stale` or `contradicted`. With `--apply` it writes a proposal without those rules |
+| `--depth quick\|standard\|deep` | 8, 16 or 32 tool calls; 2, 4 or 8 minutes |
 
-Useful model calls include:
+Verdicts (`verified`, `stale`, `contradicted`, `unverifiable`) are stored in `.pancode/state/handbook-ledger.json`. A generated handbook has at most 200 lines and 12,000 characters. PanCode writes its verification section from the package scripts and CI files itself, not from the model. Rules that restate an earlier one are merged, and the output lists them.
+
+`--adopt` reads the instruction files, rules and skills of Claude Code, Codex, Gemini, Copilot, Cursor, Windsurf, Cline, Aider and OpenCode in the project, writes at most 20 rules whose citations still exist into `PANCODE.md`, and changes none of those files. `--global` also reads `~/.codex/AGENTS.md`; `PANCODE_INTEROP_HOME=none` turns that off.
+
+## Codemap
+
+The codemap is the code index `code_nav` searches. `pancode context index` builds it without a model; `pancode context refresh` updates it, with `--wiki` the wiki too, and sessions refresh it at start and after edits. A missing, damaged or stale index does not break `code_nav`, which builds its own in memory.
+
+- Files over 2 MiB get no symbols. Files over 512 Ki characters, and files whose parse takes over a second, are read by line patterns instead of a parser.
+- Grammars for Ruby and C# are downloaded the first time such a file is indexed and checked by SHA-256. When that fails, symbols may be incomplete, the result says so, and PanCode tries again after 10 minutes.
+- `dependents` lists importers, not callers.
 
 ```text
-code_nav({mode:"project"})
-code_nav({mode:"symbol",query:"solve",limit:10})
-code_nav({mode:"deps",query:"src/solver.ts"})
-code_nav({mode:"dependents",query:"src/solver.ts"})
-code_nav({mode:"wiki",query:"architecture"})
+code_nav({mode:"project"})                      Git state, tasks, orientation
+code_nav({mode:"symbol", query:"solve"})        where a symbol is defined
+code_nav({mode:"outline", query:"src/a.ts"})    symbols of a file
+code_nav({mode:"deps", query:"src/a.ts"})       what it imports
+code_nav({mode:"dependents", query:"src/a.ts"}) what imports it
+code_nav({mode:"wiki", query:"architecture"})   wiki pages
 ```
 
-`source=pancode` is for navigating the installed PanCode implementation. `mode=project` and `mode=wiki` describe the workspace and are unavailable with `source=pancode`; use the product docs capability for PanCode documentation.
+`source=pancode` searches PanCode's own shipped source instead of the project; it has no `project` or `wiki` mode. In an installed package most TypeScript files are packed in `dist/assets/source.pack`: `read` and `code_nav source=pancode` can open them, `grep`, `find` and `bash` cannot.
 
-Bounded workers receive up to 2,400 characters of complete codemap/orientation/wiki support fragments, independently of whether a handbook is present. Their existing handbook policy and omission notices remain separate. The run's project-context provenance on `run.settled` includes the orientation message. A worker's task worktree supplies structural/status facts; a source-checkout handbook fallback does not substitute the source checkout's map or status. Workers configured with project-context tier `none` retain that policy, except a Scout on an external checkout, which receives that repository's handbook ([Sister repositories](worker-context.md#sister-repositories)).
+`pancode context map [--out <file.html>] [--json]` writes a standalone HTML map, by default to `.pancode/artifacts/maps/<repo>.html`. No model is called.
 
-Installed operation needs the executable/worker bundles, vendored grammar assets, prompt/resource files, product Markdown, and the bundled map. Offline source navigation and docs remain supported. The Ruby and C# tree-sitter grammars do not ship: the indexer downloads each the first time it indexes a file of that language, accepts it only on a SHA-256 match, and keeps it in PanCode's cache directory. A failed download is not retried for 10 minutes (across processes only while its failure record in the cache directory can be written), those files fall back to line-pattern extraction, and `code_nav` symbol and outline results then carry a note that `grep` is the exhaustive search ([fetched-grammars.ts](../../src/domains/context/codewiki/fetched-grammars.ts)). Shipped source and docs supply these installed runtime consumers.
+## Architecture wiki
+
+`pancode context wiki` has workers write Markdown pages about the project under `.pancode/wiki/`: one planning turn, then one dispatch per page. `--preview` shows pages, model, likely time and cost without a model call.
+
+- In a session: `/context wiki generate|update|continue|stop`. It shows the preview first; add `--confirm` to run. `stop` keeps finished pages in `.pancode/wiki-staging-*`, and `continue` resumes.
+- Other CLI flags: `--update`, `--retry-pending`, `--replan`, `--status`, `--side`, `--pages`, `--max-pages`, `--depth auto|simple|medium|detailed`.
+- A page is out of date when a source file it was written from has changed. `--status`, `code_nav mode=wiki` and the prompt hint all report it.
+- `context.wiki.autoUpdate` (default `false`) updates up to 3 pages at a time on `routes.side` while the session is idle, and stops as soon as you work.
+
+## Home map
+
+With `context.homeMap.enabled: true` (default `false`), PanCode adds a short map of your home folder's projects to the prompt, at most 2,400 characters. It is orientation only and grants no access.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `context.homeMap.enabled` | `false` | Scan the home folder and add the map. |
+| `context.homeMap.ignore` | `[]` | More folder names or patterns to skip. |
+| `context.homeMap.extraRoots` | `[]` | More folders to scan. |
+
+The map is stored in `<stateDir>/home-map.json` and also completes folders for `/cwd` (`src/domains/context/home-map.ts`).
