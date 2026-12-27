@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -32,7 +34,7 @@ import { admissionWriteBoundaries } from "../../src/domains/dispatch/admission-s
 import { routeValidationProjection } from "../../src/domains/dispatch/attempt-admit.js";
 import { failAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import { assessCapabilityMismatch } from "../../src/domains/dispatch/capability-match.js";
-import type { CapacityLease, LeaseOwnerProbe } from "../../src/domains/dispatch/capacity-lease.js";
+import type { CapacityLease } from "../../src/domains/dispatch/capacity-lease.js";
 import {
 	acquireCapacityLeaseUnsafe,
 	capacityLeaseUsage,
@@ -42,6 +44,7 @@ import {
 	readCapacityStateUnsafe,
 	releaseMainCacheLanes,
 	withAdmissionLockSync,
+	writeCapacityStateUnsafe,
 } from "../../src/domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { type AgentRoleFacts, agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
@@ -499,41 +502,48 @@ describe("dispatch admission boundary", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
-	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async () => {
-		const peer = { pid: 999_001, token: "peer-birth" };
-		let peerAlive = true;
-		const probe: LeaseOwnerProbe = {
-			birthToken: (pid) => (pid === peer.pid ? (peerAlive ? peer.token : null) : processBirthToken(pid)),
-			tokenProvesDeath: true,
-		};
+	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async (t) => {
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+		t.after(() => child.kill("SIGKILL"));
+		const token = processBirthToken(child.pid);
+		ok(child.pid !== undefined && token !== null);
+		const peer = { ownerPid: child.pid, processBirthToken: token };
+		const handToPeer = (record: "leases" | "cacheLanes") =>
+			withAdmissionLockSync(() => {
+				const state = readCapacityStateUnsafe();
+				Object.assign(state[record]?.at(-1) ?? {}, peer);
+				writeCapacityStateUnsafe(state);
+			});
 		const limits = localLimits(4);
-		const asPeer = { ownerPid: peer.pid, processBirthToken: peer.token, probe };
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "peer-session", ...asPeer }), 0);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1, "a held lane is kept");
-		strictEqual(claimMainCacheLane({ key: "other head", conversation: "elsewhere", probe }), 0);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "peer-session" }), 0);
+		handToPeer("cacheLanes");
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours" }), 1);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours" }), 1, "a held lane is kept");
+		strictEqual(claimMainCacheLane({ key: "other head", conversation: "elsewhere" }), 0);
 		const peerLease = withAdmissionLockSync(() =>
-			acquireCapacityLeaseUnsafe({ assignmentId: "peer-worker", hostId: "local", limits, ...asPeer }),
+			acquireCapacityLeaseUnsafe({ assignmentId: "peer-worker", hostId: "local", limits }),
 		);
+		handToPeer("leases");
 		const ownLease = withAdmissionLockSync(() =>
-			acquireCapacityLeaseUnsafe({ assignmentId: "own-worker", hostId: "local", limits, probe }),
+			acquireCapacityLeaseUnsafe({ assignmentId: "own-worker", hostId: "local", limits }),
 		);
-		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
-		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
+		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head"), 0);
+		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head"), 1);
 		deepStrictEqual(readCapacityStateUnsafe().leases.find((l) => l.leaseId === ownLease.leaseId)?.cacheLane, {
 			key: "worker head",
 			lane: 1,
 		});
-		strictEqual(capacityLeaseUsage({ probe }).global, 2);
-		peerAlive = false;
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "next", probe }), 0);
+		strictEqual(capacityLeaseUsage().global, 2);
+		child.kill("SIGKILL");
+		await once(child, "exit");
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "next" }), 0);
 		const later = withAdmissionLockSync(() =>
-			acquireCapacityLeaseUnsafe({ assignmentId: "later-worker", hostId: "local", limits, probe }),
+			acquireCapacityLeaseUnsafe({ assignmentId: "later-worker", hostId: "local", limits }),
 		);
-		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
+		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head"), 0);
 		releaseMainCacheLanes(undefined);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "fresh", probe }), 0);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours" }), 1);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "fresh" }), 0);
 	});
 
 	it("refuses a pinned route only on a fresh, explicit provider quota denial, naming window, reset and evidence age (R3)", async () => {
