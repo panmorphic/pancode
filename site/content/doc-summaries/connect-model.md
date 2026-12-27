@@ -6,7 +6,7 @@ One model that can call tools. It can come from a subscription you already pay f
 | --- | --- |
 | A subscription, such as GitHub Copilot, ChatGPT or Claude | You sign in through the browser. PanCode does not count these calls as metered |
 | An API key | The provider bills per token. PanCode asks before it uses such a connection, see [Tools and permissions](/docs/guide/tool-usage.html) |
-| A model on your machine or in your network | Free to use, and nothing leaves your network. A small model needs smaller tasks |
+| A model on your machine or in your network | Free to use, and what this model reads stays in your network. A small model needs smaller tasks |
 
 ## Add a connection
 
@@ -65,3 +65,5 @@ Local runtimes probe the server, report the loaded models, and price usage as fr
 When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart.
 
 If a runtime fails to load, check stderr. The [provider adapter cookbook](../architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+
+Next, let Panos do one small task: [Your first session](/tutorials/first-session.html). On your own server, start with [Run PanCode on a local model](/tutorials/run-on-a-local-model.html).

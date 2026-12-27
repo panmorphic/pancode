@@ -16,7 +16,7 @@ At the `default` autonomy level:
 | A shell command that stays in the sandbox | Runs, without your logins. A host it has not contacted before asks you once per session |
 | `git push`, `gh`, cloud tools, `ssh`, publishing, cluster jobs | The safety judge decides from your words. You are asked when it cannot |
 | Running a command again without the sandbox | Always asks you |
-| A larger plan with several workers that write | Asks you once, for the whole plan |
+| A plan with several workers that write, a poll or council, or work on another machine | Asks you once, for the whole plan |
 | A model that bills per token | Asks you, see below |
 | Wiping your home folder or a disk, changing PanCode's own credentials | Refused at every level |
 

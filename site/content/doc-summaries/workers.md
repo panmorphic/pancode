@@ -113,3 +113,5 @@ A worker that has already changed something is not started again by itself. `pan
 - A worker knows its task and the project, not your conversation. Put the facts it needs into the task.
 - Two workers that edit the same file without `--worktree` get in each other's way.
 - A result is a claim by a model. The recorded checks are what you can rely on.
+
+[Run a multi-stage playbook from plan to commit](/tutorials/run-a-playbook-and-land-it.html) follows one plan from start to end.

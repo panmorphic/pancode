@@ -68,3 +68,5 @@ For a machine you reach over SSH, add it with `pancode fleet hosts add <id> --ho
 - Dictation, tabs and splits belong to the terminal and [the PanCode window](/docs/guide/panes-and-files.html).
 - The link that `pancode gui` prints lets its reader into your sessions. Do not share it.
 - Closing the browser does not stop a task that is running.
+
+[The PanCode window, any terminal, or the web](/tutorials/desktop-and-terminal.html) opens one project in all three.

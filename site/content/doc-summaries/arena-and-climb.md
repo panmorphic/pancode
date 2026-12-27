@@ -92,3 +92,5 @@ git merge pancode/climb/<id>
 An arena leaves one branch for each round with a winner, `pancode/arena/<id>/<round>`.
 
 Read the change before you merge it. The measured code runs inside your check, so it can print a better number than it earned. Use a gate you trust, and keep the sandbox on.
+
+[Pre-register a benchmark](/tutorials/pre-register-a-benchmark.html) says how to fix the target before you measure.

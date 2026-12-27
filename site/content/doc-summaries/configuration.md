@@ -71,3 +71,5 @@ To begin again, `pancode reset --settings` deletes the settings file and keeps c
 ## What to commit
 
 PanCode keeps its own generated files in `.pancode/` out of Git with a `.gitignore` there. What you write, such as settings, agents, prompts, rules and checks, can be committed. If your repository ignores all of `.pancode/`, remove that line first.
+
+To set something for one process only, such as a key in CI, see [Environment variables](/docs/guide/environment-variables.html).

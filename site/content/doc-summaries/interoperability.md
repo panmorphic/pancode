@@ -84,6 +84,8 @@ Servers run on your machine as you. To put one into PanCode's sandbox, add `mcp:
 - An outside agent that ends without an answer may have changed files. Look at the branch.
 - A server says itself whether a tool only reads. In a read-only session PanCode does not take its word for it.
 
+[Delegate to the coding agents you already use](/tutorials/coordinate-your-coding-agents.html) gives one task to such an agent and checks the answer.
+
 <div id="pi-libraries-and-the-optional-cli"></div>
 
 PanCode is built on the libraries `@earendil-works/pi-ai` and `@earendil-works/pi-tui`. They do not bring the separate `pi` program. To use `pi` as a worker, install it, sign in, and add a `pi-cli` connection.

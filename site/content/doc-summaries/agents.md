@@ -82,4 +82,4 @@ Say what to look at, what counts as a finding, and what it must not do. Leave ou
 - A file in your configuration directory may replace a shipped agent such as `coder`. A file in a project cannot, so a repository you clone does not change what `coder` does.
 - An agent has no memory of its last run.
 
-Ready agents also come in packs from [PanHub](/docs/guide/panhub.html). To send work to Claude Code, Codex and others, see [Editors and other agents](/docs/guide/interop.html).
+Ready agents also come in packs from [PanHub](/docs/guide/panhub.html). To send work to Claude Code, Codex and others, see [Other agents, editors and MCP servers](/docs/guide/interop.html).
