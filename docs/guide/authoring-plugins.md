@@ -120,7 +120,7 @@ A file `mcp.json` in the package root declares servers. They run only after the 
 
 - `${PLUGIN_ROOT}`, `${PLUGIN_DATA}` and `${WORKSPACE_ROOT}` work in `args`, `env` values and `cwd`, not in `command`. They stand for the installed package, a folder it may write to and that updates keep, and the session's project. The server also gets them as variables; `env` must not set them.
 - `node` is always the Node PanCode runs on.
-- An unknown field or an invalid value drops the whole file. `network`, `allow` and `fileTargets` are ignored with a warning, because only the user grants them.
+- An unknown field or an invalid value drops that server; one outside `mcpServers` drops the file. `network`, `allow` and `fileTargets` are ignored with a warning, because only the user grants them.
 - At most 32 servers and 256 KiB.
 
 ### Per-tool action classes in mcp.json

@@ -276,6 +276,22 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 
 export function parsePluginManifest(raw: string, root: string): PluginManifest {
 	const value: unknown = JSON.parse(raw);
+	try {
+		return checkedManifest(value, root);
+	} catch (error) {
+		// A manifest for another PanCode may hold what this one does not know, so its range is the reason to give.
+		const extensions = isRecord(value) && isRecord(value.extensions) ? value.extensions : {};
+		const own = extensions[PLUGIN_EXTENSION_KEY];
+		const range = isRecord(own) && isRecord(own.compatibility) ? own.compatibility.pancode : undefined;
+		if (typeof range === "string") {
+			const { rangeValid, satisfied } = evaluatePancodeCompatibility(range);
+			if (rangeValid && !satisfied) throw new Error(`plugin requires PanCode ${range}`);
+		}
+		throw error;
+	}
+}
+
+function checkedManifest(value: unknown, root: string): PluginManifest {
 	if (!isRecord(value)) throw new Error("plugin manifest must be an object");
 	requireKeys(value, ROOT_KEYS, "plugin manifest");
 	if (value.$schema !== PLUGIN_SCHEMA) throw new Error(`plugin $schema must be ${PLUGIN_SCHEMA}`);
