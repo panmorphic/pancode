@@ -26,7 +26,6 @@ import {
 } from "../domains/scheduling/local-capacity.js";
 import { autonomyFromUserInput } from "../lib/autonomy/autonomy.js";
 import { ask, askYesNo } from "./ask.js";
-import { emptyArgs } from "./configure-args.js";
 import { describeConnectionFunding, railPrefix } from "./configure-connection.js";
 import {
 	pickRuntimeViaCategory,
@@ -325,7 +324,7 @@ const CONTENT_PARTS = {
 						return;
 					}
 					const runtime = await pickRuntimeViaCategory(io.rl);
-					if (runtime) await runConnectionSetupInteractive(io.rl, runtime, emptyArgs());
+					if (runtime) await runConnectionSetupInteractive(io.rl, runtime, {});
 				},
 			},
 			{
@@ -347,7 +346,7 @@ const CONTENT_PARTS = {
 						reportConnectionWizardOutcome(io, outcome);
 					} else {
 						const runtime = getRuntimeRegistry().get(connection.runtime);
-						if (runtime) await runConnectionSetupInteractive(io.rl, runtime, { ...emptyArgs(), id });
+						if (runtime) await runConnectionSetupInteractive(io.rl, runtime, { id });
 					}
 				},
 			},

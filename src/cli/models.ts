@@ -18,8 +18,8 @@ import {
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
 import { printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { spec as modelsSpec } from "./specs/models.js";
 
 interface ModelRow {
 	connectionId: string;
@@ -39,7 +39,7 @@ interface ModelRow {
 	note?: string;
 }
 
-const HELP = `pancode models [<search>] [--connection <id>] [--json] [--offline]
+const HELP = `pancode ${modelsSpec.usage}
 
 List the models each configured connection serves. A connection whose provider lists
 its models live is asked; when it cannot be asked or does not answer, the list
@@ -58,38 +58,17 @@ interface ModelArgs {
 	search?: string;
 }
 
-function parseModelArgs(args: ReadonlyArray<string>): ModelArgs {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		offline: { kind: "boolean" },
-		connection: { kind: "value" },
-	});
-	if (!parsed.ok) throw new Error(parsed.message);
-	if (parsed.flags.connection !== undefined && parsed.flags.connection.length === 0) {
-		throw new Error("--connection requires a value");
-	}
-	if (parsed.positional.length > 1) throw new Error("models accepts at most one search term");
-	return {
-		json: parsed.flags.json === true,
-		offline: parsed.flags.offline === true,
-		...(parsed.flags.connection !== undefined ? { connection: parsed.flags.connection } : {}),
-		...(parsed.positional[0] !== undefined ? { search: parsed.positional[0] } : {}),
-	};
-}
-
 export async function runModelsCommand(args: ReadonlyArray<string>): Promise<number> {
-	if (helpRequested(args)) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	let parsed: ModelArgs;
-	try {
-		parsed = parseModelArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(HELP);
-		return 2;
-	}
+	const command = readCommand(modelsSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { json = false, offline = false, connection } = command.flags;
+	const [search] = command.positional;
+	const parsed: ModelArgs = {
+		json,
+		offline,
+		...(connection !== undefined ? { connection } : {}),
+		...(search !== undefined ? { search } : {}),
+	};
 
 	ensurePancodeState();
 	const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);

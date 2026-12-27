@@ -27,7 +27,7 @@ import {
 	type PositionalDeclaration,
 	positionalName,
 } from "./help.js";
-import { writeCliFailure } from "./json-out.js";
+import { type TextSink, writeCliFailure } from "./json-out.js";
 import type { ErrorSlug } from "./slugs.js";
 
 type Text<F> = F extends { readonly choices: readonly (infer C)[] } ? C : string;
@@ -252,13 +252,14 @@ export function readCommand<const S extends CommandSpec>(
 	spec: S,
 	argv: ReadonlyArray<string>,
 	help = `pancode ${spec.usage}\n\n${spec.summary}\n`,
+	streams: { readonly stdout: TextSink; readonly stderr: TextSink } = process,
 ): ParsedCommand<S> | number {
 	if (helpRequested(argv)) {
-		process.stdout.write(help);
+		streams.stdout.write(help);
 		return EXIT_CODES.success;
 	}
 	const refuse = ({ slug, message }: Omit<FlagParseFailure, "ok">): number => {
-		writeCliFailure({ path: spec.path, slug, message, json: argv.includes("--json") });
+		writeCliFailure({ path: spec.path, slug, message, json: argv.includes("--json") }, streams);
 		return EXIT_CODES.notStarted;
 	};
 	const parsed = parseCommandFlags(argv, spec.flags ?? {});

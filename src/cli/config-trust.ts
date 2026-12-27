@@ -3,7 +3,6 @@
 
 import { realpathSync } from "node:fs";
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
-import { PROJECT_TRUST_SURFACES } from "../core/views/trust-words.js";
 import {
 	captureProjectSurface,
 	type ProjectPackageEntry,
@@ -14,9 +13,11 @@ import {
 	revokeProjectSurfaceTrust,
 } from "../core/workspace-trust.js";
 import { forgetApprovedFlowPolicy } from "../domains/safety/flow-policy-snapshot.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { CONFIG_HELP, leaves } from "./specs/config.js";
 
 const TRUST_PATH = ["config", "trust"] as const;
 
@@ -53,33 +54,12 @@ function packageLines(surface: ProjectTrustSurface, packages: ReadonlyArray<Proj
 
 /**
  * Review is read-only. Approval names the digest the operator reviewed, so edits cannot borrow stale consent.
- * The surface and its one flag may come in either order (I-12).
  */
 export function runConfigTrustCommand(args: ReadonlyArray<string>, cwd = process.cwd()): number {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		revoke: { kind: "boolean" },
-		hash: { kind: "value" },
-	});
-	const jsonAsked = args.includes("--json");
-	if (!parsed.ok) {
-		fail(parsed.slug, parsed.message, jsonAsked);
-		return 2;
-	}
-	const surface = parsed.positional[0] as ProjectTrustSurface | undefined;
-	if (surface === undefined || !PROJECT_TRUST_SURFACES.includes(surface) || parsed.positional.length > 1) {
-		fail("usage", `expects one surface: ${PROJECT_TRUST_SURFACES.join("|")}`, jsonAsked);
-		return 2;
-	}
-	const { json = false, revoke = false, hash } = parsed.flags;
-	if ([json, revoke, hash !== undefined].filter(Boolean).length > 1) {
-		fail("flag_conflict", "--json, --revoke and --hash are exclusive", jsonAsked);
-		return 2;
-	}
-	if (hash !== undefined && !/^[a-f0-9]{64}$/.test(hash)) {
-		fail("usage", "--hash expects the full reviewed SHA-256 digest", false);
-		return 2;
-	}
+	const command = readCommand(leafSpec(leaves, "config trust"), args, CONFIG_HELP);
+	if (typeof command === "number") return command;
+	const [surface] = command.positional;
+	const { json = false, revoke = false, hash } = command.flags;
 	const approve = hash !== undefined;
 	const preview = !approve && !revoke;
 	if (!preview && startedUnderPancodeAgent()) {

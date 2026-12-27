@@ -16,7 +16,7 @@ import { closestRuntimeId, getRuntimeRegistry } from "../domains/providers/regis
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import { printError, printNote } from "./argv.js";
 import { ask } from "./ask.js";
-import { HELP, type ParsedArgs, parseSetupArgs } from "./configure-args.js";
+import { HELP, type SetupArgs } from "./configure-args.js";
 import { contextTierProblem, railPrefix } from "./configure-connection.js";
 import {
 	ensureRegistryPopulated,
@@ -39,7 +39,9 @@ import {
 	type SectionSpec,
 } from "./configure-sections.js";
 import { createInstallPresenter, type InstallPresenter, shortenPath } from "./install-presenter.js";
+import { readCommand } from "./lib/flags.js";
 import { canSelect, promptSelect } from "./select.js";
+import { spec as configureSpec } from "./specs/configure.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
 /** Auth labels for credentials PanCode holds itself; any other label names the tool a runtime logs in through. */
@@ -323,7 +325,7 @@ function firstRunCancelled(): number {
 async function runInteractive(
 	rl: ConfigurePrompts,
 	preselectedRuntime: RuntimeDescriptor | null,
-	defaults: ParsedArgs,
+	defaults: SetupArgs,
 	streams: ConfigureStreams,
 	startsChat = false,
 ): Promise<number> {
@@ -335,7 +337,7 @@ async function runInteractive(
 		return (await runQuickConnect(rl)) === "connected" ? 0 : 130;
 	}
 	if (defaults.settings) {
-		await runConfigSectionsMenu(rl, streams, "quit", defaults.verify !== false);
+		await runConfigSectionsMenu(rl, streams, "quit", defaults["no-verify"] !== true);
 		return 0;
 	}
 	if (preselectedRuntime) {
@@ -343,7 +345,7 @@ async function runInteractive(
 			return runOnboardingWizard(streams, {
 				mode: readSettings().connections.length === 0 ? "first" : "add",
 				runtime: preselectedRuntime,
-				verify: defaults.verify !== false,
+				verify: defaults["no-verify"] !== true,
 			});
 		return await runConnectionSetupInteractive(rl, preselectedRuntime, defaults);
 	}
@@ -362,14 +364,14 @@ async function runInteractive(
 			renderSection(spec, streams.out).done("Done");
 			return 0;
 		}
-		await runSection(rl, streams, spec, "quit", defaults.verify !== false);
+		await runSection(rl, streams, spec, "quit", defaults["no-verify"] !== true);
 		return 0;
 	}
 	// A first run that the bare `pancode` start sent here has one thing to do. The launcher would put
 	// a second welcome above the wizard's own and offer three entries that lead nowhere with no connection.
 	if (canRunOnboarding(streams) && startsChat && readSettings().connections.length === 0)
-		return runOnboardingWizard(streams, { mode: "first", startsChat, verify: defaults.verify !== false });
-	if (canRunOnboarding(streams)) return runConfigLauncher(rl, streams, defaults.verify !== false, startsChat);
+		return runOnboardingWizard(streams, { mode: "first", startsChat, verify: defaults["no-verify"] !== true });
+	if (canRunOnboarding(streams)) return runConfigLauncher(rl, streams, defaults["no-verify"] !== true, startsChat);
 
 	if (readSettings().connections.length === 0) {
 		// Dumb terminals retain the numbered setup path.
@@ -378,7 +380,7 @@ async function runInteractive(
 		return await runConnectionSetupInteractive(rl, runtime, defaults, startsChat);
 	}
 
-	await runConfigSectionsMenu(rl, streams, "quit", defaults.verify !== false);
+	await runConfigSectionsMenu(rl, streams, "quit", defaults["no-verify"] !== true);
 	return 0;
 }
 
@@ -394,33 +396,20 @@ export async function runConfigureCommand(
 		ensureRegistryPopulated();
 		return (await import("./configure-browser.js")).runBrowserConfigure(inStream, outStream);
 	}
-	let args: ParsedArgs;
-	try {
-		args = parseSetupArgs(argv);
-	} catch (err) {
-		printError(err instanceof Error ? err.message : String(err));
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (args.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
+	const command = readCommand(configureSpec, argv, HELP);
+	if (typeof command === "number") return command;
+	const args = command.flags;
 	ensureRegistryPopulated();
 	if (args.import !== undefined) {
 		const prompts = (inStream as { isTTY?: boolean }).isTTY ? new ConfigurePrompts(inStream, outStream) : null;
 		return runConfigureImport(args.import, {
-			yes: args.yes,
-			replace: args.replace,
+			yes: args.yes === true,
+			replace: args.replace === true,
 			out: outStream,
 			...(prompts
 				? { confirm: async (question: string) => /^y(es)?$/iu.test((await prompts.question(question)).trim()) }
 				: {}),
 		});
-	}
-	if (args.yes || args.replace) {
-		printError("--yes and --replace go with --import");
-		return 2;
 	}
 	if (args.edit) {
 		if (!(inStream as { isTTY?: boolean }).isTTY || !(outStream as { isTTY?: boolean }).isTTY) {
@@ -444,20 +433,13 @@ export async function runConfigureCommand(
 	}
 
 	if (args.list) {
-		printRuntimeList(args.all);
+		printRuntimeList(args.all === true);
 		return 0;
 	}
 	if (args.interop) {
 		if (!(inStream as { isTTY?: boolean }).isTTY) return runInteropReview({ rl: null });
 		const rl = new ConfigurePrompts(inStream, outStream);
 		return runInteropReview({ rl, streams: { in: inStream, out: outStream } });
-	}
-
-	if (args.positional.length > 0) {
-		printError(
-			"`pancode configure` accepts flags, not positional runtimes. Use `pancode auth login <runtime>` first when authentication is needed, then `pancode configure --runtime <runtimeId> ...`.",
-		);
-		return 2;
 	}
 
 	const runtimeId = args.runtime;
@@ -475,16 +457,16 @@ export async function runConfigureCommand(
 		args.id !== undefined ||
 		args.url !== undefined ||
 		args.model !== undefined ||
-		args.apiKey !== undefined ||
-		args.apiKeyEnv !== undefined ||
-		args.modelRouter ||
+		args["api-key"] !== undefined ||
+		args["api-key-env"] !== undefined ||
+		args["model-router"] ||
 		args.lifecycle !== undefined ||
-		args.contextWindow !== undefined ||
-		args.maxTokens !== undefined ||
+		args["context-window"] !== undefined ||
+		args["max-tokens"] !== undefined ||
 		args.reasoning !== undefined ||
-		args.contextTier !== undefined;
+		args["context-tier"] !== undefined;
 	// The tier is a copilot-sdk option; no guided path or other runtime would take it.
-	const tierProblem = contextTierProblem(runtime, args.contextTier);
+	const tierProblem = contextTierProblem(runtime, args["context-tier"]);
 	if (tierProblem !== null) {
 		printError(tierProblem);
 		return 2;

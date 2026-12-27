@@ -1,49 +1,41 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
+import { defineCommandSpec } from "../lib/help.js";
 
+/**
+ * `--api-key` stores the key in the credential store under the connection id; `--api-key-env` saves the variable's name
+ * on the connection (SPEC 6.4, review R08).
+ */
 export const spec = defineCommandSpec({
 	path: ["configure"],
 	summary: "guided setup for connections, models and settings",
 	hidden: false,
-	usage: "configure",
-});
-
-/**
- * The flags `configure` parses (its own help and argument loop in `src/cli/configure.ts`), for `help --json`.
- * `--api-key` stores the key in the credential store under the connection id; `--api-key-env` saves the variable's name
- * on the connection (SPEC 6.4, review R08).
- */
-export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
-	{
-		path: ["configure"],
-		flags: [
-			{ name: "--quick", value: "boolean" },
-			{ name: "--settings", value: "boolean" },
-			{ name: "--section", value: "string" },
-			{ name: "--json", value: "boolean" },
-			{ name: "--edit", value: "boolean" },
-			{ name: "--interop", value: "boolean" },
-			{ name: "--import", value: "string" },
-			{ name: "--yes", value: "boolean" },
-			{ name: "--replace", value: "boolean" },
-			{ name: "--list", value: "boolean" },
-			{ name: "--all", value: "boolean" },
-			{ name: "--id", value: "string" },
-			{ name: "--runtime", value: "string" },
-			{ name: "--url", value: "string" },
-			{ name: "--model", value: "string" },
-			{ name: "--api-key-env", value: "string", placement: "leaf", persistence: "persisted" },
-			{ name: "--api-key", value: "string", placement: "leaf", persistence: "persisted" },
-			{ name: "--force", value: "boolean" },
-			{ name: "--model-router", value: "boolean" },
-			{ name: "--lifecycle", value: ["user-managed", "pancode-managed"] },
-			{ name: "--verify", value: "boolean" },
-			{ name: "--no-verify", value: "boolean" },
-			{ name: "--context-window", value: "number" },
-			{ name: "--max-tokens", value: "number" },
-			{ name: "--reasoning", value: ["true", "false"] },
-			{ name: "--context-tier", value: ["default", "long_context"] },
-		],
+	flags: {
+		quick: { kind: "boolean" },
+		settings: { kind: "boolean" },
+		section: { kind: "value", value: "area" },
+		json: { kind: "boolean" },
+		edit: { kind: "boolean" },
+		interop: { kind: "boolean" },
+		import: { kind: "value", value: "path|https-url" },
+		yes: { kind: "boolean", needs: "--import" },
+		replace: { kind: "boolean", needs: "--import" },
+		list: { kind: "boolean" },
+		all: { kind: "boolean", needs: "--list" },
+		id: { kind: "value", value: "connectionId" },
+		runtime: { kind: "value", value: "runtimeId" },
+		url: { kind: "value", value: "url" },
+		model: { kind: "value", value: "wireModelId" },
+		"api-key-env": { kind: "value", value: "VAR", placement: "leaf", persistence: "persisted" },
+		"api-key": { kind: "value", value: "literal", placement: "leaf", persistence: "persisted" },
+		force: { kind: "boolean" },
+		"model-router": { kind: "boolean" },
+		lifecycle: { kind: "value", choices: ["user-managed", "pancode-managed"] },
+		verify: { kind: "boolean", conflicts: ["--no-verify"] },
+		"no-verify": { kind: "boolean" },
+		"context-window": { kind: "count" },
+		"max-tokens": { kind: "count" },
+		reasoning: { kind: "value", choices: ["true", "false"] },
+		"context-tier": { kind: "value", choices: ["default", "long_context"] },
 	},
-];
+});
