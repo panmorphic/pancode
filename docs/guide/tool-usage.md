@@ -667,43 +667,9 @@ pancode verifiers add --id validate-grid --description "Validate the grid" --com
 
 ## git: typed inspection, staging and commits
 
-Runs git through a fixed argv, never a shell, and accepts no free-form command string. Sources: [safe-exec.ts](../../src/tools/safe-exec.ts), [git-inspect.ts](../../src/core/git-inspect.ts), [git-exec.ts](../../src/tools/git-exec.ts). Gateway capability. Read class and sequential: the inspection ops are reads, and `add` and `commit` are judged as the equivalent bash commands.
-
-| Argument | Contract |
-| --- | --- |
-| `op` | One of `status`, `diff`, `log`, `show`, `add`, `commit`. `mode` and `action` are aliases; when more than one is given they must name the same op. |
-| `path` | `status`, `diff`, `log` and `show`: limit to one file or directory. |
-| `rev` | `show`: one revision, default `HEAD`. `log`: a revision or an `a..b` or `a...b` range. `diff`: one revision against the worktree, or a range. At most 200 characters, built from ref-name characters, `~`, `^` and `@{n}`; a leading `-`, whitespace, `:` and globs are refused. `show` refuses a range. `range` and `ref` are accepted in its place; naming two with different values is refused. |
-| `cached` | `diff`: staged changes. |
-| `stat` | `diff` and `show`: summary only. `log`: changed files per commit, with the first-parent diff for merges. |
-| `name_only` | `diff` and `show`: file names only. |
-| `limit` | `log`: commits to show, default 20, maximum 200. `max_count` is accepted in its place. |
-| `paths` | `add`: a non-empty array of literal paths to stage. |
-| `message` | `commit`: the message, non-empty, without NUL, at most 16,384 characters. |
-| `cwd`, `timeout_ms`, `max_output_bytes` | Every op. Defaults 120000 ms and 600000 bytes. |
-
-A field an op does not take is refused before anything runs. The error names the fields the op accepts and an example call, so a call such as `log` with a nested `args` array cannot silently run the default log. A named revision follows `--end-of-options`, so it can never be read as an option.
-
-For `status`, `diff`, `log` and `show`, `max_output_bytes` only trims the returned text, and the command itself runs under the default 600000-byte output cap. Longer output keeps its head and its tail around a `[... <N> bytes omitted ...]` marker: about one third of the budget left after the marker goes to the head and the rest to the tail. An inspection whose output passes the 600000-byte default cap fails as a mutation does. For `add` and `commit`, `max_output_bytes` is the command's hard output cap: output past it stops the command, and the call fails with `git: output exceeded <N> bytes` followed by the output kept up to the cap.
-
-The argv each op runs:
-
-- `status`: `git status --short --branch`, then `-- <path>`.
-- `diff`: `git diff --no-ext-diff --no-textconv`, then `--cached`, `--stat`, `--name-only` as given, then `--end-of-options <rev>` and `-- <path>`.
-- `log`: `git log --no-ext-diff --no-textconv --oneline -n <limit>`, then `--stat --diff-merges=first-parent` with `stat`, then `--end-of-options <rev>` and `-- <path>`.
-- `show`: `git show --no-ext-diff --no-textconv`, then `--stat` or `--name-only` as given (`--stat --patch` when neither is), then `--diff-merges=first-parent` and `--end-of-options <rev or HEAD>`.
-- `add`: `git add -- <paths>` with literal pathspecs.
-- `commit`: `git commit -m <message>`.
-
-Every op runs with no system git config, no terminal prompt, no editor, no pager and no fsmonitor. The inspection ops also skip external diff and text-conversion helpers and optional index writes. A mutation runs repository hooks from the hooks directory resolved at call time and pinned for that command. A commit leaves signing off unless the operator's own configuration requires signed commits, and a missing author identity falls back to a PanCode commit identity.
-
-`add` and `commit` use the Git classifier's task-mutation class. Whether they ask is decided by admission, not by this tool: a worker whose permit grants `git: worktree` and that owns an attested task worktree runs them without asking, and every other caller is subject to the ordinary approval flow. See [the safety model](../architecture/safety-model.md) and [Fleet dispatch](fleet-dispatch.md).
-
-The loop guard identifies a git call by the argv it will run and the cwd, so two spellings of one inspection, such as an op alias or `limit: 20` against no limit, count as the same repeat. A refused call and a mutation keep their raw arguments as identity. After a block the guard names the recovery: `args={op:"show",rev:"<commit>"}` for one commit, or `log` or `diff` with `rev:"<a>..<b>"` for a range.
+Runs `git` with fixed arguments and no shell, through the gateway. `status`, `diff`, `log` and `show` are reads; `add` and `commit` are admitted as the same `bash` commands would be. Sources: [safe-exec.ts](../../src/tools/safe-exec.ts), [git-inspect.ts](../../src/core/git-inspect.ts).
 
 ```text
-gateway(op="call", capability="git", args={op: "status"})
-gateway(op="call", capability="git", args={op: "diff", stat: true})
 gateway(op="call", capability="git", args={op: "diff", rev: "HEAD~1..HEAD", path: "src/core/git-inspect.ts"})
 gateway(op="call", capability="git", args={op: "log", rev: "main", limit: 5, stat: true})
 gateway(op="call", capability="git", args={op: "show", rev: "HEAD~1"})
@@ -711,282 +677,169 @@ gateway(op="call", capability="git", args={op: "add", paths: ["src/index.ts"]})
 gateway(op="call", capability="git", args={op: "commit", message: "fix: correct retry handling"})
 ```
 
+- **`rev`** is one revision for `show` (default `HEAD`), a revision or range for `log`, and a revision against the worktree or a range for `diff`. A leading `-`, whitespace, `:` and globs are refused.
+- **`limit`** for `log` is 20 by default and at most 200. A commit message is at most 16,384 characters.
+- A field the op does not take is refused with the accepted fields and an example.
+- Output past 600000 bytes fails the call. A lower `max_output_bytes` keeps the head and tail of an inspection, but stops an `add` or `commit`.
+- Hooks run on `add` and `commit`. Commits are not signed unless your configuration requires it, and a missing author becomes a PanCode identity.
+
 ## context: workspace, skill activation, and recall
 
-OBSERVE retrieval of the working environment. Main sessions reach it through the gateway; workers may attach it directly. Source: [index.ts](../../src/tools/context/index.ts).
+Returns facts about the session itself, one `scope` per call. Source: [index.ts](../../src/tools/context/index.ts).
 
-Arguments are `scope` (`workspace`, `settings`, `skills`, `recall`, `budget`, or
-`semantic`), `name` and `include_tree` for skills, and `ref`, `path`, `offset`,
-and `limit` for recall. `query` can narrow recall discovery. In a main session,
-supply either `ref` or `path`: a path selects the newest evicted read whose marker
-is still visible, while a ref also retrieves historical results behind a summary.
-Omit both for bounded discovery. An unchanged successful reread records recall
-provenance while returning the current read body. Workspace returns the cached
-session git/project snapshot and requires a bound session. Skills list or activate
-installed skills in `default` and `yolo`, and in read-only runs, where loading
-only reads the skill and every later non-read call stays refused;
-recipe-bound workers can load only their declared skills. Recall retrieves evicted
-observations without changing the eviction marker, including results evicted as
-[superseded](#repeated-calls-the-loop-guard-and-superseded-results). Workspace, settings, and
-skills use a 50KB cap.
-
-A trusted MCP server's skills are listed as `<id>:<name>`, with the server's
-description and its approval state; listing reads no skill file, and local skill
-names containing `:` are refused so local skills never shadow MCP-served ones. Loading one
-fetches it again with `skills/get` and loads it only when the served manifest
-digest equals the version the operator approved and the frontmatter of
-`SKILL.md` matches the served entry field by field. An unapproved or changed version asks the
-operator on an approval card in an attended `default` session and is refused
-everywhere else, naming `pancode mcp trust <id> --skill <name>`. The body is
-marked as written by the server. Its files stay on the server:
-`context(scope="skills", name="<id>:<name>", file="<path in the skill>")` reads
-one, checked against the size and SHA-256 its manifest lists, and `include_tree=true` lists them.
-PanCode never runs a skill's file, and a nested `SKILL.md` is shown as a file,
-never activated. A recipe binds an MCP skill as `<id>:<name>`; dispatch admits
-the run only when that version is approved, and the worker loads it only while
-the server still serves that manifest. Approval is described under
-[MCP trust](configuration-reference.md#why-is-my-mcp-server-untrusted).
-
-`context(scope="semantic", query="…")` searches the optional semantic index.
-`query` is required and at most 2000 characters; `limit` defaults to 5 and is
-bounded at 20. Optional filters are `kinds`, `run_id`, `media_type`, `after` and
-`before`. The feature defaults off (`context.semantic.enabled: false`); configure
-a qualified embedding route before use. Results locate originals that must be
-read before making claims. See [Semantic context](semantic-context.md) and
-`src/tools/context/surface.ts`.
-
-`context(scope="budget")` accepts only `scope` and retrieves the native main session's live request budget. Worker and external-agent registries without that session port report it unavailable. The result also carries an `economics` view of the caller's own position. A session sees its spend (`usd`, a `basis` of `measured`, `estimated`, `lower-bound`, `unstated` or `unobserved`, the priced ceiling and the headroom), the quota pool of its chat route as the provider last reported it (access, overage, each window's label, used percentage, reset and verdict, a `usedPctUnit` stating that percentages run from 0 to 100, the reading's `source` of `poll`, `stream-event` or `response-headers`, its as-of time, its age and a `fresh` flag), and the forecast lines a dispatch plan card would print for every dispatchable agent, at most twelve with the rest counted. The pool is a fresh shared poll reading when one is held, else the newest quota this process's own requests on the route reported in band (a Codex stream event or Anthropic response headers), else one usage poll bounded at 3 seconds that makes no model call. A headless run starts that poll at run start when the shared reading is stale. Age and freshness are measured from the instant the provider reported the reading, and a reading stamped after the read is never fresh. A provider's timestamped denial counts as a reading. A stale reading is shown as stale, spend with no telemetry read model is `unobserved` and never zero, and the plan, balance text and account identity are left out. A worker sees only its own run envelope (tool calls, retries, wall time, deadline, response time), with `spend` and `pool` set to `withheld`. The view is information: it changes no routing, admission or ceiling.
-
-`context(scope="settings")` reads an allowlisted view of the running session's
-effective configuration. It explains autonomy, worker approvals, and configured
-ceilings, and names the exact configure and `/settings` destinations. `query`
-filters by section alias, settings path, or terms; `limit` is 1–12 (default 12),
-and `offset` follows `nextOffset`. Credentials, endpoint URLs, arbitrary strings,
-and structured command configuration are omitted. Configured ceilings are not
-remaining budgets, and `safety.limits.sessionCostUsd: 0` is reported as no session ceiling. The tool never writes settings; it guides the operator to
-changes. A worker without an authoritative snapshot receives an unavailable
-error rather than guessed defaults.
+| `scope` | Returns |
+| --- | --- |
+| `workspace` | The session's git and project snapshot. |
+| `skills` | The skill list, or loads one with `name`. `include_tree` lists its files. Works in read-only runs; a worker loads only the skills its recipe declares. |
+| `recall` | A result that was evicted from context, by `ref`, or by `path` for the newest evicted read of a file. Without either it lists what can be recalled. |
+| `settings` | The running session's settings, without credentials, URLs or free text, and where to change them. Read only. |
+| `budget` | The main session's context budget, spend, quota and forecast. A worker sees only its own run. A stale quota reading is marked stale, and unknown spend is `unobserved`, never zero. |
+| `semantic` | Search in the optional [semantic index](semantic-context.md), off by default (`context.semantic.enabled`). `query` is at most 2000 characters. |
 
 ```text
-context(scope="workspace")
 context(scope="skills", name="context-prime", include_tree=true)
-context(scope="skills", name="papers:literature-review", file="references/sources.md")
-context(scope="recall", ref="<turnId>", offset=0)
 context(scope="recall", path="src/solver.ts")
+context(scope="skills", name="papers:literature-review", file="references/sources.md")
 ```
+
+### Skills served by an MCP server
+
+A trusted MCP server's skills are listed as `<id>:<name>`. Loading one fetches it again and needs the operator's approval of that exact version: an attended `default` session asks, and everything else refuses with `pancode mcp trust <id> --skill <name>`. Its files stay on the server and are read with `file`; PanCode never runs them. See [MCP trust](configuration-reference.md#why-is-my-mcp-server-untrusted).
 
 ## pancode_docs: retrieve bundled documentation through the gateway
 
-Offline retrieval over bundled Markdown. Sources: [pancode-context-tools.ts](../../src/tools/gateway/pancode-context-tools.ts), [docs-engine.ts](../../src/tools/context/docs-engine.ts). Gateway capability, read class, parallel. Arguments: `query` (omit to list the corpus) and `limit` (default 5, maximum 12).
-
-The corpus is every Markdown file under `docs/`, plus `README.md` and `CHANGELOG.md` from the package root. It is indexed as heading sections with vocabulary expansion and ranked body matches. A search returns `version`, `query`, `guidance`, `corpus` (document and section counts and the file list), `terms` (query, expanded and phrase terms), `resultCount`, `results`, `omitted` and a `followUp` instruction. Each result has `rank`, `file`, `heading`, `breadcrumb`, `anchor`, `lines` (section start and end), a `read` object with the tool name and ready arguments for exactly that section, `snippetLines`, `snippet`, `score`, `coverage`, `matchedTerms` and `signals`. Follow a relevant hit's `read` arguments instead of reading a whole guide. `guidance` carries the shipped support procedure, plus the memory procedure when the query matches memory vocabulary.
-
-An omitted query lists files and section counts. An empty result remains JSON with a follow-up hint and a `next` continuation. Output caps at 16 KiB and uses a parseable offload stub if oversize. There is no per-file filter; narrow with more specific query terms.
+Searches PanCode's own documentation offline: every Markdown file under `docs/`, `README.md` and `CHANGELOG.md`. Source: [docs-engine.ts](../../src/tools/context/docs-engine.ts).
 
 ```text
 gateway(op="call", capability="pancode_docs", args={query: "dispatch run records evidence", limit: 8})
 ```
 
+Each hit is one section with `file`, `heading`, `lines`, a `snippet` and a `read` object with the arguments that read exactly that section. Use those instead of reading the whole guide. `limit` is 5 by default and at most 12. Without `query` it lists the files. It has no filter by file; use more specific words.
+
 ## pancode_hub: inspect the component catalog through the gateway
 
-Read-only inventory also used by `pancode hub components --json`. Sources: [pancode-context-tools.ts](../../src/tools/gateway/pancode-context-tools.ts), [hub.ts](../../src/tools/context/hub.ts).
-
-| Argument | Contract |
-| --- | --- |
-| `query` | Optional text filter. |
-| `kind` | Optional `skill`, `agent`, `prompt`, `playbook`, or `plugin`. |
-| `ref` | Optional resource key/name or package reference. |
-| `limit` | Page size, default 20, max 50. |
-| `offset` | Zero-based page offset. |
-
-Rows distinguish loaded `resource` records, package-member `hint`s, and install-target `package`s. Resources include runtime name, source/scope/origin and invocation. Hints identify owner and whether members are absent or unknown. Packages include version/origin/installed copies and bounded `provides`; no hints means contents unknown, not empty. The catalog activates or installs nothing and exposes no instruction bodies or absolute paths.
-
-The model view excludes internal/shadow, untrusted, invalid, shadowed, and manual-only resources; `--no-skills` omits skills. `kind=plugin` lists plugin install targets; other kinds include matching resources and their installable owners. `ref` may match one key, same-name rows across kinds, or a pack to list members. Output is capped at 16 KiB; pages shrink to fit with `nextOffset`. `totalIsLowerBound` marks an inventory cap. Worker registries without the hub projection return unavailable.
+Lists skills, agents, prompts, playbooks and plugins, loaded or installable. It installs and activates nothing. Source: [hub.ts](../../src/tools/context/hub.ts).
 
 ```text
 gateway(op="call", capability="pancode_hub", args={kind: "agent", query: "verification"})
 gateway(op="call", capability="pancode_hub", args={ref: "plugin:hpc"})
 ```
 
+A row is a loaded `resource`, a `package` you can install, or a `hint` that a package has a member. A package without hints has unknown contents, not none. Internal, untrusted, invalid, shadowed and manual-only resources are left out. A page has 20 rows by default and at most 50. Workers cannot use it.
+
 ## code_nav: navigate the codemap
 
-Structural navigation over the persisted codemap index (`.pancode/codemap.json`)
-and the optional Markdown wiki metadata. The index is built by context init,
-refresh, or index commands and can be rebuilt/backfilled on tool demand. A file
-larger than 2 MiB is indexed as present with no symbols, and a file whose
-parse runs past one second falls back to the regex extractor, so generated or
-pathological sources never stall a build. Source:
-[code-nav.ts](../../src/tools/codewiki/code-nav.ts).
+Finds definitions, file outlines and import relations from the code index in `.pancode/codemap.json`, which is built on demand. Use it before `grep` for a definition, a file's structure or what a change affects. Source: [code-nav.ts](../../src/tools/codewiki/code-nav.ts).
 
-Arguments:
+| `mode` | Returns |
+| --- | --- |
+| `symbol` | Declarations with this exact name: path, line, kind, signature. |
+| `path` | Indexed files that match a glob, a `/regex/` or a substring. |
+| `entries` | Likely entry points. |
+| `outline` | Declarations in one file. |
+| `deps`, `dependents` | What one file imports; which files import it. |
+| `wiki` | Wiki pages and whether they are current; a `query` finds one page. |
+| `project` | Orientation, Git state and recorded tasks. A recorded task status proves nothing about checks. |
 
-- `source` (optional). `workspace` (default) or `pancode` for the installed product source. `project` and `wiki` describe the workspace.
-- `mode` (required). `symbol`, `path`, `entries`, `outline`, `deps`, `dependents`, `wiki`, or `project`.
-- `query` (required for every mode except `entries`, `wiki`, and `project`). Symbol name, indexed path, path pattern, or path substring.
-- `limit` (optional). Default 50 (25 for `entries`, 40 for `related`), max 200.
-- `related` (optional boolean). Only valid with `mode=symbol` or `mode=outline`; any other mode, or a non-boolean value, is an error. See [Related bundle](#related-bundle).
+```text
+code_nav(mode="symbol", query="finalizeObservation", related=true)
+code_nav(mode="outline", query="src/tools/grep.ts")
+code_nav(mode="dependents", query="src/tools/observation.ts")
+```
 
-Modes:
-
-- `symbol`: returns declaration records for an exact symbol name, including path, line, kind, and signature.
-- `path`: returns indexed files whose paths match a glob, `/regex/flags`, regex-looking pattern, or substring.
-- `entries`: returns likely entry points ranked from file roles and `package.json` `main`/`bin`.
-- `outline`: returns declarations in one indexed file, sorted by line.
-- `deps`: returns one indexed file's internal and external imports.
-- `dependents`: returns indexed files that import the target file.
-- `wiki`: returns Markdown wiki pages plus absent/fresh/stale/unknown wiki state and checkpoint/layout warnings. With a `query`, it resolves a page id or title (exact match first, then substring) to one page's id, title, summary and readable path under `.pancode/wiki/`; an ambiguous or unmatched query errors and lists the pages. Wiki generation is operator-only (`pancode context wiki --update`).
-- `project`: returns orientation, current Git observations and durable operator-task evidence. If source indexing fails, orientation is unavailable and the codemap reason is returned alongside any readable Git/task observations.
-
-For `outline`, `deps`, and `dependents` the query must resolve to exactly one indexed file: an exact path or a substring matching one path. The code map does not index Jupyter notebooks, so a query ending in `.ipynb` errors with a pointer to `read`, which shows each cell with its number and id. An ambiguous substring errors with the match count. Output is always parseable JSON (empty results carry empty arrays, an `omitted` count, and `next`); an omitted remainder suggests `next: limit=<2x>`. 16KB cap with the JSON stub on overflow.
-
-The Ruby and C# tree-sitter grammars are not shipped. The indexer downloads each the first time a file of that language is indexed, from the pinned `@vscode/tree-sitter-wasm` release on jsDelivr, accepts it only on a sha256 match, and keeps it under PanCode's cache directory. A download is bounded at 5 s and a failure is not retried for 10 minutes (by another process only while its failure record could be written), so on an offline host those files fall back to the line-pattern extractor, and workspace `symbol` and `outline` results carry a `grammarNote` saying their symbols come from line patterns and that grep is the exhaustive search ([fetched-grammars.ts](../../src/domains/context/codewiki/fetched-grammars.ts)).
+- `outline`, `deps` and `dependents` need a path that matches exactly one file. Notebooks are not indexed; use `read`.
+- `limit` is 50 by default (25 for `entries`, 40 with `related`), at most 200.
+- `source: "pancode"` searches the installed product's own source.
+- Ruby and C# grammars are downloaded on first use and checked against a sha256. Offline, those files are indexed by line patterns and the result says so in `grammarNote`; `grep` is then the complete search.
 
 ### Related bundle
 
-`related=true` answers "what surrounds this definition" in one call, in place of chaining `outline`, `deps` and `dependents`. With `mode=symbol` it needs a symbol defined in exactly one indexed file. With `mode=outline` the `query` must be the exact indexed path, and a partial match errors with the exact path to retry. The result is one JSON bundle: the matching `definitions` (name, kind, line, signature), the owning `file`, its direct `imports` (`internal` and `external`), its `importers`, and its `testImporters` (importers whose role is `test`).
-
-`limit` is one item budget for the whole bundle. Categories fill round-robin in that order, so a heavily imported module cannot crowd out its own definitions. When the call's 16KB byte cap is lower than the item budget, the budget shrinks until the JSON fits and the result sets `byteLimited: true`. `omitted` counts what the budget left out, and `more` names the single-relation call (`mode=deps` or `mode=dependents` with a larger `limit`) that lists each cut category in full. Importers are import edges, not call sites, and test importers are a hint for which checks to run, not coverage.
-
-A symbol defined in several files has no single owning file, so the call returns `ambiguous: true` with a `candidates` list and `next: mode=outline related=true query=<path>` instead of choosing one. A symbol with no definition returns empty `definitions` and a `next` that searches paths.
-
-Reach for code_nav instead of grep when you want a definition site, a file's structure, change-impact fan-out, or wiki inventory; it returns bounded navigation results and reconciles current source on demand.
-
-```text
-code_nav(mode="symbol", query="finalizeObservation")
-code_nav(mode="outline", query="src/tools/grep.ts")
-code_nav(mode="outline", query="src/tools/grep.ts", related=true)
-code_nav(mode="symbol", query="finalizeObservation", related=true)
-code_nav(mode="dependents", query="src/tools/observation.ts")
-code_nav(mode="entries")
-code_nav(mode="wiki")
-code_nav(mode="project")
-```
-
-For project orientation and current recorded status, use `code_nav mode=project`. It returns bounded declared facts, current Git observations, and durable operator tasks with provenance. Recorded task status does not certify passing verification. Ordinary prompts contain snapshot hints, not the full codemap or wiki bodies. Wiki checkpoint coverage distinguishes validated pages from pending pages; consult current source and evidence before treating wiki claims as true. See [Project context](../architecture/project-context.md) for freshness.
+`related: true` with `mode=symbol` or `mode=outline` returns the definitions, the owning file, its imports, its importers and its test importers in one call. `outline` then needs the exact path. A symbol defined in several files returns `ambiguous: true` with `candidates`. `omitted` counts what `limit` left out, and `more` names the call that lists it. Importers are import edges, not call sites.
 
 ## browser: drive a headless browser session
 
-The main agent reaches `browser` through the gateway; dispatched workers do not get it. It drives one headless Chromium session that persists across calls, with its pages and their console and network buffers ([surface.ts](../../src/tools/browser/surface.ts)).
+Drives one headless Chromium that stays open across calls, for the main agent only. Source: [surface.ts](../../src/tools/browser/surface.ts).
 
 | Op | What it does |
 | --- | --- |
-| `open` | Loads `url` in a new page, or in the page `page` names (a page id not yet open names the new page), at `viewport` (default `1280x800`). Returns the page id, final URL, title, HTTP status, new console errors and failed requests, and the first lines of the accessibility snapshot. |
-| `attach` | Drives a browser started with `--remote-debugging-port` (Chrome, Edge, a Tauri debug build's WebView2) instead of the session's own. `endpoint` is a port, `host:port`, or the http or ws DevTools URL. Its tabs become pages; `close` ends the attach and leaves that browser running. While attached, pages reach loopback only (see below). Each endpoint asks once per session, because the agent can read and drive every page it has open, signed-in sites included. |
-| `run` | Runs Playwright JavaScript (`script`, or a workspace module in `file`) against the page, with `page`, `context`, `shot`, `snapshot`, `events` and `pages` in scope. `timeout_ms` defaults to 300000. |
-| `look` | The rendered accessibility tree with `[ref=eN]` refs, scoped by `target` (a ref, a CSS selector, or a role or text query). `screenshot: true` attaches an image on vision routes and always gives its path. |
-| `serve` | Starts a dev server (`command`, in `cwd`) inside the session and waits until the loopback URL `ready` answers (`timeout_ms` default 120000). `stop: true` stops it; `serve` with no command lists the servers. |
-| `close` | Closes one page, or the whole session and its servers. |
+| `open` | Loads `url` in a page and returns its id, title, status, console errors, failed requests and the start of the accessibility tree. |
+| `run` | Runs Playwright JavaScript (`script` or a workspace `file`) with `page`, `context`, `shot`, `snapshot`, `events` and `pages` in scope. Default timeout 300 s. |
+| `look` | Returns the accessibility tree with `[ref=eN]` refs. `screenshot: true` adds an image. |
+| `serve` | Starts a dev server and waits until the loopback URL `ready` answers, 120 s by default. `stop: true` stops it. |
+| `attach` | Drives a browser you started with `--remote-debugging-port`. Asks once per endpoint and session, because the agent can then read every open page. |
+| `close` | Closes a page, or the session and its servers. |
 
-A call is admitted and contained as the `bash` command it stands for: the driver invocation, or for `serve` the server's own command line in its `cwd`. Pages reach loopback only (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`). A host beyond loopback, from `url` or `allow_hosts`, asks once and is then granted for the rest of the session; a `/new`, fork, resume or session switch drops every host and endpoint grant. A request the grant blocks is named in the result with the grant that would admit it. Every redirect hop is checked the same way before it leaves the machine: the session's own browser sends each request beyond loopback through a forward proxy inside the driver, which refuses a host outside loopback and the grant, so a granted host cannot redirect a page to an ungranted one, and link-local addresses go through that check too. `open` loads only `http` and `https` URLs (and `about:blank`); `file:` and other schemes are refused, in `open` and in a script's `goto` alike. While attached to an outside browser, pages reach loopback only: that browser cannot sit behind the proxy, so `open` refuses `allow_hosts` and hosts beyond loopback and earlier grants do not apply until `close` detaches. `hermetic: true` on `open` or `serve` keeps the session loopback-only until it closes, and under the OS sandbox the browser and its servers then share a private loopback with no other network. Page text is untrusted data.
-
-The browser component is provisioned by `pancode programs install browser`, and the first call offers the same install with one confirmation. Screenshots are drawn in tool cards where the terminal or client can show images, and a route without image input never receives them.
+- **Network.** Pages reach loopback only. Another host, from `url` or `allow_hosts`, asks once and is then allowed until `/new`, a fork, a resume or a session switch. Redirects are checked too. While attached, only loopback works.
+- **`hermetic: true`** keeps the session on loopback until it closes.
+- Only `http`, `https` and `about:blank` load; `file:` is refused.
+- A call is admitted and sandboxed as the command it stands for.
+- `pancode programs install browser` installs the browser; the first call offers it.
 
 ## fleet_transfer: copy files between fleet hosts
 
-The main agent reaches `fleet_transfer` through the gateway; dispatched workers do not get it. It copies a file or directory between this machine and a registered [fleet host](fleet-dispatch.md#host-setup), or from one host straight to another, with `rsync` over SSH ([fleet-transfer.ts](../../src/tools/fleet-transfer.ts)). It is the same copy as [`pancode fleet transfer`](fleet-dispatch.md#copy-files-between-hosts).
+Copies a file or directory between this machine and a [fleet host](fleet-dispatch.md#host-setup), or between two hosts, with `rsync` over SSH. `from` and `to` are `<host>:<path>`; a bare path or `local:<path>` is this machine. It is the same copy as [`pancode fleet transfer`](fleet-dispatch.md#copy-files-between-hosts). Source: [fleet-transfer.ts](../../src/tools/fleet-transfer.ts).
 
-| Argument | Meaning |
-| --- | --- |
-| `from` | `<host>:<path>` on a registered host; `local:<path>` or a bare path is this machine. A relative host path is relative to the SSH user's home. |
-| `to` | The destination in the same form. `<host>:` keeps the source path. A destination that is an existing directory or ends in `/` receives the source under its own name. |
-
-Host to host, `rsync` runs on the source host, so the bytes never pass through this machine. Before copying, PanCode checks that the source host can reach the destination over SSH; when it cannot, the call is refused, the refusal names both hosts, and nothing is relayed. Both machines need `rsync`; when one lacks it the call is refused. After the copy PanCode measures the destination, then reports its bytes and file count, the time and the host `rsync` ran on. A call is admitted as the `ssh` or `rsync` command it amounts to, so at `default` the safety judge reviews it.
+Between two hosts `rsync` runs on the source host; if that host cannot reach the other, the call is refused and nothing is relayed. Both machines need `rsync`. The call is admitted as the `ssh` or `rsync` command it stands for, so the safety judge reviews it at `default`.
 
 ## web_read and web_fetch: read web pages or make full HTTP requests
 
-Fetches content from an http(s) URL. HTML content is automatically cleaned and converted to readable Markdown. Source: [web-fetch.ts](../../src/tools/web-fetch.ts). Parallel. `web_read` is read class. `web_fetch` is read class for a bodiless GET or HEAD and an outward action for any other method or a `body`: the safety judge reviews it in the main session at `default`, a worker asks, and it runs in `yolo`.
-
-Arguments:
-
-- `url` (required). Fully-qualified http(s) URL.
-- `method` (optional). HTTP method (default `GET`).
-- `headers` (optional). Key-value request headers.
-- `body` (optional). Request body string.
-- `timeout_ms` (optional). Request timeout in milliseconds (default 30000, maximum 600000). A larger value is clamped to 600000 rather than rejected, a fractional value is floored, and a missing, zero or negative value uses the default.
-- `max_bytes` (optional). Max bytes returned (default 600000, capped at 5MB).
-- `format` (optional). Content parsing format: `auto` (default, converts HTML to Markdown), `markdown`, or `raw`. Any other value errors.
-
-Specialized behaviors:
-- **ArXiv Papers**: If the URL points to an arXiv paper or abstract page (such as `arxiv.org/abs/...` or `alphaxiv.org/...`), it automatically retrieves paper metadata, abstract, and any AlphaXiv markdown overview.
-- **ArXiv API Query**: If the URL points to the arXiv search API, it parses the Atom XML and returns a structured markdown listing of papers.
-- **Git Repo Tree Summary**: If the URL points to a GitHub or GitLab directory tree (such as `github.com/.../tree/...`), it fetches repository contents, summarizes the directory tree, and preloads the first few markdown files (e.g. README/SKILL/INSTALL).
-- **HTML Cleaning**: For regular websites, boilerplate content (comments, scripts, styles, svg, iframe, forms) is stripped, and the main article/content area is extracted and parsed into Markdown. The cleaning uses forward scans, so a page of unclosed comments or tags does not hold the session.
-- **Binary formats**: Non-text, binary, or unsupported content types are rejected. The content type the server sent follows an untrusted-content banner.
-- **Errors**: A response outside 2xx is an error that names the status code and carries the server's status text and a bounded preview of the body under an untrusted-content banner.
-
-The arXiv and repository-tree summaries apply only to a bodiless `GET` with no custom headers and a `format` other than `raw`. A redirect is followed hop by hop, and every hop, helper URLs included, is judged against the session's information-flow restrictions (see [information flow](information-flow.md)). A URL that resolves to a private or non-public address is refused unless the operator started the process with `PANCODE_WEB_FETCH_ALLOW_PRIVATE_NETWORK=1`; the model cannot set that. After an admitted `read`, `grep` or shell read of a secret-bearing file, such as a dotenv or a file under `~/.ssh`, a later `web_read` or `web_fetch` asks under rule `secret-read-then-fetch` when its URL has a query, a fragment, userinfo or an opaque path segment of 20 characters or more, since such a URL could carry the file's contents outward. The ask holds at `yolo`, where the safety judge decides it. A bare address still runs without asking. Both tools are omitted from the registry when `PANCODE_DISABLE_RETRIEVE_TOOLS=1`, which removes the tools and is not a network sandbox for `bash`.
-
-```text
-gateway(op="call", capability="web_fetch", args={url: "https://arxiv.org/abs/2303.17564"})
-gateway(op="call", capability="web_fetch", args={url: "https://github.com/panmorphic/pancode/tree/main/docs"})
-gateway(op="call", capability="web_fetch", args={url: "https://example.com", format: "raw"})
-```
-
-`web_read` is the gateway GET-only projection with `url`, `timeout_ms`, `max_bytes`, and `format`; it accepts no method, headers, or body and is read class. Use `web_fetch` for full requests, including authentication headers; non-GET methods or a body retain outward-action classification. Both share the existing fetcher, private-network policy, binary refusal, and read cap.
+`web_read` gets one page and is a read. `web_fetch` also takes `method`, `headers` and `body`; anything other than a GET or HEAD without a body is an outward action that the safety judge reviews in the main session at `default`. Both turn HTML into Markdown. Source: [web-fetch.ts](../../src/tools/web-fetch.ts).
 
 ```text
 gateway(op="call", capability="web_read", args={url: "https://example.com"})
+gateway(op="call", capability="web_fetch", args={url: "https://example.com", format: "raw"})
 ```
+
+- **Limits.** `timeout_ms` 30000 by default, at most 600000. `max_bytes` 600000 by default, at most 5 MB. `format` is `auto`, `markdown` or `raw`.
+- **Special pages.** arXiv pages and queries return metadata and abstracts; GitHub and GitLab directory pages return the file tree and first Markdown files. `format: "raw"` turns that off.
+- **Errors.** A status outside 2xx is an error with a preview of the body. Binary content is refused.
+- **Private addresses** are refused unless the operator started PanCode with `PANCODE_WEB_FETCH_ALLOW_PRIVATE_NETWORK=1`. Every redirect is checked.
+- **After reading a secret file**, a fetch whose URL has a query, a fragment, user info or an opaque path part of 20 characters or more asks under the rule `secret-read-then-fetch`, also at `yolo`. See [information flow](information-flow.md).
+- `PANCODE_DISABLE_RETRIEVE_TOOLS=1` removes both tools. It does not stop `bash` from using the network.
 
 ## monitor: inspect dispatched runs
 
-Read-only view of known synchronous and detached runs from the dispatch ledger, live snapshot, and this process's event tails. Source: [monitor.ts](../../src/tools/monitor.ts); read class, parallel. A parent model cannot call monitor while synchronous dispatch is pending; detach first. Interactive operator/TUI can inspect live synchronous runs.
+Reads the state of dispatched runs, background commands and jobs, and waits for them. It changes nothing. A main agent can use it only on detached runs, because an attached `dispatch` blocks until it ends. Source: [monitor.ts](../../src/tools/monitor.ts).
 
-| Argument | Contract |
+| `mode` | Returns |
 | --- | --- |
-| `run_id` | Optional dispatch run ID. |
-| `mode` | `list`, `status`, `peek`, `record`, `answer`, `wait`, `collect`, or `tools`; defaults to status with run_id, list otherwise. |
-| `batch_id`, `run_ids` | `collect`: provide a detached batch ID or nonempty run list; one `run_ids` entry also serves as `run_id` for single-run modes. |
-| `scope`, `job_id` | Session-owned interval jobs instead of worker runs: `scope="jobs"` with `mode="list"` lists them, and `job_id` supports `status` and `wait`. Jobs carry occurrence evidence, never worker run records. |
-| `timeout_ms` | `wait` default 60000 ms, `collect` default 30000 ms, maximum 600000 ms for both. Ignored by other modes. |
-
-| Mode | Result |
-| --- | --- |
-| `list` | Up to 20 newest runs this session dispatched, with state, agent, timing and tokens. |
-| `status` | State/outcome, connection/model/runtime, timing, exit, tokens, cost, and the trust status of a finished run; live runs include phase/heartbeat/elapsed/tokens. |
-| `peek` | Recent process-local event tail (100 events/run, 64 runs, 8 KiB; oldest trimmed). Other-process/prior-process runs have no tail. |
-| `record` | The settled run's answer first, as plain text headed `answer (<state>, <bytes> bytes)` and cut at the run's sealed answer budget, then the run record as JSON: its seal, its settled facts, and its result, with `output.text` replaced by `"[the answer above]"`. The answer and result appear only when the seal verifies. The whole is capped at 14 KiB. A run that has not settled is an error. |
-| `answer` | The settled run's whole sealed answer alone, up to 14 KiB, when its seal verifies: the rest of an answer that `dispatch`, `collect` or `record` cut at the run's answer budget. |
-| `wait` | Bounded wait for one run; timeout observes only and never cancels. |
-| `collect` | Barrier over a detached `batch_id` or explicit `run_ids` this session dispatched. It polls once a second while any run is in flight and returns every run's result once every run is terminal, in the same compact form as `dispatch` without `max_output_bytes`: facts, trust line, and each answer up to the budget its run was given at dispatch; a cut answer says how much it shows of its total, and of its findings when it has them, and names `monitor(mode="answer", run_id=...)`. At the timeout it returns a pending snapshot with `timedOut: true` and leaves the runs running. |
-| `tools` | Executed tool names/outcomes from event buffer plus the settled run's tool totals when its seal verifies; command arguments are not recorded. |
-
-`wait` and `collect` stop early, with `permissionPending: true` and the pending requests listed, when a worker in scope is waiting for the main agent's permission decision; answer with [steer](#steer-guide-cancel-or-approve-a-running-worker) `approve` or `deny`. The ledger and batch store are machine-wide, so single-run modes refuse runs another project dispatched, and `collect` and steer refuse runs another session dispatched.
-
-When the active route declares a short-TTL prompt cache (up to 5 minutes, `0 < cacheTtlMs <= 300000`), `monitor` slices blocking `wait` calls (on runs or interval jobs) and `collect` calls (on worker batches, run lists, fleet runs, or background shells) whose requested `timeout_ms` exceeds `cacheWaitSliceMs` (`Math.floor(cacheTtlMs * 0.8)`, 80% of the cache TTL; [contract.ts](../../src/tools/registry/contract.ts)). Reaching the slice returns a pending snapshot with `timedOut: true`, `waitSliced: true`, and `waitSliceMs` in `details`, keeping the prompt cache warm while the underlying runs, jobs, or background shell continue running with their full timeouts intact. Uncached, unknown, and long-TTL (over 5 minutes) routes are not sliced.
-
-Use monitor to observe detached workers; pair with steer when a native worker needs correction. Collect before final synthesis.
+| `list` | The 20 newest runs of this session. Default without `run_id`. |
+| `status` | State, model, timing, tokens, cost and trust of one run. Default with `run_id`. |
+| `peek` | The last events of a run this process started, at most 8 KiB. |
+| `record` | The answer, then the sealed run record, at most 14 KiB. An unfinished run is an error. |
+| `answer` | The whole answer of a finished run, 14 KiB at a time; continue with `offset`. |
+| `wait` | Waits for one run or job, 60 s by default. |
+| `collect` | Waits for a whole detached `batch_id`, a list of `run_ids` or a background command `sh-<n>`, 600 s by default, and returns every result. |
+| `tools` | Tools a run used and their outcomes, without arguments. |
 
 ```text
-monitor(mode="list")
 monitor(run_id="run-01H...", mode="peek")
-monitor(run_id="run-01H...", mode="record")
+monitor(mode="collect", batch_id="sh-2")
 ```
+
+- `timeout_ms` is at most 600000. A timeout returns `timedOut: true` and leaves the work running.
+- `wait` and `collect` return early with `permissionPending: true` when a worker needs the main agent's decision; answer with [`steer`](#steer-guide-cancel-or-approve-a-running-worker).
+- On a route with a prompt cache of up to 5 minutes, a long wait returns after 80% of that time with `waitSliced: true`; call it again.
+- `scope: "jobs"` with `job_id` reads [jobs](#bounded-main-runner-jobs) instead of runs.
+- Runs of another project, and batches of another session, are refused.
 
 ## steer: guide, cancel, or approve a running worker
 
-Controls a running dispatched worker whose id is already available. Parent-model mid-run control requires detached dispatch because dispatch and steer are sequential; the interactive operator/TUI can steer an active synchronous HTTP or SDK worker through the dispatch contract. Source: [steer.ts](../../src/tools/steer.ts). Dispatch class; sequential.
+Changes a running detached worker, or answers its permission request. Source: [steer.ts](../../src/tools/steer.ts).
 
-Arguments:
-
-- `run_id` (required). A run id from dispatch output or `monitor(mode="list")`.
-- `action` (required). `guide`, `cancel`, `approve` or `deny`.
-- `message` (required for `guide`). The steering text.
-- `request_id` (required for `approve` and `deny`). The worker permission request id from the dispatch or monitor output.
-
-`action="guide"` injects the message through the dispatch contract's stdin steer channel; an HTTP or SDK worker sees it as a user message at its next turn boundary. The worker acknowledges only after its runtime accepts the guidance. Single-shot subprocess runtimes (Claude CLI and Antigravity) and ACP delegation do not expose live input and return the contract's structured unsupported-steering error.
-
-`action="cancel"` aborts a non-terminal run; the run settles with `outcome=canceled` and its run record carries the cancellation. A run that already finished (completed, failed, interrupted, stale, or dead) errors with its state, since there is nothing to cancel. `run_id` may also be a detached assignment id: cancelling a running assignment aborts its current attempt and starts no further attempt. A run or assignment that another PanCode process is running is refused with that process's pid, so steer or cancel it from that session.
-
-`action="approve"` and `action="deny"` answer one worker permission request that was raised to the main agent. The request id is looked up in the dispatch domain's grant broker, never trusted from the arguments, and the request must belong to this session and the named run. A deny always settles the request, and the worker continues without that call. An approve is admitted as the main agent's own call. At `yolo`, it is granted when the worker's effect is inside the worker's permit, inside the operator's delegation ceiling for the turn, and admitted at `yolo`; the worker still re-admits the call under its unchanged permit. Below `yolo`, an attended session forwards the approval to the operator, who decides with the main agent's request as provenance, and a headless run denies it at once. A request marked operator authority is never main-grantable. A request the main session's safety judge is deciding under `fleet.permissions.mode: judge` is refused here, because it settles on the judge's verdict. One approval runs that one call once; an identical later call asks again.
-
-Prefer guide over cancel-and-redispatch when the worker is on track but needs a scope correction; the worker keeps its context.
+| `action` | What it does |
+| --- | --- |
+| `guide` | Sends `message`; the worker reads it at its next turn. Claude CLI, Antigravity and ACP workers cannot be guided and return an error. |
+| `cancel` | Ends the run with `outcome=canceled`. With a detached assignment id it also stops further attempts. |
+| `approve`, `deny` | Answers `request_id`. One approval covers one call. |
+| `revise`, `admit_proposal`, `refuse_proposal` | Change the open plan named in `collective`: a task's prompt, write roots or dependencies, or a worker's proposed tasks. |
 
 ```text
 steer(run_id="run-01H...", action="guide", message="Skip the docs sweep; limit the fix to tests/contracts and report the diff.")
-steer(run_id="run-01H...", action="cancel")
 steer(run_id="run-01H...", action="approve", request_id="req-...")
 ```
+
+Below `yolo` an `approve` goes on to the operator, and a headless run denies it. At `yolo` it is granted only inside the worker's own permit. Requests marked for the operator, and those the safety judge is deciding, cannot be approved here. A run another PanCode process is running is refused with that process's pid.
 
 ## tasks: the session task board
 
