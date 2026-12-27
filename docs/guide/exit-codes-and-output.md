@@ -1,214 +1,245 @@
 # Exit Codes and Machine-Readable Output
 
-When you call PanCode from a script or CI job, the exit code and what lands on stdout tell you how the run went. This page lists every exit code, what each command writes to stdout and stderr, where startup flags may go, and the shape of the JSON and NDJSON output that headless runs (`pancode run`) and other commands print.
-
-The contracts come from the CLI sources ([index.ts](../../src/cli/index.ts), [run.ts](../../src/cli/run.ts), [print.ts](../../src/cli/modes/print.ts), [run-json-schema.ts](../../src/cli/modes/run-json-schema.ts)).
+How a script or CI job reads PanCode: the exit code of every command, what goes to stdout and stderr, where startup flags may stand, and the JSON that `pancode run` and other commands print. What each `run` flag does is in [Headless run flags](commands-and-modes.md#headless-run-flags) and `pancode run --help`.
 
 ## Exit code contract
 
-Interactive sessions, headless main-agent `run`, and `run --agent` exit `128 + signal` on terminating signals (`129` SIGHUP, `130` SIGINT, `143` SIGTERM, and `149` SIGBREAK from Ctrl+Break on Windows). `run` interrupted by SIGINT while reading `@file` inputs exits `130` before sending any request; `pancode configure` exits `130` if exited before saving a first connection ([configure-import.ts](../../src/cli/configure-import.ts)).
+| Code | Meaning |
+| --- | --- |
+| `0` | Success. Also `--help`, `--version`, `--dry-run`, and a `reset` or `uninstall` you declined at the prompt. |
+| `1` | The work started and failed, or the named thing does not exist. |
+| `2` | Usage, configuration or admission refusal: nothing started and no model was called. |
+| `3` | An approval was needed that nobody could give, or the safety judge stopped a yolo run. |
+| `4` | A spending, request, tool-call or autonomy limit was reached. |
+| `5` | `run --answers` met a question its file does not answer. |
+| `75` | Busy or still running; try again later. |
+| `124` | `--timeout` expired. |
+| `129`, `130`, `143`, `149` | Ended by SIGHUP, SIGINT (Ctrl+C), SIGTERM, or Ctrl+Break on Windows. |
+| `141` | The reader closed stdout, as in `pancode run ... \| head -1`. The run stops. |
 
-| Code | Meaning | Trigger conditions |
+The codes are in [exit-codes.ts](../../src/core/exit-codes.ts). `fleet events` gives `3` and `4` its own meaning ([below](#exit-codes-of-other-commands)). `pancode` exits 1 at once on Node.js below 24.7.0 and on 26.0.0 to 26.15.0 ([pancode.cjs](../../bin/pancode.cjs)).
+
+### Which cause gives which exit code in pancode run
+
+Under `--output-format json` or `stream-json` the last document names the reason in `outcomeDetail` and `causes[].code`. When several hold, the first in this order decides the exit code ([run-json-schema-v2.ts](../../src/cli/modes/run-json-schema-v2.ts)).
+
+| Exit | Cause | When |
 | --- | --- | --- |
-| `0` | Success | Clean completion, `--version`, `--help`, `--dry-run`, declined `reset`/`uninstall`, `upgrade` no-op, passing checks/verifies. |
-| `1` | Operational failure | Runtime/provider error; Node.js `< 24.7.0` or `26.0.0–26.15.0` refused by [pancode.cjs](../../bin/pancode.cjs) (CVE-2026-143945) or [index.ts](../../src/cli/index.ts); `doctor` error findings; `run` stream without response, `stopReason=length` without terminal tool, empty closing message after tool calls, an answer that ends on a tool call written as text (`no_answer`), a final answer that fails `--output-schema` after its repair turn (`schema_mismatch`), a failed or timed-out `--verify` check under `--fail-on-verify` (`verify_failed`), a `partly_done` or `not_done` completion under `--exit-code` (`incomplete`), a recorded limitation whose reason is not `no-runner` (`limitation`), a main-agent `run --autonomy yolo` that the decision gate ended after an unattended streak of read-only calls kept reading past every note and two refused rounds (cause `exploration_stalled`, stderr `` pancode run: exploration_stalled: <detail>, so YOLO ended the run after <N> tool calls, <M> min, <T> cap tokens; review it, then `pancode run --continue "<prompt>"` resumes with a fresh window ``; [autonomy-window.ts](../../src/domains/safety/autonomy-window.ts)), unresolved block or a dispatch that started no worker, with no write (`noop` even without `--fail-on-noop`, except `--turn-mode answer\|proposal` which exits `0` and prints `pancode run: answered with <N> blocked call(s): ...` to `stderr`; [headless-run-verdict.ts](../../src/cli/modes/headless-run-verdict.ts)), `--fail-on-noop`, `dispatched_worker_failed`, deterministic dispatched worker failure (`merge_withheld`, `obligation_unmet`, `worker_not_done`, `worker_partial_work`, `assurance_compromised`, `worker_removed_tests`, `information_flow_blocked`; see table below); `run --agent verifier` with `verdict: "fail"`, or any `run --agent` whose sealed result-contract quality is `fail` because a check failed after its last edit (a `"baseline":true` red before any edit stays `0`; a verifier's settled outcome stays `succeeded`, while a builder such as `coder` seals `failed` with `assurance_compromised`); stdout write error other than `EPIPE` (`pancode run: cannot write output: <message>` on `stderr`, [output-guard.ts](../../src/cli/output-guard.ts)); `reset`/`uninstall` keeping an unproven root; lifecycle/telemetry/playbook failures. |
-| `2` | Usage / admission / layout refusal | Unknown command/flag, missing positional, invalid startup flag placement (see [Flag positioning](#flag-positioning)), unsupported flag on `run --agent` (see the note under [Dispatched agent output](#dispatched-agent-output-pancode-run---agent)), an `--answers` file that fails validation (stderr names the offending entry), `run` with neither a task nor `-` (`empty_task`), an unknown `run` flag (`unknown_flag`), conflicting flags (`flag_conflict`, such as `--deny-tools` covering every allowed tool), `run --resume` with `--continue`, `--fork` without either, resuming a session another process holds open (`session_live`), an `--output-schema` the host cannot enforce (`schema_unsupported`), a `--task-file` key repeated on the command line or one that needs `--trust-task-file` (`task_authority`), `--sandbox required` on a host without an OS sandbox (the flag only tightens: it requires the sandbox for the run's workers and for a default or contained-yolo main agent, while an unconfined yolo main agent stays unsandboxed; [run-help.ts](../../src/cli/run-help.ts)), `--require-priced` with an unpriced route in reach, an `-o` path that cannot be written, an invalid playbook under `playbook validate` or `fleet run`, `pancode --resume` naming no session or several, `--resume` with `--continue` or either before a subcommand, a `--cwd` the process cannot enter, an explicit `--skill` path that loads no skill, unknown connection or recipe, unselectable/non-chat model, multiple usable routes with no saved main route and no `--route`, single route without model and no `--model`, task piped to bare `pancode` without `PANCODE_INTERACTIVE=1`, `--autonomy yolo` as root outside a container or under `PANCODE_AUTONOMY_CEILING`, unsafe `PANCODE_*_DIR` layout, conflicting lifecycle flags (`reset --all` with a level, `upgrade --restart` with `--json` or `--post-install`), or `reset`/`uninstall` non-TTY without `--yes`/`--dry-run`. |
-| `3` | Permission refusal / judge streak | Main-agent `run --on-permission fail` met an ask it cannot approve and ended the run there (cause `permission_required`); under the default `deny` the ask is refused and the turn goes on. Dispatched native or Claude SDK worker stopped after 3 `execute`-class policy refusals (`deny`/`judge`/`main` mode) or on first refusal of any class (`fleet.permissions.mode: fail`); `outcomeDetail` starts with `permission_required` ([worker-refusals.ts](../../src/engine/worker-refusals.ts), [worker-escalation.ts](../../src/engine/worker-escalation.ts)). Main-agent `run --autonomy yolo` halted on safety-judge block streak (run record `outcomeDetail: "judge-streak"`, envelope cause `judge_streak`, exits `3`; [autonomy-window.ts](../../src/domains/safety/autonomy-window.ts)): `` pancode run: judge-streak: the safety judge blocked too many calls (<detail>), so YOLO ended the run after <N> tool calls, <M> min, <T> cap tokens; review it, then `pancode run --continue "<prompt>"` resumes with a fresh window ``, followed by the open decisions the run leaves for you. Cap tokens count prompt growth and output in full and the carried prompt prefix at one tenth. A parent `run` dispatching a worker that hits `3` reports `dispatched_worker_failed` and exits `1`; `run --agent` passes `0`, `2`, `3`, `4` through and maps other non-zero worker codes to `1` ([run.ts](../../src/cli/run.ts)). |
-| `4` | Spend, request, tool-call or autonomous cap | `run --max-requests <N>` or `run --max-tool-calls <N>` reached (causes `max_requests`, `max_tool_calls`). `safety.limits.sessionCostUsd` (default `5` USD, `0` disables) or `run --max-cost-usd <N>` reached (run record `outcomeDetail: "budget_ceiling"`, envelope cause `session_cost_ceiling` or `max_cost_usd`, [budget.ts](../../src/domains/scheduling/budget.ts)): `budget_ceiling: session priced spend $<spent> reached the $<ceiling> ceiling<per-call>; raise safety.limits.sessionCostUsd` or `budget_ceiling: this run's priced spend $<spent> reached its --max-cost-usd $<cap> cap<per-call>`, where `<per-call>` is ` with ~<n> context tokens per call` when request size is known. Spend strings mark estimates as `~$<x> est` and partial unpriced sums as `$<x> +?`; [renderUsd](../../src/core/telemetry/render.ts) uses 2 decimals at `>= $0.01`, 4–8 decimals below `$0.01`, and scientific notation below `$0.00000001`. Unpriced calls are excluded; priced calls missing server usage estimate from request size and streamed output; prior session spend is excluded from `--max-cost-usd`. Interactive sessions show `[budget] Session priced spend <spend> reached.<perCall> Paid requests are paused; raise safety.limits.sessionCostUsd to <n> to resume.` (or `exceeded.`). Main-agent `run --autonomy yolo` hitting `autonomousToolCalls`, `autonomousMinutes`, or `autonomousTokens` exits `4` (run record `outcomeDetail: "autonomous-cap"`, envelope cause `autonomous_cap`, [autonomy-window.ts](../../src/domains/safety/autonomy-window.ts)): `` pancode run: autonomous-cap: YOLO paused at the <detail> after <N> tool calls, <M> min, <T> cap tokens; review it, then `pancode run --continue "<prompt>"` resumes with a fresh window ``. |
-| `5` | Unscripted question | Main-agent `pancode run --answers <file.yaml>` met a question the file does not script, or whose matching entry chooses an option not on offer: the round is cancelled, the run settles `failed` with `outcomeDetail: "unscripted"`, and stderr reads `pancode run: unscripted question (<header and id, or the question's first line>): <reason>; add an entry for it to <file> and run again` ([run-answers.ts](../../src/cli/run-answers.ts)). See [Script the author with --answers](commands-and-modes.md#script-the-author-with---answers). |
-| `75` | Busy or still live (`EX_TEMPFAIL`) | Non-mutating retry signal: `fleet wait --timeout` expired with the fleet still live, `fleet cancel` accepted but still settling, `fleet verify --exit-code` on a pending run, `run --result` or a repeated `run --idempotency-key` whose run has no result yet, `.install-lock` held in installer, `upgrade` blocked by active `pid@host` processes or update lease, or launcher 120s timeout waiting for concurrent update. |
-| `124` | Run timeout | `pancode run --timeout <duration>` or `fleet run --timeout <duration>` elapsed (matching `timeout(1)`; an external SIGTERM still exits `143` with outcome `canceled`). Runs coordinated shutdown, signals running bash process groups, settles `timed_out`/`failed` (or `canceled` before exit `124` under `--agent`, or no run record if fired pre-turn). |
-| `141` | Broken stdout pipe (EPIPE / SIGPIPE) | Consumer closed `stdout` (`pancode run ... \| head -1`). Triggers coordinated shutdown, drops later stdout writes, settles run/session, exits `141` ([index.ts](../../src/cli/index.ts)). |
+| `129`, `130`, `143` | `interrupted` | A signal ended the run. |
+| `124` | `deadline` | `--timeout` expired. A SIGTERM from outside still gives 143. |
+| `141` | `reader_closed` | stdout was closed. A run started with `--idempotency-key` goes on. |
+| `2` | `unknown_flag`, `flag_conflict`, `empty_task` | A flag `run` does not know, two that exclude each other, or no task. |
+| `2` | `task_file_conflict`, `task_flag_conflict`, `task_authority` | With `--task-file`: the task text also stands on the command line, a key is also given as a flag, or a key needs `--trust-task-file`. |
+| `2` | `not_configured` | No usable route, or `--require-priced` with an unpriced one. |
+| `2` | `schema_unsupported` | The host cannot enforce the `--output-schema`, or cannot read it. |
+| `2` | `session_live` | The resumed session is open in another process. |
+| `2` | `idempotency_conflict`, `io` | The key belongs to another request; a file or channel cannot be opened. |
+| `2` | `not_started` | Any other refusal before work, such as an unknown session, a bad `--answers` file, or `--sandbox required` without an OS sandbox. |
+| `5` | `unscripted` | See [Script the author with --answers](commands-and-modes.md#script-the-author-with---answers). |
+| `3` | `permission_required` | `--on-permission fail` met an ask, or a `--agent` worker hit its [refusal limit](fleet-dispatch.md#worker-permission-refusals). By default a refused ask goes back to the model and the run continues. |
+| `3` | `judge_streak` | The safety judge blocked too many calls of a yolo run. |
+| `4` | `session_cost_ceiling`, `max_cost_usd` | `safety.limits.sessionCostUsd` or `--max-cost-usd` was reached. The cause's `refusal` holds the limit, the spend and the unpriced calls. |
+| `4` | `autonomous_cap` | A yolo run reached `autonomousToolCalls`, `autonomousMinutes` or `autonomousTokens`. |
+| `4` | `max_requests`, `max_tool_calls` | The flag of that name was reached. |
+| `1` | `model_unavailable`, `served_model_mismatch` | The connection does not list the model, or answered with another one. |
+| `1` | `provider_error`, `context_overflow` | The provider failed, or the request no longer fits the context window. |
+| `1` | `no_answer` | The turn ended without an answer, or on a tool call written as text. |
+| `1` | `missing_output` | A file named with `--output` does not exist at the end. |
+| `1` | `exploration_stalled` | An unattended yolo run only read, past every note. |
+| `1` | `schema_mismatch` | The answer does not match `--output-schema`, after one repair turn. |
+| `1` | `verify_failed` | `--fail-on-verify` and a `--verify` check failed, timed out or could not run. |
+| `1` | `verdict_failed` | A `--agent` verifier's verdict is `fail`, or a check failed after the worker's last edit. |
+| `1` | `noop` | A call was blocked, or a dispatch started no worker, and nothing changed. With `--fail-on-noop` also when tools ran and none succeeded. Never with `--turn-mode answer` or `proposal`. |
+| `1` | `limitation` | The agent recorded a limitation whose reason is not `no-runner`. |
+| `1` | `dispatched_worker_failed` | A worker the main agent dispatched did not deliver, whatever the worker's own exit was. |
+| `1` | `canceled`, `worker_failed` | `--agent` only: `fleet cancel` stopped the worker, or it failed. |
+| `1` | `output_write_failed` | The `-o` file could not be written. |
+| `1` | `incomplete` | `--exit-code` and the completion is `partly_done` or `not_done`. |
+| `1` | `run_failed` | Everything else, such as an answer cut off by the output token limit. |
 
-### Worker failure outcomes (exit `1`, no automatic retry)
+`run --agent` passes a worker's 0, 2, 3 and 4 through and turns every other failure into 1. Why a worker failed is its `outcomeCode`: see [Outcome codes](fleet-dispatch.md#outcome-codes).
 
-| Code | Preserved artifact & meaning |
+### Messages when a run stops: budget_ceiling, autonomous-cap, judge-streak, exploration_stalled
+
+These lines end a run on stderr. The last three end with `` review it, then `pancode run --continue "<prompt>"` resumes with a fresh window ``, followed by the decisions the run left open.
+
+- `budget_ceiling: session priced spend <spent> reached the <limit> ceiling; raise safety.limits.sessionCostUsd`. The setting defaults to 5 USD; 0 removes the ceiling.
+- `budget_ceiling: this run's priced spend <spent> reached its --max-cost-usd <limit> cap`. Earlier spend of the session is not counted.
+- `pancode run: autonomous-cap: YOLO paused at the <limit> after <N> tool calls, <M> min, <T> cap tokens`
+- `pancode run: judge-streak: the safety judge blocked too many calls (<detail>), so YOLO ended the run after ...`
+- `pancode run: exploration_stalled: <detail>, so YOLO ended the run after ...`
+
+In spend, `~$1.20 est` is an estimate and `$1.20 +?` leaves out calls without a price. Unpriced calls never count toward a limit.
+
+### Exit codes of other commands
+
+A command not listed here uses 0, 1 and 2 as in the first table.
+
+| Command | Codes |
 | --- | --- |
-| `merge_withheld` | Task worktree branch kept unmerged (e.g., worker self-validation failed, unverified check asked, or diff removed tests); inspect and merge manually ([attempt-land.ts](../../src/domains/dispatch/attempt-land.ts), [failure-classification.ts](../../src/domains/dispatch/failure-classification.ts)). |
-| `obligation_unmet` | The run left its evidence obligation unmet: a builder executed no tools, or its state-changing calls were refused or denied, or its asks went unanswered, and nothing changed; an explorer reported without reading; a checker claimed a check it never ran; a gate verdict cited none of its evidence packet ([grading.ts](../../src/domains/dispatch/grading.ts)). An empty task worktree is discarded. |
-| `worker_not_done` | A builder declared its assignment `partly_done` or `not_done`, recorded a limitation, or asked for wider write roots, and changed nothing. |
-| `assurance_compromised` | A builder's own report lists a failing validation, or it claimed a check it never ran; the merge is withheld and the run fails. A check whose latest `verify` receipt says it could not run is not a failing validation. A failing validation's outcome detail reads `failed validation: <checks>, in the worker's own report` (or `, on its final tree`); a claimed check that never ran reads `assurance compromised: <cause>`. |
-| `worker_partial_work` | Edit worker modified files but opened its report saying work could not finish; task worktree changes committed unmerged under `partial: <task>` ([merge-gate.ts](../../src/domains/dispatch/merge-gate.ts)). |
-| `worker_removed_tests` | Edit directly on checkout (no task worktree) removed existing tests; edits remain on checkout for review ([attempt-verify.ts](../../src/domains/dispatch/attempt-verify.ts)). |
-| `information_flow_blocked` | Policy blocked restricted context from reaching the requested destination; change rule/destination and start a new session ([failure-classification.ts](../../src/domains/dispatch/failure-classification.ts)). |
-
-A run that left its evidence obligation unmet is the one exception to "no automatic retry": a builder that settles `obligation_unmet` with no tool call over an unchanged tree is retried once on another model, and its idle task worktree is kept for that attempt ([Evidence obligations and the one retry](fleet-dispatch.md#evidence-obligations-and-the-one-retry)).
-
-### Subcommand-specific exit codes
-
-| Subcommand | Codes |
-| --- | --- |
-| `fleet events` | `0` sealed & verified, `1` read/integrity error, `2` usage, `3` intact unsealed journal, `4` `--follow` stopped because fleet can no longer seal ([fleet-events.ts](../../src/cli/fleet-events.ts)). |
-| `telemetry verify` | `0` verified, `1` failed seal, unsealed, or missing/unreadable scope, `2` usage ([telemetry-verify.ts](../../src/cli/telemetry-verify.ts)). |
-| `telemetry doctor` | `0` healthy, `1` failed seal / unreadable consent / damaged journal lines / read error, `2` usage ([telemetry-doctor.ts](../../src/cli/telemetry-doctor.ts)). |
-| `telemetry share` | `0` archive written or previewed, `1` nothing to share or failure, `2` usage, `--send` (disabled in this build), or non-TTY without scope ([telemetry-share.ts](../../src/cli/telemetry-share.ts)). |
-| `telemetry import` | `0` placed or identical already present, `1` failed verify / unreadable / differing scope, `2` usage ([telemetry-share.ts](../../src/cli/telemetry-share.ts)). |
-| `telemetry consent`, `prune` | `0` success, `1` failure, `2` usage ([telemetry.ts](../../src/cli/telemetry.ts)). |
-| `arena`, `climb`, and their `resume` | `0` every round ran, also when nothing was kept, `1` it failed or the number was too noisy to start, `2` usage or refused before it started, `4` the cost limit, `124` the time limit, `129`/`130`/`143` signal ([contest.ts](../../src/cli/contest.ts)). |
-| `arena vote\|show\|list\|standings`, `climb show\|list` | `0` done, `1` refused or not found, `2` usage ([contest.ts](../../src/cli/contest.ts)). |
-| `fleet wait` | The root's own exit code once it seals, `1` when its owner died unsealed, `2` usage, `75` when `--timeout` expires with the fleet still live ([fleet-wait.ts](../../src/cli/fleet-wait.ts)). |
-| `fleet cancel` | `0` sealed now or already, `1` the cancel failed or nothing matched, `2` usage, `75` accepted but still settling ([fleet-cancel.ts](../../src/cli/fleet-cancel.ts)). |
-| `fleet verify --exit-code` | `0` verified, `1` failed or unavailable, `75` pending ([fleet-verify.ts](../../src/cli/fleet-verify.ts)). |
-| `playbook validate` | `0` valid, `2` an invalid playbook (parse, schema, reference, missing file or preflight error) or usage, matching `fleet run` ([playbook-validate.ts](../../src/cli/playbook-validate.ts)). |
-| `config get\|set\|unset` | `0` success, `1` the named scope does not set the path (`not_found`), the user settings file is invalid (`not_configured`) or a read or write failed (`io`), `2` an unknown path, an invalid value or usage, `75` the settings lock stayed held (`busy`); nothing is written on a non-zero exit ([config-set.ts](../../src/cli/config-set.ts)). |
-| `schema` | `0` printed, `1` no schema of that name, `2` usage ([schema.ts](../../src/cli/schema.ts)). |
-| `session list` | `0` success, `2` usage ([session.ts](../../src/cli/session.ts)). |
-| `session terminate` | `0` requested/signaled/released, `1` unknown live session, `2` usage or refused `--force` ([session.ts](../../src/cli/session.ts)). |
-| `report` | `0` sent/opened/written/previewed, `1` send error or refused bundle, `2` usage or non-TTY without `--yes`, `3` likely duplicate or newer release found (draft saved; [troubleshooting.md](troubleshooting.md#report-a-problem-to-the-maintainers)). |
-| `store` | `0` success (and `store remove`/`remove-tag` dry-run without `--yes`), `1` operational error or `store verify` mismatch, `2` usage ([the store](panstore.md)). |
-| `telemetry tokens` | `0` report printed, `1` unknown or unreadable session, `2` usage ([telemetry-tokens.ts](../../src/cli/telemetry-tokens.ts)). |
-| `context working-set` | `0` summary printed, or `--verify` found no mismatch (attempts read `verified`, `not-verifiable`, or `external`), `1` `--verify` found an attempt whose request differs from its receipt, or the session could not be read, `2` usage ([context-working-set.ts](../../src/cli/context-working-set.ts)). |
+| `fleet run` | As the causes above: 124 at `--timeout`, 4 at `--max-cost-usd`, 2 for an invalid playbook. |
+| `fleet wait` | The fleet's own exit code once it seals, `1` when its owner died, `75` when `--timeout` expires first. |
+| `fleet cancel` | `0` sealed, `75` accepted and still settling, `1` failed or nothing matched. |
+| `fleet verify --exit-code` | `0` verified, `1` failed or unavailable, `75` pending. Without the flag a printed state exits 0. |
+| `fleet events` | `0` sealed and intact, `1` broken or unreadable, `3` intact and not sealed yet, `4` `--follow` stopped because the fleet can no longer seal. |
+| `run --result`, repeated `--idempotency-key` | The first run's code, `75` while it has no result, `1` when it died or is not kept. |
+| `arena`, `climb`, `resume` | `0` every round ran, `1` failed or too noisy to start, `4` cost limit, `124` time limit. |
+| `playbook validate` | `0` valid, `2` invalid. |
+| `config get`, `set`, `unset` | `1` not set in that scope, or a file error; `2` unknown path or invalid value; `75` settings are locked. |
+| `telemetry verify` | `0` only when the seal verifies; `1` also for an unsealed scope. |
+| `telemetry share`, `report --share` | Sending is turned off in this build and exits `2`. |
+| `report` | `3` when a likely duplicate or a newer release stopped it; the draft is saved. |
+| `session remove` | `1` when you decline. |
+| `uninstall`, `reset` | `2` without a terminal and without `--yes`; `1` when something could not be removed. |
+| `upgrade`, installer, launcher | `75` while other PanCode processes or another installer hold the install. |
+| `configure` | `130` when you leave before a first connection is saved. |
 
 ## `--help` and flag positioning
 
-Subcommand `--help` exits `0` with zero side effects or network probes, writing to `stdout`; `pancode run --help` does so under `--output-format json|stream-json` too ([run-help.ts](../../src/cli/run-help.ts)). `pancode --help` prints the grouped command page and `--help --all` appends every command path. `pancode help --json` prints the command manifest as one JSON document, and `pancode help run --topics` prints the long-form `run` notes ([help-command.ts](../../src/cli/help-command.ts)). An unknown command or flag exits `2`.
+`--help` exits 0, writes to stdout and starts nothing. `pancode --help --all` lists every command, `pancode help run --topics` prints the long notes on `run`, and `pancode help --json` prints every command with its flags, stdin use, effects and outputs.
 
 ### Flag positioning
 
-Startup flag rules ([index.ts](../../src/cli/index.ts), [argv.ts](../../src/cli/argv.ts)); directory overrides use `PANCODE_*_DIR` / `PANCODE_HOME` ([environment-variables.md](environment-variables.md)). The `--config-dir`, `--data-dir`, `--state-dir` and `--cache-dir` flags are not startup flags: only `pancode fleet view` accepts them ([dir-flags.ts](../../src/cli/dir-flags.ts)). A missing value reads `<flag> requires a directory path` (`fleet view` exits `2`).
+A startup flag before a subcommand belongs to the interactive session. In the wrong place it is refused with exit 2 and a message that names the right place ([index.ts](../../src/cli/index.ts), [argv.ts](../../src/cli/argv.ts)).
 
-| Flag(s) | Valid position | Refusal message (`stderr`, exit `2`) |
-| --- | --- | --- |
-| `--version`/`-v`, `--help`/`-h` | Before subcommand (afterwards belongs to subcommand) | Subcommand parser error (e.g. `pancode paths -v` prints `unknown flag: -v`). |
-| `--skill`, `--no-skills` | Either before or after `run` (interactive, `run`, `acp`) | Before other subcommands: `<flag> applies only to the interactive session, pancode run, and pancode acp; pancode <cmd> does not honor it.` |
-| `--api-key`, `--no-context-files`/`-nc` | Before `run`/`acp`/interactive only | After subcommand: `<arg> is a global option and must come before the subcommand: pancode <usage> <command> ...` (e.g. `pancode run: --api-key is a global option and must come before the subcommand: pancode --api-key <key> run ...`). Before other subcommands: `<flag> applies only to the interactive session, pancode run, and pancode acp; pancode <cmd> does not honor it.` |
-| `--autonomy` | Interactive (pre-command) or *after* `run`/`acp` | Before `acp`: `--autonomy before a subcommand applies to the interactive session only; pass it after it: pancode acp --autonomy <level>`. Before any other subcommand: `--autonomy before a subcommand applies to the interactive session only. For a headless turn use: pancode run --autonomy <level> "<task>"` |
-| `--allow-tools`, `--deny-tools`, `--delegate-tools` | Interactive (pre-command) or *after* `run`/`acp` | Before `run`/`acp`: `--allow-tools, --deny-tools and --delegate-tools before a subcommand apply to the interactive session only; pass them after it: pancode <run\|acp> --allow-tools <names>`. Before other subcommands: `--allow-tools, --deny-tools and --delegate-tools apply to the interactive session, pancode run, and pancode acp; pancode <cmd> does not honor them.` |
-| `--session-file` | Interactive only (no subcommand) | `--session-file applies to the interactive session only; start pancode without a subcommand.` |
-| `--persist` | Interactive only (no subcommand; conflicts with `--api-key`) | Before a subcommand: `--persist starts the interactive terminal only; start pancode without a subcommand.` With `--api-key`: `--persist cannot store --api-key; use a configured connection instead`. |
-| `--attach` | Interactive (pre-command) or *after* `run`/`acp` | Before any subcommand: `--attach applies to the interactive session or goes after the run or acp subcommand.` |
-| `--route`, `--routes`, `--model`, `--thinking` | Interactive (pre-command) or *after* `run` | Before `run`: `<flags> before a subcommand applies to the interactive session only; pass it after it: pancode run <flags> "<task>"`. Before any other subcommand: `--route, --routes, --model and --thinking before a subcommand apply to the interactive session only; pancode <cmd> does not honor them.` |
-| `--resume`/`-r`, `--continue`/`-c` | Interactive (pre-command) or *after* `run` | Before `run`: `--resume and --continue apply to the interactive session only; for a headless turn pass them after run: pancode run --resume <id> or pancode run --continue`. Before any other subcommand: `--resume and --continue apply to the interactive session only; start pancode without a subcommand.` Both together: `--resume and --continue cannot be combined`. |
+| Flags | Where they may stand |
+| --- | --- |
+| `--api-key`, `--no-context-files` (`-nc`), `--no-mcp` | Only before `run` or `acp`, or with no subcommand. |
+| `--skill`, `--no-skills` | Before `run` or `acp`, after `run`, or with no subcommand. |
+| `--autonomy`, `--allow-tools`, `--deny-tools`, `--delegate-tools`, `--attach` | After `run` or `acp`, or with no subcommand. |
+| `--route`, `--routes`, `--model`, `--thinking`, `--max-context-tokens`, `--resume` (`-r`), `--continue` | After `run`, or with no subcommand. `-c` is short for `--continue` only with no subcommand. |
+| `--session-file`, `--persist` | Only with no subcommand. `--persist` does not go with `--api-key`. |
+| `--version` (`-v`), `--help` (`-h`) | Before a subcommand they answer for `pancode`; after it they belong to the subcommand. |
+| `--config-dir`, `--data-dir`, `--state-dir`, `--cache-dir` | Only `pancode fleet view`. Elsewhere set `PANCODE_HOME` or `PANCODE_*_DIR` ([Environment variables](environment-variables.md)). |
 
 ## Streams and headless `run` behavior
 
-`pancode run` writes only the final answer (or, under `--output-format json|stream-json`, the result envelope or NDJSON frames) to `stdout`; all diagnostics, permission denials, `observed` summaries, `--verify` results, `Recording manifest (relative to PanCode state): <path>` (`--agent --record`), and pre-send attachment interrupts (`pancode run: interrupted while reading file attachments; nothing was sent`, exit `130`) go to `stderr` ([print.ts](../../src/cli/modes/print.ts), [run.ts](../../src/cli/run.ts)). Arguments are validated before any state is read.
-- `--output-format text` (the default) ends with one `stderr` line: `pancode run: session <id> · <outcome> · <N> requests · <in>/<out> tokens · <cost or unpriced>`.
-- In text mode, when the host sealed a completion fact that leaves the answer unchecked, `stdout` follows the answer with a `Not verified:` block, one line per fact: `PanCode is missing a passing check for the last change; a command only the agent judged does not count.` with what to do about it (`unvalidated_mutation`), a line that the workspace declares no test, lint or build (`no_checks_declared`), `A check failed. Run it again to see why.` (`failed_check`), `A --verify check could not run, so it judged nothing. Install its program and run it again.` (`unavailable_check`), `A file the task named as an output does not exist.` (`missing_output`), or the observation budget line (`observation_budget`). A run with `--output-schema` prints no such block ([run-output.ts](../../src/cli/run-output.ts), [print.ts](../../src/cli/modes/print.ts)).
-- `-o <path>` (`--output-last-message`) writes the final answer to a file when the run exits `0`; with `--output-schema` the file holds the validated JSON.
-- Stdin is read only when `-` is passed. For machine-readable output, use `--output-format json` or `--output-format stream-json`.
-- Unconfirmed permissions in headless mode return `HEADLESS_PERMISSION_DENIED_REASON` (`pancode run cannot confirm permission requests; rerun interactively to approve this action.`) as a tool error so the model can adapt or call `limitation` ([headless-permission.ts](../../src/core/headless-permission.ts)). `--on-permission fail` ends the run at the first such ask with exit `3` instead.
-- In text mode, a run that called `>= 1` tool or declared a completion emits one `stderr` line after completion (`headless-observed.ts`):
-  `pancode run: observed: <N> tool call(s), <M> refused [· <W> write(s)] [· write failed: <files>] [· check(s) passed: <names>] [· check(s) failed: <names>] [· unclassified command(s) failed: <names>] [· <U> unclassified command(s) ran after a standing check] [· no checks declared in the workspace | missing a passing check for the last change | no check observed after the last write] [· completion <state>]` (max 3 names per list; `<state>` is the host's assessment of the declared completion; does not alter stdout or exit code). A passing dispatch run record that no later write retired is named among the passed checks as `run <id> agent <agent>`, as on the task board. An unclassified call is one the check classifier (`check-classifier.ts`) reads as neither a check, an inspection nor a mutation, such as `node codemod.mjs` or an MCP tool. A `python`, `node`, `bash` or `sh` call that runs a script by a relative path inside the tree, whose file stem holds `check`, `test` or `verify` (or `checks`, `tests`, `verification`) as a whole word, is a check, such as `python3 -u verify_stencil.py` or `node scripts/test.mjs`. A check written as `<check>; echo "EXIT=$?"` is judged on the status it echoed, not on the exit of `echo`. It neither settles nor clears a standing check, so a passing one is only counted while any check that ran before it still stands, while one that ran and failed is named whether or not a check stands, until a later write; the run receipt's `unclassifiedAfterLastCheck` (count plus up to 5 redacted commands) carries it too. A check chained to an unknown program in one command, such as `cargo build && ./target/debug/app`, reads as mixed: it settles no pass and retires a standing one, so run the check as its own command (known limit).
-- `--verify "<cmd>"` runs each check after the turn settles, logs to `stderr`, and reports each check in the `run_end` envelope's `verify.checks` under `--output-format json|stream-json` (plus a `verify` frame under `stream-json`); it does not override the run's exit code unless `--fail-on-verify` is passed, which exits `1` with cause `verify_failed` when a check failed, timed out or could not run ([print.ts](../../src/cli/modes/print.ts)).
+`pancode run` writes only the answer to stdout, or the JSON you asked for. Everything else goes to stderr ([print.ts](../../src/cli/modes/print.ts)).
+
+- **Stdin** is read only when you pass `-`.
+- **Last line.** Text mode ends with `pancode run: session <id> · <outcome> · <N> requests · <in> in/<out> out tokens · <cost or unpriced>` on stderr.
+- **`Not verified:`** follows the answer on stdout when the host knows something was left unchecked: no passing check after the last change, no test, lint or build declared, a failed or unavailable check, a missing output file, or reads refused by the turn's observation budget. A run with `--output-schema` prints no such block.
+- **`-o <path>`** gets the final answer, or the validated JSON, only when the run exits 0. An old file there is deleted at the start.
+- **Permission asks.** An ask nobody can approve is refused with `pancode run cannot confirm permission requests; rerun interactively to approve this action.`, and the model goes on.
+- **`--verify "<cmd>"`** runs after the turn and is reported on stderr and in `verify.checks`. It changes the exit code only with `--fail-on-verify`.
+
+### The observed line and what counts as a check
+
+In text mode a run that called a tool ends with one stderr line of what the host saw. It changes neither stdout nor the exit code ([headless-observed.ts](../../src/cli/modes/headless-observed.ts)):
+
+```text
+pancode run: observed: 14 tool calls, 0 refused · 2 writes · check passed: npm test · completion done
+```
+
+It names at most three checks, writes or commands per list. The other parts are `write failed`, `check failed`, `unclassified command failed`, `<N> unclassified commands ran after a standing check`, `no checks declared in the workspace`, `missing a passing check for the last change` and `no check observed after the last write`.
+
+- A later write cancels an earlier passing check. Run checks last.
+- A script run with `python`, `node`, `bash` or `sh` by a relative path counts as a check when `check`, `checks`, `test`, `tests`, `verify` or `verification` is a whole word of its file name: `python3 verify_stencil.py`, `node scripts/test.mjs`. `node codemod.mjs` and `./verify.sh` are unclassified and settle nothing.
+- Run a check as its own command. `cargo build && ./target/debug/app` gives no pass and cancels a standing one.
+- `npm test; echo "EXIT=$?"` is judged by the status it echoes.
 
 ### Failures before output starts
 
-When a run under `--output-format json|stream-json` fails before its turn starts, including a usage error, it still writes the `run_end` envelope (after a pending `session` frame under `stream-json`), whose `causes` name the failure, so `stdout` is never empty on non-zero exit ([run-failure.ts](../../src/cli/run-failure.ts)).
+With `--output-format json` or `stream-json`, a run that fails before its turn, a usage error included, still writes the `run_end` document with the cause. Stdout is never empty.
 
 ### The `run_end` frame
 
-Every `pancode run --output-format stream-json` stream ends with one `run_end` result envelope (`schemaVersion: 3`), and `--output-format json` writes that envelope alone, including after `--timeout` or signals ([run-json-schema-v2.ts](../../src/cli/modes/run-json-schema-v2.ts)):
+`run --output-format json` prints one `run_end` document; `stream-json` ends with the same document. `pancode schema run-result` prints its JSON Schema. Judge success by its `exitCode` and `outcome`, not by `agent_end`.
 
 ```json
-{"type":"run_end","schemaVersion":3,"mode":"main","runId":"...","sessionId":"...","pid":4242,"cwd":"/work/repo","pancodeVersion":"...","startedAt":"...","endedAt":"...","durationMs":8120,"exitCode":1,"outcome":"failed","outcomeDetail":"noop","causes":[{"code":"noop"}],"result":{"text":"","artifacts":[]},"verify":{"requested":0,"checks":[]},"dispatch":{"runs":[],"live":[],"undelivered":[]},"timings":{"sessionReadyMs":410,"firstRequestMs":620,"firstTokenMs":1480}}
+{"type":"run_end","schemaVersion":3,"mode":"main","runId":"...","sessionId":"...","pid":4242,"cwd":"/work/repo","pancodeVersion":"...","startedAt":"...","endedAt":"...","durationMs":8120,"exitCode":1,"outcome":"failed","outcomeDetail":"noop","causes":[{"code":"noop","message":"..."}],"answerDelivery":"none","result":{"text":"","artifacts":[]},"verify":{"requested":0,"checks":[]},"dispatch":{"runs":[],"live":[],"undelivered":[]},"timings":{"sessionReadyMs":410,"firstRequestMs":620,"firstTokenMs":1480}}
 ```
 
-`outcome` is `succeeded`, `failed`, `canceled`, `timed_out`, `previewed` (`--dry-run`) or `displayed`; `causes` lists every fact that ended the run, winner first, each as `{code, message?}` plus the payload its code names, and `outcomeDetail` is the winner's code. The winner sets `exitCode`. An absent value is an absent key: the envelope never sends `null` for an optional field. `pancode schema run-result` prints its JSON Schema.
+`outcome` is `succeeded`, `failed`, `canceled`, `timed_out`, `previewed` (`--dry-run`) or `displayed`. A field without a value is left out, never `null`.
 
 | Field | Content |
 | --- | --- |
-| `mode`, `agentId` | `main`, or `agent` with the dispatched recipe id under `--agent`. |
-| `runId`, `sessionId`, `parentSessionId` | The run, its session, and the session a `--fork` run branched from. |
-| `pid`, `cwd`, `pancodeVersion`, `startedAt`, `endedAt`, `durationMs` | The process and its clock. |
-| `result` | `text` is the answer as text mode prints it, and `artifacts` lists written artifacts. With `--output-schema`, `structured` is the validated object (on exit `0`, or when `incomplete` is the only cause) and `enforcedBy` is `host` or `host+provider`. |
-| `answerDelivery` | Main runs only. `delivered` when the final text answer is whole, `truncated` when the output limit cut it, else `none`. It says nothing about completion or checks: a plain reply can be `delivered` while `completion` is `unknown`. `isAnswerDelivered` from `pancode/sdk/run-result` tests a whole envelope. |
+| `result.text` | The answer as text mode prints it. With `--output-schema`, `result.structured` is the validated object. `result.artifacts` is always empty. |
+| `answerDelivery` | Main runs: `delivered` for a whole answer of a successful run, `truncated` when the output limit cut it, else `none`. It says nothing about checks. |
 | `route` | The `connection` and `model` that answered. |
-| `usage` | `main` (the run's own turn and compaction calls), `side` (side agents such as the safety judge and memory), `children` (dispatched workers) and, beside `side` or `children`, `total`; with neither, `main` is the whole run. Each scope is compact: `facts`, one fact per quantity (tokens, calls, cost), and `economy`, the display of each economy line (extra, provider charge, seat credits, energy, API equivalent), with `coverageUnknown` or `freeRuleMixed` when set. `--full-usage` writes each scope as the read model folded it instead: the call ids, every quantity's sum and `economics`, the economy projection of the same calls (extra user cost, API equivalent, seat credits, energy and the reference rows they were priced from), without period fees, which belong to a pool's period rather than a run. `dispatch.runs[].usage` follows the same choice. |
-| `tools`, `safety` | `calls`, `refused`, `writes`, `failed` (failed calls, refusals aside) and `failedWrites` (each file whose write failed and never landed); admission `decisions` and `blockedAttempts`, plus `judgeAllowedAttempts` when the safety judge allowed an ask. |
-| `verify` | `requested` and one `checks` entry per `--verify` flag, in flag order: `command`, `status` (`passed`, `failed`, `not_implicated`, `timed_out`, `unavailable` when the check could not run, or `skipped`, a skipped check with a `reason` of `interrupted`, `deadline` or `turn_failed`), and where known `exitCode`, `durationMs`, `ranAfterLastEdit`, `confinement: "host"` and `base`. `base` is the failing check replayed on the commit the run started from (`passed`, `failed` or `not_compared`); a check whose base fails the same way reads `not_implicated`, and `--fail-on-verify` still counts it. |
-| `dispatch` | `runs` (every child run the main agent dispatched, or the one sealed `RunResult` under `--agent`), `live`, `undelivered`, and `superseded`: failed runs that a later dispatch of the same task delivered, which do not fail the run. |
-| `timings` | `sessionReadyMs`, `firstRequestMs` and `firstTokenMs`. |
-| `limits` | Present when the run was given a limit: `requested` (`maxCostUsd`, `maxRequests`, `maxToolCalls`, `timeoutSeconds`, `requirePriced`), `enforced`, and `cost` with `--max-cost-usd`. |
-| `completion` | See [Completion and `--exit-code`](#completion-and---exit-code). |
-| `scriptedAnswers` | `--answers` only: each matched scripted answer in order (`rule`, `file`, `question`, `answer`, and `header` or `checkpoint` when the question had one), followed by each rule that matched no question (`rule`, `file`, `unused: true`). |
-| `plan` | `--dry-run` only, with outcome `previewed`. |
-
-Cause codes, in precedence order:
-
-| Exit | Causes |
-| --- | --- |
-| signal code | `interrupted` |
-| `124` | `deadline` |
-| `141` | `reader_closed` |
-| `2` | `unknown_flag`, `flag_conflict`, `empty_task`, `task_file_conflict`, `task_flag_conflict`, `task_authority`, `not_configured`, `schema_unsupported`, `session_live`, `idempotency_conflict`, `io`, `not_started` |
-| `5` | `unscripted` |
-| `3` | `permission_required`, `judge_streak` |
-| `4` | `session_cost_ceiling`, `max_cost_usd`, `autonomous_cap`, `max_requests`, `max_tool_calls` |
-| `1` | `model_unavailable`, `served_model_mismatch`, `provider_error`, `context_overflow`, `no_answer`, `missing_output`, `exploration_stalled`, `output_limit`, `schema_mismatch`, `verify_failed`, `quality_failed`, `verdict_failed`, `noop`, `limitation`, `dispatched_worker_failed`, `canceled`, `worker_failed`, `output_write_failed`, `incomplete`, `run_failed` |
-
-`canceled` is a `run --agent` worker that `fleet cancel` stopped; its outcome reads `canceled` ([run-failure.ts](../../src/cli/run-failure.ts)).
-
-`not_started` covers a request refused before any work, and `run_failed` a failure no narrower code names. A `max_cost_usd` or `session_cost_ceiling` cause carries `refusal`: `reason` (`run_cost_ceiling` or `session_cost_ceiling`), `basis` (`metric: "route-price-usd"`, `scope`, `limitUsd`, and `runSpent`, this run's route-price spend, also under a session ceiling), `unknowns` (`unpricedCalls`, `unpricedRoutes`) and `remedy` (the `--max-cost-usd` flag or the `safety.limits.sessionCostUsd` setting). After a step template's turns, the sealed run record (not the envelope) keeps `stepPipeline`, which names the step tool and says whether it signalled `done`; a pipeline left unfinished keeps the outcome and carries `stoppedBy` (`cap` for the yolo continuation cap with a step still running, `unreported` when the last turn at the cap made no step call and ended on its own summary, so the step tool simply never signalled `done`, `cancel` or `failure` when a cancel or a failed turn ended it, `turn` for a turn nothing continued). Always judge overall success/failure from `run_end`, not from model-level `agent_end` ([run-json-schema.ts](../../src/cli/modes/run-json-schema.ts)).
+| `usage` | `main`, and when present `side` (judge, memory), `children` (workers) and `total`, each with `facts` and `economy`. `--full-usage` adds call ids, sums and `economics`. |
+| `tools` | `calls`, `refused`, `writes`, `failed`, `failedWrites`. |
+| `safety` | `decisions` counts `allowed`, `blocked`, `guardBlocked` and `permissionRequested` calls. `blockedAttempts` lists the blocked calls and `judgeAllowedAttempts` the asks the safety judge allowed. Asks refused because nobody could answer appear only as a count. |
+| `verify.checks` | One entry per `--verify`, in order: `command`, `status`, `exitCode`, `durationMs`, `ranAfterLastEdit`, `base`. `status` is `passed`, `failed`, `not_implicated` (the starting commit fails the same way), `timed_out`, `unavailable` or `skipped` with a `reason`. |
+| `dispatch` | `runs` the main agent dispatched, or the one result under `--agent`; `live` and `undelivered`; `superseded` for failed runs a later dispatch of the same task delivered. |
+| `limits` | The limits you gave, and whether unpriced calls make `--max-cost-usd` inexact. |
+| `completion` | See the next section. |
+| `notRetried`, `worktree` | `--agent` only: why a failed run was not retried, and the kept task worktree. |
+| `scriptedAnswers` | `--answers` only: each answer given, then each rule that matched nothing (`unused: true`). |
+| `plan` | `--dry-run` only: route, tools, autonomy, sandbox, limits and prompt. |
+| `parentSessionId` | The session a `--fork` run branched from. |
 
 ### Completion and `--exit-code`
 
-Once a main run settles, its `run_end` envelope carries `completion`: how the agent declared the run ended through its [`finish`](tool-usage.md#finish-declare-how-the-turn-ended) tool, never read from the answer text ([run-json-schema-v2.ts](../../src/cli/modes/run-json-schema-v2.ts)).
+`completion` in `run_end` says how the agent declared the task ended, through its [`finish`](tool-usage.md#finish-declare-how-the-turn-ended) tool, and what the host makes of it. It is never read from the answer text.
 
 ```json
 "completion":{"declared":true,"claimed":"done","assessed":"partly_done","state":"partly_done","facts":["unvalidated_mutation"],"limitations":[],"unverified":[]}
 ```
 
-`claimed` is the declared `done`, `partly_done` or `not_done`, and `assessed` is the host's reading of it: a `done` over an open obligation (`unvalidated_mutation`, `failed_check`, `uncollected_run`, `open_task`, `observation_budget` or `missing_output`, listed in `facts`) is `partly_done`. `state` is the assessment. A run that declared nothing has `declared: false`, `claimed: null` and state `unknown`. `limitations`, `unverified` and the optional `remaining` repeat the declaration. Under `run --agent` the completion is read from the worker's sealed receipt instead, and a `done` over a refused execute call that left the run unverified is `partly_done` with fact `refused_check`; a `done` whose host check never ran because its toolchain is missing is `partly_done` with fact `unavailable_check`.
+- `claimed` is `done`, `partly_done` or `not_done`. `assessed` and `state` are the host's reading, which can only lower the claim.
+- A `done` becomes `partly_done` over an open fact: `unvalidated_mutation`, `failed_check`, `unavailable_check`, `uncollected_run`, `open_task`, `observation_budget`, `missing_output`, and under `--agent` `refused_check`. `no_checks_declared` lowers nothing.
+- Without a declaration `declared` is `false`, `claimed` is `null` and `state` is `unknown`.
+- `--verify` checks count: when all pass, `unvalidated_mutation` goes away; one that fails puts `failed_check` in its place; one that could not run adds `unavailable_check`.
+- A `--agent` worker declares through its exit: 0 is `done`, anything else `not_done`.
 
-A run given `--verify` settles its completion against those checks before it reports ([headless-run-verdict.ts](../../src/cli/modes/headless-run-verdict.ts)). When every requested check ran and passed, `unvalidated_mutation` leaves `facts`, so a `done` with no other open obligation reads `done`. When any check did not pass, `failed_check` takes its place, so a claimed `done` reads `partly_done`. A run whose checks were cut short by shutdown keeps the completion its turn sealed. The assessment only ever lowers a claim: a declared `partly_done` or `not_done` stays as declared. The `run_end` envelope, the text-mode `Not verified:` block, the `observed` line and `--exit-code` all read this settled completion.
+`--exit-code` makes a run that would exit 0 exit 1 with cause `incomplete` when `state` is `partly_done` or `not_done`. `done` and an undeclared run keep 0. Without the flag the completion changes no exit code.
 
-Without `--exit-code` the completion changes no exit code. With it, a run that would exit 0 exits 1 with outcome `failed` and cause `incomplete` when `state` is `partly_done` or `not_done`; `done` and an undeclared run keep 0, and every other exit is unchanged ([run-failure.ts](../../src/cli/run-failure.ts)).
+### stream-json frames
+
+`run --output-format stream-json` prints one JSON object per line: `session` first, `run_end` last. `pancode schema run-events` prints the schema. Ignore a `type` you do not know.
+
+| Frame | Content |
+| --- | --- |
+| `session` | `schemaVersion: 3`, session id, route. `pending: true` when no session was opened. |
+| `text_delta`, `thinking_delta` | New text only. |
+| `message_end`, `turn_end` | `message_end` gives lengths instead of the streamed text; `turn_end` repeats the answer text. |
+| `tool_execution_start`, `_update`, `_end` | A call through the gateway has the inner tool's name and `via: "gateway"`. `toolCallId` is PanCode's own `tc_<turn>_<n>`; the provider's is `providerToolCallId`. |
+| `dispatch_scope_notice`, `dispatch_settlement` | A notice about a worker; runs that were still live or did not deliver. |
+| `steer` | One per `--steer-channel` line: `queued`, `accepted` or `refused`. |
+| `autonomy`, `verify` | Before `run_end`, when they apply. |
 
 ### Dispatched agent output (`pancode run --agent`)
 
-In text mode (`formatDispatchHumanOutput`, [run-output.ts](../../src/cli/run-output.ts)), `stdout` prints up to six sections in order (redacting URL credentials):
+In text mode `run --agent <recipe>` prints the worker's answer, then what is open, then one `result:` line ([run-output.ts](../../src/cli/run-output.ts)):
 
-1. **Answer**: Last assistant text (prior attempts discarded on failover), or `sealedResultAnswer` when no prose was written (`mutation-report`: `summary`, `observations`, and `changed: <paths>` when `mutatedPaths` is non-empty; `scout-report` / `research-report`: `- <claim> [(<path>:<line>)|(<evidence>)]`; `world-knowledge-report`: `synthesis` and `facts`; `provenance-report`: `confirmedFacts`; `oracle-report`: `verdict`, `challenge`; fallback `output.text.trim()`). Cut-off partial output passes through `holdCutOffText`.
-2. **`Failed checks:`** (optional): Failed checks of a `verifier-report` and failed `code-report` checks that ran (`ran: true`), each as `- <name>: <evidence>`. A verifier `verdict: "fail"` exits `1`.
-3. **`Not verified:`** (optional): Typed unchecked items from final non-truncated sealed reports (each clipped to 400 chars): `mutation-report` (`declaredChecks`, failed `validations`), `code-report` (failed `checks` that never ran: `ran` not `true`, including reports with no `ran` field), `scout-report` (`degradedReason`, `ungroundedClaims`, ungrounded findings, `proposedSubtasks` when `needsSplit`), `world-knowledge-report` (`Discovery: unavailable|caller-supplied-only`, `uncertainties`, `followUpVerification`), `provenance-report` (`missingEvidence`, `nextInspections`), `debugger-report` (`Reproduction: unknown|not-reproduced`).
-4. **`Failed: <headline>`** (optional): Shown when `receipt.exitCode !== 0` and a worker failure headline applies.
-   **`Not retried: <reason>`** (optional): Why the host ran no further attempt of a failed assignment, such as an obligation unmet on an explicitly pinned route, or the retries used against `fleet.retry.maxRetries`.
-5. **`Finished with a caveat: <words>`** (optional): Shown when `receipt.exitCode === 0` and calls were refused/guarded or contract conformance failed (excludes `no-tools`).
-6. **`result:` summary line**:
-   `result: <runId> agent=<id> exit=<n>[ verdict=<v>][ failed_checks=<N>][ verification=unverified not_verified=<N>] connection=<id> model=<wireId>[ (<what served it>)][ gateway=litellm route=...] tokens=<n>[ reasoning=<n>][ error=<msg>] start=<iso> end=<iso>`
-   The parenthesis appears when the run recorded its calls' upstream responses: `(1 call)` or `(<N> calls)` when every call was served by the requested model, otherwise what the providers said per call, such as `(provider reported <id> on 2 calls)` or `(no model reported on 1 call)`.
+1. The answer, or the words of the worker's report when it wrote no prose.
+2. `Failed checks:` with each check that ran and failed.
+3. `Not verified:` with what the report leaves unchecked.
+4. `Failed: <reason>` and `Not retried: <reason>`, when the run failed.
+5. `Finished with a caveat: <reason>`, when it exits 0 after refused calls or with an answer in the wrong form.
+6. `result: <runId> agent=<id> exit=<n> connection=<id> model=<model> tokens=<n> ... start=<iso> end=<iso>`, with `verdict=`, `failed_checks=`, `verification=unverified not_verified=<n>` and `error=` when they apply.
 
-With `--output-format stream-json`, `stdout` emits NDJSON frames ([run-json-schema-v2.ts](../../src/cli/modes/run-json-schema-v2.ts)); `--output-format json` writes only the final envelope:
-- `session` (`mode: "agent"`, `agentId`, `schemaVersion: 3`, `cwd`, `pancodeVersion`),
-- worker events and `dispatch_scope_notice` frames (`peer_instructions_stale` warning, `worker_merged` info),
-- final `run_end` envelope (`mode: "agent"`, `agentId`, the answer in words in `result.text` as text mode prints it, the sealed `RunResult` in `dispatch.runs` with any structured contract in `dispatch.runs[0].output.structured`, `notRetried` when a failed assignment ran no further attempt, and `completion` whose `limitations` include each limitation the worker recorded through its `limitation` tool); an admission refusal before any worker spawned ends with a `run_end` whose `exitCode` is `2` ([run.ts](../../src/cli/run.ts)).
+As JSON, the same words are in `result.text`, the full record in `dispatch.runs[0]` and its report in `dispatch.runs[0].output.structured`.
 
-Note: `--agent` refuses `--autonomy` (use `--read-only`), `--attach`, `--resume`, a bare `--continue`, `--fork`, `--name`, `--fail-on-noop`, `--fail-on-verify`, `--exit-code`, `--on-permission`, `--dry-run`, `--max-requests`, `--max-tool-calls`, `--idempotency-key`, `--verify`, `--answers`, `--output`, `--systemone`, image attachments, `--turn-mode`, `--allow-tools`, `--deny-tools`, `--delegate-tools`, and `--no-delegate` with exit `2` ([args.ts](../../src/cli/args.ts)). It accepts `--max-cost-usd`, `--output-schema`, `--worktree`, `--continue <runId>` (continue an ACP delegation in its peer's session) and `--review <run id|pancode/task/<run id>>` (run read-only in a fleet run's kept task worktree; refused with `--worktree`). With `--output-schema` the agent's sealed result contract wins ([run.ts](../../src/cli/run.ts)): a free-text recipe (`text-report`, or an ACP delegation) has its answer checked against the schema, `coder` and any other `mutation-report` recipe has the report's `summary` checked, and any other sealed-report recipe exits `2` with cause `schema_unsupported` before any model call. The reverse also holds: `--record`, `--runtime`, `--tool-profile`, `--require`, `--worktree` and `--review` are fleet dispatch flags, and a run without `--agent` that passes one exits `2` with cause `flag_conflict` (`<flag> is a fleet dispatch flag and requires --agent <recipe-id>`; [args.ts](../../src/cli/args.ts)).
+- **Refused with `--agent`** (exit 2): `--autonomy` (use `--read-only`), `--attach`, `--resume`, `--fork`, `--name`, `--turn-mode`, `--allow-tools`, `--deny-tools`, `--delegate-tools`, `--no-delegate`, `--fail-on-noop`, `--verify`, `--fail-on-verify`, `--exit-code`, `--on-permission`, `--dry-run`, `--max-requests`, `--max-tool-calls`, `--answers`, `--output`, `--systemone`, `--idempotency-key`, and image attachments. `--continue` needs a run id and continues an ACP agent's session.
+- **Only with `--agent`**: `--record`, `--runtime`, `--tool-profile`, `--require`, `--worktree`, `--review`.
+- **`--output-schema`** checks a free-text answer, or the `summary` of a change report such as `coder`'s. Every other recipe exits 2 with `schema_unsupported`.
 
-### Worker permission refusals (exit 3)
+## JSON output of other commands (`--json`)
 
-Dispatched workers obey `fleet.permissions.mode` (`judge` default, `deny`, `main`, `fail`):
-- Under `deny` (and denied asks under `judge` or `main`), refused calls return to the worker as tool errors (`permission denied by policy: ...`, command clipped to 200 chars).
-- Reaching **3** `execute`-class policy refusals in one run exits the native or Claude SDK worker with code `3` (`WORKER_EXIT_PERMISSION_REQUIRED`), `outcome: "failed"`, `outcomeDetail: "permission_required; ..."`, and `permission refusal limit reached: the worker ended after 3 refused commands with no approval route: ...` on stderr ([worker-refusals.ts](../../src/engine/worker-refusals.ts)).
-- Non-`execute` refusals and operator/timeout escalation denials do not increment the strike counter.
-- `fleet.permissions.mode: fail` exits `3` immediately on the first permission denial of any class.
-- Dispatch records `permission_required` in route history and blocks identical re-dispatch within the same user turn.
+Most commands take `--json` and print one document. When such a command cannot produce it, stdout has the error and stderr the same text ([json-out.ts](../../src/cli/lib/json-out.ts)):
 
-## JSON output formats (`--json` and `--output-format`)
+```json
+{"version":1,"ok":false,"error":{"code":"not_found","message":"no fleet root matches 'x'; run 'pancode fleet list' to list roots"}}
+```
 
-| Command | Flag(s) | Output schema / contract |
-| --- | --- | --- |
-| `run` | `--output-format stream-json` | NDJSON deltas without growing message snapshots: `session` (`schemaVersion: 3`), `agent_start`, `turn_start`, `message_start`, `text_delta`, `thinking_delta`, `message_end` (`{streamed: true, textLength\|thinkingLength}`), `tool_execution_start\|update\|end` (gateway calls add `via: "gateway"`; chain steps add `parentToolCallId`), `turn_end` (retains final `text` blocks without thinking bodies), `agent_end`, `dispatch_scope_notice`, `dispatch_settlement`, optional `autonomy`/`verify`, `steer` (one per `--steer-channel` line: `queued`, `accepted` or `refused`), final flushed `run_end` result envelope. Tool-call frames carry PanCode's own `toolCallId` (`tc_<turn>_<n>`) beside `providerToolCallId`. Unknown `type` values must be tolerated ([json-stream.ts](../../src/cli/modes/json-stream.ts), [run-json-schema-v2.ts](../../src/cli/modes/run-json-schema-v2.ts)). |
-| `run` | `--output-format json` | One JSON document: the `run_end` result envelope (`exitCode`, `outcome`, `causes`, `result.text`, `verify`, `dispatch`, `usage`, `timings`, `limits`); see [The `run_end` frame](#the-runend-frame). With `--dry-run`, the same envelope with outcome `previewed` and a `plan`. |
-| `help` | `--json` | The command manifest (`version: 1`): one entry per command leaf with its flags, value choices, stdin use, effects and exit codes; `pancode schema help` prints its schema ([help-command.ts](../../src/cli/help-command.ts)). |
-| `schema <name>` | none | The JSON Schema (draft 2020-12) for `run-result`, `run-events`, `task`, `help` or `fleet-result` ([schema.ts](../../src/cli/schema.ts)). |
-| `config get\|set\|unset` | `--json` | `{ version, path, scope, value, source, file }` for `get`, `{ version, path, scope, value, file }` for `set`, `{ version, path, scope, removed, file }` for `unset`. |
-| `run --agent` | `--output-format json\|stream-json` | NDJSON worker stream (`stream-json`) ending with the `run_end` envelope, or that envelope alone (`json`). |
-| `arena`, `climb`, and their `show`, `vote` and `resume` | `--json` | One contest: `{ version, id, form, state, detail?, task, pick, score?, gates, start, roundsPlanned, rounds, branch?, gain?, spentUsd }`, with `exitCode` when it ran rounds. A round that waits for your vote names no model. `list` prints `{ version, contests }` and `arena standings` prints `{ version, coders, waiting }`. |
-| `doctor` | `--json` | `{ ok, fix, deep, findings: [{ ok, name, level, detail }] }`. |
-| `upgrade`, `reset`, `uninstall` | `--json` | `{ command, title, method?, status ("success"\|"skipped"\|"dry-run"\|"error"), items, steps, warnings, errors, advice, summary? }` ([install-presenter.ts](../../src/cli/install-presenter.ts)). |
-| `session list` | `--json` | `{ stateDir, staleAfterMs, sessions: [{ ..., attachAvailable, ageMs, skewMs, state }], malformed, clockOffsetMs }` ([session.ts](../../src/cli/session.ts)). |
-| `session attach` | `--json` | NDJSON attach wire events (`{ v, type, ... }`, attach protocol v2); stdin sends one JSON command per line ([session-attach.ts](../../src/cli/session-attach.ts)). |
-| `routes` | `--json` | Effective route table (`pancode routes --json`), single-role explanation (`--why <role>`), scoped edit result (`set`/`clear`/`use`, including `shadowedBy` when shadowed), or computed plan (`plan [--apply]`) ([routes.ts](../../src/cli/routes.ts)). |
-| `session terminate` | `--json` | `{ id, host, pid, action ("requested"\|"signaled"\|"released"\|"refused"), message, ageMs, ... }`; `ageMs` is null when the owner left no heartbeat to date. |
-| `fleet events` | `--json` | Verbatim hash-chained NDJSON journal lines (`--follow` streams until `fleet_sealed`). |
-| `fleet status` | `--json` | `{ generatedAt, admission ("open"\|"draining"), running, retrying, totals }` (`totals.coverage` and `totals.display` distinguish partial/unrecorded fields). |
-| `fleet run`, `fleet wait` | `--output-format json\|stream-json` (`fleet run`), `--json` (`fleet wait`) | One `fleet_end` result document (`schemaVersion: 1`, `rootId`, `playbook`, `planHash`, `exitCode`, `completion`, `verdict`, `usage`, `cost`, `causes`, `limits`, and `worktree` with the kept task worktree's `path`, `branch`, `commit` and `preview`/`land` commands when a `worktree`-scoped playbook kept one); `stream-json` prints `fleet_started`, `step_dispatched` and `step_settled` lines before it. `fleet run --detach` prints one `fleet_accepted` line under `json`. `pancode schema fleet-result` prints the schema. |
-| `fleet verify` | `--json` | `{ version, verifiedAt, runId, state ("pending"\|"verified"\|"failed"\|"unavailable"), reason, axes }`. |
-| `agents` / `models` / `connections` | `--json` | JSON arrays (`agents`, `models`) or `{ connections: [...] }` (`connections`). A `models` row lists the thinking levels its route offers as `thinkingLevels`. A `connections` entry with an expired stored OAuth credential adds `authExpired: true` and `authDiagnostic`, and reports `health.status: "unknown"` instead of `"healthy"`. |
-| `telemetry tokens` | `--json` | The per-turn token report verbatim: input tokens, cached and fresh, and output tokens per turn, with the per-source split; totals are provider-measured, the split is estimated ([telemetry-tokens.ts](../../src/cli/telemetry-tokens.ts)). |
-| `playbook validate` / `graph` | `--json` | Validation (`valid`, `playbook`, `checks`+`planHash` or `diagnostics`) or compiled graph (`playbook`, `planHash`, `waves`, `loops`). |
-| `telemetry inspect\|calls\|cost\|cache\|timeline\|why-stopped\|explain` | `--json` | The read model's data, the same payload the terminal, ACP editors and the desktop app show. |
-| `telemetry verify` / `doctor` | `--json` | Directory `{ path, status ("verified"\|"unsealed"\|"failed"), ... }` or archive `{ path, archive: true, status, failure, manifest, scopes }`; doctor `{ mode, consent, latestSession, seals, failures }`. |
-| `paths` | `--json` | `{ config, data, state, cache, install, installActive, launcher, project, tracking }` ([paths.ts](../../src/cli/paths.ts)). |
+`error.code` is one of the `errorSlugs` that `pancode help --json` lists. `pancode schema <name>` prints a JSON Schema for `run-result`, `run-events`, `task`, `help` and `fleet-result`.
+
+| Command | Document |
+| --- | --- |
+| `fleet run --output-format json\|stream-json`, `fleet wait --json` | One `fleet_end` with `rootId`, `exitCode`, `completion`, `verdict`, `usage`, `cost`, `causes` and a kept `worktree`. `stream-json` prints `fleet_started`, `step_dispatched` and `step_settled` before it. `fleet run --detach` prints `fleet_accepted`. |
+| `fleet status` | `generatedAt`, `admission.state` (`open` or `draining`), `running`, `roots`, `retrying`, `runs`, `totals`. |
+| `fleet events` | The journal's lines as stored; `--follow` until the fleet is sealed. |
+| `fleet verify` | `runId`, `state` (`pending`, `verified`, `failed`, `unavailable`), `reason`, `axes`. |
+| `doctor` | `ok`, `fix`, `deep`, `findings[]` with `ok`, `level`, `name`, `detail`. |
+| `paths` | `config`, `data`, `state`, `cache`, `install`, `installActive`, `launcher`, `project`, `tracking`. |
+| `routes` | `activeSet`, `routeSets`, `rows[]` with `role`, `status`, `targetText`, `origin`, `fallbacks`. `--why <role>` explains one. |
+| `connections`, `models`, `agents` | `{connections: [...]}`; `models` and `agents` print a bare array. An expired sign-in has `authExpired: true`. |
+| `config get`, `set`, `unset` | `path`, `scope`, `value`, `source`, `file`; `removed` for `unset`. |
+| `session list` | `stateDir`, `staleAfterMs`, `sessions`, `malformed`, `clockOffsetMs`. |
+| `session attach` | One event per line; stdin takes one JSON command per line. |
+| `upgrade`, `reset`, `uninstall` | `command`, `title`, `status` (`success`, `skipped`, `dry-run`, `error`), `items`, `steps`, `warnings`, `errors`, `advice`. |
+| `telemetry doctor` | `mode`, `consent`, `latestSession`, `seals`, `failures`. |
+| `telemetry verify` | `path`, `status` (`verified`, `unsealed`, `failed`); for an archive `manifest` and `scopes`. |
+| `arena`, `climb` | One contest with `id`, `state`, `pick`, `rounds`, `spentUsd`, and `exitCode` when it ran. A round that waits for your vote names no model. |
