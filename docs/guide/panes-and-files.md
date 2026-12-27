@@ -135,8 +135,8 @@ opens by itself: the welcome names it in a folder without an earlier session.
 
 The tour has four anchored steps (**Meet Panos**, **Models and routes**,
 **Approvals**, and **Where to go next**). Navigate
-with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
-and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
+with mouse hover and clicks or with the keys its buttons name: `→` (next),
+`←` (back) and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
 send Panos `"Show me around PanCode"`. In screen-reader
 (`PANCODE_SCREEN_READER=1`) or ASCII mode (`PANCODE_ASCII=1`, `TERM=dumb`,
 `TERM=unknown`, or a bare `C` or `POSIX` locale), `/tour` prints a numbered text overview.
