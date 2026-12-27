@@ -30,15 +30,7 @@ import {
 } from "./dispatch-arguments.js";
 import { type DependencyPlanAdmission, deepFreeze } from "./dispatch-dependency-plan.js";
 import { derivedGrantsNarrow, dispatchInputChangesOnlyIntent, dispatchRewriteNarrows } from "./dispatch-narrowing.js";
-import {
-	DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT,
-	type DispatchPlanView,
-	describeDispatchPlan,
-	RESOLVED_DISPATCH_PLAN_ARGUMENT,
-	type ResolvedDispatchPlanArtifact,
-	resolvedDispatchPlanFromArgs,
-	withResolvedDispatchPlan,
-} from "./dispatch-plan.js";
+import { type DispatchPlanView, describeDispatchPlan, type ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
 import type { HostEffectCall } from "./registry/contract.js";
 import { gitCheckoutRoot } from "./task-worktree.js";
@@ -46,14 +38,14 @@ import { runnableChecksAtRoot } from "./verify/resolve.js";
 import { judgedFileSha256, readJudgedFile } from "./verify/scripts.js";
 
 /**
- * The six identity-sensitive stores which bind synchronous admission to the
+ * The five identity-sensitive stores which bind synchronous admission to the
  * later, dynamically loaded dispatch runner. They intentionally live for one
  * tool surface and are never serialized or reconstructed.
  */
 export interface DispatchAdmissionState {
-	readonly preparedAdmissionArgs: WeakSet<Record<string, unknown>>;
 	readonly trustedResolvedPlans: WeakMap<Record<string, unknown>, ResolvedDispatchPlanArtifact>;
 	readonly trustedReservationOwners: WeakMap<Record<string, unknown>, string>;
+	/** Every prepared call has one, a refused call included. */
 	readonly trustedExecutionSnapshots: WeakMap<Record<string, unknown>, DispatchExecutionSnapshot>;
 	readonly trustedExecutionPlans: WeakMap<Record<string, unknown>, ExecutionPlan>;
 	readonly taskResolutions: WeakMap<object, DispatchPlanTaskResolution>;
@@ -240,7 +232,6 @@ export function resolveDispatchIntent(
 
 export function createDispatchAdmissionController(deps: DispatchToolDeps): DispatchAdmissionController {
 	const state: DispatchAdmissionState = {
-		preparedAdmissionArgs: new WeakSet<Record<string, unknown>>(),
 		trustedResolvedPlans: new WeakMap<Record<string, unknown>, ResolvedDispatchPlanArtifact>(),
 		trustedReservationOwners: new WeakMap<Record<string, unknown>, string>(),
 		trustedExecutionSnapshots: new WeakMap<Record<string, unknown>, DispatchExecutionSnapshot>(),
@@ -321,9 +312,8 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		return {
 			kind: "dispatch",
 			planView: {
-				// The snapshot is the view admission reads on the prepared path, so the read-only judgement is made
-				// here, on arguments whose resolved artifact this controller sealed (`markPrepared`).
-				...describeDispatchPlan(running, state.trustedResolvedPlans.has(args), fields.rejectedTasks),
+				// The snapshot is the view admission reads on the prepared path, so the read-only judgement is made here.
+				...describeDispatchPlan(running, state.trustedResolvedPlans.get(args), fields.rejectedTasks),
 				...(fields.requests.some((request) => request.externalReadRoot !== undefined) &&
 				fields.requests.every((request) =>
 					isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === request.agentId)),
@@ -344,33 +334,11 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			...(typeof args.max_output_bytes === "number" ? { resultForm: "full" as const } : {}),
 		};
 	};
-	const markPrepared = (args: Record<string, unknown>): Record<string, unknown> => {
-		const exposed = resolvedDispatchPlanFromArgs(args);
-		if (exposed !== null) {
-			const trusted = deepFreeze(structuredClone(exposed));
-			const policyView = deepFreeze(structuredClone(exposed));
-			state.trustedResolvedPlans.set(args, trusted);
-			Object.defineProperty(args, RESOLVED_DISPATCH_PLAN_ARGUMENT, {
-				value: policyView,
-				enumerable: true,
-				configurable: false,
-				writable: false,
-			});
-		}
-		state.preparedAdmissionArgs.add(args);
-		return args;
-	};
-	const stripUntrustedPlanFields = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
-		const clean = { ...prepareDispatchArguments(rawArgs) };
-		Reflect.deleteProperty(clean, RESOLVED_DISPATCH_PLAN_ARGUMENT);
-		Reflect.deleteProperty(clean, DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT);
-		return clean;
+	const sealPlan = (args: Record<string, unknown>, plan: ResolvedDispatchPlanArtifact): void => {
+		state.trustedResolvedPlans.set(args, deepFreeze(structuredClone(plan)));
 	};
 	const preparationFailure = (args: Record<string, unknown>, err: unknown): Record<string, unknown> =>
-		markPrepared({
-			...args,
-			[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]: err instanceof Error ? err.message : String(err),
-		});
+		trustExecution(args, { kind: "refused", message: err instanceof Error ? err.message : String(err) });
 	const shapeRejection = (args: Record<string, unknown>, message: string): Record<string, unknown> =>
 		preparationFailure(args, message);
 	const resolveTask = (
@@ -470,12 +438,12 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			return task.role === "synthesis" ? (task.council?.rounds ?? 1) : (task.council?.round ?? 1) - 1;
 		return index;
 	};
-	/** Set by the last markReservedPlan call when its plan ran wider than a limit and was split into waves (M8). */
+	/** Set by the last sealReservedPlan call when its plan ran wider than a limit and was split into waves (M8). */
 	let reservedWaveNotice: string | null = null;
-	const markReservedPlan = (args: Record<string, unknown>, artifact: ResolvedDispatchPlanArtifact) => {
+	const sealReservedPlan = (args: Record<string, unknown>, artifact: ResolvedDispatchPlanArtifact): void => {
 		reservedWaveNotice = null;
-		const prepared = withResolvedDispatchPlan(args, artifact);
-		if (deps.dispatch.reservations === undefined) return markPrepared(prepared);
+		sealPlan(args, artifact);
+		if (deps.dispatch.reservations === undefined) return;
 		const tasks = artifact.tasks.map((task, index) => {
 			const resolution = state.taskResolutions.get(task);
 			if (resolution === undefined || (task.stepId === null && (task.role === undefined || task.position === undefined))) {
@@ -504,14 +472,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			);
 			reservedWaveNotice = `dispatch waves: the ${tasks.length} tasks run as ${reserved} waves of at most ${widest}, because they are more than the worker or endpoint slots allow at once; later waves start as earlier ones settle, each within its run's wall clock.`;
 		}
-		try {
-			const marked = markPrepared(prepared);
-			state.trustedReservationOwners.set(marked, reservation.ownerId);
-			return marked;
-		} catch (error) {
-			deps.dispatch.reservations.rollback(reservation.ownerId);
-			throw error;
-		}
+		state.trustedReservationOwners.set(args, reservation.ownerId);
 	};
 
 	const dependencyPlans: DependencyPlanAdmission = {
@@ -519,8 +480,8 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		state,
 		resolveTask,
 		costCeilingUsd: resolvedCostCeiling,
-		markReservedPlan,
-		markPrepared,
+		sealReservedPlan,
+		sealPlan,
 		trustExecution,
 		dispatchExecutionSnapshot,
 		fail: preparationFailure,
@@ -532,18 +493,18 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		parseRequests,
 		shapeRejection,
 		trustExecution,
-		markPrepared,
+		sealPlan,
 		preparationFailure,
 		resolvedCostCeiling,
 		dispatchExecutionSnapshot,
 		resolveTask,
-		markReservedPlan,
+		sealReservedPlan,
 		get reservedWaveNotice() {
 			return reservedWaveNotice;
 		},
 	};
 	const prepareAdmissionArguments = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
-		const args = stripUntrustedPlanFields(rawArgs);
+		const args = { ...prepareDispatchArguments(rawArgs) };
 		const input = deepFreeze(structuredClone(args));
 		const prepared = prepareStrippedArguments(preparation, args);
 		preparedInputs.set(prepared, input);
@@ -551,7 +512,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	};
 
 	const prepareArguments = (args: Record<string, unknown>): Record<string, unknown> =>
-		state.preparedAdmissionArgs.has(args) ? args : prepareAdmissionArguments(args);
+		state.trustedExecutionSnapshots.has(args) ? args : prepareAdmissionArguments(args);
 
 	return {
 		state,
@@ -566,16 +527,14 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			if (snapshot?.kind === "dispatch" || snapshot?.kind === "playbook" || snapshot?.kind === "collective-add") {
 				return snapshot.planView;
 			}
-			const trusted = state.trustedResolvedPlans.get(args);
-			return trusted === undefined
-				? describeDispatchPlan(args)
-				: describeDispatchPlan({ ...args, [RESOLVED_DISPATCH_PLAN_ARGUMENT]: trusted }, true);
+			// A refused call starts nothing, so it never stops for a plan approval.
+			if (snapshot?.kind === "refused") return { ...describeDispatchPlan(args), planScale: false };
+			return describeDispatchPlan(args, state.trustedResolvedPlans.get(args));
 		},
 		hostEffectCalls(args) {
 			// Host verification runs each sealed check as the dispatching agent, so
 			// each is admitted as the direct verify call that agent would make (F6).
-			// Read from the trusted snapshot only: model-supplied plan fields were
-			// stripped during preparation and can neither add nor hide a check.
+			// Read from the trusted snapshot only, so nothing the model sent can add or hide a check.
 			const snapshot = state.trustedExecutionSnapshots.get(args);
 			if (snapshot?.kind !== "dispatch" && snapshot?.kind !== "collective-add") return [];
 			const calls: HostEffectCall[] = [];

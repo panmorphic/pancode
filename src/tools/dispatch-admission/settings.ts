@@ -348,7 +348,7 @@ function workspaceCwd(deps: DependencyPlanAdmission["deps"]): string {
 }
 
 export function admitLandCall(
-	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
+	admission: Pick<DependencyPlanAdmission, "deps" | "trustExecution" | "fail">,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
 	if (args.discard !== undefined) {
@@ -357,7 +357,7 @@ export function admitLandCall(
 	if (typeof args.land !== "string" || args.land.trim().length === 0) {
 		return admission.fail(args, "dispatch: land must name a kept task branch: a run id or pancode/task/<run id>");
 	}
-	return admission.trustExecution(admission.markPrepared(args), {
+	return admission.trustExecution(args, {
 		kind: "land",
 		ref: args.land.trim(),
 		cwd: workspaceCwd(admission.deps),
@@ -366,7 +366,7 @@ export function admitLandCall(
 
 /** `dispatch discard`: Discard removes kept task branches or compete groups on the host under one operator card (#78). */
 export function admitDiscardCall(
-	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
+	admission: Pick<DependencyPlanAdmission, "deps" | "trustExecution" | "fail">,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
 	const raw = parseJsonStringArg(args.discard);
@@ -377,7 +377,7 @@ export function admitDiscardCall(
 			"dispatch: discard must name one or more non-empty run ids, task branches, or compete groups",
 		);
 	}
-	return admission.trustExecution(admission.markPrepared(args), {
+	return admission.trustExecution(args, {
 		kind: "discard",
 		refs: [...new Set(list.map((item) => item.trim()))],
 		cwd: workspaceCwd(admission.deps),

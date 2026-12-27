@@ -44,7 +44,6 @@ import {
 import {
 	describeDispatchPlan,
 	provenancePlanSource,
-	RESOLVED_DISPATCH_PLAN_ARGUMENT,
 	type ResolvedDispatchPlanArtifact,
 	sourceExecutionPlanHash,
 	withResolvedPlanTaskPin,
@@ -261,10 +260,10 @@ async function runApplyWinnerSnapshot(
 			message: `dispatch: protected artifact state is unavailable: ${competeErrorMessage(error)}`,
 		};
 	}
-	const planHash = describeDispatchPlan({
-		apply_winner: { branch: snapshot.branch, cwd: snapshot.cwd },
-		[RESOLVED_DISPATCH_PLAN_ARGUMENT]: trustedWinnerPlan,
-	}).hash;
+	const planHash = describeDispatchPlan(
+		{ apply_winner: { branch: snapshot.branch, cwd: snapshot.cwd } },
+		trustedWinnerPlan,
+	).hash;
 	return runApplyWinner(snapshot, planHash, authority, gateTelemetry, protectedPaths);
 }
 
@@ -496,12 +495,8 @@ export async function runDispatchTool(
 	// unstopped in yolo; every run seals the same plan hash.
 	const autonomy = deps.getAutonomy?.() ?? "default";
 	const authenticatedApproval = options?.approval?.actionClass === "dispatch" ? options.approval : undefined;
-	const trustedResolvedPlan = admissionState.trustedResolvedPlans.get(args) ?? null;
+	const resolvedPlan = admissionState.trustedResolvedPlans.get(args) ?? null;
 	const planView = snapshot.planView;
-	// Production preparation always registers the authoritative snapshot.
-	// The parser remains available in dispatch-plan.ts for direct utility
-	// tests/tools, but a hidden model-supplied field is never execution trust.
-	const resolvedPlan = trustedResolvedPlan;
 	const reservationOwnerId = admissionState.trustedReservationOwners.get(args);
 	// Stamp this call's own id on every request before the mode branches
 	// split them. Derived sub-requests that spread a base request inherit

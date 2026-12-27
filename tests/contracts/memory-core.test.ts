@@ -126,10 +126,6 @@ import { createBackgroundCallTracker } from "../../src/interactive/background-ca
 import { memoryRouteJson, redactForMemoryRoute } from "../../src/lib/secrets/memory-route.js";
 import { createRedactionTally, headForRedaction, redactSecretsText } from "../../src/lib/secrets/redact.js";
 import { RedactedStringProjection } from "../../src/lib/secrets/redaction.js";
-import {
-	DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT,
-	RESOLVED_DISPATCH_PLAN_ARGUMENT,
-} from "../../src/tools/dispatch-plan.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 function messageEntry(turnId: string, role: string, payload: unknown): SessionEntry {
@@ -1558,7 +1554,7 @@ describe("memory session isolation", () => {
 		const failure = {
 			hook: "after_tool" as const,
 			toolName: "dispatch",
-			toolArgs: { action: "run", [DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]: "dispatch verify id is undeclared" },
+			toolArgs: { action: "run" },
 			metadata: { resultKind: "error", errorMessage: "dispatch verify id is undeclared" },
 		};
 		try {
@@ -1567,7 +1563,6 @@ describe("memory session isolation", () => {
 			assert.ok(first);
 			assert.match(first.content, /^dispatch \{"action":"run"\} failed 1 time; first observed at step 1:/u);
 			assert.ok(first.content.includes("dispatch verify id is undeclared"));
-			assert.ok(!first.content.includes(DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT));
 			registration.evaluate(failure);
 			const repeated = bank.snapshot().procedural;
 			assert.equal(repeated.length, 1);
@@ -1575,21 +1570,12 @@ describe("memory session isolation", () => {
 			assert.match(repeated[0]?.content ?? "", /failed 2 times; first observed at step 1/u);
 			registration.evaluate({
 				...failure,
-				toolArgs: { ...failure.toolArgs, [DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]: "different failure" },
-			});
-			assert.equal(bank.snapshot().procedural.length, 2, "readable descriptions must not merge distinct call identities");
-			registration.evaluate({
-				...failure,
-				toolArgs: {
-					action: "run",
-					task: "verify p-limit",
-					[RESOLVED_DISPATCH_PLAN_ARGUMENT]: { privatePlan: "host artifact" },
-				},
+				toolArgs: { action: "run", task: "verify p-limit" },
 				metadata: { resultKind: "ok" },
 			});
 			registration.evaluate({
 				...failure,
-				toolArgs: { [DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]: "dispatch verify id is undeclared" },
+				toolArgs: {},
 			});
 			assert.match(bank.snapshot().procedural.at(-1)?.content ?? "", /^dispatch plan preparation failed/u);
 			registration.signalLoop();

@@ -239,7 +239,7 @@ export function prepareScoutContinuation(input: {
 		return {
 			...(harnessIntent?.ok ? { intent: harnessIntent.intent } : {}),
 			agent: proposal.resolution.agentId,
-			task: step.task,
+			task: step.task.trim(),
 			connection: proposal.resolution.connectionId,
 			model: proposal.resolution.wireModelId,
 			host: proposal.resolution.host.id,
@@ -270,7 +270,6 @@ export function prepareScoutContinuation(input: {
 	}
 	return {
 		artifact: {
-			version: 3,
 			topology: "fleet",
 			source: {
 				kind: "scout-transition",

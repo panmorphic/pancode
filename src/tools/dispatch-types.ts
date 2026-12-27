@@ -142,6 +142,12 @@ export interface DispatchApplyWinnerExecutionSnapshot {
 	readonly cwd: string;
 }
 
+/** A call admission refused; running it answers with this message and starts nothing. */
+interface DispatchRefusedExecutionSnapshot {
+	readonly kind: "refused";
+	readonly message: string;
+}
+
 interface DispatchListExecutionSnapshot {
 	readonly kind: "list";
 }
@@ -178,6 +184,7 @@ export interface DispatchAddToCollectiveExecutionSnapshot {
 export type DispatchExecutionSnapshot =
 	| DispatchRunExecutionSnapshot
 	| DispatchApplyWinnerExecutionSnapshot
+	| DispatchRefusedExecutionSnapshot
 	| DispatchListExecutionSnapshot
 	| DispatchLandExecutionSnapshot
 	| DispatchDiscardExecutionSnapshot
