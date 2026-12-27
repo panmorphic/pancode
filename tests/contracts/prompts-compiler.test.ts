@@ -36,6 +36,7 @@ describe("prompt cache correctness", () => {
 			contextWindowSource: "loaded",
 			promptInputEpoch: "1:1",
 			sessionInputs: {
+				promptProfile: "v2",
 				provider: "local",
 				model: "stable-model",
 				contextWindow: 32_768,

@@ -2260,6 +2260,7 @@ describe("true yolo", () => {
 		const table = loadFragments();
 		const compileWith = (executeAutonomy?: "yolo") =>
 			compileWorker(table, {
+				promptProfile: "v2",
 				providerSupportsTools: false,
 				toolNames: [],
 				toolPromptHints: [],
@@ -3217,8 +3218,9 @@ describe("contained yolo", () => {
 
 	test("the unconfined prompt body appears only at effective unconfined yolo", () => {
 		const table = loadFragments();
-		const contained = renderSessionPostureUpdate(table, "yolo", { coordinatorCapabilities: [] });
+		const contained = renderSessionPostureUpdate(table, "yolo", { promptProfile: "v2", coordinatorCapabilities: [] });
 		const unconfined = renderSessionPostureUpdate(table, "yolo", {
+			promptProfile: "v2",
 			coordinatorCapabilities: [],
 			yoloConfinement: "unconfined",
 		});
