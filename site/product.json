@@ -89,12 +89,12 @@
 		},
 		"/compare.html": {
 			"title": "Is PanCode right for your project? Compare coding workflows",
-			"description": "Compare the commands you use for model choice, patch review and CI with PanCode 0.9.14. Try the same bug in both setups and check the final diff.",
+			"description": "Compare the commands you use for model choice, patch review and CI with PanCode 0.9.18. Try the same bug in both setups and check the final diff.",
 			"preview": "tui-interop"
 		},
 		"/research.html": {
-			"title": "PanCode research: open questions about coding agents",
-			"description": "Test how PanCode handles prompt caching, memory, review, approvals and checks. Trace each decision to the code and compare runs on your own project.",
+			"title": "PanCode research: how it works and what is unmeasured",
+			"description": "How PanCode handles prompt caches, memory, workers, approvals and checks: the source files, the defaults, the limits, and the questions nobody has answered.",
 			"preview": "research"
 		},
 		"/docs.html": {

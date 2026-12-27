@@ -175,7 +175,7 @@
     "category": "Accounting",
     "title": "Can a check catch numerical drift?",
     "finding": "PanCode can flag a difference beyond your tolerance.",
-    "description": "Declare how far a result may drift before the edit, and PanCode compares solver output with your reference. A pass means agreement, not that the reference is right.",
+    "description": "Declare how far a result may drift, and PanCode compares solver output with your reference. A pass means agreement, not that the reference is right.",
     "state": "works",
     "time": "2 min",
     "author": "Anthony Kougkas",
