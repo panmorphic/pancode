@@ -5,11 +5,7 @@ import { asDirectoryPathBoundary, resolvePathBoundary, writeRootsCover } from ".
 import { canonicalizePath, createPathWalkMemo, type PathWalkMemo } from "../core/path-canonical.js";
 import type { DispatchDerivedGrants, DispatchRequest } from "../domains/dispatch/contract.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
-import {
-	DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT,
-	type DispatchPlanTaskView,
-	RESOLVED_DISPATCH_PLAN_ARGUMENT,
-} from "./dispatch-plan.js";
+import type { DispatchPlanTaskView } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchMode } from "./dispatch-types.js";
 
 /**
@@ -160,12 +156,9 @@ function requestNarrows(original: DispatchRequest, rewritten: DispatchRequest, m
 	});
 }
 
-/** Host-attached preparation keys, which are not part of the model's input. */
-const HOST_ARGUMENTS = new Set<string>([RESOLVED_DISPATCH_PLAN_ARGUMENT, DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]);
-
 /** The input arguments with every intent removed, a bare task string read as its object form. */
 function inputOutsideIntent(args: Record<string, unknown>): Record<string, unknown> {
-	const input = Object.fromEntries(Object.entries(args).filter(([key]) => !HOST_ARGUMENTS.has(key) && key !== "intent"));
+	const { intent: _batchIntent, ...input } = args;
 	if (Array.isArray(input.tasks)) {
 		input.tasks = input.tasks.map((entry: unknown) => {
 			if (typeof entry === "string") return { task: entry };

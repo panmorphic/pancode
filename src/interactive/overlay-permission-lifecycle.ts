@@ -3,7 +3,7 @@
 
 import { SESSION_CODE_CONSENT_RULE_ID, SHELL_EGRESS_RULE_ID } from "../core/views/approval-words.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
-import { operatorCallArgs, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { approvalRequestTask, mainApprovalRequestView } from "../session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { resolvePermission } from "../session-control/index.js";
@@ -103,7 +103,7 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 			const opened = deps.openPermissionOverlay(
 				view,
 				mainMutationInspector(call, view),
-				() => operatorCallArgs(call.args),
+				() => call.args,
 				advisory,
 				mainCountdowns.reader(meta.requestId),
 				undefined,
