@@ -1059,8 +1059,14 @@ export function createEngineFloor(
 			}
 			return null;
 		};
+		// A program's here-document may open the credential store, so this rule still reads one the others take as data.
+		const named = originalCommand === null ? null : withoutDataHeredocBodies(originalCommand, "paths");
+		const credentialReadings = [
+			...(ownedReadings ?? [command ?? ""]),
+			...(named === null || named === command ? [] : pinnedPancodeCommand(named).readings),
+		];
 		const credentials =
-			command === null ? credentialReadHit(call, callCwd, null, memo) : credentialHitFor(ownedReadings ?? [command], call);
+			command === null ? credentialReadHit(call, callCwd, null, memo) : credentialHitFor(credentialReadings, call);
 		if (credentials !== null) return held(floorMatch(credentials, "read"));
 		const raw = command === null || gitOnly ? null : yoloFloorRawCandidates(command);
 		if (raw?.overflow === true) {

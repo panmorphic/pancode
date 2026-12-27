@@ -84,7 +84,7 @@ const ROLE_OTHER_REDIRECTS: ReadonlySet<string> = new Set(["<", "<<", "<<<", "<&
  */
 export function bashOperandRoles(command: string): BashOperandRoles {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
-	command = withoutDataHeredocBodies(command);
+	command = withoutDataHeredocBodies(command, "paths");
 	const roles: BashOperandRoles = { reads: [], pathOperands: new Set(), opened: new Set(), writes: [], searches: [] };
 	const inner = inlineShellScript(command);
 	if (inner !== null && inner !== command) {

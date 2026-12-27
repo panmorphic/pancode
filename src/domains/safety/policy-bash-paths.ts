@@ -95,7 +95,7 @@ export function bashPathTokenCandidates(command: string): Array<{
 	const original = command;
 	const split = command.includes("<<") ? scanCredentialHeredocTokens(command) : null;
 	// C-22: a here-document that only copies its text names no file (row 287).
-	command = withoutDataHeredocBodies(command);
+	command = withoutDataHeredocBodies(command, "paths");
 	const candidates: ReturnType<typeof bashPathTokenCandidates> = [];
 	// `sh -c 'cat .env'` is one whitespace-bearing token below, skipped as prose,
 	// yet recognition judges exactly that inner script. Scan it as its own command.

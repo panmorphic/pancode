@@ -292,11 +292,12 @@ function mayRedefineHeredocCopier(command: string): boolean {
 
 /**
  * Who asks: the safety rails; the rules that judge a script where it is written (trust, damage patterns, hidden content), for
- * which a body copied into a file that can execute stays commands; or a
+ * which a body copied into a file that can execute stays commands; the secret-path rules, for which a program's body may
+ * name a file it opens, so only a copied one is data; or a
  * reading of what the call writes (a check's exit scope, the finish contract, a `>` in a body), which also takes a quoted
  * body as data unless a later step may run its copy ({@link mayRunHeredocOutputs}).
  */
-export type HeredocRule = "rails" | "scripts" | "writes";
+export type HeredocRule = "rails" | "scripts" | "paths" | "writes";
 
 /** Whether a step that is no plain reader names one of `files`, so it may run it. */
 function namedByAnotherStep(text: string, files: ReadonlyArray<string>): boolean {
@@ -325,7 +326,7 @@ export function dataHeredocBodies(command: string, rule: HeredocRule): HeredocBo
 	return data.filter((body) => {
 		if (written && body.quoted) return true;
 		// What a program prints is not its body, so only a step that names the file it went to counts.
-		if (body.reader === "program") return plain && !namedByAnotherStep(outside, body.copies);
+		if (body.reader === "program") return rule !== "paths" && plain && !namedByAnotherStep(outside, body.copies);
 		return copied && (rule !== "scripts" || !body.copies.some((copy) => isExecutableTrustTarget(copy, body.text)));
 	});
 }
