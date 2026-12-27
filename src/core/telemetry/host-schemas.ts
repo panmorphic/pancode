@@ -38,10 +38,6 @@ export function settingsFingerprintCommitment(hash: string): SettingsFingerprint
 	};
 }
 
-const lagPercentiles = Type.Array(Type.Object({ p: Type.Number({ minimum: 0, maximum: 100 }), ms: duration }, closed), {
-	maxItems: 64,
-});
-
 /** One user or extension hook execution, under the session, run and turn it ran for (#434). */
 export const HookRanSchema = Type.Object(
 	{
@@ -150,8 +146,6 @@ export const ProcessExitedSchema = Type.Object(
 	},
 	closed,
 );
-/** A live event the hub delivered, journaled only under research mode's bus-trace flag: its name, never its payload (#434). */
-export const BusTracedSchema = Type.Object({ event: Type.String({ minLength: 1, maxLength: 128 }) }, closed);
 /**
  * A scope's seal (#434): `head` is the journal's hash chain head before the seal line, `records` the number of chained
  * lines (segment headers included) that head covers, and the file lists name every journal segment and object of the
@@ -234,19 +228,6 @@ export const HealthSampledSchema = Type.Object(
 		rssBytes: count,
 		/** Every journal writer the process holds open: records queued now, and records they dropped since opening. */
 		writer: Type.Object({ queueDepth: count, dropped: count }, closed),
-	},
-	closed,
-);
-/** The same window's full lag distribution and heap, which research mode keeps beside health.sampled (#428, #434). */
-export const HealthSamplesCapturedSchema = Type.Object(
-	{
-		windowMs: duration,
-		/** The lag sampler's percentile curve; empty when no sample landed in the window. */
-		lagPercentiles,
-		/** The share of the window the event loop spent running callbacks, 0 to 1. */
-		eventLoopUtilization: Type.Number({ minimum: 0, maximum: 1 }),
-		heapUsedBytes: count,
-		externalBytes: count,
 	},
 	closed,
 );

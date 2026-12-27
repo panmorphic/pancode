@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { EventLoopUtilization } from "node:perf_hooks";
-import { createHistogram, performance as perf } from "node:perf_hooks";
+import { createHistogram } from "node:perf_hooks";
 import { takeLongestBlockingSpan } from "../../core/blocking-span.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import type { JournalHealth } from "./call-journal.js";
@@ -25,10 +24,6 @@ export function createHealthWindows(input: {
 	/** Every journal writer this process holds open, the process journal's own included. */
 	writers: () => ReadonlyArray<JournalHealth>;
 	record: (data: EventPayload<"health.sampled">) => void;
-	/** The window's full distribution, when the process journal's mode keeps health.samples_captured (#434). */
-	recordSamples?: (data: EventPayload<"health.samples_captured">) => void;
-	/** Whether health.samples_captured would be kept, so standard mode never assembles it. */
-	samplesWanted?: () => boolean;
 	windowMs?: number;
 }) {
 	const lag = createHistogram();
@@ -36,7 +31,6 @@ export function createHealthWindows(input: {
 	let windows: NodeJS.Timeout | undefined;
 	let lastTick = 0;
 	let windowStart = 0;
-	let utilization: EventLoopUtilization | undefined;
 	const stop = () => {
 		clearInterval(sampler);
 		clearInterval(windows);
@@ -45,10 +39,9 @@ export function createHealthWindows(input: {
 	const close = () => {
 		const now = performance.now();
 		const writers = input.writers();
-		const windowMs = now - windowStart;
 		const longest = takeLongestBlockingSpan();
 		input.record({
-			windowMs,
+			windowMs: now - windowStart,
 			...(lag.count > 0
 				? {
 						loopLag: {
@@ -66,18 +59,6 @@ export function createHealthWindows(input: {
 				dropped: writers.reduce((sum, health) => sum + health.dropped, 0),
 			},
 		});
-		const elu = perf.eventLoopUtilization(utilization);
-		utilization = perf.eventLoopUtilization();
-		if (input.recordSamples && (input.samplesWanted?.() ?? false)) {
-			const memory = process.memoryUsage();
-			input.recordSamples({
-				windowMs,
-				lagPercentiles: lag.count > 0 ? [...lag.percentiles].slice(0, 64).map(([p, value]) => ({ p, ms: ms(value) })) : [],
-				eventLoopUtilization: Math.min(1, Math.max(0, elu.utilization)),
-				heapUsedBytes: memory.heapUsed,
-				externalBytes: memory.external,
-			});
-		}
 		lag.reset();
 		windowStart = now;
 		if (!input.active()) stop();
@@ -89,7 +70,6 @@ export function createHealthWindows(input: {
 			lag.reset();
 			// A span from before sampling started belongs to no window.
 			takeLongestBlockingSpan();
-			utilization = perf.eventLoopUtilization();
 			lastTick = windowStart = performance.now();
 			sampler = setInterval(() => {
 				const tick = performance.now();

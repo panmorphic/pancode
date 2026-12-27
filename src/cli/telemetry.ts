@@ -30,14 +30,14 @@ lives in PanCode's state directory, never in the project. --revoke deletes
 it; content captured before that stays in the sessions that recorded it. --list
 shows every consent.
 
-prune lists, oldest first, the telemetry it would remove: session call journals
-and their objects past --days (90) or over --max-gib (1) in total, unreferenced
-run journals by the same rule, objects no record cites, and research content
-past --research-days (30) or over --research-max-gib (4). It never touches a
-live or locked session or run, a fork parent a kept child reads, or a run a
-kept journal references, and a session it cannot fully read keeps
-its objects. Research content expires before the records that cite it, which
-then read as missing.
+prune lists the telemetry it would remove: journals and their objects past
+--days (90) or over --max-gib (1) in total (process journals first, then runs
+no kept session references, sessions last, oldest first within each), objects
+no record cites, and research content past --research-days (30) or over
+--research-max-gib (4). It never touches a live or locked session or run, a
+fork parent a kept child reads, or a run a kept journal references, and a
+session it cannot fully read keeps its objects. Research content expires
+before the records that cite it, which then read as missing.
 The run ledger is not a telemetry journal and stays. Nothing
 is deleted without --apply, which re-checks each owner first and prints every
 file it removed.
