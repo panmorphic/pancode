@@ -13,11 +13,11 @@ import {
 	renderHubImportPlan,
 } from "../domains/interop/index.js";
 import { printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested, leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { type CommandSpec, leafSpec } from "./lib/help.js";
 import { leaves as hubLeaves } from "./specs/hub.js";
 
-const HELP = `pancode ${leafUsage(hubLeaves, "hub import")}
+const HELP = `pancode ${leafSpec(hubLeaves, "hub import").usage}
 
 Review and import a plugin or a bare skill from a local directory or a
 GitHub tree URL (https://github.com/owner/repo/tree/ref/path). A portable root
@@ -32,66 +32,21 @@ Imported packages keep foreign trust; --format (claude, claude-code, or codex)
 disambiguates when both hidden manifests exist. Source files are never changed.
 `;
 
-interface Parsed {
-	source?: string;
-	scope?: "user" | "project";
-	format?: "claude-code" | "codex";
-	dryRun: boolean;
-	json: boolean;
-	yes: boolean;
-}
-
-function parse(args: ReadonlyArray<string>): Parsed {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		yes: { kind: "boolean" },
-		"dry-run": { kind: "boolean" },
-		user: { kind: "boolean" },
-		project: { kind: "boolean" },
-		format: { kind: "value" },
-	});
-	if (!parsed.ok) throw new Error(parsed.message);
-	const { flags, positional } = parsed;
-	if (flags.user && flags.project) throw new Error("--user and --project are mutually exclusive");
-	const scope = flags.user ? "user" : flags.project ? "project" : undefined;
-	let format: "claude-code" | "codex" | undefined;
-	if (flags.format !== undefined) {
-		format =
-			flags.format === "claude" || flags.format === "claude-code"
-				? "claude-code"
-				: flags.format === "codex"
-					? "codex"
-					: undefined;
-		if (!format) throw new Error("--format requires claude or codex");
-	}
-	const sources = positional.filter((arg) => arg.length > 0);
-	if (sources.length > 1) throw new Error("hub import takes exactly one path or GitHub tree URL");
-	return {
-		...(sources[0] !== undefined ? { source: sources[0] } : {}),
+export async function runHubImport(args: ReadonlyArray<string>): Promise<number> {
+	const command = readCommand<CommandSpec>(leafSpec(hubLeaves, "hub import"), args, HELP);
+	if (typeof command === "number") return command;
+	const flags = command.flags as Record<string, string | boolean | undefined>;
+	const scope: "user" | "project" | undefined = flags.user ? "user" : flags.project ? "project" : undefined;
+	const parsed = {
+		source: (command.positional as readonly string[])[0] as string,
 		...(scope !== undefined ? { scope } : {}),
-		...(format !== undefined ? { format } : {}),
+		...(flags.format !== undefined
+			? { format: flags.format === "codex" ? ("codex" as const) : ("claude-code" as const) }
+			: {}),
 		dryRun: flags["dry-run"] === true,
 		json: flags.json === true,
 		yes: flags.yes === true,
 	};
-}
-
-export async function runHubImport(args: ReadonlyArray<string>): Promise<number> {
-	if (helpRequested(args)) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	let parsed: Parsed;
-	try {
-		parsed = parse(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (!parsed.source) {
-		process.stdout.write(HELP);
-		return 2;
-	}
 	const emit = (value: unknown): void => {
 		process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 	};
