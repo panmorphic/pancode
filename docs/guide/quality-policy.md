@@ -67,7 +67,7 @@ Rigor says what evidence a finished change needs. At `normal` an unverified chan
 
 ### What counts as validation without a quality policy
 
-- A recognized check command that passed after the last edit, through `verify` or `bash`. A command behind your own script counts when `safety.validationWrappers` names the script, for example `scripts/test-slot.sh`.
+- A recognized check command that passed after the last edit, through `verify` or `bash`. A command behind your own script counts when `safety.validationWrappers` names the script: an entry with a slash matches that path, a bare name such as `test-slot.sh` any path.
 - Every changed file ran with exit 0 after its last edit, such as `python clean.py`, or a notebook through `jupyter nbconvert --execute`, `jupyter execute` or `papermill`.
 - A [`limitation`](tool-usage.md#limitation-record-what-a-turn-could-not-verify).
 - Nothing is needed when only prose changed, or when the workspace has no check for the changed files.

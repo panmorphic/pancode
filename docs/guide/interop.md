@@ -119,6 +119,8 @@ pancode configure --interop
 /run antigravity Review the proposed parser change and its edge cases.
 ```
 
+### Sign in to agy: profile, own key and refusals
+
 - **Profile.** The recipe uses the login and conversations in `~/.gemini/antigravity-cli`. Other values of `--gemini-dir` and `--app-data-dir` in the entry's `args` select another profile. PanCode reads neither the login nor any credential, and keeps `agy` from updating itself during a run.
 - **Whose login.** An Antigravity login serves only its owner, so PanCode refuses to start `agy` when the profile folders or their sign-in files belong to another account or are writable for others. The message names the entry; for write permission the fix is `chmod go-w`. Windows has no such check.
 - **Not signed in.** The run ends with `acp_auth_required` and `Antigravity CLI answered <reason> for this profile; sign in once in a terminal with: <command>`. Run that command; it names the right profile.
@@ -198,7 +200,7 @@ What came from your own home (`~/.claude`, `~/.codex` and so on) is trusted by t
 
 ### Import one plugin or skill folder
 
-`pancode hub import <folder or GitHub tree URL>` does the same for a package you name, without looking for installed agents ([hub](panhub.md#import-a-plugin-made-for-claude-code-or-codex)). It is always `foreign`. `plugin.json` in the root wins; otherwise `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` is converted, and with both present you add `--format claude` or `--format codex`. A folder with only a `SKILL.md` becomes a package with one skill. When that skill needs its scripts, import refuses it: use `pancode hub package <folder>`, then `pancode hub install <folder>`.
+`pancode hub import <folder or GitHub tree URL>` does the same for a package you name, without looking for installed agents ([hub](panhub.md)). It is always `foreign`. `plugin.json` in the root wins; otherwise `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` is converted, and with both present you add `--format claude` or `--format codex`. A folder with only a `SKILL.md` becomes a package with one skill. When that skill needs its scripts, import refuses it: use `pancode hub package <folder>`, then `pancode hub install <folder>`.
 
 ## Inspect installed hosts
 

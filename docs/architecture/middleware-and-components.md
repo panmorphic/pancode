@@ -29,7 +29,7 @@ Reminders are visible request text in a `<system-reminder>` block or a note on a
 | `observer.task-board-reminder` | Once per session, when your request lists three or more steps | To plan them on the [task board](../guide/tool-usage.md#tasks-the-session-task-board) |
 | `nudge.turn-plan` | Your request lists two or more independent parts; once per session before the first edit | To dispatch the parts in parallel; which map calls to make first |
 | `observer.skills-reminder` | The ranking for your task changed | `[Skills]` with up to three matching skills and three gateway capabilities. Off with `--no-skills`. |
-| `observer.marketplace-offer` | A skill of the hub that is not installed fits the task | To [offer you the install](../guide/panhub.md#marketplace-offers) |
+| `observer.marketplace-offer` | A skill of the hub that is not installed fits the task | To [offer you the install](../guide/panhub.md) |
 | `observer.scoped-rules` | A `read`, `edit` or `write` touches a file a `.pancode/rules/` rule names | The rule when it is one or two lines, else where to read it. Workers get it too. |
 | `observer.sister-repository-rules` | First file call in another repository whose handbook is compiled | That repository's invariants |
 | `observer.claims-delivery`, `observer.claims-delivery-verify` | The task, a file call or a `verify` call touches a check with contested or superseded results | `[Claims]` with both sides, at most two checks at a time |
