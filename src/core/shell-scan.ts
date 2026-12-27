@@ -412,7 +412,10 @@ export function withoutBodies(command: string, bodies: ReadonlyArray<HeredocBody
 	return text;
 }
 
-/** The words and operators of `command` from `from` on, those of the here-document `bodies` left out at every depth. */
+/**
+ * The words and operators of `command` from `from` on, those of the here-document `bodies` left out. A substitution
+ * keeps the text of the bodies inside it, which only tell where it ends.
+ */
 export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody> = [], from = 0): ShellToken[] {
 	const tokens: ShellToken[] = [];
 	let current = "";
@@ -468,12 +471,11 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 	};
 	/** Take the text from `start` through the substitution between `open` and `close` into the word; its script. */
 	const appendScript = (start: number, open: number, close: number, kind: ShellWordSpanKind): string => {
-		const inside = bodies.filter((body) => body.start > open && body.end <= close);
-		const slice = withoutBodies(command.slice(0, close + 1), inside, true).slice(start);
+		const slice = command.slice(start, close + 1);
 		current += slice;
 		braceBuf += slice;
 		pushSpan(slice, kind);
-		const script = slice.slice(open + 1 - start, -1);
+		const script = command.slice(open + 1, close);
 		// `$((1 << 2))` shifts.
 		if (script.includes("<<") && !/^\(.*$/u.test(script))
 			scripts.push({ start: open + 1, end: close, opener: command[command[open] === "`" ? open : open - 1] ?? "" });

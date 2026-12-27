@@ -427,12 +427,27 @@ export function scanCredentialHeredocTokens(
 	if (bodies.length === 0) return null;
 	const data = new Set(dataHeredocBodies(command, "rails", true).map((body) => body.start));
 	const heads = new Set(bodies.flatMap((body) => body.head));
-	const top = scanShellText(command, bodies).filter((token) => !heads.has(token.start));
+	// A program's body in a substitution is blanked where it stands, but for what the shell runs in it.
+	let text = command;
+	const blank = (from: number, to: number): void => {
+		text = `${text.slice(0, from)}${" ".repeat(to - from)}${text.slice(to)}`;
+	};
+	for (const body of bodies.filter(({ nested, start }) => nested && data.has(start))) {
+		blank(body.head[0] ?? 0, body.headEnd);
+		let from = body.start;
+		for (const found of body.substitutions) {
+			blank(from, found.start);
+			from = found.start + found.text.length;
+		}
+		blank(from, body.end);
+	}
+	const flat = bodies.filter(({ nested }) => !nested);
+	const top = scanShellText(text, flat).filter((token) => !heads.has(token.start));
 	const outer = scanTokensDeep(top);
 	const inert: ShellToken[] = [];
 	for (const body of bodies) {
 		const isData = data.has(body.start);
-		if (isData && body.reader === "copied") continue;
+		if (isData ? body.reader === "copied" : body.nested) continue;
 		let text = body.text;
 		for (const sub of body.substitutions) text = text.replace(sub.text, " ".repeat(sub.text.length));
 		for (const chunk of isData ? text.split("\n") : [text]) {
