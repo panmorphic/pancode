@@ -27,7 +27,7 @@ import {
 	selectionMark,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import { renderSummaryMarkdown } from "../renderers/branch-summary.js";
+import { createMermaidMarkdownTransform } from "../renderers/mermaid.js";
 import { inlineImageRows } from "../renderers/tool-images.js";
 import {
 	emptyState,
@@ -40,6 +40,17 @@ import {
 	rule,
 } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
+
+const summaryMermaidTransform = createMermaidMarkdownTransform(pancodeTheme());
+const SUMMARY_MARKDOWN_OPTIONS = {
+	transform: (source: string, width: number) =>
+		/mermaid/iu.test(source) ? summaryMermaidTransform(source, width) : source,
+} as const;
+
+function renderSummaryMarkdown(markdown: string, width: number): string[] {
+	const body = new Markdown(markdown, 0, 0, markdownTheme(pancodeTheme()), undefined, SUMMARY_MARKDOWN_OPTIONS);
+	return [...body.render(Math.max(1, width))];
+}
 
 const LEFT_PANE_MIN_WIDTH = 36;
 const LEFT_PANE_MAX_WIDTH = 72;

@@ -40,8 +40,7 @@ interface FindCutPointOptions {
 /**
  * Scan backwards from `entryIndex` until we hit the user (or bashExecution)
  * message that opened the current turn. Returns -1 when no such start is
- * found inside the supplied window. `branchSummary` entries count as turn
- * starts because they replace the upstream history at a fork point.
+ * found inside the supplied window.
  */
 function findTurnStartIndex(entries: ReadonlyArray<SessionEntry>, entryIndex: number, startIndex = 0): number {
 	for (let i = entryIndex; i >= startIndex; i--) {
@@ -51,11 +50,7 @@ function findTurnStartIndex(entries: ReadonlyArray<SessionEntry>, entryIndex: nu
 }
 
 export function isTurnStart(entry: SessionEntry | undefined): boolean {
-	return (
-		entry?.kind === "branchSummary" ||
-		entry?.kind === "bashExecution" ||
-		(entry?.kind === "message" && entry.role === "user")
-	);
+	return entry?.kind === "bashExecution" || (entry?.kind === "message" && entry.role === "user");
 }
 
 /**
@@ -102,12 +97,10 @@ function isValidCutPoint(entry: SessionEntry): boolean {
 			return entry.customType !== HOST_INSERT_CUSTOM_TYPE;
 		case "bashExecution":
 		case "skillActivation":
-		case "branchSummary":
 		case "compactionSummary":
 			return true;
 		case "modelChange":
 		case "thinkingLevelChange":
-		case "fileEntry":
 		case "sessionInfo":
 		case "label":
 		case "protectedArtifact":
@@ -207,7 +200,6 @@ export function widenCutForBookkeeping(
 			prev.kind === "bashExecution" ||
 			prev.kind === "custom" ||
 			prev.kind === "skillActivation" ||
-			prev.kind === "branchSummary" ||
 			// Stop before a continuity record rather than widening onto it. The
 			// widening exists so bookkeeping rides with the retained suffix, but
 			// the cut index also names `firstKeptTurnId`, which becomes the new
@@ -233,7 +225,7 @@ export function widenCutForBookkeeping(
  * Find the cut point that keeps at least `keepRecentTokens` tokens in the
  * retained suffix. Never cuts at a `tool_result`. When walking forward from
  * the chosen cut would swallow non-message bookkeeping entries (modelChange,
- * thinkingLevelChange, fileEntry, sessionInfo), the cut is widened so those
+ * thinkingLevelChange, sessionInfo), the cut is widened so those
  * entries ride along with the suffix instead of being summarized.
  *
  * Small-session fallback: when the walker exhausts `entries` without ever
@@ -243,7 +235,7 @@ export function widenCutForBookkeeping(
  * populated sessions below the keep-recent window. PanCode's manual `/context compact`
  * expects to summarize whatever older history exists, so when no suffix
  * crosses the threshold the cut falls back to the newest turn start (user
- * message, bashExecution, or branchSummary). Sessions with only a single
+ * message or bashExecution). Sessions with only a single
  * turn still land the cut at index 0. `pre` stays empty and the caller
  * surfaces the honest "nothing to compact" notice.
  */

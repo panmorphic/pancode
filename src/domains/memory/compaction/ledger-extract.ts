@@ -54,10 +54,7 @@ export function findLatestCompactionIndex(entries: ReadonlyArray<SessionEntry>):
  */
 export function hasConversation(slice: ReadonlyArray<SessionEntry>): boolean {
 	return slice.some(
-		(entry) =>
-			(entry.kind === "message" && entry.role !== "checkpoint") ||
-			(entry.kind === "bashExecution" && entry.excludeFromContext !== true) ||
-			entry.kind === "branchSummary",
+		(entry) => entry.kind === "message" || (entry.kind === "bashExecution" && entry.excludeFromContext !== true),
 	);
 }
 
@@ -94,9 +91,8 @@ export function nativeSkipReason(input: CompactInput): "nothing-to-summarize" | 
 export function conversationMessages(slice: ReadonlyArray<SessionEntry>): number {
 	return slice.filter(
 		(entry) =>
-			(entry.kind === "message" && entry.role !== "checkpoint" && entry.role !== "tool_call") ||
-			(entry.kind === "bashExecution" && entry.excludeFromContext !== true) ||
-			entry.kind === "branchSummary",
+			(entry.kind === "message" && entry.role !== "tool_call") ||
+			(entry.kind === "bashExecution" && entry.excludeFromContext !== true),
 	).length;
 }
 
@@ -283,10 +279,6 @@ export function extractFileOps(entries: ReadonlyArray<SessionEntry>): FileOperat
 	const fileOps = createFileOps();
 	// Chained read, write and edit steps touch files the summary must name.
 	for (const entry of expandChainMessages(entries)) {
-		if (entry.kind === "fileEntry") {
-			recordFileOperation(fileOps, entry.operation, entry.path);
-			continue;
-		}
 		if (entry.kind === "compactionSummary") {
 			recordPriorFileOperations(entry.summary, (operation, filePath) => recordFileOperation(fileOps, operation, filePath));
 			continue;

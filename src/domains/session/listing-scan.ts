@@ -245,12 +245,6 @@ export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 			if (info.name !== undefined) {
 				result.name = info.name.trim();
 			}
-			if (info.targetTurnId && info.label !== undefined) {
-				const existing = result.labels.get(info.targetTurnId);
-				if (!existing || existing.timestamp <= info.timestamp) {
-					result.labels.set(info.targetTurnId, { label: info.label, timestamp: info.timestamp });
-				}
-			}
 		}
 		if (parsed.kind === "label") {
 			const label = parsed as LabelEntry;

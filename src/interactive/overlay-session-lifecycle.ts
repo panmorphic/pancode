@@ -434,9 +434,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					rescopeToBranch(session, turns, turnId);
 					// The transcript just shrank to the chosen turn; say why, and that nothing was lost.
 					const later = turns.some(
-						(entry) =>
-							entry.parentTurnId === turnId &&
-							(entry.kind === "message" || entry.kind === "compactionSummary" || entry.kind === "branchSummary"),
+						(entry) => entry.parentTurnId === turnId && (entry.kind === "message" || entry.kind === "compactionSummary"),
 					);
 					deps.notify(
 						"info",

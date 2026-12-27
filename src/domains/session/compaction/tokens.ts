@@ -19,7 +19,6 @@ import type { AgentMessage, Usage } from "../../../engine/types.js";
 import { estimateAgentMessageTokens } from "../context-accounting.js";
 import type {
 	BashExecutionEntry,
-	BranchSummaryEntry,
 	CompactionSummaryEntry,
 	CustomEntry,
 	MessageEntry,
@@ -135,13 +134,11 @@ function estimateCustom(entry: CustomEntry): number {
 		: 0;
 }
 
-function estimateSummary(entry: BranchSummaryEntry | CompactionSummaryEntry): number {
-	let tokens =
-		entry.kind === "compactionSummary" && entry.providerCheckpoint
-			? (entry.providerCheckpoint.replayInputTokens ?? entry.providerCheckpoint.outputTokens) +
-				ceilChars(entry.summary.length)
-			: ceilChars(entry.summary.length);
-	if (entry.kind !== "compactionSummary") return tokens;
+function estimateSummary(entry: CompactionSummaryEntry): number {
+	let tokens = entry.providerCheckpoint
+		? (entry.providerCheckpoint.replayInputTokens ?? entry.providerCheckpoint.outputTokens) +
+			ceilChars(entry.summary.length)
+		: ceilChars(entry.summary.length);
 	if (entry.userContext) tokens += ceilChars(entry.userContext.text.length + 40) + 4;
 	for (const skill of entry.skillContext?.skills ?? []) {
 		if (skill.requestText !== undefined) tokens += ceilChars(skill.requestText.length + 40) + 4;
@@ -153,7 +150,7 @@ function estimateSummary(entry: BranchSummaryEntry | CompactionSummaryEntry): nu
 
 /**
  * Estimate the token load of a single session entry. Non-context-bearing
- * kinds (modelChange, thinkingLevelChange, fileEntry, sessionInfo,
+ * kinds (modelChange, thinkingLevelChange, sessionInfo,
  * label, protectedArtifact, taskLedger, decisionLedger, workerRun) return 0 so they never
  * distort the context budget.
  */
@@ -167,12 +164,10 @@ export function estimateTokens(entry: SessionEntry): number {
 			return estimateCustom(entry);
 		case "skillActivation":
 			return ceilChars(JSON.stringify(entry.activation).length);
-		case "branchSummary":
 		case "compactionSummary":
 			return estimateSummary(entry);
 		case "modelChange":
 		case "thinkingLevelChange":
-		case "fileEntry":
 		case "sessionInfo":
 		case "label":
 		case "protectedArtifact":

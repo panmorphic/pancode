@@ -11,11 +11,8 @@ import type { MemoryConsumptionReceipt } from "../memory/contract.js";
  *
  * Non-message kinds and where they come from:
  *   - compactionSummary is produced by memory/compaction/compact.ts.
- *   - branchSummary is produced by the fork path.
  *   - bashExecution is produced by the editor bash path
  *     (interactive/editor-bash.ts).
- *   - fileEntry is consumed by the renderer, compaction, handoff, and
- *     evidence builders but has no in-tree producer.
  *   - handoffTransaction and continuityCommit are durable continuity records
  *     (CONTRACTS §3), validated by src/domains/session/continuity/validate.ts.
  *
@@ -315,20 +312,6 @@ export interface ThinkingLevelChangeEntry extends BaseSessionEntry {
 	requestedThinkingLevel?: string;
 }
 
-export interface FileEntryEntry extends BaseSessionEntry {
-	kind: "fileEntry";
-	path: string;
-	operation: "read" | "write" | "edit" | "create" | "delete";
-	bytes?: number;
-	hash?: string;
-}
-
-export interface BranchSummaryEntry extends BaseSessionEntry {
-	kind: "branchSummary";
-	fromTurnId: string;
-	summary: string;
-}
-
 /**
  * Why a compaction run fired. Persisted on CompactionSummaryEntry so post-mortem
  * tools can distinguish a threshold-driven shrink from a user-issued `/context compact`
@@ -560,16 +543,9 @@ export interface SessionInfoEntry extends BaseSessionEntry {
 	kind: "sessionInfo";
 	/** Optional human-readable session name. */
 	name?: string;
-	/**
-	 * When present, this entry labels an earlier turn. Readers scan
-	 * `sessionInfo` entries whose `targetTurnId` matches a turn id; the
-	 * last-wins `label` becomes that turn's display label in /tree.
-	 * Empty string clears the label.
-	 */
-	targetTurnId?: string;
-	label?: string;
 }
 
+/** The last label of a turn is its display label in /tree; an empty one clears it. */
 export interface LabelEntry extends BaseSessionEntry {
 	kind: "label";
 	targetTurnId: string;
@@ -903,8 +879,6 @@ export type SessionEntry =
 	| CustomEntry
 	| ModelChangeEntry
 	| ThinkingLevelChangeEntry
-	| FileEntryEntry
-	| BranchSummaryEntry
 	| CompactionSummaryEntry
 	| SessionInfoEntry
 	| LabelEntry
@@ -930,8 +904,6 @@ export const SESSION_ENTRY_KINDS = [
 	"custom",
 	"modelChange",
 	"thinkingLevelChange",
-	"fileEntry",
-	"branchSummary",
 	"compactionSummary",
 	"sessionInfo",
 	"label",
@@ -993,8 +965,7 @@ function hasBaseSessionEntryFields(v: Record<string, unknown>): boolean {
 	return isString(v.turnId) && isNullableString(v.parentTurnId) && isString(v.timestamp);
 }
 
-const MESSAGE_ROLES = ["user", "assistant", "tool_call", "tool_result", "system", "checkpoint"] as const;
-const FILE_OPERATIONS = ["read", "write", "edit", "create", "delete"] as const;
+const MESSAGE_ROLES = ["user", "assistant", "tool_call", "tool_result"] as const;
 const COMPACTION_TRIGGERS: readonly CompactionTrigger[] = ["auto", "force", "overflow", "step"];
 const TASK_LEDGER_STATUSES: readonly TaskLedgerStatus[] = ["pending", "active", "completed", "blocked", "cancelled"];
 const TASK_LEDGER_EVIDENCE_STATUSES: readonly TaskLedgerEvidenceStatus[] = [
@@ -1187,12 +1158,6 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 			return (
 				isString(v.thinkingLevel) && isOptionalBoolean(v.configurationInitial) && isOptionalString(v.requestedThinkingLevel)
 			);
-		case "fileEntry":
-			return (
-				isString(v.path) && isOneOf(v.operation, FILE_OPERATIONS) && isOptionalNumber(v.bytes) && isOptionalString(v.hash)
-			);
-		case "branchSummary":
-			return isString(v.fromTurnId) && isString(v.summary);
 		case "compactionSummary":
 			return (
 				(v.callIds === undefined || isStringArray(v.callIds)) &&
@@ -1212,7 +1177,7 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				(v.continuity === undefined || isContinuityCheckpointPayload(v.continuity))
 			);
 		case "sessionInfo":
-			return isOptionalString(v.name) && isOptionalString(v.targetTurnId) && isOptionalString(v.label);
+			return isOptionalString(v.name);
 		case "label":
 			return isString(v.targetTurnId) && isOptionalString(v.label);
 		case "protectedArtifact":

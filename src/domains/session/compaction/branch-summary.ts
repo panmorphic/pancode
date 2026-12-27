@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Branch summary builders.
- *
  * Deterministic text assembly for the compaction prompt. The summarization
  * model is asked to read a serialized conversation and emit a structured
  * checkpoint; serializing the conversation ourselves (rather than handing
@@ -95,8 +93,8 @@ function stringifyPreview(value: unknown): string {
 
 // Payload shapes are read through `message-projection.ts`, the one reader the
 // observation source shares: a string, `{ text }`, or `{ content: [...] }`.
-// Assistant thinking blocks are intentionally excluded from compaction and
-// branch summaries: reasoning text is high-volume internal scratchpad that
+// Assistant thinking blocks are intentionally excluded from compaction
+// summaries: reasoning text is high-volume internal scratchpad that
 // inflates compaction prompts without adding decisions absent from visible
 // replies and tool calls.
 
@@ -168,7 +166,7 @@ function toolResultText(entry: MessageEntry): string {
  * embedding inside a `<conversation>...</conversation>` block. Output is
  * stable for a given input. Tests rely on this determinism.
  *
- * Non-context-bearing kinds (modelChange, thinkingLevelChange, fileEntry,
+ * Non-context-bearing kinds (modelChange, thinkingLevelChange,
  * sessionInfo, protectedArtifact, taskLedger, decisionLedger, custom) are skipped: they never contribute
  * to the replayed LLM context, so summarizing them would waste tokens on
  * bookkeeping.
@@ -212,13 +210,6 @@ export function serializeConversation(
 					parts.push(`[Tool result]: ${skeleton ? signaturesOnly(skeleton, bodyMax, seen) : truncate(body, bodyMax, seen)}`);
 					break;
 				}
-				case "system":
-					if (text.length === 0) break;
-					parts.push(`[System]: ${text}`);
-					break;
-				case "checkpoint":
-					// Checkpoint markers are bookkeeping; do not inject into summaries.
-					break;
 			}
 			continue;
 		}
@@ -228,10 +219,6 @@ export function serializeConversation(
 			// nor its output may cross a model boundary through compaction.
 			if (entry.excludeFromContext === true) continue;
 			parts.push(`[Bash]: $ ${entry.command}\n${truncate(entry.output, bodyMax, index < seenBefore)}`);
-			continue;
-		}
-		if (entry.kind === "branchSummary") {
-			parts.push(`[Branch summary]: ${entry.summary}`);
 			continue;
 		}
 		if (entry.kind === "compactionSummary") {
@@ -244,7 +231,7 @@ export function serializeConversation(
 				`[Skill activation]: ${activation.name} source=${activation.source} hash=${activation.hash} path=${activation.filePath} triggeredBy=${activation.triggeredBy}`,
 			);
 		}
-		// custom, modelChange, thinkingLevelChange, fileEntry, sessionInfo,
+		// custom, modelChange, thinkingLevelChange, sessionInfo,
 		// protectedArtifact, taskLedger, decisionLedger, and workerRun do not
 		// project into the serialized conversation. Neither do handoffTransaction
 		// and continuityCommit: this is an allowlist, so transaction JSON can

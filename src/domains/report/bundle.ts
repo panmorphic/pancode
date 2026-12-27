@@ -266,7 +266,6 @@ function messageLine(
 	clean: (text: string) => string,
 ): Record<string, unknown> {
 	const projection = projectMessage(entry);
-	if (projection === null || entry.role === "system") return { omitted: entry.role };
 	const incomplete = projection.complete ? {} : { incomplete: true };
 	const material = projection.material;
 	switch (entry.role) {
@@ -308,8 +307,6 @@ function messageLine(
 				result: toolOutput ? clean(textOf(material.result)) : OMITTED_OUTPUT,
 				...incomplete,
 			};
-		default:
-			return { omitted: entry.role };
 	}
 }
 

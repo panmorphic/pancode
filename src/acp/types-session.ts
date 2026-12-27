@@ -172,15 +172,7 @@ export interface AcpWorkspaceView {
 	capturedAt: string;
 }
 
-type AcpTreeNodeKind =
-	| "user"
-	| "assistant"
-	| "tool_call"
-	| "tool_result"
-	| "system"
-	| "checkpoint"
-	| "compaction"
-	| "branch";
+type AcpTreeNodeKind = "user" | "assistant" | "tool_call" | "tool_result" | "compaction";
 
 export interface AcpSessionTree {
 	version: 1;
@@ -250,10 +242,7 @@ const wireBranchesTreeNodeKind = Type.Union([
 	Type.Literal("assistant"),
 	Type.Literal("tool_call"),
 	Type.Literal("tool_result"),
-	Type.Literal("system"),
-	Type.Literal("checkpoint"),
 	Type.Literal("compaction"),
-	Type.Literal("branch"),
 ]);
 
 export const AcpSessionTreeSchema = Type.Object(

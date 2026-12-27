@@ -212,8 +212,7 @@ export interface LiveContextEstimate {
  */
 export type ExpectedColdReason = CallSettled["cache"]["expectedColdReasons"][number];
 
-export type LiveContextUsage = ContextUsageSnapshot &
-	Pick<LiveBudgetView, "revision" | "inputSource" | "historical" | "breakdownSource">;
+export type LiveContextUsage = ContextUsageSnapshot & Pick<LiveBudgetView, "revision" | "inputSource" | "historical">;
 
 export interface TurnContext {
 	notifyMemoryCommit(
@@ -410,9 +409,8 @@ export interface TurnContext {
 	notePrewarm(prewarm: PrewarmStats): void;
 	/**
 	 * Drop per-session accounting. `branchAnchorTurnId` is the leaf the incoming
-	 * session's next turn parents under; it becomes the advisory branch identity,
-	 * which is why it is supplied only here. Ordinary appends advance the leaf
-	 * without re-arming an advisory; real navigation re-arms it.
+	 * session's next turn parents under; ordinary appends advance the leaf without
+	 * moving the anchor, which is why it is supplied only here.
 	 */
 	resetForSession(branchAnchorTurnId?: string | null): void;
 	navigationRevision(): number;
@@ -489,10 +487,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		read: callRepeatsAsRead(name, args, (tool) => deps.toolRegistry?.get(tool as ToolName)?.metadata),
 	});
 
-	// The live budget view and the identity that decides when an advisory
-	// re-arms. `branchAnchorTurnId` moves only on real branch navigation, so two
-	// tool batches advancing `state.lastTurnId` under the same branch keep one
-	// advisory epoch; `navigationEpoch` separates two visits to the same leaf id.
 	const budgetProducer = createLiveBudgetProducer();
 
 	// Cache-disturbance honesty (T3.3). Accumulate every known local-runtime
@@ -521,7 +515,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		lastUnsuccessfulBackgroundKey: null,
 		disposed: false,
 		currentContextSnapshot: null,
-		promptDigest: null,
 		overflowInputPin: null,
 		reconciledAnchor: null,
 		lastCompactionNoGain: false,
@@ -558,7 +551,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		noGainSummaryDigest: null,
 		branchAnchorTurnId: null,
 		navigationEpoch: 0,
-		noUsefulCutBasisKey: null,
 		resumedBudget: null,
 		runExpectedColdReasons: [],
 		nextAssistantColdReasons: [],

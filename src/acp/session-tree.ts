@@ -41,7 +41,7 @@ const optional = (text: string | undefined, maxBytes: number) => {
 
 /** True for a node a person can continue or fork from. */
 export function isSelectableTreeNode(kind: string): boolean {
-	return kind !== "compaction" && kind !== "branch";
+	return kind !== "compaction";
 }
 
 export function projectSessionTree(snapshot: TreeSnapshot): AcpSessionTree {
