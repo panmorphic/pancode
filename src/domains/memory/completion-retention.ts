@@ -3,7 +3,13 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { processAlive, processBirthToken } from "../../core/process-identity.js";
+import {
+	isOwnerIdentity,
+	type OwnerIdentity,
+	ownerIdentity,
+	ownerIsThisProcess,
+	ownerState,
+} from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { MEMORY_LESSON_SYSTEM_PROMPT } from "../prompts/memory-intervention.js";
@@ -44,11 +50,12 @@ export function retentionPath(stateDir: string, scope: MemoryCommitScope, source
 	return join(stateDir, "memory", "retention", `${observationDigest([scope.sessionId, source.revision])}.json`);
 }
 
+/** An extraction is one bounded model call; one this old whose process cannot be judged from here was interrupted. */
+const UNJUDGED_EXTRACTION_MS = 60 * 60_000;
+
 export function readRetention(
 	path: string,
-):
-	| (RetentionStatus & { ownerPid?: number; ownerBirthToken?: string | null; candidates?: readonly TaskMemoryEntry[] })
-	| null {
+): (RetentionStatus & { owner?: OwnerIdentity; candidates?: readonly TaskMemoryEntry[] }) | null {
 	try {
 		if (statSync(path).size > 32 * 1024) return null;
 		const value = JSON.parse(readFileSync(path, "utf8"));
@@ -75,11 +82,10 @@ export function readRetention(
 			value.phase = "pending";
 			value.reason = "transient-task-content";
 		}
+		const owner = isOwnerIdentity(value.owner) ? ownerState(value.owner) : "unknown";
 		if (
 			value.phase === "extracting" &&
-			(typeof value.ownerPid !== "number" ||
-				!processAlive(value.ownerPid) ||
-				(value.ownerBirthToken != null && processBirthToken(value.ownerPid) !== value.ownerBirthToken))
+			(owner === "gone" || (owner === "unknown" && !(Date.now() - Date.parse(value.at) < UNJUDGED_EXTRACTION_MS)))
 		) {
 			value.phase = "pending";
 			value.reason = "process-interrupted";
@@ -242,8 +248,7 @@ export async function retainCompletedTask(input: {
 			path,
 			JSON.stringify({
 				version: 1,
-				ownerPid: process.pid,
-				ownerBirthToken: processBirthToken(process.pid),
+				owner: ownerIdentity(),
 				...value,
 				sessionId: input.scope.sessionId,
 				sourceRefs: input.source.refs,
@@ -262,7 +267,13 @@ export async function retainCompletedTask(input: {
 			() => {
 				if (!input.isCurrent() && !release) return;
 				const current = readRetention(path);
-				if (current?.ownerPid !== process.pid || current.attempts !== attempts || current.phase !== "extracting") return;
+				if (
+					!current?.owner ||
+					!ownerIsThisProcess(current.owner) ||
+					current.attempts !== attempts ||
+					current.phase !== "extracting"
+				)
+					return;
 				write(value);
 			},
 			{ timeoutMs: 100, ...(release ? {} : { signal: input.signal }) },

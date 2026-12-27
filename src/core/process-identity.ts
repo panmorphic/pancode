@@ -201,12 +201,13 @@ export interface OwnerIdentity {
 /** The part of {@link OwnerIdentity} that says whose pid it is, for a record that names pid and birth token itself. */
 export type OwnerOrigin = Pick<OwnerIdentity, "host" | "env" | "pidNs" | "bootId">;
 
-export function ownerIdentity(): Required<OwnerIdentity> {
+/** The identity of this process, or of a local process it started. */
+export function ownerIdentity(pid = process.pid): Required<OwnerIdentity> {
 	return {
 		host: hostname(),
 		env: process.platform,
-		pid: process.pid,
-		birthToken: processBirthToken(),
+		pid,
+		birthToken: processBirthToken(pid),
 		pidNs: PID_NAMESPACE,
 		bootId: BOOT_ID,
 	};
