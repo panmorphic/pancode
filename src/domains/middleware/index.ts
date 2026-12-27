@@ -3,7 +3,7 @@
 export type { MiddlewareContract, MiddlewareHost, MiddlewareRegistrar } from "./contract.js";
 export { dialectToolNames, isUserHookDialect, type UserHookDialect } from "./hook-dialect.js";
 export type { HookReceipt, HookReceiptSink, UserHookCommandRunner, UserHookOrigin } from "./hooks.js";
-export { loadUserHooks, USER_HOOK_COMMAND_TIMEOUT_MAX_MS } from "./hooks.js";
+export { loadUserHooks, USER_HOOK_COMMAND_TIMEOUT_MAX_MS, userHookIssueText } from "./hooks.js";
 export {
 	type BuildUserHookRegistrationsResult,
 	buildUserHookRegistrations,

@@ -4,7 +4,7 @@ A `hooks.yaml` file runs a command, injects a reminder or applies an effect at a
 
 ## Add a hook: refuse a write before it runs
 
-Put this in `.pancode/hooks.yaml`. The file is a list of hooks, or a map with a `hooks` list.
+Put this in `.pancode/hooks.yaml`. The file is a list of hooks, or a map with a `hooks` list and `version: 1`. Without `version` it is version 1; a file with another version is refused whole, because it needs a newer PanCode.
 
 ```yaml
 - id: raw-data-is-read-only
@@ -87,6 +87,7 @@ One JSON object:
 
 | Field | Present |
 | --- | --- |
+| `version` | always, 1 |
 | `hook_event_name`, `cwd` | always |
 | `session_id`, `turn_id`, `run_id` | when known |
 | `tool_name`, `tool_input` | at the tool events |
