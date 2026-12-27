@@ -162,6 +162,6 @@ Each line is one JSON object `{"v":2,"type":...}`. The client starts with `hello
 
 ## Agent mail between sessions
 
-Sessions exchange messages and tasks through the `agents` tool. Who may write to whom, and when mail is read, is in [Tool usage](../guide/tool-usage.md); mail between machines is in [Fleet dispatch](../guide/fleet-dispatch.md#cross-session-agent-mail-workspace-sharing-and-task-watching).
+Sessions exchange messages and tasks through the `agents` tool. Who may write to whom, and when mail is read, is in [Tool usage](../guide/tool-usage.md); mail between machines is in [Fleet dispatch](../guide/fleet-dispatch.md#messages-between-sessions).
 
 Each session's mailbox is `<stateDir>/mailbox/<sessionId>/`, with `incoming/`, `claimed/`, `receipts/` and `owner.json`. It holds at most 256 unread messages, and receipts for 48 hours. The code is `src/lib/mailbox/`, `src/domains/agentives/` and `src/session-control/mail-delivery.ts`.

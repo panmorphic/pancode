@@ -34,7 +34,7 @@ Trust comes before rank: ranks 20 and 40 belong to other agents, are never trust
 
 ## Prompt templates: write your own slash command
 
-The path under the prompt folder without `.md` is the command, with `:` for each folder: `prompts/bugfix.md` is `/bugfix`, `prompts/lab/start.md` is `/lab:start`. A file named like a built-in command is ignored.
+To write a slash command, write a prompt file. Its path under the prompt folder without `.md` is the command, with `:` for each folder: `prompts/bugfix.md` is `/bugfix`, `prompts/lab/start.md` is `/lab:start`. A file named like a built-in command is ignored.
 
 ```md
 ---
@@ -189,7 +189,7 @@ Write standing wishes, such as language, length or notation, into `<configDir>/P
 
 ## Share archives
 
-`pancode archive` puts your own files into one JSON file and unpacks them elsewhere:
+`pancode archive` moves your prompts, skills, agents and settings to another machine, as one JSON file:
 
 ```bash
 pancode archive export --out project.pancode-share.json --project

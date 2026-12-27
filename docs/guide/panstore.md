@@ -112,7 +112,7 @@ store:
 ```
 
 - Leave `store.roots` and `store.placement` empty, and set `store.projectId` in the project.
-- The folder must exist. NFS must be mounted with `lookupcache=positive` or `lookupcache=none`. Otherwise allowed: ext2 to ext4, xfs, btrfs, zfs, f2fs, bcachefs, tmpfs. Anything else is refused as `unavailable` with the reason.
+- `store.shared.root` is an absolute path and may differ between hosts. The folder must exist. NFS must be mounted with `lookupcache=positive` or `lookupcache=none`. Otherwise allowed: ext2 to ext4, xfs, btrfs, zfs, f2fs, bcachefs, tmpfs. Anything else is refused as `unavailable` with the reason.
 - Replaced and removed blobs keep their space until `pancode store reclaim --yes`. Run it while nobody writes.
 
 Use this and not `store.roots` on a network disk: a local store does not check the disk, and a host that crashes leaves a `remote` lock.
@@ -131,7 +131,7 @@ store:
     pathStyle: true    # for MinIO and most own servers
 ```
 
-`pancode store login` asks for the secret key, tests it against the bucket and saves it. The service must refuse to overwrite with `If-None-Match` and list names in order; otherwise writes are refused as `unavailable`. As in a shared folder, `reclaim` frees space.
+`pancode store login` asks for the secret key, tests it against the bucket and saves it. `pancode store logout` removes it. The service must refuse to overwrite with `If-None-Match` and list names in order; otherwise writes are refused as `unavailable`. As in a shared folder, `reclaim` frees space.
 
 An S3 store cannot do: one file over 5 GiB, `adopt`, tags for workers on SSH hosts, and `store:` references an MCP server writes to.
 
