@@ -6,7 +6,6 @@ import { listStateDirectorySync, withinStateRoot } from "../../core/state-bounda
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import {
 	isTelemetryJournalFile,
-	telemetryProcessesDirectory,
 	telemetryRunsDirectory,
 	telemetrySessionsDirectory,
 } from "../../core/telemetry/paths.js";
@@ -59,15 +58,11 @@ function combineMemorySpendSummaries(
 	return combined;
 }
 
-/** Retained memory facts live in the session, run and process journals, including every rotated segment (#434). */
+/** Retained memory facts live in the session and run journals, including every rotated segment (#434). */
 export function readTaskMemorySpendSummary(stateDir: string = pancodeStateDir()): TaskMemorySpendSummary {
 	const directories: string[] = [];
 	let unreadableFiles = 0;
-	for (const root of [
-		telemetrySessionsDirectory(stateDir),
-		telemetryRunsDirectory(stateDir),
-		telemetryProcessesDirectory(stateDir),
-	]) {
+	for (const root of [telemetrySessionsDirectory(stateDir), telemetryRunsDirectory(stateDir)]) {
 		try {
 			// Scope directories are read through the state boundary; a symlinked or escaping one holds no spend (#434).
 			directories.push(

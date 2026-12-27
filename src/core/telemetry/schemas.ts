@@ -495,7 +495,7 @@ export const QuotaReadSchema = Type.Object(
 		/**
 		 * The local pseudonym of the provider's stable billing identity that keys a funding pool: a keyed hash under a
 		 * per-install key, never a raw account or selection id nor a rotating credential digest. Opaque here; who
-		 * derives it and how is the quota domain's. `account` above separates logins within one process journal.
+		 * derives it and how is the quota domain's. `account` above separates logins on one connection.
 		 */
 		accountPseudonym: Type.Optional(OpaqueIdSchema),
 		/**

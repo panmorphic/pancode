@@ -36,8 +36,8 @@ import { openCallJournalHealth } from "./call-journal.js";
 import { createConsentView } from "./consent.js";
 import type { SessionSpend, TelemetryContract, TelemetryRunReaderBinder, TelemetryView } from "./contract.js";
 import { createHealthWindows } from "./health-window.js";
-import type { ProcessJournal } from "./process-journal.js";
-import { createProcessJournal } from "./process-journal.js";
+import type { ProcessRecords } from "./process-records.js";
+import { createProcessRecords } from "./process-records.js";
 import { createTelemetryProjection } from "./projection.js";
 import { type RetentionPruners, sweepTelemetryDaily } from "./retention.js";
 import type { SessionCapture, TelemetrySessionOrigin } from "./session-journals.js";
@@ -204,7 +204,7 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 		string,
 		{ origin: TelemetrySessionOrigin; journal: CallJournal; stored: Promise<void> }
 	>();
-	// Health is the process's: one window per process into its own journal, never one per session (#434).
+	// Health is the process's: one window per process, never one per session (#434).
 	const healthWindows = createHealthWindows({
 		// The live session's writer stays open while idle, so sampling follows session activity, not open writers (C-18).
 		active: () => journals.busy(),
@@ -259,9 +259,9 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 			if (!stopping) healthWindows.start();
 		},
 	);
-	const telemetry = createLiveTelemetryModel({ stateDir: pancodeStateDir, process: () => processJournal });
-	// Every host that boots this domain (TUI, ACP, headless run, fleet) owns one process journal, opened lazily (#434).
-	let processJournal: ProcessJournal | undefined;
+	const telemetry = createLiveTelemetryModel({ stateDir: pancodeStateDir, process: () => processRecords });
+	// Every host that boots this domain (TUI, ACP, headless run, fleet) keeps one process's records (#434).
+	let processRecords: ProcessRecords | undefined;
 	// A change touching several effect kinds reaches each listener with one payload; it is one change (#434).
 	const recordedChanges = new WeakSet<object>();
 	const settingsChangeData = (
@@ -300,7 +300,7 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 		}
 	};
 	let sessionId: string | null | undefined;
-	/** With no session bound, this process's own calls are the spend; refreshed off the read path as its journal grows. */
+	/** With no session bound, this process's own calls are the spend; refreshed off the read path as they settle. */
 	let processSpend: SessionSpend = NOTHING_SPENT;
 	/**
 	 * Runs this process dispatched with no session, such as a standalone fleet run's steps. The process owns them, so
@@ -348,14 +348,10 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 		telemetry.bind(nextSessionId ?? null);
 		if (!nextSessionId)
 			void refreshProcessSpend().catch(() => {
-				// An unreadable process journal leaves the last known spend; the next admission reads it again (#434).
+				// An unreadable run journal leaves the last known spend; the next admission reads it again (#434).
 			});
 		projection.refresh();
 	};
-
-	// The status the host named before stopping its domains; every host that exits through them names one (#434).
-	let exitStatus: number | undefined;
-	const processExitStatus = (): number => exitStatus ?? (typeof process.exitCode === "number" ? process.exitCode : 0);
 
 	/** Retention runs on its own once a day, after boot settles and off every input path (#434). */
 	let sweepTimer: NodeJS.Timeout | undefined;
@@ -373,16 +369,11 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 				sweepTimer.unref();
 			}
 			try {
-				processJournal ??= createProcessJournal(
-					pancodeStateDir(),
-					() => writeDiagnostic("[pancode:telemetry] process journal unavailable; coverage is incomplete\n"),
-					() => {
-						const telemetry = config()?.get().telemetry;
-						return telemetry ? effectiveTelemetryCapture(telemetry, false) : STANDARD_CAPTURE;
-					},
+				processRecords ??= createProcessRecords(pancodeStateDir(), () =>
+					writeDiagnostic("[pancode:telemetry] machine records unavailable; quota and host history is incomplete\n"),
 				);
 			} catch {
-				// Another bundle in this process already owns the process journal; one per process (#434).
+				// Another bundle in this process already keeps the process's records; one per process (#434).
 			}
 			try {
 				preBind ??= holdUnboundTelemetry();
@@ -458,11 +449,9 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 			const closingSession = liveSession;
 			liveSession = null;
 			// Drain pre-existing pending records (such as an in-flight session.opened carrying a pre-bind hold) and
-			// release any remaining unbound hold while the process journal still accepts records.
+			// release any remaining unbound hold while the process still accepts records.
 			await Promise.all(pendingRecords);
 			detachPreBind()?.release(null);
-			// Session and process journals live in disjoint directories and closing/sealing sessions emits nothing to
-			// process scope, so they overlap while each scope keeps its RL-7 seal ordering.
 			const closeSessions = async () => {
 				if (closingSession) {
 					recordLifecycle(closingSession, "session.closed", { reason: "shutdown" });
@@ -470,9 +459,8 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 				}
 				await journals.closeAll();
 			};
-			// A process that recorded nothing process-scoped never opened a journal, and closing it writes nothing.
-			await Promise.all([closeSessions(), processJournal?.close(processExitStatus())]);
-			processJournal = undefined;
+			await Promise.all([closeSessions(), processRecords?.close()]);
+			processRecords = undefined;
 			telemetry.stop();
 			projection.stop();
 		},
@@ -494,14 +482,11 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 			return sessionCapture.current(origin);
 		},
 		read: telemetry,
-		setExitStatus(code) {
-			exitStatus = code;
-		},
 		async flush() {
 			// Records still acquiring a writer are queued too; each settles on its own and never rejects.
 			await Promise.all([...pendingRecords]);
 			await journals.flush();
-			await processJournal?.flush();
+			await processRecords?.flush();
 		},
 		recordResearchTrace(origin, agent, kind, data, preimage) {
 			if (stopping) return;

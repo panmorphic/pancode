@@ -111,7 +111,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 	const memoryTrace = createTaskMemoryTrace();
 	// The route the last resolved memory client would call, kept so the endpoint
 	// check and the cost row read the same resolution the step itself used.
-	// Each memory step is a journaled call, in its session's journal or the process journal (#434).
+	// Each memory step is a journaled call, in its session's journal, or this process's own without one (#434).
 	// The spend the scheduling gate admits paid requests against, so a memory
 	// step's projected cost meets the same ceiling chat and dispatch do.
 	const backgroundSessionSpendUsd = (): number =>

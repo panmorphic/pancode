@@ -728,7 +728,7 @@ the rules tier answers alone. Its default timeout is `context.memory.timeoutMs: 
 Each model step's calls are journaled under the `memory` agent role and shown
 as `memory steps` in `/usage`. `pancode usage report` reads the same journal
 records after the process exits. `/memory` folds the `memory.step_decided`
-records in the session, run and process journals: steps, tokens, model time,
+records in the session and run journals: steps, tokens, model time,
 and the proportion of steps that produced reminders.
 
 A step shares the resolved endpoint's request capacity. When known occupancy

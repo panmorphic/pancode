@@ -308,8 +308,8 @@ function loadReportHost(
 	deps: OverlayLifecycleRuntimeDeps,
 	transitions: ReturnType<typeof createOverlayTransitions>,
 ): Promise<import("./report-flow.js").ReportHost> {
-	return Promise.all([import("./report-flow.js"), import("../domains/telemetry/process-journal.js")]).then(
-		([{ createReportHost }, { telemetryProcessId }]) =>
+	return Promise.all([import("./report-flow.js"), import("../domains/telemetry/process-records.js")]).then(
+		([{ createReportHost }, { processHealthWindows }]) =>
 			createReportHost({
 				tui: deps.tui,
 				transitions,
@@ -336,7 +336,7 @@ function loadReportHost(
 				},
 				identitySettings: () => ({ connections: deps.app.getSettings?.().connections ?? [] }),
 				flushTelemetry: () => deps.app.telemetry.flush(),
-				telemetryProcess: () => telemetryProcessId(),
+				healthWindows: processHealthWindows,
 				...(deps.takeReportOffer ? { takeOffer: deps.takeReportOffer } : {}),
 			}),
 	);

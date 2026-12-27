@@ -7,7 +7,7 @@ import { recordResearchTrace, researchTraceAdmits } from "../../core/telemetry/r
 
 export type MemoryObservationEvent = MemoryObservationRecorded["event"];
 
-/** Structural observation decisions share the session or process journal (#434). */
+/** Structural observation decisions go to the session journal (#434). */
 export function observationEvent(
 	event: MemoryObservationEvent,
 	facts: Record<string, unknown>,

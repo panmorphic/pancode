@@ -450,9 +450,8 @@ async function runFleetTracked(
 	const config = loaded.getContract("config");
 	const safety = loaded.getContract("safety");
 	const scheduling = loaded.getContract("scheduling");
-	// The process journal records the status an early exit returns, as the settled run's exit does (#434).
 	const exitWith = async (code: number): Promise<number> => {
-		await host.stop({ exitCode: code });
+		await host.stop();
 		return code;
 	};
 	if (!dispatch || !agents || !safety) {
@@ -757,16 +756,9 @@ async function runFleetTracked(
 					},
 				});
 			},
-			async (settled) => {
+			async () => {
 				await beginDispatchDrain();
-				// The process journal records the status this command returns (#434).
-				await host.stop({
-					exitCode: settled.ok
-						? settledExitCode(settled.value.cleanRun)
-						: runSignal?.aborted
-							? settledExitCode(false)
-							: fleetFailureExitCode(settled.error),
-				});
+				await host.stop();
 			},
 			dispatch.drainAllowanceMs?.(),
 			undefined,

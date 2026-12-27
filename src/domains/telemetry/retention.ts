@@ -17,7 +17,6 @@ import {
 	telemetryBundlePath,
 	telemetryJournalFiles,
 	telemetryObjectsDirectory,
-	telemetryProcessesDirectory,
 	telemetryRoot,
 	telemetryRunsDirectory,
 	telemetrySealMarkerPath,
@@ -103,7 +102,7 @@ interface SessionTelemetry {
 	partial: boolean;
 }
 
-/** A run or process scope: its journal, sealed bundle and objects, kept or removed whole. */
+/** A run, or a process diary an earlier build left: its journal, sealed bundle and objects, kept or removed whole. */
 interface ScopeTelemetry {
 	kind: "run" | "process";
 	id: string;
@@ -418,12 +417,12 @@ export async function planTelemetryPrune(
 		}
 		return found.sort((a, b) => a.lastWriteMs - b.lastWriteMs);
 	};
-	// Every process opens its own journal, so they accumulate one per process like runs do (#434).
+	// Nothing writes or reads a process diary any more; the ones earlier builds left go first, whatever their age.
 	const others = [
-		...(await scopes("process", telemetryProcessesDirectory(stateDir))),
+		...(await scopes("process", join(telemetryRoot(stateDir), "process"))),
 		...(await scopes("run", telemetryRunsDirectory(stateDir))),
 	];
-	// Session content preimages count toward research; sealed runs and processes stay whole in the standard budget.
+	// Session content preimages count toward research; sealed runs stay whole in the standard budget.
 	const sessionBytes = (session: SessionTelemetry) =>
 		[...session.objects].reduce(
 			(sum, [id, file]) => sum + (CONTENT_SUBJECTS.has(session.refs.get(id) ?? "") ? 0 : file.bytes),
@@ -433,10 +432,11 @@ export async function planTelemetryPrune(
 		sessions.reduce((sum, session) => sum + sessionBytes(session), 0) +
 		others.reduce((sum, scope) => sum + scope.bytes, 0);
 
-	// Age retires every scope alike. Space comes first from process diaries, which hold no conversation's records, then from
-	// runs no kept conversation cites, and last from whole conversations, each with the runs only it cites.
+	// Age retires every scope alike. Space comes first from runs no kept conversation cites, and last from whole
+	// conversations, each with the runs only it cites.
 	const cutoff = nowMs - policy.days * DAY_MS;
-	const expired = (scope: { lastWriteMs: number }) => scope.lastWriteMs < cutoff;
+	const expired = (scope: { kind?: string; lastWriteMs: number }) =>
+		scope.kind === "process" || scope.lastWriteMs < cutoff;
 	const doomed = new Set<SessionTelemetry>();
 	const citers = new Map<string, SessionTelemetry[]>();
 	for (const session of sessions)

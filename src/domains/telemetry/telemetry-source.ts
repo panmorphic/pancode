@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync } from "node:fs";
-import { lstat } from "node:fs/promises";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { assertSafeId } from "../../core/safe-id.js";
 import {
@@ -19,8 +16,7 @@ import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import {
 	isTelemetryJournalFile,
 	telemetryJournalPath,
-	telemetryProcessDirectory,
-	telemetryProcessesDirectory,
+	telemetryMachinePath,
 	telemetryRunDirectory,
 	telemetryRunsDirectory,
 	telemetrySessionDirectory,
@@ -30,6 +26,8 @@ import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { CallJournalRead, JournalPosition } from "./call-journal.js";
 import { readCallJournal, readCallJournalSync } from "./call-journal.js";
+import type { FleetHostStateRecord, MachineRecord, QuotaReadRecord } from "./machine-records.js";
+import { readMachineRecords } from "./machine-records.js";
 import { readTelemetryObjectSync } from "./objects.js";
 import type { JournalSource, ProcessIdentity, SessionSource } from "./read-model-sources.js";
 import {
@@ -54,24 +52,19 @@ import { readTelemetryScopeFiles, readTelemetryScopeFilesSync } from "./seal.js"
 const MAX_LINEAGE = 32;
 
 type Io =
-	| { op: "journal"; directory: string; wanted?: readonly string[] }
+	| { op: "journal"; directory: string }
 	| { op: "text"; path: string }
 	| { op: "list"; path: string }
 	| { op: "exists"; path: string }
 	| { op: "mtime"; path: string }
-	| { op: "writtenSince"; paths: readonly string[]; since: number }
 	| { op: "scope"; directory: string }
 	| { op: "object"; directory: string; ref: ObjectRef };
 type Load<T> = Generator<Io, T, unknown>;
 /** Where the live model's seed cuts a journal directory it also follows; the CLI passes none and reads every byte. */
 export type JournalCut = (directory: string) => JournalPosition | undefined;
 
-/**
- * `wanted` names the only record kinds the caller reads from `records`; the asynchronous read skips decoding lines that
- * cannot be one (`readCallJournal`). The synchronous read keeps its incremental cache, which other readers share whole.
- */
-function* journal(directory: string, wanted?: readonly string[]): Load<CallJournalRead> {
-	return (yield { op: "journal", directory, ...(wanted !== undefined ? { wanted } : {}) }) as CallJournalRead;
+function* journal(directory: string): Load<CallJournalRead> {
+	return (yield { op: "journal", directory }) as CallJournalRead;
 }
 /** Null when the file cannot be read for any reason. */
 function* text(path: string): Load<string | null> {
@@ -87,14 +80,6 @@ function* exists(path: string): Load<boolean> {
 /** Last write time in epoch ms; null when the file cannot be stat'ed. */
 function* mtime(path: string): Load<number | null> {
 	return (yield { op: "mtime", path }) as number | null;
-}
-
-/**
- * The regular files, never symlinks, last written at or after `since`, stat'ed together. A filter only: it can skip
- * a path but never admits one, so it takes a plain lstat and leaves the state boundary to the read that follows.
- */
-function* writtenSince(paths: readonly string[], since: number): Load<ReadonlySet<string>> {
-	return (yield { op: "writtenSince", paths, since }) as ReadonlySet<string>;
 }
 
 /** A scope directory's files for its seal verdict; null when the directory cannot be read. */
@@ -153,18 +138,6 @@ function performSync(stateDir: string, io: Io): unknown {
 			return withinStateRoot(stateDir, io.path);
 		case "mtime":
 			return statStatePathSync(stateDir, io.path)?.mtimeMs ?? null;
-		case "writtenSince":
-			return new Set(
-				io.paths.filter((path) => {
-					try {
-						const stats = lstatSync(path);
-						return stats.isFile() && stats.mtimeMs >= io.since;
-					} catch {
-						// Missing: nothing written since.
-						return false;
-					}
-				}),
-			);
 	}
 }
 
@@ -183,7 +156,7 @@ async function performAsync(stateDir: string, io: Io, upTo: JournalCut | undefin
 			}
 		case "journal":
 			return (await withinStateRootAsync(stateDir, io.directory))
-				? readCallJournal(io.directory, io.wanted, upTo && (() => upTo(io.directory)))
+				? readCallJournal(io.directory, undefined, upTo && (() => upTo(io.directory)))
 				: { ...EMPTY_READ };
 		case "text":
 			return readStateFile(stateDir, io.path).then(
@@ -196,17 +169,6 @@ async function performAsync(stateDir: string, io: Io, upTo: JournalCut | undefin
 			return withinStateRootAsync(stateDir, io.path);
 		case "mtime":
 			return (await statStatePath(stateDir, io.path))?.mtimeMs ?? null;
-		case "writtenSince": {
-			const written = await Promise.all(
-				io.paths.map((path) =>
-					lstat(path).then(
-						(stats) => (stats.isFile() ? stats.mtimeMs : null),
-						() => null,
-					),
-				),
-			);
-			return new Set(io.paths.filter((_, index) => (written[index] ?? -1) >= io.since));
-		}
 	}
 }
 
@@ -345,30 +307,13 @@ function* loadSession(
 	};
 }
 
-const PROCESS_ID = /^prc_[0-9a-f-]+$/u;
-const QUOTA_KINDS = ["quota.read"] as const;
-const HOST_STATE_KINDS = ["host.state_changed"] as const;
+/** This machine's quota readings and host states, in the order they were written (#434). */
+function* machineRecords(stateDir: string): Load<MachineRecord[]> {
+	return readMachineRecords(Buffer.from((yield* text(telemetryMachinePath(stateDir))) ?? ""));
+}
 
-/**
- * The quota readings this host's process journals hold, oldest journal first. A quota window belongs to the account,
- * so the process that saw it journals it; `since` skips a journal last written before it (#434).
- */
-function* hostQuotaRecords(stateDir: string, since: number | null): Load<TelemetryRecord[]> {
-	const host = hostname();
-	const records: TelemetryRecord[] = [];
-	const directories = ((yield* list(telemetryProcessesDirectory(stateDir))) ?? [])
-		.filter((name) => PROCESS_ID.test(name))
-		.sort()
-		.map((name) => telemetryProcessDirectory(stateDir, name));
-	// One batched stat, not a boundary check per journal: a host keeps hundreds, and most predate the window.
-	const recent = since === null ? null : yield* writtenSince(directories.map(telemetryJournalPath), since);
-	for (const directory of directories) {
-		if (recent !== null && !recent.has(telemetryJournalPath(directory))) continue;
-		// Reads only `records`, and of them only quota.read with its origin, which is all `QUOTA_KINDS` keeps exact.
-		for (const { record, origin } of (yield* journal(directory, QUOTA_KINDS)).records)
-			if (record.k === "quota.read" && origin.host === host) records.push(record);
-	}
-	return records;
+function* hostQuotaRecords(stateDir: string): Load<QuotaReadRecord[]> {
+	return (yield* machineRecords(stateDir)).filter((record) => record.k === "quota.read");
 }
 
 /** The account readings recorded while the session ran: from its first record to its close, or until now (#434). */
@@ -378,55 +323,23 @@ function* withAccountQuota(stateDir: string, load: Load<SessionSource | null>): 
 	const window = sessionAccountQuotaWindow(spanRecords(source.journal.records));
 	if (!window) return source;
 	const { from, to } = window;
-	const accountQuota = (yield* hostQuotaRecords(stateDir, from)).filter((record) => {
+	const accountQuota = (yield* hostQuotaRecords(stateDir)).filter((record) => {
 		const at = Date.parse(record.t);
 		return at >= from && at <= to;
 	});
 	return accountQuota.length > 0 ? { ...source, accountQuota } : source;
 }
 
-/** This host's journaled quota readings, for the live quota view's seed (#434); `since` as in `hostQuotaRecords`. */
-export function loadHostQuotaRecordsAsync(stateDir: string, since: number | null = null): Promise<TelemetryRecord[]> {
-	return runAsync(stateDir, hostQuotaRecords(stateDir, since));
+/** This machine's quota readings, for the live quota view's seed (#434). */
+export function loadHostQuotaRecordsAsync(stateDir: string): Promise<QuotaReadRecord[]> {
+	return runAsync(stateDir, hostQuotaRecords(stateDir));
 }
 
-export type FleetHostStateRecord = Extract<TelemetryRecord, { k: "host.state_changed" }>;
-
-function* localFleetHostStateRecords(stateDir: string): Load<FleetHostStateRecord[]> {
-	const host = hostname();
-	const records: FleetHostStateRecord[] = [];
-	const directories = ((yield* list(telemetryProcessesDirectory(stateDir))) ?? [])
-		.filter((name) => PROCESS_ID.test(name))
-		.sort()
-		.map((name) => telemetryProcessDirectory(stateDir, name));
-	for (const directory of directories) {
-		for (const { record, origin } of (yield* journal(directory, HOST_STATE_KINDS)).records) {
-			if (record.k === "host.state_changed" && origin.host === host) records.push(record);
-		}
-	}
-	records.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
-	return records;
-}
-
-/** This host's persisted host state transitions across process journals, oldest first. */
+/** This machine's host state transitions, oldest first. */
 export function loadLocalFleetHostStateRecords(stateDir: string): FleetHostStateRecord[] {
-	return runSync(stateDir, localFleetHostStateRecords(stateDir));
-}
-
-/** One process journal: the calls its process made with no session or run (#434). */
-function* loadProcess(stateDir: string, processId: string): Load<JournalSource> {
-	assertSafeId(processId, "process");
-	const directory = telemetryProcessDirectory(stateDir, processId);
-	try {
-		return journalSourceFromRead(yield* journal(directory), yield* exists(telemetryJournalPath(directory)));
-	} catch {
-		// An unreadable process journal stays visible as unknown coverage (#434).
-		return { present: false, records: [], modes: [], skipped: 1, damaged: 0 };
-	}
-}
-
-export function loadProcessTelemetrySourceAsync(stateDir: string, processId: string): Promise<JournalSource> {
-	return runAsync(stateDir, loadProcess(stateDir, processId));
+	return runSync(stateDir, machineRecords(stateDir))
+		.filter((record) => record.k === "host.state_changed")
+		.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
 }
 
 export function loadRunTelemetrySource(stateDir: string, runId: string): JournalSource {
@@ -649,7 +562,6 @@ function windowSession(source: SessionSource, from: number, to: number): Session
 	}
 	return {
 		sessionId: source.sessionId,
-		...(source.processId === undefined ? {} : { processId: source.processId }),
 		journal: {
 			...source.journal,
 			// A reference to a run the window leaves out would read as an unreadable run.
@@ -792,18 +704,6 @@ function* loadRepo(stateDir: string, window: RepoTelemetryWindow): Load<RepoTele
 			const source = yield* loadSession(stateDir, sessionId, null, new Set(), false);
 			if (!source) continue;
 			for (const runId of source.runs.keys()) referenced.add(runId);
-			sessions.push(windowSession(source, from, to));
-		}
-	}
-	// A call no session or run owned lives in its process's journal and belongs to no workspace, so only the
-	// every-workspace window counts it, as its own sessionless source (#434).
-	if (window.cwdHash === null) {
-		const processes = telemetryProcessesDirectory(stateDir);
-		for (const processId of ((yield* list(processes)) ?? []).filter((name) => PROCESS_ID.test(name)).sort()) {
-			if ((yield* newestWrite(join(processes, processId), isTelemetryJournalFile)) < from) continue;
-			const journal = yield* loadProcess(stateDir, processId);
-			if (!journal.records.some(isCall)) continue;
-			const source: SessionSource = { sessionId: processId, processId, journal, runs: new Map(), parent: null };
 			sessions.push(windowSession(source, from, to));
 		}
 	}

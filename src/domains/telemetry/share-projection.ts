@@ -354,7 +354,6 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 	},
 	"run.sealed": SEAL,
 	"session.sealed": SEAL,
-	"process.sealed": SEAL,
 	"share.sealed": { ...SEAL, profile: "keep" },
 	"quota.read": {
 		...keep(

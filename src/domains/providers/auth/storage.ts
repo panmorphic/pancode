@@ -789,7 +789,7 @@ export class AuthStorage {
 		} finally {
 			const before = held?.type === "oauth" ? held.updatedAt : undefined;
 			// The refresh belongs to the session or run whose async context ran it; one outside any, such as model
-			// discovery refreshing a launch credential, is a process fact and lands in the process journal (#434).
+			// discovery refreshing a launch credential, is recorded nowhere (#434).
 			try {
 				telemetryHub().emit("auth.refreshed", {
 					provider: providerId,

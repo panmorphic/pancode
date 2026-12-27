@@ -107,7 +107,7 @@ reader. Evidence and memory semantics are in [evidence-and-memory.md](evidence-a
 
 ### Sealed telemetry scopes
 
-A telemetry scope's journal is hash chained line by line, and closing the scope appends a `session.sealed`, `run.sealed` or `process.sealed` record over the chain head and writes `bundle.json` beside it ([seal.ts](../../src/domains/telemetry/seal.ts)). The chain is unkeyed: it catches corruption and edits that leave it stale, not a writer who rewrites the journal and recomputes every link.
+A telemetry scope's journal is hash chained line by line, and closing the scope appends a `session.sealed` or `run.sealed` record over the chain head and writes `bundle.json` beside it ([seal.ts](../../src/domains/telemetry/seal.ts)). The chain is unkeyed: it catches corruption and edits that leave it stale, not a writer who rewrites the journal and recomputes every link.
 
 `verifyTelemetryScope` checks, in order:
 1. `bundle.json` is a version 1 `pancode.telemetry.bundle`; a scope without one is unsealed, not failed.
