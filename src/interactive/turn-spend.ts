@@ -316,8 +316,11 @@ export function turnSpend(
 		cost: contributed(usd) && usd.display !== COST_NOT_MEASURED ? usd.display : null,
 		coverage: unknownCalls > 0 || skipped > 0 ? usageCoverageLabel(unknownCalls, skipped) : null,
 		// `usage not measured` only when no call measured anything; a call cancelled in its first-token wait is one of those.
+		// A live turn can close before the view holds its call's amounts, and a call still open there says nothing yet.
 		coverageNote:
-			tokens !== null || (unknownCalls === 0 && !contributed(input) && !contributed(output))
+			tokens !== null ||
+			(unknownCalls === 0 && !contributed(input) && !contributed(output)) ||
+			(scope === "session" && view.calls({ turnIds: [turnId] }).calls.some((call) => call.settledAt === null))
 				? neverSentNote
 				: USAGE_NOT_MEASURED_NOTE,
 		tokens,
