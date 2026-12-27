@@ -9,13 +9,20 @@
 import { performance } from "node:perf_hooks";
 
 import { trackCallFetch } from "../../core/call-failure.js";
+import {
+	gitCommitAttributionEnabled,
+	withManagedGitCommitAttributionEnvironment,
+} from "../../core/git-commit-attribution.js";
 import { applyModelAdmission, type ModelAdmissionEvent } from "../../core/model-admission.js";
+import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { telemetryCaptures } from "../../core/telemetry/producer.js";
+import { runInOwnTurn } from "../../core/timers.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
+import { createSafetyPolicyEngine } from "../../domains/safety/policy-engine.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../domains/telemetry/call-facts.js";
 import { enginePinnedPrefix, providerFallbackOf } from "../../engine/agent.js";
@@ -32,7 +39,7 @@ import {
 } from "../../engine/provider-payload.js";
 import { isStreamProgressEvent } from "../../engine/stream-idle.js";
 import type { AgentMessage } from "../../engine/types.js";
-import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
+import { terminalFailureFromAssistantMessage, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import { prefixBlocksOf, prefixSince } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
 import type { CallTelemetry } from "./calls.js";
@@ -90,6 +97,25 @@ export function finalizeAttempt(
 
 /** The send takes a few milliseconds and several turns of the event loop; no model answers sooner than this. */
 const PREFIX_CAPTURE_DELAY_MS = 25;
+
+let commandReady = false;
+
+/**
+ * The first command of a process stands still for what git says of the repository, and for admission, whose code has not
+ * run yet. Both have their turn while the model thinks. The engine that judges `ls` goes with its verdict: the session's
+ * own would compile the operator's path rules now instead of at the command.
+ */
+async function readyForCommand(): Promise<void> {
+	try {
+		const enabled = gitCommitAttributionEnabled(process.env);
+		withManagedGitCommitAttributionEnvironment(buildSafeToolEnv(), { enabled });
+		const scope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true } as const;
+		const call = { tool: ToolNames.Bash, args: { command: "ls" } };
+		await runInOwnTurn(() => createSafetyPolicyEngine().evaluate(call, undefined, scope));
+	} catch {
+		// The command asks for itself.
+	}
+}
 
 type TranscriptStreamFn = NonNullable<NonNullable<Parameters<TurnRuntimeDeps["createAgent"]>[0]>["transcriptStreamFn"]>;
 
@@ -221,6 +247,10 @@ export function createTranscriptStream(
 					},
 				};
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
+				if (!commandReady && toolNamesFromAgentState(scope.localRuntime.agent.state.tools).includes(ToolNames.Bash)) {
+					commandReady = true;
+					setTimeout(readyForCommand, PREFIX_CAPTURE_DELAY_MS).unref();
+				}
 				if (attempt) {
 					const generation = context.cacheGeneration?.() ?? 0;
 					// Settlement owns baseline invalidation; send only needs to exclude reasons from the old generation.
