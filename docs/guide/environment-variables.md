@@ -2,7 +2,7 @@
 
 Every variable PanCode reads, with its default and effect. A variable changes one process and what it starts; lasting choices belong in `settings.yaml` ([Settings](configuration-and-connections.md#settings-inventory)). For a variable that is a switch, `1` turns it on unless the row says otherwise. Installer variables are in [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables).
 
-## Where PanCode keeps its files
+## Folders: PANCODE_HOME, PANCODE_CONFIG_DIR, PANCODE_PACKAGE_ROOT and others
 
 `pancode paths` prints the result. `PANCODE_*_DIR` wins over `PANCODE_HOME`, which wins over the system's own variables ([xdg.ts](../../src/core/xdg.ts)).
 
@@ -20,7 +20,7 @@ Every variable PanCode reads, with its default and effect. A variable changes on
 
 With PanCode's folders in their default places it reads the quota of Claude Code, Codex, Copilot and Antigravity. When any folder is moved, it reads an agent's quota only if that agent's own variable is set: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `ANTIGRAVITY_HOME`.
 
-## Updates, downloads and analytics
+## Updates, downloads and analytics: PANCODE_VERSION and others
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ With PanCode's folders in their default places it reads the quota of Claude Code
 | `PANCODE_CLAUDE_SDK_DIR` | unset | A prepared folder that contains `node_modules/@anthropic-ai/claude-agent-sdk`. PanCode then uses no other copy. |
 | `PANCODE_PRODUCT_ANALYTICS` | off | `1` allows, `0` forbids product analytics for one command. `DO_NOT_TRACK` wins over `1`. This build has no collector and sends nothing. |
 
-## Safety and tools
+## Safety and tools: PANCODE_SANDBOXED, PANCODE_FORCE_COMPACT, PANCODE_AUTONOMY_CEILING and others
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ PanCode sets these two for the commands it runs, so a `pancode` started there ca
 | `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` | | Not passed to the GitHub Copilot runtime, which uses its own sign-in. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`, `ANTIGRAVITY_HOME`, `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG` | each agent's own | Where that agent keeps its files ([Interoperability](interop.md)). |
 
-## Terminal
+## Terminal: PANCODE_SCREEN_READER, PANCODE_THEME and others
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ PanCode sets these two for the commands it runs, so a `pancode` started there ca
 
 PanCode recognizes the terminal, multiplexer and editor around it from `TERM`, `COLORTERM`, `COLORFGBG`, `TERM_PROGRAM`, `TERMINAL_EMULATOR`, `WT_SESSION`, `ZELLIJ`, `TMUX`, `STY`, `ZED_TERM`, `SSH_CONNECTION`, `SSH_TTY`, `CURSOR_TRACE_ID`, `VSCODE_IPC_HOOK_CLI`, `VSCODE_GIT_ASKPASS_NODE`, `VSCODE_GIT_ASKPASS_MAIN` and `VSCODE_CWD`. Inside your own herdr (`HERDR_ENV`, `HERDR_SOCKET_PATH`, `HERDR_PANE_ID`) it reports its state there; the commands it runs do not get these.
 
-## Diagnostics
+## Diagnostics: PANCODE_TIMING, PANCODE_PROVIDER_DUMP_PATH and others
 
 | Variable | Effect |
 | --- | --- |

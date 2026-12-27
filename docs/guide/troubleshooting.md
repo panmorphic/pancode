@@ -14,7 +14,7 @@ Run `pancode doctor` first. Every row that needs you names its command, and `pan
 | One worker run: record, transcript, diagnostics | `pancode fleet view <runId>` |
 | Whether stored telemetry is intact | `pancode telemetry verify <session>`, `pancode telemetry doctor` |
 
-## PanCode does not start
+## PanCode does not start: Node.js, settings.yaml, no model connection or no chat model
 
 | Message or symptom | Fix |
 | --- | --- |
@@ -159,9 +159,9 @@ Exit codes are in [Exit codes and output](exit-codes-and-output.md).
 | `pancode run: timed out after <N>s (--timeout)` (exit 124) | Raise `--timeout` or split the task. |
 | `<flag> is a global option and must come before the subcommand: pancode <flag> <command> ...` (exit 2) | Move it: `pancode --api-key <key> run ...`. The opposite holds for `--autonomy`, `--allow-tools`, `--deny-tools` and `--delegate-tools`, which stand after `run` or `acp`. |
 
-## A dispatched worker fails
+## A dispatched worker fails: result_contract_invalid, result_contract_exhausted and others
 
-`pancode fleet view <runId>` shows the record. These outcome codes are final and are not retried by themselves, except where the row says so; more codes are in [Exit codes and output](exit-codes-and-output.md#worker-failure-outcomes-exit-1-no-automatic-retry).
+`pancode fleet view <runId>` shows the record. These outcome codes are final and are not retried by themselves, except where the row says so; more codes are in [Exit codes and output](exit-codes-and-output.md).
 
 | Code or message | Meaning and fix |
 | --- | --- |
