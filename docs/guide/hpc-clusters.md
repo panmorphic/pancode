@@ -280,7 +280,7 @@ home is on.
   holder's lock by mistaking it for a host process, and the reverse. A lock left by a container that has exited, or held where the kernel
   does not report namespace pids (before Linux 4.1, as on EL7), is taken
   over once it is 30 seconds old. Other records PanCode keeps on the home
-  (session ownership, worker slot leases, the store lock, update and build
+  (session ownership, the store lock, update and build
   locks) still compare plain pids,
   so do not share one home between the host and such a container: give the
   container its own `PANCODE_HOME`, or run it without `--pid` and
