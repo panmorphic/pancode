@@ -10,6 +10,13 @@ import {
 import { failedChecks, gateVerdict, sealedReport } from "../domains/dispatch/gate-verdict.js";
 import { unavailableHostChecks } from "../domains/dispatch/host-verification-note.js";
 import {
+	contractReportOf,
+	passedReportKind,
+	records,
+	sealedReportAnswer,
+	strings,
+} from "../domains/dispatch/report-words.js";
+import {
 	responseModelIdWords,
 	runModelRoutingLabel,
 	runResponseModelIdObservationLabel,
@@ -18,20 +25,6 @@ import type { RunResult, SafetyBlockedAttempt } from "../domains/dispatch/types.
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { holdCutOffText, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import type { RunCompletionV2 } from "./modes/run-json-schema-v2.js";
-
-function strings(value: unknown): string[] {
-	return Array.isArray(value)
-		? value.filter((item): item is string => typeof item === "string" && item.trim() !== "")
-		: [];
-}
-
-function records(value: unknown): Record<string, unknown>[] {
-	return Array.isArray(value)
-		? value.filter(
-				(item): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item),
-			)
-		: [];
-}
 
 /**
  * Checks that ran and failed, which print under Failed checks rather than as unverified: a code step's checks that
@@ -152,82 +145,6 @@ export function sealedFactsNotVerified(facts: ReadonlyArray<string>): string {
 }
 
 /**
- * The report a run's final text is the JSON of when the host sealed none: a run that failed after its worker replied
- * keeps no structured report, though its reply conformed to the contract the validator source id names, so its words
- * are read the same way a succeeded run's are (fleet finding 7). Undefined when the text is not that report.
- */
-export function contractReportOf(
-	text: string,
-	contract: { sourceId: string; conformance: string } | null | undefined,
-): { kind: string; data: Record<string, unknown> } | undefined {
-	if (contract?.conformance !== "pass") return undefined;
-	const kind = /^agent-result-contract:([^:]+):/u.exec(contract.sourceId)?.[1];
-	if (kind === undefined) return undefined;
-	try {
-		const data: unknown = JSON.parse(text.trim());
-		return data !== null && typeof data === "object" && !Array.isArray(data)
-			? { kind, data: data as Record<string, unknown> }
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/**
- * A sealed report in the words it holds, or `text` as it is when nothing sealed it. `changed: false` leaves out the
- * report's changed paths for a surface that already lists the run's own.
- */
-export function sealedReportAnswer(
-	text: string,
-	structured: { kind: string; data: Record<string, unknown> } | undefined,
-	options: { changed?: boolean } = {},
-): string {
-	if (structured === undefined) return text.trim();
-	const data = structured.data;
-	const claims = (value: unknown): string[] =>
-		records(value).flatMap((finding) => {
-			if (typeof finding.claim !== "string") return [];
-			const at =
-				typeof finding.path === "string" && typeof finding.line === "number"
-					? ` (${finding.path}:${finding.line})`
-					: typeof finding.evidence === "string"
-						? ` (${finding.evidence})`
-						: "";
-			return [`- ${finding.claim}${at}`];
-		});
-	const bullets = (value: unknown): string[] => strings(value).map((item) => `- ${item}`);
-	let lines: string[];
-	switch (structured.kind) {
-		case "mutation-report": {
-			// A coder's report names what it changed; a person reads that as a line, not as the JSON it sealed.
-			const changed = strings(data.mutatedPaths);
-			lines = [
-				...strings([data.summary]),
-				...bullets(data.observations),
-				...(changed.length > 0 && options.changed !== false ? [`changed: ${changed.join(", ")}`] : []),
-			];
-			break;
-		}
-		case "scout-report":
-		case "research-report":
-			lines = claims(data.findings);
-			break;
-		case "world-knowledge-report":
-			lines = [...strings(data.synthesis), ...claims(data.facts)];
-			break;
-		case "provenance-report":
-			lines = bullets(data.confirmedFacts);
-			break;
-		case "oracle-report":
-			lines = strings([data.verdict, data.challenge]);
-			break;
-		default:
-			lines = [];
-	}
-	return lines.length > 0 ? lines.join("\n") : text.trim();
-}
-
-/**
  * A `run --agent` worker's answer in words, as text mode prints it and the v2 envelope's `result.text` holds it. A
  * worker whose last words were its sealed JSON report reads in the words the report holds, as the card does; the
  * report itself stays on the receipt's `output.structured`.
@@ -236,7 +153,9 @@ export function dispatchAnswerText(streamedAnswer: string, receipt: RunResult): 
 	const output = receipt.output;
 	const report =
 		output?.structured ??
-		(output?.state === "final" ? contractReportOf(output.text, receipt.quality?.resultContract) : undefined);
+		(output?.state === "final"
+			? contractReportOf(output.text, passedReportKind(receipt.quality?.resultContract))
+			: undefined);
 	const streamedReport = report !== undefined && /^\s*\{[\s\S]*\}\s*$/u.test(streamedAnswer);
 	// A native worker that answered only through its result contract reads in the sealed result's prose (DF-6).
 	const whole =

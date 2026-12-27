@@ -20,9 +20,7 @@ import {
 	styleText,
 	visibleWidth,
 } from "../../engine/tui.js";
-import { continuousMotionAllowed, easePancode, tuiMotionAllowed } from "../motion.js";
-import { GLYPH } from "./glyphs.js";
-import { brandMark } from "./segments.js";
+import { easePancode, tuiMotionAllowed } from "../motion.js";
 import type { PaintMods, PancodeTheme, PancodeToken } from "./tokens.js";
 import { roleRgb } from "./tokens.js";
 
@@ -41,10 +39,6 @@ function roleColor(theme: PancodeTheme, role: PancodeToken): Color | null {
 	return rgb === null ? null : rgbColor(rgb[0], rgb[1], rgb[2]);
 }
 
-function cosineEase(t: number): number {
-	return 0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, t))));
-}
-
 /**
  * Perceptual OKLab (Cartesian) interpolation between a neutral/base ink and a chromatic brand accent.
  * Avoids the yellow-green hue detour that polar OKLCH takes when leaving a warm-ivory neutral (`#d6d2c7`).
@@ -60,52 +54,6 @@ function mixOklab(from: Color, to: Color, t: number): Color {
 	const ma = a.c * Math.cos(aRad) * (1 - clamped) + b.c * Math.cos(bRad) * clamped;
 	const mb = a.c * Math.sin(aRad) * (1 - clamped) + b.c * Math.sin(bRad) * clamped;
 	return oklchColor(a.l + (b.l - a.l) * clamped, Math.hypot(ma, mb), (Math.atan2(mb, ma) * 180) / Math.PI);
-}
-
-/**
- * Four-state animated PanCode activity mark on the mark's three facets, synchronized to the same `0..1` phase as
- * `paintBrandShimmer`:
- *   0. `· ·`  dots only (waking up in emerald)
- *   1. `·▼·`  dots + centre facet (rising through emerald to teal)
- *   2. `◥▼◤`  all three facets, the outer two swelling to emerald and azure around a teal centre
- *   3. ` ▼ `  centre facet only (releasing through azure back to base)
- *
- * Constant 3-cell width and constant font weight. Returns the static `brandMark` below truecolor, on an unknown
- * background, or whenever motion is off.
- */
-export function activityMark(theme: PancodeTheme, phase: number): string {
-	const [left = "", center = "", right = ""] = [...GLYPH.brand];
-	const baseRgb = continuousMotionAllowed() ? roleRgb(theme, "fieldValue") : null;
-	const pan = roleColor(theme, "wordmark");
-	const code = roleColor(theme, "wordmarkCode");
-	const badge = roleColor(theme, "selectionBadge");
-	if (baseRgb === null || pan === null || code === null || badge === null) return brandMark(theme);
-	const base = rgbColor(baseRgb[0], baseRgb[1], baseRgb[2]);
-	const paint = (glyph: string, fg: Color): string => styleText(glyph, { fg }, "truecolor");
-	const normalized = ((phase % 1) + 1) % 1;
-	const state = Math.min(3, Math.floor(normalized * 4));
-	const u = normalized * 4 - state;
-	const t = cosineEase(u);
-	if (state === 0) {
-		const dot = paint(GLYPH.dot, mixOklab(base, pan, 0.35 + 0.65 * t));
-		return `${dot} ${dot}`;
-	}
-	if (state === 1) {
-		const edgeColor = mixColors(pan, code, 0.25 * t, "oklch");
-		const dot = paint(GLYPH.dot, edgeColor);
-		return `${dot}${paint(center, mixOklab(base, edgeColor, 0.35 + 0.65 * t))}${dot}`;
-	}
-	if (state === 2) {
-		// Symmetric bell (0 at .50 and .75, 1 at .625) keeps the outer facets continuous across the state boundaries.
-		const swell = 0.35 + 0.65 * 0.5 * (1 - Math.cos(2 * Math.PI * u));
-		return (
-			paint(left, mixOklab(base, pan, swell)) +
-			paint(center, mixColors(badge, code, 0.25 + 0.35 * t, "oklch")) +
-			paint(right, mixOklab(base, code, swell))
-		);
-	}
-	const accent = mixColors(pan, code, 0.6 + 0.25 * t, "oklch");
-	return ` ${paint(center, mixOklab(base, accent, 1 - 0.65 * t))} `;
 }
 
 /**

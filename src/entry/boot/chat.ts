@@ -520,7 +520,6 @@ export function startBootChat(input: BootChatInput) {
 						headless: options.headless !== undefined,
 						getCeilingUsd: () => getCurrentSettings().safety.limits.sessionCostUsd,
 						admitFlow: admitModelFlow,
-						memory: memoryOwner,
 					}),
 				}
 			: {}),

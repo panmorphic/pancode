@@ -129,18 +129,6 @@ export interface InteractiveSlashRuntimeDeps {
 	share?: SlashShare;
 	userTasks?: UserTasksStore;
 	getSettings?: () => Readonly<PancodeSettings>;
-	writeSettings?: (next: PancodeSettings) => void;
-	/**
-	 * Scoped commit of one settings leaf, the same path /settings edits take.
-	 * Slash commands use scope "session": they change the running session, and
-	 * making a value permanent stays the Settings overlay's explicit choice.
-	 */
-	commitSetting?: (
-		id: string,
-		next: PancodeSettings,
-		scope: "session" | "project" | "global",
-		source?: ConfigChangeSource,
-	) => void;
 	onSelectModel?: (ref: ModelPick, level: "session") => void;
 	onSetThinkingLevel?: (
 		level: ThinkingLevel,

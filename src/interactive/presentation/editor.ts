@@ -5,7 +5,7 @@ import { setPresentationTier } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { resolveSteerTarget } from "../editor-steer.js";
 import { projectThinkingRail } from "../footer/chrome-projection.js";
-import type { PancodeEditor } from "../pancode-editor.js";
+import { PancodeEditor } from "../pancode-editor.js";
 import type { EditorChrome, EditorSuggestionChrome } from "../pancode-editor-model.js";
 import type { SuggestionController } from "../suggestion-controller.js";
 import { GLYPH } from "../theme/index.js";
@@ -13,7 +13,7 @@ import { draftOperator } from "./draft.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationEditor(scope: PresentationScope) {
-	const { deps, factories } = scope;
+	const { deps } = scope;
 	const { harnessFacts, notifications } = scope.factsStage;
 	const editorChrome: EditorChrome = {
 		...(deps.isAwaitingApproval ? { isAwaitingApproval: deps.isAwaitingApproval } : {}),
@@ -36,7 +36,7 @@ export function createPresentationEditor(scope: PresentationScope) {
 			}
 		},
 	};
-	const editor = deps.editor ?? factories.createEditor(deps.tui, editorChrome);
+	const editor = deps.editor ?? new PancodeEditor(deps.tui, editorChrome);
 	scope.composerEditor = editor;
 	// The setting the operator chose, not the rail's reading of it: a capability probe landing after launch moved the
 	// label and announced `Think Off` as if someone had changed it (F5).

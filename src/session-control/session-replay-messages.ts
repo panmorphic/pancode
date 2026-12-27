@@ -37,8 +37,6 @@ import { foldTaskBoard } from "../domains/session/task-board.js";
 import { filterEntriesToActivePath, findLastEntry } from "../domains/session/tree/active-path.js";
 import {
 	type BashExecutionMessage,
-	BRANCH_SUMMARY_PREFIX,
-	BRANCH_SUMMARY_SUFFIX,
 	bashExecutionToText,
 	COMPACTION_SUMMARY_PREFIX,
 	COMPACTION_SUMMARY_SUFFIX,
@@ -469,16 +467,7 @@ function replayMessageFromEntry(entry: MessageEntry): AgentMessage | null {
 		// Replay must preserve the original provider prefix, even for long operator turns (#423).
 		return richMessageFromEntry(entry);
 	}
-	if (entry.role === "tool_call") return toolCallMessageFromEntry(entry);
-	if (entry.role === "tool_result") return toolResultMessageFromEntry(entry);
-	const text = truncateReplayText(`System note: ${textBlockFromEntry(entry)}`.trim());
-	return text ? makeTextMessage("user", text, entry.timestamp) : null;
-}
-
-export function textBlockFromEntry(entry: MessageEntry): string {
-	const text = extractTurnText(entry.payload);
-	if (text.length > 0) return text;
-	return stringifyPreview(entry.payload);
+	return entry.role === "tool_call" ? toolCallMessageFromEntry(entry) : toolResultMessageFromEntry(entry);
 }
 
 export function messageFailure(entry: MessageEntry): { stopReason: "error" | "aborted"; errorMessage: string } | null {
@@ -876,7 +865,6 @@ function rowRenders(entry: SessionEntry): boolean {
 			return true;
 		case "bashExecution":
 			return !entry.excludeFromContext;
-		case "branchSummary":
 		case "compactionSummary":
 			return true;
 		case "custom":
@@ -1037,16 +1025,11 @@ export function renderReplayElements(
 				} else if (entry.role === "tool_result") {
 					if (seenToolCalls.has(extractToolResult(entry).id ?? entry.turnId))
 						out.stageToolResult(toolResultMessageFromEntry(entry), entry.turnId);
-				} else if (entry.role === "system") {
-					appendContextMessage(out, "user", `System note: ${textBlockFromEntry(entry)}`, entry);
 				}
 				break;
 			}
 			case "bashExecution":
 				if (!entry.excludeFromContext) appendContextMessage(out, "user", bashContextText(entry), entry);
-				break;
-			case "branchSummary":
-				appendContextMessage(out, "user", `${BRANCH_SUMMARY_PREFIX}${entry.summary}${BRANCH_SUMMARY_SUFFIX}`, entry);
 				break;
 			case "compactionSummary": {
 				const summary = `${COMPACTION_SUMMARY_PREFIX}${entry.summary}${COMPACTION_SUMMARY_SUFFIX}`;
@@ -1134,7 +1117,6 @@ export function renderReplayElements(
 				break;
 			case "modelChange":
 			case "thinkingLevelChange":
-			case "fileEntry":
 			case "sessionInfo":
 			case "label":
 			case "protectedArtifact":

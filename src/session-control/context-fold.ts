@@ -464,7 +464,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			port.resetSummaryRearm();
 			if (session.flushAppends) {
 				session.flushAppends();
-				port.notifyMemoryCommit(evictionEntry.turnId, "summary", "evicted");
+				port.notifyMemoryCommit(evictionEntry.turnId, "evicted");
 			}
 			port.resetCacheCallBaseline();
 			port.noteColdReason(superseded ? "observation_aging" : "working_set_evict");

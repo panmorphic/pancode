@@ -32,7 +32,7 @@ const GIB = 1024 * 1024 * 1024;
 const SAFE_ID = /^[a-zA-Z0-9_-]+$/;
 const OBJECT_FILE = /^obj_[0-9a-f]{64}\.json$/;
 
-/** O5 (#434): standard journals 90 days or 1 GiB, research content 30 days or 4 GiB, oldest first. */
+/** O5 (#434): standard journals 90 days or 1 GiB, conversations last; research content 30 days or 4 GiB, oldest first. */
 interface PrunePolicy {
 	days: number;
 	maxBytes: number;
@@ -58,7 +58,7 @@ interface PruneAction {
 	/** The session, run or process whose ownership is re-checked immediately before the delete. */
 	owner:
 		| { kind: "session"; sessionId: string; directory: string; meta: string | null; journalStamp: JournalStamp }
-		| { kind: "run"; directory: string; citedByDoomedSessions?: readonly string[] }
+		| { kind: "run"; directory: string; citedByDoomedSessions: readonly string[] }
 		| { kind: "process"; directory: string };
 }
 
@@ -105,6 +105,7 @@ interface SessionTelemetry {
 
 /** A run or process scope: its journal, sealed bundle and objects, kept or removed whole. */
 interface ScopeTelemetry {
+	kind: "run" | "process";
 	id: string;
 	directory: string;
 	files: FileInfo[];
@@ -334,7 +335,11 @@ async function readSessionTelemetry(
 	return session;
 }
 
-async function readScopeTelemetry(directory: string, id: string): Promise<ScopeTelemetry | null> {
+async function readScopeTelemetry(
+	kind: ScopeTelemetry["kind"],
+	directory: string,
+	id: string,
+): Promise<ScopeTelemetry | null> {
 	const segmentNames = telemetryJournalFiles(await names(directory));
 	const objectsDirectory = telemetryObjectsDirectory(directory);
 	const objectNames = (await realDirectory(objectsDirectory))
@@ -347,7 +352,7 @@ async function readScopeTelemetry(directory: string, id: string): Promise<ScopeT
 		telemetryBundlePath(directory),
 		...objectNames.map((name) => join(objectsDirectory, name)),
 	];
-	const scope: ScopeTelemetry = { id, directory, files: [], lastWriteMs: 0, bytes: 0, hold: null };
+	const scope: ScopeTelemetry = { kind, id, directory, files: [], lastWriteMs: 0, bytes: 0, hold: null };
 	for (const path of paths) {
 		const file = await info(path);
 		if (!file) continue;
@@ -394,7 +399,7 @@ export async function planTelemetryPrune(
 		);
 		if (session) sessions.push(session);
 	}
-	const scopes = async (root: string): Promise<ScopeTelemetry[]> => {
+	const scopes = async (kind: ScopeTelemetry["kind"], root: string): Promise<ScopeTelemetry[]> => {
 		const found: ScopeTelemetry[] = [];
 		if (options.stopped?.()) throw new PlanStopped();
 		if (!unlinkedStateDirectory(stateDir, root)) {
@@ -408,14 +413,16 @@ export async function planTelemetryPrune(
 				plan.held.push({ path: join(root, id), reason: "symlink" });
 				continue;
 			}
-			const scope = await readScopeTelemetry(join(root, id), id);
+			const scope = await readScopeTelemetry(kind, join(root, id), id);
 			if (scope) found.push(scope);
 		}
-		return found;
+		return found.sort((a, b) => a.lastWriteMs - b.lastWriteMs);
 	};
-	const runs = await scopes(telemetryRunsDirectory(stateDir));
 	// Every process opens its own journal, so they accumulate one per process like runs do (#434).
-	const processes = await scopes(telemetryProcessesDirectory(stateDir));
+	const others = [
+		...(await scopes("process", telemetryProcessesDirectory(stateDir))),
+		...(await scopes("run", telemetryRunsDirectory(stateDir))),
+	];
 	// Session content preimages count toward research; sealed runs and processes stay whole in the standard budget.
 	const sessionBytes = (session: SessionTelemetry) =>
 		[...session.objects].reduce(
@@ -424,42 +431,65 @@ export async function planTelemetryPrune(
 		);
 	plan.standardBytes =
 		sessions.reduce((sum, session) => sum + sessionBytes(session), 0) +
-		[...runs, ...processes].reduce((sum, scope) => sum + scope.bytes, 0);
+		others.reduce((sum, scope) => sum + scope.bytes, 0);
 
-	// Standard retention: whole session journals, oldest first; age first, then size.
-	const doomed = new Set<SessionTelemetry>();
+	// Age retires every scope alike. Space comes first from process diaries, which hold no conversation's records, then from
+	// runs no kept conversation cites, and last from whole conversations, each with the runs only it cites.
 	const cutoff = nowMs - policy.days * DAY_MS;
-	let standing = plan.standardBytes;
-	const candidates = sessions.filter((session) => session.hold === null).sort((a, b) => a.lastWriteMs - b.lastWriteMs);
-	for (const session of candidates) {
-		if (session.lastWriteMs >= cutoff && standing <= policy.maxBytes) break;
-		doomed.add(session);
-		standing -= sessionBytes(session);
-	}
+	const expired = (scope: { lastWriteMs: number }) => scope.lastWriteMs < cutoff;
+	const doomed = new Set<SessionTelemetry>();
+	const citers = new Map<string, SessionTelemetry[]>();
+	for (const session of sessions)
+		for (const runId of session.runs) citers.set(runId, [...(citers.get(runId) ?? []), session]);
+	const holdOf = (scope: ScopeTelemetry) =>
+		scope.hold ??
+		(scope.kind === "run" && citers.get(scope.id)?.some((session) => !doomed.has(session)) ? "referenced-run" : null);
+	const freeableBytes = (among: ScopeTelemetry[]) =>
+		among.reduce((sum, scope) => sum + (holdOf(scope) === null ? scope.bytes : 0), 0);
 	// A kept child resolves its inherited prefix from its parent's journal (#434), so the parent stays.
-	for (let changed = true; changed; ) {
-		changed = false;
-		const keptParents = new Set(
-			sessions.filter((session) => !doomed.has(session)).flatMap((session) => session.parent ?? []),
+	const forkParent = (session: SessionTelemetry) =>
+		sessions.some((child) => child.parent === session.sessionId && !doomed.has(child));
+	const candidates = sessions.filter((session) => session.hold === null).sort((a, b) => a.lastWriteMs - b.lastWriteMs);
+	let standing = plan.standardBytes - freeableBytes(others);
+	for (;;) {
+		const session = candidates.find(
+			(candidate) =>
+				!doomed.has(candidate) && (expired(candidate) || standing > policy.maxBytes) && !forkParent(candidate),
 		);
-		for (const session of doomed) {
-			if (!keptParents.has(session.sessionId)) continue;
-			doomed.delete(session);
-			plan.held.push({ path: session.directory, reason: "fork-parent" });
-			changed = true;
-		}
+		if (!session) break;
+		doomed.add(session);
+		standing -= sessionBytes(session) + freeableBytes(others.filter((scope) => session.runs.has(scope.id)));
 	}
+	for (const session of sessions) {
+		const hold = session.hold ?? (!doomed.has(session) && forkParent(session) ? "fork-parent" : null);
+		if (hold) plan.held.push({ path: session.directory, reason: hold });
+	}
+
+	// A run's sealed bundle and objects expire with its journal so retained evidence stays complete (#434).
+	// A removal cut short by its time budget leaves what comes last, and a run waits for the conversations citing it.
+	const orphaned: PruneAction[] = [];
 	standing = plan.standardBytes - [...doomed].reduce((sum, session) => sum + sessionBytes(session), 0);
-	for (const session of sessions) if (session.hold) plan.held.push({ path: session.directory, reason: session.hold });
-	const doomedRunCiters = new Map<string, string[]>();
-	for (const session of [...doomed].sort((a, b) => a.lastWriteMs - b.lastWriteMs)) {
-		if (session.journalStamp === null) continue;
-		for (const runId of session.runs) {
-			const citers = doomedRunCiters.get(runId);
-			if (citers) citers.push(session.sessionId);
-			else doomedRunCiters.set(runId, [session.sessionId]);
+	for (const scope of [...others.filter(expired), ...others.filter((scope) => !expired(scope))]) {
+		const hold = holdOf(scope);
+		if (hold) {
+			plan.held.push({ path: scope.directory, reason: hold });
+			continue;
 		}
-		const reason: PruneReason = session.lastWriteMs < cutoff ? "expired" : "over-size";
+		if (!expired(scope) && standing <= policy.maxBytes) continue;
+		standing -= scope.bytes;
+		const { kind, directory } = scope;
+		const citedBy = kind === "run" ? (citers.get(scope.id) ?? []).map((session) => session.sessionId) : [];
+		const owner: PruneAction["owner"] =
+			kind === "run" ? { kind, directory, citedByDoomedSessions: citedBy } : { kind, directory };
+		for (const file of scope.files)
+			(citedBy.length > 0 ? orphaned : plan.remove).push({
+				...file,
+				reason: expired(scope) ? "expired" : "over-size",
+				owner,
+			});
+	}
+	for (const session of doomed) {
+		if (session.journalStamp === null) continue;
 		const owner = {
 			kind: "session" as const,
 			sessionId: session.sessionId,
@@ -473,32 +503,9 @@ export async function planTelemetryPrune(
 			...session.segments,
 			...session.objects.values(),
 		])
-			plan.remove.push({ ...file, reason, owner });
+			plan.remove.push({ ...file, reason: expired(session) ? "expired" : "over-size", owner });
 	}
-
-	// A run's sealed bundle and objects expire with its journal so retained evidence stays complete (#434).
-	// Process journals expire and yield to the size budget the same way; a live process holds its lock (#434).
-	const cited = new Set(sessions.filter((session) => !doomed.has(session)).flatMap((session) => [...session.runs]));
-	const sealedScopes = [
-		...runs.map((scope) => ({ scope, kind: "run" as const })),
-		...processes.map((scope) => ({ scope, kind: "process" as const })),
-	];
-	for (const { scope, kind } of sealedScopes.sort((a, b) => a.scope.lastWriteMs - b.scope.lastWriteMs)) {
-		const hold = scope.hold ?? (kind === "run" && cited.has(scope.id) ? "referenced-run" : null);
-		if (hold) {
-			plan.held.push({ path: scope.directory, reason: hold });
-			continue;
-		}
-		if (scope.lastWriteMs >= cutoff && standing <= policy.maxBytes) continue;
-		standing -= scope.bytes;
-		const reason: PruneReason = scope.lastWriteMs < cutoff ? "expired" : "over-size";
-		const citers = kind === "run" ? doomedRunCiters.get(scope.id) : undefined;
-		const owner: PruneAction["owner"] =
-			kind === "run"
-				? { kind, directory: scope.directory, ...(citers !== undefined ? { citedByDoomedSessions: citers } : {}) }
-				: { kind, directory: scope.directory };
-		for (const file of scope.files) plan.remove.push({ ...file, reason, owner });
-	}
+	plan.remove.push(...orphaned);
 
 	// Kept, readable, idle sessions: research content past its window, then objects no record cites.
 	const researchCutoff = nowMs - policy.researchDays * DAY_MS;
@@ -574,7 +581,7 @@ export async function applyTelemetryPrune(
 		// A budgeted sweep leaves the rest for its next run; nothing half of one owner is ever left behind by choice.
 		if (options.stopped?.()) break;
 		const owner = (batch[0] as PruneAction).owner;
-		if (owner.kind === "run" && owner.citedByDoomedSessions?.some((sessionId) => skippedSessions.has(sessionId))) {
+		if (owner.kind === "run" && owner.citedByDoomedSessions.some((sessionId) => skippedSessions.has(sessionId))) {
 			for (const action of batch) result.skipped.push({ path: action.path, reason: "citing session was skipped" });
 			continue;
 		}
@@ -654,8 +661,6 @@ export interface RetentionPruners {
 		stateDir: string,
 		options: { nowMs: number; retentionMs: number; stopped: () => boolean },
 	): Promise<void>;
-	/** Memory observations of deleted sessions; resolves the count removed. */
-	orphanedObservations?(stateDir: string, stopped: () => boolean): Promise<number>;
 }
 
 /**
@@ -711,11 +716,6 @@ export async function sweepTelemetryDaily(
 						stopped: () => performance.now() > workerDeadline || hostStopped(),
 					}).catch(() => {});
 				}
-				// A deleted session's memory observations are orphans no session can read (C-35, orphans only). They share the
-				// removal budget: what is left after the journals goes on a later day.
-				await options.pruners
-					?.orphanedObservations?.(stateDir, () => performance.now() > deadline || hostStopped())
-					.catch(() => 0);
 				return result;
 			},
 			{ timeoutMs: 0, foreignExpiresMs: SWEEP_FOREIGN_LEASE_MS, note: "telemetry-daily-sweep" },

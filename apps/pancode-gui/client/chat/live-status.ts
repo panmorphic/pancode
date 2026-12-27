@@ -103,7 +103,7 @@ export function liveStatus(
 		return { state: "done", label: "Complete", detail: null };
 	}
 	if (turn.origin === "replay") return { state: "done", label: "Earlier record", detail: null };
-	if (stopping) return { state: "stopping", label: "Stopping", detail: null };
+	if (stopping) return { state: "stopping", label: "Canceling", detail: null };
 	// The server runs a bounded number of turns at once; this one is recorded and has not started.
 	if (row?.queued) return { state: "queued", label: "Waiting for a slot", detail: null };
 	if (pending !== null && pending.turnId === turn.turnId)

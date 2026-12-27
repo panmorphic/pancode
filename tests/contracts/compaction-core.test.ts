@@ -1387,7 +1387,6 @@ describe("overflow compaction fit", () => {
 			let settledAtRelease = -1;
 			let parkedWoken = false;
 			let admissions = 0;
-			const offerFailures: number[] = [];
 			const respond = (): FauxResponseFactory => async (context, options, _state, resolved) => {
 				const user = JSON.stringify(context.messages.map(({ timestamp: _sent, ...rest }) => rest));
 				const split = user.includes(JSON.stringify(COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE).slice(1, 40));
@@ -1426,17 +1425,6 @@ describe("overflow compaction fit", () => {
 					model: fauxModel(faux),
 					keepRecentTokens: 100,
 					onCall: (call) => calls.push(call),
-					offerMemory: () => {
-						const index = offerFailures.push(0) - 1;
-						return {
-							text: "",
-							receipt: {} as never,
-							isCurrent: () => false,
-							onOutcome: (outcome) => {
-								if (outcome.kind === "failed") offerFailures[index] = (offerFailures[index] ?? 0) + 1;
-							},
-						};
-					},
 					...(mode === "parked-in-admission"
 						? {
 								beforeSummaryCall: async (_hold: unknown, signal?: AbortSignal) => {
@@ -1468,7 +1456,6 @@ describe("overflow compaction fit", () => {
 					releases,
 					settledAtRelease,
 					parkedWoken,
-					offerFailures,
 				};
 			} finally {
 				faux.unregister();
@@ -1523,9 +1510,6 @@ describe("overflow compaction fit", () => {
 				ok("error" in run.result && errRe.test(String(run.result.error)), mode);
 				if (outcomes) deepStrictEqual(run.calls.map((c) => c.outcome).sort(), outcomes, mode);
 				strictEqual(run.releases, expectedReleases, mode);
-				if (mode !== "split-done-history-fails") {
-					ok(run.offerFailures.length > 0 && run.offerFailures.every((n) => n === 1), mode);
-				}
 				checkExtra?.(run);
 			}
 		});

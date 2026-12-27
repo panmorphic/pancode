@@ -7,7 +7,7 @@
  */
 
 import { dockTop, setDockFooterRows } from "../dock.js";
-import type { FooterDashboardDeps } from "../footer/dashboard.js";
+import { buildFooterDashboard } from "../footer/dashboard.js";
 import { createDropAlerts } from "../telemetry-drops.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -15,11 +15,10 @@ import type { PresentationScope } from "./scope.js";
 const ROWS_FOR_BOTH = 40;
 
 export function createPresentationFooter(scope: PresentationScope) {
-	const { deps, factories, requestRender } = scope;
+	const { deps, requestRender } = scope;
 	const { harnessFacts, notify } = scope.factsStage;
-	const footerDeps: FooterDashboardDeps = {
+	scope.footer = buildFooterDashboard({
 		facts: harnessFacts,
-		providers: deps.providers,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
 		getAsk: () => dockTop(deps.tui)?.frame.dockAsk?.() ?? null,
 		isScrolledAway: () => scope.transcriptView?.isFollowingEnd === false,
@@ -31,7 +30,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 		},
 		hasDraft: () => (scope.composerEditor?.getText() ?? "").length > 0,
 		onNoRoom: () => notify("info", "The footer opens in a window of 60 columns and 23 rows or more.", "keyboard:footer"),
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		...(deps.workspaceSurfaces
 			? {
 					getExtensionFacts: () => deps.workspaceSurfaces?.statusFacts() ?? [],
@@ -44,8 +42,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 		onHeightChange: (rows) => {
 			if (setDockFooterRows(deps.tui, rows)) requestRender();
 		},
-	};
-	scope.footer = factories.buildFooter(footerDeps);
+	});
 	const unsubscribeProjection = deps.telemetry.subscribe((snapshot) => {
 		scope.telemetrySnapshot = snapshot;
 		harnessFacts.bump();

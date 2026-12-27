@@ -797,9 +797,9 @@ entries:
       - smoke the candidate build
       - check the live smoke route
       - choose a focused PanCode test
-    version: 0.6.5
+    version: 0.6.6
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: 5edfc6dfbaae6d27f7cdf7204dbc9c8a42a4ce2e818982fec73c6c0b12bfe6e7
+    sha256: ee46b75ce34e5ef1b32cb15769eccbdaa3fdaca7c78b8039931f8712fffe4e08
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

@@ -45,13 +45,19 @@ export const SettingControl = Type.Object(
 		confirm: Type.Optional(Type.String()),
 		/** When present, `confirm` applies only to writes of this value; any other value saves without it. */
 		confirmValue: Type.Optional(Type.String()),
-		/** A number control's bounds, read from the engine's own validation so the page checks what the save checks. */
-		minimum: Type.Optional(Type.Number()),
-		exclusiveMinimum: Type.Optional(Type.Number()),
-		maximum: Type.Optional(Type.Number()),
-		exclusiveMaximum: Type.Optional(Type.Number()),
-		/** True when the engine accepts whole numbers only. */
-		integer: Type.Optional(Type.Boolean()),
+		/** The numbers a number control accepts, from the settings schema, so the page checks what the save checks. */
+		range: Type.Optional(
+			Type.Object(
+				{
+					whole: Type.Optional(Type.Boolean()),
+					min: Type.Optional(Type.Number()),
+					max: Type.Optional(Type.Number()),
+					above: Type.Optional(Type.Number()),
+					below: Type.Optional(Type.Number()),
+				},
+				closed,
+			),
+		),
 	},
 	closed,
 );

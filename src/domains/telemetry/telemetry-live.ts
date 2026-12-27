@@ -292,7 +292,6 @@ function journalOf(entry: Owned | undefined): JournalSource {
  */
 const UNREAD_KINDS: ReadonlySet<TelemetryRecord["k"]> = new Set<TelemetryRecord["k"]>([
 	"agent.status_changed",
-	"bus.traced",
 	"call.timing_captured",
 	"completion.evaluated",
 	"memory.observation_recorded",

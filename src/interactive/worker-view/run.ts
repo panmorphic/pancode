@@ -10,33 +10,16 @@
  */
 
 import { readSettings } from "../../core/config.js";
-import { GLYPH } from "../../core/glyphs.js";
-import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
-import { renderUsdSum } from "../../core/telemetry/render.js";
-import type { SurfaceState } from "../../core/views/surface-state.js";
-import {
-	buildWorkerViewState,
-	findPositiveRetry,
-	type WorkerGateSummary,
-	type WorkerSummaryFacts,
-	type WorkerTransitionSegment,
-	type WorkerViewState,
-} from "../../core/views/worker-view-model.js";
+import { runOutcomeView } from "../../core/views/run-lifecycle.js";
+import { runSurfaceState, type SurfaceState } from "../../core/views/surface-state.js";
+import { findPositiveRetry, type WorkerTransitionSegment } from "../../core/views/worker-view-model.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { compromisedSuccess } from "../../domains/dispatch/gate-verdict.js";
 import { readRunFeedOutputs, WORKER_CONTROL_STEER_MAX_CHARS } from "../../domains/dispatch/index.js";
 import { dispatchOwnership } from "../../domains/dispatch/ownership.js";
-import { feedNeedsInput, RUN_FEED_READ_TAIL_BYTES, readRunFeed, runFeedPath } from "../../domains/dispatch/run-feed.js";
-import { callReportedModelLabel, responseModelIdWords } from "../../domains/dispatch/run-upstream.js";
+import { loadRunFacts, runOutcome } from "../../domains/dispatch/run-facts.js";
+import { attachRunOutputs, createRunFoldCache, type RunFoldCache } from "../../domains/dispatch/run-feed-fold.js";
 import { type LedgerSnapshot, openRunRegistry, readLedgerSnapshot } from "../../domains/dispatch/state.js";
 import type { RunEnvelope } from "../../domains/dispatch/types.js";
-import { readRunGateIndex, readRunTrust } from "../../domains/evidence/run-trust.js";
-import { formatTrustSummaryLine } from "../../domains/evidence/trust-projection.js";
-import { readRunRecord, routeSettledLabel, type SettledRunRecord } from "../../domains/telemetry/index.js";
-import { runAggregateModel } from "../../domains/telemetry/read-model-cost.js";
-import { runCallsReport } from "../../domains/telemetry/read-model-reports.js";
-import { runTelemetry } from "../../domains/telemetry/read-model-runs.js";
-import { loadRunCallsTelemetrySource } from "../../domains/telemetry/telemetry-source.js";
 import { Input, matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { PassiveProcessTerminal } from "../../engine/tui-primitives.js";
 import { hostOwnerState } from "../../lib/heartbeat/heartbeat.js";
@@ -54,6 +37,7 @@ import {
 	renderWorkerFooter,
 	renderWorkerHeader,
 	renderWorkerSteerBar,
+	type WorkerSnapshot,
 } from "./transcript.js";
 
 const LIVE_POLL_MS = 250;
@@ -75,12 +59,6 @@ export interface WorkerViewArgs {
 	readonly closeAfterRun: boolean;
 	readonly parentTabId: string | null;
 	readonly owner: ViewOwner | undefined;
-}
-
-interface LoadedWorkerSnapshot {
-	readonly run: RunEnvelope;
-	readonly state: WorkerViewState;
-	readonly hasVerifiedRecord: boolean;
 }
 
 function buildVisibilityPredicate(all: boolean): (run: RunEnvelope) => boolean {
@@ -114,162 +92,36 @@ function resolveVisibleRunId(
 	return { candidates };
 }
 
-function readEvidence(
-	stateDir: string,
-	run: RunEnvelope,
-): { readonly text: string; readonly sealFailed: boolean; readonly record?: SettledRunRecord } {
-	let record: RunTelemetryV1 | null = null;
-	try {
-		record = readRunRecord(stateDir, run.id);
-	} catch (error) {
-		return {
-			text: `run record unavailable: ${error instanceof Error ? error.message : String(error)}`,
-			sealFailed: false,
-		};
-	}
-	if (record?.settled == null) {
-		return {
-			text: run.endedAt === null ? "run pending; it has not settled" : "run record unavailable; it never settled",
-			sealFailed: false,
-		};
-	}
-	const { integrity, trust } = readRunTrust(record, readRunGateIndex(stateDir)(run.id));
-	if (integrity.state === "failed") {
-		return {
-			text: `RUN SEAL FAILED: ${integrity.reason}; its settled facts are untrusted`,
-			sealFailed: true,
-		};
-	}
-	if (integrity.state === "unsealed") {
-		return {
-			text: `run record unsealed: ${integrity.reason}; its settled facts are not yet vouched for`,
-			sealFailed: false,
-		};
-	}
-	return {
-		text: formatTrustSummaryLine(trust),
-		sealFailed: false,
-		record: record as SettledRunRecord,
-	};
-}
-
-function modelObservationText(
-	settled: SettledRunRecord["settled"],
-	callModels: string | null,
-	sessionModel: string | null,
-): string {
-	const model = sessionModel ?? settled.route.wireModelId;
-	const requested = `requested ${model}`;
-	const reported = responseModelIdWords(settled.upstream.responseModelIds ?? callModels, model);
-	return reported === null
-		? `${requested} ${GLYPH.sep} no provider response recorded`
-		: `${requested} ${GLYPH.sep} ${reported.text}`;
-}
-
-function gateSummaryOf(record: SettledRunRecord | undefined): WorkerGateSummary | undefined {
-	if (record === undefined) return undefined;
-	const settled = record.settled;
-	const gate = compromisedSuccess({
-		exitCode: settled.exitCode,
-		verdict: settled.verdict ?? null,
-		quality: settled.quality,
-		output: record.result?.state === "resolved" ? record.result.value.output : null,
-	});
-	if (gate === null) return undefined;
-	return {
-		cause: "verdict_failed",
-		message: gate.message,
-		failedChecks: gate.failedChecks,
-	};
-}
-
-function journalUnavailableReasonOf(run: RunEnvelope): string {
-	if (run.agentId === "main-agent" && run.sessionId != null) {
-		return `a main run records no display feed; its turns are in its session: pancode session show ${run.sessionId} --transcript`;
-	}
-	try {
-		if (!readSettings().fleet.history.journal) {
-			return "event journaling is currently disabled (fleet.history.journal=false); enable it to record future runs.";
-		}
-	} catch {
-		// Settings read failure cannot establish why a historical file is missing.
-	}
-	return "the feed file is missing; this run's recording settings and any later removal are not recorded.";
-}
-
 function loadWorkerSnapshot(
 	runId: string,
 	runs: readonly RunEnvelope[],
 	seesRun: (run: RunEnvelope) => boolean,
-	priorTransitions: readonly WorkerTransitionSegment[],
-): LoadedWorkerSnapshot | null {
-	const run = runs.find((row) => row.id === runId) ?? null;
-	if (run === null || !seesRun(run)) return null;
-
-	const stateDir = pancodeStateDir();
-	const feed = readRunFeed(runId, { stateDir, tailBytes: RUN_FEED_READ_TAIL_BYTES });
-	const outputsResult = readRunFeedOutputs(runId, { stateDir });
-	const evidence = readEvidence(stateDir, run);
-	const source = loadRunCallsTelemetrySource(stateDir, runId);
-	const telemetry = runTelemetry(runId, source, { now: new Date() });
-
-	const record = evidence.record;
-	const callModels =
-		record !== undefined && record.settled.upstream.responseModelIds === null
-			? callReportedModelLabel(
-					runCallsReport(runId, source)
-						.calls.filter((call) => call.disposition !== "never_sent" && call.disposition !== "incomplete")
-						.map((call) =>
-							call.connection.reportedModel.fact.kind === "measured" ? String(call.connection.reportedModel.fact.value) : null,
-						),
-				)
-			: null;
-	const sessionModel = runAggregateModel(runId, source);
-
-	const verifiedCost =
-		record !== undefined ? (telemetry?.row.usd.display ?? renderUsdSum(run.spendSums.usd, false)) : null;
-	const gate = gateSummaryOf(record);
-	const outcome = feed.terminal?.outcome ?? run.outcome ?? null;
-	const outcomeDetail = feed.terminal?.detail ?? run.outcomeDetail ?? null;
-
-	const summary: WorkerSummaryFacts = {
-		evidence: evidence.text,
-		sealFailed: evidence.sealFailed,
-		sealed: record !== undefined,
-		...(record !== undefined
-			? {
-					modelObservation: modelObservationText(record.settled, callModels, sessionModel),
-					cost: verifiedCost ?? "not available",
-					settledLabel: routeSettledLabel(record.settled),
-				}
-			: {}),
-		outcome,
-		outcomeDetail,
-		...(gate !== undefined ? { gate } : {}),
-	};
-
-	const terminal = feed.terminal !== null || run.endedAt !== null;
-	const needsInput = terminal ? false : feedNeedsInput(feed.lines);
-	const state = buildWorkerViewState({
-		run,
-		lines: feed.lines,
-		outputs: outputsResult.entries,
-		journalPresent: feed.present,
-		...(!feed.present ? { journalUnavailableReason: journalUnavailableReasonOf(run) } : {}),
-		journalPath: runFeedPath(runId, stateDir),
-		feedTruncated: feed.truncated,
-		feedTerminal: feed.terminal,
-		needsInput,
-		elapsed: telemetry?.activity.elapsed.display ?? "not available",
-		headerCost: verifiedCost,
-		summary,
-		priorTransitions,
-	});
-
+	stories: RunFoldCache,
+	transitions: readonly WorkerTransitionSegment[],
+): WorkerSnapshot | null {
+	const run = runs.find((row) => row.id === runId);
+	if (run === undefined || !seesRun(run)) return null;
+	const facts = loadRunFacts(run);
+	const story = stories.fold(runId);
+	attachRunOutputs(story.segments, readRunFeedOutputs(runId, { stateDir: pancodeStateDir() }).entries);
+	const terminal = story.terminal !== null || facts.ended;
+	const { outcome, words } = runOutcome(facts, story.terminal);
+	const clean =
+		terminal &&
+		facts.record !== undefined &&
+		facts.gate === undefined &&
+		(outcome === "succeeded" || outcome === "completed");
 	return {
-		run,
-		state,
-		hasVerifiedRecord: record !== undefined,
+		facts,
+		story,
+		outcomeWords: words,
+		surface: runSurfaceState(
+			terminal ? runOutcomeView(outcome ?? "failed") : "running",
+			!terminal && story.pendingApprovals > 0,
+			clean,
+		),
+		terminal,
+		transitions,
 	};
 }
 
@@ -335,7 +187,7 @@ async function runMissingView(
 }
 
 interface WorkerFrameInput {
-	readonly snapshot: LoadedWorkerSnapshot | null;
+	readonly snapshot: WorkerSnapshot | null;
 	readonly awaitingStart: boolean;
 	readonly queuedTerminal: QueuedTerminalState | null;
 	readonly activeRunId: string;
@@ -403,10 +255,10 @@ function renderWorkerFrame(input: WorkerFrameInput): WorkerFrameOutput {
 					);
 		return { lines, bodyHeight: 1, maxScroll: 0, scrollOffset: 0, stickToBottom: true };
 	}
-	const headerLines = renderWorkerHeader(input.snapshot.state.header, input.width, input.rows, input.taskExpanded);
-	const bodyLines = renderWorkerBody(input.snapshot.state, input.width);
+	const headerLines = renderWorkerHeader(input.snapshot, input.width, input.rows, input.taskExpanded);
+	const bodyLines = renderWorkerBody(input.snapshot, input.width);
 	const steerLines = input.steerOpen
-		? [renderWorkerSteerBar(input.snapshot.state.header.agentId, input.steerInput, input.width, input.steerTargetGone)]
+		? [renderWorkerSteerBar(input.snapshot.facts.run.agentId, input.steerInput, input.width, input.steerTargetGone)]
 		: [];
 	const bodyHeight = Math.max(1, input.rows - headerLines.length - steerLines.length - 1);
 	const maxScroll = Math.max(0, bodyLines.length - bodyHeight);
@@ -436,7 +288,7 @@ function renderWorkerFrame(input: WorkerFrameInput): WorkerFrameOutput {
 		controllable: input.canSteer,
 		cancelArmed: input.cancelArmed,
 		controlBusy: input.controlBusy,
-		agentId: input.snapshot.state.header.agentId,
+		agentId: input.snapshot.facts.run.agentId,
 		steerOpen: input.steerOpen,
 		steerTargetGone: input.steerTargetGone,
 	});
@@ -450,17 +302,14 @@ function renderWorkerFrame(input: WorkerFrameInput): WorkerFrameOutput {
 	};
 }
 
-function writeNonTtyWorkerSnapshot(activeRunId: string, snapshot: LoadedWorkerSnapshot | null): number {
+function writeNonTtyWorkerSnapshot(activeRunId: string, snapshot: WorkerSnapshot | null): number {
 	if (snapshot === null) {
 		process.stderr.write(`pancode worker-view: run '${activeRunId}' is queued or unavailable.\n`);
 		return 2;
 	}
 	const width =
 		typeof process.stdout.columns === "number" && process.stdout.columns >= 40 ? process.stdout.columns : 100;
-	const lines = [
-		...renderWorkerHeader(snapshot.state.header, width, DEFAULT_ROWS, true),
-		...renderWorkerBody(snapshot.state, width),
-	];
+	const lines = [...renderWorkerHeader(snapshot, width, DEFAULT_ROWS, true), ...renderWorkerBody(snapshot, width)];
 	process.stdout.write(`${lines.join("\n")}\n`);
 	return 0;
 }
@@ -510,13 +359,14 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 
 	const visitedRunIds = new Set<string>([activeRunId]);
 	const transitions: WorkerTransitionSegment[] = [];
+	const stories = createRunFoldCache();
 	const initialRows = readRows();
-	let snapshot = loadWorkerSnapshot(activeRunId, initialRows, seesRun, transitions);
+	let snapshot = loadWorkerSnapshot(activeRunId, initialRows, seesRun, stories, transitions);
 
 	const followPositiveRetries = (rows: readonly RunEnvelope[]): boolean => {
 		let followed = false;
-		while (snapshot?.state.terminal) {
-			const retryRun = findPositiveRetry(snapshot.run, rows, visitedRunIds);
+		while (snapshot?.terminal) {
+			const retryRun = findPositiveRetry(snapshot.facts.run, rows, visitedRunIds);
 			if (retryRun === null || !seesRun(retryRun)) break;
 			visitedRunIds.add(retryRun.id);
 			transitions.push({
@@ -527,7 +377,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 				attempt: retryRun.lineage?.attempt ?? transitions.length + 1,
 			});
 			activeRunId = retryRun.id;
-			snapshot = loadWorkerSnapshot(activeRunId, rows, seesRun, transitions);
+			snapshot = loadWorkerSnapshot(activeRunId, rows, seesRun, stories, transitions);
 			followed = true;
 		}
 		return followed;
@@ -565,9 +415,8 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 	let controlBusy = false;
 	let pendingCancel = false;
 
-	const canCancel = (): boolean =>
-		hasControlChannel && (awaitingStart || (snapshot !== null && !snapshot.state.terminal));
-	const canSteer = (): boolean => hasControlChannel && !awaitingStart && snapshot !== null && !snapshot.state.terminal;
+	const canCancel = (): boolean => hasControlChannel && (awaitingStart || (snapshot !== null && !snapshot.terminal));
+	const canSteer = (): boolean => hasControlChannel && !awaitingStart && snapshot !== null && !snapshot.terminal;
 
 	const view = {
 		render(width: number): string[] {
@@ -606,7 +455,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 		let terminalSinceMs: number | null = null;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
-		let currentLaneStatus: SurfaceState = awaitingStart ? "working" : (snapshot?.state.header.state ?? "failed");
+		let currentLaneStatus: SurfaceState = awaitingStart ? "working" : (snapshot?.surface ?? "failed");
 		const tabMarkPump: TabMarkPump | null =
 			laneMode !== null ? createTabMarkPump(laneMode.selfId, process.env, { reassertAfterUncertain: true }) : null;
 
@@ -628,7 +477,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			tui.requestRender();
 		};
 
-		const runEnded = (): boolean => !awaitingStart && (snapshot === null || snapshot.state.terminal);
+		const runEnded = (): boolean => !awaitingStart && (snapshot === null || snapshot.terminal);
 
 		const settleQueuedTerminal = (state: QueuedTerminalState): void => {
 			queuedTerminal = state;
@@ -690,7 +539,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 
 		const emitTitle = (): void => {
 			if (laneMode === null) return;
-			const nextTitle = pantermTabTitle(snapshot?.state.header.task ?? "Worker view");
+			const nextTitle = pantermTabTitle(snapshot?.facts.run.task || "Worker view");
 			if (nextTitle.length === 0 || nextTitle === lastEmittedTitle) return;
 			lastEmittedTitle = nextTitle;
 			terminal.write(`${ESC}]0;${nextTitle}${BEL}`);
@@ -712,7 +561,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 		const autoClose = createLaneAutoClose(laneMode, runEnded, () => finish());
 
 		const syncLaneState = (): void => {
-			const nextStatus: SurfaceState = awaitingStart ? "working" : (snapshot?.state.header.state ?? "failed");
+			const nextStatus: SurfaceState = awaitingStart ? "working" : (snapshot?.surface ?? "failed");
 			currentLaneStatus = nextStatus;
 			if (runEnded()) {
 				cancelArmed = false;
@@ -745,10 +594,10 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			let delayMs: number | null;
 			if (queuedTerminal !== null) {
 				delayMs = null;
-			} else if (awaitingStart || (snapshot !== null && !snapshot.state.terminal)) {
+			} else if (awaitingStart || (snapshot !== null && !snapshot.terminal)) {
 				terminalSinceMs = null;
 				delayMs = LIVE_POLL_MS;
-			} else if (snapshot?.hasVerifiedRecord && snapshot.state.header.state === "done") {
+			} else if (snapshot?.facts.record !== undefined && snapshot.surface === "done") {
 				// Clean verified terminal success: no retry will follow, so stop polling immediately.
 				delayMs = null;
 			} else {
@@ -765,7 +614,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			pollTimer = null;
 			if (settled) return;
 			const rows = readRows();
-			snapshot = loadWorkerSnapshot(activeRunId, rows, seesRun, transitions);
+			snapshot = loadWorkerSnapshot(activeRunId, rows, seesRun, stories, transitions);
 			if (snapshot !== null) {
 				awaitingStart = false;
 			} else if (awaitingStart && args.owner !== undefined && hostOwnerState(args.owner) === "gone") {

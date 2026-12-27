@@ -51,7 +51,6 @@ import {
 	dispatchPlanTopology,
 	type ResolvedDispatchPlanArtifact,
 	withCompeteCandidateRoute,
-	withResolvedDispatchPlan,
 } from "../dispatch-plan.js";
 import { admitPlaybookCall } from "../dispatch-playbook.js";
 import { unknownDispatchFieldRefusal } from "../dispatch-schema.js";
@@ -122,10 +121,10 @@ function parseBatchSelect(
 }
 
 /**
- * What admission of a call's stripped arguments reads from its controller. The wave notice is a live view: reserving a
+ * What admission of a call's normalized arguments reads from its controller. The wave notice is a live view: reserving a
  * plan sets it, and the snapshot taken after that reservation carries it.
  */
-export interface StrippedArgumentScope {
+export interface NormalizedArgumentScope {
 	readonly deps: DispatchToolDeps;
 	readonly dependencyPlans: DependencyPlanAdmission;
 	readonly roleFacts: AgentRoleFactsResolver;
@@ -135,12 +134,12 @@ export interface StrippedArgumentScope {
 	): ReturnType<typeof dispatchRequestsFromArgs>;
 	shapeRejection(args: Record<string, unknown>, message: string): Record<string, unknown>;
 	trustExecution: DependencyPlanAdmission["trustExecution"];
-	markPrepared: DependencyPlanAdmission["markPrepared"];
+	sealPlan: DependencyPlanAdmission["sealPlan"];
 	preparationFailure: DependencyPlanAdmission["fail"];
 	resolvedCostCeiling: DependencyPlanAdmission["costCeilingUsd"];
 	dispatchExecutionSnapshot: DependencyPlanAdmission["dispatchExecutionSnapshot"];
 	resolveTask: DependencyPlanAdmission["resolveTask"];
-	markReservedPlan: DependencyPlanAdmission["markReservedPlan"];
+	sealReservedPlan: DependencyPlanAdmission["sealReservedPlan"];
 	readonly reservedWaveNotice: string | null;
 }
 
@@ -203,7 +202,7 @@ function resolveParallelBatchTasks(input: {
 	parsed: { requests: ReadonlyArray<DispatchRequest>; positions: ReadonlyArray<number> };
 	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>;
 	openWave: (width: number) => DispatchPreviewWave | undefined;
-	resolveTask: StrippedArgumentScope["resolveTask"];
+	resolveTask: NormalizedArgumentScope["resolveTask"];
 }): ResolvedDispatchPlanArtifact["tasks"] {
 	const { args, parsed, specs, openWave, resolveTask } = input;
 	const isWriterRequest = (request: DispatchRequest): boolean =>
@@ -239,8 +238,8 @@ function resolveCouncilBatchTasks(input: {
 	council: NonNullable<Extract<ReturnType<typeof councilSettingsFromArgs>, { ok: true }>["council"]>;
 	deps: DispatchToolDeps;
 	openWave: (width: number) => DispatchPreviewWave | undefined;
-	resolveTask: StrippedArgumentScope["resolveTask"];
-	shapeRejection: StrippedArgumentScope["shapeRejection"];
+	resolveTask: NormalizedArgumentScope["resolveTask"];
+	shapeRejection: NormalizedArgumentScope["shapeRejection"];
 }):
 	| { ok: true; tasks: ResolvedDispatchPlanArtifact["tasks"]; downSeats: Array<{ label: string; reason: string }> }
 	| { ok: false; rejected: Record<string, unknown> } {
@@ -334,8 +333,8 @@ function resolveCouncilBatchTasks(input: {
  * Prepare a call for admission. A batch that loses tasks starts over without them, so width, answer budget, writer
  * conflicts and the plan are judged on the tasks that run.
  */
-export function prepareStrippedArguments(
-	scope: StrippedArgumentScope,
+export function prepareNormalizedArguments(
+	scope: NormalizedArgumentScope,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
 	const refused: DispatchRejectedTask[] = [];
@@ -350,7 +349,7 @@ export function prepareStrippedArguments(
 }
 
 function prepareWithoutRefused(
-	scope: StrippedArgumentScope,
+	scope: NormalizedArgumentScope,
 	args: Record<string, unknown>,
 	refused: ReadonlyArray<DispatchRejectedTask>,
 ): Record<string, unknown> {
@@ -361,16 +360,16 @@ function prepareWithoutRefused(
 		parseRequests,
 		shapeRejection,
 		trustExecution,
-		markPrepared,
+		sealPlan,
 		preparationFailure,
 		resolvedCostCeiling,
 		dispatchExecutionSnapshot,
 		resolveTask,
-		markReservedPlan,
+		sealReservedPlan,
 	} = scope;
 	const unknownField = unknownDispatchFieldRefusal(args, deps.getSchemaComposition?.());
 	if (unknownField !== null) return shapeRejection(args, unknownField);
-	if (args.list === true) return trustExecution(markPrepared(args), { kind: "list" });
+	if (args.list === true) return trustExecution(args, { kind: "list" });
 	if (args.land !== undefined) return admitLandCall(dependencyPlans, args);
 	if (args.discard !== undefined) return admitDiscardCall(dependencyPlans, args);
 	const playbook = admitPlaybookCall(dependencyPlans, args);
@@ -410,22 +409,17 @@ function prepareWithoutRefused(
 		}
 		try {
 			const cwd = resolve(stringArg(args.apply_winner, "cwd") ?? process.cwd());
-			return trustExecution(
-				markPrepared(
-					withResolvedDispatchPlan(args, {
-						version: 3,
-						topology: "compete",
-						source: null,
-						maxWorkers: null,
-						onFailure: null,
-						tasks: [],
-						costCeilingUsd: resolvedCostCeiling(),
-						deadlineMs: null,
-						confirmation: { branch, group: parsed.group, index: parsed.index, cwd },
-					}),
-				),
-				{ kind: "apply-winner", branch, cwd },
-			);
+			sealPlan(args, {
+				topology: "compete",
+				source: null,
+				maxWorkers: null,
+				onFailure: null,
+				tasks: [],
+				costCeilingUsd: resolvedCostCeiling(),
+				deadlineMs: null,
+				confirmation: { branch, group: parsed.group, index: parsed.index, cwd },
+			});
+			return trustExecution(args, { kind: "apply-winner", branch, cwd });
 		} catch (error) {
 			return preparationFailure(args, error);
 		}
@@ -600,10 +594,7 @@ function prepareWithoutRefused(
 			args,
 			"external_read_mode_unsupported: Outside Scouts require independent parallel tasks without review.",
 		);
-	if (deps.dispatch.preview === undefined) {
-		const marked = markPrepared(args);
-		return trustExecution(marked, dispatchExecutionSnapshot(marked, snapshotFields));
-	}
+	if (deps.dispatch.preview === undefined) return trustExecution(args, dispatchExecutionSnapshot(args, snapshotFields));
 	try {
 		const topology = dispatchPlanTopology(args);
 		const openWave = (width: number) => (width > 1 ? deps.dispatch.beginPreviewWave?.(width) : undefined);
@@ -739,25 +730,12 @@ function prepareWithoutRefused(
 			tasks.length > 1 ||
 			topology === "compete" ||
 			tasks.some((task) => task.host !== "local" || task.failover === "approved");
-		if (!planScale) {
-			const marked = parsed.requests.some((request) => request.intent !== undefined || request.contextSeed !== undefined)
-				? markPrepared(
-						withResolvedDispatchPlan(args, {
-							version: 3,
-							topology,
-							source: null,
-							maxWorkers: null,
-							onFailure: null,
-							tasks,
-							costCeilingUsd: resolvedCostCeiling(),
-							deadlineMs: null,
-						}),
-					)
-				: markPrepared(args);
-			return trustExecution(marked, dispatchExecutionSnapshot(marked, snapshotFields));
-		}
-		const marked = markReservedPlan(args, {
-			version: 3,
+		if (
+			!planScale &&
+			!parsed.requests.some((request) => request.intent !== undefined || request.contextSeed !== undefined)
+		)
+			return trustExecution(args, dispatchExecutionSnapshot(args, snapshotFields));
+		const plan: ResolvedDispatchPlanArtifact = {
 			topology,
 			source: null,
 			maxWorkers: null,
@@ -765,12 +743,17 @@ function prepareWithoutRefused(
 			tasks,
 			costCeilingUsd: resolvedCostCeiling(),
 			deadlineMs: null,
-		});
+		};
+		if (!planScale) {
+			sealPlan(args, plan);
+			return trustExecution(args, dispatchExecutionSnapshot(args, snapshotFields));
+		}
+		sealReservedPlan(args, plan);
 		const waveNotice = scope.reservedWaveNotice;
 		return trustExecution(
-			marked,
+			args,
 			dispatchExecutionSnapshot(
-				marked,
+				args,
 				waveNotice === null
 					? snapshotFields
 					: { ...snapshotFields, notices: [...(snapshotFields.notices ?? []), waveNotice] },

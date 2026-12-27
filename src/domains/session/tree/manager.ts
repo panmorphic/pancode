@@ -23,7 +23,7 @@ import { localSessionWriter } from "../../../lib/heartbeat/heartbeat.js";
 import { liveSessionOwner, registeredLiveOwner } from "../../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
-import type { SessionEntry, SessionInfoEntry } from "../entries.js";
+import type { SessionEntry } from "../entries.js";
 import { pruneSessionLedgers } from "../ledger-retention.js";
 import { forgetCachedListing } from "../listing-cache.js";
 
@@ -74,7 +74,7 @@ export function readTreeBundle(sessionId: string): SessionTreeFileBundle {
 }
 
 /**
- * Scan rich entries for SessionInfoEntry label markers. Last-wins by
+ * Scan rich entries for turn labels. Last-wins by
  * timestamp (ISO8601 strings sort lexicographically for same-format inputs).
  * Empty-string label acts as a tombstone: it is stored with its timestamp
  * so that subsequent older-timestamp label sets do not resurrect the label.
@@ -83,29 +83,11 @@ export function readTreeBundle(sessionId: string): SessionTreeFileBundle {
 function resolveLabelMap(entries: ReadonlyArray<SessionEntry>): Map<string, ResolvedLabel> {
 	const out = new Map<string, ResolvedLabel>();
 	for (const entry of entries) {
-		const info = labelFields(entry);
-		if (!info) continue;
-		const existing = out.get(info.targetTurnId);
-		if (existing && existing.timestamp > info.timestamp) continue;
-		if (info.label === undefined || info.label === "") {
-			out.set(info.targetTurnId, { label: "", timestamp: info.timestamp });
-			continue;
-		}
-		out.set(info.targetTurnId, { label: info.label, timestamp: info.timestamp });
+		if (entry.kind !== "label") continue;
+		const existing = out.get(entry.targetTurnId);
+		if (existing && existing.timestamp > entry.timestamp) continue;
+		out.set(entry.targetTurnId, { label: entry.label ?? "", timestamp: entry.timestamp });
 	}
-	return out;
-}
-
-function labelFields(entry: SessionEntry): { targetTurnId: string; timestamp: string; label?: string } | null {
-	if (entry.kind === "label") return entry;
-	if (entry.kind !== "sessionInfo") return null;
-	const info = entry as SessionInfoEntry;
-	if (!info.targetTurnId) return null;
-	const out: { targetTurnId: string; timestamp: string; label?: string } = {
-		targetTurnId: info.targetTurnId,
-		timestamp: info.timestamp,
-	};
-	if (info.label !== undefined) out.label = info.label;
 	return out;
 }
 

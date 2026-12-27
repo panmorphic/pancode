@@ -172,15 +172,7 @@ export interface AcpWorkspaceView {
 	capturedAt: string;
 }
 
-type AcpTreeNodeKind =
-	| "user"
-	| "assistant"
-	| "tool_call"
-	| "tool_result"
-	| "system"
-	| "checkpoint"
-	| "compaction"
-	| "branch";
+type AcpTreeNodeKind = "user" | "assistant" | "tool_call" | "tool_result" | "compaction";
 
 export interface AcpSessionTree {
 	version: 1;
@@ -250,10 +242,7 @@ const wireBranchesTreeNodeKind = Type.Union([
 	Type.Literal("assistant"),
 	Type.Literal("tool_call"),
 	Type.Literal("tool_result"),
-	Type.Literal("system"),
-	Type.Literal("checkpoint"),
 	Type.Literal("compaction"),
-	Type.Literal("branch"),
 ]);
 
 export const AcpSessionTreeSchema = Type.Object(
@@ -328,6 +317,8 @@ export const AcpSnapshotListSchema = Type.Object(
 			{ maxItems: ACP_SNAPSHOT_LIST_MAX },
 		),
 		truncated: Type.Boolean(),
+		/** With no snapshots, in a fork: the session it came from that holds the ones from before the fork. */
+		original: Type.Optional(sessionId),
 	},
 	closed,
 );
@@ -341,6 +332,8 @@ export const AcpSnapshotPlanSchema = Type.Union([
 			restore: wireSnapshotPaths,
 			remove: wireSnapshotPaths,
 			kept: wireSnapshotKept,
+			/** Those of `restore` and `remove` that the person or another program changed while no tool ran. */
+			outside: Type.Optional(wireSnapshotPaths),
 			refs: wireSnapshotRefs,
 			truncated: Type.Boolean(),
 		},

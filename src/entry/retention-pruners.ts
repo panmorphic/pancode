@@ -3,7 +3,6 @@
 import { pruneWorkerObservations } from "../domains/context/worker/observation-retention.js";
 import { pruneWorkerContextSeeds } from "../domains/context/worker/store.js";
 import { readContextSeedEnds, readRunEnds } from "../domains/dispatch/state.js";
-import { pruneOrphanedObservations } from "../domains/memory/observation-store.js";
 import type { RetentionPruners } from "../domains/telemetry/index.js";
 
 /** The retention passes every composition that loads telemetry hands its daily sweep. */
@@ -27,5 +26,4 @@ export const retentionPruners: RetentionPruners = {
 		});
 		await pruneWorkerContextSeeds(stateDir, { nowMs, retentionMs, seedEnds, stopped }).catch(() => {});
 	},
-	orphanedObservations: (stateDir, stopped) => pruneOrphanedObservations(stateDir, stopped),
 };

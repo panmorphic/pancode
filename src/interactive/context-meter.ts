@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { asciiOnly } from "../core/terminal-preferences.js";
 import type { ContextLedger, ContextLedgerCategory, ContextLedgerGroup } from "../domains/session/context-ledger.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
@@ -47,18 +46,11 @@ function contextCategoryGlyph(category: ContextLedgerCategory): string {
 }
 
 /** Both context meter renderers share the crisp full-block fill and quiet recessed track. */
-export function contextBarGlyphs(): { filled: string; free: string } {
+function contextBarGlyphs(): { filled: string; free: string } {
 	return {
 		filled: visibleWidth(GLYPH.barFull) === 1 ? GLYPH.barFull : "#",
 		free: visibleWidth(GLYPH.meterEmpty) === 1 ? GLYPH.meterEmpty : "-",
 	};
-}
-
-/** 1/8th-block glyph for a partial frontier cell (`1..7`), or full filled glyph in ASCII mode. */
-export function subCellFrontierGlyph(eighth: number): string {
-	const step = Math.max(1, Math.min(8, Math.floor(eighth)));
-	if (asciiOnly()) return contextBarGlyphs().filled;
-	return [...GLYPH.subBar][step - 1] ?? contextBarGlyphs().filled;
 }
 
 export interface AllocateMeterCellsOptions {
@@ -71,7 +63,7 @@ export interface AllocateMeterCellsOptions {
 }
 
 /** Stable largest-remainder allocation for the compact bar and ledger grid. */
-export function largestRemainderCells(values: readonly number[], denominator: number, totalCells: number): number[] {
+function largestRemainderCells(values: readonly number[], denominator: number, totalCells: number): number[] {
 	const cells = Math.max(0, Math.floor(totalCells));
 	if (cells === 0 || denominator <= 0 || values.length === 0) return values.map(() => 0);
 	const raw = values.map((value) => (value / denominator) * cells);

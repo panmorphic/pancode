@@ -235,6 +235,7 @@ const settledWrite = (toolCallId, executed) => {
 				...(executed ? { details: { diff: APPLIED_DIFF, firstChangedLine: 1 } } : {}),
 			},
 			isError: !executed,
+			...(executed ? {} : { notRun: "denied" }),
 		},
 	};
 };

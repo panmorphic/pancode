@@ -195,7 +195,7 @@ const APPROVAL_TASK_MAX_CHARS = 240;
 
 const APPROVAL_TASK_VIA_MAX_CHARS = 80;
 
-export function redactApprovalText(text: string): string {
+function redactApprovalText(text: string): string {
 	return redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text)));
 }
 

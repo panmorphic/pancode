@@ -28,12 +28,10 @@ import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import type {
 	BashExecutionEntry,
 	CustomEntry,
-	FileEntryEntry,
 	MessageEntry,
 	ModelChangeEntry,
 	ProtectedArtifactEntry,
 	SessionEntry,
-	SessionInfoEntry,
 	ThinkingLevelChangeEntry,
 	WorkerRunEntry,
 } from "../domains/session/entries.js";
@@ -64,7 +62,6 @@ import {
 	selectReplayEntries,
 	selfNoteText,
 	stringifyPreview,
-	textBlockFromEntry,
 	timestampMillis,
 	toolResultContent,
 	truncateReplayText,
@@ -75,7 +72,6 @@ import { budgetAlertNotice } from "./bus-notices.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";
 import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
 import { showsContextResult } from "./context-operation-view.js";
-import { renderBranchSummaryEntry } from "./renderers/branch-summary.js";
 import { renderContextOperationResult } from "./renderers/context-operation.js";
 import { type NoticeMark, renderNoticeRow, renderTranscriptNotice } from "./renderers/notice.js";
 import { renderRetryStatus } from "./renderers/retry-status.js";
@@ -414,13 +410,6 @@ function replayResultSummary(result: ReplayToolResult): Record<string, unknown> 
 	return { ...summary, offloadFileMissing: !existsSync(offloadPath) };
 }
 
-/** A replayed system line (`[checkpoint]`, `system:`) as the info notice it is. */
-function appendReplayNotice(chatPanel: ChatPanel, text: string): void {
-	chatPanel.appendReplayBlock((width, _detail, unbounded) =>
-		renderTranscriptNotice(truncateReplayText(text), "info", width, undefined, unbounded === true),
-	);
-}
-
 /** Middleware reminder severities as notice marks: advice informs, a warning or a hard stop warns. */
 function reminderMark(severity: unknown): NoticeMark {
 	return severity === "warn" || severity === "hard-block" ? "warning" : "info";
@@ -610,11 +599,6 @@ function renderThinkingChangeEntry(entry: ThinkingLevelChangeEntry, width: numbe
 	return renderNoticeRow(`Thinking effort ${entry.thinkingLevel}`, "info", width);
 }
 
-function renderFileEntry(entry: FileEntryEntry, width: number): string[] {
-	const bytes = typeof entry.bytes === "number" ? `, ${entry.bytes} bytes` : "";
-	return renderNoticeRow(`[file ${entry.operation}] ${entry.path}${bytes}`, "info", width);
-}
-
 function renderProtectedArtifactEntry(entry: ProtectedArtifactEntry, width: number): string[] {
 	const validation =
 		entry.artifact.validationCommand === undefined
@@ -623,23 +607,14 @@ function renderProtectedArtifactEntry(entry: ProtectedArtifactEntry, width: numb
 	return renderNoticeRow(`[protected] ${entry.artifact.path}${validation}: ${entry.artifact.reason}`, "info", width);
 }
 
-function renderSessionInfoEntry(entry: SessionInfoEntry, width: number): string[] {
-	if (entry.name) return renderNoticeRow(`[session] ${entry.name}`, "info", width);
-	if (entry.label && entry.targetTurnId) {
-		return renderNoticeRow(`[label] ${entry.targetTurnId}: ${entry.label}`, "info", width);
-	}
-	return [];
-}
-
 /**
  * Rehydrate a chat panel from a persisted session's turn list. The
  * interactive layer calls this after /resume or /fork so the user sees the
  * prior transcript instead of a blank pane; without it, swapping the
  * session contract updated meta but left the visible chat untouched.
  *
- * Replays a structured SessionEntry stream. Compaction summaries, branch
- * summaries, bash executions, custom entries, and metadata entries are
- * rendered explicitly. Tool call/result entries are best-effort: when a
+ * Replays a structured SessionEntry stream. Bash executions,
+ * custom entries, and metadata entries are rendered explicitly. Tool call/result entries are best-effort: when a
  * result can be paired to a prior call id it updates that tool segment,
  * otherwise it falls back to a standalone transcript line.
  *
@@ -832,7 +807,15 @@ function replayEntries(
 		firstMessage.role === "assistant" &&
 		selected.some((entry) => entry.kind === "compactionSummary")
 	)
-		appendReplayNotice(chatPanel, `earlier turns were summarized ${GLYPH.sep} /tree shows them`);
+		chatPanel.appendReplayBlock((width, _detail, unbounded) =>
+			renderTranscriptNotice(
+				`earlier turns were summarized ${GLYPH.sep} /tree shows them`,
+				"info",
+				width,
+				undefined,
+				unbounded === true,
+			),
+		);
 	for (const entry of selected) {
 		// What this entry appends carries the time the ledger recorded it.
 		chatPanel.replayAt?.(timestampMillis(entry.timestamp));
@@ -1004,16 +987,6 @@ function replayEntries(
 					}
 					break;
 				}
-				if (entry.role === "system") {
-					const text = textBlockFromEntry(entry);
-					if (text.length > 0) appendReplayNotice(chatPanel, `system: ${text}`);
-					break;
-				}
-				if (entry.role === "checkpoint") {
-					const text = textBlockFromEntry(entry);
-					appendReplayNotice(chatPanel, text.length > 0 ? `[checkpoint] ${text}` : "[checkpoint]");
-					break;
-				}
 				break;
 			}
 			case "bashExecution": {
@@ -1045,22 +1018,12 @@ function replayEntries(
 					chatPanel.appendReplayBlock((width) => renderThinkingChangeEntry(entry, width));
 				replayedThinkingLevel = entry.thinkingLevel;
 				break;
-			case "fileEntry":
-				chatPanel.appendReplayBlock((width) => renderFileEntry(entry, width));
-				break;
 			case "protectedArtifact":
 				chatPanel.appendReplayBlock((width) => renderProtectedArtifactEntry(entry, width));
 				break;
 			// The load's own row states the skill and who asked for it; the
 			// activation record is provenance, not a second transcript line.
 			case "skillActivation":
-				break;
-			case "branchSummary":
-				if (entry.summary.trim().length > 0) {
-					chatPanel.appendReplayBlock((width) =>
-						renderBranchSummaryEntry({ ...entry, summary: truncateReplayText(entry.summary) }, width),
-					);
-				}
 				break;
 			// The summary is the model's checkpoint; the context operation entry beside it redraws the card the live
 			// session showed, so a resume reads the same rows. A transcript that opens at the cut lost the call that holds
@@ -1071,7 +1034,7 @@ function replayEntries(
 						chatPanel.appendReplayBlock((width) => wrapTextWithAnsi(truncateReplayText(line), width));
 				break;
 			case "sessionInfo":
-				if (entry.name || entry.label) chatPanel.appendReplayBlock((width) => renderSessionInfoEntry(entry, width));
+				if (entry.name) chatPanel.appendReplayBlock((width) => renderNoticeRow(`[session] ${entry.name}`, "info", width));
 				break;
 			case "workerRun": {
 				if (placedAssignments.has(entry.assignmentId)) break;

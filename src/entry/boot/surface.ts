@@ -101,7 +101,6 @@ export interface BootSurfaceInput {
 	acpWorkerPermissions: boolean;
 	activePathEntries: () => readonly SessionEntry[];
 	agents: AgentsContract | undefined;
-	applySettingsBlob: SessionSettingsView["applySettingsBlob"];
 	askUserBridge: AskUserHandler;
 	autonomyWindow: AutonomyWindow;
 	backgroundWork: BackgroundWork;
@@ -119,8 +118,7 @@ export interface BootSurfaceInput {
 	clampAtScope: SessionSettingsView["clampAtScope"];
 	commitAcpSafeSettings: SessionSettingsView["commitAcpSafeSettings"];
 	commitExtensionHooks: () => ExtensionReloadOutcome;
-	commitSetting: SessionSettingsView["commitSetting"];
-	commitSettings?: SessionSettingsView["commitSettings"];
+	commitSettings: SessionSettingsView["commitSettings"];
 	config: ConfigContract | undefined;
 	contextDomain: ContextContract | undefined;
 	createRoutedSession: SessionSettingsView["createRoutedSession"];

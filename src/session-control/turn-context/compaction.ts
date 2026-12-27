@@ -125,7 +125,7 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		noteCompactionEvent: (event) => {
 			shared.lastCompactionEvent = event;
 		},
-		notifyMemoryCommit: (commitId, kind, outcome) => shared.late.notifyMemoryCommit(commitId, kind, outcome),
+		notifyMemoryCommit: (commitId, outcome) => shared.late.notifyMemoryCommit(commitId, outcome),
 		resetCacheCallBaseline,
 		resetSummaryRearm: () => {
 			shared.summaryRearm = null;
@@ -312,7 +312,7 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		decision.stage({ stage: "step_checkpoint", outcome: "committed", reason: "step_boundary", recordId: entry.turnId });
 		try {
 			// The entry carries no memory receipt, so nothing waits on a durable session checkpoint before memory hears of it.
-			if (deps.memoryCommitBridge) shared.late.notifyMemoryCommit(entry.turnId, "summary", "summarized");
+			if (deps.memoryCommitBridge) shared.late.notifyMemoryCommit(entry.turnId, "summarized");
 			const published = await contextFold.publishCheckpoint({
 				checkpointId: entry.turnId,
 				kind: "step",

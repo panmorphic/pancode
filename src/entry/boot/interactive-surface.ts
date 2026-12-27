@@ -29,7 +29,6 @@ import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
 export async function runInteractiveSurface(surface: BootSurfaceInput, seams: BootSurfaceSeams): Promise<BootResult> {
 	const {
 		agents,
-		applySettingsBlob,
 		autonomyWindow,
 		backgroundWork,
 		beforeShellEntryRecorded,
@@ -37,7 +36,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		chat,
 		clampAtScope,
 		commitExtensionHooks,
-		commitSetting,
 		commitSettings,
 		config,
 		contextDomain,
@@ -318,7 +316,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				),
 				stepInFlight: memoryIntervention.stepInFlight(),
 				guardian: guardianState.current(),
-				observations: memoryOwner.contract.observationStatus(),
 				retention: memoryOwner.contract.retentionStatus(),
 				promptSelection: memoryOwner.contract.promptSelection(),
 				// Fold retained memory decisions and call facts across the telemetry journals (#434).
@@ -414,13 +411,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		onCycleThinking: () => routingGestures.cycleThinking(),
 		onSelectModel: selectAtScope,
 		// An edit names its surface; one that names none came from an overlay.
-		writeSettings: (next, previous) => applySettingsBlob(next, "settings-ui", previous),
-		commitSetting: (id, next, scope, source) => commitSetting(id, next, scope, source ?? "settings-ui"),
-		...(commitSettings
-			? {
-					commitSettings: (ids, next, scope, source) => commitSettings(ids, next, scope, source ?? "settings-ui"),
-				}
-			: {}),
+		commitSettings: (ids, next, scope, source) => commitSettings(ids, next, scope, source ?? "settings-ui"),
 		settingOrigin,
 		...(session
 			? {

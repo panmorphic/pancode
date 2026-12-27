@@ -1,6 +1,231 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-const SHELL_WRAPPERS = new Set(["command", "builtin", "sudo", "doas"]);
+import { commandName } from "./command-words.js";
+
+/**
+ * The programs that run the command written after them, one row each, and the one reader that says where that command
+ * starts. Options are written as `-u:` (takes the next word, or the rest of its own), `-i?` (takes only the rest of
+ * its own) and `-v` (stands alone); a long option may always carry `=value`.
+ */
+interface Wrapper {
+	/** Options that leave the command, its directory and its exit status as they are without the wrapper. */
+	readonly plain?: string;
+	/** Options of known shape that change something else: a file written, a detached run, no run at all. */
+	readonly other?: string;
+	/** Options that run the command in another directory, or from a string split again. */
+	readonly moves?: string;
+	/** The word between the options and the command: a duration, a CPU mask, a priority, a lock file. */
+	readonly operand?: RegExp;
+	/** `NAME=value` words may stand before the command. */
+	readonly assigns?: true;
+	/** What the command's own words do not tell: another user, words read from input, or an effect of the wrapper. */
+	readonly changes?: "user" | "input" | "effect";
+}
+
+const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
+	["command", { plain: "-p", other: "-v -V" }],
+	["builtin", {}],
+	["exec", { other: "-c -l -a:" }],
+	["time", { plain: "-p --portability -v --verbose -q --quiet -f: --format:", other: "-o: --output: -a --append" }],
+	[
+		"env",
+		{
+			plain: "- -i --ignore-environment -v --debug -u: --unset:",
+			moves: "-C: --chdir: -S: --split-string:",
+			assigns: true,
+		},
+	],
+	["nohup", {}],
+	["setsid", { plain: "-w --wait -c --ctty", other: "-f --fork" }],
+	["nice", { plain: "-n: --adjustment:" }],
+	["ionice", { plain: "-t --ignore -c: --class: -n: --classdata:", other: "-p: --pid: -P: --pgid: -u: --uid:" }],
+	["stdbuf", { plain: "-i: --input: -o: --output: -e: --error:" }],
+	["unbuffer", { plain: "-p" }],
+	[
+		"timeout",
+		{
+			plain: "-v --verbose --preserve-status -p --foreground -f -k: --kill-after: -s: --signal:",
+			operand: /^\d+(?:\.\d+)?[smhd]?$/u,
+		},
+	],
+	["taskset", { plain: "-a --all-tasks -c --cpu-list", other: "-p --pid", operand: /./u }],
+	[
+		"chrt",
+		{
+			plain:
+				"-a --all-tasks -b --batch -d --deadline -f --fifo -i --idle -o --other -r --rr -R --reset-on-fork -v --verbose -T: --sched-runtime: -P: --sched-period: -D: --sched-deadline:",
+			other: "-m --max -p --pid",
+			operand: /^\d+$/u,
+		},
+	],
+	[
+		"xvfb-run",
+		{
+			other:
+				"-a --auto-servernum -l --listen-tcp -e: --error-file: -f: --auth-file: -n: --server-num: -p: --xauth-protocol: -s: --server-args: -w: --wait:",
+			changes: "effect",
+		},
+	],
+	[
+		"flock",
+		{
+			other:
+				"-s --shared -x -e --exclusive -n --nb --nonblock -u --unlock -o --close -F --no-fork --verbose -w: --wait: --timeout: -E: --conflict-exit-code:",
+			operand: /./u,
+			changes: "effect",
+		},
+	],
+	[
+		"watch",
+		{
+			other:
+				"-b --beep -c --color -C --no-color -d --differences -e --errexit -g --chgexit -p --precise -r --no-rerun -t --no-title -w --no-wrap -x --exec -n: --interval: -q: --equexit: -s: --shotsdir:",
+			changes: "effect",
+		},
+	],
+	["busybox", { changes: "effect" }],
+	["corepack", {}],
+	[
+		"sudo",
+		{
+			plain:
+				"-E --preserve-env -H --set-home -k --reset-timestamp -n --non-interactive -P -S --stdin -A --askpass -u: --user: -g: --group: -p: --prompt: -C: --close-from: -r: --role: -t: --type: -T: --command-timeout:",
+			other:
+				"-b --background -B --bell -e --edit -i --login -K --remove-timestamp -l --list -N --no-update -s --shell -v --validate -h: --host: -R: --chroot: -U: --other-user:",
+			moves: "-D: --chdir:",
+			assigns: true,
+			changes: "user",
+		},
+	],
+	["doas", { plain: "-n -u:", other: "-a: -C: -L -s", changes: "user" }],
+	[
+		"xargs",
+		{
+			plain:
+				"-0 --null -r --no-run-if-empty -t --verbose -x --exit -o --open-tty -n: --max-args: -L: --max-lines -s: --max-chars: -P: --max-procs: -d: --delimiter: -E: --eof -a: --arg-file: -I: --replace",
+			other: "-e? -i? -l? -p --interactive --process-slot-var: --show-limits -J: -R:",
+			changes: "input",
+		},
+	],
+]);
+
+export const WRAPPER_NAMES: ReadonlyArray<string> = [...WRAPPERS.keys()];
+
+/** Each wrapper's options by name: how a value is written, and which list of its row names it. */
+const OPTIONS: ReadonlyMap<string, ReadonlyMap<string, { value: string; kind: string }>> = new Map(
+	[...WRAPPERS].map(([name, row]) => [
+		name,
+		new Map(
+			(["plain", "other", "moves"] as const).flatMap((kind) =>
+				(row[kind]?.split(" ") ?? []).map((option) => {
+					const value = /[:?]$/u.exec(option)?.[0] ?? "";
+					return [value === "" ? option : option.slice(0, -1), { value, kind }] as const;
+				}),
+			),
+		),
+	]),
+);
+
+/** Package managers `corepack <manager>` runs with the rest of the words unchanged (CLI-P24). */
+const COREPACK_MANAGERS: ReadonlySet<string> = new Set(["npm", "npx", "pnpm", "yarn"]);
+
+export interface WrapperReading {
+	readonly name: string;
+	/** The wrapper as written, a path included. */
+	readonly word: string;
+	readonly changes: Wrapper["changes"];
+	/** Where the command it runs starts, or null when none follows or the wrapper only describes it. */
+	readonly next: number | null;
+	/** Whether the command runs as it would without the wrapper, but for what `changes` names. */
+	readonly plain: boolean;
+	/** False when an option is not in the table: it is taken as one word, and `next` is a guess. */
+	readonly readable: boolean;
+	/** Words that stand between its options and the command. */
+	readonly operands: 0 | 1;
+	/** Values of the options that move the command, with the word that holds each and where in it the value starts. */
+	readonly moves: ReadonlyArray<{ option: string; value: string; index: number; prefix: number }>;
+}
+
+/** Reads the wrapper standing at `at`, named bare or by path; undefined when the word there is none. */
+export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperReading | undefined {
+	const name = commandName(argv[at] ?? "");
+	const row = WRAPPERS.get(name);
+	const options = OPTIONS.get(name);
+	if (row === undefined || options === undefined) return undefined;
+	const moves: Array<{ option: string; value: string; index: number; prefix: number }> = [];
+	let plain = true;
+	let readable = true;
+	let split = false;
+	let index = at + 1;
+	for (; !split; index += 1) {
+		const word = argv[index] ?? "";
+		if (word === "--") {
+			index += 1;
+			break;
+		}
+		if (!word.startsWith("-") || (word === "-" && !options.has("-"))) break;
+		// `nice -5` and `nice --5` name the adjustment itself.
+		if (name === "nice" && /^--?\d+$/u.test(word)) continue;
+		const long = word.startsWith("--") || word === "-";
+		for (let letter = 1; letter < (long ? 2 : word.length); letter += 1) {
+			const equals = long ? word.indexOf("=") : -1;
+			const option = long ? word.slice(0, equals === -1 ? undefined : equals) : `-${word[letter]}`;
+			const known = options.get(option);
+			if (known?.kind !== "plain") plain = false;
+			if (known === undefined) {
+				readable = false;
+				break;
+			}
+			if (known.value === "" && equals === -1) continue;
+			const attached = long ? equals + 1 : letter + 1 < word.length ? letter + 1 : 0;
+			if (attached === 0 && known.value === ":") index += 1;
+			const value = argv[index]?.slice(attached);
+			if (value === undefined) plain = false;
+			else if (known.kind === "moves") moves.push({ option, value, index, prefix: attached });
+			// What follows `env -S STR` belongs to the command STR starts.
+			split = option === "-S" || option === "--split-string";
+			break;
+		}
+	}
+	if (row.assigns) while (isEnvAssignment(argv[index] ?? "")) index += 1;
+	if (row.operand !== undefined) {
+		if (!row.operand.test(argv[index] ?? "")) plain = false;
+		index += 1;
+	}
+	// `flock FILE -c SCRIPT` hands a script to a shell, so the dash word is no command.
+	const describes =
+		(row.operand !== undefined && argv[index]?.startsWith("-") === true) ||
+		(name === "command" && argv.slice(at + 1, index).some((word) => /^-[a-zA-Z]*[vV]/u.test(word))) ||
+		(name === "corepack" && !COREPACK_MANAGERS.has(argv[index] ?? ""));
+	return {
+		name,
+		word: argv[at] ?? "",
+		changes: row.changes,
+		next: describes || index >= argv.length ? null : index,
+		plain: plain && !describes,
+		readable,
+		operands: row.operand === undefined ? 0 : 1,
+		moves,
+	};
+}
+
+/**
+ * The command a wrapper runs and whose exit status it returns: `[]` when it runs none, null when its options do more
+ * than that or cannot be read with certainty (`env -S`, `env -C`, `command -v`, `sudo -b`, `ionice -p`, any option
+ * outside the table), undefined when the program is no wrapper or has an effect of its own (`flock`, `watch`). Callers
+ * that grant something on the inner command hold a privilege wrapper, or one that takes its arguments from input,
+ * against it by name.
+ */
+export function wrappedCommand(argv: ReadonlyArray<string>): ReadonlyArray<string> | null | undefined {
+	const reading = readWrapper(argv, 0);
+	if (reading === undefined || reading.changes === "effect") return undefined;
+	return reading.plain ? argv.slice(reading.next ?? argv.length) : null;
+}
+
+/** The options that move the command, of every wrapper in `argv` up to and including the word at `through`. */
+export function wrapperMoves(argv: ReadonlyArray<string>, through: number): WrapperReading["moves"] {
+	return argv.slice(0, through + 1).flatMap((_word, at) => readWrapper(argv, at)?.moves ?? []);
+}
 
 /**
  * Reserved words that can stand before a command in the same segment: a brace
@@ -20,142 +245,39 @@ export const SHELL_RESERVED_PREFIXES: ReadonlySet<string> = new Set([
 	"time",
 ]);
 
-export function commandTokenIndex(segment: ReadonlyArray<string>, start = 0): number | null {
+/** Every wrapper whose command stands complete in its words. xargs adds operands no word shows. */
+const showsWholeCommand = (wrapper: WrapperReading): boolean => wrapper.changes !== "input";
+
+/** Every wrapper, xargs included: for a rule that asks which program runs, not on what. */
+export const anyWrapper = (): boolean => true;
+
+/**
+ * Where the command that really runs stands in `segment`, past reserved words, assignments and the wrappers `accepts`
+ * takes; null when no command stands there. A wrapper that runs nothing (`command -v rm`, a bare `env`) is the command.
+ */
+export function commandTokenIndex(
+	segment: ReadonlyArray<string>,
+	start = 0,
+	accepts: (wrapper: WrapperReading) => boolean = showsWholeCommand,
+): number | null {
 	let index = start;
 	while (index < segment.length) {
-		const token = segment[index];
-		if (token === undefined) return null;
-		if (SHELL_RESERVED_PREFIXES.has(token)) {
-			// `time -p` is the POSIX spelling of the reserved word.
-			index += token === "time" && segment[index + 1] === "-p" ? 2 : 1;
-			continue;
-		}
-		if (isEnvAssignment(token)) {
+		const token = segment[index] ?? "";
+		if ((token !== "time" && SHELL_RESERVED_PREFIXES.has(token)) || isEnvAssignment(token)) {
 			index += 1;
 			continue;
 		}
-		if (token === "env") {
-			index += 1;
-			for (let option = segment[index]; option !== undefined; option = segment[index]) {
-				if (option.startsWith("-")) index += ENV_VALUE_OPTIONS.has(option) ? 2 : 1;
-				else if (isEnvAssignment(option)) index += 1;
-				else break;
-			}
-			continue;
-		}
-		if (SHELL_WRAPPERS.has(token)) {
-			const wrapperIndex = index;
-			index += 1;
-			const valued = token === "sudo" || token === "doas" ? PRIVILEGE_VALUE_OPTIONS : undefined;
-			for (let option = segment[index]; option?.startsWith("-") === true; option = segment[index]) {
-				// `command -v` and `-V` only describe the names after them, so `command` itself is what runs.
-				if (token === "command" && /^-[a-zA-Z]*[vV]/u.test(option)) return wrapperIndex;
-				index += valued?.has(option) === true ? 2 : 1;
-				if (option === "--") break;
-			}
-			continue;
-		}
-		const past = pastTransparentWrapper(segment, index);
-		if (past !== index) {
-			index = past;
-			continue;
-		}
-		return index;
+		const wrapper = readWrapper(segment, index);
+		if (wrapper === undefined || wrapper.next === null || !accepts(wrapper)) return index;
+		index = wrapper.next;
 	}
 	return null;
 }
 
-/** The index past a transparent wrapper standing at `index` and its options, or `index` when none stands there. */
-export function pastTransparentWrapper(segment: ReadonlyArray<string>, index: number): number {
-	const token = segment[index];
-	// `corepack pnpm run lint` runs the pinned pnpm on the same words; corepack's own commands (`enable`, `use`) do not.
-	if (token === "corepack") return COREPACK_MANAGERS.has(segment[index + 1] ?? "") ? index + 1 : index;
-	const valued = token === undefined ? undefined : TRANSPARENT_WRAPPERS.get(token);
-	if (valued === undefined) return index;
-	let next = index + 1;
-	for (let option = segment[next]; option?.startsWith("-") === true; option = segment[next]) {
-		next += valued.has(option) ? 2 : 1;
-		if (option === "--") break;
-	}
-	// timeout's duration stands between its options and the command it runs.
-	return token === "timeout" ? next + 1 : next;
-}
-
-/**
- * `env` options that take the next word as their value. `-C`/`--chdir` move the command elsewhere and `-S` re-splits a
- * string, which {@link wrapperMovesDirectory} holds against a check.
- */
-export const ENV_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-	"-u",
-	"--unset",
-	"-C",
-	"--chdir",
-	"-S",
-	"--split-string",
-]);
-
-/** `sudo` and `doas` options that take the next word as their value (`sudo -u bob npm test` runs npm). */
-export const PRIVILEGE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-	"-u",
-	"--user",
-	"-g",
-	"--group",
-	"-C",
-	"--close-from",
-	"-D",
-	"--chdir",
-	"-h",
-	"--host",
-	"-p",
-	"--prompt",
-	"-r",
-	"--role",
-	"-t",
-	"--type",
-	"-T",
-	"--command-timeout",
-	"-U",
-	"--other-user",
-]);
-
-/**
- * Commands that run the rest of their segment unchanged, each with its options that take the next word as a value:
- * `timeout [opts] DURATION`, `nice [-n N | -N]`, `xvfb-run [opts]`, `stdbuf [-i|-o|-e MODE]`, `ionice [-c C] [-n N]`
- * and `nohup` (SF-2). The command after them is the one every reader judges, so `timeout 300 npm test` runs a check
- * and `timeout 5 rm -rf x` deletes.
- */
-/** Package managers `corepack <manager>` runs with the rest of the words unchanged (CLI-P24). */
-const COREPACK_MANAGERS: ReadonlySet<string> = new Set(["npm", "npx", "pnpm", "yarn"]);
-
-export const TRANSPARENT_WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-	["timeout", new Set(["-s", "--signal", "-k", "--kill-after"])],
-	["nice", new Set(["-n", "--adjustment"])],
-	["stdbuf", new Set(["-i", "-o", "-e"])],
-	["ionice", new Set(["-c", "--class", "-n", "--classdata"])],
-	["nohup", new Set<string>()],
-	[
-		"xvfb-run",
-		new Set([
-			"-e",
-			"--error-file",
-			"-f",
-			"--auth-file",
-			"-n",
-			"--server-num",
-			"-p",
-			"--xauth-protocol",
-			"-s",
-			"--server-args",
-			"-w",
-			"--wait",
-		]),
-	],
-]);
-
 export const NO_WRAPPERS = (): ReadonlyArray<string> => [];
 
 export function isEnvAssignment(token: string): boolean {
-	return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
+	return /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(token);
 }
 
 /** True for a command word that names a file by a relative path (`./x`, `bin/x`), not a bare name or absolute path. */

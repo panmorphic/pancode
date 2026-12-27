@@ -16,7 +16,7 @@ import {
 	settingsPlacementForRow,
 } from "./settings-areas.js";
 import { SETTINGS_COPY } from "./settings-copy.js";
-import { SettingsChangeError } from "./settings-issues.js";
+import { SettingsChangeError, SettingsValidationError } from "./settings-issues.js";
 import {
 	SETTINGS_LEAVES,
 	type SettingsLeafNode,
@@ -26,6 +26,7 @@ import {
 } from "./settings-schema.js";
 import { validateSettings } from "./settings-validate.js";
 import { dataClassWord } from "./views/data-class-words.js";
+import type { NumberRange } from "./views/number-range.js";
 
 export { DATA_CLASSES, dataClassOf, dataClassWord };
 
@@ -72,6 +73,8 @@ export interface SettingControl {
 	description: string;
 	help?: string | undefined;
 	choices?: readonly string[] | undefined;
+	/** What a number setting accepts. */
+	range?: NumberRange;
 	presets?: readonly string[];
 	valueHelp?: Readonly<Record<string, string>>;
 	labels?: Readonly<Record<string, string>>;
@@ -90,7 +93,7 @@ function controlFor(path: SettingsLeafPath, node: SettingsLeafNode): SettingCont
 		? "json"
 		: Array.isArray(raw)
 			? "list"
-			: node.check.type === "int" || node.check.type === "num" || typeof raw === "number"
+			: node.check.type === "number"
 				? "number"
 				: typeof raw === "boolean"
 					? "boolean"
@@ -101,6 +104,7 @@ function controlFor(path: SettingsLeafPath, node: SettingsLeafNode): SettingCont
 		description: copy?.description ?? `Configure ${path}. Changes are validated against PanCode's settings schema.`,
 		help: copy?.help,
 		choices: node.check.type === "enum" ? (node.shown ?? node.check.choices) : undefined,
+		...(node.check.type === "number" ? { range: node.check.range } : {}),
 		...(node.presets ? { presets: node.presets } : {}),
 		...(copy?.values ? { valueHelp: copy.values } : {}),
 		...(node.labels ? { labels: node.labels } : {}),
@@ -249,6 +253,18 @@ export function settingControl(path: string): SettingControl | undefined {
 		};
 	}
 	return SETTING_CONTROLS.find((control) => control.path === path);
+}
+
+/** Why a typed value was refused, in the words both settings pages show: about the value, never about a broken file. */
+export function refusedValueText(error: unknown, label: string): string {
+	if (!(error instanceof SettingsValidationError)) return error instanceof Error ? error.message : String(error);
+	return error.issues
+		.slice(0, 4)
+		.map(({ path, message, expected, got }) => {
+			const name = settingControl(path)?.label ?? label;
+			return expected ? `${name} must be ${expected}; ${got} was entered.` : `${name} was not saved: ${message}.`;
+		})
+		.join(" ");
 }
 
 export const REDACTED_PROXY_PATH = "safety.egress.upstreamProxy";

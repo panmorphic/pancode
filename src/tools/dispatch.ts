@@ -13,7 +13,6 @@ import type { ToolCallDispatchRole, ToolCallDispatchTask, ToolCallLanding } from
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { createDispatchAdmissionController } from "./dispatch-admission.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
-import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "./dispatch-plan.js";
 import { playbookHookLanding } from "./dispatch-playbook.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { buildDispatchParameters, FULL_DISPATCH_SCHEMA_COMPOSITION } from "./dispatch-schema.js";
@@ -79,7 +78,7 @@ function dispatchHookLanding(
 	hasAgent: (agentId: string) => boolean,
 	playbookRoot: () => string,
 ): ToolCallLanding | null {
-	if (snapshot === undefined) return null;
+	if (snapshot === undefined || snapshot.kind === "refused") return null;
 	if (snapshot.kind === "list") return { dispatch: { kind: "list" } };
 	if (snapshot.kind === "playbook")
 		return { dispatch: playbookHookLanding(snapshot.preview, playbookRoot(), capabilityClassOf) };
@@ -184,8 +183,8 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 			),
 		async run(rawArgs, options) {
 			const args = admission.prepareArguments(rawArgs);
-			const preparationError = args[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT];
-			if (typeof preparationError === "string") return admissionFailureResult(preparationError);
+			const snapshot = admission.state.trustedExecutionSnapshots.get(args);
+			if (snapshot?.kind === "refused") return admissionFailureResult(snapshot.message);
 			let runner: DispatchRunnerModule;
 			try {
 				runner = await loadRunner();
@@ -197,7 +196,6 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 						`dispatch: implementation unavailable: ${error instanceof Error ? error.message : String(error)}`,
 				};
 			}
-			const snapshot = admission.state.trustedExecutionSnapshots.get(args);
 			const result = await runner.runDispatchTool(deps, admission.state, args, options);
 			const notices = snapshot?.kind === "dispatch" ? (snapshot.notices ?? []) : [];
 			if (notices.length === 0) return result;

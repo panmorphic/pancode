@@ -21,13 +21,11 @@ import { type EvidenceAssessed, EvidenceAssessedSchema } from "./evidence-schema
 import type { Fact } from "./fact.js";
 import {
 	AuthRefreshedSchema,
-	BusTracedSchema,
 	CacheLaneFellBackSchema,
 	ConfigChangedSchema,
 	ConfigSnapshottedSchema,
 	ExtensionBinaryRanSchema,
 	HealthSampledSchema,
-	HealthSamplesCapturedSchema,
 	HookRanSchema,
 	ProcessExitedSchema,
 	ScopeSealedSchema,
@@ -243,9 +241,6 @@ function projectMemoryObservation(payload: {
 		"ungrounded",
 		"rejected",
 		"offered",
-		"offerable",
-		"units",
-		"incompleteUnits",
 		"attempts",
 		"timeoutMs",
 		"operations",
@@ -254,12 +249,7 @@ function projectMemoryObservation(payload: {
 		"candidates",
 		"accepted",
 		"entries",
-		"splitEntries",
 		"revision",
-		"priorObservationRevision",
-		"batchId",
-		"digest",
-		"sourceDigest",
 		"sourceSessionId",
 		"commitId",
 		"reason",
@@ -270,7 +260,6 @@ function projectMemoryObservation(payload: {
 		"final",
 		"answered",
 		"unavailable",
-		"split",
 		"ids",
 		"retainedIds",
 		"turnId",
@@ -279,11 +268,8 @@ function projectMemoryObservation(payload: {
 		"outcomes",
 		"decision",
 		"proven",
-		"window",
 	])
 		if (input[key] !== undefined) facts[key] = input[key];
-	for (const key of ["sourceTokens", "noteTokens", "originalInputTokens", "substitutedInputTokens", "proposed", "raw"])
-		if (typeof input[key] === "number") facts[key] = { kind: "estimated", value: input[key], method: "chars/4" };
 	if (typeof input.durationMs === "number")
 		facts.durationMs = { kind: "measured", value: input.durationMs, source: "local-clock" };
 	// A memory step's usage is the call's own facts (`TaskMemoryStepUsage`), copied as they are: measured where the
@@ -315,10 +301,6 @@ function projectMemoryObservation(payload: {
 		};
 		if (usage.callId && usage.attemptId) facts.call = { callId: usage.callId, attemptId: usage.attemptId };
 	}
-	const receipt = input.receipt as { offerId?: string; batches?: { id: string }[] } | undefined;
-	if (receipt?.offerId) facts.offerId = receipt.offerId;
-	if (receipt?.batches) facts.batchIds = receipt.batches.map(({ id }) => id);
-	if (Array.isArray(input.inputs)) facts.inputIds = input.inputs.map((entry: { id: string }) => entry.id);
 	if (Array.isArray(input.offers)) facts.offerIds = input.offers.map((entry: { id: string }) => entry.id);
 	return { event: payload.event, facts } as MemoryObservationRecorded;
 }
@@ -394,7 +376,6 @@ export const EVENTS = {
 	"fleet_step.settled": journal(FleetStepSettledSchema, { tier: "accountability", cc: "content-free" }),
 	"process.started": journal(EmptySchema, { tier: "accountability", cc: "content-free" }),
 	"process.exited": journal(ProcessExitedSchema, { tier: "accountability", cc: "content-free" }),
-	"bus.traced": journal(BusTracedSchema, { tier: "research", cc: "structural", capture: "busTrace" }),
 	// The journal writer itself appends a seal as the last line of a closing scope; nothing emits one (#434).
 	"run.sealed": journal(ScopeSealedSchema, { tier: "accountability", cc: "content-free" }),
 	"session.sealed": journal(ScopeSealedSchema, { tier: "accountability", cc: "content-free" }),
@@ -414,11 +395,6 @@ export const EVENTS = {
 	"memory.traced": journal(MemoryTracedSchema, { tier: "research", cc: "content-bearing", capture: "content" }),
 	"memory.observed": journal(MemoryObservedSchema, { tier: "research", cc: "content-bearing", capture: "content" }),
 	"health.sampled": journal(HealthSampledSchema, { tier: "operational", cc: "content-free", scope: "process" }),
-	"health.samples_captured": journal(HealthSamplesCapturedSchema, {
-		tier: "research",
-		cc: "content-free",
-		scope: "process",
-	}),
 	"tool.settled": journal(ToolSettledSchema, { tier: "operational", cc: "content-free" }),
 	"tool.decided": journal(ToolDecidedSchema, { tier: "accountability", cc: "content-free", scope: "session" }),
 	"sandbox.launched": journal(SandboxLaunchedSchema, { tier: "accountability", cc: "structural" }),

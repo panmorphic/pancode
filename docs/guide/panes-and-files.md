@@ -135,8 +135,8 @@ opens by itself: the welcome names it in a folder without an earlier session.
 
 The tour has four anchored steps (**Meet Panos**, **Models and routes**,
 **Approvals**, and **Where to go next**). Navigate
-with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
-and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
+with mouse hover and clicks or with the keys its buttons name: `→` (next),
+`←` (back) and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
 send Panos `"Show me around PanCode"`. In screen-reader
 (`PANCODE_SCREEN_READER=1`) or ASCII mode (`PANCODE_ASCII=1`, `TERM=dumb`,
 `TERM=unknown`, or a bare `C` or `POSIX` locale), `/tour` prints a numbered text overview.
@@ -157,8 +157,9 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   controls while the run is live), or goes to the tab that run already has;
   that tab stays until you close it. A worker tab Panos opens through the
   `terminal` tool closes itself after its run ends, once you are not looking at
-  it, and the run stays readable on the Agents hub; `pancode fleet view` stays
-  plain text in other terminals and scripts
+  it, and the run stays readable on the Agents hub. A tab whose run lost the
+  PanCode that ran it says so and counts as ended. `pancode fleet view` prints
+  plain text in other terminals and scripts, and its `--follow` opens this view
   ([dispatch-board-tabs.ts](../../src/interactive/dispatch-board-tabs.ts),
   [run.ts](../../src/interactive/worker-view/run.ts),
   [fleet-view.ts](../../src/cli/fleet-view.ts)).

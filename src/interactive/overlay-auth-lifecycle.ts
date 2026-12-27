@@ -14,7 +14,7 @@ import {
 import type { OAuthSelectPrompt } from "../engine/oauth.js";
 import type { OverlayHandle, TUI } from "../engine/tui.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
-import { type AuthDialogHandle, openAuthDialog, sanitizeAuthText, sanitizeAuthUrl } from "./overlays/auth-dialog.js";
+import { openAuthDialog, sanitizeAuthText, sanitizeAuthUrl } from "./overlays/auth-dialog.js";
 
 type AuthProviders = Pick<ProvidersContract, "getRuntime" | "probeConnection"> &
 	Partial<Pick<ProvidersContract, "list">> & {
@@ -31,7 +31,6 @@ interface OverlayAuthLifecycleDeps {
 	renderTaskIsland: () => void;
 	requestRender: () => void;
 	transitions: Pick<Required<OverlayTransitions>, "state" | "handle" | "replace">;
-	openAuthDialog?: (tui: TUI, title: string, onCancel: () => void) => AuthDialogHandle;
 }
 
 interface ConnectFlowOptions {
@@ -74,7 +73,6 @@ function assertCredentialStored(auth: AuthProviders["auth"], providerId: string)
 
 export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): OverlayAuthLifecycle {
 	let current: ConnectDialog | null = null;
-	const openAuthDialogFactory = deps.openAuthDialog ?? openAuthDialog;
 
 	/** A flow that ends after its dialog was closed finds another dialog here, or none, and leaves it alone. */
 	const close = (dialog: ConnectDialog): void => {
@@ -124,7 +122,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 		const connectionId = connection.id;
 		const runtimeId = runtime.id;
 		await new Promise<void>((resolveAuthFlow) => {
-			const dialog = openAuthDialogFactory(deps.tui, `Connect ${connectionId}`, cancel);
+			const dialog = openAuthDialog(deps.tui, `Connect ${connectionId}`, cancel);
 			const shown: ConnectDialog = { handle: dialog.handle, returnTo, stop: null, closed: resolveAuthFlow };
 			current = shown;
 			deps.transitions.state = "auth";

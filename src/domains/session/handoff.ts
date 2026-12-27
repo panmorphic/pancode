@@ -400,11 +400,6 @@ export function buildHandoffReadLedger(
 	const active = filterEntriesToActivePath(entries, options.leafTurnId ?? undefined);
 	const paths = new Set<string>();
 	for (const entry of expandChainMessages(active)) {
-		if (entry.kind === "fileEntry") {
-			const normalized = normalizeHandoffPath(entry.path, cwd);
-			if (normalized.length > 0) paths.add(normalized);
-			continue;
-		}
 		if (entry.kind !== "message") continue;
 		const payload = isRecord(entry.payload) ? entry.payload : null;
 		if (payload === null) continue;

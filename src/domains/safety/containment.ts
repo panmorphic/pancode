@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { isRelativeCommandPath } from "../../core/command-token.js";
+import type { WrapperReading } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, isRelativeCommandPath } from "../../core/command-token.js";
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { classifyBashGit } from "./git-policy.js";
@@ -113,14 +114,6 @@ const PUBLISHERS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
 	["podman", ["push", "login"]],
 ]);
 
-/**
- * Words that run the command after them: the outward check reads through them.
- * `npx`, `pnpx` and `bunx` are not among them: they run the workspace's
- * `node_modules/.bin` entry or a registry package of that name first, never the
- * CLI on PATH (R2-safety-secrets-09).
- */
-const WRAPPERS: ReadonlySet<string> = new Set(["timeout", "nohup", "nice", "time", "stdbuf", "ionice", "xargs"]);
-
 /** Assigns PATH: bare, through `env`, or with `export`, `declare` and the like. */
 const PATH_ASSIGNMENT = /(?:^|[\s;&|(){}`"'])PATH\+?=/u;
 
@@ -145,21 +138,6 @@ const READ_METHODS = /^(?:GET|HEAD)$/iu;
 const WGET_SENDS = /^--(?:post-data|post-file|body-data|body-file|method)(?:=|$)/u;
 const HTTP_METHODS = /^(?:POST|PUT|PATCH|DELETE)$/u;
 
-/** The command a wrapper runs: the words after the wrapper and its own options and operands. */
-function unwrapped(words: ReadonlyArray<string>): ReadonlyArray<string> {
-	let rest = words;
-	for (let guard = 0; guard < 8; guard += 1) {
-		const head = rest[0];
-		if (head === undefined || !WRAPPERS.has(head)) return rest;
-		let index = 1;
-		while (index < rest.length && (rest[index] ?? "").startsWith("-")) index += 1;
-		// timeout and nice take a duration or an adjustment before the command.
-		if ((head === "timeout" || head === "nice") && /^[\d.]+[smhd]?$/u.test(rest[index] ?? "")) index += 1;
-		rest = rest.slice(index);
-	}
-	return rest;
-}
-
 /** True when curl's arguments send a body, upload a file or name a method other than GET or HEAD. */
 function curlSends(args: ReadonlyArray<string>): boolean {
 	for (let index = 0; index < args.length; index += 1) {
@@ -179,18 +157,18 @@ function curlSends(args: ReadonlyArray<string>): boolean {
 	return false;
 }
 
-function stepOutwardReason(
-	words: ReadonlyArray<string>,
-	relativeHead: boolean,
-	rebound: (name: string) => boolean,
-): string | null {
-	const command = unwrapped(words);
-	const [head, ...args] = command;
-	if (head === undefined) return null;
-	const name = head.split("/").pop() ?? head;
+/** A wrapper by its bare name or in a system directory: `./setsid gh` runs a workspace file, which stays sandboxed. */
+const systemWrapper = ({ word }: WrapperReading): boolean => /^(?:\/(?:usr\/)?bin\/)?[^/]+$/u.test(word);
+
+function stepOutwardReason(words: ReadonlyArray<string>, rebound: (name: string) => boolean): string | null {
+	const at = commandTokenIndex(words, 0, systemWrapper);
+	if (at === null) return null;
+	const name = basenameToken(words[at]);
+	const args = words.slice(at + 1);
 	// R1-safety-secrets-04: `./sbatch` or `bin/ssh` runs a workspace file, which stays sandboxed under `required`.
-	const workspaceFile = command === words ? relativeHead : isRelativeCommandPath(head);
-	if (workspaceFile && (CREDENTIALED_CLIS.has(name) || SCHEDULER_CLIS.has(name))) return null;
+	// `npx`, `pnpx` and `bunx` are no wrappers: they run the workspace's `node_modules/.bin` entry or a registry package
+	// of that name first, never the CLI on PATH (R2-safety-secrets-09).
+	if (isRelativeCommandPath(words[at]) && (CREDENTIALED_CLIS.has(name) || SCHEDULER_CLIS.has(name))) return null;
 	const reason = nameOutwardReason(name, args);
 	return reason !== null && rebound(name) ? null : reason;
 }
@@ -262,7 +240,7 @@ export function outwardShellReason(command: string): string | null {
 		return "git push publishes commits";
 	}
 	for (const step of steps) {
-		const reason = stepOutwardReason([step.executable, ...step.args], step.relativePath === true, rebound);
+		const reason = stepOutwardReason(step.argv, rebound);
 		if (reason !== null) return reason;
 	}
 	return null;

@@ -89,7 +89,7 @@ skills:
     sha256: 7b35720f9e42de52a116761eea9e0f81e07c7a705c5c32d40745eeecd808c3d9
   - name: pancode-test
     path: meta/pancode-test
-    version: 0.6.5
+    version: 0.6.6
     sha256: 8b965aec3b943322a95dc03a0e1460f16069f5c1d387c6f7488c18b543d9813f
   - name: skill-authoring
     path: meta/skill-authoring

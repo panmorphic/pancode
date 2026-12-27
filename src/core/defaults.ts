@@ -558,8 +558,8 @@ interface ChatSettings {
 /** One switch per memory side surface; each field lands with the slice that implements it. */
 export interface MemorySurfaceSettings {
 	/**
-	 * Observation preparation for a predicted fold. Off by default as a policy choice: its cost is measured and its
-	 * benefit is not.
+	 * Stubs repeated identical tool results in a compaction request and lets `memory_recall` search session tool
+	 * evidence. Off by default as a policy choice: its benefit is not measured.
 	 */
 	observe: "off" | "on";
 	/**

@@ -6,7 +6,6 @@ import { routedAgents } from "../domains/agents/spec.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import { createOverlayAuthLifecycle } from "./overlay-auth-lifecycle.js";
-import { showPancodeOverlayFrame } from "./overlay-frame.js";
 import { createOverlayGeneralOpeners, type OverlayGeneralOpeners } from "./overlay-general-openers.js";
 import { wireAskUserOverlay, wirePermissionOverlay } from "./overlay-lifecycle/prompt-wiring.js";
 import { createOverlayModelSelectors } from "./overlay-model-selectors.js";
@@ -36,7 +35,6 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "jobs"
 	| "bus"
 	| "chat"
-	| "commitSetting"
 	| "commitSettings"
 	| "dataDir"
 	| "dispatch"
@@ -72,7 +70,6 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "stateDir"
 	| "supersedeDecision"
 	| "toolRegistry"
-	| "writeSettings"
 >;
 
 /** Pending proposals from the report this process already holds; the picker never probes. */
@@ -89,8 +86,6 @@ interface OverlayLifecycleRuntimeDeps {
 	onOverlayClosed?: () => void;
 	/** Goal rows for `/resume`; the picker lists sessions flat when this is absent or throws. */
 	goalRows?: OverlaySessionLifecycleDeps["goalRows"];
-	/** Monotonic milliseconds; stamps each permission card's open time. Defaults to `performance.now`. */
-	now?: () => number;
 	/** Wall-clock ms of the operator's last keystroke; a lapsed question window latches "away" until the next one. */
 	lastOperatorInputAt?: () => number;
 	app: OverlayLifecycleApplicationDeps;
@@ -153,27 +148,7 @@ interface OverlayLifecycleRuntimeDeps {
 		origin: "main" | "harness",
 	) => void;
 	onAskUserRoundClosed?: (roundId: number) => void;
-	showOverlayFrame?: typeof showPancodeOverlayFrame;
-	openAuthDialog?: typeof import("./overlays/auth-dialog.js").openAuthDialog;
-	openAskUserOverlay?: typeof import("./overlays/ask-user.js").openAskUserOverlay;
-	openModelOverlay?: typeof import("./overlays/model-selector.js").openModelOverlay;
-	openJobCard?: typeof import("./overlays/model-scope.js").openJobCard;
-	openSettingsOverlay?: typeof import("./overlays/settings.js").openSettingsOverlay;
-	openSessionOverlay?: typeof import("./overlays/session-selector.js").openSessionOverlay;
-	openTreeOverlay?: typeof import("./overlays/tree-selector.js").openTreeOverlay;
-	openMessagePickerOverlay?: typeof import("./overlays/message-picker.js").openMessagePickerOverlay;
-	openCwdFallbackOverlay?: typeof import("./overlays/cwd-fallback.js").openCwdFallbackOverlay;
-	openUsageOverlay?: typeof import("./usage-overlay.js").openUsageOverlay;
-	openContextOverlay?: typeof import("./context-overlay.js").openContextOverlay;
-	openContextResetOverlay?: typeof import("./overlays/context-reset.js").openContextResetOverlay;
-	openTasksOverlay?: typeof import("./tasks-overlay.js").openTasksOverlay;
-	openDecisionsOverlay?: typeof import("./overlays/decisions.js").openDecisionsOverlay;
-	openMemoryOverlay?: typeof import("./memory-overlay.js").openMemoryOverlay;
-	openViewOverlay?: typeof import("./view/view-overlay.js").openViewOverlay;
-	openHelpOverlay?: typeof import("./overlays/help-reference.js").openHelpOverlay;
-	openSkillsHub?: typeof import("./overlays/hub.js").openHubOverlay;
-	openExtensionsOverlay?: typeof import("./overlays/extensions.js").openExtensionsOverlay;
-	openInteropOverlay?: typeof import("./overlays/interop.js").openInteropOverlay;
+	openAskUserOverlay: typeof import("./overlays/ask-user.js").openAskUserOverlay;
 	submitPrompt?: (prompt: string) => void;
 }
 
@@ -604,7 +579,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		setLastTurnSummary,
 		keybindings,
 		editor,
-		showOverlayFrame = showPancodeOverlayFrame,
 	} = deps;
 	let overlayPermission: OverlayPermissionLifecycle | null = null;
 	let overlayAskUser: OverlayAskUserLifecycle | null = null;
@@ -618,7 +592,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	/** The card a standing-grant review was opened on; `y` commits only while that card is still the one on screen. */
 	let reviewedRequestId: string | undefined;
 	const permissionSettle = createPermissionSettleWindow({
-		now: deps.now ?? (() => performance.now()),
+		now: () => performance.now(),
 		requestRender: () => tui.requestRender(),
 	});
 	const isPermissionSettling = (): boolean =>
@@ -664,7 +638,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
 		transitions: overlayTransitions,
-		...(deps.openAuthDialog ? { openAuthDialog: deps.openAuthDialog } : {}),
 	});
 
 	overlayPermission = wirePermissionOverlay({
@@ -672,7 +645,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		tui,
 		busNoticeSink,
 		chatRenderer,
-		showOverlayFrame,
 		overlayTransitions,
 		closeOverlay,
 		setPermissionBody: (body) => {
@@ -706,7 +678,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.onOperatorParked ? { onOperatorParked: deps.onOperatorParked } : {}),
 		...(deps.onAskUserRoundOpened ? { onAskUserRoundOpened: deps.onAskUserRoundOpened } : {}),
 		...(deps.onAskUserRoundClosed ? { onAskUserRoundClosed: deps.onAskUserRoundClosed } : {}),
-		...(deps.openAskUserOverlay ? { openAskUserOverlay: deps.openAskUserOverlay } : {}),
+		openAskUserOverlay: deps.openAskUserOverlay,
 		...localAskUserControlCallbacks(deps.app.chat, () => overlayAskUser),
 	});
 
@@ -719,9 +691,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		notify,
 		closeOverlay,
 		...(deps.app.getSettings ? { getSettings: deps.app.getSettings } : {}),
-		...(deps.app.writeSettings ? { writeSettings: deps.app.writeSettings } : {}),
-		...(deps.app.commitSetting ? { commitSetting: deps.app.commitSetting } : {}),
-		...(deps.app.commitSettings ? { commitSettings: deps.app.commitSettings } : {}),
+		commitSettings: deps.app.commitSettings,
 		...(deps.app.settingOrigin ? { settingOrigin: deps.app.settingOrigin } : {}),
 		...(deps.app.onSelectModel ? { onSelectModel: deps.app.onSelectModel } : {}),
 		isTurnInFlight: () => deps.app.chat.turnPhase().kind !== "idle",
@@ -744,9 +714,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		getRouteAgents: (settings) => routedAgents(deps.app.agents?.listSpecs() ?? [], settings),
 		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
-		...(deps.openModelOverlay ? { openModelOverlay: deps.openModelOverlay } : {}),
-		...(deps.openJobCard ? { openJobCard: deps.openJobCard } : {}),
-		...(deps.openSettingsOverlay ? { openSettingsOverlay: deps.openSettingsOverlay } : {}),
 		checkSetup: () => {
 			dispatchSlashCommand({ kind: "doctor", deep: false }, deps.getSlashContext());
 		},
@@ -762,10 +729,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.resources ? { resources: deps.app.resources } : {}),
 		closeOverlay,
 		...(deps.commandHidden ? { commandHidden: deps.commandHidden } : {}),
-		...(deps.openHelpOverlay ? { openHelpOverlay: deps.openHelpOverlay } : {}),
-		...(deps.openSkillsHub ? { openSkillsHub: deps.openSkillsHub } : {}),
-		...(deps.openExtensionsOverlay ? { openExtensionsOverlay: deps.openExtensionsOverlay } : {}),
-		...(deps.openInteropOverlay ? { openInteropOverlay: deps.openInteropOverlay } : {}),
 	});
 
 	const overlaySessions = createOverlaySessionLifecycle({
@@ -792,10 +755,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		requestRender: () => tui.requestRender(),
 		stderr: (text) => io.stderr(text),
 		notify,
-		...(deps.openSessionOverlay ? { openSessionOverlay: deps.openSessionOverlay } : {}),
-		...(deps.openTreeOverlay ? { openTreeOverlay: deps.openTreeOverlay } : {}),
-		...(deps.openMessagePickerOverlay ? { openMessagePickerOverlay: deps.openMessagePickerOverlay } : {}),
-		...(deps.openCwdFallbackOverlay ? { openCwdFallbackOverlay: deps.openCwdFallbackOverlay } : {}),
 	});
 
 	const scheduling = deps.app.scheduling;
@@ -844,15 +803,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		dispatchBoard,
 		startDispatchBoardTicker: () => interactiveTickers.startDispatchBoardTicker(),
 		closeOverlay,
-		showOverlayFrame,
 		...queueNavigatorDeps(deps),
-		...(deps.openUsageOverlay ? { openUsageOverlay: deps.openUsageOverlay } : {}),
-		...(deps.openContextOverlay ? { openContextOverlay: deps.openContextOverlay } : {}),
-		...(deps.openContextResetOverlay ? { openContextResetOverlay: deps.openContextResetOverlay } : {}),
-		...(deps.openTasksOverlay ? { openTasksOverlay: deps.openTasksOverlay } : {}),
-		...(deps.openDecisionsOverlay ? { openDecisionsOverlay: deps.openDecisionsOverlay } : {}),
-		...(deps.openMemoryOverlay ? { openMemoryOverlay: deps.openMemoryOverlay } : {}),
-		...(deps.openViewOverlay ? { openViewOverlay: deps.openViewOverlay } : {}),
 		askSideQuestion: (question, options) => deps.app.chat.askSideQuestion(question, options),
 		draftCandidates: (request, count, options) => deps.app.chat.draftCandidates(request, count, options),
 		composer: editor,

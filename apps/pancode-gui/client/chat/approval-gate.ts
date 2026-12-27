@@ -16,7 +16,7 @@ export function approvalQueue(permissions: readonly Permission[]) {
  * a reject is an answer the agent receives, an expiry or a cancellation is not.
  */
 export const RESOLUTION_SUMMARY: Readonly<Record<string, string>> = {
-	allowed: "Approved once by the operator.",
+	allowed: "Approved by the operator.",
 	rejected: "Denied by the operator. PanCode was told no.",
 	cancelled: "Withdrawn when the turn ended. PanCode was not told no.",
 	expired: "Nobody answered. The turn was canceled; PanCode was not told no.",
@@ -24,6 +24,18 @@ export const RESOLUTION_SUMMARY: Readonly<Record<string, string>> = {
 
 export const resolutionSummary = (status: string): string =>
 	RESOLUTION_SUMMARY[status] ?? "PanCode recorded an outcome this window does not classify.";
+
+const APPROVED_FOR = {
+	once: "Approved once by the operator.",
+	session: "Approved for this session by the operator.",
+	kept: "Approved by the operator and kept after this session.",
+};
+
+/** Says how long an approval lasts. The record does not name the answer, so one that offered both scopes says neither. */
+function settledSummary({ status, sessionScope, decision }: Permission): string {
+	if (status !== "allowed" || sessionScope !== undefined) return resolutionSummary(status);
+	return APPROVED_FOR[decision?.answers.find((answer) => answer.id === "allow-once")?.lifetime ?? "once"];
+}
 
 /** toolCallId to the status of its newest approval request; the projection keeps the last 32. */
 export function callDecisions(permissions: readonly Permission[]): ReadonlyMap<string, Permission["status"]> {
@@ -40,7 +52,7 @@ export function decisionRecord(
 	for (let index = permissions.length - 1; index >= 0; index -= 1) {
 		const permission = permissions[index];
 		if (permission === undefined || permission.toolCallId !== toolCallId || isAwaitingAnswer(permission)) continue;
-		return { status: permission.status, summary: resolutionSummary(permission.status) };
+		return { status: permission.status, summary: settledSummary(permission) };
 	}
 	return null;
 }

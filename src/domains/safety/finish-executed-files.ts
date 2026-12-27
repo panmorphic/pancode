@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { commandTokenIndex } from "../../core/command-token.js";
 import { scanShellLike, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { SHELL_ASSIGNMENT } from "./declared-checks.js";
 import { asRecord, capabilityEntries, stringFromFirst, successfulToolResultId, turnIdOf } from "./finish-entries.js";
 import { bashExecutionMutationPaths, mutatingToolCall } from "./finish-mutations.js";
 import { runScriptCommand } from "./run-script-command.js";
@@ -87,8 +87,6 @@ const SCRIPT_INTERPRETERS =
 
 /** Interpreter options that run inline code or a module rather than a script file. */
 const INLINE_CODE_FLAGS = new Set(["-c", "-e", "-m", "-p", "--eval", "--print"]);
-
-const RUN_PREFIX_WORDS = new Set(["command", "env", "exec", "nice", "nohup", "time"]);
 
 /** Environment runners whose `run` executes the command after it: `uv run src/clean.py`, `poetry run python x.py`. */
 const ENV_RUNNERS = new Set(["uv", "poetry", "pipenv", "pdm"]);
@@ -206,13 +204,7 @@ export function executedFiles(command: string, cwd: unknown, root: string): stri
 		const words = shellCommandWords(segment)
 			.filter((token) => !token.substitutions?.length && !token.homeRelative && !/[$`]/u.test(token.value))
 			.map((token) => token.value);
-		let at = 0;
-		while (at < words.length) {
-			const word = words[at] as string;
-			if (SHELL_ASSIGNMENT.test(word) || RUN_PREFIX_WORDS.has(word)) at += 1;
-			else if (word === "timeout") at += 2;
-			else break;
-		}
+		let at = commandTokenIndex(words) ?? words.length;
 		let head = words[at];
 		if (head === undefined) continue;
 		if (head === "cd") {

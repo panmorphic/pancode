@@ -213,26 +213,12 @@ export interface InteractiveDeps {
 		ref: ModelPick & { routes?: RouteTableRaw; session?: RouteTableRaw },
 		level: JobLevel,
 	) => void;
-	/** Write handler the /settings overlay uses to persist cycled values. */
-	writeSettings?: (next: PancodeSettings, previous?: PancodeSettings) => void;
 	/**
-	 * Scoped commit for a single /settings edit. `id` is the config-path id, `next`
-	 * the effective view with that one leaf changed. scope "session" applies live
-	 * only; "global" also persists it as the default. Absent ⇒ the overlay falls
-	 * back to writeSettings (global-only). Returns false when a gate held the
-	 * change instead of applying it (the yolo acceptance card, #407).
+	 * Save the settings named by `ids`, config paths whose values changed in the effective view `next`. Scope "session"
+	 * applies live only; the wider ones write one file, all of them or none. An interactive surface saves through the
+	 * gated `settingActions.commitSettings`, which returns false while a yolo card holds the change (#407).
 	 */
-	commitSetting?: (
-		id: string,
-		next: PancodeSettings,
-		scope: "session" | "project" | "global",
-		source?: ConfigChangeSource,
-	) => unknown;
-	/**
-	 * Atomic scoped commit for a multi-leaf /settings edit so a failure on a later
-	 * leaf never leaves an earlier leaf persisted on disk.
-	 */
-	commitSettings?: (
+	commitSettings: (
 		ids: ReadonlyArray<string>,
 		next: PancodeSettings,
 		scope: "session" | "project" | "global",

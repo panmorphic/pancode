@@ -57,11 +57,6 @@ const PROMPT_COMMAND_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$/u;
 
 const MCP_RESOURCE_FOLLOW_UP_HINT = "Read the offloaded file in windows.";
 
-/** Whether a server-declared prompt name is carried as a `/<id>:<prompt>` slash command. */
-export function isMcpPromptCommandName(name: string): boolean {
-	return PROMPT_COMMAND_NAME.test(name);
-}
-
 /** What the gateway lends this module: its discovery and its surface gate. */
 export interface McpResourceHost {
 	admitted: WorkerMcpAttestation | undefined;

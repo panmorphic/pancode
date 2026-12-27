@@ -622,7 +622,8 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 						errors.push(error);
 					}
 					attempt(() => flushDiagnostics());
-					const unsent = editor.unsentDraft();
+					const draft = editor.unsentDraft();
+					const unsent = draft === editor.keptDraft ? "" : draft;
 					let queued: readonly string[] = [];
 					attempt(() => {
 						queued = undeliveredMessages?.() ?? [];

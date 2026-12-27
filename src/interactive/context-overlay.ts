@@ -9,6 +9,7 @@ import { onPresentationTierChange, tierPolicy } from "../core/presentation-tier.
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { renderUpperBound } from "../core/telemetry/render.js";
 import type { BudgetInspection } from "../domains/context/budget/inspection.js";
+import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { WorkingSetView } from "../domains/context/working-set/contract.js";
 import { formatContextWindowSlots } from "../domains/providers/index.js";
 import type { ContextLedger, ContextLedgerCategory, ContextLedgerGroup } from "../domains/session/context-ledger.js";
@@ -312,8 +313,16 @@ function renderWorkingSetLines(
 	];
 }
 
+/** How close the next request is to `trigger`, the share of the window at which the automatic reduction fires. */
+function pressureLabel(view: LiveBudgetView, trigger: number | null): string {
+	if (view.headroomTokens === null) return "unknown";
+	if (view.headroomTokens < 0) return "recover";
+	const share = trigger ? (view.inputTokens ?? 0) / (view.effectiveWindow ?? 1) / trigger : 0;
+	return share >= 1 ? "reduce" : share >= 0.9 ? "prepare" : share >= 0.8125 ? "notice" : "normal";
+}
+
 /** The live budget's next-request facts, when the chat loop can inspect them. They are evidence and start at standard. */
-function nextRequestLines(inspection: BudgetInspection | undefined, width: number): string[] {
+function nextRequestLines(inspection: BudgetInspection | undefined, trigger: number | null, width: number): string[] {
 	const sections = tierPolicy().usageSections;
 	if (inspection?.status !== "available" || sections === "totals") return [];
 	const theme = pancodeTheme();
@@ -323,9 +332,8 @@ function nextRequestLines(inspection: BudgetInspection | undefined, width: numbe
 	// Before the first measurement nothing is known: `normal` beside three `unknown`s read as a request that fits.
 	if (view.inputTokens === null && view.outputReserveTokens === null && view.headroomTokens === null)
 		return [sectionRule(theme, width, "Next request"), theme.fg("annotation", "no estimate yet")];
-	const phaseLabel = view.phase === "normal" && view.headroomTokens === null ? "unknown" : view.phase;
 	return [
-		sectionRule(theme, width, "Next request", { meta: phaseLabel }),
+		sectionRule(theme, width, "Next request", { meta: pressureLabel(view, trigger) }),
 		// Whole facts, wrapped between them when the body is narrow: every figure stays and no row ends in `· …` (2.9).
 		...chipRows(
 			theme,
@@ -544,17 +552,20 @@ export function openContextOverlay(
 	// The rows are a function of the ledger, the telemetry view and the width;
 	// the cache keeps the open overlay free until one of them changes.
 	const body = new ScrollingBody(
-		(width) => [
-			...renderContextLedgerLines(
-				getLedger(),
-				width,
-				options?.getWorkingSet?.() ?? null,
-				options?.getWorkingSetConfig?.() ?? null,
-				options?.getRecallTelemetry?.() ?? null,
-				options?.telemetry ? options.telemetry.live() : undefined,
-			),
-			...nextRequestLines(options?.chat?.inspectLiveBudget?.(), width),
-		],
+		(width) => {
+			const ledger = getLedger();
+			return [
+				...renderContextLedgerLines(
+					ledger,
+					width,
+					options?.getWorkingSet?.() ?? null,
+					options?.getWorkingSetConfig?.() ?? null,
+					options?.getRecallTelemetry?.() ?? null,
+					options?.telemetry ? options.telemetry.live() : undefined,
+				),
+				...nextRequestLines(options?.chat?.inspectLiveBudget?.(), ledger.compactionThreshold, width),
+			];
+		},
 		() => tui.requestRender(),
 	);
 	const handle = showPancodeOverlayFrame(tui, body, {

@@ -19,16 +19,7 @@ import {
 	retentionPath,
 } from "./completion-retention.js";
 import { consolidateMemory } from "./consolidate.js";
-import type {
-	MemoryConsumptionReceipt,
-	MemoryContract,
-	MemoryObservationCommands,
-	MemoryOfferInput,
-	MemoryOfferUse,
-	MemoryPromptSelection,
-	ObservationSource,
-	ObservationStatus,
-} from "./contract.js";
+import type { MemoryContract, MemoryPromptSelection, ObservationSource } from "./contract.js";
 import { type DistillCluster, declinedDistillSources, distillCluster, nextDistillCluster } from "./distill.js";
 import { readMemoryTombstones } from "./forget.js";
 import type { MemoryGuardian, MemoryGuardianDeps } from "./guardian.js";
@@ -48,7 +39,7 @@ import type { TaskMemoryTelemetrySink } from "./memory-events.js";
 import { fileFixNote, type MemoryNoteArgs, type MemoryNoteWritten, writeAgentNote } from "./notes.js";
 import type { MemoryObservationEvent } from "./observation-events.js";
 import { observationEvent, observationTracing, traceObservation } from "./observation-events.js";
-import { buildObservationOffer, ObservationIndex, recallObservationEvidence } from "./observation-evidence.js";
+import { recallObservationEvidence } from "./observation-evidence.js";
 import { observationDigest } from "./observations.js";
 import { canonicalMemoryRepositoryIdentity } from "./operations.js";
 import { memorySelectionFacts } from "./prompt-cache.js";
@@ -172,11 +163,10 @@ const RETENTION_YIELD_REASONS: ReadonlySet<string> = new Set([
 ]);
 
 /** The sole composition-owned lifecycle. No additional timer, commit epoch or task bank. */
-export class MemoryRuntime implements MemoryObservationCommands {
+export class MemoryRuntime {
 	readonly bank = new TaskMemoryBank();
 	readonly contract: MemoryContract = {
 		promptSelection: () => (this.#promptSelection ? structuredClone(this.#promptSelection) : null),
-		observationStatus: () => this.observationStatus(),
 		taskSnapshot: () => this.bank.snapshot(),
 		interventionStatus: () => ({
 			stepInFlight: this.#registration?.stepInFlight() ?? false,
@@ -199,17 +189,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	#historyMiner: MemoryGuardianHistoryTask | null = null;
 	#activeClassifyCalls = 0;
 	#infrastructure: MemoryRuntimeInfrastructure | null = null;
-	#consumed = new Set<string>();
-	#commits = new Map<string, string>();
 	#controller: AbortController | null = null;
-	#issued = new Map<string, { digest: string; use?: MemoryOfferUse }>();
-	readonly #evidence = new ObservationIndex();
-	#lastUse: MemoryOfferUse | null = null;
-	#lastCommit: string | null = null;
-	#lastReceipt: string | null = null;
-	#lastReason: string | null = null;
 	#disposed = false;
-	#enabled = false;
 	#retention: RetentionStatus = EMPTY_RETENTION;
 	/** The completed task the current session scope last offered for retention. */
 	#lastRetention: { scope: MemoryCommitScope; source: CompletedLessonSource } | null = null;
@@ -582,7 +563,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				deps.onTurnBoundary?.(kind);
 			},
 			bank: this.bank,
-			onContentCancelled: () => this.#invalidate("cancelled"),
+			onContentCancelled: () => this.#cancelRetention(),
 			onScopeEnd: (input) => {
 				// The lesson step owns its proposals, including its recoverable pending candidates.
 				this.#feedback.scopeEnd({ ...input, lessons: this.#notRetained(input.lessons) });
@@ -590,7 +571,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		});
 		const registration: MemoryInterventionRegistration = {
 			...original,
-			observations: this,
 			acknowledgeRestoration: (offer) => {
 				const accepted = original.acknowledgeRestoration(offer);
 				if (accepted) this.#event("restoration-delivered", { commitId: offer.commitId, count: offer.citedEntryIds.length });
@@ -612,10 +592,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			},
 			notifyContextCommitted: (input) => {
 				const verdict = original.notifyContextCommitted(input);
-				if (verdict !== "accepted" && verdict !== "duplicate") return;
-				if (input.memoryReceipt) this.consume(input.commitId, input.memoryReceipt);
-				if (verdict === "duplicate") return verdict;
-				this.#invalidate("checkpoint-changed");
+				if (verdict === "accepted") this.#cancelRetention();
 				return verdict;
 			},
 		};
@@ -714,41 +691,21 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		this.#guardian?.reset();
 	}
 
-	/** Disabling and re-enabling between reads must never revive an issued offer. */
-	settingsChanged(): void {
-		const settings = this.#infrastructure?.settings();
-		const enabled = !this.#disposed && settings?.enabled === true && settings.surfaces.observe === "on";
-		if (!enabled && this.#enabled) {
-			this.#revokeEvidence("disabled");
-		}
-		this.#enabled = enabled;
-	}
 	dispose(): void {
 		if (this.#disposed) return;
 		this.queueTaskLessons();
 		this.#disposed = true;
-		this.#invalidate("disposed");
+		this.#cancelRetention();
 		this.#guardian?.dispose();
 		this.#disposeIntervention?.();
 	}
 
-	#invalidate(reason: string): void {
-		// A closed session's retention has its own authority: navigation and the observation
-		// switch leave it running, its own isCurrent checks memory being enabled, and shutdown ends it.
-		if (!this.#orphanJob || reason === "disposed") {
-			this.#controller?.abort();
-			this.#controller = null;
-		}
-		this.#revokeEvidence(reason);
-	}
-
-	#revokeEvidence(reason: string): void {
-		if (this.#issued.size) {
-			this.#lastReason = reason;
-			this.#event("invalidated", { reason });
-		}
-		this.#issued.clear();
-		this.#evidence.clear();
+	#cancelRetention(): void {
+		// A closed session's retention has its own authority: navigation leaves it running, its own isCurrent checks
+		// memory being enabled, and shutdown ends it.
+		if (this.#orphanJob && !this.#disposed) return;
+		this.#controller?.abort();
+		this.#controller = null;
 	}
 	#resetObservations(): void {
 		const last = this.#lastRetention;
@@ -759,13 +716,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			else this.#orphan = last;
 		}
 		this.#lastRetention = null;
-		this.#invalidate("navigation");
-		this.#consumed.clear();
-		this.#commits.clear();
-		this.#lastUse = null;
-		this.#lastCommit = null;
-		this.#lastReceipt = null;
-		this.#lastReason = null;
+		this.#cancelRetention();
 		this.#retention = EMPTY_RETENTION;
 		this.#promptSelection = null;
 		this.#submittedSection = null;
@@ -1333,19 +1284,14 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			});
 	}
 
-	#observationScope(): MemoryCommitScope | null {
-		this.settingsChanged();
-		if (!this.#enabled) return null;
-		const scope = this.#registration?.captureMemoryAuthority()?.scope;
-		const infra = this.#infrastructure;
-		if (!scope || !infra || (infra.currentSession && infra.currentSession()?.id !== scope.sessionId)) return null;
-		return scope;
-	}
-
+	/** The session's tool evidence, null unless memory's `observe` surface is on for the session in view. */
 	#observationSource(): ObservationSource | null {
-		const scope = this.#observationScope();
 		const infra = this.#infrastructure;
-		if (!scope || !infra || infra.sessionFlowRestricted?.(scope.sessionId)) return null;
+		const settings = infra?.settings();
+		if (this.#disposed || !infra || settings?.enabled !== true || settings.surfaces.observe !== "on") return null;
+		const scope = this.#registration?.captureMemoryAuthority()?.scope;
+		if (!scope || (infra.currentSession && infra.currentSession()?.id !== scope.sessionId)) return null;
+		if (infra.sessionFlowRestricted?.(scope.sessionId)) return null;
 		const source = infra.source();
 		return source?.sessionId === scope.sessionId && source.branchAnchorTurnId === scope.branchAnchorTurnId
 			? source
@@ -1355,114 +1301,9 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	recallObservations(query: string, remaining: { entries: number; tokens: number }) {
 		if (!query.trim() || remaining.entries <= 0 || remaining.tokens <= 0) return [];
 		const source = this.#observationSource();
-		return source ? recallObservationEvidence(source, query, remaining, this.#evidence) : [];
+		return source ? recallObservationEvidence(source, query, remaining) : [];
 	}
 
-	offerCompaction(input: MemoryOfferInput) {
-		const current = this.#observationSource();
-		if (!current || !this.#registration) return null;
-		const guard = this.#registration.isContentCurrent();
-		// The closure checks its own issuance: cancellation, navigation, disabling
-		// and any other invalidation clear the registry, and a cleared offer stays
-		// invalid even if memory is enabled again in the same scope.
-		let issuedId: string | null = null;
-		const offer = buildObservationOffer(input, current, this.#evidence, () => {
-			if (issuedId === null || !this.#issued.has(issuedId)) return false;
-			const next = guard() ? this.#observationSource() : null;
-			const live =
-				next?.sessionId === current.sessionId &&
-				next.branchAnchorTurnId === current.branchAnchorTurnId &&
-				next.checkpoint?.id === current.checkpoint?.id &&
-				next.checkpoint?.digest === current.checkpoint?.digest &&
-				(next.units === current.units ||
-					current.units.every((unit, i) => {
-						const other = next.units[i];
-						// Raw-only units have no content digest: only the frozen source snapshot can vouch for their bytes.
-						return unit === other || (unit.messages.length > 0 && unit.digest === other?.digest);
-					}));
-			// Revocation is permanent: an offer seen invalid once never comes back.
-			if (!live) this.#issued.delete(issuedId);
-			return live;
-		});
-		if (!offer) {
-			this.#lastReason = "no-eligible-gain";
-			return null;
-		}
-		this.#lastReason = null;
-		if (this.#issued.size >= 4) this.#issued.delete(this.#issued.keys().next().value ?? "");
-		issuedId = offer.receipt.offerId;
-		this.#issued.set(issuedId, { digest: observationDigest(offer.receipt) });
-		return Object.freeze({
-			...offer,
-			// Choosing the offer is not using it: use is credited when the checkpoint carrying its receipt commits.
-			onUse: (use: MemoryOfferUse) => {
-				const issued = this.#issued.get(offer.receipt.offerId);
-				if (issued) issued.use = use;
-			},
-			onOutcome: () => {
-				this.#issued.delete(offer.receipt.offerId);
-			},
-		});
-	}
-
-	consume(commitId: string, receipt: MemoryConsumptionReceipt): void {
-		const digest = observationDigest(receipt);
-		const previous = this.#commits.get(commitId);
-		if (previous !== undefined) {
-			if (previous !== digest) this.#lastReason = "receipt-conflict";
-			return;
-		}
-		const issued = this.#issued.get(receipt.offerId);
-		if (issued?.digest !== digest) {
-			this.#lastReason = "receipt-mismatch";
-			return;
-		}
-		this.#recordConsumption(commitId, receipt, "checkpoint-committed");
-		if (issued.use) {
-			this.#lastUse = issued.use;
-			this.#event("offer-used", { receipt, ...issued.use });
-		}
-	}
-	#recordConsumption(commitId: string, receipt: MemoryConsumptionReceipt, event: MemoryObservationEvent): void {
-		this.#commits.set(commitId, observationDigest(receipt));
-		for (const batch of receipt.batches) this.#consumed.add(batch.id);
-		this.#lastCommit = commitId;
-		this.#lastReceipt = receipt.offerId;
-		this.#issued.delete(receipt.offerId);
-		this.#event(event, { commitId, receipt });
-	}
-	recoverConsumption(
-		source: MemoryCommitScope,
-		commits: readonly { commitId: string; receipt: MemoryConsumptionReceipt }[],
-	): void {
-		const scope = this.#registration?.captureMemoryAuthority()?.scope;
-		if (!scope || scope.sessionId !== source.sessionId || scope.branchAnchorTurnId !== source.branchAnchorTurnId) return;
-		for (const { commitId, receipt } of commits) {
-			if (receipt.scope.sessionId !== source.sessionId || receipt.scope.branchAnchorTurnId !== source.branchAnchorTurnId)
-				continue;
-			const existing = this.#commits.get(commitId);
-			if (existing && existing !== observationDigest(receipt)) {
-				this.#lastReason = "receipt-conflict";
-				continue;
-			}
-			if (!existing) this.#recordConsumption(commitId, receipt, "consumption-recovered");
-		}
-	}
-
-	observationStatus(): ObservationStatus {
-		const scope = this.#observationScope();
-		return {
-			enabled: this.#enabled,
-			scope,
-			offered: this.#issued.size,
-			consumed: this.#consumed.size,
-			sourceTokens: this.#lastUse?.originalInputTokens ?? 0,
-			noteTokens: this.#lastUse?.substitutedInputTokens ?? 0,
-			lastCommit: this.#lastCommit,
-			lastReceipt: this.#lastReceipt,
-			lastReason: this.#lastReason,
-		};
-	}
 	#event(event: MemoryObservationEvent, facts: Record<string, unknown>, preBind = false): void {
 		const { sessionId, ...structural } = facts;
 		const owner =

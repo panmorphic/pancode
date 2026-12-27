@@ -93,19 +93,17 @@ The first line of `current.jsonl` is the canonical session header. A forked sess
 
 ### Entry Taxonomy
 
-Subsequent lines represent typed `SessionEntry` objects ([entries.ts](../../src/domains/session/entries.ts)). Every entry carries `kind`, `turnId`, `parentTurnId` and `timestamp`. The 19 kinds are:
+Subsequent lines represent typed `SessionEntry` objects ([entries.ts](../../src/domains/session/entries.ts)). Every entry carries `kind`, `turnId`, `parentTurnId` and `timestamp`. The 17 kinds are:
 
 | Kind | Content |
 | --- | --- |
-| `message` | User inputs, assistant responses, and tool calls and results. The `role` is `user`, `assistant`, `tool_call`, `tool_result`, `system` or `checkpoint`. A user payload carries the prompt `text` sent to the model, and may carry `operatorText` (the raw input before scaffold expansion) and `displayText` (the literal editor input when a prompt template or command expansion replaced it, rendered by the session picker and transcript replay). |
+| `message` | User inputs, assistant responses, and tool calls and results. The `role` is `user`, `assistant`, `tool_call` or `tool_result`. A user payload carries the prompt `text` sent to the model, and may carry `operatorText` (the raw input before scaffold expansion) and `displayText` (the literal editor input when a prompt template or command expansion replaced it, rendered by the session picker and transcript replay). |
 | `bashExecution` | An operator shell command: command, output, exit code, `cancelled`, `truncated`, an optional `fullOutputPath`, and `excludeFromContext`. |
 | `custom` | Typed extension data (`customType`, `data`). `handoffSeed` and `handoffNote` are custom types. `pancode.host-insert` records a message the host put into the model's history itself (a reminder, continuation, required-tool, pinned, memory-restoration or recovery message) with its exact content and its place on the path, or retracts one, so a resumed request carries the same host messages the live one did. `pancode.step-chain` records the step chain's state at a leaf. |
 | `modelChange`, `thinkingLevelChange` | Route changes: provider, model id and connection, or the new thinking level. |
-| `fileEntry` | A file observation: path, operation (`read`, `write`, `edit`, `create`, `delete`), optional bytes and hash. |
-| `branchSummary` | A summary standing in for upstream history at a branch point. Replayed as a user-role context message and counted as a turn start. |
 | `compactionSummary` | The compaction checkpoint: `summary`, `tokensBefore`, optional `tokensAfter`, `firstKeptTurnId`, `trigger`, `messagesSummarized`, `usage`, `isSplitTurn`, active `userContext` and `skillContext`, and the newest `self_compact` note as `selfNote` once a cut removed its call. |
-| `sessionInfo` | The session display name, or a label for an earlier turn through `targetTurnId` and `label`. The last write wins and an empty label clears it. |
-| `label` | A turn bookmark anchored to `targetTurnId`. |
+| `sessionInfo` | The session display name. The last write wins. |
+| `label` | A turn bookmark anchored to `targetTurnId`. The last write wins and an empty label clears it. |
 | `protectedArtifact` | A path protected from later writes, with the reason and the validation command that produced it. |
 | `skillActivation` | One skill activation with its source, hash and drift state. |
 | `taskLedger` | Full session task-board snapshot with a stable board id, goal and subgoal states, active run ids, required validation evidence, and optional operator provenance through `origin: "user"` plus `userTaskId`. |
@@ -120,7 +118,7 @@ export interface MessageEntry {
   turnId: string;
   parentTurnId: string | null;
   timestamp: string;
-  role: "user" | "assistant" | "tool_call" | "tool_result" | "system" | "checkpoint";
+  role: "user" | "assistant" | "tool_call" | "tool_result";
   payload: unknown;
 }
 ```
@@ -150,7 +148,7 @@ export interface SessionTreeNode {
   id: string;              // UUIDv7 turn identifier
   parentId: string | null; // UUIDv7 parent turn identifier
   at: string;              // ISO-8601 creation timestamp
-  kind: "user" | "assistant" | "tool_call" | "tool_result" | "system" | "checkpoint";
+  kind: "user" | "assistant" | "tool_call" | "tool_result";
 }
 ```
 
@@ -191,7 +189,7 @@ The goal must be at least 12 characters and cannot be one of `continue`, `keep g
 
 The rule that makes the document trustworthy is read-ledger validation. PanCode folds
 this session's persisted `read`, `edit`, `write`, `ls`, `find`, `grep`, and
-`artifact` tool calls (plus its `fileEntry` records) into a set of
+`artifact` tool calls into a set of
 workspace-relative paths, through `filterEntriesToActivePath` so an abandoned
 `/tree` branch contributes nothing, exactly as the task board folds its own inputs.
 Every path the extraction round names is checked against that set and never against
@@ -208,7 +206,7 @@ marked as settled. Superseded board decisions are history and do not travel.
 The operator reviews the document in an overlay and may edit it in `$VISUAL` or `$EDITOR`. On accept, each of the source session's `pancode_flow_restriction` entries is copied into the new session ahead of the seed, because the document was drawn from restricted context and no document may exist unlabeled ([handoff-service.ts](../../src/domains/session/handoff-service.ts)). The new session then holds one `custom` entry of type `handoffSeed`
 carrying the reviewed document, the originating session id, and the goal. It
 projects into the model's replay as one user-role context message labelled as a
-handoff from the named session, on the same seam compaction and branch summaries
+handoff from the named session, on the same seam compaction summaries
 use; it is never written as a fabricated user turn. The old session's
 `skillActivation` entries are replayed into the new session so loaded skills carry
 forward. The old session gains exactly one `custom` entry of type `handoffNote`
@@ -261,7 +259,7 @@ When resuming a session via `/resume` or a headless `pancode run --resume <id>` 
 
 ### Model-Facing Custom Entry Replay
 
-When resumed or forked session history is replayed to the model, compaction summaries, branch summaries, and operator bash executions use standardized user-role text through [messages.ts](../../src/engine/messages.ts). Operator messages, assistant messages and tool results replay in full, byte for byte as the provider received them, so a resumed session keeps its original prefix. The 20,000-character cap in [session-replay-messages.ts](../../src/session-control/session-replay-messages.ts) applies to the standardized context text: summaries, operator bash output and system notes. Working-set projection runs before compaction counting and summary serialization, while raw ledger entries remain intact. Tool results hidden by summaries are discoverable with `context(scope="recall")` and recoverable by exact ref through the normal observation envelope. A body that destructive compaction already replaced inside the ledger itself cannot be recovered.
+When resumed or forked session history is replayed to the model, compaction summaries and operator bash executions use standardized user-role text through [messages.ts](../../src/engine/messages.ts). Operator messages, assistant messages and tool results replay in full, byte for byte as the provider received them, so a resumed session keeps its original prefix. The 20,000-character cap in [session-replay-messages.ts](../../src/session-control/session-replay-messages.ts) applies to the standardized context text: summaries and operator bash output. Working-set projection runs before compaction counting and summary serialization, while raw ledger entries remain intact. Tool results hidden by summaries are discoverable with `context(scope="recall")` and recoverable by exact ref through the normal observation envelope. A body that destructive compaction already replaced inside the ledger itself cannot be recovered.
 
 ## How new sessions, resume and fork differ in history and workspace
 

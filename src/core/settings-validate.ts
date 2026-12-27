@@ -22,10 +22,8 @@ import { parseRouteTable } from "./routes.js";
 import { LIVE_CHECK_LOGIN_RUNTIMES } from "./sandbox/env-scrub.js";
 import { confineEntryProblem } from "./sandbox/host-launch.js";
 import {
-	describe,
 	expectBoolean,
 	expectEnum,
-	expectInteger,
 	expectNumber,
 	expectString,
 	expectStringArray,
@@ -60,7 +58,6 @@ import {
 	validateStore,
 	validateSystemOne,
 } from "./settings-validate-sections.js";
-import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
 
 export interface SettingsValidationResult {
@@ -93,7 +90,7 @@ type SectionValidator = (walk: Walk, value: unknown) => void;
 
 export function validateSettings(raw: unknown, options: ValidateSettingsOptions = {}): SettingsValidationResult {
 	const walk: Walk = { issues: new Issues(), settings: structuredClone(DEFAULT_SETTINGS), options };
-	if (!isRecord(raw)) walk.issues.add("(root)", `expected a map, got ${describe(raw)}`);
+	if (!isRecord(raw)) walk.issues.expected("(root)", "a map", raw);
 	else visitFields(walk, SETTINGS_SCHEMA, "", raw, walk.settings as unknown as Record<string, unknown>);
 	// Another version gives its keys its own meaning, so no complaint about them, and no repair of them, is ours to make.
 	const version = walk.issues.list.find((issue) => issue.path === "version");
@@ -131,7 +128,7 @@ function visitMap(
 	target: Record<string, unknown>,
 ): void {
 	if (node.validate !== undefined) SECTION_VALIDATORS[node.validate](walk, value);
-	else if (!isRecord(value)) walk.issues.add(path, `expected a map, got ${describe(value)}`);
+	else if (!isRecord(value)) walk.issues.expected(path, "a map", value);
 	else visitFields(walk, node, path, value, target);
 }
 
@@ -142,10 +139,10 @@ function checkLeaf(walk: Walk, node: SettingsLeafNode, path: string, value: unkn
 	switch (check.type) {
 		case "bool":
 			return expectBoolean(issues, path, value);
-		case "int":
-			return expectInteger(issues, path, value, check);
-		case "num":
-			return expectNumber(issues, path, value, check);
+		case "number": {
+			const parsed = expectNumber(issues, path, value, check.range);
+			return parsed !== undefined && check.cap !== undefined ? Math.min(check.cap, parsed) : parsed;
+		}
 		case "enum":
 			return expectEnum(issues, path, value, check.choices);
 		case "string":
@@ -174,17 +171,6 @@ function filteredList(
 	});
 }
 
-/** A fraction that must stay below 1, with `low` as its exclusive or inclusive floor. */
-function fraction(walk: Walk, path: string, value: unknown, floor: ">" | ">="): number | undefined {
-	const parsed = expectNumber(walk.issues, path, value);
-	if (parsed === undefined) return undefined;
-	if ((floor === ">" ? parsed <= 0 : parsed < 0) || parsed >= 1) {
-		walk.issues.add(path, `expected a number ${floor} 0 and < 1, got ${parsed}`);
-		return undefined;
-	}
-	return parsed;
-}
-
 const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 	version: ({ issues }, path, value) => {
 		if (value !== 2) issues.add(path, `${otherVersionText(value)}; to start over, move this file aside`);
@@ -210,7 +196,7 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 	},
 	connections: ({ issues, settings }, path, value) => {
 		if (!Array.isArray(value)) {
-			issues.add(path, `expected a list, got ${describe(value)}`);
+			issues.expected(path, "a list", value);
 			return undefined;
 		}
 		const seen = new Set<string>();
@@ -238,7 +224,7 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 	replyLanguage: ({ issues }, path, value) => {
 		if (value === null) return null;
 		if (typeof value !== "string") {
-			issues.add(path, `expected a BCP 47 language tag or null, got ${describe(value)}`);
+			issues.expected(path, "a BCP 47 language tag or null", value);
 			return undefined;
 		}
 		const parsed = parseReplyLanguage(value);
@@ -249,7 +235,7 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 	rosters: readRosters,
 	fleetHosts: ({ issues }, path, value) => {
 		if (!Array.isArray(value)) {
-			issues.add(path, `expected a list, got ${describe(value)}`);
+			issues.expected(path, "a list", value);
 			return undefined;
 		}
 		const seen = new Set<string>();
@@ -257,24 +243,17 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 			.map((entry, index) => validateFleetHost(issues, `${path}[${index}]`, entry, seen))
 			.filter((entry): entry is FleetHostConfig => entry !== null);
 	},
-	concurrency: ({ issues }, path, value) => (value === "auto" ? "auto" : expectInteger(issues, path, value, { min: 1 })),
-	// The escalation deadline is armed as a timer; past MAX_TIMER_DELAY_MS Node fires it at once, so clamp integers
-	// above the timer ceiling rather than failing the whole settings file.
-	escalationTimeout: ({ issues }, path, value) => {
-		const parsed = expectInteger(issues, path, value, { min: 1 });
-		return parsed === undefined ? undefined : Math.min(MAX_TIMER_DELAY_MS, parsed);
-	},
+	concurrency: ({ issues }, path, value) =>
+		value === "auto" ? "auto" : expectNumber(issues, path, value, { whole: true, min: 1 }),
 	worktreeRoot: ({ issues }, path, root) => {
 		if (
 			typeof root === "string" &&
 			(root === "auto" || root === "tmpfs" || root === "disk" || (isAbsolute(root) && !root.includes("\0")))
 		)
 			return root;
-		issues.add(path, `expected auto, tmpfs, disk, or an absolute path, got ${describe(root)}`);
+		issues.expected(path, "auto, tmpfs, disk, or an absolute path", root);
 		return undefined;
 	},
-	fractionAboveZero: (walk, path, value) => fraction(walk, path, value, ">"),
-	fractionFromZero: (walk, path, value) => fraction(walk, path, value, ">="),
 	modalities: ({ issues }, path, value) => {
 		if (!Array.isArray(value) || value.length === 0) {
 			issues.add(path, "expected a nonempty list");
@@ -320,7 +299,7 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 	keybindings: ({ issues }, path, value) => validateKeybindings(issues, path, value),
 	fontFamily: ({ issues }, path, value) => {
 		if (typeof value !== "string") {
-			issues.add(path, `expected a string, got ${describe(value)}`);
+			issues.expected(path, "a string", value);
 			return undefined;
 		}
 		if (value === "") return "";
@@ -336,17 +315,17 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 	},
 	hubReference: ({ issues }, path, value) => {
 		if (value === null || typeof value === "string") return value;
-		issues.add(path, `expected a string or null, got ${describe(value)}`);
+		issues.expected(path, "a string or null", value);
 		return undefined;
 	},
 	hubIndex: ({ issues }, path, value) => {
 		if (typeof value === "string") return value.trim();
-		issues.add(path, `expected a string, got ${describe(value)}`);
+		issues.expected(path, "a string", value);
 		return undefined;
 	},
 	externalAgents: ({ issues, settings }, path, value) => {
 		if (!Array.isArray(value)) {
-			issues.add(path, `expected a list, got ${describe(value)}`);
+			issues.expected(path, "a list", value);
 			return undefined;
 		}
 		const seen = new Set<string>();
@@ -373,7 +352,7 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 const SECTION_VALIDATORS: Readonly<Record<SettingsSectionValidatorId, SectionValidator>> = {
 	fleetWorktrees: (walk, value) => {
 		if (!isRecord(value)) {
-			walk.issues.add("fleet.worktrees", `expected a mapping, got ${describe(value)}`);
+			walk.issues.expected("fleet.worktrees", "a mapping", value);
 			return;
 		}
 		visitFields(
@@ -394,7 +373,7 @@ const SECTION_VALIDATORS: Readonly<Record<SettingsSectionValidatorId, SectionVal
 function readRosters(walk: Walk, rostersPath: string, value: unknown): PancodeSettings["fleet"]["rosters"] | undefined {
 	const { issues } = walk;
 	if (!isRecord(value)) {
-		issues.add(rostersPath, `expected a map, got ${describe(value)}`);
+		issues.expected(rostersPath, "a map", value);
 		return undefined;
 	}
 	const rosters: PancodeSettings["fleet"]["rosters"] = {};
@@ -406,7 +385,7 @@ function readRosters(walk: Walk, rostersPath: string, value: unknown): PancodeSe
 			continue;
 		}
 		if (!isRecord(rawRoster)) {
-			issues.add(path, `expected a map, got ${describe(rawRoster)}`);
+			issues.expected(path, "a map", rawRoster);
 			continue;
 		}
 		issues.unknownKeys(path, rawRoster, ["members"]);
@@ -421,7 +400,7 @@ function readRosters(walk: Walk, rostersPath: string, value: unknown): PancodeSe
 		for (const [index, rawMember] of rawRoster.members.entries()) {
 			const memberPath = `${path}.members[${index}]`;
 			if (!isRecord(rawMember)) {
-				issues.add(memberPath, `expected a map, got ${describe(rawMember)}`);
+				issues.expected(memberPath, "a map", rawMember);
 				continue;
 			}
 			issues.unknownKeys(memberPath, rawMember, ["label", "route", "color", "agent"]);
@@ -453,7 +432,7 @@ function rosterRoute(walk: Walk, path: string, rawRoute: unknown): string | stri
 	if (
 		!(typeof rawRoute === "string" || (Array.isArray(rawRoute) && rawRoute.every((item) => typeof item === "string")))
 	) {
-		issues.add(path, `expected a route target or list of targets, got ${describe(rawRoute)}`);
+		issues.expected(path, "a route target or list of targets", rawRoute);
 		return undefined;
 	}
 	const parsedRoute = parseRouteTable({ seat: rawRoute });

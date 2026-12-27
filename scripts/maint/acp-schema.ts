@@ -6,7 +6,7 @@
  *
  * The pin (scripts/maint/acp-schema.pin.json) names one upstream tag per protocol major and the sha256 of each file read
  * from it. `src/acp/upstream-schema.ts` is generated from the pinned v1 schema: TypeBox schemas for the
- * answers PanCode reads from a peer and serves as one, the enums it matches on and the method tables.
+ * answers PanCode reads from a peer and serves as one, and the enums it matches on.
  *
  *   --check (default)  fail when the generated module is not what the pin produces, or a pinned file changed
  *   --write            regenerate the module from the pin
@@ -281,9 +281,8 @@ function constantName(name: string): string {
 	return `ACP_V1_${words}${words.endsWith("S") ? "ES" : "S"}`;
 }
 
-function generate(pin: Pin, schemaText: string, metaText: string): string {
+function generate(pin: Pin, schemaText: string): string {
 	const schema = JSON.parse(schemaText) as SchemaDocument;
-	const meta = JSON.parse(metaText) as MetaDocument;
 	const defs = schema.$defs;
 	const closure = orderedClosure(defs, ROOTS);
 	const roots = new Set<string>(ROOTS);
@@ -297,10 +296,6 @@ function generate(pin: Pin, schemaText: string, metaText: string): string {
 		"/** The upstream ACP v1 schema these shapes come from. */",
 		`export const ACP_UPSTREAM_V1 = { repository: ${JSON.stringify(pin.repository)}, tag: ${JSON.stringify(pin.v1.tag)}, schemaSha256: ${JSON.stringify(pin.v1.files["schema.json"])} } as const;`,
 		"",
-		"/** Methods a v1 agent serves (`session/resume` among them) and a v1 client serves, as upstream lists them. */",
-		`export const ACP_V1_AGENT_METHODS = ${JSON.stringify(Object.values(meta.agentMethods))} as const;`,
-		`export const ACP_V1_CLIENT_METHODS = ${JSON.stringify(Object.values(meta.clientMethods))} as const;`,
-		`export const ACP_V1_SESSION_UPDATE_KINDS = ${JSON.stringify(sessionUpdateKinds(defs))} as const;`,
 	];
 	for (const name of ENUMS) {
 		const def = defs[name];
@@ -397,9 +392,7 @@ async function main(): Promise<void> {
 		if (!["--check", "--write", "--bump"].includes(arg)) fail(`unknown argument ${arg}; use --check, --write or --bump`);
 	let pin = readPin();
 	if (args.has("--bump")) pin = await bump(pin);
-	const source = formatted(
-		generate(pin, await pinnedFile(pin, "v1", "schema.json"), await pinnedFile(pin, "v1", "meta.json")),
-	);
+	const source = formatted(generate(pin, await pinnedFile(pin, "v1", "schema.json")));
 	if (args.has("--write") || args.has("--bump")) {
 		writeFileSync(modulePath, source);
 		console.log(`wrote ${moduleRelative} from ${pin.v1.tag}`);

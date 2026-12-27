@@ -8,15 +8,15 @@
 import { emitApproval } from "../core/telemetry/approvals.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { PermissionRequestedPayload, PermissionResolvedPayload } from "../core/telemetry/live-events.js";
-import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
+import type { ApprovalAnswer } from "../core/views/approval-words.js";
 import {
 	DISPATCH_READ_ROOTS_RULE_ID,
 	OTHER_COMPUTER_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
 	safetyNetRailText,
 } from "../core/views/approval-words.js";
-import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
+import { describeMainCallConsequences } from "../domains/safety/call-consequence.js";
 import { COMMAND_CONSEQUENCE_MAX_SEVERE } from "../domains/safety/command-consequence.js";
 import type { DecisionPresentation, TrustedDecisionFacts } from "../domains/safety/decision-presentation.js";
 import {
@@ -24,7 +24,6 @@ import {
 	decisionActionClass,
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
-import { escapeScopeOptionLabel } from "../domains/safety/escape-scope.js";
 import { sandboxEscapeLongRunningWarning } from "../domains/safety/sandbox-escape.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { clippedCallCommand } from "../engine/worker-refusals.js";
@@ -40,7 +39,6 @@ import {
 import type { ApprovalRequestView, MutationFacts } from "../session-control/approval-request-view.js";
 import type { AttachApprovalScreenPort, AttachControlSurface } from "../session-control/attach-host.js";
 import { resolvePermission } from "../session-control/index.js";
-import { askUserExposure } from "../tools/ask-user.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import { ACP_DISPATCH_PLAN_META_KEY, dispatchPlanTitle, projectDispatchPlanMeta } from "./dispatch-plan-meta.js";
 import { AcpTimeoutError } from "./errors.js";
@@ -297,16 +295,14 @@ function workerAskOf(payload: PermissionRequestedPayload): AcpWorkerAsk | null {
 	};
 }
 
-function workerAskAxis(
-	payload: PermissionRequestedPayload,
-): { kind: "safety-net"; ruleId: string } | { kind: "autonomy"; level: string } {
+function workerAskAxis(payload: PermissionRequestedPayload): ApprovalRequestView["axis"] {
 	const axisId = typeof payload.axis === "string" ? payload.axis : undefined;
-	if (axisId?.startsWith("net:")) return { kind: "safety-net", ruleId: axisId.slice("net:".length) || "unknown" };
+	if (axisId?.startsWith("net:")) return { kind: "net", ruleId: axisId.slice("net:".length) || "unknown" };
 	if (axisId?.startsWith("autonomy:")) {
 		return { kind: "autonomy", level: axisId.slice("autonomy:".length) || DEFAULT_AUTONOMY_LEVEL };
 	}
 	if (typeof payload.ruleId === "string" && payload.ruleId.length > 0) {
-		return { kind: "safety-net", ruleId: payload.ruleId };
+		return { kind: "net", ruleId: payload.ruleId };
 	}
 	return { kind: "autonomy", level: DEFAULT_AUTONOMY_LEVEL };
 }
@@ -412,16 +408,11 @@ function installWorkerAskBridge(
 					axis,
 					origin: { kind: "worker", agentId: ask.agentId, runId: ask.runId },
 				});
-				const viewAxis: ApprovalRequestView["axis"] =
-					axis.kind === "safety-net" ? { kind: "net", ruleId: axis.ruleId } : axis;
-				const netReason = workerNetReason(viewAxis, payload.reasons);
+				const netReason = workerNetReason(axis, payload.reasons);
 				const presentation = sayOtherComputer(classifyDecisionPresentation(facts), {
-					axis: viewAxis,
+					axis,
 					...(netReason !== undefined ? { netReason } : {}),
 				});
-				const approveAction = presentation.requiredActions.find((action) => action.id === "approve-once");
-				const denyAction = presentation.requiredActions.find((action) => action.id === "deny");
-				const stopAction = presentation.requiredActions.find((action) => action.id === "stop");
 				const consequence = Array.isArray(payload.consequence)
 					? payload.consequence.filter((line): line is string => typeof line === "string")
 					: [];
@@ -449,7 +440,7 @@ function installWorkerAskBridge(
 						tool: ask.tool,
 						origin: { kind: "worker", agentId: ask.agentId, runId: ask.runId },
 						actionClass: decisionActionClass(payload.actionClass),
-						axis: viewAxis,
+						axis,
 						reason: snapshot.title,
 						...(netReason !== undefined ? { netReason } : {}),
 						...(typeof payload.target === "string" ? { target: payload.target } : {}),
@@ -479,11 +470,7 @@ function installWorkerAskBridge(
 								rawInput: snapshot.rawInput,
 								...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),
 							},
-							options: [
-								{ optionId: "allow-once", name: approveAction?.label ?? "Approve once", kind: "allow_once" },
-								{ optionId: "reject-once", name: denyAction?.label ?? "Deny this request", kind: "reject_once" },
-								{ optionId: "reject-and-stop", name: stopAction?.label ?? "Deny and stop", kind: "reject_once" },
-							],
+							options: permissionOptions(presentation.answers),
 							_meta: {
 								...decisionMeta(facts, presentation, typeof payload.target === "string" ? payload.target : "", consequence),
 								[ACP_WORKER_ASK_META_KEY]: workerMeta,
@@ -675,6 +662,19 @@ function decisionCopy(value: string): string {
 	return boundString(redactCallText(sanitizeCallTargetText(value)), ACP_MAX_DECISION_COPY_BYTES);
 }
 
+/**
+ * The answers as ACP options. A sandbox escape's session option is named by the scope it grants. `reject-and-stop` is
+ * `reject_once` and not `reject_always`: it grants no standing denial, it ends this run, so a client that renders only
+ * the spec kinds shows a second deny, which is a true reading of what it does.
+ */
+function permissionOptions(answers: ReadonlyArray<ApprovalAnswer>, sessionScopeName?: string) {
+	return answers.map(({ id, label }) => ({
+		optionId: id,
+		name: id === "allow-session-scope" ? (sessionScopeName ?? label) : label,
+		kind: id === "allow-once" ? "allow_once" : id === "allow-session-scope" ? "allow_always" : "reject_once",
+	}));
+}
+
 /** What every rail's card says here tells nothing about this call; this rail knows which computer hears of it. */
 function sayOtherComputer(
 	presentation: DecisionPresentation,
@@ -735,6 +735,11 @@ function decisionMeta(
 			consequenceCopy: decisionCopy(presentation.consequenceCopy),
 			reversibilityCopy: decisionCopy(presentation.reversibilityCopy),
 			requestedByCopy: decisionCopy(presentation.requestedByCopy),
+			answers: presentation.answers.map((answer) => ({
+				...answer,
+				label: decisionCopy(answer.label),
+				consequence: decisionCopy(answer.consequence),
+			})),
 			actionClass: facts.actionClass ?? "unknown",
 			axis,
 			origin,
@@ -886,27 +891,15 @@ export function installPermissionBridge(input: {
 		// used to throw away everything but two label strings, leaving a client to
 		// re-derive the tier and the consequence from a tool name it cannot
 		// classify.
+		const view = mainApprovalRequestView(call, decision, meta, DEFAULT_AUTONOMY_LEVEL, undefined);
 		const facts = decisionFactsForPermission({
+			...view,
 			tool: redactUrlCredentials(call.tool),
-			actionClass: decision.classification.actionClass,
-			axis: meta.axis.startsWith("net:")
-				? { kind: "safety-net", ruleId: meta.axis.slice("net:".length) || "unknown" }
-				: { kind: "autonomy", level: meta.axis.slice("autonomy:".length) || DEFAULT_AUTONOMY_LEVEL },
-			origin: { kind: "main" },
-			exposure: call.tool === ToolNames.AskUser ? askUserExposure(call.args) : mainCallExposure(call, decision),
-			reach: mainCallReach(call, decision),
 			...(meta.dispatchPlan !== undefined ? { workers: meta.dispatchPlan.taskCount } : {}),
-			...(meta.egressOriginCount !== undefined && meta.egressOriginCount > 1
-				? { egressOriginCount: meta.egressOriginCount }
-				: {}),
 		});
 		// A dispatch plan is named by what one approval starts, as the terminal card names it.
 		const planTitle = meta.dispatchPlan !== undefined ? dispatchPlanTitle(meta.dispatchPlan) : undefined;
-		const view = mainApprovalRequestView(call, decision, meta, DEFAULT_AUTONOMY_LEVEL, undefined);
 		const presentation = sayOtherComputer(classifyDecisionPresentation(facts), view);
-		const approveAction = presentation.requiredActions.find((action) => action.id === "approve-once");
-		const denyAction = presentation.requiredActions.find((action) => action.id === "deny");
-		const stopAction = presentation.requiredActions.find((action) => action.id === "stop");
 		const answerer = askAnswerer(input.clientSurface());
 		queuedRequestIds.add(meta.requestId);
 		queuedRequestDetails.set(meta.requestId, {
@@ -1078,39 +1071,7 @@ export function installPermissionBridge(input: {
 						rawInput: snapshot.rawInput,
 						...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),
 					},
-					options: [
-						{
-							optionId: "allow-once",
-							name: approveAction?.label ?? "Approve once",
-							kind: "allow_once",
-						},
-						{
-							optionId: "reject-once",
-							name: denyAction?.label ?? "Deny this request",
-							kind: "reject_once",
-						},
-						// The TUI's third action, which the wire had no
-						// equivalent for. It is `reject_once` and not
-						// `reject_always`: it grants no standing denial, it
-						// ends this run. A client that renders only the spec
-						// kinds shows it as a second deny, which is a true
-						// reading of what it does.
-						{
-							optionId: "reject-and-stop",
-							name: stopAction?.label ?? "Deny and stop",
-							kind: "reject_once",
-						},
-						// A sandbox escape's session option (M-7): its label is the scope it grants.
-						...(meta.escapeScope !== undefined
-							? [
-									{
-										optionId: "allow-session-scope",
-										name: escapeScopeOptionLabel(meta.escapeScope),
-										kind: "allow_always",
-									},
-								]
-							: []),
-					],
+					options: permissionOptions(presentation.answers, view.escapeScope?.label),
 					_meta: {
 						...decisionMeta(
 							facts,

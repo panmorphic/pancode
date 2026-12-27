@@ -264,10 +264,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 			if (!meta || !session || !authority || authority.scope.sessionId !== meta.id) return null;
 			const projection = memoryActiveEntries();
 			if (!projection) return null;
-			return {
-				...authority.scope,
-				...projection.observation,
-			};
+			return { ...authority.scope, units: projection.units };
 		},
 		foldPlanner: () => {
 			const settings = cells.getCurrentSettings();
@@ -294,14 +291,8 @@ export function wireBootMemory(input: BootMemoryInput) {
 	const unsubscribeMemoryLoop = bus.subscribe("safety.loop_blocked", () => memoryIntervention.signalLoop());
 	const unsubscribeGuardianWakes = [
 		bus.subscribe("session.started", () => guardedMemory.reset()),
-		bus.subscribe("config.hot_reloaded", () => {
-			memoryOwner.settingsChanged();
-			guardedMemory.wake("settings");
-		}),
-		bus.subscribe("config.next_turn_scheduled", () => {
-			memoryOwner.settingsChanged();
-			guardedMemory.wake("settings");
-		}),
+		bus.subscribe("config.hot_reloaded", () => guardedMemory.wake("settings")),
+		bus.subscribe("config.next_turn_scheduled", () => guardedMemory.wake("settings")),
 		bus.subscribe("runtime.notice_raised", (payload) => {
 			if (payload.kind === "route-resumed") guardedMemory.wake("settings");
 		}),

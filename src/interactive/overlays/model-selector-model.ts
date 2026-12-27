@@ -249,23 +249,3 @@ export function buildModelItems(deps: PickerRowsInput): ModelItemsResult {
 export function modelRefWords(connection: string, model: string): string {
 	return model.length > 0 ? `${connection} ${GLYPH.sep} ${model}` : connection;
 }
-
-const splitModelLabel = (value: string): string[] =>
-	value
-		.toLowerCase()
-		.split(/[^\p{L}\p{N}]+/u)
-		.filter(Boolean);
-
-/**
- * Display name when it adds words the model id does not already carry, or
- * undefined when it only restates the id.
- */
-export function getDistinctModelName(id: string, name?: string): string | undefined {
-	const trimmed = name?.trim();
-	if (!trimmed) return undefined;
-	const idWords = splitModelLabel(id);
-	const idTokens = new Set(idWords);
-	const compactId = idWords.join("");
-	const isCovered = (word: string) => idTokens.has(word) || (word.length > 1 && compactId.includes(word));
-	return splitModelLabel(trimmed).every(isCovered) ? undefined : trimmed;
-}

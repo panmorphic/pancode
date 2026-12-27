@@ -15,13 +15,13 @@ import { pantermTabTitle } from "../../lib/panterm/thread-tabs.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
 import { createFleetFailureReview } from "../footer/fleet-band.js";
 import type { Notification } from "../footer/notifications.js";
-import { routeAppliedNoticeKey } from "../footer/notifications.js";
+import { createNotificationCenter, routeAppliedNoticeKey } from "../footer/notifications.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
 import { type ModalMarkerSink, setSessionTitle } from "../modal-marker.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationFacts(scope: PresentationScope) {
-	const { deps, factories, requestRender } = scope;
+	const { deps, requestRender } = scope;
 	const {
 		contextActivityStore,
 		dispatchBoardStore,
@@ -45,7 +45,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		if (notice.level !== "warning") return true;
 		return deps.providers.list().find((status) => status.connection.id === route?.connection)?.health.status === "down";
 	};
-	const notifications = factories.createNotificationCenter({
+	const notifications = createNotificationCenter({
 		onChange: () => {
 			scope.footer?.refresh();
 			requestRender();

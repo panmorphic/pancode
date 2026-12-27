@@ -159,6 +159,9 @@ export interface YoloActivation {
 	requestHeldAtBoot(): Promise<void>;
 }
 
+/** A setting whose change can wait on an acceptance card, so it is committed on its own. */
+export const isYoloGated = (id: string): boolean => id === "safety.autonomy" || id === "safety.yoloConfinement";
+
 export function createYoloActivation(deps: YoloActivationDeps): YoloActivation {
 	let asking = false;
 

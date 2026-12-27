@@ -208,11 +208,7 @@ function enqueueTelemetry(
 	given: TelemetryContext | undefined,
 	timing?: JournalEmissionTiming,
 ): boolean {
-	if (!isJournalEvent(name)) {
-		// The bus trace is a registry feature: a live event is journaled by name where research mode keeps it (#434).
-		traceLiveEvent(name, given);
-		return false;
-	}
+	if (!isJournalEvent(name)) return false;
 	const definition = journalDefinition(name);
 	if (definition.scope === "process") {
 		given = processOwner?.context;
@@ -271,19 +267,6 @@ export function enqueueReopenedTelemetry(record: PendingTelemetry): boolean {
 	if (sink) return enqueueInto(sink, record);
 	unownedRecords += 1;
 	return false;
-}
-
-function traceLiveEvent(name: EventName, given: TelemetryContext | undefined): void {
-	const ctx = given ?? processOwner?.context;
-	const sink = given ? sinkFor(given) : processOwner?.sink;
-	if (!ctx || !sink) return;
-	try {
-		if (!sinkAdmits(sink, "bus.traced")) return;
-		sink.enqueue({ kind: "bus.traced", data: { event: name }, ctx, wallMs: Date.now(), mono: performance.now() });
-	} catch {
-		// A trace never changes the event it traces (#434).
-		sinkFailures += 1;
-	}
 }
 
 attachJournalRoute({

@@ -62,11 +62,11 @@ export function createAppTurnSources(scope: ApplicationScope) {
 	// Alt+O from the composer and focused cards: one tier cycle (FX-13).
 	const cycleOutputStyle = (): void => {
 		const settings = deps.getSettings?.();
-		if (!settings || !deps.commitSetting) return;
+		if (!settings) return;
 		presentation.changeOutputStyle(() => {
 			const next = structuredClone(settings) as PancodeSettings;
 			next.interface.outputDetail = nextOutputStyle(next.interface.outputDetail);
-			settingActions.commitSetting?.("interface.outputDetail", next, "session", "keybinding");
+			settingActions.commitSettings(["interface.outputDetail"], next, "session", "keybinding");
 		});
 		footer.refresh();
 	};

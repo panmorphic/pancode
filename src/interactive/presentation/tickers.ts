@@ -87,7 +87,7 @@ export function createPresentationTickers(
 	const hasRunningDispatch = (): boolean =>
 		dispatchBoardStore.plans?.live().some((plan) => plan.state === "running") === true ||
 		dispatchBoardStore.activeRows().some((row) => row.status === "running");
-	// Below truecolor, activityMark is static; wake at 480 ms only when a low-color braille spinner is actually visible.
+	// Wake at 480 ms only when a low-color braille spinner is actually visible.
 	const presentationInterval = (runningDispatch?: boolean): number => {
 		if (!continuousMotionAllowed() || shouldShimmer()) return 1_000;
 		const lowColorSpinner = contextActivityStore.active() || (runningDispatch ?? hasRunningDispatch());
