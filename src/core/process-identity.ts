@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { performance } from "node:perf_hooks";
@@ -28,8 +29,39 @@ function readProcStartTime(pid: number): string | null {
  */
 export const BIRTH_TOKEN_SOURCE_AVAILABLE = readProcStartTime(process.pid) !== null;
 
+/** How long one look at the process table answers for: a waiter asks about the same owner on every poll. */
+const PROBE_REUSE_MS = 1_000;
+let psStarts = new Map<number, string>();
+let psReadAtMs = Number.NEGATIVE_INFINITY;
+
+/**
+ * A start time where /proc is absent (macOS), from one `ps` over all processes. The fixed locale and time zone keep the
+ * text the same for every reader, whatever its environment and wherever the laptop travels.
+ */
+function readPsStartTime(pid: number): string | null {
+	if (BIRTH_TOKEN_SOURCE_AVAILABLE || process.platform === "win32") return null;
+	// Our own start time never changes; anyone else's pid may have been reused since the last look.
+	const known = psStarts.has(pid) && (pid === process.pid || performance.now() - psReadAtMs < PROBE_REUSE_MS);
+	if (!known) {
+		try {
+			const table = execFileSync("ps", ["-ax", "-o", "pid=", "-o", "lstart="], {
+				encoding: "utf8",
+				env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+				stdio: ["ignore", "pipe", "ignore"],
+				timeout: 2_000,
+				maxBuffer: 16 * 1024 * 1024,
+			});
+			psStarts = new Map([...table.matchAll(/^\s*(\d+)\s+(.+?)\s*$/gm)].map((row) => [Number(row[1]), `ps:${row[2]}`]));
+		} catch {
+			// No usable `ps`, as inside a macOS sandbox: a start time not read before stays unknown.
+		}
+		psReadAtMs = performance.now();
+	}
+	return psStarts.get(pid) ?? null;
+}
+
 export function processBirthToken(pid = process.pid): string | null {
-	const started = readProcStartTime(pid);
+	const started = readProcStartTime(pid) ?? readPsStartTime(pid);
 	if (started !== null) return started;
 	return BIRTH_TOKEN_SOURCE_AVAILABLE ? null : `pid-${pid}`;
 }
@@ -108,13 +140,13 @@ export function processIdentityAlive(identity: {
 
 /** True when `birth` is a kernel-backed birth token, never null/empty or a synthetic `pid-*` fallback. */
 export function isRealBirthToken(birth: string | null | undefined): birth is string {
-	return BIRTH_TOKEN_SOURCE_AVAILABLE && typeof birth === "string" && birth.length > 0 && !birth.startsWith("pid-");
+	return typeof birth === "string" && birth.length > 0 && !birth.startsWith("pid-");
 }
 
 /**
  * Strict identity check required before sending a signal to a local PID: true only when the target is on this host,
  * carries a real kernel-backed birth token, and the live process at `pid` still holds that exact birth token.
- * Refuses whenever identity cannot be proven (missing /proc on macOS/Windows, synthetic `pid-*`, or null token).
+ * Refuses whenever identity cannot be proven (a synthetic `pid-*` or null token, as on Windows).
  */
 export function hasVerifiedLocalBirth(target: {
 	readonly host: string;
@@ -161,11 +193,15 @@ export interface OwnerIdentity {
 	env?: string;
 	pid: number;
 	birthToken: string | null;
-	pidNs: string | null;
-	bootId: string | null;
+	/** Absent in a record an older PanCode wrote, which does not say which pid space its pid belongs to. */
+	pidNs?: string | null;
+	bootId?: string | null;
 }
 
-export function ownerIdentity(): OwnerIdentity {
+/** The part of {@link OwnerIdentity} that says whose pid it is, for a record that names pid and birth token itself. */
+export type OwnerOrigin = Pick<OwnerIdentity, "host" | "env" | "pidNs" | "bootId">;
+
+export function ownerIdentity(): Required<OwnerIdentity> {
 	return {
 		host: hostname(),
 		env: process.platform,
@@ -205,7 +241,6 @@ interface NamespaceScan {
 	hostPid: number | null;
 }
 
-const NAMESPACE_SCAN_REUSE_MS = 1_000;
 const namespaceScans = new Map<string, { scan: NamespaceScan; atMs: number }>();
 
 /**
@@ -252,7 +287,7 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
 	const key = `${pidNs} ${pid} ${birthToken}`;
 	const now = performance.now();
 	const cached = namespaceScans.get(key);
-	if (cached !== undefined && now - cached.atMs < NAMESPACE_SCAN_REUSE_MS) return cached.scan;
+	if (cached !== undefined && now - cached.atMs < PROBE_REUSE_MS) return cached.scan;
 	const scan = scanNamespace(pidNs, pid);
 	if (namespaceScans.size >= 32) namespaceScans.clear();
 	namespaceScans.set(key, { scan, atMs: now });
@@ -261,14 +296,14 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
 
 /**
  * Whether a recorded owner still runs: `alive`, `gone`, or `unknown` when it cannot be probed from here. Another host
- * is unknown. On this host a record from another boot is gone. A record from our own pid namespace, or one from a
+ * is unknown, and so is a record that does not name its pid space. On this host a record from another boot is gone. A record from our own pid namespace, or one from a
  * host whose /proc names no namespace, takes the pid and birth-token probe, and one that exited but was never reaped
  * is gone. A record from another namespace (an
  * Apptainer `--pid`/`--containall` container, or the host seen from inside one) is never judged by a local pid: its
  * pid is looked up inside that namespace when the namespace is visible here, and is unknown otherwise.
  */
 export function ownerState(owner: OwnerIdentity): OwnerState {
-	if (!ownerInSameEnvironment(owner)) return "unknown";
+	if (!ownerInSameEnvironment(owner) || owner.pidNs === undefined) return "unknown";
 	if (owner.bootId && BOOT_ID !== null && owner.bootId !== BOOT_ID) return "gone";
 	let pid = owner.pid;
 	if (owner.pidNs && PID_NAMESPACE !== null && owner.pidNs !== PID_NAMESPACE) {
@@ -279,9 +314,10 @@ export function ownerState(owner: OwnerIdentity): OwnerState {
 		return "gone";
 	}
 	if (!processAlive(pid)) return "gone";
-	if (owner.birthToken === null) return "alive";
+	// A token that proves nothing, on either side, cannot disprove a live pid.
 	const current = processBirthToken(pid);
-	return current === null || current === owner.birthToken ? "alive" : "gone";
+	if (!isRealBirthToken(owner.birthToken) || !isRealBirthToken(current)) return "alive";
+	return current === owner.birthToken ? "alive" : "gone";
 }
 
 /** Whether a recorded owner is this very process: same host, pid and (when both are known) pid namespace. */
