@@ -1,10 +1,10 @@
-# Middleware: reminders, nudges and guards PanCode adds to a turn
+# Middleware: built-in reminders, nudges and guards of a turn
 
 PanCode runs built-in rules at fixed points of a turn: before and after a tool call, at the turn's start and end, and at compaction. A rule can remind the model, continue the turn once, or refuse a call. None can allow what the [safety rules](safety-model.md) refuse. Each rule has an id, such as `nudge.open-tasks`, which the telemetry event `middleware.fired` and the `[middleware]` notices name.
 
 Your own rules go in [hooks.yaml](../guide/hooks.md). Rules in extension code are [runtime hooks](../guide/harness-extensions.md#runtime-hooks-gates-in-extension-code).
 
-## Why did PanCode continue my turn: nudged the model to continue
+## Why the turn went on by itself: nudged the model to continue
 
 A nudge continues a turn that stopped too early. The footer shows `nudged the model to continue: <what was open>`. Each prompt gets one, plus one kept for a missing check in contained yolo; when a second rule asks, the footer says `turn still has open work; this turn's nudge is spent` and the turn ends. A turn that declared its end with `finish` is not continued, and neither is one you stopped.
 
