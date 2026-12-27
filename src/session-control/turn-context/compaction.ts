@@ -343,7 +343,6 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		refreshAgentMessagesFromSession,
 		runAutoCompact,
 		runStepCheckpoint,
-		maybeStartBackgroundCompaction: backgroundCompaction.maybeStartBackgroundCompaction,
 		discardBackgroundCompaction: backgroundCompaction.discardBackgroundCompaction,
 	};
 }

@@ -22,6 +22,7 @@ import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { isTurnStart, protectionCutoffIndex } from "../domains/context/working-set/horizon.js";
 import { type FoldPlan, planFold } from "../domains/context/working-set/plan.js";
 import { resolveWorkingSetPolicy } from "../domains/context/working-set/policies/index.js";
+import { replacedOnlyPolicy } from "../domains/context/working-set/policies/structural.js";
 import {
 	type ClassifyCall,
 	type SupersededCandidate,
@@ -171,6 +172,8 @@ export interface EvictionStageInput extends FoldStageInput {
 	shouldCompact(tokens: number): ContextCompactionVerdict;
 	/** S1 runs: the checkpoint is past the trigger, or forced. False runs S0 alone. */
 	structural: boolean;
+	/** Before a background summary: S1 takes only replaced results, and commits only when it leaves at most `tokensAfter`. */
+	replacedOnly?: { tokensAfter: number; openOperation(): void };
 	/** The fraction of the window at which the automatic trigger fires, counting the reserve for `tokens`. */
 	triggerFraction(tokens: number): number;
 }
@@ -553,7 +556,8 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		let policyId = workingSet.policy;
 		try {
 			const entries = deps.readSessionEntries?.() ?? [];
-			const policy = structural ? resolveWorkingSetPolicy(workingSet.policy) : null;
+			const { replacedOnly } = input;
+			const policy = !structural ? null : replacedOnly ? replacedOnlyPolicy : resolveWorkingSetPolicy(workingSet.policy);
 			if (policy !== null) policyId = policy.id;
 			const tokens = fitTokens();
 			const fullReseed = fullReseedRoute(agentRuntime);
@@ -573,6 +577,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 					fullReseed,
 				});
 			}
+			if (replacedOnly) yieldLimit = Math.min(yieldLimit ?? replacedOnly.tokensAfter, replacedOnly.tokensAfter);
 			// S1's figures (ContextFold A3); S0's selection reads neither, so its floor and gate are unchanged.
 			const pressure = evictionPressure({
 				automatic: trigger === "auto" && !requiredFit,
@@ -641,7 +646,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		}
 		if (yieldLimit !== undefined && planned.tokensAfter > yieldLimit) {
 			// Until the context grows past the rearm band, the next automatic checkpoint skips this stage (C-3).
-			if (autoGated && folded.structural) holdAutoEviction();
+			if (autoGated && folded.structural && !input.replacedOnly) holdAutoEviction();
 			if (superseded.outcome === "planned") decision.stage({ stage: "superseded", outcome: "held", reason: "no_gain" });
 			if (structural)
 				decision.stage(
@@ -652,6 +657,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		const alone = !folded.structural;
 		if (alone) deps.middleware.fireCompactionHook("superseded", "superseded", estimate.tokens);
 		else {
+			input.replacedOnly?.openOperation();
 			deps.middleware.fireCompactionHook("working_set_evict", "pressure", estimate.tokens);
 			port.emitCompactionActivity("started", "compacting context (working-set eviction)");
 		}

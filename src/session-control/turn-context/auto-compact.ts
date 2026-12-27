@@ -546,10 +546,11 @@ export function createBackgroundCompactionManager(
 		shared.backgroundCompactionMeta = null;
 	};
 
+	/** Starts the summary once the context is over its soft line, unless `makeRoom` first brings it down to the limit it is given. */
 	const maybeStartBackgroundCompaction = (
 		agentRuntime: AgentRuntime,
-		pendingUserText?: string,
-		estimate?: LiveContextEstimate,
+		pendingUserText: string | undefined,
+		makeRoom: (estimate: LiveContextEstimate, tokensAfter: number) => boolean,
 	): void => {
 		if (shared.disposed) return;
 		const autoCompact = deps.autoCompact;
@@ -577,7 +578,7 @@ export function createBackgroundCompactionManager(
 		const rearmBand = (summaryChars: number): number =>
 			Math.max(0.08 * compactionWindow, 2 * Math.ceil(summaryChars / 4));
 		seedSummaryRearm(shared, currentSession.id, rearmBand);
-		const currentEstimate = estimate ?? liveContextEstimate(agentRuntime, pendingUserText);
+		const currentEstimate = liveContextEstimate(agentRuntime, pendingUserText);
 		if (
 			shared.summaryRearm !== null &&
 			currentEstimate.tokens < shared.summaryRearm.tokensAfter + shared.summaryRearm.band
@@ -601,6 +602,9 @@ export function createBackgroundCompactionManager(
 		const entryCount = snapshotEntries.length;
 		const snapshotKey = sha256Json([sessionId, navigationEpoch, leafTurnId, entryCount, routeKey]);
 		if (shared.lastUnsuccessfulBackgroundKey === snapshotKey) return;
+		// Enough room is a rearm band under the soft line: less would rewrite the cached prompt and be back here at once.
+		const room = settings.context.workingSet.rearmFraction * route.economic.budgetWindow;
+		if (makeRoom(currentEstimate, preCompact.softThreshold * compactionWindow - room)) return;
 
 		const liveAgent = agentRuntime.agent;
 		const snapshotMessages = structuredClone(liveAgent.state.messages);
@@ -1048,10 +1052,23 @@ export function createTurnContextAutoCompact(
 		const pressureEstimate = force && !requiredFit ? null : liveContextEstimate(agentRuntime, pendingUserText);
 		if (pressureEstimate && !requiredFit && !route.shouldCompact(pressureEstimate.tokens).shouldCompact) {
 			supersededOnly(pressureEstimate);
+			let cleared = false;
 			if (!bypassBackground && cfg?.auto !== false) {
-				background.maybeStartBackgroundCompaction(agentRuntime, pendingUserText);
+				background.maybeStartBackgroundCompaction(agentRuntime, pendingUserText, (estimate, tokensAfter) => {
+					const workingSet = settings.context.workingSet;
+					if (!deps.session || !workingSet.enabled || workingSet.policy === "age-horizon") return false;
+					cleared = contextFold.runEvictionStage({
+						...foldInput(deps.session, estimate),
+						...stageRoute,
+						requiredFit: false,
+						structural: true,
+						superseded: false,
+						replacedOnly: { tokensAfter, openOperation: ensureOperationOpen },
+					}).committed;
+					return cleared;
+				});
 			}
-			return false;
+			return cleared;
 		}
 		// Past the trigger, or forced: every stage this checkpoint reaches from here goes into its `context.fold` event.
 		const decision = openDecision();

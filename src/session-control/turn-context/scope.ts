@@ -44,11 +44,6 @@ export interface TurnContextLate {
 	readonly contextFold: ReturnType<typeof createContextFold>;
 	readonly refreshAgentMessagesFromSession: TurnContext["refreshAgentMessagesFromSession"];
 	readonly runAutoCompact: TurnContext["runAutoCompact"];
-	readonly maybeStartBackgroundCompaction: (
-		agentRuntime: AgentRuntime,
-		pendingUserText?: string,
-		estimate?: LiveContextEstimate,
-	) => void;
 	readonly discardBackgroundCompaction: () => void;
 	readonly bindMemoryScope: () => { sessionId: string; branchAnchorTurnId: string | null } | null;
 	readonly notifyMemoryCommit: TurnContext["notifyMemoryCommit"];

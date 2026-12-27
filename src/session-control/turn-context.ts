@@ -606,7 +606,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		refreshAgentMessagesFromSession,
 		runAutoCompact,
 		runStepCheckpoint,
-		maybeStartBackgroundCompaction,
 		discardBackgroundCompaction,
 	} = createTurnContextCompaction(afterProvider);
 	const afterCompaction = Object.assign(afterProvider, {
@@ -749,7 +748,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		contextFold,
 		refreshAgentMessagesFromSession,
 		runAutoCompact,
-		maybeStartBackgroundCompaction,
 		discardBackgroundCompaction,
 		bindMemoryScope,
 		notifyMemoryCommit,
