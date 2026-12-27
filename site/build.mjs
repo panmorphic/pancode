@@ -1784,9 +1784,9 @@ PanCode is a product of ${publisher.name}. It needs no account and no root, and 
 
 - Install on macOS, Linux, or WSL 2: \`curl -fsSL ${product.origin}/install.sh | sh\`
 - Install on native Windows in PowerShell: \`irm ${product.origin}/install.ps1 | iex\`
-- Install with npm (Node.js 24.7 or newer): \`npm install -g @panmorphic/pancode\`
+- Install with npm (Node.js 24.7.0 to <26, or 26.15.1 or newer; 26.0.0 to 26.15.0 is refused): \`npm install -g @panmorphic/pancode\`
 - Connect a model in a project: \`pancode configure\`; open PanCode from your app menu for the PanCode window, run \`pancode\` in any terminal, run \`/web\` inside a session to open that session in your browser (or print its address where no browser can open), or run \`pancode gui --open\` for the web workspace.
-- For an agent that runs PanCode: \`pancode run "<task>" --output-format json\` does one task and prints one JSON document; \`pancode help --json\` lists every command, flag and exit code; \`pancode schema run-result\` prints the result schema. Nobody can approve anything in such a run, so name the allowed actions in the task. See ${product.origin}/docs/guide/exit-codes-and-output.html.
+- For an agent that runs PanCode: \`pancode run "<task>" --output-format json\` does one task and prints one JSON document; \`pancode help --json\` lists every command, flag and exit code; \`pancode schema run-result\` prints the result schema. Nobody can approve anything in such a run, so name the allowed actions in the task. A connection that bills per token is refused until the user settings hold \`safety.meteredCalls: allow\`. See ${product.origin}/docs/guide/exit-codes-and-output.html.
 - For an agent that works inside PanCode: ask the bundled documentation of the installed version first. These pages describe v${product.version}.
 - ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: Panmorphic License 1.0.`;
 const hubMarkdown = () =>
