@@ -204,10 +204,10 @@
 	{
 		"path": "guide/sdk.md",
 		"source": "docs/guide/sdk.md",
-		"title": "Extension API (unstable)",
+		"title": "Extension API",
 		"group": "Packs and extensions",
 		"excerpt": "Scaffold, validate and test extensions, and write MCP tool servers.",
-		"description": "Scaffold, validate and test a PanCode extension, and write an MCP tool server with a declared policy, using the unstable pancode/sdk imports.",
+		"description": "Scaffold, validate and test a PanCode extension, and write an MCP tool server with a declared policy, using the pancode/sdk imports.",
 		"summary": "sdk.md"
 	},
 	{
