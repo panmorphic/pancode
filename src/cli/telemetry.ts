@@ -11,17 +11,17 @@ import {
 import { applyTelemetryPrune, DEFAULT_PRUNE_POLICY, planTelemetryPrune } from "../domains/telemetry/retention.js";
 import { printError } from "./argv.js";
 import { formatBytes } from "./install-presenter.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 
-const HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry consent")}
-pancode ${leafUsage(telemetryLeaves, "telemetry prune")}
-pancode telemetry verify <session | scope-dir | archive> [--imported <install-id>] [--json]
-pancode telemetry verify --run <run-id> [--imported <install-id>] [--json]
-pancode ${leafUsage(telemetryLeaves, "telemetry doctor")}
-pancode ${leafUsage(telemetryLeaves, "telemetry quota")}
-pancode ${leafUsage(telemetryLeaves, "telemetry health")}
-pancode ${leafUsage(telemetryLeaves, "telemetry runs")}
+const HELP = `pancode ${leafSpec(telemetryLeaves, "telemetry consent").usage}
+pancode ${leafSpec(telemetryLeaves, "telemetry prune").usage}
+pancode ${leafSpec(telemetryLeaves, "telemetry verify").usage}
+pancode ${leafSpec(telemetryLeaves, "telemetry doctor").usage}
+pancode ${leafSpec(telemetryLeaves, "telemetry quota").usage}
+pancode ${leafSpec(telemetryLeaves, "telemetry health").usage}
+pancode ${leafSpec(telemetryLeaves, "telemetry runs").usage}
 
 consent records, for this operator, that research content capture may run in a
 project (default: the current directory) and everything under it. Capture also
@@ -64,36 +64,22 @@ polled), health for this process, runs for the worker runs a session referenced.
 `;
 
 async function runPrune(argv: ReadonlyArray<string>): Promise<number> {
-	const policy = { ...DEFAULT_PRUNE_POLICY };
-	const numeric: Record<string, (value: number) => void> = {
-		"--days": (value) => {
-			policy.days = value;
-		},
-		"--max-gib": (value) => {
-			policy.maxBytes = value * 1024 ** 3;
-		},
-		"--research-days": (value) => {
-			policy.researchDays = value;
-		},
-		"--research-max-gib": (value) => {
-			policy.researchMaxBytes = value * 1024 ** 3;
-		},
+	const read = readCommand(leafSpec(telemetryLeaves, "telemetry prune"), argv, HELP);
+	if (typeof read === "number") return read;
+	const {
+		apply,
+		days,
+		"max-gib": maxGib,
+		"research-days": researchDays,
+		"research-max-gib": researchMaxGib,
+	} = read.flags;
+	const policy = {
+		...DEFAULT_PRUNE_POLICY,
+		...(days !== undefined ? { days: Number(days) } : {}),
+		...(maxGib !== undefined ? { maxBytes: Number(maxGib) * 1024 ** 3 } : {}),
+		...(researchDays !== undefined ? { researchDays: Number(researchDays) } : {}),
+		...(researchMaxGib !== undefined ? { researchMaxBytes: Number(researchMaxGib) * 1024 ** 3 } : {}),
 	};
-	let apply = false;
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index] as string;
-		const set = numeric[arg];
-		const value = Number(argv[index + 1]);
-		if (arg === "--apply") apply = true;
-		else if (set && Number.isFinite(value) && value > 0) {
-			set(value);
-			index += 1;
-		} else {
-			printError(set ? `telemetry prune: ${arg} needs a positive number` : `telemetry prune: unexpected argument: ${arg}`);
-			process.stderr.write(HELP);
-			return 2;
-		}
-	}
 	const stateDir = pancodeStateDir();
 	let plan: Awaited<ReturnType<typeof planTelemetryPrune>>;
 	try {
@@ -124,31 +110,9 @@ async function runPrune(argv: ReadonlyArray<string>): Promise<number> {
 }
 
 function runConsent(argv: ReadonlyArray<string>): number {
-	let projectArg: string | undefined;
-	let revoke = false;
-	let list = false;
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index];
-		if (arg === "--revoke") revoke = true;
-		else if (arg === "--list") list = true;
-		else if (arg === "--project" && projectArg === undefined && argv[index + 1]?.startsWith("--") === false) {
-			projectArg = argv[index + 1];
-			index += 1;
-		} else {
-			printError(
-				arg === "--project"
-					? "telemetry consent: --project needs one directory"
-					: `telemetry consent: unexpected argument: ${arg}`,
-			);
-			process.stderr.write(HELP);
-			return 2;
-		}
-	}
-	if (list && (revoke || projectArg !== undefined)) {
-		printError("telemetry consent: --list cannot be combined with --revoke or --project");
-		process.stderr.write(HELP);
-		return 2;
-	}
+	const read = readCommand(leafSpec(telemetryLeaves, "telemetry consent"), argv, HELP);
+	if (typeof read === "number") return read;
+	const { project: requested = process.cwd(), revoke, list } = read.flags;
 	const stateDir = pancodeStateDir();
 	if (list) {
 		const read = readTelemetryConsent(stateDir);
@@ -163,7 +127,6 @@ function runConsent(argv: ReadonlyArray<string>): number {
 			);
 		return 0;
 	}
-	const requested = projectArg ?? process.cwd();
 	let workspace: string;
 	try {
 		workspace = resolveConsentWorkspace(requested);
@@ -196,54 +159,46 @@ function runConsent(argv: ReadonlyArray<string>): number {
 	}
 }
 
-/** The read model's commands; its module, the folds and the session loader load only for them. */
-const READ_COMMANDS = new Set(["inspect", "calls", "cost", "cache", "timeline", "why-stopped", "explain"]);
-
-/** The read model's request/reply snapshots, the CLI routes for ACP's quota, health and runs methods. */
-const SNAPSHOT_COMMANDS = new Set(["quota", "health", "runs"]);
-
-/**
- * The help a leaf prints for `--help`. Each leaf parser refuses flags it does not
- * know, so without this `telemetry share --help` answered "--help needs a value"
- * and the others exited 2 with an unknown-flag error.
- */
-async function leafHelp(command: string): Promise<string | null> {
-	if (READ_COMMANDS.has(command)) return (await import("./telemetry-read.js")).READ_HELP;
-	if (command === "share" || command === "import") return (await import("./telemetry-share.js")).SHARE_HELP;
-	if (command === "insights") return (await import("./telemetry-insights.js")).INSIGHTS_HELP;
-	if (command === "consent" || command === "prune" || command === "doctor" || SNAPSHOT_COMMANDS.has(command))
-		return HELP;
-	if (command === "tokens") return (await import("./telemetry-tokens.js")).TOKENS_HELP;
-	if (command === "surfaces") return (await import("./telemetry-surfaces.js")).SURFACES_HELP;
-	return null;
-}
-
 export async function runTelemetryCommand(argv: ReadonlyArray<string>): Promise<number> {
-	if (argv[0] === "--help" || argv[0] === "-h") {
+	const [command, ...args] = argv;
+	switch (command) {
+		// The read model, its folds and the session loader load only for the commands that read through it.
+		case "inspect":
+		case "calls":
+		case "cost":
+		case "cache":
+		case "timeline":
+		case "why-stopped":
+		case "explain":
+			return (await import("./telemetry-read.js")).runTelemetryReadCommand(command, args);
+		case "quota":
+		case "health":
+		case "runs":
+			return (await import("./telemetry-snapshot.js")).runTelemetrySnapshot(command, args, HELP);
+		case "consent":
+			return runConsent(args);
+		case "prune":
+			return runPrune(args);
+		case "share":
+			return (await import("./telemetry-share.js")).runTelemetryShare(args);
+		case "import":
+			return (await import("./telemetry-share.js")).runTelemetryImport(args);
+		case "verify":
+			return (await import("./telemetry-verify.js")).runTelemetryVerify(args, HELP);
+		case "doctor":
+			return (await import("./telemetry-doctor.js")).runTelemetryDoctor(args, HELP);
+		case "insights":
+			return (await import("./telemetry-insights.js")).runTelemetryInsights(args);
+		case "tokens":
+			return (await import("./telemetry-tokens.js")).runTelemetryTokens(args);
+		case "surfaces":
+			return (await import("./telemetry-surfaces.js")).runTelemetrySurfaces(args);
+	}
+	if (helpRequested(argv)) {
 		process.stdout.write(await fullHelp());
 		return 0;
 	}
-	if (argv[0] !== undefined && (argv.includes("--help") || argv.includes("-h"))) {
-		const help = await leafHelp(argv[0]);
-		if (help !== null) {
-			process.stdout.write(help);
-			return 0;
-		}
-	}
-	if (argv[0] !== undefined && READ_COMMANDS.has(argv[0]))
-		return (await import("./telemetry-read.js")).runTelemetryReadCommand(argv);
-	if (argv[0] === "consent") return runConsent(argv.slice(1));
-	if (argv[0] === "share") return (await import("./telemetry-share.js")).runTelemetryShare(argv.slice(1));
-	if (argv[0] === "import") return (await import("./telemetry-share.js")).runTelemetryImport(argv.slice(1));
-	if (argv[0] === "prune") return runPrune(argv.slice(1));
-	if (argv[0] === "verify") return (await import("./telemetry-verify.js")).runTelemetryVerify(argv.slice(1));
-	if (argv[0] === "doctor") return (await import("./telemetry-doctor.js")).runTelemetryDoctor(argv.slice(1));
-	if (argv[0] === "insights") return (await import("./telemetry-insights.js")).runTelemetryInsights(argv.slice(1));
-	if (argv[0] === "tokens") return (await import("./telemetry-tokens.js")).runTelemetryTokens(argv.slice(1));
-	if (argv[0] === "surfaces") return (await import("./telemetry-surfaces.js")).runTelemetrySurfaces(argv.slice(1));
-	if (argv[0] !== undefined && SNAPSHOT_COMMANDS.has(argv[0]))
-		return (await import("./telemetry-snapshot.js")).runTelemetrySnapshot(argv);
-	if (argv[0] !== undefined) printError(`unknown telemetry command: ${argv[0]}`);
+	if (command !== undefined && !command.startsWith("-")) printError(`unknown telemetry command: ${command}`);
 	process.stderr.write(await fullHelp());
 	return 2;
 }

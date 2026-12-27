@@ -6,12 +6,10 @@ import { pancodeStateDir } from "../core/xdg.js";
 import type { SealVerdict } from "../domains/telemetry/seal.js";
 import { describeSealMismatch, readTelemetryScopeFiles, verifyTelemetryScope } from "../domains/telemetry/seal.js";
 import { printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-target.js";
-
-const HELP = `pancode telemetry verify <session | scope-dir | archive> [--imported <install-id>] [--json]
-pancode telemetry verify --run <run-id> [--imported <install-id>] [--json]
-`;
 
 function describe(path: string, verdict: SealVerdict): string {
 	if (verdict.status === "unsealed")
@@ -41,34 +39,14 @@ async function verifyArchive(path: string, json: boolean): Promise<number> {
 	return check.failure === null ? 0 : 1;
 }
 
-const VERIFY_FLAGS = {
-	json: { kind: "boolean" },
-	run: { kind: "value" },
-	imported: { kind: "value" },
-} as const;
-
 /** Exit 0 verified, 1 failed, unsealed or missing/unreadable scope, 2 on usage errors (#434). */
-export async function runTelemetryVerify(argv: ReadonlyArray<string>): Promise<number> {
-	if (argv.includes("--help") || argv.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	const parsed = parseCommandFlags(argv, VERIFY_FLAGS);
-	if (!parsed.ok) {
-		printError(parsed.message);
-		process.stderr.write(HELP);
-		return 2;
-	}
-	const json = parsed.flags.json === true;
-	const runId = parsed.flags.run;
-	const target = parsed.positional[0];
-	if (parsed.positional.length > 1 || (target === undefined) === (runId === undefined)) {
-		process.stderr.write(HELP);
-		return 2;
-	}
+export async function runTelemetryVerify(argv: ReadonlyArray<string>, help: string): Promise<number> {
+	const read = readCommand(leafSpec(telemetryLeaves, "telemetry verify"), argv, help);
+	if (typeof read === "number") return read;
+	const { json = false, run: runId, imported } = read.flags;
+	const target: string | undefined = read.positional[0];
 	let path: string;
 	try {
-		const imported = parsed.flags.imported;
 		const stateDir = imported === undefined ? pancodeStateDir() : telemetryImportedStateDir(pancodeStateDir(), imported);
 		let selector = (runId ?? target) as string;
 		if (runId === undefined && target !== undefined && !target.includes("/") && !target.includes("\\")) {
