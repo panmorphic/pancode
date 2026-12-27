@@ -18,7 +18,6 @@ import type {
 	SkillContextState,
 } from "../../session/index.js";
 import type { AdmissionHold, CallJournalOptions } from "../../telemetry/call-scope.js";
-import type { MemoryCompactionOffer, MemoryConsumptionReceipt } from "../contract.js";
 
 /** One invoked summary stream, including failed calls that produce no checkpoint. */
 export interface CompactionCallObservation {
@@ -41,19 +40,8 @@ export interface CompactInput extends SideCallAuth {
 	providerFallbackReason?: string;
 	/** The destination must restore original history instead of replaying the existing native handle (#422). */
 	providerReplayFallback?: boolean;
-	/**
-	 * Memory's substitute for one history slice. `slice` holds the raw ledger
-	 * entries the slice covers, which is what observation batches were prepared
-	 * from and are keyed on; `serializeRefs` renders the entries with those turn
-	 * ids from the same positions after the working-set projection (evicted
-	 * results as stubs) and under the body caps the ordinary text was serialized
-	 * with, so an uncovered unit costs and carries what the ordinary text does.
-	 */
-	offerMemory?: (
-		slice: readonly SessionEntry[],
-		ordinary: string,
-		serializeRefs: (refs: readonly string[]) => string,
-	) => MemoryCompactionOffer | null;
+	/** Send a repeat of an identical successful tool exchange as a one-line stub (`context.memory.surfaces.observe`). */
+	stubRepeats?: boolean;
 	/**
 	 * Admission after exact request-fit, before each provider call. Its time is the call's admission stage; it sets
 	 * `hold.waitedOn` when a ceiling held the call (#434).
@@ -251,7 +239,6 @@ export interface CompactResult {
 	checkpointParentTurnId?: string;
 	/** Turn id of the checkpoint entry the flow confirmed in the ledger; publication keys on it. */
 	checkpointId?: string;
-	memoryReceipt?: MemoryConsumptionReceipt;
 	/** The paid checkpoint was discarded because it would not reduce context. */
 	noGain?: boolean;
 	/** Digest of the summarizer request(s) this pass sent, or matched against `skipSummaryDigest`. */
@@ -296,15 +283,9 @@ export interface SummaryStallWindow {
 	firstTokenMs: number | null;
 }
 
-/** One fold's state shared by compactWithCalls and its native, offer and summary modules. */
+/** One fold's state shared by compactWithCalls and its native and summary modules. */
 export interface FoldScope {
 	nativeUsage: CompactionUsage | undefined;
 	fallbackReason: string | undefined;
-	memoryOffer: MemoryCompactionOffer | null;
-	// Recorded only once a portable request carrying the offer is sent, so a
-	// request skipped as a repeat or replaced by a cheaper live prefix leaves no
-	// offer-used event behind.
-	commitMemoryOffer: (() => void) | undefined;
-	declineMemoryOffer: ((reason: string) => void) | undefined;
 	usage: CompactionUsage | undefined;
 }

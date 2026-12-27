@@ -13,7 +13,6 @@ import type { CompactInput, FoldScope } from "./types.js";
 export async function summarizePortable({
 	input,
 	fold,
-	offersFailed,
 	systemPrompt,
 	maxTokens,
 	liveCovered,
@@ -23,7 +22,6 @@ export async function summarizePortable({
 }: {
 	input: CompactInput;
 	fold: FoldScope;
-	offersFailed: () => void;
 	systemPrompt: string;
 	maxTokens: number | undefined;
 	liveCovered: boolean;
@@ -47,23 +45,13 @@ export async function summarizePortable({
 				request,
 				systemPrompt,
 				maxTokens,
-			).catch((error: unknown) => {
-				offersFailed();
-				throw error;
-			});
+			);
 			fold.usage = addCompactionUsage(fold.usage, reply.usage);
 			try {
 				return check(reply.text);
 			} catch (error) {
-				if (attempt > 0 || compactionFailureOf(error, false).cause !== "checkpoint_format") {
-					offersFailed();
-					throw error;
-				}
-				if (call.signal?.aborted) {
-					// Stopped between a refused reply and its retry: the fold fails here, so its offers hear so (MD10).
-					offersFailed();
-					call.signal.throwIfAborted();
-				}
+				if (attempt > 0 || compactionFailureOf(error, false).cause !== "checkpoint_format") throw error;
+				call.signal?.throwIfAborted();
 				request = checkpointRetryText(userText, error, history);
 			}
 		}
@@ -85,15 +73,10 @@ export async function summarizePortable({
 	// MD10: with a second slot free, a split fold's two portable summaries run together. The requests are the serial
 	// ones and the results install history first. A failure cancels the sibling and commits nothing; a sibling that
 	// already completed reported its own call, so it is still charged.
-	let releaseSecondSlot: (() => void) | null = null;
-	if (!liveCovered && historyText !== undefined && prefixText !== undefined) {
-		try {
-			releaseSecondSlot = input.holdSecondSummarySlot?.() ?? null;
-		} catch (error) {
-			offersFailed();
-			throw error;
-		}
-	}
+	const releaseSecondSlot =
+		!liveCovered && historyText !== undefined && prefixText !== undefined
+			? (input.holdSecondSummarySlot?.() ?? null)
+			: null;
 	if (releaseSecondSlot !== null && historyText !== undefined && prefixText !== undefined) {
 		const sibling = new AbortController();
 		const signal = input.signal ? AbortSignal.any([input.signal, sibling.signal]) : sibling.signal;

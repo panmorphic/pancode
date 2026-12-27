@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { MemoryConsumptionReceipt } from "../memory/contract.js";
 
 /**
  * Rich session entry union.
@@ -25,7 +24,6 @@ import type { MemoryConsumptionReceipt } from "../memory/contract.js";
  */
 
 import { sha256Hex } from "../../core/hash.js";
-import { isMemoryConsumptionReceipt } from "../../core/memory-receipt.js";
 import { isProviderCheckpointHandle } from "../../core/provider-checkpoint-handle.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
 import { isSkillActivation, type PendingSkillToolPolicy, type SkillActivation } from "../../core/skill-activation.js";
@@ -528,7 +526,6 @@ export interface CompactionSummaryEntry extends BaseSessionEntry {
 	callIds?: string[];
 	providerCheckpoint?: ProviderCheckpointHandle;
 	providerFallbackReason?: string;
-	memoryReceipt?: MemoryConsumptionReceipt;
 	kind: "compactionSummary";
 	skillContext?: SkillContextCheckpoint;
 	userContext?: PreservedUserContext;
@@ -1208,7 +1205,6 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isOptionalBoolean(v.isSplitTurn) &&
 				(v.skillContext === undefined || isSkillContextCheckpoint(v.skillContext)) &&
 				(v.userContext === undefined || isPreservedUserContext(v.userContext)) &&
-				(v.memoryReceipt === undefined || isMemoryConsumptionReceipt(v.memoryReceipt)) &&
 				(v.continuity === undefined || isContinuityCheckpointPayload(v.continuity))
 			);
 		case "sessionInfo":

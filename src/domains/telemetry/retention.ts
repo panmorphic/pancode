@@ -654,8 +654,6 @@ export interface RetentionPruners {
 		stateDir: string,
 		options: { nowMs: number; retentionMs: number; stopped: () => boolean },
 	): Promise<void>;
-	/** Memory observations of deleted sessions; resolves the count removed. */
-	orphanedObservations?(stateDir: string, stopped: () => boolean): Promise<number>;
 }
 
 /**
@@ -711,11 +709,6 @@ export async function sweepTelemetryDaily(
 						stopped: () => performance.now() > workerDeadline || hostStopped(),
 					}).catch(() => {});
 				}
-				// A deleted session's memory observations are orphans no session can read (C-35, orphans only). They share the
-				// removal budget: what is left after the journals goes on a later day.
-				await options.pruners
-					?.orphanedObservations?.(stateDir, () => performance.now() > deadline || hostStopped())
-					.catch(() => 0);
 				return result;
 			},
 			{ timeoutMs: 0, foreignExpiresMs: SWEEP_FOREIGN_LEASE_MS, note: "telemetry-daily-sweep" },

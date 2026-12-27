@@ -243,9 +243,6 @@ function projectMemoryObservation(payload: {
 		"ungrounded",
 		"rejected",
 		"offered",
-		"offerable",
-		"units",
-		"incompleteUnits",
 		"attempts",
 		"timeoutMs",
 		"operations",
@@ -254,12 +251,7 @@ function projectMemoryObservation(payload: {
 		"candidates",
 		"accepted",
 		"entries",
-		"splitEntries",
 		"revision",
-		"priorObservationRevision",
-		"batchId",
-		"digest",
-		"sourceDigest",
 		"sourceSessionId",
 		"commitId",
 		"reason",
@@ -270,7 +262,6 @@ function projectMemoryObservation(payload: {
 		"final",
 		"answered",
 		"unavailable",
-		"split",
 		"ids",
 		"retainedIds",
 		"turnId",
@@ -279,11 +270,8 @@ function projectMemoryObservation(payload: {
 		"outcomes",
 		"decision",
 		"proven",
-		"window",
 	])
 		if (input[key] !== undefined) facts[key] = input[key];
-	for (const key of ["sourceTokens", "noteTokens", "originalInputTokens", "substitutedInputTokens", "proposed", "raw"])
-		if (typeof input[key] === "number") facts[key] = { kind: "estimated", value: input[key], method: "chars/4" };
 	if (typeof input.durationMs === "number")
 		facts.durationMs = { kind: "measured", value: input.durationMs, source: "local-clock" };
 	// A memory step's usage is the call's own facts (`TaskMemoryStepUsage`), copied as they are: measured where the
@@ -315,10 +303,6 @@ function projectMemoryObservation(payload: {
 		};
 		if (usage.callId && usage.attemptId) facts.call = { callId: usage.callId, attemptId: usage.attemptId };
 	}
-	const receipt = input.receipt as { offerId?: string; batches?: { id: string }[] } | undefined;
-	if (receipt?.offerId) facts.offerId = receipt.offerId;
-	if (receipt?.batches) facts.batchIds = receipt.batches.map(({ id }) => id);
-	if (Array.isArray(input.inputs)) facts.inputIds = input.inputs.map((entry: { id: string }) => entry.id);
 	if (Array.isArray(input.offers)) facts.offerIds = input.offers.map((entry: { id: string }) => entry.id);
 	return { event: payload.event, facts } as MemoryObservationRecorded;
 }

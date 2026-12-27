@@ -384,7 +384,6 @@ export async function runAcpSurface(
 						tier: taskMemoryTier(),
 						bank: taskMemoryBank.snapshot(),
 						stepInFlight: memoryIntervention.stepInFlight(),
-						observations: memoryOwner.contract.observationStatus(),
 						retention: memoryOwner.contract.retentionStatus(),
 					},
 				};

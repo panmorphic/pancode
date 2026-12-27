@@ -50,15 +50,12 @@ import {
 	filterEntriesToActivePath,
 	firstTokenStallLimitMs,
 	isOperatorMessage,
-	observationCheckpoint,
-	observationSourceUnits,
 	readCompactionSystemPrompt,
 	resolveContinuityProjection,
 	withProviderCheckpointMeasurements,
 } from "../../session/index.js";
 import type { AdmissionHold } from "../../telemetry/call-scope.js";
 import type { TelemetryContract } from "../../telemetry/index.js";
-import type { MemoryRuntime } from "../runtime.js";
 import { compactionFailureOf, isProviderOverflowFailure, tagCompactionFailure } from "./checkpoint-validation.js";
 import { compact } from "./compact.js";
 import { checkpointContinuityCarry } from "./ledger-extract.js";
@@ -100,7 +97,7 @@ export type CompactionFlowBudget = Pick<
 	background?: BackgroundCompactionBudget;
 };
 
-/** How the summarizer request is admitted and what memory it may offer. */
+/** How the summarizer request is admitted. */
 export interface CompactionFlowAdmission {
 	scheduling?: SchedulingContract;
 	headless?: boolean;
@@ -109,7 +106,6 @@ export interface CompactionFlowAdmission {
 	getCeilingUsd?: () => number;
 	/** Information-flow admission of the summarizer request; the block reason or null. */
 	admitFlow?: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
-	memory?: MemoryRuntime;
 }
 
 /** Replays a branch of the session as the model would see it; session-control owns the replay rules. */
@@ -478,21 +474,7 @@ export async function runCompactionFlow(
 						: {}),
 					entries,
 					cwd: meta.cwd,
-					offerMemory: (slice, ordinary, serializeRefs) => {
-						const scope = effectiveAdmission?.memory?.observationStatus().scope;
-						if (!scope) return null;
-						// Units come from the raw ledger slice, the material the batches were
-						// prepared from; an uncovered unit is serialized from the projected
-						// entries under the ordinary text's caps, so it costs and carries what
-						// the ordinary summary would have.
-						return (
-							effectiveAdmission?.memory?.offerCompaction({
-								source: { ...scope, checkpoint: observationCheckpoint(entries), units: observationSourceUnits(slice) },
-								ordinary,
-								serialize: serializeRefs,
-							}) ?? null
-						);
-					},
+					stubRepeats: settings.context.memory.enabled && settings.context.memory.surfaces.observe === "on",
 					continuityNote,
 					// MD10: a split fold's second summary runs beside the first only on a route nothing bounds and with no cost
 					// ceiling. A bounded route stays serial: the turn's own slot, background holds, other models on the gateway
@@ -733,7 +715,6 @@ function buildCompactionSummaryEntry(input: {
 		...(result.providerFallbackReason ? { providerFallbackReason: result.providerFallbackReason } : {}),
 		...(result.skillContext ? { skillContext: result.skillContext } : {}),
 		...(userContext ? { userContext } : {}),
-		...(result.memoryReceipt ? { memoryReceipt: result.memoryReceipt } : {}),
 		tokensBefore: result.tokensBefore,
 		firstKeptTurnId,
 		messagesSummarized: result.messagesSummarized,
