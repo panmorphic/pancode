@@ -1,6 +1,6 @@
 # Provider Prefix-Cache Matrix
 
-This page maps prompt-cache semantics, billing multipliers, invalidation rules, usage telemetry, and PanCode wire controls across every route tier in the prefix-cache sprint. Use it to decide which wire controls apply to a route, which telemetry fields distinguish a cache miss from an omitted count, and which backend behaviors remain unverified pending empirical probes.
+This page maps prompt-cache semantics, billing multipliers, invalidation rules, usage telemetry, and PanCode wire controls across every route tier. Use it to decide which wire controls apply to a route, which telemetry fields distinguish a cache miss from an omitted count, and which backend behaviors remain unverified pending empirical probes.
 
 Related architecture docs: [Context Engine](context-engine.md), [Prompt Compilation](prompt-compilation.md), [Prompt Envelope and Tools](prompt-envelope-and-tools.md), and [Worker context inheritance](worker-context.md).
 
@@ -49,7 +49,7 @@ Every unverified specification or proxy behavior is marked `unknown` rather than
 
 PanCode's `anthropic-max` runtime (`src/domains/providers/runtimes/cloud/anthropic-max.ts`) sends OAuth `Bearer` tokens and the `oauth-2025-04-20` beta header to `https://api.anthropic.com` over the same `anthropic-messages` wire family.
 
-**Verified empirically (`2026-12-17`, commit `03fadda879`) on `claude-haiku-5-5:low`:** Full Messages API parity is confirmed on OAuth. The backend reports `cache_read_input_tokens` and `cache_creation_input_tokens` cleanly, accepts the 4-breakpoint budget, and uses the hyphenated wire model id `claude-haiku-5-5`. Across scenarios S1, S2, and S7, cross-turn and cache-preserving-fork reuse achieved `94.1%–95.1%` cache read with `178` re-prefilled tokens across `1.79M` prompt tokens and `$0.0000` break USD.
+**Verified empirically (`2026-12-17`, commit `03fadda879`) on `claude-haiku-5-5:low`:** Full Messages API parity is confirmed on OAuth. The backend reports `cache_read_input_tokens` and `cache_creation_input_tokens` cleanly, accepts the 4-breakpoint budget, and uses the hyphenated wire model id `claude-haiku-5-5`. Cross-turn and cache-preserving-fork reuse achieved `94.1%–95.1%` cache read with `178` re-prefilled tokens across `1.79M` prompt tokens and `$0.0000` break USD.
 
 ### PanCode wire integration
 
@@ -160,9 +160,9 @@ Local P2 engines sit behind `llama-swap`, which manages container lifecycle and 
 
 ---
 
-## P3: Stock Reference Engines (Contract Fixtures Only)
+## P3: Stock Reference Engines
 
-P3 engines are reference targets for cache-contract fixtures rather than active fleet hosts.
+P3 engines are reference targets rather than active fleet hosts.
 
 **Verified sources (`2026-12-17`):**
 - **Stock vLLM APC:** [vLLM Automatic Prefix Caching](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/). Uses block-level KV hashing (`--enable-prefix-caching`, fixed `--block-size`, default `16` tokens) with LRU eviction; only complete blocks are reused. `observeCacheDeployment` in `src/domains/providers/cache-deployment.ts` checks `/version` for vLLM bindings but keeps warming `unsupported` (`vllm-scheduler-unverified`).
@@ -178,6 +178,6 @@ Status of empirical probes against live backends:
 1. **GitHub Copilot proxy forwarding (verified `2026-12-17`):** Live probes on `copilot-sdk` 2.0.8 verified `systemMessage.contentBlocks` breakpoint forwarding and cross-session cache hits on upstream Claude (`512`-token floor) and OpenAI (`1,024`-token floor, 1 breakpoint optimal), and confirmed Gemini 4 runs implicit-only (`4,096`-token floor, ~`2,050`-token uncached tail).
 2. **Radiance telemetry (verified `2026-12-17`):** Live probes on Radiance 2.10.1 verified `system_fingerprint` starting with `"radiance"`, `usage.prompt_tokens_details.cached_tokens`, and `timings.cache_n` / `timings.prompt_n`, enabling `cacheWriteField: "not-applicable"` settlement in `src/engine/apis/openai-completions.ts`.
 3. **Antigravity (`agy` 1.5.19 ACP) cache and usage exposure (skipped):** Skipped because no active Antigravity subscription is available in this environment.
-4. **Anthropic Claude Pro/Max OAuth (`anthropic-max`) vs Messages API parity (verified `2026-12-17`):** Live P0 runs on `claude-haiku-5-5:low` (`03fadda879`) confirmed full Messages API parity on OAuth (`cache_read_input_tokens` and `cache_creation_input_tokens` reported cleanly, 4-breakpoint budget accepted, wire model id `claude-haiku-5-5`, and `94.1%–95.1%` cache read with `$0.0000` break USD across S1, S2, and S7).
+4. **Anthropic Claude Pro/Max OAuth (`anthropic-max`) vs Messages API parity (verified `2026-12-17`):** Live P0 runs on `claude-haiku-5-5:low` (`03fadda879`) confirmed full Messages API parity on OAuth (`cache_read_input_tokens` and `cache_creation_input_tokens` reported cleanly, 4-breakpoint budget accepted, wire model id `claude-haiku-5-5`, and `94.1%–95.1%` cache read with `$0.0000` break USD).
 5. **OpenAI Codex subscription (`openai-codex`) server-side cache behavior (verified `2026-12-17`):** Live P0 runs on `gpt-6.1-sol` (`03fadda879`) confirmed `128`-token cache-read reporting granularity (`4,480`, `10,240`, `12,544`, `14,592`, `14,720`), Turn 1 install-wide pinned-head hits (`10,240` main, `4,480` on 9/9 workers), and provider-side replica bounce / async KV write lag on reused WebSocket `continuation: "delta"` streams.
 6. **Strata (`0.2.29-cuda13`) usage telemetry and granularity (pending):** Run a live probe against a Strata deployment to record which usage fields (if any) report cached prompt tokens and the exact token granularity of RAM conversation-cache and SSD-spill hits.
