@@ -352,7 +352,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 		const failureMessage = result.thinkingOnlyLength
 			? `pancode run: ${THINKING_LENGTH_STOP_REASON}`
 			: "pancode run: output token limit reached (stopReason=length); generation incomplete. Consider resuming with a narrower task, lower reasoning effort, or a larger output budget.";
-		terminal = failed(failureMessage);
+		terminal = failed(failureMessage, "output_limit");
 		// Text mode printed the chat loop's notice for a thinking-only stop as it arrived.
 		stderrMessage = mode === "text" && result.thinkingOnlyLength ? null : failureMessage;
 		if (printedAnswer(result).length > 0) {
