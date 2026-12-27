@@ -24,7 +24,7 @@ Find your question on the left and read the page on the right. When a page and `
 | Which checks must pass before work counts as done? | [Quality policy](guide/quality-policy.md) |
 | How do I hand work to agents, playbooks or other hosts? | [Fleet dispatch](guide/fleet-dispatch.md), agents in [Built-in agents](guide/built-in-agents.md) |
 | How do several models compete on one task, or improve one number? | [Arena and climb](guide/arena-and-climb.md) |
-| How do I make a subscription quota last? | [Seat stretch](guide/seat-stretch.md) |
+| How do I make a subscription quota last with the `seat-stretch` playbook? | [Fleet dispatch](guide/fleet-dispatch.md) |
 | How do Claude Code, Codex and OpenCode work with PanCode? | [Interoperability](guide/interop.md) |
 | How does an editor drive PanCode over ACP? | [ACP](architecture/acp.md) |
 | What does PanCode remember, and how do I change it? | [Proactive memory](guide/proactive-memory.md), storage in [Evidence and memory](architecture/evidence-and-memory.md) |
@@ -43,7 +43,7 @@ Find your question on the left and read the page on the right. When a page and `
 | How are the system prompt and the tool list built? | [Prompt compilation](architecture/prompt-compilation.md), [Prompt envelope and tools](architecture/prompt-envelope-and-tools.md) |
 | When does a provider's prompt cache hit? | [Provider cache matrix](architecture/provider-cache-matrix.md) |
 | What does PanCode know about a model, and how do I add a provider? | [Model catalog](architecture/model-catalog.md), [Provider adapter cookbook](architecture/provider-adapter-cookbook.md) |
-| How does dispatch admit, start, watch and retry a worker? | [Worker dispatch mechanics](architecture/worker-dispatch-mechanics.md), [Worker context](architecture/worker-context.md), [Typed intent](architecture/dispatch-typed-intent.md), [Domain boundaries](architecture/dispatch-architecture-rationale.md), [Capacity and scheduling](architecture/capacity-and-scheduling.md) |
+| How does dispatch admit, start, watch and retry a worker? | [Worker dispatch mechanics](architecture/worker-dispatch-mechanics.md), [Worker context](architecture/worker-context.md), [Typed intent](architecture/dispatch-typed-intent.md), [Capacity and scheduling](architecture/capacity-and-scheduling.md) |
 | What is recorded about runs and cost, and where can I see it? | [Telemetry](architecture/telemetry.md), `/views` in [Observability](architecture/observability.md) |
 | Which hooks run around turns and tools? | [Middleware and components](architecture/middleware-and-components.md) |
 | How is the terminal screen drawn and started? | [TUI design](architecture/tui-design.md), [Boot](architecture/tui-boot-performance.md), [Board views](architecture/board-views.md) |
