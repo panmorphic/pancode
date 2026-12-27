@@ -10,7 +10,14 @@ import {
 	wrappedCommandIndex,
 } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
-import { COMMAND_SEPARATORS, scanShellLike, shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
+import {
+	COMMAND_SEPARATORS,
+	heredocBodies,
+	scanShellLike,
+	shellCommandArguments,
+	shellCommandWords,
+	withoutBodies,
+} from "../../core/shell-scan.js";
 import { readCommand } from "./command-reading.js";
 import {
 	collectInPlaceEditTargets,
@@ -21,9 +28,8 @@ import {
 	quotedLiteralPath,
 	sedFileOperands,
 } from "./command-write-targets.js";
-import type { HeredocReader } from "./heredoc-bodies.js";
-import { removeHeredocBodies, withoutHeredocBodies } from "./heredoc-bodies.js";
-import { heredocDataTrusted, mayRunHeredocOutputs } from "./heredoc-scan.js";
+import type { HeredocRule } from "./heredoc-scan.js";
+import { dataHeredocBodies, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { hasStandardInputRedirect, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 import { pathArgs } from "./validation-check-match.js";
 
@@ -244,14 +250,14 @@ function extractCommandPathWalk(
 	return walk.caseSeen ? walk.events.filter((event) => event.kind !== "subshell") : walk.events;
 }
 
-function selectHeredocWalks(command: string, reader: HeredocReader) {
-	const { text: withoutBodies, dataOutputs } = removeHeredocBodies(command, false);
-	if (withoutBodies === command) return { single: command, baseStrips: false, removedAll: true, withoutBodies };
-	const removedAll = !readCommand(withoutBodies).tokens.some((token) => token.operator && token.value === "<<");
-	const baseStrips = removedAll && dataOutputs !== null && !mayRunHeredocOutputs(withoutBodies, dataOutputs);
-	const single =
-		baseStrips && (reader === "base" || heredocDataTrusted(withoutBodies, dataOutputs ?? [])) ? withoutBodies : null;
-	return { single, baseStrips, removedAll, withoutBodies };
+/** The command as `rule` reads it, and, when that still holds a here-document, the command without any body. */
+function heredocReadings(command: string, rule: HeredocRule) {
+	const read = withoutDataHeredocBodies(command, rule);
+	const placed = (text: string): boolean =>
+		!readCommand(text).tokens.some((token) => token.operator && token.value === "<<");
+	if (placed(read)) return { read, bare: null, removedAll: true };
+	const bare = withoutBodies(command, heredocBodies(command));
+	return { read, bare, removedAll: placed(bare) };
 }
 
 /** Scoped segment walks matching {@link extractCommandPathWalks}'s heredoc and subshell handling. */
@@ -261,8 +267,8 @@ export function extractScopedReadWalks(command: string): ScopedReadEvent[][] {
 		extractCommandPathWalk(text, top, scoped);
 		return scoped;
 	};
-	const { single, removedAll, withoutBodies } = selectHeredocWalks(command, "rails");
-	return single !== null ? [run(single)] : [run(command, !removedAll), run(withoutBodies)];
+	const { read, bare, removedAll } = heredocReadings(command, "rails");
+	return bare === null ? [run(read)] : [run(read, !removedAll), run(bare)];
 }
 
 /**
@@ -274,21 +280,16 @@ export function extractScopedReadWalks(command: string): ScopedReadEvent[][] {
  * here-document that cannot be removed, because it sits inside a substitution
  * or an `sh -c` script or has no word, leaves every later cd unmodeled.
  *
- * When every here-document is quoted and feeds a known stdin sink or is copied
- * by `cat` or `tee` into a file, only the walk without bodies counts: `=>` in a
- * TypeScript body is not a redirect. A body that may feed a shell or an
- * unknown command is still read as commands, and so is one whose
- * file a later command names, since that command may run it, or a script
- * file a step such as `make` may run without naming it. The safety rails (`reader` "rails") further keep a body as
- * commands unless {@link heredocDataTrusted}; the finish contract reads it as b1c4855bf did ("base").
+ * A here-document its reader takes as data ({@link dataHeredocBodies}) is left out of both: `=>` in a TypeScript body
+ * is not a redirect.
  */
-export function extractCommandPathWalks(command: string, reader: HeredocReader = "rails"): CommandPathEvent[][] {
-	const { single, baseStrips, removedAll, withoutBodies } = selectHeredocWalks(command, reader);
-	if (single !== null) return [extractCommandPathWalk(single)];
-	const full = extractCommandPathWalk(command, !removedAll);
-	const stripped = extractCommandPathWalk(withoutBodies);
-	if (baseStrips) {
-		// Row 261: the base reading dropped these bodies, so a delete only they hold is this reading's own addition.
+export function extractCommandPathWalks(command: string, rule: HeredocRule = "rails"): CommandPathEvent[][] {
+	const { read, bare, removedAll } = heredocReadings(command, rule);
+	if (bare === null) return [extractCommandPathWalk(read)];
+	const full = extractCommandPathWalk(read, !removedAll);
+	const stripped = extractCommandPathWalk(bare);
+	if (heredocReadings(command, "writes").bare === null) {
+		// Row 261: the "writes" reading dropped these bodies, so a delete only they hold is this reading's own addition.
 		const seen = new Set(stripped.flatMap((event) => (event.kind === "delete" ? [event.target] : [])));
 		for (const event of full) if (event.kind === "delete" && !seen.has(event.target)) event.added = true;
 	}
@@ -296,15 +297,12 @@ export function extractCommandPathWalks(command: string, reader: HeredocReader =
 }
 
 /**
- * The write targets a quoted here-document is copied into by `cat` or `tee`. That step writes before any later step
- * runs, so the write stands even when the call exits nonzero because a later step, such as the suite run on the file,
- * failed (SF-5).
+ * The write targets a here-document is copied into. That step writes before any later step runs, so the write stands
+ * even when the call exits nonzero because a later step, such as the suite run on the file, failed (SF-5).
  */
 export function heredocDataWriteTargets(command: string): string[] {
-	const { text, dataOutputs } = removeHeredocBodies(command, false);
-	if (text === command || dataOutputs === null) return [];
-	const outputs = new Set(dataOutputs);
-	return extractCommandWriteTargets(command).filter((target) => outputs.has(target));
+	const outputs = new Set(heredocBodies(command).flatMap((body) => body.copies));
+	return outputs.size === 0 ? [] : extractCommandWriteTargets(command).filter((target) => outputs.has(target));
 }
 
 function collectPathWalk(command: string, depth: number, walk: CommandPathWalkState): void {
@@ -348,14 +346,14 @@ function collectChildScript(script: string, depth: number, walk: CommandPathWalk
 	fresh();
 	collectPathWalk(script, depth + 1, walk);
 	// A body line can hide a later command from the walk above, as a lone quote does.
-	const withoutBodies = withoutHeredocBodies(script);
+	const bare = withoutBodies(script, heredocBodies(script));
 	fresh();
-	if (withoutBodies !== script) {
+	if (bare !== script) {
 		walk.scoped?.push(
 			{ kind: "subshell", open: false },
 			{ kind: "subshell", open: true, ...(substitution ? { substitution: true as const } : {}) },
 		);
-		collectPathWalk(withoutBodies, depth + 1, walk);
+		collectPathWalk(bare, depth + 1, walk);
 	}
 	Object.assign(walk, saved);
 	// A here-document body can move where the scanner thinks a substitution

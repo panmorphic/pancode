@@ -3,11 +3,16 @@
 import { wrappedCommand } from "../../core/command-token.js";
 import { awkOnlyPrints, commandName, pythonOnlyComputes, sedOnlyPrints } from "../../core/command-words.js";
 import type { ShellToken } from "../../core/shell-scan.js";
-import { SHELL_REDIRECTIONS, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
+import {
+	heredocBodies,
+	SHELL_REDIRECTIONS,
+	shellCommandWords,
+	splitSegments,
+	withoutBodies,
+} from "../../core/shell-scan.js";
 import { extractCommandWriteTargets } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
 import { isGitExecutable } from "./git-command-normalization.js";
-import { withoutHeredocBodies } from "./heredoc-bodies.js";
 
 const EXECUTORS = new Set(
 	"sh bash zsh dash ksh mksh fish busybox env command builtin sudo doas su ssh xargs find timeout nohup nice exec watch script trap source . python python3 node perl ruby php psql mysql sqlite3 eval".split(
@@ -338,7 +343,7 @@ interface TextLine {
 
 /** The simple commands of a line the scanner reads the way bash does, or null when it may not. */
 function readTextLine(command: string, depth: number): TextLine | null {
-	const source = withoutHeredocBodies(command, true);
+	const source = withoutBodies(command, heredocBodies(command), true);
 	const tokens = [...readCommand(source).tokens];
 	for (const [index, token] of tokens.entries()) {
 		if (token.unterminated || token.hiddenContent) return null;

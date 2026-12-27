@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { basenameToken, commandTokenIndex } from "./command-token.js";
+import { basenameToken } from "./command-token.js";
+import { type HeredocReader, heredocReader } from "./heredoc-reader.js";
 
 // `(` and `)` open and close a subshell or group; each side starts a new command.
 export const COMMAND_SEPARATORS = new Set([";", "&", "&&", "||", "|", "(", ")"]);
@@ -52,7 +53,7 @@ export const BARE_WRAPPER_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "
 export const MAX_HEREDOCS = 64;
 
 /** The `$(...)` and backtick substitutions an unquoted here-document body runs, each with its offset in `body`. */
-export function heredocSubstitutions(body: string): Array<{ start: number; text: string }> {
+function heredocSubstitutions(body: string): Array<{ start: number; text: string }> {
 	const substitutions: Array<{ start: number; text: string }> = [];
 	for (let index = 0; index < body.length; index += 1) {
 		const char = body[index];
@@ -163,22 +164,32 @@ function decodeAnsiCQuote(command: string, open: number): { value: string; end: 
 	return { value: hidden ? command.slice(open + 1, end) : value, end, hidden };
 }
 
-/**
- * A here-document body in the command text, from the line after its head through its terminator line and that line's
- * newline, with the `$(...)` and backtick substitutions an unquoted body still runs, each at its offset.
- */
-interface HeredocBody {
+/** A here-document of the command text: where its body stands and who reads it. */
+export interface HeredocBody {
+	/** The start of each word and operator of its `<<WORD` head, and the head's span. */
+	head: ReadonlyArray<number>;
+	headEnd: number;
+	/** The body, from the line after its head through its terminator line and that line's newline. */
 	start: number;
 	end: number;
+	/** The body without its terminator line. */
+	text: string;
+	quoted: boolean;
+	closed: boolean;
+	/** The `$(...)` and backtick substitutions the shell still runs in an unquoted body, each at its offset. */
 	substitutions: ReadonlyArray<{ start: number; text: string }>;
+	reader: HeredocReader;
+	/** The files its reader copies it into, or a program's output goes to. */
+	copies: ReadonlyArray<string>;
 }
 
 interface ShellScan {
 	tokens: ReadonlyArray<ShellToken>;
 	bodies: ReadonlyArray<HeredocBody>;
-	heads?: ReadonlyArray<ShellToken>;
-	outside?: string;
 }
+
+/** Whether a body is text for its reader, not shell commands. */
+export const heredocIsData = (body: HeredocBody): boolean => body.reader === "program" || body.reader === "copied";
 
 /**
  * Literal shell words and operators only; no expansion or script execution. Each caller gets its own array over the
@@ -191,47 +202,46 @@ export function scanShellLike(command: string, skipHeredocBodies = false): Shell
 }
 
 export function cachedShellScan(command: string, skipHeredocBodies: boolean): ShellScan {
-	if (skipHeredocBodies && !command.includes("<<")) return { tokens: scanShellText(command), bodies: [] };
-	return skipHeredocBodies ? scanSkippingHeredocBodies(command) : { tokens: scanShellText(command), bodies: [] };
+	if (!skipHeredocBodies || !command.includes("<<")) return { tokens: scanShellText(command), bodies: [] };
+	const bodies = heredocBodies(command);
+	const data = bodies.filter(heredocIsData);
+	const heads = new Set(data.flatMap((body) => body.head));
+	return { tokens: scanShellText(command, data).filter((token) => !heads.has(token.start)), bodies };
 }
 
-/** Commands that read a here-document as shell commands, so its body stays commands to every reader. */
-const HEREDOC_SHELL_READERS: ReadonlySet<string> = new Set([
-	...BARE_WRAPPER_SHELLS,
-	"ksh",
-	"mksh",
-	"ash",
-	"busybox",
-	"source",
-	".",
-	"eval",
-	"exec",
-	"xargs",
-]);
-
-/**
- * Whether the here-document at `operatorIndex` may be read as shell: a stage of its pipeline is a shell, a word no
- * literal names, or carries a substitution (`> >(sh)`).
- */
-export function heredocFeedsShell(tokens: ReadonlyArray<ShellToken>, operatorIndex: number): boolean {
-	const ends = (token: ShellToken | undefined, previous: ShellToken | undefined) =>
-		token?.operator === true &&
-		COMMAND_SEPARATORS.has(token.value) &&
-		token.value !== "|" &&
-		!(token.value === "&" && previous?.value === "|" && previous.end === token.start);
+/** Who reads the here-document at `operatorIndex`, and the files its pipeline writes. */
+function readHeredoc(tokens: ReadonlyArray<ShellToken>, operatorIndex: number): Pick<HeredocBody, "reader" | "copies"> {
+	const separates = (index: number): boolean =>
+		tokens[index]?.operator === true && COMMAND_SEPARATORS.has(tokens[index]?.value ?? "");
+	const pipes = (index: number): boolean =>
+		tokens[index]?.value === "|" || (tokens[index]?.value === "&" && tokens[index - 1]?.value === "|");
 	let start = operatorIndex;
-	while (start > 0 && !ends(tokens[start - 1], tokens[start - 2])) start -= 1;
+	while (start > 0 && !separates(start - 1)) start -= 1;
 	let end = operatorIndex;
-	while (end < tokens.length && !ends(tokens[end], tokens[end - 1])) end += 1;
-	const pipeline = tokens.slice(start, end);
-	if (pipeline.some((token) => (token.substitutions?.length ?? 0) > 0 || token.hiddenContent === true)) return true;
-	return splitSegments(pipeline).some((stage) => {
-		const argv = shellCommandArguments(stage);
-		const index = commandTokenIndex(argv);
-		if (index === null) return false;
-		const word = argv[index] ?? "";
-		return /[$`]/u.test(word) || HEREDOC_SHELL_READERS.has(basenameToken(word));
-	});
+	while (end < tokens.length && (!separates(end) || pipes(end))) end += 1;
+	const stages = splitSegments(tokens.slice(start, end));
+	if (stages.flat().some((token) => token.substitutions && token.value.startsWith(">(")))
+		return { reader: "shell", copies: [] };
+	const reader = heredocReader(stages.map(shellCommandWords));
+	const files = stages
+		.flatMap((stage) => {
+			const words = shellCommandWords(stage);
+			const tee = words.findIndex((token) => basenameToken(token.value) === "tee");
+			const operands =
+				tee === -1 ? [] : words.slice(tee + 1).filter(({ value }) => !value.startsWith("-") || value === "-");
+			const targets = stage.filter((token, index) => {
+				const { operator, value } = stage[index - 1] ?? token;
+				if (token.operator || !operator || !SHELL_WRITE_REDIRECTIONS.has(value)) return false;
+				return value !== ">&" || !/^[12]$/u.test(token.value);
+			});
+			return [...targets, ...operands];
+		})
+		.filter(({ value }) => value !== "/dev/null");
+	// A copy through another descriptor, into a device or into a file a substitution names lands where the text does not say.
+	const unplaced = files.some(({ value, substitutions }) => substitutions || /^(?:\d*-?$|\/dev\/)/u.test(value));
+	return unplaced && reader === "copied"
+		? { reader: "unknown", copies: [] }
+		: { reader, copies: files.map(({ value }) => value) };
 }
 
 /** An arithmetic `(( x << 2 ))` shifts; it opens no here-document. */
@@ -245,101 +255,86 @@ function insideArithmetic(tokens: ReadonlyArray<ShellToken>, operatorIndex: numb
 	return false;
 }
 
-export const locateHeredocScan = (command: string): ShellScan => scanSkippingHeredocBodies(command, false);
-
 /**
- * {@link scanShellLike} with here-document bodies skipped. A body starts on the line after its head and ends at the
- * line that is exactly its word (tabs stripped first for `<<-`), or at the end of the command, as in bash; an unquoted
+ * The here-documents of a command, each with its reader. A body starts on the line after its head and ends at the line
+ * that is exactly its word (tabs stripped first for `<<-`), or at the end of the command, as in bash; an unquoted
  * word's body joins its backslash-newlines before that comparison, a quoted one's never does. Several here-documents
- * on one line take their bodies in order. A head bash rejects, one whose pipeline may read it as shell
- * ({@link heredocFeedsShell}), or a command that may redefine what reads it (a function, alias or PATH change) leaves
- * that body and every later one read as commands.
+ * on one line take their bodies in order. A head bash rejects or reads unlike this scanner ends the search: that body
+ * and every later one stays commands. A function, alias or PATH change on the line may turn any reader into a shell.
  */
-function scanSkippingHeredocBodies(command: string, requireNonShell = true): ShellScan {
+export function heredocBodies(command: string): HeredocBody[] {
 	const bodies: HeredocBody[] = [];
-	const heads = new Set<number>();
-	const shifts = new Set<number>();
-	for (let pass = 0; pass < MAX_HEREDOCS; pass += 1) {
+	const seen = new Set<number>();
+	search: for (let pass = 0; pass < MAX_HEREDOCS && command.includes("<<"); pass += 1) {
 		const tokens = scanShellText(command, bodies);
-		const first = tokens.findIndex(
-			(token) => token.operator && token.value === "<<" && !heads.has(token.start) && !shifts.has(token.start),
-		);
+		const first = tokens.findIndex((token) => token.operator && token.value === "<<" && !seen.has(token.start));
 		if (first === -1) break;
 		const lineEnd = tokens.findIndex(
 			(token, index) => index > first && token.operator && token.value === ";" && command[token.start] === "\n",
 		);
-		const docs: Array<{ word: string; stripTabs: boolean; quoted: boolean; head: number[] }> = [];
-		let readable = true;
+		let cursor = lineEnd === -1 ? command.length : (tokens[lineEnd]?.start ?? 0) + 1;
 		for (let index = first; index < (lineEnd === -1 ? tokens.length : lineEnd); index += 1) {
 			const operator = tokens[index];
 			if (operator === undefined || !operator.operator || operator.value !== "<<") continue;
-			if (insideArithmetic(tokens, index)) {
-				shifts.add(operator.start);
-				continue;
-			}
-			const head = [operator.start];
+			seen.add(operator.start);
+			if (insideArithmetic(tokens, index)) continue;
 			let word = tokens[index + 1];
-			let stripTabs = false;
-			if (word !== undefined && !word.operator && word.start === operator.end && command[word.start] === "-") {
-				stripTabs = true;
-				if (word.value === "-") {
-					head.push(word.start);
-					word = tokens[index + 2];
-				}
+			const stripTabs = word?.operator === false && word.start === operator.end && command[word.start] === "-";
+			const head = [operator.start, word?.start ?? 0];
+			if (stripTabs && word?.value === "-") {
+				word = tokens[index + 2];
+				head.push(word?.start ?? 0);
 			}
-			if (
-				!word ||
-				word.operator ||
-				(requireNonShell ? heredocFeedsShell(tokens, index) : word.ansiCQuoted || word.hiddenContent)
-			) {
-				readable = false;
-				break;
-			}
-			head.push(word.start);
-			const delimiter = stripTabs && command[word.start] === "-" ? word.value.slice(1) : word.value;
-			docs.push({ word: delimiter, stripTabs, quoted: word.quoted, head });
-		}
-		if (!readable) break;
-		for (const doc of docs) for (const start of doc.head) heads.add(start);
-		const newline = lineEnd === -1 ? undefined : tokens[lineEnd];
-		if (newline === undefined || docs.length === 0) continue;
-		const start = newline.start + 1;
-		let cursor = start;
-		const substitutions: Array<{ start: number; text: string }> = [];
-		for (const doc of docs) {
-			const bodyStart = cursor;
+			if (!word || word.operator || word.ansiCQuoted || word.hiddenContent) break search;
+			const dash = stripTabs && command[word.start] === "-" ? 1 : 0;
+			const delimiter = word.value.slice(dash);
+			const quoted = word.quoted;
+			const start = cursor;
 			let bodyEnd = cursor;
-			while (cursor < command.length) {
+			let closed = false;
+			while (cursor < command.length && !closed) {
 				bodyEnd = cursor;
 				let line = "";
 				for (;;) {
 					const lineBreak = command.indexOf("\n", cursor);
 					const physical = command.slice(cursor, lineBreak === -1 ? command.length : lineBreak);
 					cursor = lineBreak === -1 ? command.length : lineBreak + 1;
-					const continued = !doc.quoted && lineBreak !== -1 && /(?:^|[^\\])(?:\\\\)*\\$/u.test(physical);
+					const continued = !quoted && lineBreak !== -1 && /(?:^|[^\\])(?:\\\\)*\\$/u.test(physical);
 					line += continued ? physical.slice(0, -1) : physical;
 					if (!continued) break;
 				}
-				if ((doc.stripTabs ? line.replace(/^\t+/u, "") : line) === doc.word) break;
-				bodyEnd = cursor;
+				closed = (stripTabs ? line.replace(/^\t+/u, "") : line) === delimiter;
+				if (!closed) bodyEnd = cursor;
 			}
-			if (!doc.quoted)
-				for (const found of heredocSubstitutions(command.slice(bodyStart, bodyEnd)))
-					substitutions.push({ start: bodyStart + found.start, text: found.text });
+			const text = command.slice(start, bodyEnd);
+			const substitutions = quoted
+				? []
+				: heredocSubstitutions(text).map((found) => ({ start: start + found.start, text: found.text }));
+			// An unquoted body may also assign a variable, splice lines, or hold a substitution whose end is not plain.
+			const plain =
+				quoted ||
+				(closed &&
+					delimiter === command.slice(word.start + dash, word.end) &&
+					!/\\\r?\n|\$\{(?![A-Za-z_]\w*\})/u.test(text) &&
+					!substitutions.some((found) => /\bcase\b|<</u.test(found.text)));
+			const read = plain ? readHeredoc(tokens, index) : { reader: "unknown" as const, copies: [] };
+			bodies.push({ head, headEnd: word.end, start, end: cursor, text, quoted, closed, substitutions, ...read });
 		}
-		bodies.push({ start, end: cursor, substitutions });
 	}
-	// A function, alias or PATH change outside the bodies may turn `cat` into a shell, so nothing there is data.
-	let outside = "";
-	let cursor = 0;
-	for (const body of bodies) {
-		outside += command.slice(cursor, body.start);
-		cursor = body.end;
+	return /\bPATH=|\balias\b|\bfunction\b|\(\s*\)/u.test(withoutBodies(command, bodies))
+		? bodies.map((body) => ({ ...body, reader: "unknown", copies: [] }))
+		: bodies;
+}
+
+/** The command with `bodies` and their heads taken out, each substitution the shell runs in one on a line of its own. */
+export function withoutBodies(command: string, bodies: ReadonlyArray<HeredocBody>, keepSubstitutions = false): string {
+	let text = command;
+	for (const body of [...bodies].reverse()) {
+		const kept = keepSubstitutions ? body.substitutions.map((found) => `${found.text}\n`).join("") : "";
+		const blank = " ".repeat(body.headEnd - (body.head[0] ?? 0));
+		text = `${text.slice(0, body.head[0])}${blank}${text.slice(body.headEnd, body.start)}${kept}${text.slice(body.end)}`;
 	}
-	outside += command.slice(cursor);
-	if (requireNonShell && /\bPATH=|\balias\b|\bfunction\b|\(\s*\)/u.test(outside)) return cachedShellScan(command, false);
-	const withHeads = scanShellText(command, bodies);
-	return { tokens: withHeads.filter((token) => !heads.has(token.start)), heads: withHeads, bodies, outside };
+	return text;
 }
 
 export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody> = []): ShellToken[] {

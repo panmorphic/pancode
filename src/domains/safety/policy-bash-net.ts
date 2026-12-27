@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { readCommand } from "./command-reading.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { hidesShellContent } from "./policy-bash-paths.js";
 import { hasCommandSubstitution, hasSequencingOperators, isUnderOrSame } from "./policy-call-args.js";
 import { GIT_INSPECT_RULE_ID, isGitInspection, recognizeCommandChain } from "./policy-command-chain.js";
@@ -120,7 +121,7 @@ export function evaluateBashPolicy(
 		decodedAnsiCCommand(command) === null
 			? { chain: recognizeCommandChain(commandReading, callCwd, workspaceRoot, policy, readScope) }
 			: null;
-	const railCommand = maskSpans(command, loopChain?.chain?.provenSpans ?? []);
+	const railCommand = withoutDataHeredocBodies(maskSpans(command, loopChain?.chain?.provenSpans ?? []), "scripts");
 	if (
 		typeof input === "string" &&
 		posture !== "confirmed" &&

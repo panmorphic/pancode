@@ -6,16 +6,17 @@ import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	COMMAND_SEPARATORS,
 	cachedShellScan,
+	heredocBodies,
 	scanShellText,
 	shellCommandArguments,
 	shellCommandWords,
 	splitSegments,
+	withoutBodies,
 } from "../../core/shell-scan.js";
 import { checkWordOf, pastIdentityPrefix, validationWrappersInForce } from "./check-prefix.js";
 import { isInterestingWriteTarget, redirectWriteTarget } from "./command-write-targets.js";
 import type { GitInvocation } from "./git-policy.js";
 import { gitInvocations } from "./git-policy.js";
-import { withoutHeredocBodies } from "./heredoc-bodies.js";
 import { homeExpanded, INNER_SHELL_MAX_DEPTH, segmentShellScript, windowsShellScript } from "./shell-segments.js";
 import type { ShellScript } from "./shell-syntax.js";
 import { parseShellScript } from "./shell-syntax.js";
@@ -106,7 +107,8 @@ function walkLevel(
 	state: NestWalkState,
 ): ShellToken[] {
 	if (src.includes("<<")) state.sawHeredoc = true;
-	const tokens = preScannedTokens ?? scanShellText(skipHeredocBodies ? withoutHeredocBodies(src, true) : src);
+	const tokens =
+		preScannedTokens ?? scanShellText(skipHeredocBodies ? withoutBodies(src, heredocBodies(src), true) : src);
 	const segments = splitSegments(tokens);
 	const subDeeps: Array<{ start: number; tokens: ShellToken[] }> = [];
 	const scriptDeeps: ShellToken[][] = [];
@@ -348,7 +350,7 @@ class LazyCommandReading implements CommandReading {
 		const steps: CommandStepReading[] = [];
 		// A here-document body is data for the command, not commands; one surviving inside a substitution or `sh -c`
 		// script cannot be told from commands, so only top-level commands are described then.
-		const body = this.text.includes("<<") ? withoutHeredocBodies(this.text) : this.text;
+		const body = this.text.includes("<<") ? withoutBodies(this.text, heredocBodies(this.text)) : this.text;
 		let segments: ReadonlyArray<ShellToken[]>;
 		if (/<<(?!<)/u.test(body)) {
 			segments = splitSegments(body === this.text ? this.tokens : scanShellText(body));

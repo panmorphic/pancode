@@ -14,7 +14,6 @@ import {
 	projectEditedFileContent,
 } from "../../tools/edit-diff.js";
 import type { ClassifierCall } from "./action-classifier.js";
-import { extractCommandPathWalks } from "./command-path-walks.js";
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { collectRedirectTargets } from "./command-write-targets.js";
@@ -22,7 +21,6 @@ import type { DamageControlRule } from "./damage-control.js";
 import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { openSync, statSync } from "./judged-files.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import { staticCommandName } from "./shell-syntax.js";
 
 /**
  * The yolo floor (#407, #419, #421). Yolo is the operator's
@@ -133,19 +131,6 @@ export interface YoloFloorHit {
 	reason: string;
 	/** Optional character offset of the offending token in the judged command, for raw-text refusal excerpts. */
 	offset?: number;
-}
-
-/**
- * FX-25: a quoted heredoc copied to a file is write content, not shell text. Keep its redirects and surrounding
- * commands. If the path walk also reads the original body because it may run in this call, so does the floor.
- * F1 (pnutvfixfu5y): when `rails` leaves an unquoted heredoc intact, still accept a closed inert prose heredoc
- * proven data under `trust` mode.
- */
-export function yoloFloorCommandText(command: string): string {
-	const text = withoutDataHeredocBodies(command, "all", "rails");
-	if (text !== command) return extractCommandPathWalks(command).length === 1 ? text : command;
-	if (/<<-?\s*[^\s<;&|]*['"\\]/u.test(command)) return command;
-	return withoutDataHeredocBodies(command, "all", "trust");
 }
 
 /** The floor rule a command's steps run, by executable name: mkfs and wipefs. */
@@ -525,7 +510,7 @@ function redirectedPrintGrantsTrust(command: string, depth = 0): boolean {
  */
 export function yoloFloorTrustGrant(command: string, rawText = false, depth = 0): boolean {
 	const hasHeredoc = /<<(?!<)/u.test(command);
-	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "all", "trust") : command;
+	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "scripts") : command;
 	const hasRedirect = command.includes(">") || command.includes("tee");
 	const texts = hasHeredoc && stripped === command ? [] : [command];
 	if (hasHeredoc) {
@@ -672,45 +657,6 @@ function rawCdOperand(words: ReadonlyArray<string>, at: number): string | null {
 	return operand === "-" || /^[-+]/u.test(operand) ? null : operand;
 }
 
-/** Plain interpreters and sinks whose unpiped top-level quoted heredoc body bash never executes or expands. */
-const QUOTED_HEREDOC_ALLOWLIST: ReadonlySet<string> = new Set(["python", "python3", "node", "cat", "tee"]);
-
-/**
- * Remove top-level quoted here-document bodies fed directly to an allowlisted
- * non-shell interpreter or plain sink (`python`, `python3`, `node`, `cat`,
- * `tee`) with no wrapper, no assignments and no pipeline out of that stage.
- * Bash performs no expansion or command substitution inside a quoted heredoc,
- * so backticks or `$(...)` in its body are literal data, not shell
- * substitutions. Any wrapper, pipe (`cat <<'X' | bash`), unquoted heredoc,
- * unclosed heredoc or heredoc nested inside `$(...)` stays intact (fail-closed).
- */
-function withoutNonShellQuotedHeredocs(command: string): string {
-	if (!command.includes("<<")) return command;
-	const script = readCommand(command).syntax;
-	if (script === null || script.heredocs.length === 0) return command;
-	const spans: Array<{ start: number; end: number }> = [];
-	for (const item of script.items) {
-		for (const pipeline of item.andOr.pipelines) {
-			if (pipeline.commands.length !== 1) continue;
-			const step = pipeline.commands[0];
-			if (step === undefined || step.assignments.length > 0) continue;
-			const name = staticCommandName(step);
-			if (name === null || !QUOTED_HEREDOC_ALLOWLIST.has(path.posix.basename(name))) continue;
-			for (const redirect of step.redirects) {
-				const doc = redirect.heredoc;
-				if (doc?.quoted !== true) continue;
-				spans.push({ start: doc.bodyStart, end: doc.bodyEnd });
-			}
-		}
-	}
-	if (spans.length === 0) return command;
-	let text = command;
-	for (const span of spans.sort((left, right) => right.start - left.start)) {
-		text = `${text.slice(0, span.start)}${text.slice(span.end)}`;
-	}
-	return text;
-}
-
 /**
  * The raw-text reading of a line the shared scanners may not follow into every command: one holding a command
  * substitution the shell runs, or any `$(` or backtick beside a here-document, a here-string or (for `$(`) a `#`,
@@ -743,7 +689,7 @@ function hasActiveSubOrHeredoc(tokens: ReadonlyArray<ShellToken>, depth = 0): bo
 }
 
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
-	const effective = withoutNonShellQuotedHeredocs(command);
+	const effective = withoutDataHeredocBodies(command);
 	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
 	if (!rawSub && !effective.includes("`")) return null;
 	if (!hasActiveSubOrHeredoc(readCommand(effective).tokens)) return null;

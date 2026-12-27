@@ -3,11 +3,11 @@
 import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { COMMAND_SEPARATORS, type ShellToken, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
+import { COMMAND_SEPARATORS, type ShellToken } from "../../core/shell-scan.js";
 import { commandAssignments, setsVariablesAtRunTime } from "./command-pins.js";
 import { readCommand } from "./command-reading.js";
-import { heredocInertRedirectTokens, withoutDataHeredocBodies } from "./heredoc-scan.js";
-import { INNER_SHELL_MAX_DEPTH, inlineShellScript, segmentShellScript } from "./shell-segments.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { inlineShellScript } from "./shell-segments.js";
 
 /**
  * PanCode's own settings, credentials and trust are the operator's. A model that
@@ -26,43 +26,6 @@ const LAUNCHER_PATH = /(?:^|\/)pancode[^/]*\/(?:.*\/)?(?:dist\/cli\/index\.js|sr
 const PACKAGE_SPEC = /^pancode(?:@\S*)?$/u;
 const HELP = new Set(["--help", "-h"]);
 const REDIRECT = /^(?:\d*[<>]{1,2}[&|]?|&>>?|<<<?-?)$/u;
-/**
- * FX-9: a word that may hand a here-document body to a shell the body scan does not see as its reader: a shell named
- * as an argument (`docker exec -i c sh`), a remote, login or privileged shell (`ssh node`, `su`, `sudo -s`).
- */
-const BODY_SHELL_RUNNER =
-	/^(?:(?:ba|da|z|k|mk|c|tc|a|fi|y|r)?sh|busybox|source|\.|eval|exec|xargs|ssh|su|runuser|sudo|doas|pkexec|docker|podman|kubectl|lxc|chroot|nsenter|machinectl|script|expect)$/u;
-
-/** Whether a quoted here-document body may be skipped: no word outside the bodies may run one as shell. */
-function bodiesStayData(script: string): boolean {
-	return !readCommand(script).bodyless.some((token) => {
-		if (token.operator) return false;
-		const word = token.value.replace(/^['"]|['"]$/gu, "");
-		return BODY_SHELL_RUNNER.test(word.slice(word.lastIndexOf("/") + 1));
-	});
-}
-
-/** Deep token scan skipping quoted inert here-document bodies (FX-9), matching `scanShellLikeDeep(text, 0, true)`. */
-function deepTokensSkippingInertHeredocs(text: string, depth = 0): ShellToken[] {
-	const inert = heredocInertRedirectTokens(text);
-	const tokens = [...(inert ?? readCommand(text).tokens)];
-	if (depth >= INNER_SHELL_MAX_DEPTH) return tokens;
-	const inner = tokens.flatMap((token) =>
-		(token.substitutions ?? []).flatMap((script) => [
-			{ value: ";", operator: true, quoted: false, start: token.start, end: token.start },
-			...deepTokensSkippingInertHeredocs(script, depth + 1),
-		]),
-	);
-	for (const segment of splitSegments(tokens)) {
-		const script = segmentShellScript(shellCommandArguments(segment));
-		if (typeof script === "string") {
-			inner.push({ value: ";", operator: true, quoted: false, start: 0, end: 0 });
-			for (const nested of deepTokensSkippingInertHeredocs(script, depth + 1)) inner.push(nested);
-		}
-	}
-	return [...tokens, ...inner];
-}
-
 function isLauncher(token: ShellToken): boolean {
 	const word = token.value.replace(/^['"]|['"]$/gu, "");
 	// `PANCODE_HOME=/x/pancode` assigns a variable; only a word after it can launch.
@@ -354,16 +317,10 @@ export function settingsMutationMatch(
 	const inline = inlineShellScript(command);
 	const scripts = inline !== null && inline !== command ? [command, inline] : [command];
 	for (const script of scripts) {
-		const staysData = bodiesStayData(script);
-		const scanned =
-			staysData && withoutDataHeredocBodies(script, "all", "rails") === script
-				? withoutDataHeredocBodies(script, "all", "trust")
-				: script;
+		// FX-9: a here-document body only a program reads is that program's text.
+		const scanned = withoutDataHeredocBodies(script);
 		const reading = readCommand(scanned);
-		const sameSource = script === command && scanned === command;
-		const topLevelCount = sameSource
-			? ((staysData ? heredocInertRedirectTokens(scanned) : null) ?? reading.tokens).length
-			: 0;
+		const topLevelCount = scanned === command ? reading.tokens.length : 0;
 		let segment: ShellToken[] = [];
 		const check = (topLevel: boolean): { offset?: number } | null => {
 			const index = segment.findIndex(isLauncher);
@@ -383,11 +340,10 @@ export function settingsMutationMatch(
 			const launcher = segment[index];
 			segment = [];
 			if (!hit || launcher === undefined) return null;
-			return sameSource && topLevel ? { offset: launcher.start } : {};
+			return scanned === command && topLevel ? { offset: launcher.start } : {};
 		};
 		let redirectTarget = false;
-		const deepTokens = staysData ? deepTokensSkippingInertHeredocs(scanned) : reading.deep;
-		// FX-9 / F1: a quoted or inert unquoted prose here-document body no shell can run is data, not a launch.
+		const deepTokens = reading.deep;
 		for (let i = 0; i < deepTokens.length; i += 1) {
 			const token = deepTokens[i];
 			if (token === undefined) continue;

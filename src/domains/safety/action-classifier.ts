@@ -31,6 +31,7 @@ import { extractCommandPathWalks } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
 import { outwardShellReason } from "./containment.js";
 import { classifyBashGit, gitDestructiveHit } from "./git-policy.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { globSync, lstatSync, statSync } from "./judged-files.js";
 import { matchesOnlyCommandText } from "./literal-exemption.js";
 import {
@@ -1308,8 +1309,9 @@ function classifyCall(rawCall: ClassifierCall, memo: PathWalkMemo | undefined): 
 	const reasons: string[] = [];
 
 	if (call.tool === ToolNames.Bash) {
-		const scan = scanStringOf(call.args);
-		const commandText = typeof call.args?.command === "string" ? call.args.command : "";
+		const commandText =
+			typeof call.args?.command === "string" ? withoutDataHeredocBodies(call.args.command, "scripts") : "";
+		const scan = scanStringOf({ ...call.args, command: commandText });
 		const gitHit = gitDestructiveHit(scan, commandText);
 		if (gitHit !== null) {
 			return { actionClass: "git_destructive", reasons: [`pattern:${gitHit}`] };

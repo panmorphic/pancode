@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { heredocBodies, heredocIsData, withoutBodies } from "../core/shell-scan.js";
 import { shellStatusMasked } from "../domains/safety/check-command-shape.js";
-import { withoutDataHeredocBodies } from "../domains/safety/heredoc-scan.js";
 import { joinLineContinuations } from "../domains/safety/protected-artifacts.js";
 
 /**
@@ -16,7 +16,9 @@ import { joinLineContinuations } from "../domains/safety/protected-artifacts.js"
  * nothing (x7-4). A here-document body copied into a file is data, not lines of commands (SF-5).
  */
 export function shellExitSpeaksForCommand(command: string): boolean {
-	const bare = joinLineContinuations(withoutDataHeredocBodies(command).replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ""))
+	const bare = joinLineContinuations(
+		withoutBodies(command, heredocBodies(command).filter(heredocIsData)).replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ""),
+	)
 		.replace(/&&|\|&|\d?>&\d|&>/g, " ")
 		.replace(/;\s*$/, "");
 	if (shellStatusMasked(command)) return false;

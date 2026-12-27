@@ -21,7 +21,7 @@ import { type CommandStepReading, readCommand } from "../command-reading.js";
 import { SHELL_MOVES } from "../command-readings.js";
 import { type ReadWord, recursiveReadTargets } from "../credential-recursive-read.js";
 import type { DamageControlMatch } from "../damage-control.js";
-import { decodedLocaleQuoting } from "../heredoc-scan.js";
+import { decodedLocaleQuoting, withoutDataHeredocBodies } from "../heredoc-scan.js";
 import { readdirSync, statSync } from "../judged-files.js";
 import {
 	PANCODE_OWNED_VARIABLE,
@@ -76,7 +76,6 @@ import {
 	YOLO_FLOOR_REASON_PREFIX,
 	YOLO_FLOOR_RULE_IDS,
 	YOLO_FLOOR_TEXT_RULES,
-	yoloFloorCommandText,
 	yoloFloorExecutableHit,
 	yoloFloorRawCandidates,
 	yoloFloorScriptRuns,
@@ -988,7 +987,7 @@ export function createEngineFloor(
 		homes: SettingsHomeScope | null = null,
 		memo: PathWalkMemo = createPathWalkMemo(),
 	): DeferredAsk | null => {
-		const command = originalCommand === null ? null : yoloFloorCommandText(originalCommand);
+		const command = originalCommand === null ? null : withoutDataHeredocBodies(originalCommand);
 		// Compute pins even when gitOnly is true (worker yolo) so credentialReadHit below judges pinned scratch homes consistently.
 		const pins = command === null ? null : pinnedPancodeCommand(command);
 		const held = (
@@ -1032,7 +1031,7 @@ export function createEngineFloor(
 				homes,
 			);
 			if (hit !== null) return held(hit);
-			// Trust-authority scans executable heredocs, so recheck originalCommand when yoloFloorCommandText stripped one (item 223).
+			// Trust-authority scans executable heredocs, so recheck originalCommand when one was taken out (item 223).
 			if (!gitOnly && originalCommand !== null && originalCommand !== command && yoloFloorTrustGrant(originalCommand)) {
 				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
 			}

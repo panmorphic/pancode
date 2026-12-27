@@ -13,7 +13,6 @@ import { normalizeCallPaths } from "./action-classifier.js";
 import { extractFilteredFindDeleteRoots } from "./check-command-shape.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
-import { heredocDataText } from "./heredoc-data.js";
 import { scanCredentialHeredocTokens, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { FlowSourceCall } from "./information-flow.js";
 import { lstatSync, statSync } from "./judged-files.js";
@@ -93,9 +92,10 @@ export function bashPathTokenCandidates(command: string): Array<{
 	heredocBody?: true;
 	start?: number;
 }> {
-	// C-22: a here-document the parsed call proves is data names no file (row 287).
 	const original = command;
-	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
+	const split = command.includes("<<") ? scanCredentialHeredocTokens(command) : null;
+	// C-22: a here-document that only copies its text names no file (row 287).
+	command = withoutDataHeredocBodies(command);
 	const candidates: ReturnType<typeof bashPathTokenCandidates> = [];
 	// `sh -c 'cat .env'` is one whitespace-bearing token below, skipped as prose,
 	// yet recognition judges exactly that inner script. Scan it as its own command.
@@ -103,7 +103,6 @@ export function bashPathTokenCandidates(command: string): Array<{
 	if (inner !== null && inner !== command) {
 		for (const { start: _innerOffset, ...child } of bashPathTokenCandidates(inner)) candidates.push(child);
 	}
-	const split = command.includes("<<") ? scanCredentialHeredocTokens(command) : null;
 	let topLevel: ReadonlyArray<ShellToken>;
 	let deepTokens: ReadonlyArray<ShellToken>;
 	if (split !== null) {

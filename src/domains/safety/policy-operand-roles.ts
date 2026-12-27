@@ -12,7 +12,6 @@ import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/san
 import type { ShellToken } from "../../core/shell-scan.js";
 import { readCommand } from "./command-reading.js";
 import { readGitArgv } from "./git-policy.js";
-import { heredocDataText } from "./heredoc-data.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { readdirSync, statSync } from "./judged-files.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
@@ -85,7 +84,7 @@ const ROLE_OTHER_REDIRECTS: ReadonlySet<string> = new Set(["<", "<<", "<<<", "<&
  */
 export function bashOperandRoles(command: string): BashOperandRoles {
 	// C-22: a here-document the parsed call proves is data names no file (row 287).
-	command = heredocDataText(command) ?? withoutDataHeredocBodies(command, "stdin-only", "rails");
+	command = withoutDataHeredocBodies(command);
 	const roles: BashOperandRoles = { reads: [], pathOperands: new Set(), opened: new Set(), writes: [], searches: [] };
 	const inner = inlineShellScript(command);
 	if (inner !== null && inner !== command) {
