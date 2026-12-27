@@ -34,7 +34,7 @@
 | Check (verifier) | A test, build or benchmark the project declares, for example in `.pancode/verifiers.yaml`. |
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](/docs/guide/interop.html). |
 | Store | A place outside your working tree for result files and datasets, shared by every checkout of the project. See [Store](/docs/guide/panstore.html). |
-| Sweep | A set of run directories for one experiment, each checked on its own. See [project checks](/docs/guide/tool-usage.html#verify-using-your-projects-checks). |
+| Sweep | A set of run directories for one experiment, each checked on its own. See [project checks](/docs/guide/quality-policy.html). |
 
 ## Packages
 
