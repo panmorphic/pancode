@@ -25,7 +25,9 @@ export type {
 	TokenThroughputSnapshot,
 } from "./contract.js";
 export { publishGateDecision } from "./gate-publication.js";
+export type { FleetHostStateRecord } from "./machine-records.js";
 export { readTaskMemorySpendSummary } from "./memory-spend.js";
+export type { HealthWindow } from "./process-records.js";
 export { READ_MODEL_FOLD } from "./read-model/primitives.js";
 export { explain } from "./read-model.js";
 export { cacheReport } from "./read-model-cache.js";
@@ -62,7 +64,6 @@ export {
 } from "./share.js";
 export { packTelemetryArchive, type ShareArchiveEntry, unpackTelemetryArchive } from "./share-archive.js";
 export { carriesPath, isBuiltinRuntimeId, RUNTIME_VOCABULARY } from "./share-projection.js";
-export type { FleetHostStateRecord } from "./telemetry-source.js";
 export {
 	listRunTelemetryIds,
 	listRunTelemetrySources,

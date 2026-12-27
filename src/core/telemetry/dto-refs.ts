@@ -83,7 +83,7 @@ export type FactScope = (typeof FACT_SCOPES)[number];
  * `<scope>:<owner>[/attempt:<attemptId>]#<metric>[@<group>=<key>]`, the key URI-encoded. Scopes: `own` is the calls a
  * session's journal owns; `runs` the worker runs it referenced; `session` both, what the account was charged; `lineage`
  * a session with its fork ancestors; `run` one run journal; `repo` a repository's sessions and runs over a window, owned
- * as `<cwdHash>-<days>d` or `all-<days>d`; `process` the calls one process's journal owns, those no session or run
+ * as `<cwdHash>-<days>d` or `all-<days>d`; `process` the calls one process made itself, those no session or run
  * owned. `context` names a session's latest journaled snapshot. The
  * `turns` group names the comma-separated operator turns one prompt ran. `own` and `runs` also take a `repo` owner,
  * splitting its window into the sessions' own calls and the worker

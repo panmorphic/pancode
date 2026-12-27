@@ -112,7 +112,6 @@ function ownerNames(journals: ReadonlyArray<Journal>, sessionId: string | null):
 		const split = journal.owner.indexOf(":");
 		const kind = split < 0 ? journal.owner : journal.owner.slice(0, split);
 		const id = split < 0 ? "" : journal.owner.slice(split + 1);
-		if (kind === "process") return { label: "this PanCode process", of: "this PanCode process's", id };
 		if (kind === "session" && id === sessionId) return { label: "this session", of: "this session's", id };
 		const label =
 			kind === "session"
@@ -501,8 +500,7 @@ function journalRows(
 	};
 	// The ids are for someone matching a journal on disk, so they come after the counts, whole or not at all.
 	const idRow = (name: OwnerName | undefined): string[] => {
-		// The process journal's id names nothing an operator can act on; a session or run id is what /resume and /views take.
-		if (!name || name.id.length === 0 || name.label === "this PanCode process") return [];
+		if (!name || name.id.length === 0) return [];
 		const inline = `${name.label} id ${name.id}`;
 		if (visibleWidth(inline) <= width) return [theme.fg("annotation", inline)];
 		return visibleWidth(name.id) <= width ? [theme.fg("annotation", name.id)] : [];
@@ -523,13 +521,7 @@ function journalRows(
 	for (const [index, journal] of journals.entries()) {
 		const name = names[index];
 		const heading = theme.style("groupHeading", name?.label ?? journal.owner, { bold: true });
-		const id =
-			name &&
-			name.id.length > 0 &&
-			name.label !== "this PanCode process" &&
-			visibleWidth(`${name.label}  ${name.id}`) <= width
-				? name.id
-				: null;
+		const id = name && name.id.length > 0 && visibleWidth(`${name.label}  ${name.id}`) <= width ? name.id : null;
 		lines.push(id === null ? heading : `${heading}  ${theme.fg("annotation", id)}`);
 		lines.push(
 			...chipRows(

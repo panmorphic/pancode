@@ -18,7 +18,6 @@ import {
 	isHubDomain,
 } from "../core/views/hub-words.js";
 import { projectPackagesTrusted } from "../core/workspace-trust.js";
-import { pancodeStateDir } from "../core/xdg.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
 import { loadManifestFromRoot } from "../domains/extensions/index.js";
 import {
@@ -85,7 +84,6 @@ import {
 	isHubKind,
 } from "../domains/plugins/hub-types.js";
 import type { PluginScope } from "../domains/plugins/index.js";
-import { createProcessJournal } from "../domains/telemetry/process-journal.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import { parseCommandFlags } from "./lib/flags.js";
@@ -710,24 +708,13 @@ export async function runHubCommand(
 	args: ReadonlyArray<string>,
 	discoveryOptions: { catalog?: string } = {},
 ): Promise<number> {
-	// Help reads nothing, so it opens no process journal (C15).
 	if (args.length > 0 && (args[0] === "--help" || args[0] === "-h")) {
 		process.stdout.write(HELP);
 		return 0;
 	}
 	if (args[0] === "inventory" && helpRequested(args.slice(1)))
 		return (await import("./skills-inventory.js")).runSkillsInventory(args.slice(1));
-	const journal = createProcessJournal(pancodeStateDir(), () =>
-		writeDiagnostic("[pancode:telemetry] process journal unavailable; coverage is incomplete\n"),
-	);
-	let exitCode = 1;
-	try {
-		exitCode = await executeHubCommand(args, discoveryOptions);
-	} finally {
-		// A lifecycle command whose process scope did not seal has no durable account, so it cannot report success (#434).
-		if (!(await journal.close(exitCode)) && exitCode === 0) exitCode = 1;
-	}
-	return exitCode;
+	return executeHubCommand(args, discoveryOptions);
 }
 
 function runHubComponents(parsed: Parsed, options: HubCommandOptions, emit: (value: unknown) => void): number {

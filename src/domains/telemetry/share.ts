@@ -24,7 +24,6 @@ import {
 	TELEMETRY_JOURNAL_FILE,
 	telemetryImportedStateDir,
 	telemetryInstallPath,
-	telemetryProcessDirectory,
 	telemetryRunDirectory,
 	telemetryRunsDirectory,
 	telemetrySessionDirectory,
@@ -78,7 +77,7 @@ import {
  */
 
 export type ShareProfile = Static<typeof ShareProfileSchema>;
-export type ShareScopeKind = "session" | "run" | "process";
+export type ShareScopeKind = "session" | "run";
 
 interface ShareProfileDefinition {
 	/** One line for the profile picker and the preview. */
@@ -132,12 +131,10 @@ export function isShareProfile(value: string): value is ShareProfile {
 const SCOPE_DIRECTORY: Readonly<Record<ShareScopeKind, string>> = {
 	session: "sessions",
 	run: "runs",
-	process: "process",
 };
 const SOURCE_SEALS: ReadonlySet<string> = new Set([...Object.values(SEAL_EVENTS), SHARE_SEAL_EVENT]);
 
 function scopeDirectory(stateDir: string, kind: ShareScopeKind, id: string): string {
-	if (kind === "process") return telemetryProcessDirectory(stateDir, id);
 	return kind === "session" ? telemetrySessionDirectory(stateDir, id) : telemetryRunDirectory(stateDir, id);
 }
 
@@ -202,8 +199,6 @@ export interface ShareSelection {
 	/** ISO bounds on a scope's seal time; they filter repository and time-range candidates, never named scopes. */
 	since: string | null;
 	until: string | null;
-	/** Process scopes by id; the running process's own journal is live, so it is reachable only by snapshot. */
-	processes?: ReadonlyArray<string>;
 	/**
 	 * What a named scope with no seal gets: `refuse` skips it, `snapshot` shares the validated chain prefix on disk
 	 * without writing to the scope. Repository and time-range candidates are never snapshotted. Default `refuse`.
@@ -317,7 +312,6 @@ export function resolveShareScopes(
 	const queue: Array<{ kind: ShareScopeKind; id: string; windowed: boolean }> = [
 		...selection.sessions.map((id) => ({ kind: "session" as const, id, windowed: false })),
 		...selection.runs.map((id) => ({ kind: "run" as const, id, windowed: false })),
-		...(selection.processes ?? []).map((id) => ({ kind: "process" as const, id, windowed: false })),
 	];
 	if (selection.repo !== null)
 		for (const id of listIds(join(stateDir, "sessions", cwdHash(selection.repo))))
@@ -852,7 +846,7 @@ const ShareManifestSchema = Type.Object(
 		scopes: Type.Array(
 			Type.Object(
 				{
-					kind: Type.Union([Type.Literal("session"), Type.Literal("run"), Type.Literal("process")]),
+					kind: Type.Union([Type.Literal("session"), Type.Literal("run")]),
 					id: Type.String(),
 					profile: ShareProfileSchema,
 					head: Type.String({ pattern: "^[0-9a-f]{64}$" }),
@@ -924,8 +918,8 @@ interface ShareArchiveCheck {
 	failure: string | null;
 }
 
-const MEMBER = /^(sessions|runs|process)\/([^/]+)\/(.+)$/u;
-const MEMBER_KIND: Readonly<Record<string, ShareScopeKind>> = { sessions: "session", runs: "run", process: "process" };
+const MEMBER = /^(sessions|runs)\/([^/]+)\/(.+)$/u;
+const MEMBER_KIND: Readonly<Record<string, ShareScopeKind>> = { sessions: "session", runs: "run" };
 
 /**
  * The profile a shared scope's records and objects must stay within, checked line by line (#434). Every header and

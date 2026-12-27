@@ -365,7 +365,7 @@ export function runsCost(pricings: readonly PricingSum[]): { fact: FactSum; disp
 }
 
 /**
- * One quantity over a process journal: the calls its process made with no session or run, such as System One outside a
+ * One quantity over a process: the calls it made with no session or run, such as System One outside a
  * session or a startup warm (#434).
  */
 export function processQuantity(processId: string, source: JournalSource, metric: FactMetric): Quantity {

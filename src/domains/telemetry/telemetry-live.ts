@@ -15,6 +15,8 @@ import { telemetryRunDirectory, telemetrySessionDirectory } from "../../core/tel
 import type { PersistedTelemetry } from "./call-journal.js";
 import { cutPublishedTelemetry, subscribeAllPersistedTelemetry, subscribePersistedTelemetry } from "./call-journal.js";
 import type { TelemetryReadModel, TelemetryView } from "./contract.js";
+import type { ProcessRecords } from "./process-records.js";
+import { processHealthWindows } from "./process-records.js";
 import { continueSource, prepareSource } from "./read-model/analysis.js";
 import { attemptsTotal, explain, quantityOf, turnsSum } from "./read-model.js";
 import { cacheReport } from "./read-model-cache.js";
@@ -26,7 +28,7 @@ import { joinSpans, spanRecords } from "./read-model-sources.js";
 import { timeline } from "./read-model-timeline.js";
 import { whyStopped } from "./read-model-why-stopped.js";
 import type { TelemetryScopeFiles } from "./seal.js";
-import { createProcessFollower, mergeNodeAccountQuota } from "./telemetry-live/process-follow.js";
+import { createQuotaFollower, mergeNodeAccountQuota } from "./telemetry-live/quota-follow.js";
 import { buildHealthState, buildQuotaState } from "./telemetry-live/reports.js";
 import type { JournalCut } from "./telemetry-source.js";
 
@@ -44,19 +46,18 @@ type Mode = SegmentHeader["mode"];
 interface TelemetrySourceLoader {
 	loadSessionTelemetrySourceAsync(stateDir: string, sessionId: string, upTo?: JournalCut): Promise<SessionSource | null>;
 	loadRunTelemetrySourceAsync(stateDir: string, runId: string, upTo?: JournalCut): Promise<JournalSource>;
-	loadProcessTelemetrySourceAsync?(stateDir: string, processId: string): Promise<JournalSource>;
 	/** A run scope's own files for its seal verdict and result object; absent from a loader that reads none. */
 	loadRunScopeFiles?(stateDir: string, runId: string): TelemetryScopeFiles | null;
 	loadRunScopeFilesAsync?(stateDir: string, runId: string): Promise<TelemetryScopeFiles | null>;
-	/** This host's journaled quota readings across its process journals; absent from a loader that reads none. */
+	/** This machine's quota readings; absent from a loader that reads none. */
 	loadHostQuotaRecordsAsync?(stateDir: string): Promise<TelemetryRecord[]>;
 }
 interface LiveTelemetryOptions {
 	stateDir: () => string;
 	/** The session domain's cold loader, imported on first seed so it stays off startup. */
 	loader?: () => Promise<TelemetrySourceLoader>;
-	/** This process's journal, flushed before its own calls are read; absent where no process journal is owned. */
-	process?: () => { processId: string; flush(): Promise<void> } | undefined;
+	/** This process's records, flushed before its own calls are read; absent where none are kept. */
+	process?: () => ProcessRecords | undefined;
 }
 export interface LiveTelemetryModel extends TelemetryReadModel {
 	bind(sessionId: string | null): void;
@@ -470,8 +471,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		}
 		if (event.kind === "rewritten") {
 			// A torn-tail repair replaced bytes a cold read holds or a cut names; only a fresh read stays equal to the CLI.
-			// A process journal is never in a session's graph, though the seed's any-owner subscription hears it too.
-			if (!owner.startsWith("process:")) reseed(binding.sessionId);
+			reseed(binding.sessionId);
 			return;
 		}
 		const records = append(entry, event);
@@ -539,7 +539,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		};
 		binding.root = build(source);
 		const pending = binding.pendingQuota.splice(0);
-		mergeAccountQuota(binding, pending.length > 0 ? [...processFollower.quotaValues(), ...pending] : undefined);
+		mergeAccountQuota(binding, pending.length > 0 ? [...quotaFollower.quotaValues(), ...pending] : undefined);
 		// Batches that landed after the cold read may reference runs it never saw; their buffers are kept and read.
 		const late: Array<{ entry: Owned; runId: string }> = [];
 		for (const node of binding.nodes.values())
@@ -629,7 +629,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 	};
 	// A headless run or worker that never reads live telemetry never subscribes, so its appends publish nothing.
 	const activate = () => {
-		processFollower.ensure();
+		quotaFollower.ensure();
 		if (bound !== null && current === null) bindTo(bound);
 	};
 
@@ -638,7 +638,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		const runIds = [...node.runIds].sort();
 		const runs = runIds.map((runId) => journalOf(binding.owners.get(runOwner(runId))));
 		const journal = journalOf(node.journal);
-		mergeNodeAccountQuota(node, processFollower.quotaValues());
+		mergeNodeAccountQuota(node, quotaFollower.quotaValues());
 		const cached = node.snapshot;
 		if (
 			cached &&
@@ -683,7 +683,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			return;
 		}
 		let changed = false;
-		const source = records ?? processFollower.quotaValues();
+		const source = records ?? quotaFollower.quotaValues();
 		const processQuota = Array.isArray(source) ? source : [...source];
 		for (const node of binding.nodes.values()) changed = mergeNodeAccountQuota(node, processQuota) || changed;
 		if (changed) {
@@ -692,11 +692,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		}
 	};
 
-	/**
-	 * This process's own journal, followed from its persisted batches once a reader asks: health is a process fact,
-	 * so the newest window is the process's, never one session's (#434 §14).
-	 */
-	const processFollower = createProcessFollower({
+	const quotaFollower = createQuotaFollower({
 		loadHostQuotaRecords: async () => (await load()).loadHostQuotaRecordsAsync?.(options.stateDir()),
 		onQuotaUpdated: (records) => {
 			if (current) mergeAccountQuota(current, records);
@@ -732,7 +728,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		},
 		stop() {
 			unbind();
-			processFollower.stop();
+			quotaFollower.stop();
 			bound = null;
 			if (timer) clearTimeout(timer);
 			timer = undefined;
@@ -761,10 +757,9 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			const owned = options.process?.();
 			if (!owned) return null;
 			await owned.flush();
-			const loader = await load();
-			const source = await loader.loadProcessTelemetrySourceAsync?.(options.stateDir(), owned.processId);
-			// A process that journaled nothing of its own has made no call outside a session or run.
-			return source?.present ? processQuantity(owned.processId, source, metric) : null;
+			const records = owned.calls();
+			if (records.length === 0) return null;
+			return processQuantity(owned.processId, { present: true, records, modes: [], skipped: 0, damaged: 0 }, metric);
 		},
 		async explain(ref) {
 			const parsed = parseFactRef(ref);
@@ -781,12 +776,13 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			return (await open(parsed.owner))?.explain(ref) ?? null;
 		},
 		quota(provider) {
-			return buildQuotaState(processFollower.journaledAccounts(), provider);
+			return buildQuotaState(quotaFollower.journaledAccounts(), provider);
 		},
 		health() {
 			// Loop lag is the process's newest health.sampled: unknown until one lands, or when no sample landed in that
 			// window (#434 §14).
-			return buildHealthState(processFollower.loopLag());
+			quotaFollower.ensure();
+			return buildHealthState(processHealthWindows().at(-1)?.data.loopLag);
 		},
 		subscribe(topic, listener) {
 			let set = listeners.get(topic);

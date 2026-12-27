@@ -894,9 +894,8 @@ async function runDispatch(
 		...(options.noMcp ? { noMcp: true } : {}),
 	});
 	const { loaded, dispatch, settings: baseSettings, workerHooks } = host;
-	// The process journal records the status this command returns, which no shutdown coordinator sets here (#434).
 	const stopDomains = async (code: number): Promise<number> => {
-		await host.stop({ exitCode: code });
+		await host.stop();
 		return code;
 	};
 	const resolvedSettings = applyCallRoutes(baseSettings, {

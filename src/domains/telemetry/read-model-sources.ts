@@ -27,8 +27,6 @@ export interface JournalSource {
 }
 export interface SessionSource {
 	sessionId: string;
-	/** Process sources contribute calls and spend without counting as sessions (#434). */
-	processId?: string;
 	journal: JournalSource;
 	/** Run journals this session's own records reference, keyed by run id. */
 	runs: ReadonlyMap<string, JournalSource>;
@@ -45,8 +43,8 @@ export interface SessionSource {
 	 */
 	ledger?: { endedAt: string | null; owner: OwnerIdentity | null };
 	/**
-	 * The quota readings this host's process journals recorded while the session ran. A quota window belongs to the
-	 * account, so the process journal keeps it, and a session reads the account's state from there (#434).
+	 * The quota readings this machine recorded while the session ran. A quota window belongs to the account, so the
+	 * machine's file keeps it, and a session reads the account's state from there (#434).
 	 */
 	accountQuota?: readonly TelemetryRecord[];
 }

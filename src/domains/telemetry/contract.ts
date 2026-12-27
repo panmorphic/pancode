@@ -230,8 +230,8 @@ export interface TelemetryReadModel {
 	/** Any run journal, read cold. */
 	run(runId: string): Promise<RunTelemetryV1>;
 	/**
-	 * One quantity over this process's own calls, those no session or run owned, read after its journal flushes; null
-	 * when the process journaled none (#434).
+	 * One quantity over this process's own calls, those no session or run owned, read once each is priced; null
+	 * when it made none (#434).
 	 */
 	processQuantity?(metric: FactMetric): Promise<Quantity | null>;
 	/** Resolve a reference against the live session when it owns the ref, else against a cold read of its owner. */
@@ -255,12 +255,7 @@ export interface TelemetryContract extends TelemetryRunProjection {
 	/** Absent on contracts built without the telemetry extension, such as test doubles. */
 	read?: TelemetryReadModel;
 	/**
-	 * The status the process exits with, which `process.exited` records. Each host names it before stopping domains:
-	 * the coordinated shutdown's status, or the status a CLI command returns (#434).
-	 */
-	setExitStatus?(code: number): void;
-	/**
-	 * Resolves when every record queued at the call, session and process scoped, is on disk, so a reader of the
+	 * Resolves when every record queued at the call, session and process scoped, is on disk or in memory, so a reader of the
 	 * journals (a live share snapshot) sees it (#434).
 	 */
 	flush(): Promise<void>;
