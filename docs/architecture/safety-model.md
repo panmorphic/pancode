@@ -400,6 +400,13 @@ The registry then applies the read-only restriction, the turn's allowed tools an
 
 Paths are judged after links and a physical `..` are resolved, so a link cannot carry a read or a write out of scope unnoticed.
 
+### Protected paths that are links
+
+A protected path that is a link, or lies behind one, covers two places: where the link leads now, and where it led when PanCode started (for a worker, when the worker started). This holds for `zeroAccessPaths`, `readOnlyPaths`, `noWritePaths`, `noDeletePaths`, the built-in entries, and the `informationFlow` source paths, which label both places. Source: `compilePathPolicy` in [path-policy.ts](../../src/domains/safety/path-policy.ts).
+
+- A link you move yourself keeps its old place protected until you restart PanCode. `/new` does not release it.
+- `unlink` counts as a delete, as `rm` does.
+
 ### Read scope
 
 `read`, `ls`, `grep`, `find` and `data` are held to the workspace by [read-scope.ts](../../src/domains/safety/read-scope.ts) for workers and the other deterministic callers. A `read` that names several files with `paths` is admitted as one read per path, so each target is judged on its own. A target is judged on every spelling the tool can open: the path as given, the physical path after links, and the fallbacks the read tools try when the path does not exist. A path that resolves outside the workspace asks at `default`, and a path that cannot be resolved counts as outside. Zero-access entries apply in every case. The operator's own session reads any path no zero-access entry covers at `default`, and at `yolo` reads anywhere except PanCode's credential store and operator-authored zero-access entries.

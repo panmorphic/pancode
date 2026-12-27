@@ -6,7 +6,7 @@ This controls where observed content may go. The [safety model](../architecture/
 
 ## Declare sources and recipients
 
-Put `informationFlow` in the project's `.pancode/safety.yaml`. Each source has a unique `id`, at least one entry in `paths` or `tools`, and a required `recipients` list. Paths are relative to the policy root; a plain path covers its subtree, and `*` and `**` patterns are supported. Tool sources name an exact registry tool, `mcp:<server>` for all tools of a server, or `mcp:<server>/<tool>` for one tool. `recipients: []` forbids every transfer of matching content.
+Put `informationFlow` in the project's `.pancode/safety.yaml`. Each source has a unique `id`, at least one entry in `paths` or `tools`, and a required `recipients` list. Paths are relative to the policy root; a plain path covers its subtree, and `*` and `**` patterns are supported. A path that is a link covers where it leads now and where it led when PanCode started; see [Protected paths that are links](../architecture/safety-model.md#protected-paths-that-are-links). Tool sources name an exact registry tool, `mcp:<server>` for all tools of a server, or `mcp:<server>/<tool>` for one tool. `recipients: []` forbids every transfer of matching content.
 
 | Recipient | What it allows |
 | --- | --- |
