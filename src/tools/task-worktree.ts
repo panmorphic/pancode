@@ -19,10 +19,10 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { ownerIdentity } from "../core/process-identity.js";
 import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
 import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
-import { currentProcessLease } from "./process-lease.js";
 import {
 	finishRemovedWorktrees,
 	releaseTaskClaim,
@@ -317,7 +317,7 @@ export async function createTaskWorktree(
 					state: "active" satisfies TaskWorktreeState,
 					apply,
 					createdAt: new Date().toISOString(),
-					owner: currentProcessLease(),
+					owner: ownerIdentity(),
 					path,
 				},
 				null,
@@ -823,7 +823,7 @@ export function reopenTaskWorktree(worktree: TaskWorktree): void {
 	assertOwnership(worktree);
 	const ownerPath = claimPathFor(worktree.root, worktree.runId);
 	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, state: "active" satisfies TaskWorktreeState, owner: currentProcessLease() });
+	replaceMarker(ownerPath, { ...marker, state: "active" satisfies TaskWorktreeState, owner: ownerIdentity() });
 }
 
 /**

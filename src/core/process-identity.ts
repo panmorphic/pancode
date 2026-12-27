@@ -212,6 +212,20 @@ export function ownerIdentity(): Required<OwnerIdentity> {
 	};
 }
 
+/** A record's owner as parsed; one an older PanCode wrote passes without its pid space, and {@link ownerState} never judges it. */
+export function isOwnerIdentity(value: unknown): value is OwnerIdentity {
+	const owner = value as Partial<OwnerIdentity> | null;
+	return (
+		typeof owner === "object" &&
+		owner !== null &&
+		typeof owner.host === "string" &&
+		owner.host.length > 0 &&
+		Number.isSafeInteger(owner.pid) &&
+		(owner.pid as number) > 0 &&
+		(owner.birthToken === null || typeof owner.birthToken === "string")
+	);
+}
+
 /**
  * {@link OwnerIdentity} as the session, live and mailbox records spell it. Every PanCode process on the home reads those
  * records, other installed versions included, and they know the birth token as `birth`.
