@@ -1131,7 +1131,8 @@ The `job` capability repeats a prompt, polls a command or waits for an MCP event
 - **Conditions.** `until` ends a command job on a match. `also` adds up to 7 more `{argv, until}`; all must hold in the same poll. PanCode does not check that every condition you mentioned is in the job.
 - **On a match.** `on_match: "main_turn"` with `follow_up` wakes the main turn; `"notice"` posts a notice.
 - **Time.** A main job's start and a follow-up get one hour each, a command poll 60 seconds, unless `timeout_ms` is set.
-- **After a restart.** Jobs survive a restart, a crash and a switch to another session, but paused. Resume the same session in the same directory, then enter `/loop resume <id>`; missed starts are not made up. `job: owner is not current: <reason>` means the job's session is not the active one.
+- **After a restart.** Jobs survive a restart, a crash and a switch to another session, but paused. Resume the same session in the same directory, then enter `/loop resume <id>`; missed starts are not made up.
+- **`job: owner is not current: <reason>`.** The conversation that created the job is not the active one here: you switched session or branch, parked it, or PanCode runs in another directory. Go back to that session with `/resume` in the job's directory and enter `/loop resume <id>`, or create the job anew in the active conversation.
 - **Failures.** Below `yolo` three infrastructure failures in a row pause the job; at `yolo`, or with `until_stopped`, it waits longer between runs. The session's cost ceiling, the loop guard and permission refusals apply always.
 
 ### Wait on an MCP event

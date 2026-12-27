@@ -82,7 +82,7 @@ A read-only run changes no user file and asks nobody: a call that would ask is r
 - **Shell.** `bash` and `run_script` run only in the [read-only sandbox](#the-read-only-sandbox), so only with bubblewrap. `unsandboxed: true` and `safety.sandbox: off` are refused.
 - **MCP.** Only tools the operator classed `read` in the trust record or declaration run. A server's own `readOnlyHint` does not count, and a main-session server is not sandboxed, so the class is your judgment of the server.
 - **Dispatch.** Allowed, and every worker is read-only too, recursively. Admitted runtimes are native workers, `claude-sdk`, `codex-cli` (started with `--sandbox read-only`), and `agy acp` under `pancode-policy` or `deny-all` governance ([ACP](acp.md#outbound-non-stall-permission-mediation)). Other subprocess runtimes and ACP peers are refused, `trustedUnmediated` or not. A read-only dispatch creates no task worktree and runs no host verification.
-- **Extensions.** An api 2 extension runs without its declared workspace write roots. One that declares `exec` starts only under bubblewrap.
+- **Extensions.** An api 2 extension runs without its declared workspace write roots. One that declares `exec` starts only under bubblewrap. One that declares `binaries` does not start.
 
 ### Recognized commands
 
@@ -389,6 +389,18 @@ A protected path that is a link, or lies behind one, covers two places: where th
 
 - A link you move yourself keeps its old place protected until you restart PanCode. `/new` does not release it.
 - `unlink` counts as a delete, as `rm` does.
+
+### Protected artifact blocked: files a hook has protected
+
+`protected artifact blocked: ...` means that a hook protected this file or folder earlier in the session and the call would change it. A path becomes a protected artifact only through the `protect_path` effect of a [`hooks.yaml` hook](../guide/hooks.md#hook-events-and-the-effects-each-can-apply) or an extension's runtime hook. PanCode protects none by itself, and what the `artifact` tool writes to `.pancode/artifacts/` is not one ([protected-artifacts.ts](../../src/domains/safety/protected-artifacts.ts)).
+
+| Message | Cause |
+| --- | --- |
+| `protected artifact blocked: <tool> would modify protected path <path>` | `write`, `edit` or `artifact` on the path or anything below it |
+| `protected artifact blocked: <operation> would affect <paths>` | A `bash` command that deletes, moves, overwrites or resets it, such as `rm`, `mv`, a `>` redirect or `git restore` |
+| `protected artifact durability degraded: <reason>; non-read tool '<tool>' is blocked until protection state is trustworthy` | The protection could not be saved in the session. Repair the cause it names, such as a full disk, then resume the session or enter `/new` |
+
+No approval and no autonomy level lifts the block, and workers dispatched from the session obey it too. To go on, write the result to another path. To change the file itself, disable the hook or extension that protects it, run `/reload extensions` and enter `/new`: the protection is stored in the session, so it survives compaction and `/resume`. `/views` lists the session's protected artifacts with the reason each hook gave.
 
 ### Read scope
 
