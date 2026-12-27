@@ -20,9 +20,13 @@ export function countStop(count: number, noun: string): RunStop {
 	return { at: counted(count, noun), keep: counted(Math.min(3, Math.ceil(count / 4)), noun) };
 }
 
+/** Seconds of a wall-clock limit to keep for the report. */
+export const clockReserveSeconds = (ms: number): number => Math.min(60, Math.ceil(ms / 4_000));
+
+export const reserveWords = (seconds: number): string => (seconds === 60 ? "1 minute" : counted(seconds, "second"));
+
 export function clockStop(ms: number, start: string): RunStop {
-	const seconds = Math.min(60, Math.ceil(ms / 4_000));
-	return { at: `${formatLimit(ms)} ${start}`, keep: seconds === 60 ? "1 minute" : counted(seconds, "second") };
+	return { at: `${formatLimit(ms)} ${start}`, keep: reserveWords(clockReserveSeconds(ms)) };
 }
 
 /**
@@ -32,11 +36,17 @@ export function clockStop(ms: number, start: string): RunStop {
  * Fixed text, never a count of what is left: a visible countdown makes a model quit early. It says how much to keep for
  * the report, because "when little is left" made models quit at half. It names the run of its own message, because a
  * resumed session keeps the lines of its earlier runs in its history. Only a main run has `finish` and a call limit
- * that refuses a whole batch (`createRunCapCounter`), so only it is told of them.
+ * that refuses a whole batch (`createRunCapCounter`), so only it is told of them. A model cannot see the clock, so a
+ * main run with a time limit is told when the reserve begins (`createRunDeadlineNote`), and that until then the time is
+ * no reason to stop: without it one stopped after 44 seconds of nine minutes.
  */
 export function runStopLine(
 	stops: ReadonlyArray<RunStop>,
-	main: { finish: boolean; callLimit: boolean } = { finish: false, callLimit: false },
+	main: { finish: boolean; callLimit: boolean; clockNote: boolean } = {
+		finish: false,
+		callLimit: false,
+		clockNote: false,
+	},
 ): string {
 	if (stops.length === 0) return "";
 	const at = `${either(stops.map((stop) => stop.at))}${stops.length > 1 ? ", whichever comes first" : ""}`;
@@ -46,5 +56,8 @@ export function runStopLine(
 	const keep = either(stops.flatMap((stop) => stop.keep ?? []));
 	const until = keep.length > 0 ? `you have about ${keep} left` : "little of it is left";
 	const close = main.finish ? ", with a `finish` call beside it: a report alone does not end the run" : "";
-	return `Run limits: the host stops the run this message belongs to at ${at}, without asking for a report.${calls} Keep working and skip no step until ${until}; then report what is done, what is not and any step you skipped${close}.`;
+	const clock = main.clockNote
+		? " You cannot see the clock: the host tells you when the time to report begins, and until then time is no reason to stop."
+		: "";
+	return `Run limits: the host stops the run this message belongs to at ${at}, without asking for a report.${calls}${clock} Keep working and skip no step until ${until}; then report what is done, what is not and any step you skipped${close}.`;
 }

@@ -32,6 +32,7 @@ import type { MiddlewareRegistrar } from "../../domains/middleware/contract.js";
 import { createGuidanceRegistration } from "../../domains/middleware/guidance.js";
 import type { CompletionFact } from "../../domains/middleware/index.js";
 import { createSignOffCueRegistration, createTurnPlanCueRegistration } from "../../domains/middleware/index.js";
+import { createRunDeadlineNote } from "../../domains/middleware/run-deadline-note.js";
 import { createTaskBoardDigestRegistration, createTaskNudgeRegistration } from "../../domains/middleware/task-nudge.js";
 import { createWatchdogRegistration } from "../../domains/middleware/watchdog.js";
 import type { PromptsContract } from "../../domains/prompts/index.js";
@@ -264,6 +265,8 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		}),
 	);
 	middlewareRegistrar.registerHook(createSignOffCueRegistration());
+	if (options.headless?.deadline)
+		middlewareRegistrar.registerHook(createRunDeadlineNote(options.headless.deadline.seconds));
 	middlewareRegistrar.registerHook(createUnbackedWorkerClaimRegistration());
 	middlewareRegistrar.registerHook(
 		createDetachedDispatchNudgeRegistration({

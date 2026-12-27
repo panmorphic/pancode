@@ -63,7 +63,7 @@ export function headlessRunLimits(
 						]
 					: []),
 			],
-			{ finish: turnAllowsTool(turn, ToolNames.Finish), callLimit },
+			{ finish: turnAllowsTool(turn, ToolNames.Finish), callLimit, clockNote: headless.deadline !== undefined },
 		);
 		if (turnCalls >= maxToolCalls) return stops;
 		const budget = `Tool budget: after ${counted(turnCalls, "tool call")} in one turn, or later if you often make several at once, the host refuses more and asks for your report.`;
