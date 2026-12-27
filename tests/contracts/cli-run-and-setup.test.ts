@@ -879,12 +879,10 @@ test("setupStatus: the three stages and every missing kind", () => {
 	);
 	assert.deepEqual(
 		kinds({
-			url: "http://127.0.0.1:9",
 			credential: { available: false, provider: "x", envVariable: "X_KEY" },
-			probe: { ok: false, detail: "refused" },
 			modelOffered: false,
 		}),
-		["env", "unreachable", "model"],
+		["env", "model"],
 	);
 	assert.deepEqual(kinds({ answered: false }, false), ["model"]);
 	assert.deepEqual(kinds({ answered: false }), ["untested"]);

@@ -38,7 +38,6 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 					connection: {
 						id: connection.id,
 						runtime: connection.runtime,
-						...(connection.url !== undefined ? { url: connection.url } : {}),
 						...(connection.defaultModel !== undefined ? { defaultModel: connection.defaultModel } : {}),
 						drivesChat: true,
 						...(connectionRequiresAuth(connection, runtime)

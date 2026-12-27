@@ -82,19 +82,19 @@ export class SessionEntriesIndex {
 	 * Only an append that lands exactly at the committed cursor of the snapshot
 	 * this index last saw counts. Anything else (a peer's bytes, a torn tail, a
 	 * replaced file) leaves the index behind its stat, and the next read
-	 * reconciles from disk through the prefix check.
+	 * reconciles from disk through the prefix check. Returns the frozen entry kept.
 	 */
-	noteAppend({ before, after, bytes }: SessionAppendObservation, written: SessionEntry): void {
+	noteAppend({ before, after, bytes }: SessionAppendObservation, written: SessionEntry): SessionEntry | undefined {
 		if (
 			this.entries.length !== this.completeEntries ||
 			!sameSnapshot(this.stat, before) ||
 			before.size !== BigInt(this.offset) ||
 			after.size !== before.size + BigInt(bytes.length)
 		)
-			return;
+			return undefined;
 		const entry: unknown = JSON.parse(bytes.toString("utf8"));
 		// The disk read reports an entry the replay schema refuses.
-		if (!isSessionEntry(entry)) return;
+		if (!isSessionEntry(entry)) return undefined;
 		freezeJson(entry, written);
 		this.entries.push(entry);
 		this.completeEntries += 1;
@@ -103,6 +103,7 @@ export class SessionEntriesIndex {
 		this.committed.update(bytes);
 		this.stat = after;
 		this.snapshot = null;
+		return entry;
 	}
 
 	read(): ReadonlyArray<SessionEntry> {

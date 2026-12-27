@@ -1,29 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { TomlTable } from "smol-toml";
-
-type SmolTomlModule = typeof import("smol-toml");
-
-const require = createRequire(import.meta.url);
-let parse: SmolTomlModule["parse"] | undefined;
-
-function parser(): SmolTomlModule["parse"] {
-	parse ??= (require("smol-toml") as SmolTomlModule).parse;
-	return parse;
-}
+import { parse, stringify } from "smol-toml";
 
 /** Serialize one TOML document; tables are written after the plain keys of their parent. */
 export function stringifyTomlDocument(document: Readonly<Record<string, unknown>>): string {
-	return (require("smol-toml") as SmolTomlModule).stringify(document);
+	return stringify(document);
 }
 
 /** Parse one TOML document, returning no structure when the input is malformed. */
 export function parseTomlDocument(raw: string): TomlTable | null {
 	try {
-		return parser()(raw);
+		return parse(raw);
 	} catch {
 		return null;
 	}

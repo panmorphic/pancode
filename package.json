@@ -160,7 +160,6 @@
 		"@silvia-odwyer/photon-node": "0.3.4",
 		"grok-mermaid": "0.2.3",
 		"minimatch": "11.0.17",
-		"smol-toml": "1.9.1",
 		"undici": "8.14.1"
 	},
 	"devDependencies": {
@@ -178,6 +177,7 @@
 		"node-pty": "1.1.0",
 		"ollama": "0.6.4",
 		"rollup": "4.71.1",
+		"smol-toml": "1.9.1",
 		"transcribe-cpp": "0.6.0",
 		"tree-sitter-wasms": "0.1.13",
 		"tsrs": "0.24.0-ts7.1.0-beta",

@@ -28,6 +28,7 @@ import {
 import { readPantermLockVersion } from "../release/panterm.mjs";
 import { artifactBytes, buildVerbose, reportBuildStage } from "./build-output.js";
 import { chunkMergePlugin } from "./chunk-merge.js";
+import { piAiBundlePlugin } from "./pi-ai-bundle.js";
 
 const require = createRequire(import.meta.url);
 const buildStartedAt = performance.now();
@@ -390,6 +391,7 @@ export default defineConfig({
 	esbuildPlugins: [
 		...(process.argv.includes("--watch") ? [] : [chunkMergePlugin()]),
 		requireBannerPlugin,
+		piAiBundlePlugin(),
 		buildIdPlugin,
 		codeHashPlugin(/[\\/]telemetry[\\/]fold-code\.ts$/, "foldCode", "src/domains/telemetry/route-history.ts", true),
 		codeHashPlugin(/[\\/]session[\\/]listing-code\.ts$/, "listingCode", "src/domains/session/listing-scan.ts", false),
@@ -460,6 +462,9 @@ export default defineConfig({
 		"marked",
 		"marked-cjk-friendly",
 		"get-east-asian-width",
+		"smol-toml",
+		// pi-ai-bundle.ts decides file by file: the part a session loads is bundled, the rest stays external.
+		/^@earendil-works\/pi-ai(?:\/|$)/,
 		// Workspace packages resolve to their source through tsconfig paths and are bundled like src/.
 		/^@pancode\//,
 	],
