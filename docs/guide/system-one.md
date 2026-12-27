@@ -111,7 +111,7 @@ globs, the first 6,000 characters of each. The model sees nothing else.
 | `rate` | `ladder`, 2 to 8 rungs, lowest first | `position`, `distribution` per rung, `certainty` |
 
 A question holds at most 400 characters, a description or rung at most 200. A question the model did not decide comes
-back as `abstained` with a reason.
+back as `abstained` with a reason. `certainty` runs from 0 (even spread) to 1 (one outcome).
 
 ## consult limits, refusals and failed answers
 
