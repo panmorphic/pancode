@@ -1264,8 +1264,8 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"prompts.profile": {
 		label: "Prompt profile",
 		description:
-			"Main-agent system prompt text: v1 is the current text, v2 the D-02 rewrite under evaluation. Applies from the next turn, which rereads the whole prompt once.",
-		values: { v1: "use the standard system prompt", v2: "use the experimental rewritten system prompt" },
+			"Main-agent system prompt text: v2 is the default, v1 the longer text before it. Applies from the next turn, which rereads the whole prompt once.",
+		values: { v1: "use the longer earlier system prompt", v2: "use the default system prompt" },
 	},
 	models: {
 		label: "Model tiers",

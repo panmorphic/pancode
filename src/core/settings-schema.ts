@@ -1715,7 +1715,7 @@ export const SETTINGS_SCHEMA = {
 			fields: {
 				// The main prompt is recompiled at the next turn, so its prefix is read again once; a worker reads it per
 				// dispatch.
-				profile: { check: oneOf(["v1", "v2"]), default: "v1", kind: "nextTurn", flags: ["menu", "portable"] },
+				profile: { check: oneOf(["v1", "v2"]), default: "v2", kind: "nextTurn", flags: ["menu", "portable"] },
 			},
 		},
 		// A model's tier settles once per process, so hooks and template variants never change under a running
