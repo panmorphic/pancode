@@ -986,14 +986,23 @@ export function createTurnContextAutoCompact(
 			compaction.compactionTokens = undefined;
 			compaction.compactionNotice = undefined;
 			compaction.compactionConclusion = "No useful reduction available";
+			// `/context compact` runs between turns. A forced pass inside one is the turn's own (`self_compact`), and the model
+			// must not read it back as an operator action.
+			const byOperator = trigger === "force" && state.activeUserTurnId === null;
 			compaction.compactionOperation = createContextOperation(
 				{
 					kind: "compaction",
 					sessionId: originSession ?? null,
 					cwd: operationCwd,
-					origin: trigger === "force" ? "operator" : "automatic",
+					origin: byOperator ? "operator" : "automatic",
 					reason:
-						trigger === "auto" ? "automatic threshold" : trigger === "overflow" ? "request overflow" : "manual request",
+						trigger === "auto"
+							? "automatic threshold"
+							: trigger === "overflow"
+								? "request overflow"
+								: byOperator
+									? "manual request"
+									: "requested by the turn",
 				},
 				(event) => {
 					if (ownershipChanged()) return;
@@ -1466,7 +1475,7 @@ export function createAutoCompactSummary(
 			decision.measure(compaction.compactionTokens.after);
 		};
 		// A failed overflow summary counts too, so later automatic folds stop paying a broken summarizer; overflow
-		// recovery and /compact still run while paused. Only an operator's /compact stays out of the count.
+		// recovery and /compact still run while paused. Only `/compact` and `self_compact` stay out of the count.
 		const countAutomaticFailure = (): void => {
 			if ((!force || trigger === "overflow") && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
 				deps.emitNotice(
