@@ -121,7 +121,6 @@ export function extendsSnapshot(prior: ReadonlyArray<SessionEntry>, next: Readon
 function noteAnchors(entry: SessionEntry, anchors: Set<string>): void {
 	if (entry.parentTurnId !== null) anchors.add(entry.parentTurnId);
 	if (entry.kind === "label") anchors.add(entry.targetTurnId);
-	if (entry.kind === "sessionInfo" && entry.targetTurnId !== undefined) anchors.add(entry.targetTurnId);
 	if (entry.kind === "compactionSummary" && entry.firstKeptTurnId.length > 0) anchors.add(entry.firstKeptTurnId);
 }
 
@@ -276,7 +275,6 @@ function resolveLeafMessage(
 
 function sidecarAnchorTurnId(entry: SessionEntry): string | null {
 	if (entry.kind === "label") return entry.targetTurnId;
-	if (entry.kind === "sessionInfo") return entry.targetTurnId ?? entry.parentTurnId;
 	if (entry.kind === "compactionSummary" && entry.firstKeptTurnId.length > 0) return entry.firstKeptTurnId;
 	return entry.parentTurnId;
 }
@@ -305,8 +303,8 @@ function sidecarAnchorTurnId(entry: SessionEntry): string | null {
  * layers its own, stricter compaction gate on top of this function, because
  * a fork represents a snapshot frozen at one moment and a compaction written
  * after that moment did not exist at the fork point even when its anchor
- * turn is an ancestor. A `sessionInfo` entry with no `targetTurnId` is a
- * session-wide fact (e.g. a rename), not scoped to any branch or moment, so
+ * turn is an ancestor. A `sessionInfo` entry is a
+ * session-wide fact (a rename), not scoped to any branch or moment, so
  * it is always kept.
  */
 export function entryBelongsToPath(
@@ -316,7 +314,7 @@ export function entryBelongsToPath(
 ): boolean {
 	if (entry.kind === "message") return pathIds.has(entry.turnId);
 	if (entry.kind === "label") return pathIds.has(entry.targetTurnId);
-	if (entry.kind === "sessionInfo") return entry.targetTurnId === undefined || pathIds.has(entry.targetTurnId);
+	if (entry.kind === "sessionInfo") return true;
 	if (entry.kind === "compactionSummary" && entry.firstKeptTurnId.length > 0 && pathIds.has(entry.firstKeptTurnId)) {
 		return true;
 	}

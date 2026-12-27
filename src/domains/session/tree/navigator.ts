@@ -13,14 +13,12 @@ import type { ResolvedLabel } from "./manager.js";
 
 /**
  * Node kinds the navigator renders. The turn tree derived from `current.jsonl`
- * records turn kinds only, so the
- * two structural events a session can carry, a compaction and a returned-from
- * branch, live in the ledger as `compactionSummary` / `branchSummary` entries.
- * They are the two moments a reader most needs to see in the tree, so the
- * snapshot admits them as node kinds and the builder links them by their
+ * records turn kinds only, so a compaction lives in the ledger as a
+ * `compactionSummary` entry. It is the moment a reader most needs to see in the
+ * tree, so the snapshot admits it as a node kind and the builder links it by its
  * recorded parent turn.
  */
-export type TreeNodeKind = SessionTreeNode["kind"] | "compaction" | "branch";
+export type TreeNodeKind = SessionTreeNode["kind"] | "compaction";
 
 /** A tree node the snapshot builder accepts: a persisted turn node or a ledger-derived structural node. */
 export interface TreeInputNode {

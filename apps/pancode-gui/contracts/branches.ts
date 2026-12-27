@@ -22,10 +22,7 @@ export const TreeNodeKind = Type.Union([
 	Type.Literal("assistant"),
 	Type.Literal("tool_call"),
 	Type.Literal("tool_result"),
-	Type.Literal("system"),
-	Type.Literal("checkpoint"),
 	Type.Literal("compaction"),
-	Type.Literal("branch"),
 ]);
 export type TreeNodeKind = Static<typeof TreeNodeKind>;
 

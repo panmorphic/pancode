@@ -47,23 +47,16 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 			continue;
 		}
 		if (entry.kind === "bashExecution" && entry.excludeFromContext) continue;
-		if (
-			entry.kind !== "message" &&
-			entry.kind !== "bashExecution" &&
-			entry.kind !== "branchSummary" &&
-			entry.kind !== "skillActivation"
-		)
-			continue;
+		if (entry.kind !== "message" && entry.kind !== "bashExecution" && entry.kind !== "skillActivation") continue;
 		if (entry.kind !== "message") {
-			// Skill and branch context is protected elsewhere and never observation-covered.
-			if (entry.kind === "skillActivation" || entry.kind === "branchSummary") complete = false;
+			// Skill context is protected elsewhere and never observation-covered.
+			if (entry.kind === "skillActivation") complete = false;
 			if (entry.kind === "bashExecution" && (entry.cancelled || entry.truncated)) complete = false;
 			refs.push(entry.turnId);
 			if (pending.size === 0) flush();
 			continue;
 		}
 		const projection = projectMessage(entry);
-		if (projection === null) continue;
 		const payload = object(entry.payload);
 		if (
 			(entry.role === "user" || entry.role === "assistant") &&

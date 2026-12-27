@@ -25,11 +25,11 @@ interface ProtectionHorizon {
 
 /**
  * What starts a turn, in the sense the protection horizon counts. A local `!`
- * bash execution and a branch summary both open a new stretch of work the same
- * way an operator message does.
+ * bash execution opens a new stretch of work the same way an operator
+ * message does.
  */
 export function isTurnStart(entry: SessionEntry): boolean {
-	if (entry.kind === "bashExecution" || entry.kind === "branchSummary") return true;
+	if (entry.kind === "bashExecution") return true;
 	return entry.kind === "message" && entry.role === "user";
 }
 

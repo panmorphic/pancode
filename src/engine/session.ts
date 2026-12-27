@@ -135,7 +135,7 @@ export interface PancodeTurnRecord {
 	id: string;
 	parentId: string | null;
 	at: string;
-	kind: "user" | "assistant" | "tool_call" | "tool_result" | "system" | "checkpoint";
+	kind: "user" | "assistant" | "tool_call" | "tool_result";
 	payload: unknown;
 }
 
@@ -738,14 +738,7 @@ function readMetaFile(path: string): PancodeSessionMeta {
 	return result.meta;
 }
 
-const TURN_KINDS: readonly PancodeTurnRecord["kind"][] = [
-	"user",
-	"assistant",
-	"tool_call",
-	"tool_result",
-	"system",
-	"checkpoint",
-];
+const TURN_KINDS: readonly PancodeTurnRecord["kind"][] = ["user", "assistant", "tool_call", "tool_result"];
 
 function treeFromFileEntries(fileEntries: ReadonlyArray<unknown>): SessionTreeNode[] {
 	const nodes: SessionTreeNode[] = [];
