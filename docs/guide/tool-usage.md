@@ -1,30 +1,14 @@
 # Tool Usage Reference
 
-Operational reference for agents and operators. Sections summarize each tool's arguments, boundaries, outputs, and core workflow; schemas and implementation live in `src/tools/` and linked source files. Retrieve a section through `gateway(op="call", capability="pancode_docs", args={query: ...})`.
+What each tool takes, does and refuses. The schemas are in `src/tools/`; `gateway(op="describe", capability="<name>")` prints one.
 
 ## Quick start
 
-You never call these tools yourself. Ask in plain words, and the agent picks
-the tool:
+You never call these tools yourself. Ask in plain words, and the agent picks the tool.
 
-- A main session starts with `read`, `bash`, `edit`, `write`, `grep`,
-  `code_nav`, `context`, `gateway`, `verify`, `ask_user`, `finish`, `tasks`,
-  `dispatch`, `monitor` and `steer` attached (when dispatch is wired), plus
-  `terminal` and `decide` in an interactive terminal session, `page_operator`
-  while `/attach` admits `approver` or `pair`, `consult` when `routes.decide`
-  is bound at startup, and `memory_note` when the session starts with
-  `context.memory.surfaces.lessons` set to `agent` or `side` (the default).
-  Everything else is one `gateway` call away.
-- To limit what the agent may use, start it with
-  `pancode --allow-tools read,grep,find,ls`; `--delegate-tools` limits its
-  workers. See
-  [Operator tool allowlists](commands-and-modes.md#operator-tool-allowlists-in-interactive-sessions).
-- A cut result ends with one notice that says how much was shown and how to
-  read the next part.
-- `/views` browses what the tools produced: the transcript, tool output, finished
-  runs and evidence. A cut result stays readable there in full.
-- What a call may do without asking is in
-  [Sandbox and safety](sandbox-and-safety.md).
+- To limit what the agent may use, start it with `pancode --allow-tools read,grep,find,ls`; `--delegate-tools` limits its workers. See [Operator tool allowlists](commands-and-modes.md#operator-tool-allowlists-in-interactive-sessions).
+- `/views` shows what the tools produced: the transcript, tool output, finished runs and evidence. A result that was cut for the model stays readable there in full.
+- What a call may do without asking is in [Sandbox and safety](sandbox-and-safety.md).
 
 ## The tool surface at a glance
 
@@ -33,168 +17,27 @@ the tool:
 | Read and search the workspace | [`read`](#read-page-through-a-file-with-offset-limit-and-tail), [`grep`](#grep-search-file-contents-with-ripgrep), [`find`](#find-locate-files-and-directories-by-glob-pattern), [`ls`](#ls-list-one-directory), [`count`](#count-words-lines-and-bytes-of-one-file), [`code_nav`](#codenav-navigate-the-codemap) |
 | Change the workspace | [`edit`](#edit-exact-text-replacements-in-one-file), [`write`](#write-create-or-overwrite-a-whole-file), [`bash`](#bash-run-a-shell-command), [`run_script`](#runscript-stream-a-scientific-processing-step-to-disk), [`store`](#store-keep-results-and-datasets-outside-the-working-tree) |
 | Prove something works | [`verify`](#verify-run-declared-verification-checks), [`evidence`](#evidence-inspect-canonical-evidence-and-trust-status), [`limitation`](#limitation-record-what-a-turn-could-not-verify), [`finish`](#finish-declare-how-the-turn-ended) |
-| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
-| Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memorynote-keep-a-note-for-later-sessions) |
+| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`job`](#bounded-main-runner-jobs), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
+| Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memorynote-keep-a-note-for-later-sessions), [`memory_recall`](#memoryrecall-search-task-lesson-and-note-memory), [`scratchpad`](#scratchpad-panoss-per-repository-working-scratchpad) |
 | Look things up | [`gateway`](#gateway-discover-and-call-secondary-capabilities), [`pancode_docs`](#pancodedocs-retrieve-bundled-documentation-through-the-gateway), [`pancode_hub`](#pancodehub-inspect-the-component-catalog-through-the-gateway), [`context`](#context-workspace-skill-activation-and-recall), [`git`](#git-typed-inspection-staging-and-commits), [`data`](#data-inspect-structured-files-through-the-gateway) |
-| Reach outside the machine | [`web_read` and `web_fetch`](#webread-and-webfetch-read-web-pages-or-make-full-http-requests), [`credential_present`](#credentialpresent-check-environment-or-file-for-a-credential-key), [`fleet_transfer`](#fleettransfer-copy-files-between-fleet-hosts) |
+| Reach outside the machine | [`web_read` and `web_fetch`](#webread-and-webfetch-read-web-pages-or-make-full-http-requests), [`browser`](#browser-drive-a-headless-browser-session), [`credential_present`](#credentialpresent-check-environment-or-file-for-a-credential-key), [`fleet_transfer`](#fleettransfer-copy-files-between-fleet-hosts) |
 | Talk to the operator | [`ask_user`](#askuser-host-owned-operator-interviews), [`page_operator`](#pageoperator-push-a-short-alert-to-attached-operators), [`report`](#report-draft-a-pancode-report-for-the-operator) |
 | Configure and manage the session | [`configure_pancode`](#configurepancode-propose-pancode-settings-and-connections-with-an-approved-diff), [`restart_session`](#restartsession-restart-onto-a-rebuilt-pancode-checkout), [`self_compact`](#selfcompact-save-a-handoff-note-and-compact-context), [`vision`](#vision-ask-the-configured-vision-model-about-an-image), [`consult`](#consult-ask-a-fast-decision-model) |
 
-Cross-cutting behavior that applies to every tool is in
-[Observation envelope](#observation-envelope-truncation-notices-offload-next-hints-and-the-turn-budget),
-[Search scope](#search-scope-read-ls-grep-and-find-outside-the-workspace) and
-[Placement, plane and policy per tool](#placement-plane-and-policy-per-tool).
-
-Tool registration and argument normalization are owned by [agent-tools.ts](../../src/tools/agent-tools.ts) and each tool's `ToolSpec`.
-
 ## gateway: discover and call secondary capabilities
 
-Main PanCode sessions attach a compact coordinator surface: `read`, `bash`, `edit`,
-`write`, `grep`, `code_nav`, `context`, `gateway`, `verify`, `ask_user`, `finish`
-and `tasks`, plus `dispatch`, `monitor` and `steer` when delegation is wired,
-`terminal` and `decide` in an interactive terminal session, `page_operator`
-while an attach host admits `approver` or `pair`, `consult` when `routes.decide`
-is bound at startup, and `memory_note` when the session starts with
-`context.memory.surfaces.lessons` set to `agent` or `side`. The gateway supplies every other capability on demand. Workers keep their admitted recipe surfaces, including direct
-execution and observation tools. Ordinary dispatch has a compact attached
-schema; `gateway(op="describe", capability="dispatch")` returns the full
-canonical schema in `parameters`, including the top-level fields the compact
-attached schema omits, such as `candidates`, `judge`, `members` and `review`,
-with an authority note confirming that every listed field is a top-level
-argument of the direct dispatch call.
-The attached schema accepts `tasks` arrays with
-string assignments, task objects, or both; canonical validation still checks every
-call. PanCode handles trivial local changes directly when delegation adds no value and
-delegates substantial work or explicit delegation requests.
-
-One gateway provides `find`, `describe`, `call`, and `chain`. Source: [index.ts](../../src/tools/gateway/index.ts).
+`gateway` reaches every tool that has no attached schema: the builtins marked `gateway` in [the placement table](#placement-plane-and-policy-per-tool), extension tools and MCP servers. A tool that is attached is called directly; `op="call"` on one is refused, except `dispatch`, which is forwarded. Source: [index.ts](../../src/tools/gateway/index.ts).
 
 | Argument | Contract |
 | --- | --- |
-| `op` | Required: `find`, `describe`, `call`, or `chain`. |
-| `query` | Optional task vocabulary or exact capability name for find; matches rank by relevance. |
-| `limit`, `offset` | Find pages: default 12 entries, maximum 300; follow `nextOffset`. |
-| `capability` | Required for describe/call; capability name. |
-| `args` | Validated inner-tool arguments for call. |
-| `server` | Find one MCP server. |
-| `refresh` | Find only; explicitly connect and refresh the named server. |
-| `steps` | Chain: 1–16 operations, each with `capability`, `args` (an object or a JSON-object string), and optional `id` and `after:[ids]`. Ids must be unique. Only a step that another step names in `after` or a `$from` reference needs an `id`; every other step may omit it and gets a positional id, `s1`, `s2`, ... by its place in the list, or `s<n>_2` when an explicit id or a reference already uses `s<n>`. A positional id cannot be referenced: an `after` or `$from` naming an id no step declares is refused as `steps[i] depends on unknown step id "<id>"`. A shape error names the field as `steps[i].<field>`. |
-
-`find` returns bounded pages within 32 KiB, including required argument names and bounded validated argument examples for registered capabilities. A first-page `find` whose query names a gateway capability exactly also returns, as `described`, what `describe` would answer, so the call needs no describe round trip; a recorded MCP catalog entry is described from the catalog without launching its server. Startup capability guidance also includes a bounded argument cue and example. `describe` returns schema, usage, and
-authority notes; `call` validates against the live schema and runs under the
-capability's own authority. When a rejection names unknown fields that sit beside an
-object argument, it reads the capability's schema: a field the nested schema declares
-is named as belonging inside that object, and any other such field gets the advice to
-move it there if it belongs inside. That line comes before the echoed arguments. Direct tools are called directly, or included as
-steps in a chain. Describing `gateway` returns composition syntax; describing
-`dispatch` returns its full schema even though it is attached.
-
-| Placement | Tools |
-| --- | --- |
-| Direct in main sessions | read, bash, edit, write, grep, code_nav, context, gateway, verify, ask_user, finish, tasks; dispatch, monitor and steer when wired; terminal and decide in an interactive terminal session; page_operator while `/attach` admits `approver` or `pair`; consult when `routes.decide` is bound; memory_note when the session starts with `context.memory.surfaces.lessons` set to `agent` or `side` |
-| Gateway in main sessions | Every other wired builtin, including find, ls, count, run_script, ledger, agents, limitation, self_compact, and (in headless/ACP) terminal and decide |
-| Direct in workers | The builtins that `TOOL_PLACEMENT` marks direct and the recipe admits. `find`, `ls` and `count` move behind the gateway when the worker's surface admits `bash`. See its discovered tools rather than assuming the main surface |
-| Gateway when trusted/installed | `extension_<id>__<name>`, `mcp_<id>__<tool>`, and `mcp_<id>__:list_resources` and `mcp_<id>__:read_resource` for a server that declares resources. An extension tool its manifest lists in `runtime.promote` is attached directly instead, and the gateway refuses that name |
-
-`find`, `ls` and `count` sit behind the gateway on any surface that admits `bash`, because bash already runs `find`, `ls` and `wc` as recognized commands on workspace paths (`SHELL_COVERED_TOOLS` in [tool-surface.ts](../../src/core/tool-surface.ts)). A surface without `bash` keeps them attached, and an explicit placement on a registered spec wins over that rule.
-
-Capabilities that the gateway directory implements itself, and the other gateway-placed builtins:
-
-| Capability | Arguments | Reference |
-| --- | --- | --- |
-| `pancode_docs` | `query` (omit to list the corpus), `limit` | [pancode_docs](#pancodedocs-retrieve-bundled-documentation-through-the-gateway) |
-| `pancode_hub` | `query`, `kind`, `ref`, `limit`, `offset` | [pancode_hub](#pancodehub-inspect-the-component-catalog-through-the-gateway) |
-| `data` | `op` is `inspect`, `select`, `validate` or `stats`, plus format, window, table query (`where`, `group_by`, `aggregates`, `order_by`, `date_format`, `table`) and hyperslab arguments | [data](#data-inspect-structured-files-through-the-gateway) |
-| `store` | `op` is `tags`, `create`, `list`, `stat`, `get`, `put`, `note` or `remove`, with `tag`, `blob` (or `ref: "<tag>:<blob>"`), `path`, `pattern`, `offset`, `limit`, `description`, `class`, `note` and `derived_from` | [store](#store-keep-results-and-datasets-outside-the-working-tree) |
-| `browser` | `op` is `open`, `attach`, `run`, `look`, `serve` or `close`, with `url`, `endpoint`, `page`, `viewport`, `allow_hosts`, `script`, `file`, `timeout_ms`, `target`, `snapshot`, `screenshot`, `full_page`, `command`, `ready`, `cwd`, `stop` and `hermetic` | [browser](#browser-drive-a-headless-browser-session) |
-| `fleet_transfer` | `from` and `to`, each `<host>:<path>` | [fleet_transfer](#fleettransfer-copy-files-between-fleet-hosts) |
-| `artifact`, `web_read`, `web_fetch`, `git`, `evidence`, `credential_present`, `vision`, `configure_pancode`, `report`, `job`, `memory_recall`, `agents` | Each tool's own schema | The tool's own section |
-| `detail` | `ref`, optional `offset` | [Reading a stored detail](#reading-a-stored-detail) |
-| `extension_<id>__<name>` | The tool's schema, from an extension command tool or an api 2 runtime tool | [Extensions](harness-extensions.md) |
-| `mcp_<id>__<tool>` | The MCP server tool's schema | The MCP paragraphs below |
-| `mcp_<id>__:list_resources`, `mcp_<id>__:read_resource` | `query` (optional filter); `uri` | [MCP resources and prompts](#mcp-resources-and-prompts) |
-
-Gateway adds no authority: inner safety, skills, approvals, action class,
-cancellation, shaping, and evidence still apply. An ordinary gateway call counts
-once; a chain counts its wrapper and each child attempt against the call budget.
-`details.capability` identifies an ordinary call's inner tool. See
-[tool-surface.ts](../../src/core/tool-surface.ts) for placement. Workers need an admitted
-gateway and an allowed capability. A worker reaches only the exact
-`mcp_<id>__<tool>` capabilities its recipe names, each owned by an
-operator-trusted server; admission resolves them before launch, and the worker
-starts a server only while its declaration digest still matches.
-
-Chains form a dependency graph. Inside arguments,
-`{"$from":"inspect","path":["json","value"]}` selects a previous step's
-decoded JSON value and adds a dependency. `output` selects text; `details`
-selects result metadata. References select data without evaluating code.
-Independent read-class tools declaring parallel execution run up to four at
-once; context, mutations, commands, unknown MCP operations, and tools with
-dynamic safety projections serialize. All children pass ordinary admission.
-
-Results are plain text: a `Chain <status>` line (`complete`, `paused`, or
-`failed`) with settled and pending step ids, the boundary that stopped
-scheduling, then each settled step's raw output under
-`### step <id> (<capability>): <kind>`. Failure, cancellation, a loaded skill, an interview, or a terminal
-result stops scheduling new work. In-flight reads finish. Do not repeat completed
-writes when continuing. Skill instructions and operator answers return to the
-model before dependent work. If a read reveals an unforeseen interview need,
-PanCode first reasons from the evidence and formulates the interview; the chain
-executor does not invent questions. `self_compact` is a standalone gateway call,
-never a chain step or a sibling in a tool batch, and `finish` is never a chain step.
-
-`details.chainResults` lists each settled step with its executed `args`, its
-result and its own admission verdict. A step whose `$from` reference cannot be
-resolved settles as a failure that never ran: its entry carries `bindingError`
-and the unresolved `requestedArgs` instead of `args`, so receipts, run effects
-and ledger expansion count nothing for it, while displays still show it as a
-failed step. Every settled step is judged as the capability it ran: its reads
-and grep lines ground a worker's citations, its writes and checks count as run
-effects, and a step the tool-call cap refused ends a worker run as cap-exhausted,
-exactly as the direct call would. A step whose output the chain cut to its share
-of the aggregate grounds only the lines the model saw. The loop guard likewise
-judges each step as its capability; the chain wrapper's own completion never
-resets a step's stagnation or repeat history.
-
-Use dispatch `tasks` with `mode="parallel"` or `mode="pipeline"` for agent
-composition. Load each skill at its workflow step through the context capability,
-then apply its instructions and restrictions. The shared composition principle
-is dependency order, with a reasoning boundary wherever the next action requires
-new interpretation.
-
-MCP metadata is read from a recorded catalog; `find`/`describe` do not launch a server. Only `call` or `find(server=..., refresh=true)` connects, and refresh requires one named server; refresh/server filters are refused on restricted tool surfaces. A normal named-server find filters cached metadata. Untrusted project servers are not launched; trust with `pancode mcp trust <id>` or `/mcp trust <id>`. Trust is re-read each session and is never inferred from a catalog.
-
-| Catalog state | Meaning |
-| --- | --- |
-| `live` | Listed by this session's connection; status connected. |
-| `cached` | Recorded metadata; status trusted, no process running. |
-| `missing` | No usable catalog; nothing launched; result gives a remedy. |
-
-Stale/failed/untrusted servers expose no catalog. Calls validate against the live schema, so stale tools fail. Catalogs are project/declaration scoped snapshots; listings capped at 500 tools or 100 pages remain marked incomplete. A catalog is used for 24 hours. A `2026-07-28` server's smallest `ttlMs` across its discover result and `tools/list` pages, where an absent `ttlMs` counts as 0, marks the catalog stale once it passes: find, describe and `pancode mcp list` still show its tools, labelled `catalogStale` with the refresh command, and the server's next connection lists them again. A server's `instructions` (at most 2 KiB) are recorded with its catalog and shown, labelled as the server's own words, in a find naming that server, in describe of its capabilities, and in `pancode mcp test` and `pancode mcp list`; they never enter the system prompt. During a session a `tools/list_changed` notification marks the server's tools stale and the next discovery or call lists them again. For IDs containing `__`, the longest declared server prefix owns the capability name; ambiguous shorter-server tools are unregistrable.
-
-MCP results require a content array and optional boolean `isError`; `structuredContent` may be any JSON value. When the tool's listing declared an `outputSchema`, the structured result is checked against it, and a result that does not match is withheld and reported as an error naming where it differs; a schema that references anything outside itself is not fetched, and that result is reported as uncheckable. Source block rendering is bounded at 1 MiB (`DEFAULT_RESULT_TEXT_BYTES`) with an in-band truncation marker, and what reaches the model, including notices, framing and single `gateway(op="call")` wrapping, is bounded by `context.toolResultMaxBytes` (default 65,536 bytes, minimum 4,096); results that include images also share the turn's observation pool reservation (`min(context.toolResultMaxBytes, reservation)` across text, notices and base64 image bytes). When oversize retained text is truncated, the omitted bytes are saved to a scratch file when possible with a preview and retrieval pointer; bytes omitted by the 1 MiB renderer are not retained in that file. Audio blocks and embedded binary resources up to 10 MiB of base64 are written whole to the offload directory, and larger ones are described by type and size without writing their bytes. Empty content with structured data renders bounded JSON. A call reports its server's `notifications/progress` on the operator's card while it runs, at most four times a second; the call's timeout still bounds it. Numeric source tokens are retained in evidence; values not representable by JavaScript numbers use `{"$literal":"<source token>"}` in JSON-safe structured content.
-
-An MCP server may ask the operator for input during a call ([elicitation.ts](../../src/domains/mcp/elicitation.ts)). PanCode declares `elicitation` (`form` and `url`) only where a person answers: the attended TUI, and an ACP client that opted in with `pancode/elicitation`. `pancode run`, dispatched workers, `pancode mcp` and ACP clients without the opt-in declare nothing, so a server must not ask them. A `2026-07-28` server asks through `input_required`: each `elicitation/create` entry is put to the operator and the call is retried with `inputResponses` under the same keys and the `requestState` echoed unchanged, at most 8 rounds; the time the operator spends answering does not count against the call's timeout, and an ACP client's prompt ends at the window it negotiated (else the approval window), as an unanswered cancel. A task in `input_required` is answered with `tasks/update`, each request key once. An entry for any other method, such as `sampling/createMessage`, fails the call with a protocol error naming the server. A `2025-11-25` server's `elicitation/create` request gets the same prompt, an undeclared mode gets `-32602`, and a `-32042` URL-required error shows each link and retries the call once after Retry or the server's `notifications/elicitation/complete`; a second `-32042` is the tool error. A form names the server and its message, prefills defaults, and offers a review of every value before Accept, Decline or Cancel; values are checked against the server's schema before they are sent. A form that is not the flat shape MCP allows, or whose field names a password, token or key, is declined without asking, and the reason is sent to the server and given to the model. A link shows its full URL, its registrable domain, and a warning when the host is punycode, mixes scripts or is plain http on this machine; nothing opens before the operator consents, and the system browser opens it. After consent a call that waits shows Retry and Cancel until the operator finishes in the browser; the same link asked again in that call goes straight to that card. A declined or cancelled request is sent to the server, and the model's result starts with a line saying the operator declined or cancelled it. The result's details record the server, tool, mode and action of each request, never the values.
-
-A failed call names its cause and the next step, in the model's tool result and on the operator's card ([mcp-capabilities.ts](../../src/tools/gateway/mcp-capabilities.ts)). A JSON-RPC error answer keeps its code and carries the server's own explanation (`data.detail` or a string `data`, redacted and clipped to 2 KiB); invalid params asks for corrected arguments; method not found, not found (`-32002`) and an invalid-params answer naming an unknown tool point to `gateway(op="find", server="<id>", refresh=true)`; a missing required client capability (`-32021`) names the capabilities the server asked for and says PanCode does not offer them; and any other refusal says the same call gets the same answer. A `2026-07-28` server that answers any request with an unsupported protocol version (`-32022`) is closed, and its next start negotiates the revision again. A server that exits mid-call reports its exit code or signal and its last stderr lines, and the next call starts it again. A timeout names the server's `timeoutMs` setting when the operator can raise it, and a protocol break says to report it rather than retry. A call to a server that is not connected names its failure and `pancode mcp test <id>`, which starts the server outside the session to show why it fails. A remote server that needs a sign-in, or whose sign-in can no longer be refreshed, is marked `needs-auth`, and the call names `pancode mcp login <id>`. A session, a headless run or a worker never starts a sign-in itself. A call refused for `insufficient_scope` names the scopes the server asked for, which the next sign-in requests ([OAuth sign-in](configuration-reference.md#sign-in-to-a-remote-mcp-server-with-oauth)).
-
-#### MCP file arguments (experimental)
-
-A `2026-07-28` server that offers the experimental MCP files extension (`io.modelcontextprotocol/files`) can take files from a call and return files with its result ([files.ts](../../src/domains/mcp/files.ts), [mcp-files.ts](../../src/tools/gateway/mcp-files.ts)). A tool argument whose schema is an object marked `x-mcp-file`, or an array of them, is shown to the model as a file path: a host path resolved against the session cwd, or `store:<tag>:<blob>`. A tool whose file arguments PanCode cannot fill is still listed, and its description says why PanCode sends it no files. A server that does not offer the extension is called exactly as before.
-
-Sending a file is outward exposure. Each path, and the file it resolves to, is judged as a `read` of that path, so secret and zero-access paths are refused in every mode and a worker reads only inside its read scope. A call that names a file is judged at least `execute` even when its tool is classed `read`, the approval card adds one line per file, `sends <path> (<size>) to mcp server <id> and storage it names`, and each file's labels join the flow check against the server's destination. A file must be a regular file within its argument's `maxSize` and `accept`, at most 10 files and 100 MiB per call.
-
-Files go inline while the call's total stays within the server's `maxInlineBytes`; the rest are sent without their bytes. When the server answers `upload_required`, PanCode uploads them to the targets it names and sends the call again once with its `requestState`. A `path` target resolves under the server's own address. A `url` target must be https on a public address, or an origin listed in the server's `fileTargets` ([configuration](configuration-reference.md#add-an-mcp-server)); an unlisted target is refused while an HTTP(S) proxy is set, and each target's origin is its own destination for the flow check. Every target is checked before any byte moves, and one refused target fails the call as not run. A redirect, `401` or `403` fails the transfer, and nothing is sent again except a `PUT` after a network error or a `5xx`, twice at most. The server's credential, its sign-in or its `headers` Authorization, goes only to targets on the server's own origin. Out-of-band uploads and downloads need the server's network grant in a fleet worker; without it a worker sends inline files only.
-
-A result whose `_meta` offers files has each one fetched, checked against its size and digest, and saved with a random prefix and mode `0600` in `mcp-files/` of the session's scratch directory under the state directory: at most 10 files, 256 MiB and about five minutes per result. The result names each saved path and labels its content the server's. A file that fails a check is removed and listed as not downloaded. Target URLs, headers, form fields and `requestState` never reach the model, the transcript or the logs; an error names at most the storage origin. The extension has been exercised against a local server only.
-
-#### MCP resources and prompts
-
-A trusted server that declares the `resources` capability gets two gateway capabilities, both class `read`: `mcp_<id>__:list_resources` lists its resources and resource templates (uri, name, mime type, size; MCP Apps `ui://` views are left out; at most 500 entries, marked incomplete beyond that), with an optional `query` that filters by uri, name or title, and `mcp_<id>__:read_resource` reads one by `uri`. The `:` keeps the two names apart from every tool a server can list. Each is called like any MCP capability, `gateway(op="call", capability="mcp_<id>__:read_resource", args={"uri": "..."})`, and needs the server trusted and its tool surface approved; a worker uses them only when its recipe names them. A read that a read-only turn makes never starts an execute-class server. Large text is offloaded with a preview, binary contents with their mime type and size, and images are attached. A resource the server does not have (`-32602` or `-32002`) names the uri and the list capability. A tool result's `resource_link` block is shown with its uri and the read capability that follows it, or with why the server cannot be read.
-
-Resources are also operator syntax. `@<id>:<uri>` in the composer, ACP and `pancode run` reads the resource and puts its text in the turn inside `<mcp_resource server="<id>" uri="<uri>">`, bounded at 64 KiB per resource and 8 mentions per message; an image under 4.5 MiB is attached. A read that fails is noted by uri in the turn, never dropped. In the composer `@<id>:` completes the server's resources and templates, and a template's `{variables}` complete through the server's `completion/complete` when it declares completions.
-
-A server that declares `prompts` gets one slash command per prompt, `/<id>:<prompt> [args]`. The list comes from the recorded catalog, so the command is offered before the server runs; invoking it starts the server. Arguments are `name=value` or positional, and a prompt with one argument takes the whole rest of the line. The server's messages become one operator turn inside `<mcp_prompt server="<id>" name="<prompt>">` (256 KiB at most), with a transcript note naming the prompt; assistant messages are marked `[assistant]`. A prompt the server refuses or cannot give is reported and nothing is sent. A prompt template with the same name wins. Server text is never read for `@` mentions or slash commands, and names and descriptions shown in menus are single lines with framing neutralized. A recorded prompt list older than the server's `ttlMs` is still offered and labelled stale. While a server is connected its `notifications/resources/list_changed` and `notifications/prompts/list_changed` mark the lists for relisting; PanCode does not subscribe to single resources. `pancode mcp list` and `/mcp` show each server's recorded resource, template and prompt counts, and `pancode mcp test <id>` lists them live.
+| `op` | Required: `find`, `describe`, `call` or `chain`. |
+| `query` | `find`: task words or an exact capability name. |
+| `limit`, `offset` | `find`: page size, default 12, maximum 300; continue with `nextOffset`. |
+| `server` | `find`: only this MCP server. |
+| `refresh` | `find`: connect the server named in `server` and list it live. |
+| `capability` | `describe` and `call`: the capability name, at the top level. |
+| `args` | `call`: the capability's own arguments. |
+| `steps` | `chain`: 1 to 16 steps. |
 
 ```text
 gateway(op="find", query="data")
@@ -203,108 +46,189 @@ gateway(op="call", capability="data", args={op: "inspect", path: "results.csv"})
 gateway(op="find", server="analysis", refresh=true)
 ```
 
+`find` returns name, action class and required arguments per capability, within 32 KiB. A query that is exactly a capability name also returns its description as `described`, so no `describe` call is needed. `describe` returns the schema, examples and authority notes; for `dispatch` it returns the full schema, of which the attached one is a compact subset.
+
+`call` adds no authority. The capability runs under its own name, action class, approvals and audit row, and `details.capability` names it.
+
+A worker reaches a gateway capability only when its recipe admits it, MCP tools by their exact `mcp_<id>__<tool>` name.
+
+| Capability name | What it is |
+| --- | --- |
+| `extension_<id>__<name>` | A tool of an installed extension. One listed in the manifest's `runtime.promote` is attached directly instead. See [Extensions](harness-extensions.md). |
+| `mcp_<id>__<tool>` | A tool of an MCP server. |
+| `mcp_<id>__:list_resources`, `mcp_<id>__:read_resource` | [Resources](#mcp-resources-and-prompts) of an MCP server that declares them. |
+
+### gateway chain: several steps in one call
+
+`gateway(op="chain", steps=[...])` runs up to 16 steps in dependency order. Each step has `capability` and `args`, and optionally `id` and `after: [ids]`. An attached tool may be a step; `gateway`, `finish` and `self_compact` may not.
+
+- `{"$from":"inspect","path":["json","value"]}` inside `args` takes a value from step `inspect` and makes it a dependency. The path starts with `json` (decoded output), `output` (text) or `details`.
+- An id is needed only on a step another step names. Ids are unique and match `[a-z][a-z0-9_-]{0,31}`; other steps get `s1`, `s2` and so on, which cannot be referenced.
+- Independent read-class tools that allow parallel execution run up to four at once. Everything else runs one at a time.
+- Every step passes its own admission and counts against the turn's tool-call limit, as does the chain call.
+- A failure, a cancellation, a loaded skill, an interview or a terminal result stops new steps. The result starts `Chain complete`, `Chain paused` or `Chain failed`, names the pending steps, then shows each settled step under `### step <id> (<capability>): <kind>`. Do not repeat completed writes when you continue.
+- All step outputs together are cut to 32 KiB; a cut step ends with `[chain output truncated]`.
+
+For several agents use `dispatch` with `mode="parallel"` or `mode="pipeline"`, not a chain.
+
+### MCP servers: trust, catalog and when a server starts
+
+An MCP server runs only after `pancode mcp trust <id>` or `/mcp trust <id>`. `find` and `describe` answer from the recorded catalog, so they normally start nothing. A server starts for a `call`, for `find` with `refresh=true`, and for a `find` that names a trusted server with no catalog yet.
+
+| Catalog state | Meaning |
+| --- | --- |
+| `live` | Listed by this session's connection. |
+| `cached` | Recorded earlier; no process is running. |
+| `missing` | No usable catalog; the result gives the command that lists it. |
+
+A catalog is used for 24 hours and holds at most 500 tools. A server's own shorter `ttlMs` labels it `catalogStale` with the refresh command. A `tools/list_changed` notification makes the next `find` or `call` list the server again. A call is always checked against the live schema.
+
+A run with a limited tool surface can find and refresh only servers that own one of its admitted capabilities. A server's `instructions` (at most 2 KiB) are shown as the server's words in a `find` for that server and in `describe`; they never enter the system prompt.
+
+### MCP tool results: size limits, schemas and binaries
+
+What reaches the model from one MCP call is at most `context.toolResultMaxBytes` (default 65,536, minimum 4,096). Longer text is saved to a scratch file, and the result shows a preview and the path. Text beyond 1 MiB is dropped and is not in that file. Audio and embedded binaries up to 10 MiB of base64 are saved to a file; larger ones are only described.
+
+When the tool declared an `outputSchema`, a structured result that does not match it is withheld and reported as an error. A schema with outside references is not fetched, and the result is reported as uncheckable.
+
+### MCP elicitation: a server asks the operator
+
+An MCP server can ask you for form values or for consent to open a link, but only in the terminal UI and in an ACP client that opted in with `pancode/elicitation`. `pancode run`, workers and `pancode mcp` do not offer elicitation. Source: [elicitation.ts](../../src/domains/mcp/elicitation.ts).
+
+- A form shows the server and its message, checks values against the server's schema and lets you review them before Accept, Decline or Cancel. A form that asks for a password, token or key, or that is not the flat shape MCP allows, is declined without asking.
+- A link shows its full URL and domain, with a warning for punycode, mixed scripts or plain http. Nothing opens before you consent.
+- Your answering time does not count against the call's timeout. The result tells the model when you declined or cancelled, and records server, tool, mode and action, never the values.
+
+### MCP call failures and what to do
+
+A failed MCP call names its cause and the next step.
+
+| Failure | Next step |
+| --- | --- |
+| Server not connected | `pancode mcp test <id>` starts it outside the session and shows why it fails. |
+| Sign-in needed or expired (`needs-auth`) | `pancode mcp login <id>`. No session, headless run or worker starts a sign-in itself. See [OAuth sign-in](configuration-reference.md#sign-in-to-a-remote-mcp-server-with-oauth). |
+| Unknown tool or method | `gateway(op="find", server="<id>", refresh=true)`. |
+| Timeout | Raise the server's `timeoutMs`. |
+| Server exited during the call | The message has the exit code and the last stderr lines; the next call starts it again. |
+
+#### MCP file arguments (experimental)
+
+A server that offers `io.modelcontextprotocol/files` can take files from a call and return files. An argument marked `x-mcp-file` appears to the model as a path: a host path, or `store:<tag>:<blob>`. Sources: [files.ts](../../src/domains/mcp/files.ts), [mcp-files.ts](../../src/tools/gateway/mcp-files.ts).
+
+- **Sending.** Each file is judged as a `read` of its path, the call is at least class `execute`, and the approval card adds `sends <path> (<size>) to mcp server <id> and storage it names` per file. Limits are 10 files and 100 MiB per call, plus the argument's own `maxSize` and `accept`.
+- **Upload targets.** Files above the server's `maxInlineBytes` go to the targets the server names. A target must be under the server's own address, https on a public address, or listed in the server's [`fileTargets`](configuration-reference.md#add-an-mcp-server). The server's credential goes only to its own origin. A worker needs the server's network grant for these transfers.
+- **Receiving.** Returned files are checked for size and digest and saved with mode `0600` under `mcp-files/` in the session's scratch directory, at most 10 files and 256 MiB per result. The result names each path.
+
+#### MCP resources and prompts
+
+A trusted server that declares `resources` gets two read-class capabilities: `mcp_<id>__:list_resources` (optional `query`, at most 500 entries) and `mcp_<id>__:read_resource` (`uri`).
+
+`@<id>:<uri>` in the composer, ACP or `pancode run` puts the resource's text in the turn: at most 8 mentions per message and 64 KiB each. A read that fails is noted in the turn. In the composer `@<id>:` completes the server's resources.
+
+A server that declares `prompts` gets one slash command per prompt, `/<id>:<prompt> [args]`, with `name=value` or positional arguments. Running it starts the server and sends the prompt's messages as one turn, at most 256 KiB. A prompt template with the same name wins.
+
+`pancode mcp list` and `/mcp` show each server's recorded tools, resources and prompts; `pancode mcp test <id>` lists them live.
+
 ## Placement, plane and policy per tool
 
-Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has one row. The placement columns come from `TOOL_PLACEMENT` and `COORDINATOR_DIRECT_TOOLS` in [tool-surface.ts](../../src/core/tool-surface.ts), and the last three from `TOOL_PLANES` in [policy.ts](../../src/tools/policy.ts). The first placement column applies to workers and any registry that does not apply the coordinator surface. The main-session column applies to the interactive, ACP, GUI and headless main registry. A tool registers only when its dependencies are wired; the conditions are in [Prompt Envelope and Tools](../architecture/prompt-envelope-and-tools.md).
+A `direct` tool carries its schema on every request; a `gateway` tool is reached through [`gateway`](#gateway-discover-and-call-secondary-capabilities). Rows come from `BUILTIN_TOOLS` in [builtin-tools.ts](../../src/core/builtin-tools.ts), the main-session column from `COORDINATOR_DIRECT_TOOLS` in [tool-surface.ts](../../src/core/tool-surface.ts). A worker has only the tools its recipe admits. A tool registers only when what it needs is present; the conditions are in [Prompt Envelope and Tools](../architecture/prompt-envelope-and-tools.md).
 
-| Tool | Table placement | Main session | Plane | Action class | Mode |
+| Tool | Main session | Worker | Plane | Action class | Mode |
 | --- | --- | --- | --- | --- | --- |
 | `read` | direct | direct | observe | read | parallel |
-| `evidence` | gateway | gateway | observe | read | sequential |
-| `detail` | gateway (main session only) | gateway | observe | read | parallel |
 | `grep` | direct | direct | observe | read | parallel |
-| `find` | direct, or gateway with `bash` | gateway | observe | read | parallel |
-| `ls` | direct, or gateway with `bash` | gateway | observe | read | parallel |
-| `count` | direct, or gateway with `bash` | gateway | observe | read | parallel |
+| `find`, `ls`, `count` | gateway | direct, or gateway when it has `bash` | observe | read | parallel |
 | `code_nav` | direct | direct | observe | read | parallel |
-| `self_compact` | direct | gateway | orchestrate | read | sequential |
 | `context` | direct | direct | observe | read | parallel |
+| `evidence` | gateway | gateway | observe | read | sequential |
+| `detail` | gateway | none | observe | read | parallel |
 | `credential_present` | gateway | gateway | observe | read | parallel |
-| `pancode_docs` | gateway | gateway | observe | read | parallel |
-| `pancode_hub` | gateway | gateway | observe | read | parallel |
+| `pancode_docs`, `pancode_hub` | gateway | gateway | observe | read | parallel |
 | `data` | gateway | gateway | observe | read | parallel |
-| `store` | gateway | gateway | observe | read; admission judges each op | sequential |
-| `memory_recall` | gateway | gateway | observe | read | parallel |
-| `scratchpad` | gateway (main session only) | gateway | observe | read (`set`/`retire` are write) | sequential |
-| `write` | direct | direct | mutate | write | sequential |
-| `edit` | direct | direct | mutate | write | sequential |
+| `store` | gateway | gateway | observe | read; judged per op | sequential |
+| `memory_recall` | gateway | none | observe | read | parallel |
+| `scratchpad` | gateway | none | observe | read; `set` and `retire` are write | sequential |
+| `vision` | gateway | none | observe | read | parallel |
+| `write`, `edit` | direct | direct | mutate | write | sequential |
 | `bash` | direct | direct | execute | execute | sequential |
 | `git` | gateway | gateway | execute | read; `add` and `commit` are judged as bash | sequential |
 | `verify` | direct | direct | execute | execute | sequential |
-| `run_script` | direct | gateway | execute | execute | sequential |
-| `browser` | gateway (main session only) | gateway | execute | execute; judged as the driver command, or as the dev server command for `serve` | sequential |
-| `fleet_transfer` | gateway (main session only) | not registered | execute | execute; judged as the `rsync` or `ssh` command it amounts to | sequential |
-| `dispatch` | direct | direct | orchestrate | dispatch | sequential |
-| `job` | gateway | gateway | orchestrate | dispatch | sequential |
-| `monitor` | direct | direct | orchestrate | read | parallel |
-| `steer` | direct | direct | orchestrate | dispatch | sequential |
+| `run_script` | gateway | direct | execute | execute | sequential |
+| `browser` | gateway | none | execute | execute | sequential |
+| `fleet_transfer` | gateway | none | execute | execute; judged as its `rsync` or `ssh` command | sequential |
+| `dispatch`, `steer` | direct | none | orchestrate | dispatch | sequential |
+| `monitor` | direct | none | orchestrate | read | parallel |
+| `job` | gateway | none | orchestrate | dispatch | sequential |
 | `tasks` | direct | direct | orchestrate | read | sequential |
-| `ledger` | direct | gateway | orchestrate | read | sequential |
-| `terminal` | direct | direct in TUI; gateway in headless/ACP (available only in the PanCode window) | orchestrate | read; `command` and `send` project to unsandboxed bash | sequential |
-| `agents` | gateway | gateway | orchestrate | dispatch | sequential |
-| `limitation` | direct | gateway | orchestrate | read | parallel |
-| `finish` | direct | direct | orchestrate | read | sequential |
-| `memory_note` | direct (never offered to workers) | direct when the session starts with `context.memory.surfaces.lessons` set to `agent` or `side` | orchestrate | read | sequential |
-| `decide` | direct | direct in TUI; gateway in headless/ACP | orchestrate | read | sequential |
-| `consult` | direct | direct | orchestrate | read | parallel |
-| `vision` | gateway | gateway | observe | read | parallel |
+| `ledger` | gateway | direct | orchestrate | read | sequential |
+| `terminal` | direct in the terminal UI, else gateway | none | orchestrate | read; `command` and `send` are judged as unsandboxed bash | sequential |
+| `agents` | gateway | none | orchestrate | dispatch | sequential |
+| `limitation` | gateway | direct | orchestrate | read | parallel |
+| `finish` | direct | none | orchestrate | read | sequential |
+| `memory_note` | direct when the session starts with `context.memory.surfaces.lessons` set to `agent` or `side` | none | orchestrate | read | sequential |
+| `decide` | direct in the terminal UI, else gateway | direct | orchestrate | read | sequential |
+| `consult` | direct when `routes.decide` is set at startup | none | orchestrate | read | parallel |
+| `self_compact` | gateway | none | orchestrate | read | sequential |
 | `web_read` | gateway | gateway | retrieve | read | parallel |
 | `web_fetch` | gateway | gateway | retrieve | read; outward for a non-GET method or a body | parallel |
-| `ask_user` | direct | direct | interact | read | sequential |
-| `page_operator` | direct (never offered to workers) | direct while TUI attach host admits `approver` or `pair` | interact | read | sequential |
-| `configure_pancode` | gateway | gateway | interact | write (`preview` is read) | sequential |
-| `restart_session` | gateway | gateway | interact | write | sequential |
-| `report` | gateway | gateway | interact | read | sequential |
+| `ask_user` | direct | none | interact | read | sequential |
+| `page_operator` | direct while `/attach` admits `approver` or `pair` | none | interact | read | sequential |
+| `configure_pancode` | gateway | none | interact | write; `preview` is read | sequential |
+| `restart_session` | gateway | none | interact | write | sequential |
+| `report` | gateway | none | interact | read | sequential |
 | `artifact` | gateway | gateway | artifact | write | sequential |
 | `gateway` | direct | direct | gateway | read; the inner call keeps its class | sequential |
 
-There are 48 tools in eight planes. The action class is the tool's base class; admission still judges the effect of a particular call, so `bash`, `run_script`, `verify` and `git` mutations are classified by the command they would run. Where this page says a call runs at `yolo`, it means unconfined yolo (`safety.yoloConfinement: unconfined`). Contained yolo, the default, admits calls as `default` does and refuses a call that would wait for the operator. See [the safety model](../architecture/safety-model.md) for autonomy, and [Prompt Envelope and Tools](../architecture/prompt-envelope-and-tools.md) for why a tool sits in its plane.
+The action class is the tool's base class. Admission judges each call by its effect, so `bash`, `run_script` and `verify` are classified by the command they run. Where this page says a call runs at `yolo`, it means unconfined yolo (`safety.yoloConfinement: unconfined`); contained yolo, the default, admits calls as `default` does and refuses one that would wait for the operator. See [the safety model](../architecture/safety-model.md).
 
 ## Observation envelope: truncation notices, offload, next hints, and the turn budget
 
-The envelope-backed OBSERVE tools (`read`, `grep`, `find`, `ls`, `code_nav`,
-`context`, `pancode_docs`, `pancode_hub`, and `data`) and `gateway` find listings share one result envelope, implemented in [observation.ts](../../src/tools/observation.ts).
-The OBSERVE policy plane also contains `credential_present`, whose deliberately
-minimal result does not use that envelope.
-
-Per-call byte caps: read 50KB (`safety.limits.readBytesPerCall`), grep 16KB for mode=content and 8KB for mode=files/count, find 8KB, ls 8KB, code_nav 16KB, `pancode_docs` and `pancode_hub` 16KB, `context` 50KB for skills/workspace, `data` 32KiB, and `gateway` find 32KiB.
-
-Truncated text results append exactly one notice line:
+A cut result ends with one notice line that says how much was shown and how to get the rest:
 
 ```text
 [<tool>: <shown>/<total> <unit> shown (<shownSize> of <totalSize>) | full: <offloadPath> (overflow copy, read-only; not the workspace) | next: <exact-call>]
 ```
 
-Segments that do not apply are omitted. `<total>` renders as `N+` when the search stopped early at its item limit, so the true total was never counted. `next:` is an exact argument fragment (for example `limit=200` or `offset=451`); re-issue the same call with that argument changed to continue.
+Repeat the same call with the `next:` argument to continue, or `read` the `full:` file with `offset` and `limit`. Parts that do not apply are left out. `N+` as the total means the search stopped at its limit and never counted the rest. A JSON result that is too large is replaced by `{"error":"result exceeded <cap>","offloadPath":"...","next":"..."}`. Source: [observation.ts](../../src/tools/observation.ts).
 
-Offload: when the byte cap cut content that was already collected, the complete rendering is written to `<pancode state dir>/scratch/<sessionId>/<sha256 of the captured text>.txt` and the notice's `full:` segment names the path. Read it with `read` using offset/limit. Tools offload only when the byte cap cut collected content; a bare item-limit truncation continues via `next` and does not offload. `read` never offloads, because the source file is directly re-addressable via `offset`.
+| Tool | Bytes per call |
+| --- | --- |
+| `read`, `context` skills and workspace | 50 KiB (`safety.limits.readBytesPerCall` for `read`) |
+| `data`, `store`, `gateway` find | 32 KiB |
+| `grep` content, `code_nav`, `pancode_docs`, `pancode_hub` | 16 KiB |
+| `grep` files and count, `find`, `ls` | 8 KiB |
 
-JSON-format results (including code_nav, context workspace, pancode_docs, data, and gateway find) never get an appended notice. An oversize JSON payload is replaced whole by the parseable stub `{"error":"result exceeded <cap>","offloadPath":"...","next":"..."}` so the model never receives JSON cut mid-document. Empty results are also valid JSON with empty arrays and `next` populated.
+Offloaded text is at `<state dir>/scratch/<sessionId>/<sha256>.txt`. `read` never offloads, because the source file itself can be read on.
 
-Turn budget: all envelope-backed tools draw from one shared pool per turn (`safety.limits.observationBytesPerTurn`, keyed on `sessionId:turnId`); a dispatched worker uses its own per-run pool first (derived from its usable window share, floored at 1,024 bytes) rather than the turn setting. At the default of 192 KiB (196,608 bytes), the turn pool grows with the model's context window at 1.5 bytes per window token (and with a wide-parallel route's measured batch width), so windows up to 128K tokens get at least 192 KiB and larger windows scale up to 1 MiB. Any other configured value applies without automatic scaling, except that a value below 1,024 bytes still grants a pool of at least one 1,024-byte slice and PanCode warns about the floor. On any pool of 8 KiB or more (turn, worker, or template), the last eighth (24 KiB of the 192 KiB default) is kept as a source-read reserve for `read` calls on workspace source and test files (an indexable source or build file, or a test path, whose real path sits inside the workspace outside excluded directories and whose requested bytes are at most 16 KiB); ranged reads (`offset`, `limit`, or `tail`) of a larger source file qualify too, and reservation growth never draws on this reserve. Other calls see the pool end that eighth early, and their limited, JSON-stub, and exhausted notices append `; the last <size> is kept for reads of workspace source and test files`. When the remaining pool shrinks a call below its self cap, a note is appended naming the bytes already used. When fewer than 1,024 bytes remain, the pool is exhausted and the call short-circuits instead of paying for a search whose output cannot be returned. In a non-rolling pool (an ordinary interactive turn or a worker run), the notice starts `[observation budget exhausted for this turn before <tool> ...]` (or `for this run` in a worker) and tells the model to use narrower arguments or continue in a follow-up turn. Parallel siblings in one model response count as one batch toward the streak: after three consecutive exhausted batches (or individual unbatched calls, reset whenever any call gets a slice), the next exhausted call fails as an error; separately, within a single batch, up to four sibling refusals return notices and the fifth fails as an error. When the pool rolls across batches (headless runs and continued turns), an exhausted call never escalates to an error and instead starts `[observation budget for this turn is spent before <tool> ...]`, telling the model that the turn continues automatically after this batch with a fresh budget so it can make the call again there with narrower reads; headless runs, whose pool refills after every batch, carry that continuation wording on limited notices and JSON cap stubs too, while continued turns roll only after a refusal and keep the follow-up wording there.
+### Turn budgets: observation bytes and tool calls
 
-A prompt template's `budget` bounds the turn it runs in. `budget.observationBytes` sets this pool and `budget.toolCalls` sets the turn's tool-call limit (`safety.limits.chatToolCallsPerTurn`, default 60). A template value at or below the operator's limit always applies, subject to the same 1,024-byte floor for observation pools. A higher value applies only up to `safety.limits.templateObservationBytesPerTurnMax` or `safety.limits.templateToolCallsPerTurnMax`; both are unset by default, so by default a template can only lower the limits (and a `templateObservationBytesPerTurnMax` below 1,024 triggers a warning because the floor still grants at least 1,024 bytes when the template ceiling applies). The limit notices name the bound that applied. See [prompt template turn budget](extensions-and-sharing.md#prompt-template-turn-budget).
+All these tools draw on one pool per turn, `safety.limits.observationBytesPerTurn`, default 192 KiB. At the default the pool grows with the model's context window, 1.5 bytes per token up to 1 MiB; any other value is used as written. A worker has its own pool per run. The last eighth of a pool is kept for reads of workspace source and test files of at most 16 KiB.
 
-The turn's tool-call limit scales with how many calls per round the route makes, so a route that batches wide gets a wider budget than `safety.limits.chatToolCallsPerTurn` alone. At the limit a parallel batch is admitted or refused whole, a continued turn that crosses its budget rolls into a fresh turn, and `finish` stays admissible after the budget is spent ([turn-budget-width.ts](../../src/core/turn-budget-width.ts)).
+A call that finds less than 1 KiB left does not run and returns `[observation budget exhausted for this turn before <tool> ...]`. After three refused batches in a row, or four refusals in one batch, the next refusal is an error. In a headless run the pool refills after every batch, and the notice starts `[observation budget for this turn is spent before <tool> ...]`.
+
+`safety.limits.chatToolCallsPerTurn`, default 60, bounds the turn's tool calls; a route that makes many calls per round gets a wider limit. `finish` stays possible after the limit is reached.
+
+A prompt template's `budget.observationBytes` and `budget.toolCalls` bound its own turn. They can raise a limit only up to `safety.limits.templateObservationBytesPerTurnMax` and `safety.limits.templateToolCallsPerTurnMax`, which are unset by default, so by default a template can only lower the limits. See [prompt template turn budget](extensions-and-sharing.md#prompt-template-turn-budget).
 
 ## Host notes on long read runs
 
-Two host notes watch a main agent that keeps reading without deciding. Both read typed signals only: tool names, the read class and path arguments, never the wording of a reply.
+PanCode adds a note when an agent keeps reading without acting. A workspace change, a plan update, a question, a started dispatch, a `finish` or your own message resets the count. Source: [read-streak.ts](../../src/domains/middleware/read-streak.ts).
 
-- **Read streak.** The host counts read-class calls since the last progress event: a workspace change, a plan update, a question, a started dispatch or a `finish` declaration. At 25 reads the read that crossed the line carries a note asking for one line on what is known and what is still unknown, then an action. At 40 and 60 a firmer note asks for the smallest defensible edit, a plan, or a plain statement of what blocks the work. A turn that cannot write gets one note at 40 asking for the answer. Four rounds in a row of one read each add a sentence asking for batched reads. An operator's own turn resets the count, and a writer worker follows the same rule through its own channel ([read-streak.ts](../../src/domains/middleware/read-streak.ts)). On a turn that continues without an operator (a yolo turn, in the terminal or under `pancode run`, or a writer worker), a streak that reaches 80 reads after every note was delivered stops at a decision gate: read-class calls are refused with the firmer note's text until a call that resets the streak succeeds, and a second refused round ends the turn with cause `exploration_stalled` (a worker run settles with that outcome code, and `pancode run` exits 1).
-- **Scout survey.** Once per user turn, when 10 succeeded read-class calls inside the workspace touch three or more top-level directories and no dispatch ran, one note suggests a single parallel `scout` dispatch with one task per area. A turn that already changed the workspace is never nudged, `bash` is not counted, and the turn must be able to dispatch ([scout-nudge.ts](../../src/domains/dispatch/nudges/scout-nudge.ts)).
+- At 25 reads the note asks what is known and still unknown, then for an action. At 40 and 60 it asks for the smallest edit, a plan, or what blocks the work. A turn that cannot write gets one note at 40 asking for the answer.
+- In an unattended turn (yolo, or a writer worker), reads are refused from 80 on until something resets the count. A second refused round ends the turn with `exploration_stalled`; `pancode run` then exits 1.
+- Once per turn, 10 reads across three or more top-level directories without a dispatch suggest one parallel `scout` dispatch ([scout-nudge.ts](../../src/domains/dispatch/nudges/scout-nudge.ts)).
 
-A reread of lines already returned in the turn is not blocked. Its result carries the note `These lines were already shown in this turn; reuse them unless the file changed.`
+A reread of lines already shown in the turn is allowed and carries `These lines were already shown in this turn; reuse them unless the file changed.`
 
 ## Repeated calls: the loop guard and superseded results
 
-The loop guard blocks the third identical call: the same tool with the same canonical arguments three times in one turn, within 30 seconds or among the last 48 calls ([loop-detector.ts](../../src/domains/safety/loop-detector.ts), [loop-guard.ts](../../src/engine/loop-guard.ts), [loop-guard-repeat.ts](../../src/engine/loop-guard-repeat.ts)). A gateway call is judged as the capability it runs, and a write or edit in between starts a fresh count, so a check rerun after a change is not a repeat. A fast shell command whose result repeats its previous outcome does not re-key other calls, so alternating shell commands whose results never change cannot keep resetting each other's repeat epoch and are stopped by the loop guard ([evidence.ts](../../src/engine/loop-guard/evidence.ts)). An extension tool counts toward repeats when its manifest declares it `readOnly` or `idempotent`. One that declares neither, such as a step-by-step `next_step`, may answer the same arguments with a new state, so a verbatim repeat is not counted; stagnation and the turn's tool-call limit still bound it.
+The loop guard blocks the third identical call: the same tool with the same arguments, within 30 seconds or the last 48 calls of a turn. A write or edit in between starts a new count, so rerunning a check after a change is fine. A gateway call counts as the capability it runs. An extension tool counts only when its manifest declares it `readOnly` or `idempotent`. Sources: [loop-detector.ts](../../src/domains/safety/loop-detector.ts), [loop-guard.ts](../../src/engine/loop-guard.ts).
 
-A turn whose own operator message asks for a repeat admits the third identical call and blocks the fourth ([operator-repeat.ts](../../src/core/operator-repeat.ts)). A clause counts when it opens with a run, execute, invoke or try request and says again, twice, once more, a second or third time or a similar phrase, when it opens with re-run, retry or repeat, or when it asks to keep an argument as it is until the command fails three times; a negation such as not, never, avoid, stop, without or don't cancels it. Only words you typed arm it: queued, continued and machine-written turns and `answer`-mode turns do not, and dispatched workers keep the plain rule. The same reading keeps memory silent for that turn ([Proactive memory](proactive-memory.md)).
+When your own message asks for a repeat ("run it again", "retry"), the third identical call is allowed and the fourth is blocked ([operator-repeat.ts](../../src/core/operator-repeat.ts)).
 
-In the main session, interactive, headless and ACP alike, the turn's tools lock after three loop blocks in the turn, after the same call is blocked twice, or after three identical blocks in a row. One block alone never locks, and the other calls of the response that held the turn's first block still run. Once locked, tool calls are refused and the model is told to answer from what it gathered; two further denied calls stop the turn with `[PanCode] loop guard stopped this turn: ...`. Dispatched workers scale their block budget with their run's tool-call budget.
+In the main session, tools lock for the turn after three blocks, after the same call is blocked twice, or after three identical blocks in a row. The model must then answer from what it has; two more calls end the turn with `[PanCode] loop guard stopped this turn: ...`. A worker's block limit scales with its tool-call budget.
 
-On a route without prompt caching, an automatic or fit fold checkpoint, never a manual one, evicts a tool result that a later identical read-class call covers: the same effective tool and canonical arguments, where read class means a builtin read tool, a bash command that only reads, a typed git inspection, or an extension tool declared `readOnly` or `idempotent`. The later result must not be an error and must show at least as much as the earlier one. Eviction waits until at least 32 KiB of superseded results are pending, and each one becomes an ordinary eviction with the notice `[context engine] superseded: ...; recall by ref with context(scope="recall")` ([superseded.ts](../../src/domains/context/working-set/superseded.ts)). Routes with prompt caching keep every result in place.
+On a route without prompt caching, an automatic context fold evicts a read result that a later identical call covers, once 32 KiB of such results are pending. The notice is `[context engine] superseded: ...; recall by ref with context(scope="recall")`.
 
 ## Search scope: read, ls, grep, and find outside the workspace
 
