@@ -397,8 +397,8 @@ packs:
         block: false
         ask: true
       - id: git-branch-force-delete
-        description: "git branch -D force deletes a branch"
-        pattern: "\\bgit\\s+branch\\b[^;&|]*\\s-[A-Za-z]*D\\b"
+        description: "git branch -d, -D or --delete deletes a branch"
+        pattern: "\\bgit\\s+branch\\b[^;&|]*\\s(?:-[A-Za-z]*D|--d[a-z]*)\\b"
         class: git_destructive
         block: false
         ask: true
