@@ -844,7 +844,7 @@ the whole machine.
 | Command | Shows or does |
 | --- | --- |
 | `pancode fleet status [--json]` | running and stale runs, running fleets, admission state, totals |
-| `pancode fleet list [--limit <n>] [--json]` | fleet runs, newest first (20 by default, at most 64), as `sealed`, `seal-failed`, `ended`, `running` or `orphaned` |
+| `pancode fleet list [--all-projects] [--limit <n>] [--json]` | fleet runs of this project, or of all, newest first (20 by default, at most 64), as `sealed`, `seal-failed`, `ended`, `running` or `orphaned` |
 | `pancode fleet view <runId> [--follow \| --json]` | one run's transcript, model, cost and outcome |
 | `pancode fleet view <fleetRootId>` | the fleet's steps and their run ids |
 | `pancode fleet view <ledgerId> --collective` | a batch's members and board |

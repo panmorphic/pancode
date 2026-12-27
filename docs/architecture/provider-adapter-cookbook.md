@@ -4,7 +4,7 @@ A runtime tells PanCode how to list the models of a server and how to send reque
 OpenAI-compatible or Anthropic-compatible API needs none: use `openai-compat` or `anthropic-compat`
 ([built-in runtimes](../guide/configuration-and-connections.md#built-in-runtimes)).
 
-## Runtime plugin: a complete example
+## Adapter plugin: a complete example
 
 Save this as `<configDir>/runtimes/lab.js` (`~/.config/pancode/runtimes/`). The next start of PanCode loads it.
 
@@ -72,7 +72,7 @@ Then add a connection with `runtime: lab` to the settings and check it with `pan
 
 Source: `src/domains/providers/plugins.ts`, `src/domains/providers/registry.ts`.
 
-## Runtime descriptor fields
+## Adapter descriptor fields
 
 Required: `id`, `displayName`, `kind`, `apiFamily`, `auth`, `defaultCapabilities`, `synthesizeModel`. All fields are explained in
 `src/domains/providers/types/runtime-descriptor.ts`; these change what PanCode does:
@@ -92,7 +92,7 @@ Required: `id`, `displayName`, `kind`, `apiFamily`, `auth`, `defaultCapabilities
 Optional functions: `probe`, `probeModels`, `probeReasoning`, `probeServingWindows`, `complete`, `infill`, `embed`, `rerank` and
 `decide` ([System One](system-one.md)).
 
-## `probe`: list models and report capabilities
+## Adapter function `probe`: the answer PanCode expects
 
 `probe(connection, ctx)` answers whether the server is there and what it serves. It runs at start and at each refresh, so it
 must not generate text or load a model. Use `ctx.httpTimeoutMs`, `ctx.signal` and `ctx.authToken`; when
@@ -110,13 +110,13 @@ must not generate text or load a model. Use `ctx.httpTimeoutMs`, `ctx.signal` an
 `probeReasoning` may send one short request. It runs only for `pancode connections --probe --reasoning`; an answer without
 reasoning proves nothing.
 
-## `synthesizeModel`: the model a request uses
+## Adapter function `synthesizeModel`
 
 It returns the model object of the example. `api` picks the request format: `openai-completions`, `openai-responses`,
 `anthropic-messages` or another value of `RUNTIME_API_FAMILIES` in `src/core/runtime-vocabulary.ts`. Put no key in it; PanCode
 adds the key to each request. The third argument is what the model's profile says, or null.
 
-## Thinking mechanism of a model
+## Adapter requests: how `behavior.thinking` becomes fields
 
 How a thinking level becomes request fields is set per model, not per runtime: `behavior.thinking` in a
 [model profile](../guide/configuration-and-connections.md#model-profiles).
@@ -139,7 +139,7 @@ Raw reasoning markers in the text of Gemma 4 and gpt-oss models are turned into 
 `src/engine/gemma-channel-filter.ts` and `src/engine/harmony-stream.ts`; `pancode connections --probe --tools` shows how much of it
 the server handled itself.
 
-## Add a built-in runtime to PanCode
+## Add a built-in adapter to PanCode
 
 1. Write the descriptor under `src/domains/providers/runtimes/`; `runtimes/local-native/vllm.ts` is a short one. Import engine
    types from `src/engine/types.ts` only.
