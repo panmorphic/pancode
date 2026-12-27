@@ -1,4 +1,4 @@
-# Extension API (unstable)
+# Extension API
 
 Scaffold, validate and test extensions, and write MCP tool servers.
 
@@ -87,7 +87,7 @@ The package `@panmorphic/pancode` holds the API under the Apache-2.0 license:
 
 ## Limits
 
-- The API is unstable: imports, types and limits can change in any release. Pin the PanCode version you test against.
+- Additions to the extension API stay in api 2; a change that breaks an extension gets a new api number.
 - A scaffolded package resolves only `pancode/sdk/extension` and `pancode/sdk/testing` without `node_modules`.
 - The scaffold's tsconfig names the installed PanCode by its absolute path, so moving PanCode leaves it pointing at the old place.
 - `pancode/sdk/mcp-server` serves tools only, over stdio only, and refuses an inbound line over 4 MiB.
