@@ -71,7 +71,9 @@ The tag must exist before the dispatch. The worker may then `put` and `note` int
 
 The store keeps no earlier versions of a blob, and no workspace snapshot covers it.
 
-When the agent would replace a blob or remove one, that needs approval. The safety judge gives it when your request asked for exactly that; otherwise PanCode asks you and names the blob. From the shell, `pancode store put` over an existing blob replaces it and says `replaced`. `pancode store remove results:run-042.csv` only prints what it would delete; add `--yes` to delete it. The blob's records remain.
+When the agent would replace a blob or remove one, that needs approval. The safety judge gives it when your request asked for exactly that; otherwise PanCode asks you and names the blob.
+
+From the shell, `pancode store put` over an existing blob replaces it and says `replaced`. `pancode store remove results:run-042.csv` only prints what it would delete; add `--yes` to delete it. The blob's records remain.
 
 ::: limits
 - By default the store lives on one host, and an SSH worker sees that host's own store. [PanStore](/docs/guide/panstore.html) says how machines share one.
