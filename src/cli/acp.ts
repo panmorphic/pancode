@@ -88,8 +88,8 @@ export async function runAcpCommand(
 		skillPaths?: ReadonlyArray<string>;
 	} = {},
 ): Promise<number> {
-	if (args.at(-2) === "auth" && args.at(-1) === "login") {
-		const login = readCommand(leafSpec(acpLeaves, "acp auth login"), args.slice(0, -2), HELP);
+	if (args[0] === "auth" && args[1] === "login") {
+		const login = readCommand(leafSpec(acpLeaves, "acp auth login"), args.slice(2), HELP);
 		if (typeof login === "number") return login;
 		const { cwd } = login.flags;
 		if (cwd !== undefined && !enterAcpCwd(cwd)) return 2;

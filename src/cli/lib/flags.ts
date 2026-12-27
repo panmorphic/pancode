@@ -214,6 +214,37 @@ function argumentFault(spec: CommandSpec, flags: object, positional: readonly st
 }
 
 /**
+ * A group's arguments with its command words first: `archive --json import x` reads as `archive import --json x`, so
+ * every command finds its verb in the same place. A flag before the verb takes the next word when each command that
+ * declares it gives it a value.
+ */
+export function commandWordsFirst(
+	commands: ReadonlyArray<CommandSpec>,
+	group: string,
+	argv: ReadonlyArray<string>,
+): string[] {
+	const path = [group];
+	const flags: string[] = [];
+	let at = 0;
+	for (let token = argv[0]; token !== undefined && token !== "--"; token = argv[at]) {
+		if (token.startsWith("-") && token !== "-") {
+			const name = token.slice(2);
+			const declared = commands.flatMap((command) => command.flags?.[name] ?? []);
+			const valued = declared.every((flag) => flag.kind !== "boolean" && !(flag.kind === "value" && flag.bare === true));
+			const end = at + (declared.length > 0 && valued ? 2 : 1);
+			flags.push(...argv.slice(at, end));
+			at = end;
+			continue;
+		}
+		const deeper = [...path, token];
+		if (!commands.some((command) => deeper.every((word, index) => command.path[index] === word))) break;
+		path.push(token);
+		at += 1;
+	}
+	return [...path.slice(1), ...flags, ...argv.slice(at)];
+}
+
+/**
  * Read one command's own arguments as its spec declares them. Returns the exit code instead when the command is
  * already answered: `--help` printed `help`, or the arguments were refused.
  */

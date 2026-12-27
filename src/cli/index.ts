@@ -862,7 +862,10 @@ async function dispatch(subcommand: string, subArgs: string[], bootOptions: CliB
 		installHumanStdoutHandler(subcommand, subArgs);
 		try {
 			enableCompileCache(subcommand, subArgs);
-			return await entry.run(subArgs, bootOptions);
+			const { spec, leaves } = await entry.spec();
+			if (leaves === undefined) return await entry.run(subArgs, bootOptions);
+			const { commandWordsFirst } = await import("./lib/flags.js");
+			return await entry.run(commandWordsFirst([spec, ...leaves], subcommand, subArgs), bootOptions);
 		} catch (err) {
 			const advice = incompleteInstallationAdvice(err);
 			if (advice === null) throw err;
