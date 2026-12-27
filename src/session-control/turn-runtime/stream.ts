@@ -17,10 +17,12 @@ import { applyModelAdmission, type ModelAdmissionEvent } from "../../core/model-
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { telemetryCaptures } from "../../core/telemetry/producer.js";
+import { runInOwnTurn } from "../../core/timers.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
+import { createSafetyPolicyEngine } from "../../domains/safety/policy-engine.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../domains/telemetry/call-facts.js";
 import { enginePinnedPrefix, providerFallbackOf } from "../../engine/agent.js";
@@ -98,11 +100,18 @@ const PREFIX_CAPTURE_DELAY_MS = 25;
 
 let commandReady = false;
 
-/** The first command of a process stands still for what git says of the repository; it is asked while the model thinks. */
-function readyForCommand(): void {
+/**
+ * The first command of a process stands still for what git says of the repository, and for admission, whose code has not
+ * run yet. Both have their turn while the model thinks. The engine that judges `ls` goes with its verdict: the session's
+ * own would compile the operator's path rules now instead of at the command.
+ */
+async function readyForCommand(): Promise<void> {
 	try {
 		const enabled = gitCommitAttributionEnabled(process.env);
 		withManagedGitCommitAttributionEnvironment(buildSafeToolEnv(), { enabled });
+		const scope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true } as const;
+		const call = { tool: ToolNames.Bash, args: { command: "ls" } };
+		await runInOwnTurn(() => createSafetyPolicyEngine().evaluate(call, undefined, scope));
 	} catch {
 		// The command asks for itself.
 	}
