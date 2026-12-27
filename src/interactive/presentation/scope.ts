@@ -14,7 +14,7 @@ import type { FooterDashboardPanel } from "../footer/dashboard.js";
 import type { FleetFailureReview } from "../footer/fleet-band.js";
 import type { NotificationCenter } from "../footer/notifications.js";
 import type { ShellSettlement } from "../footer/widgets.js";
-import type { InteractivePresentationDeps, InteractivePresentationFactories } from "../interactive-presentation.js";
+import type { InteractivePresentationDeps } from "../interactive-presentation.js";
 import type { PancodeEditor } from "../pancode-editor.js";
 import type { TurnSummary } from "../status/index.js";
 import type { createPresentationAutocomplete } from "./autocomplete.js";
@@ -26,9 +26,6 @@ import type { createPresentationPanels } from "./panels.js";
 
 export interface PresentationScope {
 	readonly deps: InteractivePresentationDeps;
-	readonly factories: InteractivePresentationFactories;
-	readonly getCwd: () => string;
-	readonly now: () => number;
 	readonly requestRender: () => void;
 	readonly sessionId: () => string | null;
 

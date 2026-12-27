@@ -12,7 +12,7 @@ import type { InteractiveTickers } from "../interactive-tickers.js";
 import { motionClockFor } from "../motion.js";
 import type { OverlayAskUserLifecycle, OverlayAskUserLifecycleDeps } from "../overlay-ask-user-lifecycle.js";
 import { createOverlayAskUserLifecycle } from "../overlay-ask-user-lifecycle.js";
-import type { showPancodeOverlayFrame } from "../overlay-frame.js";
+import { showPancodeOverlayFrame } from "../overlay-frame.js";
 import type { OverlayPermissionLifecycle } from "../overlay-permission-lifecycle.js";
 import { createOverlayPermissionLifecycle } from "../overlay-permission-lifecycle.js";
 import type { OverlayTransitions } from "../overlay-transitions.js";
@@ -27,7 +27,6 @@ export interface WirePermissionOverlayContext {
 	tui: ApplicationInputTui;
 	busNoticeSink: Parameters<typeof appendNotice>[2];
 	chatRenderer: { applyEvent(event: ToolApprovalStateEvent): void };
-	showOverlayFrame: typeof showPancodeOverlayFrame;
 	overlayTransitions: OverlayTransitions;
 	closeOverlay: () => void;
 	setPermissionBody: (body: PermissionOverlayBodyHandle | null) => void;
@@ -48,7 +47,6 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 		tui,
 		busNoticeSink,
 		chatRenderer,
-		showOverlayFrame,
 		overlayTransitions,
 		closeOverlay,
 		setPermissionBody,
@@ -83,7 +81,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 			const copyable = body.copyableCommand();
 			if (copyable !== null) ctx.observeCommand?.(copyable);
 			onPermissionSettleOpen();
-			const handle = showOverlayFrame(tui, body, {
+			const handle = showPancodeOverlayFrame(tui, body, {
 				keepComposer: true,
 				card: true,
 				markerId: "permission-confirm",
@@ -162,7 +160,7 @@ export interface WireAskUserOverlayContext {
 	onOperatorParked?: () => void;
 	onAskUserRoundOpened?: OverlayAskUserLifecycleDeps["onRoundOpened"];
 	onAskUserRoundClosed?: OverlayAskUserLifecycleDeps["onRoundClosed"];
-	openAskUserOverlay?: OverlayAskUserLifecycleDeps["openAskUserOverlay"];
+	openAskUserOverlay: OverlayAskUserLifecycleDeps["openAskUserOverlay"];
 	canLocalAnswer?: OverlayAskUserLifecycleDeps["canLocalAnswer"];
 	canReclaimOnLoss?: OverlayAskUserLifecycleDeps["canReclaimOnLoss"];
 	reclaimLocalControl?: OverlayAskUserLifecycleDeps["reclaimLocalControl"];
@@ -197,7 +195,7 @@ export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUs
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
 		...(ctx.registerAskUserHandler ? { registerHandler: ctx.registerAskUserHandler } : {}),
-		...(ctx.openAskUserOverlay ? { openAskUserOverlay: ctx.openAskUserOverlay } : {}),
+		openAskUserOverlay: ctx.openAskUserOverlay,
 		...(ctx.canLocalAnswer ? { canLocalAnswer: ctx.canLocalAnswer } : {}),
 		...(ctx.canReclaimOnLoss ? { canReclaimOnLoss: ctx.canReclaimOnLoss } : {}),
 		...(ctx.reclaimLocalControl ? { reclaimLocalControl: ctx.reclaimLocalControl } : {}),

@@ -44,7 +44,6 @@ interface OperatorShellLineInput {
 	 * with. `excluded` says the output stays out of context. Without it the line lasts as long as all it started.
 	 */
 	onLeftRunning?: (excluded: boolean) => string;
-	runBash?: typeof runBashCommand;
 }
 
 interface OperatorShellLineRun {
@@ -71,7 +70,7 @@ export async function runOperatorShellLine(input: OperatorShellLineInput): Promi
 	const left = new Promise<BashCommandResult>((resolve) => {
 		shellLeft = resolve;
 	});
-	const running = (input.runBash ?? runBashCommand)(input.command, {
+	const running = runBashCommand(input.command, {
 		cwd: input.cwd,
 		timeoutMs: OPERATOR_SHELL_TIMEOUT_MS,
 		signal: input.signal,

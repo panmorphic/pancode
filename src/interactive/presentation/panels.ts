@@ -12,14 +12,20 @@ import { createQuotaSummaryFeed } from "../../domains/quota/summary-feed.js";
 import type { TUI } from "../../engine/tui.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
+import { createChatPanel } from "../chat-panel.js";
+import { createContextActivityStore } from "../context-activity.js";
+import { createDispatchBoardStore } from "../dispatch-board-store.js";
 import { dockTop } from "../dock.js";
 import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
+import { createFollowUpQueuePanel } from "../follow-up-queue-panel.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
+import { createKeybindingManager } from "../keybinding-manager.js";
 import { createLastCheck } from "../last-check.js";
 import { motionClockFor } from "../motion.js";
-import { humanWaitTotalMs } from "../status/index.js";
+import { createStatusController, humanWaitTotalMs } from "../status/index.js";
 import { GLYPH } from "../theme/index.js";
+import { createWelcomeDashboard } from "../welcome-dashboard.js";
 import { bindWorkerResponseLimit } from "../worker-activity.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -30,14 +36,14 @@ const STATIC_RUN_READERS = {
 };
 
 export function createPresentationPanels(scope: PresentationScope) {
-	const { deps, factories, getCwd, requestRender } = scope;
+	const { deps, requestRender } = scope;
 	const settings = deps.getSettings?.() ?? structuredClone(DEFAULT_SETTINGS);
 	// Read per render, so a limit changed in /settings is the one a silent worker's words name.
 	bindWorkerResponseLimit(() => {
 		const ms = (deps.getSettings?.() ?? settings).safety.limits.workerResponseTimeoutMs;
 		return Number.isFinite(ms) && ms > 0 ? ms : null;
 	});
-	const keybindings = deps.keybindings ?? factories.createKeybindings(settings, process.env, detectTerminalKeyHost());
+	const keybindings = deps.keybindings ?? createKeybindingManager(settings, process.env, detectTerminalKeyHost());
 	const { getLiveWorkspaceSnapshot } = deps.workspaceFacts;
 	const quotaSummary = createQuotaSummaryFeed({
 		onUpdate: () => {
@@ -75,7 +81,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		subscribe: deps.chat.onEvent,
 		onRead: requestRender,
 	});
-	const banner = factories.createBanner({
+	const banner = createWelcomeDashboard({
 		providers: deps.providers,
 		getTerminalRows: () => (deps.tui as Partial<Pick<TUI, "terminal">>).terminal?.rows,
 		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
@@ -115,7 +121,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		if (!tierPolicy(presentationTier()).hintRow || (deps.terminal.rows ?? process.stdout.rows ?? 40) < 20) return false;
 		return scope.failureReview?.hasCurrentRun() === true;
 	};
-	const chatPanel = factories.createChatPanel({
+	const chatPanel = createChatPanel({
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		getTurnCompletion: () => deps.chat.lastTurnCompletion?.() ?? null,
@@ -154,7 +160,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 			setImmediate(run).unref();
 		},
 	});
-	const followUpQueuePanel = factories.createFollowUpQueuePanel({
+	const followUpQueuePanel = createFollowUpQueuePanel({
 		getNavigateKey: () => keybindings.actionLabel("pancode.queue.open"),
 		getSendNowKey: () => keybindings.actionLabel("pancode.message.interrupt"),
 		...(deps.getOverlayState ? { getOverlayState: deps.getOverlayState } : {}),
@@ -164,7 +170,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 			return deps.chat.turnPhase().kind === "idle";
 		},
 	});
-	const statusController = factories.createStatusController({
+	const statusController = createStatusController({
 		chat: deps.chat,
 		providers: deps.providers,
 		bus: deps.bus,
@@ -181,10 +187,10 @@ export function createPresentationPanels(scope: PresentationScope) {
 		scope.footer?.refresh();
 		requestRender();
 	};
-	const dispatchBoardStore = factories.createDispatchBoardStore(
+	const dispatchBoardStore = createDispatchBoardStore(
 		deps.telemetry,
-		() => readDurableFleetPlans(getCwd(), deps.getSettings?.().fleet.worktrees.root),
-		() => readDurableWorkerRuns(getCwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory),
+		() => readDurableFleetPlans(process.cwd(), deps.getSettings?.().fleet.worktrees.root),
+		() => readDurableWorkerRuns(process.cwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory),
 		recordedRunUsage,
 		() => deps.chat.getSessionId(),
 	);
@@ -199,8 +205,8 @@ export function createPresentationPanels(scope: PresentationScope) {
 		};
 	}
 	const hasPlanHistory = (): boolean =>
-		hasLocalPlan || primeDurableFleetPlans(getCwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory);
-	const contextActivityStore = factories.createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
+		hasLocalPlan || primeDurableFleetPlans(process.cwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory);
+	const contextActivityStore = createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
 
 	const visitToolCounts = new Map<string, number>();
 	const activeTools = new Map<string, string>();

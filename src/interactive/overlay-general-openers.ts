@@ -52,14 +52,6 @@ function popOutVia(board: { canOpen(): boolean; open(): void } | null, closeOver
 }
 
 export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): OverlayGeneralOpeners {
-	const openUsageOverlayFactory = deps.openUsageOverlay ?? openUsageOverlay;
-	const openContextOverlayFactory = deps.openContextOverlay ?? openContextOverlay;
-	const openContextResetOverlayFactory = deps.openContextResetOverlay ?? openContextResetOverlay;
-	const openTasksOverlayFactory = deps.openTasksOverlay ?? openTasksOverlay;
-	const openDecisionsOverlayFactory = deps.openDecisionsOverlay ?? openDecisionsOverlay;
-	const openViewOverlayFactory = deps.openViewOverlay ?? openViewOverlay;
-	const showOverlayFrameFactory = deps.showOverlayFrame ?? showPancodeOverlayFrame;
-
 	const openRewind = createRewindOpener(deps);
 	const openMemory = createMemoryOpener(deps);
 	const { openSideQuestion, openDraft, openPromptPreview, openPromptTemplate } = createOutOfTurnOpeners(deps);
@@ -78,7 +70,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		const systemOne = deps.systemOne?.();
 		const systemOneControl = deps.systemOneControl?.();
-		deps.transitions.handle = openUsageOverlayFactory(deps.tui, deps.telemetry, {
+		deps.transitions.handle = openUsageOverlay(deps.tui, deps.telemetry, {
 			...(deps.listSessions ? { listSessions: deps.listSessions } : {}),
 			getChanges: () => changes,
 			sessionStartedAt: deps.getSessionMeta()?.createdAt ?? null,
@@ -101,7 +93,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const openContextView = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "context-view";
-		deps.transitions.handle = openContextOverlayFactory(deps.tui, deps.getContextLedger, {
+		deps.transitions.handle = openContextOverlay(deps.tui, deps.getContextLedger, {
 			bus: deps.bus,
 			chat: deps.contextChat,
 			...(deps.telemetry.read ? { telemetry: deps.telemetry.read } : {}),
@@ -128,7 +120,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const openContextReset = (): void => {
 		if (deps.transitions.state !== "closed" || !deps.onContextClear) return;
 		deps.transitions.state = "context-reset";
-		deps.transitions.handle = openContextResetOverlayFactory(deps.tui, {
+		deps.transitions.handle = openContextResetOverlay(deps.tui, {
 			onReset: resetContext,
 			// The same receipt /rewind gives, so a cancelled reset is told apart from one that did nothing.
 			onCancel: () => {
@@ -181,7 +173,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "tasks";
 		const inbox = deps.userTasksInbox;
-		deps.transitions.handle = openTasksOverlayFactory(deps.tui, () => deps.getTaskBoard?.() ?? null, {
+		deps.transitions.handle = openTasksOverlay(deps.tui, () => deps.getTaskBoard?.() ?? null, {
 			onClose: deps.closeOverlay,
 			getSessionSnapshot: () => {
 				const meta = deps.getSessionMeta();
@@ -222,7 +214,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const openDecisions = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "decisions";
-		deps.transitions.handle = openDecisionsOverlayFactory(deps.tui, () => deps.getDecisionBoard?.() ?? [], {
+		deps.transitions.handle = openDecisionsOverlay(deps.tui, () => deps.getDecisionBoard?.() ?? [], {
 			onSupersede: (selection) => {
 				if (!deps.supersedeDecision) throw new Error("decision board is unavailable in this session");
 				deps.supersedeDecision(selection.interviewId, selection.key);
@@ -248,7 +240,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 				stateDir: deps.stateDir,
 				sessionId: deps.getSessionMeta()?.id ?? deps.getSessionId?.() ?? null,
 			}),
-		showOverlayFrame: showOverlayFrameFactory,
 		onClose: deps.closeOverlay,
 		requestRender: deps.requestRender,
 	});
@@ -279,7 +270,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			stateDir: deps.stateDir,
 			sessionId: deps.getSessionMeta()?.id ?? null,
 		};
-		deps.transitions.handle = openViewOverlayFactory(deps.tui, {
+		deps.transitions.handle = openViewOverlay(deps.tui, {
 			providers: [
 				...createDefaultArtifactProviders({
 					stateDir: deps.stateDir,
@@ -319,7 +310,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "dispatch-board";
 		deps.dispatchBoard.resetSelection();
-		const handle = showOverlayFrameFactory(deps.tui, deps.dispatchBoard, {
+		const handle = showPancodeOverlayFrame(deps.tui, deps.dispatchBoard, {
 			markerId: "dispatch-board",
 			canvas: true,
 			title: "Agents",
@@ -447,7 +438,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.transitions.handle = openPanesManagerOverlay(deps.tui, {
 			onClose: deps.closeOverlay,
 			requestRender: deps.requestRender,
-			showOverlayFrame: showOverlayFrameFactory,
 			...(options?.onToggleShell ? { onToggleShell: options.onToggleShell } : {}),
 		});
 		deps.requestRender();

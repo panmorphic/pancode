@@ -7,7 +7,7 @@
  */
 
 import { dockTop, setDockFooterRows } from "../dock.js";
-import type { FooterDashboardDeps } from "../footer/dashboard.js";
+import { buildFooterDashboard } from "../footer/dashboard.js";
 import { createDropAlerts } from "../telemetry-drops.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -15,9 +15,9 @@ import type { PresentationScope } from "./scope.js";
 const ROWS_FOR_BOTH = 40;
 
 export function createPresentationFooter(scope: PresentationScope) {
-	const { deps, factories, requestRender } = scope;
+	const { deps, requestRender } = scope;
 	const { harnessFacts, notify } = scope.factsStage;
-	const footerDeps: FooterDashboardDeps = {
+	scope.footer = buildFooterDashboard({
 		facts: harnessFacts,
 		providers: deps.providers,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
@@ -44,8 +44,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 		onHeightChange: (rows) => {
 			if (setDockFooterRows(deps.tui, rows)) requestRender();
 		},
-	};
-	scope.footer = factories.buildFooter(footerDeps);
+	});
 	const unsubscribeProjection = deps.telemetry.subscribe((snapshot) => {
 		scope.telemetrySnapshot = snapshot;
 		harnessFacts.bump();
