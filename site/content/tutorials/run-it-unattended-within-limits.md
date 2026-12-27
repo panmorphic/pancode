@@ -38,7 +38,7 @@ pancode run --output-format stream-json "Summarize the last five commits."
 
 The stream opens with a `session` frame carrying its schema version and ends with one `run_end` frame. That frame holds the answer in `result.text`, the `exitCode`, the `outcome`, and the `causes` that ended the run. Read the result from it.
 
-When you want only the result, `--output-format json` prints that `run_end` document alone, and `-o answer.txt` also saves the answer to a file when the run exits 0. `run --json` was removed; use `--output-format stream-json`.
+When you want only the result, `--output-format json` prints that `run_end` document alone, and `-o answer.txt` also saves the answer to a file when the run exits 0.
 
 Continue later with `--continue` or `--resume <id>`. Add `--fork` to branch a new session and leave the original as it was.
 
@@ -50,9 +50,11 @@ In the terminal, an unanswered approval card is denied after `safety.unattendedA
 
 ```text
 /loop 30m Check the nightly build log and report anything new.
-/loop 5m --command make check
+/loop 5m --count 20 --command make check
 /loop
 ```
+
+A loop stops after five runs unless you say otherwise. Give it `--count <n>`, `--for 8h`, or `--until-stopped` to run until you cancel it or close the session.
 
 A bare `/loop` lists the jobs, and `/loop pause`, `/loop resume` or `/loop cancel` with a job id controls one. With only one loop running, `/loop cancel` alone ends it after its current run, and `--now` aborts that run too. A loop runs only while its conversation is idle and never replays missed runs. The `--command` form polls a program directly, with no shell.
 :::
@@ -88,7 +90,7 @@ When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bo
 | --- | --- | --- |
 | One bounded task | `pancode run` at `default` | Judge, sandbox, cost ceiling, timeout |
 | A long job you leave running | `pancode run --autonomy yolo` | Contained by default: the sandbox and judge stay on, and a call the judge does not allow is refused back to the run. Ceilings, timeout, the loop guard, and the tool budget also stop it |
-| A recurring check | `/loop` in an open session | Pause or stop it; needs the session to stay open |
+| A recurring check | `/loop` in an open session | Five runs without `--count`, `--for` or `--until-stopped`; needs the session to stay open |
 :::
 
 ::: note Headless permissions

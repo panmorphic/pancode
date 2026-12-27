@@ -15,7 +15,13 @@ pancode extensions run lab-hello status
 
 `test` runs the test that came with it. `install` prints what the extension may do and asks you. The last line calls its command in the shell and prints `lab-hello: 0 ticks`. In a session, type `/reload extensions` and look at the footer; `/extensions` lists it with its state and how it is confined.
 
-While you change the code, `/extensions dev` loads your working copy for this session only, so you need no new install after each edit.
+While you change the code, load your working copy into the session instead:
+
+```text
+/extensions dev .pancode/dev/extensions/lab-hello
+```
+
+PanCode asks once what the copy may do. After that every save is loaded when Panos is idle, without a new install. A save that does not work leaves the last good version running. The copy is gone when the session ends.
 
 ## What it declares
 
@@ -76,6 +82,6 @@ An extension that comes with a repository, in `.pancode/extensions/`, does not r
 
 - The extension API can change with any release. Say in your documentation which version you tested.
 - PanCode installs no dependencies for an extension. It has to bring what it needs.
-- After `/reload extensions` the new code runs. Turning an extension off can leave its checks closed until then: a hook that cannot answer refuses.
+- A hook declared with `onError: block` stays shut when its extension is turned off or removed: a running session refuses the calls it used to check. `/reload extensions` clears that.
 
 [Write an extension with declared capabilities](/tutorials/write-an-extension-with-declared-capabilities.html) builds one step by step. The imports are on [Extension API](/docs/guide/sdk.html).

@@ -53,7 +53,7 @@ Fix it and run that one test.
 | Keep a list | `/tasks` for this session's tasks |
 | Ask without disturbing the work | `/btw <question>`, which never enters the conversation |
 | Use other agents | `/run <agent> <task>`, `/fleet`, `/poll`, `/council`, `/arena`, `/climb` |
-| Repeat something | `/loop <interval> <task>`; `/loop` alone lists what runs |
+| Repeat something | `/loop <interval> <task>`, five times unless you add `--count <n>` or `--until-stopped`; `/loop` alone lists what runs |
 | Remember or forget a fact | `/remember`, `/forget`, `/memory` |
 | Add skills and tools | `/hub`, `/skill <name>`, `/mcp` |
 | Change PanCode | `/settings`, `/reload` after editing a file, `/trust` for a project's own configuration |

@@ -1,6 +1,6 @@
 ## Browse what ships with PanCode
 
-Open `/hub` in the terminal or press Alt+L. On the web, the PanHub page lists the catalog with an **Installed only** filter. In the terminal, **Browse** shows available content and **Installed** manages your copies.
+Open `/hub` in the terminal or press Alt+L. On the web, open the PanHub page. In both, **Browse** shows available content and **Installed** manages your copies.
 
 `/hub skills` opens it on one kind, as do `prompts`, `agents`, `playbooks`, `plugins` and `extensions`. `/hub install <ref>` and the other verbs of `pancode hub` open the review that command would apply. `/hub interop` inspects the coding agents on your machine.
 

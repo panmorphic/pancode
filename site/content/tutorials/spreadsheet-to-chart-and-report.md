@@ -78,5 +78,5 @@ Inside a live session, `/export --prompts out/prompts.md` writes the same file.
 ::: limits
 - `pancode session prompts` lists files changed by PanCode's own file tools (such as `out/quarterly-report.md`), not files written inside Python scripts run through bash (such as `out/revenue-vs-targets.png`).
 - Installing `plugin:data-analytics --project` does not grant the `pypi` egress preset in user settings; run `uv sync --frozen` in your own terminal or add the preset explicitly when you want sandboxed commands to reach PyPI.
-- If you later want DuckDB SQL or formatted `.xlsx` workbook writing through the pack's optional MCP servers, trust them explicitly with `pancode mcp trust duckdb` and `pancode mcp trust excel`.
+- If you later want DuckDB SQL or formatted `.xlsx` workbook writing through the pack's optional MCP servers, trust each one twice: `pancode mcp trust duckdb` allows it to start, and `pancode mcp trust duckdb --surface` shows its tools and prints the command that approves them.
 :::

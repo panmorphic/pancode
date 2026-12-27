@@ -23,8 +23,6 @@ pancode extensions validate .pancode/dev/extensions/lint-status
 pancode extensions test .pancode/dev/extensions/lint-status
 ```
 
-If you adapted an older package, remove `cli`, `state.project`, command `alias` and `long` fields and the retired `runs`, `worktrees`, `verify` and `claims` services. PanCode rejects those declarations.
-
 ### Install and review
 
 ```sh
@@ -58,7 +56,7 @@ If the extension does not appear in `/extensions`, check the validation output a
 | Add both, under one name | A plugin paired with an extension |
 :::
 
-A project's own extensions also need `pancode config trust extensions`. To try ideas without installing, a folder under `.pancode/dev/extensions/<id>/` is a dev extension for the terminal session, in a workspace whose project extensions you trust.
+A project's own extensions also need `pancode config trust extensions`. To try ideas without installing, run `/extensions dev <folder>` in a terminal session. PanCode asks once what the copy may do, then loads every save until the session ends.
 
 ::: limits Boundaries
 - Without the OS sandbox, a runtime still has the restrictions imposed by Node.js, but `net: false` does not block network access.

@@ -12,7 +12,9 @@ Read the `shell sandbox` row. `OK` means shell commands run contained. `WARN` me
 | macOS | Yes, the one built into the system. It has seen less testing than the one on Linux |
 | Native Windows | None. Use WSL 2 when you want one |
 
-You turn nothing on. `safety.sandbox` is `auto`, which uses the sandbox wherever it works.
+On Ubuntu 24.04 and other systems where AppArmor restricts it, installing `bubblewrap` is not enough. The `WARN` row then prints one more command that allows it. Run that command and `pancode doctor` again.
+
+You turn nothing on in PanCode. `safety.sandbox` is `auto`, which uses the sandbox wherever it works.
 
 ## What a sandboxed command can do
 

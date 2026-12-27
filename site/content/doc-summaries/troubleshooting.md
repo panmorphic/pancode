@@ -8,7 +8,7 @@
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
 | `Metered call denied: ...` in a headless run | `safety.meteredCalls` defaults to `ask` (user layer only) and denies unattended metered routes. Pick a non-metered route or set `safety.meteredCalls: allow` in user settings. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
-| `shell sandbox` is `WARN` in doctor | On Linux or WSL 2, install `bubblewrap` and check `pancode doctor --verbose` again before relying on isolation. |
+| `shell sandbox` is `WARN` in doctor | On Linux or WSL 2, install `bubblewrap` and run `pancode doctor` again. If the row stays, it prints one more command, for AppArmor. |
 | A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterMs: 0` to wait for you. |
 
 ## A connection is unavailable

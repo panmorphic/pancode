@@ -67,7 +67,7 @@ You need no pack for your own files:
 
 The same folders in your configuration directory serve all projects. `pancode hub validate <path>` checks a skill, and `pancode hub package <folder>` makes a pack of it. You can install a folder directly: `pancode hub install ./my-plugin`.
 
-To take prompts and skills to another machine, write them into one file. It holds no passwords:
+To take prompts and skills to another machine, write them into one file. Your sign-ins and keys are not in it, but your prompts and skills are, word for word. Read them for private names before you send the file to someone:
 
 ```sh
 pancode archive export --out my-setup.pancode-share.json
