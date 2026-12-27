@@ -193,7 +193,7 @@ export interface OwnerIdentity {
 	env?: string;
 	pid: number;
 	birthToken: string | null;
-	/** Absent in a record an older PanCode wrote, which does not say which pid space its pid belongs to. */
+	/** Absent where the record does not say which pid space its pid belongs to. */
 	pidNs?: string | null;
 	bootId?: string | null;
 }
@@ -213,7 +213,7 @@ export function ownerIdentity(pid = process.pid): Required<OwnerIdentity> {
 	};
 }
 
-/** A record's owner as parsed; one an older PanCode wrote passes without its pid space, and {@link ownerState} never judges it. */
+/** A record's owner as parsed. */
 export function isOwnerIdentity(value: unknown): value is OwnerIdentity {
 	const owner = value as Partial<OwnerIdentity> | null;
 	return (
@@ -228,8 +228,9 @@ export function isOwnerIdentity(value: unknown): value is OwnerIdentity {
 }
 
 /**
- * {@link OwnerIdentity} as the session, live and mailbox records spell it. Every PanCode process on the home reads those
- * records, other installed versions included, and they know the birth token as `birth`.
+ * {@link OwnerIdentity} as the session, live, mailbox and worktree records spell it. Every PanCode process on the home
+ * reads those records, other installed versions included, and they know the birth token as `birth`. 0.9.17 spells it
+ * `birthToken` in a worktree record, writes it another way there, and would remove a live worktree over the difference.
  */
 export interface SessionOwner extends OwnerOrigin {
 	pid: number;
@@ -239,6 +240,12 @@ export interface SessionOwner extends OwnerOrigin {
 export function sessionOwner(): SessionOwner {
 	const { birthToken, ...owner } = ownerIdentity();
 	return { ...owner, birth: birthToken };
+}
+
+/** A session owner as parsed. One without a birth token passes, and its pid alone decides. */
+export function isSessionOwner(value: unknown): value is SessionOwner {
+	const owner = value as SessionOwner | null;
+	return isOwnerIdentity({ ...owner, birthToken: owner?.birth ?? null });
 }
 
 /**
@@ -325,14 +332,15 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
 
 /**
  * Whether a recorded owner still runs: `alive`, `gone`, or `unknown` when it cannot be probed from here. Another host
- * is unknown, and so is a record that does not name its pid space. On this host a record from another boot is gone. A record from our own pid namespace, or one from a
- * host whose /proc names no namespace, takes the pid and birth-token probe, and one that exited but was never reaped
- * is gone. A record from another namespace (an
- * Apptainer `--pid`/`--containall` container, or the host seen from inside one) is never judged by a local pid: its
- * pid is looked up inside that namespace when the namespace is visible here, and is unknown otherwise.
+ * is unknown. On this host a record from another boot is gone. A record from our own pid namespace, or one that names
+ * none, takes the pid and birth-token probe, and one that exited but was never reaped is gone. A record that does not
+ * say which pid space it means is unknown when its pid runs here with another token: that may be a stranger. A record
+ * from another namespace (an Apptainer `--pid`/`--containall` container, or the host seen from inside one) is never
+ * judged by a local pid: its pid is looked up inside that namespace when the namespace is visible here, and is unknown
+ * otherwise.
  */
 export function ownerState(owner: OwnerIdentity): OwnerState {
-	if (!ownerInSameEnvironment(owner) || owner.pidNs === undefined) return "unknown";
+	if (!ownerInSameEnvironment(owner)) return "unknown";
 	if (owner.bootId && BOOT_ID !== null && owner.bootId !== BOOT_ID) return "gone";
 	let pid = owner.pid;
 	if (owner.pidNs && PID_NAMESPACE !== null && owner.pidNs !== PID_NAMESPACE) {
@@ -346,7 +354,8 @@ export function ownerState(owner: OwnerIdentity): OwnerState {
 	// A token that proves nothing, on either side, cannot disprove a live pid.
 	const current = processBirthToken(pid);
 	if (!isRealBirthToken(owner.birthToken) || !isRealBirthToken(current)) return "alive";
-	return current === owner.birthToken ? "alive" : "gone";
+	if (current === owner.birthToken) return "alive";
+	return owner.pidNs === undefined ? "unknown" : "gone";
 }
 
 export function sessionOwnerState(owner: SessionOwner): OwnerState {

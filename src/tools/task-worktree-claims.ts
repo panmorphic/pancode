@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { isOwnerIdentity, type OwnerIdentity, ownerState } from "../core/process-identity.js";
+import { isSessionOwner, type SessionOwner, sessionOwnerState } from "../core/process-identity.js";
 import { shellJoin } from "../core/shell-quote.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
 import type {
@@ -45,7 +45,7 @@ export interface TaskClaim {
 	base: string;
 	state: TaskWorktreeState;
 	createdAt: string | null;
-	owner: OwnerIdentity | null;
+	owner: SessionOwner | null;
 }
 
 /**
@@ -105,7 +105,7 @@ function readTaskClaims(canonical: string, allowedParents: ReadonlyArray<string>
 			base: marker.base,
 			state,
 			createdAt: typeof marker.createdAt === "string" ? marker.createdAt : null,
-			owner: isOwnerIdentity(marker.owner) ? marker.owner : null,
+			owner: isSessionOwner(marker.owner) ? marker.owner : null,
 		});
 	}
 	return claims;
@@ -372,7 +372,7 @@ export function recoverTaskWorktrees(
 	const parents = allowedParents ?? [diskWorktreeParent(canonical)];
 	result.failed.push(...finishRemovedWorktrees(canonical, parents));
 	for (const claim of readTaskClaims(canonical, parents)) {
-		if (claim.state !== "active" || claim.owner === null || ownerState(claim.owner) !== "gone") continue;
+		if (claim.state !== "active" || claim.owner === null || sessionOwnerState(claim.owner) !== "gone") continue;
 		try {
 			const worktree = claimedWorktree(canonical, claim);
 			const head = Array.isArray(claim.marker.overlay) && existsSync(claim.path) ? checkTaskWorktreeHead(worktree) : null;
@@ -518,7 +518,8 @@ export function loadKeptTaskWorktree(
 		(candidate) => candidate.runId === runId,
 	);
 	if (claim === undefined || claim.state === "removed" || typeof claim.marker.ownerToken !== "string") return null;
-	if (claim.state === "active" && claim.owner !== null && ownerState(claim.owner) !== "gone") return { kind: "running" };
+	if (claim.state === "active" && claim.owner !== null && sessionOwnerState(claim.owner) !== "gone")
+		return { kind: "running" };
 	const accounted = claimAccounted(claim.marker);
 	return {
 		kind: "kept",
@@ -530,7 +531,7 @@ export function loadKeptTaskWorktree(
 /**
  * The task worktrees that outlived their run, for doctor: settled ones kept on
  * purpose, abandoned ones recovery kept, and claims on this host whose owner
- * cannot be checked: one an older PanCode wrote, or a container that exited.
+ * cannot be checked, as in a container that exited.
  * A claim whose owner is still alive is a run in flight and is not listed.
  */
 export function listPreservedTaskWorktrees(
@@ -550,7 +551,7 @@ export function listPreservedTaskWorktrees(
 			out.push(preservedView(claim, "abandoned", "its owner died holding work", canonical));
 		else if (claim.state === "removed") continue;
 		else {
-			const state = claim.owner === null ? "unknown" : ownerState(claim.owner);
+			const state = claim.owner === null ? "unknown" : sessionOwnerState(claim.owner);
 			if (state === "gone")
 				out.push(preservedView(claim, "active", "its owner is gone; opening pancode here recovers it", canonical));
 			else if (state === "unknown" && (claim.owner === null || claim.owner.host === hostname()))

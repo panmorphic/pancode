@@ -19,8 +19,7 @@ export class SessionLiveError extends Error {
  * that never ended but whose owner is gone is a crashed session and stays
  * resumable (#420). An owner on another host cannot be checked from here, so it
  * reads as live. One on this host that cannot be judged either, in a container
- * not visible here or recorded by an older PanCode, holds the session while its
- * heartbeat is fresh; should it wake later, the new owner's record fences it.
+ * not visible here, holds the session while its heartbeat is fresh; should it wake later, the new owner's record fences it.
  */
 export function liveSessionOwner(meta: Pick<SessionMeta, "id" | "endedAt" | "owner">): SessionOwner | null {
 	const owner = meta.owner;

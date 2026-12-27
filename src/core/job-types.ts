@@ -157,7 +157,7 @@ export interface JobRecord {
 	specHash: string;
 	owner: JobOwner;
 	generation: number;
-	/** The process that runs the job. One an older PanCode saved names no host and is never judged. */
+	/** The process that runs the job. One that names no host is never judged. */
 	process: Partial<OwnerIdentity> & { pid: number; birthToken: string | null; instanceId: string };
 	createdAt: number;
 	updatedAt: number;

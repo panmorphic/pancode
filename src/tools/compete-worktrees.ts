@@ -39,11 +39,13 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import {
 	hasVerifiedLocalBirth,
-	isOwnerIdentity,
+	isSessionOwner,
 	type OwnerIdentity,
-	ownerIdentity,
 	ownerState,
 	processBirthToken,
+	type SessionOwner,
+	sessionOwner,
+	sessionOwnerState,
 } from "../core/process-identity.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { errorText } from "../core/type-guards.js";
@@ -101,7 +103,7 @@ interface CompeteGroupManifest {
 	updatedAt: string;
 	winnerIndex?: number;
 	winnerMember?: number;
-	owner: OwnerIdentity;
+	owner: SessionOwner;
 	runs: CompeteRunLease[];
 }
 
@@ -168,7 +170,7 @@ async function waitForProcessExitAsync(exit: OwnerIdentity): Promise<boolean> {
  * driver to wait on and resumes with whether it exited.
  */
 function* terminateRunLeaseSteps(
-	owner: OwnerIdentity,
+	owner: SessionOwner,
 	{ pid, birthToken, processGroup }: CompeteRunLease,
 ): Generator<OwnerIdentity, boolean, boolean> {
 	if (pid === null) return true;
@@ -188,14 +190,14 @@ function* terminateRunLeaseSteps(
 	return false;
 }
 
-function terminateRunLease(owner: OwnerIdentity, lease: CompeteRunLease): boolean {
+function terminateRunLease(owner: SessionOwner, lease: CompeteRunLease): boolean {
 	const steps = terminateRunLeaseSteps(owner, lease);
 	let step = steps.next();
 	while (!step.done) step = steps.next(waitForProcessExit(step.value));
 	return step.value;
 }
 
-async function terminateRunLeaseAsync(owner: OwnerIdentity, lease: CompeteRunLease): Promise<boolean> {
+async function terminateRunLeaseAsync(owner: SessionOwner, lease: CompeteRunLease): Promise<boolean> {
 	const steps = terminateRunLeaseSteps(owner, lease);
 	let step = steps.next();
 	while (!step.done) step = steps.next(await waitForProcessExitAsync(step.value));
@@ -260,7 +262,7 @@ function manifestFromUnknown(value: unknown): CompeteGroupManifest | null {
 		return null;
 	}
 	if (
-		!isOwnerIdentity(manifest.owner) ||
+		!isSessionOwner(manifest.owner) ||
 		!Array.isArray(manifest.runs) ||
 		!manifest.runs.every(validRunLease) ||
 		new Set(manifest.runs.map((run) => run.runId)).size !== manifest.runs.length
@@ -394,7 +396,7 @@ export function claimCompeteGroup(root: string, group: string): CompeteGroupOwne
 		state: "active",
 		createdAt: now,
 		updatedAt: now,
-		owner: ownerIdentity(),
+		owner: sessionOwner(),
 		runs: [],
 	};
 	try {
@@ -825,7 +827,7 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 	const ownership = loadCompeteGroup(root, group);
 	if (ownership === null) return null;
 	const manifest = assertOwnership(ownership);
-	if (manifest.state === "active" && ownerState(manifest.owner) !== "gone") {
+	if (manifest.state === "active" && sessionOwnerState(manifest.owner) !== "gone") {
 		throw new Error(`compete group ${group} still has a live coordinator; wait for it to finish before discarding`);
 	}
 	const branches = exactGroupBranches(ownership.root, group);
@@ -921,7 +923,7 @@ export async function settleRecoveredCompeteDecision(
 		throw new Error(`compete group ${group} was already preserved with a different winner`);
 	}
 	const manifest = assertOwnership(ownership);
-	if (ownerState(manifest.owner) !== "gone") {
+	if (sessionOwnerState(manifest.owner) !== "gone") {
 		throw new Error(`compete group ${group} still has a live coordinator; refusing restart settlement`);
 	}
 	const unterminated = manifest.runs.filter((run) => !terminateRunLease(manifest.owner, run));
@@ -1019,7 +1021,7 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 		if (ownership === null || manifest === null) continue;
 		if (ownership.state === "winner-preserved") continue;
 		if (ownership.state === "active") {
-			if (ownerState(manifest.owner) !== "gone") continue;
+			if (sessionOwnerState(manifest.owner) !== "gone") continue;
 			const unterminated: CompeteRunLease[] = [];
 			for (const run of manifest.runs) if (!(await terminateRunLeaseAsync(manifest.owner, run))) unterminated.push(run);
 			if (unterminated.length > 0) {
