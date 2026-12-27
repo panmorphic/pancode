@@ -79,7 +79,6 @@ import {
 	verifyDeliveryClaim,
 	wrapHomeToken,
 } from "./delivery-state.js";
-import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
 import {
 	nextRemoteWorkerState,
@@ -631,17 +630,7 @@ function prepareDetachableDelivery(input: {
 		settlementDigest: null,
 		sealDigest: null,
 		receipt: { state: "none", root: null, confirmedAtMs: null },
-		status: {
-			kind: "running",
-			reasonCode: null,
-			nextStep: "awaiting remote worker attestation and admission",
-			receivedBytes: 0,
-			expectedBytes: null,
-			remainingMs: null,
-			remainingObservedAtMs: null,
-			checks: "pending",
-			safeToStop: false,
-		},
+		reasonCode: null,
 		revision: 1,
 	};
 
@@ -746,11 +735,6 @@ function prepareDetachableDelivery(input: {
 	};
 }
 
-function totalMetaBytes(meta: FinalSpoolMeta): number {
-	const workBytes = meta.lanes.work === null ? 0 : meta.lanes.work.bundle.bytes + meta.lanes.work.files.bytes;
-	return meta.lanes.bulk.bytes + meta.lanes.stderr.bytes + meta.lanes.inbox.bytes + workBytes;
-}
-
 function computeReconnectDelayWithJitter(baseDelayMs: number, maxDelayMs: number): number {
 	const capped = Math.min(maxDelayMs, Math.max(50, baseDelayMs));
 	const jitter = Math.floor(Math.random() * Math.min(500, Math.max(1, Math.floor(capped * 0.25))));
@@ -773,15 +757,12 @@ function buildDeliveryHandle(input: {
 		claim: ctx.claim,
 		sshBinary,
 		getVerifiedMeta: () => getVerified(),
-		sendSignedReceipt(receiptOpts) {
+		sendSignedReceipt() {
 			return deliverSignedHomeReceipt({
 				stateDir: ctx.stateDir,
 				runId: ctx.runId,
 				claim: ctx.claim,
 				sendReceipt: (frame) => sendSshDeliveryReceipt(host, frame, sshBinary),
-				...(receiptOpts?.otherActiveJobsOnHost !== undefined
-					? { otherActiveJobsOnHost: receiptOpts.otherActiveJobsOnHost }
-					: {}),
 				...(ctx.deliveryOpts !== undefined ? { opts: ctx.deliveryOpts } : {}),
 			});
 		},
@@ -808,7 +789,6 @@ interface DetachableRuntimeState {
 	controlSeq: number;
 	inboxSeq: number;
 	workSeq: number;
-	receivedBytes: number;
 	readonly sleepAbort: AbortController;
 	readonly controlLogCtx: {
 		stateDir: string;
@@ -824,17 +804,13 @@ interface DetachableRuntimeState {
 	releaseClaimOnce(): void;
 }
 
-/** The home record's phase once this side stops receiving, with the reason its status shows. */
+/** The home record's phase once this side stops receiving, with why. */
 function closeDeliveryRecord(
 	state: DetachableRuntimeState,
 	phase: "conflict" | "expired" | "incomplete",
 	reasonCode: string,
 ): void {
-	state.safeUpdateRecord((current) => {
-		const next: HomeDeliveryRecord = { ...current, phase };
-		const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode });
-		return { ...next, status: snapshot };
-	});
+	state.safeUpdateRecord((current) => ({ ...current, phase, reasonCode }));
 }
 
 function createDeliveryRecordStager(
@@ -866,7 +842,6 @@ function createDeliveryRecordStager(
 				return { ok: false, reason: staged.reason, conflict: true };
 			}
 			if (staged.status === "staged") {
-				state.receivedBytes += staged.rawBytes.byteLength;
 			}
 			if (frame.lane === "bulk" && staged.seq === state.bulkSeq + 1) state.bulkSeq = staged.seq;
 			else if (frame.lane === "stderr" && staged.seq === state.controlSeq + 1) state.controlSeq = staged.seq;
@@ -910,7 +885,6 @@ function verifyAndPersistFinalMeta(
 		}
 		return { verified: false, conflict: result.conflict, reason: result.reason };
 	}
-	const expectedBytes = totalMetaBytes(result.meta);
 	state.verifiedSnapshot = {
 		meta: result.meta,
 		rootDigest: result.rootDigest,
@@ -920,32 +894,23 @@ function verifyAndPersistFinalMeta(
 	state.controlSeq = result.reconstructed.controlSeq;
 	state.inboxSeq = result.reconstructed.inboxSeq;
 	state.workSeq = result.reconstructed.workSeq;
-	state.receivedBytes = result.reconstructed.totalStagedBytes;
 
-	state.safeUpdateRecord((record) => {
-		const next: HomeDeliveryRecord = {
-			...record,
-			phase: "verified",
-			bulkSeq: result.reconstructed.bulkSeq,
-			controlSeq: result.reconstructed.controlSeq,
-			inboxSeq: result.reconstructed.inboxSeq,
-			workSeq: result.reconstructed.workSeq,
-			finalMetaRef: "stage/meta.json",
-			rootDigest: result.rootDigest,
-			work: {
-				...record.work,
-				state: result.workManifest !== null ? "staged" : "none",
-				unaccountedWork: result.workManifest?.unaccountedWork ?? (record.work.policyRef === null ? false : null),
-				unreturnedCount: result.workManifest?.unreturned.length ?? (record.work.policyRef === null ? 0 : null),
-			},
-		};
-		const { snapshot } = syncDeliveryStatusSnapshot(next, {
-			receivedBytes: result.reconstructed.totalStagedBytes,
-			expectedBytes,
-			checks: "pending",
-		});
-		return { ...next, status: snapshot };
-	});
+	state.safeUpdateRecord((record) => ({
+		...record,
+		phase: "verified",
+		bulkSeq: result.reconstructed.bulkSeq,
+		controlSeq: result.reconstructed.controlSeq,
+		inboxSeq: result.reconstructed.inboxSeq,
+		workSeq: result.reconstructed.workSeq,
+		finalMetaRef: "stage/meta.json",
+		rootDigest: result.rootDigest,
+		work: {
+			...record.work,
+			state: result.workManifest !== null ? "staged" : "none",
+			unaccountedWork: result.workManifest?.unaccountedWork ?? (record.work.policyRef === null ? false : null),
+			unreturnedCount: result.workManifest?.unreturned.length ?? (record.work.policyRef === null ? 0 : null),
+		},
+	}));
 	return { verified: true, conflict: false };
 }
 
@@ -1045,29 +1010,25 @@ function createPreAdmitBarrier(
 			updateHomeDeliveryRecord(
 				ctx.stateDir,
 				ctx.runId,
-				(current) => {
-					const next: HomeDeliveryRecord = {
-						...current,
-						phase: "admitting",
-						host: {
-							...current.host,
-							machineFingerprint: current.host.machineFingerprint ?? attestation.machine ?? null,
-						},
-						attestation: {
-							protocolVersion: 5,
-							specVersion: 13,
-							pid: attestation.pid,
-							processGroupId: attestation.processGroupId,
-							hostname: attestation.host,
-							machineFingerprint: attestation.machine ?? null,
-							settingsFingerprint: validDigestOrZero(attestation.settingsFingerprint),
-							permitDigest: ctx.permitDigest,
-							envelopeDigest: ctx.envelopeDigest,
-						},
-					};
-					const { snapshot } = syncDeliveryStatusSnapshot(next);
-					return { ...next, status: snapshot };
-				},
+				(current) => ({
+					...current,
+					phase: "admitting",
+					host: {
+						...current.host,
+						machineFingerprint: current.host.machineFingerprint ?? attestation.machine ?? null,
+					},
+					attestation: {
+						protocolVersion: 5,
+						specVersion: 13,
+						pid: attestation.pid,
+						processGroupId: attestation.processGroupId,
+						hostname: attestation.host,
+						machineFingerprint: attestation.machine ?? null,
+						settingsFingerprint: validDigestOrZero(attestation.settingsFingerprint),
+						permitDigest: ctx.permitDigest,
+						envelopeDigest: ctx.envelopeDigest,
+					},
+				}),
 				ctx.deliveryOpts,
 				"delivery.sync",
 			);
@@ -1192,21 +1153,14 @@ async function runDetachableReconnectLoop(input: {
 		return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason };
 	}
 
-	state.safeUpdateRecord((current) => {
-		const next: HomeDeliveryRecord = {
-			...current,
-			phase: "reconnecting",
-			bulkSeq: state.bulkSeq,
-			controlSeq: state.controlSeq,
-			inboxSeq: state.inboxSeq,
-			workSeq: state.workSeq,
-		};
-		const { snapshot } = syncDeliveryStatusSnapshot(next, {
-			receivedBytes: state.receivedBytes,
-			nextRetryMs: reconnectInitialDelayMs,
-		});
-		return { ...next, status: snapshot };
-	});
+	state.safeUpdateRecord((current) => ({
+		...current,
+		phase: "reconnecting",
+		bulkSeq: state.bulkSeq,
+		controlSeq: state.controlSeq,
+		inboxSeq: state.inboxSeq,
+		workSeq: state.workSeq,
+	}));
 
 	let budgetDeadline: number | null = null;
 	let delayMs = reconnectInitialDelayMs;
@@ -1238,7 +1192,6 @@ async function runDetachableReconnectLoop(input: {
 		state.controlSeq = before.controlSeq;
 		state.inboxSeq = before.inboxSeq;
 		state.workSeq = before.workSeq;
-		state.receivedBytes = before.totalStagedBytes;
 
 		const attachWorker = spawnWorkerProcess(
 			sshBinary,
@@ -1381,21 +1334,14 @@ async function runDetachableReconnectLoop(input: {
 			}
 			delayMs = Math.min(reconnectMaxDelayMs, delayMs * 2);
 		}
-		state.safeUpdateRecord((current) => {
-			const next: HomeDeliveryRecord = {
-				...current,
-				phase: "reconnecting",
-				bulkSeq: after.bulkSeq,
-				controlSeq: after.controlSeq,
-				inboxSeq: after.inboxSeq,
-				workSeq: after.workSeq,
-			};
-			const { snapshot } = syncDeliveryStatusSnapshot(next, {
-				receivedBytes: after.totalStagedBytes,
-				nextRetryMs: delayMs,
-			});
-			return { ...next, status: snapshot };
-		});
+		state.safeUpdateRecord((current) => ({
+			...current,
+			phase: "reconnecting",
+			bulkSeq: after.bulkSeq,
+			controlSeq: after.controlSeq,
+			inboxSeq: after.inboxSeq,
+			workSeq: after.workSeq,
+		}));
 	}
 
 	return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason };
@@ -1460,7 +1406,6 @@ function spawnDetachableSshWorker(
 		controlSeq: 0,
 		inboxSeq: 0,
 		workSeq: 0,
-		receivedBytes: 0,
 		sleepAbort: new AbortController(),
 		controlLogCtx: {
 			stateDir: ctx.stateDir,
@@ -1520,9 +1465,7 @@ function spawnDetachableSshWorker(
 		onAnnounce: (attestation) => {
 			state.safeUpdateRecord((current) => {
 				if (current.phase !== "admitting" && current.phase !== "prepared") return current;
-				const next: HomeDeliveryRecord = { ...current, phase: "live" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next);
-				return { ...next, status: snapshot };
+				return { ...current, phase: "live" };
 			});
 			onAnnounce?.(attestation);
 		},
@@ -1562,14 +1505,7 @@ function spawnDetachableSshWorker(
 		if (state.attestation === null) {
 			const stopped = state.remote.phase === "stopping";
 			const remoteEnd = settle({ type: "settle" });
-			state.safeUpdateRecord((current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, {
-					reasonCode: "pre_admit_failed",
-					nextStepOverride: `inspect SSH connectivity and preflight for pinned host '${host.id}'`,
-				});
-				return { ...next, status: snapshot };
-			});
+			state.safeUpdateRecord((current) => ({ ...current, phase: "incomplete", reasonCode: "pre_admit_failed" }));
 			state.releaseClaimOnce();
 			const preStartFailure = !stopped && (result.exitCode === 255 || result.signal !== null);
 			if (!preStartFailure) return { ...result, ...remoteEnd };

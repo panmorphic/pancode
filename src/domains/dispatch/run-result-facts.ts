@@ -27,6 +27,7 @@ import { integrityClause, trustStateWord, validationClause } from "../evidence/t
 import type { CanonicalTrustStatus } from "../evidence/trust-status.js";
 import { TELEMETRY_FOLD_VERSION } from "../telemetry/folds.js";
 import { readRunRecord } from "../telemetry/run-record.js";
+import { rentedHostNotice } from "./delivery-status.js";
 import { reviewFindingsWords } from "./failure-headline.js";
 import { hostCheckNotRunNote } from "./host-verification-note.js";
 import { readRunLanding } from "./run-directory-records.js";
@@ -108,6 +109,8 @@ export interface RunResultSummary {
 	 * no-work run's worktree with nothing in it is removed at settlement, one holding changes is kept on its branch.
 	 */
 	taskWorktree?: { branch: string; changedPaths: number; kept: boolean };
+	/** Says that this remote run no longer needs its rented host; absent until its delivery state proves it (#41). */
+	hostNotice?: string;
 }
 
 /** A run's projection: the summary plus the answer it delivered. */
@@ -415,8 +418,10 @@ export function runResultReader(
 		let record: RunTelemetryV1 | null = null;
 		try {
 			record = held === undefined ? readRunRecord(stateDir, runId) : held;
-			const facts = runResultFactsOf(record, gates(runId));
-			if (facts === null) return { record, facts: null };
+			const settled = runResultFactsOf(record, gates(runId));
+			if (settled === null) return { record, facts: null };
+			const hostNotice = rentedHostNotice(runId, stateDir);
+			const facts = hostNotice === null ? settled : { ...settled, hostNotice };
 			if (facts.checkerVerdict === true) {
 				const caveat =
 					facts.reviewFindings === undefined && facts.trust?.validationGrounding.state === "failed"
@@ -544,6 +549,7 @@ interface RunResultWireFacts {
 	tokensDisplay: string | null;
 	elapsedMs: number | null;
 	placement: { mode: "current" | "worktree"; branch?: string; changedPaths?: string[] } | null;
+	hostNotice?: string;
 	unavailable?: true;
 }
 
@@ -590,6 +596,7 @@ export function runResultWireFacts(runId: string, facts: RunResultFacts | null):
 						...(placement.mode === "worktree" ? { branch: placement.branch } : {}),
 						...(placement.changedPaths !== undefined ? { changedPaths: placement.changedPaths } : {}),
 					},
+		...(facts.hostNotice !== undefined ? { hostNotice: facts.hostNotice } : {}),
 		// Only the replay fallback sets abandonedDetail: the outcome came from the ledger row because the run never
 		// settled, which is still an unavailable result.
 		...(facts.abandonedDetail !== undefined ? { unavailable: true as const } : {}),

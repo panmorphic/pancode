@@ -591,7 +591,7 @@ All home-side recovery files live under `<stateDir>/runs/<runId>/` inside `0700`
 
 | Path | Purpose |
 | --- | --- |
-| `delivery.json` | Closed version-1 `HomeDeliveryRecord` tracking phase (`prepared` through `confirmed`, `expired`, `incomplete`, or `conflict`), lane cursors, `rootDigest`, `settlementDigest`, `sealDigest`, receipt state, and status snapshot. |
+| `delivery.json` | Closed version-1 `HomeDeliveryRecord` tracking phase (`prepared` through `confirmed`, `expired`, `incomplete`, or `conflict`), lane cursors, `rootDigest`, `settlementDigest`, `sealDigest`, receipt state, and the reason code. |
 | `receipt-key.pem` | Exclusive Ed25519 PKCS#8 private key (`O_CREAT \| O_EXCL`) used to sign deletion receipts and derive purpose-separated HKDF keys for home-only sidecars. |
 | `token.enc` | AES-256-GCM wrapped 64-hex delivery token (`pancode/ssh-home-token/v1`). |
 | `recovery.claim` | Exclusive process-owner lock (`O_CREAT \| O_EXCL`) holding host, PID, boot ID, PID namespace, birth token, and nonce; reclaimed only when the recorded owner is proven dead and its nonce matches on re-read, never by TTL or mtime. |
@@ -617,9 +617,9 @@ Finalized remote spools carry a fixed retention horizon of `DELIVERY_TTL_MS` (8 
 
 `evaluateSpoolExpiry` treats a lease as `active` only when the boot identity matches and `0 <= age < expiresAfterMs`; equality expires (`ttl_elapsed`), and a boot change, missing clock, rollback, or invalid lease fails closed as `unknown_age`. `sweepExpiredRemoteSpools` and the detached tokenless sweeper (`scheduleDetachedExpirySweep` spawning `entry.js --sweep-spools` under `.sweeper.lock`) purge expired or prior-boot finalized spools (`runs/remote-*`) and receipt tombstones under per-run locks without passing tokens or secrets in argv or environment variables, leaving active workers and user checkouts untouched.
 
-### `safeToStop` gating
+### When a job no longer needs its host
 
-`projectDeliveryStatus` ([delivery-status.ts](../../src/domains/dispatch/delivery-status.ts)) computes `safeToStop` purely from verified durable fields on `HomeDeliveryRecord`, never from a cached boolean. It sets `safeToStop: true` and emits `SAFE_TO_STOP_NOTICE` (`"This job no longer needs the rented host"`) alongside a continuing disk-charges caveat only when every condition holds:
+`delivery.json` stores the phase and a reason code, never an answer. `hostStillNeededFor` ([delivery-status.ts](../../src/domains/dispatch/delivery-status.ts)) works out what a job still needs its host for each time that is shown. `rentedHostNotice` gives the run's end notice its line through `readRunResultFacts` (terminal card and ACP run-end frame) and directly for headless runs, and `remoteJobsByHost` feeds `pancode fleet hosts list`. `"This job no longer needs the rented host"` appears only when every condition holds:
 
 - `phase === "confirmed"` and `receipt.state === "confirmed"`
 - `settlementDigest` and `sealDigest` are non-null

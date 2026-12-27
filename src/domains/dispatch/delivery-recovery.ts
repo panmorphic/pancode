@@ -92,7 +92,6 @@ import {
 	updateHomeDeliveryRecord,
 	verifyDeliveryClaim,
 } from "./delivery-state.js";
-import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import { type ExecutionRole, isExecutionRole } from "./execution-role.js";
 import { sealRowFromSettledRun } from "./orphan-recovery.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
@@ -247,11 +246,6 @@ function safeUpdateDelivery(
 	} catch {
 		return null;
 	}
-}
-
-function totalMetaBytes(meta: FinalSpoolMeta): number {
-	const workBytes = meta.lanes.work === null ? 0 : meta.lanes.work.bundle.bytes + meta.lanes.work.files.bytes;
-	return meta.lanes.bulk.bytes + meta.lanes.stderr.bytes + meta.lanes.inbox.bytes + workBytes;
 }
 
 async function syncLedgerBestEffort(ledger: RunRegistry, runId: string, stateDir: string): Promise<void> {
@@ -551,11 +545,7 @@ async function recoverFromExistingSettlement(
 	const settledRecords = records.filter((rec) => rec.k === "run.settled");
 	if (settledRecords.length === 0) return null;
 	if (settledRecords.length > 1) {
-		safeUpdateDelivery(rt, (current) => {
-			const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-			const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "duplicate_settlement" });
-			return { ...next, status: snapshot };
-		});
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "duplicate_settlement" }));
 		return {
 			runId: rt.runId,
 			deliveryId: delivery.deliveryId,
@@ -566,11 +556,7 @@ async function recoverFromExistingSettlement(
 
 	const existingSettled = readSettledRun(rt.stateDir, rt.runId);
 	if (existingSettled === null || existingSettled.result?.state !== "resolved") {
-		safeUpdateDelivery(rt, (current) => {
-			const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-			const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "settlement_object_missing" });
-			return { ...next, status: snapshot };
-		});
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "settlement_object_missing" }));
 		return {
 			runId: rt.runId,
 			deliveryId: delivery.deliveryId,
@@ -603,11 +589,7 @@ async function recoverFromExistingSettlement(
 		settledRoot === undefined ||
 		(expectedRoot !== null && settledRoot !== expectedRoot)
 	) {
-		safeUpdateDelivery(rt, (current) => {
-			const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-			const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "settlement_conflict" });
-			return { ...next, status: snapshot };
-		});
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "settlement_conflict" }));
 		return {
 			runId: rt.runId,
 			deliveryId: delivery.deliveryId,
@@ -619,11 +601,7 @@ async function recoverFromExistingSettlement(
 	const telemetryDir = telemetryRunDirectory(rt.stateDir, rt.runId);
 	const repair = await repairRunJournalSeal(telemetryDir, false);
 	if (repair.status === "conflict") {
-		safeUpdateDelivery(rt, (current) => {
-			const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-			const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "seal_conflict" });
-			return { ...next, status: snapshot };
-		});
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "seal_conflict" }));
 		return {
 			runId: rt.runId,
 			deliveryId: delivery.deliveryId,
@@ -634,11 +612,7 @@ async function recoverFromExistingSettlement(
 
 	const verifiedSeal = verifyLocalSealedDelivery(rt.stateDir, rt.runId, delivery.deliveryId, settledRoot);
 	if (!verifiedSeal.ok) {
-		safeUpdateDelivery(rt, (current) => {
-			const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-			const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "seal_unverified" });
-			return { ...next, status: snapshot };
-		});
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "seal_unverified" }));
 		return {
 			runId: rt.runId,
 			deliveryId: delivery.deliveryId,
@@ -647,17 +621,13 @@ async function recoverFromExistingSettlement(
 		};
 	}
 
-	safeUpdateDelivery(rt, (current) => {
-		const next: HomeDeliveryRecord = {
-			...current,
-			phase: "sealed",
-			rootDigest: settledRoot,
-			settlementDigest: verifiedSeal.settlementDigest,
-			sealDigest: verifiedSeal.sealDigest,
-		};
-		const { snapshot } = syncDeliveryStatusSnapshot(next);
-		return { ...next, status: snapshot };
-	});
+	safeUpdateDelivery(rt, (current) => ({
+		...current,
+		phase: "sealed",
+		rootDigest: settledRoot,
+		settlementDigest: verifiedSeal.settlementDigest,
+		sealDigest: verifiedSeal.sealDigest,
+	}));
 	await syncLedgerBestEffort(rt.ledger, rt.runId, rt.stateDir);
 	return sendReceiptForSealedDelivery(rt, delivery.deliveryId);
 }
@@ -683,11 +653,7 @@ async function completeFromFinalMeta(
 	});
 	if (!verified.ok) {
 		if (verified.conflict) {
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return {
 				runId: rt.runId,
 				deliveryId: delivery.deliveryId,
@@ -698,32 +664,23 @@ async function completeFromFinalMeta(
 		return null;
 	}
 
-	const expectedBytes = totalMetaBytes(verified.meta);
 	const verifiedDelivery =
-		safeUpdateDelivery(rt, (current) => {
-			const next: HomeDeliveryRecord = {
-				...current,
-				phase: "verified",
-				bulkSeq: verified.reconstructed.bulkSeq,
-				controlSeq: verified.reconstructed.controlSeq,
-				inboxSeq: verified.reconstructed.inboxSeq,
-				workSeq: verified.reconstructed.workSeq,
-				finalMetaRef: "stage/meta.json",
-				rootDigest: verified.rootDigest,
-				work: {
-					...current.work,
-					state: verified.workManifest !== null ? "staged" : "none",
-					unaccountedWork: verified.workManifest?.unaccountedWork ?? (current.work.policyRef === null ? false : null),
-					unreturnedCount: verified.workManifest?.unreturned.length ?? (current.work.policyRef === null ? 0 : null),
-				},
-			};
-			const { snapshot } = syncDeliveryStatusSnapshot(next, {
-				receivedBytes: verified.reconstructed.totalStagedBytes,
-				expectedBytes,
-				checks: "not-run",
-			});
-			return { ...next, status: snapshot };
-		}) ?? delivery;
+		safeUpdateDelivery(rt, (current) => ({
+			...current,
+			phase: "verified",
+			bulkSeq: verified.reconstructed.bulkSeq,
+			controlSeq: verified.reconstructed.controlSeq,
+			inboxSeq: verified.reconstructed.inboxSeq,
+			workSeq: verified.reconstructed.workSeq,
+			finalMetaRef: "stage/meta.json",
+			rootDigest: verified.rootDigest,
+			work: {
+				...current.work,
+				state: verified.workManifest !== null ? "staged" : "none",
+				unaccountedWork: verified.workManifest?.unaccountedWork ?? (current.work.policyRef === null ? false : null),
+				unreturnedCount: verified.workManifest?.unreturned.length ?? (current.work.policyRef === null ? 0 : null),
+			},
+		})) ?? delivery;
 
 	// Check if a settlement already landed before replaying/settling.
 	const existingCheck = await recoverFromExistingSettlement(rt, verifiedDelivery);
@@ -791,32 +748,25 @@ async function completeFromFinalMeta(
 			});
 			workApplyPhase = reconciled.phase;
 			workApplyReason = reconciled.reason;
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = {
-					...current,
-					work: {
-						...current.work,
-						intentRef: "apply-intent.json",
-						state: reconciled.phase,
-						unaccountedWork: imported.unaccountedWork,
-						unreturnedCount: imported.unreturned.length,
-					},
-				};
-				const { snapshot } = syncDeliveryStatusSnapshot(next);
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({
+				...current,
+				work: {
+					...current.work,
+					intentRef: "apply-intent.json",
+					state: reconciled.phase,
+					unaccountedWork: imported.unaccountedWork,
+					unreturnedCount: imported.unreturned.length,
+				},
+			}));
 		} catch (error) {
 			await runJournal.close().catch(() => undefined);
 			const masked = maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), rt.secretsToMask);
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = {
-					...current,
-					phase: "conflict",
-					work: { ...current.work, state: "held" },
-				};
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "work_verification_failed" });
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({
+				...current,
+				phase: "conflict",
+				work: { ...current.work, state: "held" },
+				reasonCode: "work_verification_failed",
+			}));
 			return {
 				runId: rt.runId,
 				deliveryId: delivery.deliveryId,
@@ -855,11 +805,7 @@ async function completeFromFinalMeta(
 		verifiedSeal = verifyLocalSealedDelivery(rt.stateDir, rt.runId, delivery.deliveryId, verified.rootDigest);
 	}
 	if (!verifiedSeal.ok) {
-		safeUpdateDelivery(rt, (current) => {
-			const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-			const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "seal_unverified" });
-			return { ...next, status: snapshot };
-		});
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "seal_unverified" }));
 		return {
 			runId: rt.runId,
 			deliveryId: delivery.deliveryId,
@@ -868,16 +814,12 @@ async function completeFromFinalMeta(
 		};
 	}
 
-	safeUpdateDelivery(rt, (current) => {
-		const next: HomeDeliveryRecord = {
-			...current,
-			phase: "sealed",
-			settlementDigest: verifiedSeal.settlementDigest,
-			sealDigest: verifiedSeal.sealDigest,
-		};
-		const { snapshot } = syncDeliveryStatusSnapshot(next);
-		return { ...next, status: snapshot };
-	});
+	safeUpdateDelivery(rt, (current) => ({
+		...current,
+		phase: "sealed",
+		settlementDigest: verifiedSeal.settlementDigest,
+		sealDigest: verifiedSeal.sealDigest,
+	}));
 	await syncLedgerBestEffort(rt.ledger, rt.runId, rt.stateDir);
 	return sendReceiptForSealedDelivery(rt, delivery.deliveryId);
 }
@@ -1076,11 +1018,7 @@ async function recoverByPinnedAttach(
 		const before = reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys);
 		if (before.corrupt !== null) {
 			const reason = `corrupt local stage (${before.corrupt.lane}#${before.corrupt.seq}): ${before.corrupt.reason}`;
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "conflict", reason };
 		}
 
@@ -1140,11 +1078,7 @@ async function recoverByPinnedAttach(
 		}
 
 		if (stageConflict !== null) {
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "conflict", reason: stageConflict };
 		}
 
@@ -1156,11 +1090,7 @@ async function recoverByPinnedAttach(
 
 		if (attachRes.exitCode === ATTACH_EXIT_EXPIRED) {
 			const reasonCode = classifyExpiredReason(attachRes.stderrTail);
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "expired" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode });
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "expired", reasonCode }));
 			return {
 				runId: rt.runId,
 				deliveryId: delivery.deliveryId,
@@ -1173,11 +1103,7 @@ async function recoverByPinnedAttach(
 		}
 
 		if (attachRes.exitCode === ATTACH_EXIT_CONFLICT) {
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return {
 				runId: rt.runId,
 				deliveryId: delivery.deliveryId,
@@ -1198,11 +1124,7 @@ async function recoverByPinnedAttach(
 				remoteStatus = null;
 			}
 			if (remoteStatus?.state === "expired") {
-				safeUpdateDelivery(rt, (current) => {
-					const next: HomeDeliveryRecord = { ...current, phase: "expired" };
-					const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "ttl_elapsed" });
-					return { ...next, status: snapshot };
-				});
+				safeUpdateDelivery(rt, (current) => ({ ...current, phase: "expired", reasonCode: "ttl_elapsed" }));
 				return {
 					runId: rt.runId,
 					deliveryId: delivery.deliveryId,
@@ -1211,11 +1133,7 @@ async function recoverByPinnedAttach(
 				};
 			}
 			if (remoteStatus?.state === "conflict") {
-				safeUpdateDelivery(rt, (current) => {
-					const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-					const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-					return { ...next, status: snapshot };
-				});
+				safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 				return {
 					runId: rt.runId,
 					deliveryId: delivery.deliveryId,
@@ -1227,11 +1145,7 @@ async function recoverByPinnedAttach(
 				delayMs = Math.min(RETRY_MAX_DELAY_MS, delayMs * 2);
 				continue;
 			}
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "remote_spool_unavailable" });
-				return { ...next, status: snapshot };
-			});
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "remote_spool_unavailable" }));
 			return {
 				runId: rt.runId,
 				deliveryId: delivery.deliveryId,
@@ -1244,21 +1158,14 @@ async function recoverByPinnedAttach(
 		const madeProgress = after.totalStagedBytes > before.totalStagedBytes;
 		delayMs = madeProgress ? RETRY_INITIAL_DELAY_MS : Math.min(RETRY_MAX_DELAY_MS, delayMs * 2);
 		delivery =
-			safeUpdateDelivery(rt, (current) => {
-				const next: HomeDeliveryRecord = {
-					...current,
-					phase: "reconnecting",
-					bulkSeq: after.bulkSeq,
-					controlSeq: after.controlSeq,
-					inboxSeq: after.inboxSeq,
-					workSeq: after.workSeq,
-				};
-				const { snapshot } = syncDeliveryStatusSnapshot(next, {
-					receivedBytes: after.totalStagedBytes,
-					nextRetryMs: delayMs,
-				});
-				return { ...next, status: snapshot };
-			}) ?? delivery;
+			safeUpdateDelivery(rt, (current) => ({
+				...current,
+				phase: "reconnecting",
+				bulkSeq: after.bulkSeq,
+				controlSeq: after.controlSeq,
+				inboxSeq: after.inboxSeq,
+				workSeq: after.workSeq,
+			})) ?? delivery;
 	}
 
 	return {
@@ -1331,7 +1238,7 @@ export async function recoverOneDelivery(input: {
 				runId: input.runId,
 				deliveryId: delivery.deliveryId,
 				status: "conflict",
-				reason: delivery.status.reasonCode ?? "delivery conflict",
+				reason: delivery.reasonCode ?? "delivery conflict",
 			};
 		}
 		if (delivery.phase === "expired") {
@@ -1339,7 +1246,7 @@ export async function recoverOneDelivery(input: {
 				runId: input.runId,
 				deliveryId: delivery.deliveryId,
 				status: "expired",
-				reason: delivery.status.reasonCode ?? "retention expired",
+				reason: delivery.reasonCode ?? "retention expired",
 			};
 		}
 
@@ -1374,11 +1281,7 @@ export async function recoverOneDelivery(input: {
 			updateHomeDeliveryRecord(
 				stateDir,
 				input.runId,
-				(current) => {
-					const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-					const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "credentials_unavailable" });
-					return { ...next, status: snapshot };
-				},
+				(current) => ({ ...current, phase: "incomplete", reasonCode: "credentials_unavailable" }),
 				deliveryOpts,
 			);
 			return {
