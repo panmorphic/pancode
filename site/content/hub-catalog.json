@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "a889079074e7d9cfadd570fcdd4af9b7f11b547f0b2824815b68e7b465c54c9d",
+		"sha256": "6faa7b6327c27b112b78fc494d63ffb8dd43dda65fa92130cfaf25cef9f2e73e",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -1189,7 +1189,7 @@
 			"kind": "plugin",
 			"name": "keepindex",
 			"publisher": "panmorphic",
-			"version": "1.4.2",
+			"version": "1.4.3",
 			"description": "Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves.",
 			"domain": "documents-and-knowledge",
 			"lineage": {
@@ -1199,7 +1199,7 @@
 			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/keepindex",
-				"commit": "8301beec0ada76ee3c7dfaebc235bc85f4f478a7",
+				"commit": "cd6039224c19764613b237cc7846de4c1df433a7",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1212,8 +1212,8 @@
 					"name": "keepindex-grounded-search"
 				}
 			],
-			"mcpDigest": "1e34bafef87bf4360cb825274bdb76e88451fb6d7c57b9b4d3c3c1b50618c25b",
-			"sha256": "47997a5ff7594dc83b09c6871e2a6bdbfd3bdf45a23cee60f689359e0210a17c",
+			"mcpDigest": "499ed4e381f2ce847796ff0a08aa0ce0fad3f0f48c25d6f74c500adf46e4133d",
+			"sha256": "d4dc3dc3447304acc436748dcb0f1aaf64f8d059f385f8edcc6d7659b06ee794",
 			"install": "pancode hub install plugin:keepindex"
 		},
 		{
@@ -1221,7 +1221,7 @@
 			"kind": "plugin",
 			"name": "pantldr",
 			"publisher": "panmorphic",
-			"version": "0.5.2",
+			"version": "0.5.3",
 			"description": "PanTLDR turns a file, folder, archive or documentation URL into a short brief whose claims link back to their evidence.",
 			"domain": "documents-and-knowledge",
 			"lineage": {
@@ -1231,7 +1231,7 @@
 			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/pantldr",
-				"commit": "e81f520079c08f756a06803b2f5ce953ea1d735b",
+				"commit": "38cab266919fa3e1362de2720baae24dd1b0b730",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1244,8 +1244,8 @@
 					"name": "pantldr"
 				}
 			],
-			"mcpDigest": "77c5c011ee0b248482be9148e9cc81a6deebc17ec8510b0acc736ba026191ca9",
-			"sha256": "591c90ccd42eae718df1cc2815eba7fa1f379053abe5f56d30132b8e87163a00",
+			"mcpDigest": "e0d96d19a4b3e8e7479d840b900919a607475fa5785f66861193e306b3fdc539",
+			"sha256": "e0339d1b165440afccce061489c4aee99e4a2b381abaf0afa9efba30ea3f6381",
 			"install": "pancode hub install plugin:pantldr"
 		},
 		{
