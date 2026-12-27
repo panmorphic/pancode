@@ -24,6 +24,8 @@ import {
 } from "../domains/evidence/index.js";
 import { formatColumns, printError } from "./argv.js";
 import { runEvidenceDetail } from "./evidence-detail.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as evidenceLeaves } from "./specs/evidence.js";
 import { truncate } from "./text-layout.js";
@@ -45,100 +47,57 @@ inspect --json also joins the task the run is an attempt of, under task: every
 attempt, its checks and the tree each tested, its review and what landed.
 `;
 
-type EvidenceCommand = "inspect" | "list";
-
-interface ParsedEvidenceArgs {
-	command?: EvidenceCommand;
-	json: boolean;
-	exitCode: boolean;
-	runId?: string;
-	help: boolean;
-}
-
-function parseEvidenceArgs(args: ReadonlyArray<string>): ParsedEvidenceArgs {
-	const parsed: ParsedEvidenceArgs = { help: false, json: false, exitCode: false };
-	for (const arg of args) {
-		if (arg === "--help" || arg === "-h") {
-			parsed.help = true;
-			continue;
-		}
-		if (parsed.command === undefined) {
-			if (arg === "inspect" || arg === "list") {
-				parsed.command = arg;
-				continue;
-			}
-			throw new Error(`unknown evidence command: ${arg}`);
-		}
-		if (arg === "--json" && !parsed.json) {
-			parsed.json = true;
-			continue;
-		}
-		if (parsed.command === "inspect" && arg === "--exit-code" && !parsed.exitCode) {
-			parsed.exitCode = true;
-			continue;
-		}
-		if (parsed.command === "inspect" && parsed.runId === undefined) {
-			if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-			parsed.runId = arg;
-			continue;
-		}
-		throw new Error(`unexpected evidence argument: ${arg}`);
-	}
-	if (parsed.help) return parsed;
-	if (parsed.command === undefined) throw new Error("evidence requires inspect or list");
-	if (parsed.command === "inspect" && parsed.runId === undefined) throw new Error("inspect requires a run id");
-	return parsed;
-}
-
 export async function runEvidenceCommand(args: ReadonlyArray<string>): Promise<number> {
-	let parsed: ParsedEvidenceArgs;
-	try {
-		parsed = parseEvidenceArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		// Usage that accompanies an error goes to stderr with it, so a caller capturing stdout for evidence output never
-		// collects a help screen instead.
-		process.stderr.write(HELP);
+	const [verb, ...rest] = args;
+	if (verb !== "inspect" && verb !== "list") {
+		if (verb === "--help" || verb === "-h") {
+			process.stdout.write(HELP);
+			return 0;
+		}
+		const message = verb === undefined ? "name a subcommand: inspect or list" : `unknown subcommand '${verb}'`;
+		writeCliFailure({ path: ["evidence"], slug: "unknown_command", message, json: args.includes("--json") });
 		return 2;
 	}
-	if (parsed.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
+	const inspect = verb === "inspect" ? readCommand(leafSpec(evidenceLeaves, "evidence inspect"), rest, HELP) : null;
+	if (typeof inspect === "number") return inspect;
+	const list = inspect === null ? readCommand(leafSpec(evidenceLeaves, "evidence list"), rest, HELP) : null;
+	if (typeof list === "number") return list;
+	const json = (inspect ?? list)?.flags.json === true;
 	const stateDir = pancodeStateDir();
 	try {
 		const blind = blindRuns(() => openRunRegistry().list());
-		if (parsed.command === "inspect" && parsed.runId !== undefined) {
-			if (blind.has(parsed.runId)) {
-				printError(`run ${parsed.runId}: ${BLIND_RUNS_NOTE}`);
+		if (inspect !== null) {
+			const [runId] = inspect.positional;
+			if (blind.has(runId)) {
+				printError(`run ${runId}: ${BLIND_RUNS_NOTE}`);
 				return 1;
 			}
-			const root = inspectFleetRootSeal(parsed.runId);
-			const row = openRunRegistry().get(parsed.runId);
-			if (root === null && row === null && !existsSync(telemetryRunDirectory(stateDir, parsed.runId))) {
+			const root = inspectFleetRootSeal(runId);
+			const row = openRunRegistry().get(runId);
+			if (root === null && row === null && !existsSync(telemetryRunDirectory(stateDir, runId))) {
 				writeCliFailure({
 					path: ["evidence", "inspect"],
 					slug: "not_found",
-					message: `this host has no run ${parsed.runId}; \`pancode evidence list\` shows the runs it has`,
-					json: parsed.json,
+					message: `this host has no run ${runId}; \`pancode evidence list\` shows the runs it has`,
+					json,
 				});
 				return 1;
 			}
 			const open = row?.endedAt === null;
-			if (parsed.json) return runEvidenceDetail(parsed.runId, open, { exitCode: parsed.exitCode });
+			if (json) return runEvidenceDetail(runId, open, { exitCode: inspect.flags["exit-code"] === true });
 			if (root !== null) {
 				renderFleetRoot(root);
 				return root.state === "verified" ? 0 : 1;
 			}
-			const evidence = await inspectRunEvidence(stateDir, parsed.runId, open);
+			const evidence = await inspectRunEvidence(stateDir, runId, open);
 			if (evidence.settled === null && evidence.integrity.state !== "failed") {
 				printError(
-					`run ${parsed.runId} has no settled record: ${evidence.integrity.state === "verified" ? "not settled" : evidence.integrity.reason}`,
+					`run ${runId} has no settled record: ${evidence.integrity.state === "verified" ? "not settled" : evidence.integrity.reason}`,
 				);
 				process.stderr.write("  run `pancode evidence list` to see local runs\n");
 				return 1;
 			}
-			renderEvidence(evidence, fleetStepOfRun(parsed.runId));
+			renderEvidence(evidence, fleetStepOfRun(runId));
 			// The record is printed either way, but the exit code never says ok over a seal that was checked and rejected.
 			return evidence.integrity.state === "failed" ? 1 : 0;
 		}
@@ -151,7 +110,7 @@ export async function runEvidenceCommand(args: ReadonlyArray<string>): Promise<n
 			if (root !== null) roots.push(root);
 			return root !== null;
 		});
-		if (parsed.json)
+		if (json)
 			process.stdout.write(
 				`${JSON.stringify({ ...evidenceListRecord(runs), fleetRoots: roots.map(fleetRootListRow) }, null, 2)}\n`,
 			);

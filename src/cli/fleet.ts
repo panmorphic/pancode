@@ -33,7 +33,6 @@ import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
 import { renderPricingSum, renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
-import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import {
 	loadPlaybook,
@@ -213,9 +212,6 @@ function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | numbe
 	const detachedRootId = flags["detached-root"];
 	if (detachedRootId !== undefined && !isFleetRootId(detachedRootId)) {
 		return usageError(`${DETACHED_ROOT_FLAG} is internal to --detach`);
-	}
-	if (flags.timeout !== undefined && flags.timeout > MAX_TIMER_DELAY_MS) {
-		return usageError(`--timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds`);
 	}
 	const cost = flags["max-cost-usd"];
 	const maxCostUsd = Number(cost);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { MAX_TIMER_DELAY_MS } from "../../core/timers.js";
 import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
@@ -180,7 +181,7 @@ export const leaves = [
 			resume: { kind: "value", value: "runId" },
 			"output-format": { kind: "value", choices: ["text", "json", "stream-json"] },
 			cwd: { kind: "value", value: "dir", type: "path" },
-			timeout: { kind: "duration", bareUnit: "s" },
+			timeout: { kind: "duration", bareUnit: "s", max: MAX_TIMER_DELAY_MS },
 			"max-cost-usd": { kind: "value", value: "usd", type: "number" },
 			route: { kind: "value", value: "role=target", repeatable: true },
 			detach: { kind: "boolean" },

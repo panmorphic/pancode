@@ -4,9 +4,7 @@ import chalk from "chalk";
 import { readSettings, updateSettings } from "../core/config.js";
 import { type DataClassFact, dataClassOf } from "../core/data-class.js";
 import { loadDomains } from "../core/domain-loader.js";
-import { parseDuration } from "../core/duration.js";
 import { mainRoute } from "../core/route-layers.js";
-import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { dataClassWord, NO_CHARGE_NOTE } from "../core/views/data-class-words.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
@@ -28,17 +26,18 @@ import type { RuntimeTier } from "../domains/providers/types/runtime-descriptor.
 import { printError, printOk } from "./argv.js";
 import { inventoryNote, resolveSupportedWireModels } from "./configure-connection.js";
 import { runConnectionRemove, runConnectionRename } from "./configure-connection-setup.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { capabilityBadges } from "./models.js";
 import { leaves as connectionsLeaves, spec as connectionsSpec } from "./specs/connections.js";
 import { column, terminalColumns, truncate, wrapPlain } from "./text-layout.js";
 
 type ProviderOutputTier = RuntimeTier | "unknown";
 
-const USE_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections use")}`;
-const CONVERT_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections convert")}`;
-const REMOVE_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections remove")}`;
-const RENAME_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections rename")}`;
+const USE = leafSpec(connectionsLeaves, "connections use");
+const CONVERT = leafSpec(connectionsLeaves, "connections convert");
+const REMOVE = leafSpec(connectionsLeaves, "connections remove");
+const RENAME = leafSpec(connectionsLeaves, "connections rename");
 
 const HELP = `pancode connections
 
@@ -48,95 +47,11 @@ that send generation requests and can load models.
 
 Usage:
   pancode ${connectionsSpec.usage}
-  ${USE_USAGE}
-  ${CONVERT_USAGE}
-  ${REMOVE_USAGE}
-  ${RENAME_USAGE}
+  pancode ${USE.usage}
+  pancode ${CONVERT.usage}
+  pancode ${REMOVE.usage}
+  pancode ${RENAME.usage}
 `;
-
-/**
- * `--help` anywhere on a connections subcommand is a question, not an argument.
- *
- * `use --help` and `remove --help` read it as the connection id and answered
- * `no connection with id --help`; `rename` and `convert` answered their
- * usage as an error on stderr. Each now prints the same usage on stdout with
- * status 0 and executes nothing.
- */
-function wantsHelp(args: ReadonlyArray<string>): boolean {
-	return args.includes("--help") || args.includes("-h");
-}
-
-function printUsage(usage: string): number {
-	process.stdout.write(`usage: ${usage}\n`);
-	return 0;
-}
-
-interface ListArgs {
-	json: boolean;
-	probe: boolean;
-	reasoning: boolean;
-	tools: boolean;
-	toolsTimeoutMs?: number;
-	connection?: string;
-	help: boolean;
-}
-
-interface UseArgs {
-	id: string;
-	model?: string;
-}
-
-function parseListArgs(args: ReadonlyArray<string>): ListArgs {
-	const parsed: ListArgs = { json: false, probe: false, reasoning: false, tools: false, help: false };
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i];
-		if (arg === "--help" || arg === "-h") {
-			parsed.help = true;
-			continue;
-		}
-		if (arg === "--json") {
-			parsed.json = true;
-			continue;
-		}
-		if (arg === "--probe") {
-			parsed.probe = true;
-			continue;
-		}
-		if (arg === "--reasoning") {
-			parsed.reasoning = true;
-			continue;
-		}
-		if (arg === "--tools") {
-			parsed.tools = true;
-			continue;
-		}
-		if (arg === "--tools-timeout") {
-			const value = args[i + 1];
-			if (value === undefined) throw new Error("--tools-timeout requires a duration");
-			const duration = parseDuration(value, { bareUnit: "s" });
-			if (!duration.ok) throw new Error(`--tools-timeout: ${duration.message}`);
-			if (duration.ms > MAX_TIMER_DELAY_MS) {
-				throw new Error(`--tools-timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds`);
-			}
-			parsed.toolsTimeoutMs = duration.ms;
-			i += 1;
-			continue;
-		}
-		if (arg === "--connection") {
-			const value = args[i + 1];
-			if (!value) throw new Error("--connection requires a value");
-			parsed.connection = value;
-			i += 1;
-			continue;
-		}
-		if (arg?.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		throw new Error(`unknown connections argument: ${arg}`);
-	}
-	if (parsed.reasoning && !parsed.probe) throw new Error("--reasoning requires --probe");
-	if (parsed.tools && !parsed.probe) throw new Error("--tools requires --probe");
-	if (parsed.toolsTimeoutMs !== undefined && !parsed.tools) throw new Error("--tools-timeout requires --tools");
-	return parsed;
-}
 
 export async function runConnectionsCommand(args: ReadonlyArray<string>): Promise<number> {
 	const subcommand = args[0];
@@ -144,23 +59,9 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 	if (subcommand === "remove") return runRemove(args.slice(1));
 	if (subcommand === "rename") return runRename(args.slice(1));
 	if (subcommand === "convert") return runConvert(args.slice(1));
-	if (subcommand === "--help" || subcommand === "-h") {
-		process.stdout.write(HELP);
-		return 0;
-	}
-
-	let parsed: ListArgs;
-	try {
-		parsed = parseListArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (parsed.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
+	const command = readCommand(connectionsSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { flags } = command;
 
 	ensurePancodeState();
 	const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
@@ -170,33 +71,33 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 		await loaded.stop();
 		return 1;
 	}
-	if (parsed.probe) {
+	if (flags.probe) {
 		try {
 			// Explicit generation is scoped to the named connection when supplied. A probe asks the provider now, since
 			// health read from a runtime's cached listing (the Copilot SDK snapshot) stays unknown.
 			const probeOptions = {
 				fresh: true,
-				reasoning: parsed.reasoning,
-				tools: parsed.tools,
-				...(parsed.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: parsed.toolsTimeoutMs } : {}),
+				reasoning: flags.reasoning === true,
+				tools: flags.tools === true,
+				...(flags["tools-timeout"] !== undefined ? { toolsTimeoutMs: flags["tools-timeout"] } : {}),
 			};
-			if (parsed.connection !== undefined) await providers.probeConnection(parsed.connection, probeOptions);
+			if (flags.connection !== undefined) await providers.probeConnection(flags.connection, probeOptions);
 			else await providers.probeAllLive(probeOptions);
 		} catch (err) {
 			process.stderr.write(`connections: live probe failed: ${err instanceof Error ? err.message : String(err)}\n`);
 		}
 	}
 	const entries = providers.list();
-	if (parsed.connection !== undefined && !entries.some((e) => e.connection.id === parsed.connection)) {
+	if (flags.connection !== undefined && !entries.some((e) => e.connection.id === flags.connection)) {
 		printError(
-			`no connection with id ${parsed.connection}. ${entries.length} connection${entries.length === 1 ? "" : "s"} configured.`,
+			`no connection with id ${flags.connection}. ${entries.length} connection${entries.length === 1 ? "" : "s"} configured.`,
 		);
 		await loaded.stop();
 		return 2;
 	}
-	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
+	const filtered = flags.connection ? entries.filter((e) => e.connection.id === flags.connection) : entries;
 
-	if (parsed.json) {
+	if (flags.json) {
 		const settings = readSettings();
 		const main = mainRoute(settings);
 		const candidateFor = (status: ConnectionStatus): string | null => {
@@ -219,46 +120,16 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 	return 0;
 }
 
-function parseUseArgs(args: ReadonlyArray<string>): UseArgs | null {
-	const id = args[0];
-	if (!id) return null;
-	const parsed: UseArgs = { id };
-	for (let i = 1; i < args.length; i += 1) {
-		const arg = args[i];
-		const need = (): string => {
-			const value = args[i + 1];
-			if (!value) throw new Error(`${arg} requires a value`);
-			i += 1;
-			return value;
-		};
-		if (arg === "--model") {
-			parsed.model = need();
-			continue;
-		}
-		if (arg?.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		throw new Error(`unknown connections use argument: ${arg}`);
-	}
-	return parsed;
-}
-
 async function runUse(args: ReadonlyArray<string>): Promise<number> {
-	if (wantsHelp(args)) return printUsage(USE_USAGE);
-	let parsed: UseArgs | null;
-	try {
-		parsed = parseUseArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (!parsed) {
-		printError(`usage: ${USE_USAGE}`);
-		return 2;
-	}
+	const command = readCommand(USE, args);
+	if (typeof command === "number") return command;
+	const [id] = command.positional;
+	const { model } = command.flags;
 	ensurePancodeState();
 	const settings = readSettings();
-	const connection = settings.connections.find((entry) => entry.id === parsed.id);
+	const connection = settings.connections.find((entry) => entry.id === id);
 	if (!connection) {
-		printError(`no connection with id ${parsed.id}`);
+		printError(`no connection with id ${id}`);
 		return 1;
 	}
 	const registry = getRuntimeRegistry();
@@ -268,29 +139,29 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		printError(`cannot select connection '${connection.id}': ${runtimeNotRegistered(connection.runtime)}`);
 		return 1;
 	}
-	if (parsed.model !== undefined) {
+	if (model !== undefined) {
 		const inventory = await resolveSupportedWireModels(runtime, connection, connection);
-		const listed = inventory.models.includes(parsed.model);
+		const listed = inventory.models.includes(model);
 		if (inventory.confirmed === true && inventory.models.length > 0 && !listed) {
 			printError(
-				`connection '${connection.id}' does not list model '${parsed.model}' (${inventory.source} inventory). Use an exact listed model id: ${inventory.models.slice(0, 10).join(", ")}`,
+				`connection '${connection.id}' does not list model '${model}' (${inventory.source} inventory). Use an exact listed model id: ${inventory.models.slice(0, 10).join(", ")}`,
 			);
 			return 1;
 		}
 		const note = inventoryNote(runtime, inventory);
 		if (inventory.models.length === 0) {
 			process.stderr.write(
-				`warning: could not verify model '${parsed.model}': connection '${connection.id}' returned no model list; saving the id as written\n`,
+				`warning: could not verify model '${model}': connection '${connection.id}' returned no model list; saving the id as written\n`,
 			);
 		} else if (!listed) {
 			process.stderr.write(
-				`warning: could not verify model '${parsed.model}': model list for connection '${connection.id}' is the ${note ?? inventory.source}; saving the id as written\n`,
+				`warning: could not verify model '${model}': model list for connection '${connection.id}' is the ${note ?? inventory.source}; saving the id as written\n`,
 			);
 		} else if (note !== null && (inventory.source !== "catalog" || runtimeListsModelsLive(runtime))) {
 			process.stderr.write(`warning: model list for connection '${connection.id}' is the ${note}\n`);
 		}
 		const checkedSnapshot = JSON.stringify(connection);
-		const nextModel = parsed.model;
+		const nextModel = model;
 		try {
 			updateSettings((fresh) => {
 				const target = fresh.connections.find((entry) => entry.id === connection.id);
@@ -316,52 +187,24 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 }
 
 function runRemove(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage(REMOVE_USAGE);
-	if (args.length !== 1 || !args[0]) {
-		printError(`usage: ${REMOVE_USAGE}`);
-		return 2;
-	}
+	const command = readCommand(REMOVE, args);
+	if (typeof command === "number") return command;
 	ensurePancodeState();
-	return runConnectionRemove(args[0]);
+	return runConnectionRemove(command.positional[0]);
 }
 
 function runRename(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage(RENAME_USAGE);
-	if (args.length !== 2 || !args[0] || !args[1]) {
-		printError(`usage: ${RENAME_USAGE}`);
-		return 2;
-	}
+	const command = readCommand(RENAME, args);
+	if (typeof command === "number") return command;
 	ensurePancodeState();
-	return runConnectionRename(args[0], args[1]);
+	return runConnectionRename(...command.positional);
 }
 
 function runConvert(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage(CONVERT_USAGE);
-	const id = args[0];
-	if (!id || id.startsWith("-")) {
-		printError(`usage: ${CONVERT_USAGE}`);
-		return 2;
-	}
-	let runtimeId: string | undefined;
-	for (let i = 1; i < args.length; i += 1) {
-		const arg = args[i];
-		if (arg === "--runtime") {
-			const value = args[i + 1];
-			if (!value) {
-				printError("--runtime requires a value");
-				return 2;
-			}
-			runtimeId = value;
-			i += 1;
-			continue;
-		}
-		printError(`unknown convert argument: ${arg}`);
-		return 2;
-	}
-	if (!runtimeId) {
-		printError("--runtime is required");
-		return 2;
-	}
+	const command = readCommand(CONVERT, args);
+	if (typeof command === "number") return command;
+	const [id] = command.positional;
+	let runtimeId = command.flags.runtime;
 	ensurePancodeState();
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);

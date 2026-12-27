@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { assertSafeId } from "../core/safe-id.js";
+import { assertSafeId, InvalidIdError } from "../core/safe-id.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { buildPathIndex, type PathIndex, type PathObservation } from "../domains/context/working-set/path-index.js";
@@ -11,6 +12,9 @@ import type { SessionEntry } from "../domains/session/entries.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { SessionSource } from "../domains/telemetry/read-model-sources.js";
 import type { ReceiptJournalRecord } from "../session-control/attempt-receipt.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { leaves as contextLeaves } from "./specs/context.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
 const WORKING_SET_HELP = `Usage:
@@ -27,14 +31,6 @@ decisions. Exits 1 when any attempt mismatches or any fold record lacks exactly 
 const READ_CLASS_OPS = new Set<PathObservation["op"]>(["read", "grep", "find", "ls", "code_nav"]);
 const MUTATION_OPS = new Set<PathObservation["op"]>(["write", "edit"]);
 
-class CliUsageError extends Error {}
-
-function requiredValue(args: ReadonlyArray<string>, index: number, flag: string): string {
-	const value = args[index + 1];
-	if (value === undefined || value.startsWith("--")) throw new CliUsageError(`${flag} requires a value`);
-	return value;
-}
-
 async function sessionPath(selector: string): Promise<string> {
 	const candidate = resolve(selector);
 	try {
@@ -47,11 +43,7 @@ async function sessionPath(selector: string): Promise<string> {
 	const selected = resolveSessionSelector(pancodeStatePath(), selector);
 	if ("miss" in selected) throw new Error(selected.miss);
 	const value = selected.id;
-	try {
-		assertSafeId(value, "session");
-	} catch (error) {
-		throw new CliUsageError(error instanceof Error ? error.message : String(error));
-	}
+	assertSafeId(value, "session");
 	const sessionsRoot = join(pancodeStatePath(), "sessions");
 	let cwdHashes: string[];
 	try {
@@ -175,50 +167,22 @@ function ancestorRecords(telemetry: SessionSource | null): ReceiptJournalRecord[
 }
 
 export async function runContextWorkingSetCommand(args: string[]): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(WORKING_SET_HELP);
-		return 0;
-	}
-	let session: string | undefined;
-	let verify = false;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === "--session" || arg === "--verify") {
-			verify = arg === "--verify";
-			try {
-				session = requiredValue(args, index, arg);
-			} catch (error) {
-				process.stderr.write(
-					`pancode context working-set: ${error instanceof Error ? error.message : String(error)}\n${WORKING_SET_HELP}`,
-				);
-				return 2;
-			}
-			index += 1;
-			continue;
-		}
-		process.stderr.write(`pancode context working-set: unknown flag: ${arg}\n${WORKING_SET_HELP}`);
-		return 2;
-	}
-	if (session === undefined) {
-		process.stderr.write(`pancode context working-set: --session or --verify is required\n${WORKING_SET_HELP}`);
-		return 2;
-	}
+	const command = readCommand(leafSpec(contextLeaves, "context working-set"), args, WORKING_SET_HELP);
+	if (typeof command === "number") return command;
+	const { session, verify } = command.flags;
 	try {
-		const source = await sessionPath(session);
+		const source = await sessionPath(session ?? (verify as string));
 		const raw = await readFile(source, "utf8");
 		const parsed = parseSessionEntries(raw, source);
 		if (parsed.errors.length > 0) throw new Error(parsed.errors.join("; "));
-		if (verify) return await verifySession(source, parsed.entries);
+		if (verify !== undefined) return await verifySession(source, parsed.entries);
 		const entries = filterEntriesToActivePath(parsed.entries, await readSessionMetaString(source, "pinnedLeafTurnId"));
 		const cwd = (await readSessionMetaString(source, "cwd")) ?? null;
 		const index = buildPathIndex(entries, { cwd });
 		process.stdout.write(formatWorkingSet(basename(dirname(source)), source, entries, index));
 		return 0;
 	} catch (error) {
-		if (error instanceof CliUsageError) {
-			process.stderr.write(`pancode context working-set: ${error.message}\n${WORKING_SET_HELP}`);
-			return 2;
-		}
+		if (error instanceof InvalidIdError) return command.usageError(error.message);
 		process.stderr.write(
 			`pancode context working-set failed: ${error instanceof Error ? error.message : String(error)}\n`,
 		);

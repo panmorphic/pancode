@@ -154,6 +154,9 @@ export function parseCommandFlags<const D extends FlagDeclarations>(
 				...(declaration.allowZero !== undefined ? { allowZero: declaration.allowZero } : {}),
 			});
 			if (!duration.ok) return usage(`${spelled}: ${duration.message}`);
+			if (declaration.max !== undefined && duration.ms > declaration.max) {
+				return usage(`${spelled} must be no longer than ${Math.floor(declaration.max / 1000)} seconds`);
+			}
 			values[name] = duration.ms;
 		} else if (declaration.kind === "count") {
 			const { min = 1, max } = declaration;
@@ -197,8 +200,11 @@ function argumentFault(spec: CommandSpec, flags: object, positional: readonly st
 	for (const arg of args) {
 		const rival = arg.conflicts.find((name) => given.has(name));
 		if (given.has(arg.name)) {
-			if (rival === undefined) continue;
-			return { ok: false, slug: "flag_conflict", message: `${arg.name} does not go with ${rival}` };
+			if (rival !== undefined) {
+				return { ok: false, slug: "flag_conflict", message: `${arg.name} does not go with ${rival}` };
+			}
+			if (arg.needs !== undefined && !given.has(arg.needs)) return usage(`${arg.name} requires ${arg.needs}`);
+			continue;
 		}
 		if (!arg.required || rival !== undefined) continue;
 		const either = args.filter((other) => other === arg || arg.conflicts.includes(other.name));

@@ -25,6 +25,8 @@ interface FlagBase {
 	readonly required?: boolean;
 	/** What this flag does not go with, as printed: `--quiet` or `<task>`. Naming it on one side is enough. */
 	readonly conflicts?: readonly string[];
+	/** The flag this one refines, as printed: it is refused without it, and prints inside its bracket. */
+	readonly needs?: string;
 	/** Parsed but published nowhere: what PanCode passes to its own processes. */
 	readonly hidden?: boolean;
 	/** `both` when the root side of the command is accepted too (C18). */
@@ -49,7 +51,13 @@ export type FlagDeclaration =
 			/** What the value looks like. After a bare flag, a token that does not match is the next argument. */
 			readonly pattern?: RegExp;
 	  })
-	| (FlagBase & { readonly kind: "duration"; readonly bareUnit: DurationUnit; readonly allowZero?: boolean })
+	/** `max` is in milliseconds. */
+	| (FlagBase & {
+			readonly kind: "duration";
+			readonly bareUnit: DurationUnit;
+			readonly allowZero?: boolean;
+			readonly max?: number;
+	  })
 	/** A whole number from `min` (1 when absent) to `max`. */
 	| (FlagBase & { readonly kind: "count"; readonly value?: string; readonly min?: number; readonly max?: number });
 
@@ -155,6 +163,7 @@ interface CommandArgument {
 	readonly required: boolean;
 	readonly repeatable: boolean;
 	readonly hidden: boolean;
+	readonly needs: string | undefined;
 	readonly conflicts: readonly string[];
 }
 
@@ -177,6 +186,7 @@ export function commandArguments(spec: Pick<CommandSpec, "positionals" | "flags"
 			required: positional.optional !== true,
 			repeatable: false,
 			hidden: false,
+			needs: undefined,
 			conflicts: [],
 		})),
 		...Object.entries(spec.flags ?? {}).map(([name, flag]) => ({
@@ -185,6 +195,7 @@ export function commandArguments(spec: Pick<CommandSpec, "positionals" | "flags"
 			required: flag.required === true,
 			repeatable: flag.kind === "value" && flag.repeatable === true,
 			hidden: flag.hidden === true,
+			needs: flag.needs,
 			conflicts: flag.conflicts ?? [],
 		})),
 	];
@@ -198,27 +209,28 @@ export function commandArguments(spec: Pick<CommandSpec, "positionals" | "flags"
 
 /** `fleet stop <fleetRootId> [--json] [--reason <text>]`; arguments that all exclude each other share one bracket. */
 function renderUsage(spec: CommandSpec): string {
-	const words: string[] = [...spec.path];
-	const shown = new Set<string>();
 	const args = commandArguments(spec).filter((arg) => !arg.hidden);
-	for (const arg of args) {
-		if (shown.has(arg.name)) continue;
-		const rivals = args.filter((other) => other === arg || arg.conflicts.includes(other.name));
-		const names = rivals.map((rival) => rival.name).join(" ");
-		const exclusive = rivals.every(
-			(rival) =>
-				args
-					.filter((other) => other === rival || rival.conflicts.includes(other.name))
-					.map((other) => other.name)
-					.join(" ") === names,
-		);
-		const group = exclusive ? rivals : [arg];
-		for (const member of group) shown.add(member.name);
-		const text = group.map((member) => member.text).join(" | ");
-		const required = group.some((member) => member.required);
-		words.push(`${required ? (group.length > 1 ? `(${text})` : text) : `[${text}]`}${arg.repeatable ? "..." : ""}`);
-	}
-	return words.join(" ");
+	const rivals = (arg: CommandArgument) => args.filter((other) => other === arg || arg.conflicts.includes(other.name));
+	const render = (within: string | undefined): string => {
+		const shown = new Set<CommandArgument>();
+		return args
+			.filter((arg) => arg.needs === within)
+			.map((arg) => {
+				if (shown.has(arg)) return "";
+				const group = rivals(arg);
+				const exclusive = group.every(
+					(other) => other.needs === within && rivals(other).every((third) => group.includes(third)),
+				);
+				const members = exclusive && group.every((other) => rivals(other).length === group.length) ? group : [arg];
+				for (const member of members) shown.add(member);
+				const text = members.map((member) => `${member.text}${render(member.name)}`).join(" | ");
+				const required = members.some((member) => member.required);
+				const bracketed = required ? (members.length > 1 ? `(${text})` : text) : `[${text}]`;
+				return ` ${bracketed}${arg.repeatable ? "..." : ""}`;
+			})
+			.join("");
+	};
+	return `${spec.path.join(" ")}${render(undefined)}`;
 }
 
 export function defineCommandSpec<const S extends CommandSpec>(spec: S): S & { readonly usage: string } {

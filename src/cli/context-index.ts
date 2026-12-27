@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { codemapPath, structuralCodewikiHash } from "../domains/context/codewiki/artifact.js";
 import { coordinateCodewikiWrite } from "../domains/context/codewiki/coordinator.js";
 import { statePath, updatePancodeState } from "../domains/context/state.js";
 import { detectProjectProfile } from "../domains/session/workspace/project-type.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as contextLeaves } from "./specs/context.js";
 
 const HELP = `Usage:
-  pancode ${leafUsage(contextLeaves, "context index")}
+  pancode ${leafSpec(contextLeaves, "context index").usage}
 
 Build the structural codemap index for the current repository without model calls.
 Writes .pancode/codemap.json and .pancode/state.json, then prints source coverage.
@@ -31,17 +33,8 @@ function formatCounts(counts: Record<string, number>): string {
 }
 
 export async function runContextIndexCommand(args: string[]): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	const allowed = new Set(["--json"]);
-	for (const arg of args) {
-		if (!allowed.has(arg)) {
-			process.stderr.write(`pancode context index: unknown flag: ${arg}\n`);
-			return 2;
-		}
-	}
+	const command = readCommand(leafSpec(contextLeaves, "context index"), args, HELP);
+	if (typeof command === "number") return command;
 	const cwd = process.cwd();
 	const now = new Date().toISOString();
 	const profile = detectProjectProfile(cwd);
@@ -75,7 +68,7 @@ export async function runContextIndexCommand(args: string[]): Promise<number> {
 		statePath: statePath(cwd),
 		structuralHash: structuralCodewikiHash(codewiki),
 	};
-	if (args.includes("--json")) {
+	if (command.flags.json) {
 		process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 		return 0;
 	}

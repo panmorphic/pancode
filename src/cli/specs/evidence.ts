@@ -13,7 +13,8 @@ export const leaves = [
 		path: ["evidence", "inspect"],
 		summary: "",
 		hidden: false,
-		usage: "evidence inspect <runId> [--json] [--exit-code]",
+		positionals: [{ name: "runId" }],
+		flags: { json: { kind: "boolean" }, "exit-code": { kind: "boolean" } },
 		effects: ["read"],
 		exit: { codes: [0, 1, 2], exitCodeMap: { sealed: 0, failedSeal: 1, unsettled: 1 } },
 	}),
@@ -21,7 +22,7 @@ export const leaves = [
 		path: ["evidence", "list"],
 		summary: "",
 		hidden: false,
-		usage: "evidence list [--json]",
+		flags: { json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 ] as const;

@@ -13,10 +13,10 @@ import {
 } from "../core/xdg.js";
 import { GUI_UNINSTALL_ADVICE, prepareGuiUninstall } from "./gui.js";
 import { createInstallPresenter, type InstallItem, measurePath } from "./install-presenter.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
-import { CliUsageError } from "./lib/usage-error.js";
 import { type RemovalFailure, refuseForOpenSessions, removePath, reportRemovalFailures } from "./removal.js";
+import { spec as resetSpec } from "./specs/reset.js";
 
 const HELP = `pancode reset --state|--data|--cache|--auth|--settings|--all [--dry-run] [--yes] [--json]
 
@@ -56,69 +56,11 @@ const ROOT_NOTES = {
 	all: "Everything goes: settings, credentials, memory, the project store, transcripts, and caches. A clean install remains.",
 } as const;
 
-interface ParsedResetArgs {
-	state: boolean;
-	data: boolean;
-	cache: boolean;
-	auth: boolean;
-	settings: boolean;
-	all: boolean;
-	yes: boolean;
-	dryRun: boolean;
-	json: boolean;
-	help: boolean;
-}
+const RESET_PATH = resetSpec.path;
+/** What a reset can name, from the one that takes everything down. */
+const LEVELS = ["all", "settings", "auth", "data", "state", "cache"] as const;
 
-const RESET_PATH = ["reset"] as const;
-
-function parseResetArgs(argv: ReadonlyArray<string>): ParsedResetArgs {
-	const result = parseCommandFlags(argv, {
-		state: { kind: "boolean" },
-		data: { kind: "boolean" },
-		cache: { kind: "boolean" },
-		auth: { kind: "boolean" },
-		settings: { kind: "boolean" },
-		all: { kind: "boolean" },
-		yes: { kind: "boolean", short: "y" },
-		"dry-run": { kind: "boolean" },
-		json: { kind: "boolean" },
-		help: { kind: "boolean", short: "h" },
-	});
-	if (!result.ok) throw new CliUsageError(RESET_PATH, result.slug, result.message);
-	if (result.positional.length > 0) {
-		throw new CliUsageError(RESET_PATH, "usage", `unexpected argument: ${result.positional[0]}`);
-	}
-	const { flags } = result;
-	const parsed: ParsedResetArgs = {
-		state: flags.state === true,
-		data: flags.data === true,
-		cache: flags.cache === true,
-		auth: flags.auth === true,
-		settings: flags.settings === true,
-		all: flags.all === true,
-		yes: flags.yes === true,
-		dryRun: flags["dry-run"] === true,
-		json: flags.json === true,
-		help: flags.help === true,
-	};
-	const levels = [parsed.state, parsed.data, parsed.cache, parsed.auth, parsed.settings];
-	if (!parsed.help && parsed.all && levels.some(Boolean)) {
-		throw new CliUsageError(
-			RESET_PATH,
-			"flag_conflict",
-			"--all cannot be combined with --state, --data, --cache, --auth, or --settings",
-		);
-	}
-	// A bare reset used to mean --state, which deletes every transcript. Destruction is always named.
-	if (!parsed.help && !parsed.all && !levels.some(Boolean)) {
-		throw new CliUsageError(
-			RESET_PATH,
-			"usage",
-			"name what to reset: --state, --data, --cache, --auth, --settings, or --all",
-		);
-	}
-	return parsed;
-}
+type ResetFlags = CommandFlags<typeof resetSpec>;
 
 /**
  * What sits directly under a root, named so the operator recognizes what the
@@ -140,47 +82,32 @@ function rootContents(path: string, limit = 4): string | undefined {
 	return names.length > limit ? `${shown}, +${names.length - limit} more` : shown;
 }
 
-function resetInvocation(args: ParsedResetArgs): string {
-	const levels = (
-		[
-			["all", args.all],
-			["settings", args.settings],
-			["auth", args.auth],
-			["data", args.data],
-			["state", args.state],
-			["cache", args.cache],
-		] as const
-	)
-		.filter(([, on]) => on)
-		.map(([name]) => `--${name}`);
-	return `pancode reset ${levels.join(" ")} --yes`;
+function resetInvocation(args: ResetFlags): string {
+	return `pancode reset ${LEVELS.filter((level) => args[level])
+		.map((level) => `--${level}`)
+		.join(" ")} --yes`;
 }
 
 export async function runResetCommand(argv: ReadonlyArray<string>): Promise<number> {
-	let args: ParsedResetArgs;
-	try {
-		args = parseResetArgs(argv);
-	} catch (error) {
-		// One diagnostic and a pointer at the help (C3), never the help itself;
-		// under --json the failure document is the one thing on stdout (C6).
-		const usage = error instanceof CliUsageError ? error : new CliUsageError(RESET_PATH, "usage", String(error));
-		writeCliFailure({ path: RESET_PATH, slug: usage.slug, message: usage.message, json: argv.includes("--json") });
-		return 2;
+	const command = readCommand(resetSpec, argv, HELP);
+	if (typeof command === "number") return command;
+	const args = command.flags;
+	// A bare reset used to mean --state, which deletes every transcript. Destruction is always named.
+	if (!LEVELS.some((level) => args[level])) {
+		return command.usageError("name what to reset: --state, --data, --cache, --auth, --settings, or --all");
 	}
-	if (args.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
+	const json = args.json === true;
+	const dryRun = args["dry-run"] === true;
 
 	// One sentence on stderr, and nothing on stdout but the --json failure
 	// document: a caller that piped this run is parsing stdout.
 	const isInteractive = Boolean(process.stdin.isTTY);
-	if (!args.dryRun && !args.yes && !isInteractive) {
+	if (!dryRun && !args.yes && !isInteractive) {
 		writeCliFailure({
 			path: RESET_PATH,
 			slug: "confirmation_required",
 			message: "needs a terminal to confirm; pass --yes to skip the prompt",
-			json: args.json,
+			json,
 		});
 		return 2;
 	}
@@ -194,13 +121,13 @@ export async function runResetCommand(argv: ReadonlyArray<string>): Promise<numb
 			message:
 				`refused an unsafe directory layout: ${layoutProblems.join("; ")}. ` +
 				"Run `pancode doctor` after setting four absolute, distinct, non-nesting roots.",
-			json: args.json,
+			json,
 		});
 		return 2;
 	}
 	const settingsPath = join(dirs.config, "settings.yaml");
 	const credentialsPath = join(dirs.config, "credentials.yaml");
-	const presenter = createInstallPresenter({ json: args.json, dryRun: args.dryRun });
+	const presenter = createInstallPresenter({ json, dryRun });
 
 	presenter.header("Reset PanCode", "reset");
 
@@ -336,7 +263,7 @@ export async function runResetCommand(argv: ReadonlyArray<string>): Promise<numb
 	if (web?.unmanaged.length) {
 		presenter.warn("Background service state cannot be safely reset by this build.");
 		presenter.commandAdvice(GUI_UNINSTALL_ADVICE.lead, GUI_UNINSTALL_ADVICE.command);
-		if (!args.dryRun) {
+		if (!dryRun) {
 			presenter.fail("Reset stopped; PanCode state was preserved.");
 			presenter.finish();
 			return 1;
@@ -361,12 +288,12 @@ export async function runResetCommand(argv: ReadonlyArray<string>): Promise<numb
 	const surviving = items.filter((item) => item.status === "keep").map((item) => item.label);
 	if (surviving.length > 0) presenter.note(`Survives: ${surviving.join(", ")}`);
 
-	if ((resetState || resetData) && refuseForOpenSessions(dirs.state, presenter, args.dryRun)) {
+	if ((resetState || resetData) && refuseForOpenSessions(dirs.state, presenter, dryRun)) {
 		presenter.finish();
 		return 1;
 	}
 
-	if (args.dryRun) {
+	if (dryRun) {
 		presenter.warn("Dry run: no changes made");
 		presenter.done("Done");
 		return 0;

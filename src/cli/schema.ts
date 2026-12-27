@@ -8,9 +8,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { resolvePackageRoot } from "../core/package-root.js";
-import { helpRequested } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
-import { SCHEMA_NAMES } from "./specs/schema.js";
+import { SCHEMA_NAMES, spec as schemaSpec } from "./specs/schema.js";
 
 const SCHEMA_PATH = ["schema"] as const;
 
@@ -26,25 +26,14 @@ Print the JSON Schema (draft 2020-12) of one machine-readable document on stdout
 `;
 
 export async function runSchemaCommand(args: ReadonlyArray<string>): Promise<number> {
-	if (helpRequested(args)) {
-		process.stdout.write(HELP);
-		return EXIT_CODES.success;
-	}
-	const flag = args.find((arg) => arg.startsWith("-"));
-	if (flag !== undefined) {
-		writeCliFailure({ path: SCHEMA_PATH, slug: "unknown_flag", message: `unknown option: ${flag}`, json: false });
-		return EXIT_CODES.notStarted;
-	}
 	// C2: a bare group prints its help on stderr and exits 2.
 	if (args.length === 0) {
 		process.stderr.write(HELP);
 		return EXIT_CODES.notStarted;
 	}
-	if (args.length > 1) {
-		writeCliFailure({ path: SCHEMA_PATH, slug: "usage", message: "takes one schema name", json: false });
-		return EXIT_CODES.notStarted;
-	}
-	const name = args[0] ?? "";
+	const command = readCommand(schemaSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const [name] = command.positional;
 	if (!(SCHEMA_NAMES as ReadonlyArray<string>).includes(name)) {
 		writeCliFailure({
 			path: SCHEMA_PATH,

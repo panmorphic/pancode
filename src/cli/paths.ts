@@ -13,7 +13,8 @@ import {
 } from "../domains/install/install-method.js";
 import { describeTracking } from "../domains/install/install-plan.js";
 import { nativeAutoUpdatePolicy } from "../domains/install/native-update.js";
-import { writeCliFailure } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { spec as pathsSpec } from "./specs/paths.js";
 
 const HELP = `pancode paths [--json]
 
@@ -44,23 +45,9 @@ function launcherNote(path: string): string {
 }
 
 export function runPathsCommand(args: ReadonlyArray<string> = []): number {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	const json = args.includes("--json");
-	const unknown = args.find((arg) => arg !== "--json");
-	if (unknown) {
-		// One diagnostic and a pointer at the help (C3); under --json the failure
-		// document goes to stdout (C6). The success document keeps its v1 shape.
-		writeCliFailure({
-			path: ["paths"],
-			slug: unknown.startsWith("-") ? "unknown_flag" : "usage",
-			message: unknown.startsWith("-") ? `unknown flag: ${unknown}` : `unexpected argument: ${unknown}`,
-			json,
-		});
-		return 2;
-	}
+	const command = readCommand(pathsSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { json } = command.flags;
 	const dirs = resolvePancodeDirs();
 	const installation = inspectInstallation();
 	const install = installation.installer?.root ?? inactiveInstallerRecord(installation)?.root ?? defaultInstallRoot();

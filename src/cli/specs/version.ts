@@ -6,6 +6,10 @@ export const spec = defineCommandSpec({
 	path: ["version"],
 	summary: "print the PanCode version",
 	hidden: false,
-	usage: "version [--build | --sandbox | --json]",
+	flags: {
+		build: { kind: "boolean" },
+		sandbox: { kind: "boolean", conflicts: ["--build"] },
+		json: { kind: "boolean", conflicts: ["--build", "--sandbox"] },
+	},
 	effects: ["read"],
 });

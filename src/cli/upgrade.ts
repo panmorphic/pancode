@@ -43,9 +43,9 @@ import { getVersionInfo } from "../domains/install/version.js";
 import { printError } from "./argv.js";
 import type { InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, formatBytes, measurePath, shortenPath } from "./install-presenter.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
-import type { ErrorSlug } from "./lib/slugs.js";
+import { spec as upgradeSpec } from "./specs/upgrade.js";
 
 const CHANNELS = ["latest"] as const;
 type Channel = (typeof CHANNELS)[number];
@@ -84,56 +84,10 @@ interface UpgradeOptions {
 	dryRun: boolean;
 	channel: Channel;
 	channelExplicit: boolean;
-	help: boolean;
 	postInstall: boolean;
 	json: boolean;
 	restart: boolean;
 	rollback: boolean;
-}
-
-function parseUpgradeArgs(argv: ReadonlyArray<string>): UpgradeOptions | { slug: ErrorSlug; message: string } {
-	const parsed = parseCommandFlags(argv, {
-		help: { kind: "boolean", short: "h" },
-		"dry-run": { kind: "boolean" },
-		"post-install": { kind: "boolean" },
-		json: { kind: "boolean" },
-		restart: { kind: "boolean" },
-		rollback: { kind: "boolean" },
-		channel: { kind: "value" },
-	});
-	if (!parsed.ok) return { slug: parsed.slug, message: parsed.message };
-	const unexpected = parsed.positional.find((arg) => arg !== "upgrade");
-	if (unexpected !== undefined) return { slug: "usage", message: `unexpected argument: ${unexpected}` };
-	let channel: Channel = "latest";
-	const channelExplicit = parsed.flags.channel !== undefined;
-	if (parsed.flags.channel !== undefined) {
-		if (!(CHANNELS as ReadonlyArray<string>).includes(parsed.flags.channel)) {
-			return {
-				slug: "usage",
-				message: `--channel must be ${CHANNELS.join("|")}, got '${parsed.flags.channel}'`,
-			};
-		}
-		channel = parsed.flags.channel as Channel;
-	}
-	const help = parsed.flags.help === true;
-	const json = parsed.flags.json === true;
-	const postInstall = parsed.flags["post-install"] === true;
-	const restart = parsed.flags.restart === true;
-	const rollback = parsed.flags.rollback === true;
-	if (!help && restart && (json || postInstall))
-		return { slug: "flag_conflict", message: "--restart cannot be combined with --json or --post-install" };
-	if (rollback && (postInstall || restart))
-		return { slug: "flag_conflict", message: "--rollback cannot combine with --post-install or --restart" };
-	return {
-		dryRun: parsed.flags["dry-run"] === true,
-		channel,
-		channelExplicit,
-		help,
-		postInstall,
-		json,
-		restart,
-		rollback,
-	};
 }
 
 /**
@@ -719,23 +673,18 @@ export async function runUpgradeCommand(
 	dependencies: Partial<UpgradeDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
-	const parsedOpts = parseUpgradeArgs(argv);
-	if ("slug" in parsedOpts) {
-		// One diagnostic and a pointer at the help (C3); under --json the failure
-		// document is the one thing on stdout (C6).
-		writeCliFailure({
-			path: ["upgrade"],
-			slug: parsedOpts.slug,
-			message: parsedOpts.message,
-			json: argv.includes("--json"),
-		});
-		return 2;
-	}
-	const opts = parsedOpts;
-	if (opts.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
+	const command = readCommand(upgradeSpec, argv, HELP);
+	if (typeof command === "number") return command;
+	const { flags } = command;
+	const opts: UpgradeOptions = {
+		dryRun: flags["dry-run"] === true,
+		channel: flags.channel ?? "latest",
+		channelExplicit: flags.channel !== undefined,
+		postInstall: flags["post-install"] === true,
+		json: flags.json === true,
+		restart: flags.restart === true,
+		rollback: flags.rollback === true,
+	};
 	if (opts.restart && !opts.dryRun && !deps.isInteractive()) {
 		writeCliFailure({
 			path: ["upgrade"],
