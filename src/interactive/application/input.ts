@@ -849,14 +849,14 @@ export function createAppInput(scope: ApplicationScope) {
 	};
 	const runToggleAutonomy = (review?: (raise: import("../keyboard-owner.js").AutonomyRaise) => void): void => {
 		const from = deps.getSettings?.()?.safety.autonomy;
-		if (from === undefined || !settingActions.commitSetting) return;
+		if (from === undefined) return;
 		const to = from === "yolo" ? "default" : "yolo";
 		const commit = (): void => {
 			const settings = deps.getSettings?.();
 			if (!settings || settings.safety.autonomy !== from) return;
 			const next = structuredClone(settings) as PancodeSettings;
 			next.safety.autonomy = to;
-			settingActions.commitSetting?.("safety.autonomy", next, "session", "keybinding");
+			settingActions.commitSettings(["safety.autonomy"], next, "session", "keybinding");
 			footer.refresh();
 			tui.requestRender();
 		};

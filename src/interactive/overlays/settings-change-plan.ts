@@ -199,7 +199,6 @@ export function createSettingsChangePlan(
 	settings: Readonly<PancodeSettings>,
 	item: Pick<SettingsCenterItem, "id" | "label" | "currentValue" | "scope">,
 	selectedValue: string,
-	sessionDestinationAvailable = true,
 ): SettingsChangePlan | null {
 	const rowId = item.id as EditableSettingId;
 	const original = structuredClone(settings);
@@ -210,7 +209,6 @@ export function createSettingsChangePlan(
 	const paths = changedLeafPaths(original, proposed);
 	if (paths.length === 0) return null;
 	const restartRequired = item.scope === "restart";
-	const sessionCapable = !restartRequired && sessionDestinationAvailable;
 	const leaves = paths.map((path) => ({
 		path,
 		before: getAtPath(original, path),
@@ -230,7 +228,7 @@ export function createSettingsChangePlan(
 		leaves,
 		propagation,
 		impact: impactFor(propagation),
-		sessionCapable,
+		sessionCapable: !restartRequired,
 	});
 }
 

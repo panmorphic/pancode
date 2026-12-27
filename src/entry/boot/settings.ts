@@ -127,8 +127,6 @@ export function buildBootSettings(input: BootSettingsInput) {
 		clampAtScope,
 		readAcpSafeSettings,
 		commitAcpSafeSettings,
-		applySettingsBlob,
-		commitSetting,
 		commitSettings,
 		routingGestures,
 		restoreResumedRoute,
@@ -152,11 +150,9 @@ export function buildBootSettings(input: BootSettingsInput) {
 	if (launchRoutes !== undefined) teamRoutes.take({ received: launchRoutes });
 	return {
 		teamRoutes,
-		applySettingsBlob,
 		bumpSessionState,
 		clampAtScope,
 		commitAcpSafeSettings,
-		commitSetting,
 		commitSettings,
 		createRoutedSession,
 		routedSessionInput,

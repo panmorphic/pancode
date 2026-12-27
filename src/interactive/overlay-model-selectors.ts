@@ -56,13 +56,7 @@ interface OverlayModelSelectorsDeps {
 	notify: (level: NotificationLevel, text: string, key?: string) => void;
 	closeOverlay: () => void;
 	getSettings?: () => Readonly<PancodeSettings>;
-	writeSettings?: (next: PancodeSettings, previous?: PancodeSettings) => void;
-	commitSetting?: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => unknown;
-	commitSettings?: (
-		ids: ReadonlyArray<string>,
-		next: PancodeSettings,
-		scope: "session" | "project" | "global",
-	) => unknown;
+	commitSettings?: InteractiveDeps["commitSettings"];
 	/** Settings shows which layer set each value when the host can say. */
 	settingOrigin?: (path: string) => SettingValueOrigin;
 	onSelectModel?: InteractiveDeps["onSelectModel"];
@@ -357,7 +351,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				return switchCosts.get(key) ?? null;
 			},
 			onToggleFavorite: (ref, favorite) => {
-				if (!deps.getSettings || (!deps.commitSetting && !deps.writeSettings)) return;
+				if (!deps.getSettings) return;
 				const next = structuredClone(deps.getSettings()) as PancodeSettings;
 				const value = `${ref.connection}/${ref.model}`;
 				const current = new Set(next.chat.modelPicker.favorites);
@@ -367,8 +361,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 					...next.chat.modelPicker,
 					favorites: [...current],
 				};
-				if (deps.commitSetting) deps.commitSetting("chat.modelPicker.favorites", next, "global");
-				else deps.writeSettings?.(next);
+				deps.commitSettings?.(["chat.modelPicker.favorites"], next, "global");
 				warmCache();
 				deps.refreshFooter();
 			},
@@ -475,7 +468,8 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	};
 
 	const openSettingsOverlayState = (section?: SettingsSectionId, rowId?: SettingsCenterRowId): void => {
-		if (deps.transitions.state !== "closed" || !deps.getSettings || !deps.writeSettings) return;
+		const { commitSettings } = deps;
+		if (deps.transitions.state !== "closed" || !deps.getSettings || !commitSettings) return;
 		deps.transitions.state = "settings";
 		const handle = openSettingsOverlay(deps.tui, {
 			getSettings: deps.getSettings,
@@ -487,28 +481,11 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			...(deps.connectConnection ? { connectConnection: deps.connectConnection } : {}),
 			...(deps.getInteropProposals ? { getInteropProposals: deps.getInteropProposals } : {}),
 			...(deps.settingOrigin ? { settingOrigin: deps.settingOrigin } : {}),
-			writeSettings: (next, previous) => {
-				deps.writeSettings?.(next, previous);
+			commitSettings: (ids, next, scope) => {
+				const applied = commitSettings(ids, next, scope);
 				deps.refreshFooter();
+				return applied;
 			},
-			...(deps.commitSetting
-				? {
-						commitSetting: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => {
-							const applied = deps.commitSetting?.(id, next, scope);
-							deps.refreshFooter();
-							return applied;
-						},
-					}
-				: {}),
-			...(deps.commitSettings
-				? {
-						commitSettings: (ids: ReadonlyArray<string>, next: PancodeSettings, scope: "session" | "project" | "global") => {
-							const applied = deps.commitSettings?.(ids, next, scope);
-							deps.refreshFooter();
-							return applied;
-						},
-					}
-				: {}),
 			notice: deps.notify,
 			...(deps.checkSetup
 				? {

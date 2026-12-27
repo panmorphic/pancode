@@ -24,7 +24,6 @@ type AcpCommandHostInput = Pick<
 	| "bus"
 	| "captureRunIo"
 	| "chat"
-	| "commitSetting"
 	| "config"
 	| "contextDomain"
 	| "decisionBoard"

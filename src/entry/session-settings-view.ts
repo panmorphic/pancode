@@ -208,99 +208,6 @@ function releaseResumedMain(
 	if (level === keptLevel) routing.routes = routes;
 }
 
-const TOP_LEVEL_SKIP_KEYS: ReadonlySet<string> = new Set(["routes"]);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-	const proto = Object.getPrototypeOf(value);
-	return proto === Object.prototype || proto === null;
-}
-
-function settingsDeepEqual(a: unknown, b: unknown): boolean {
-	if (a === b) return true;
-	if (Number.isNaN(a) && Number.isNaN(b)) return true;
-	if (Array.isArray(a) || Array.isArray(b)) {
-		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-		return a.every((entry, idx) => settingsDeepEqual(entry, b[idx]));
-	}
-	if (!isPlainObject(a) || !isPlainObject(b)) return false;
-	const aKeys = Object.keys(a).filter((key) => a[key] !== undefined);
-	const bKeys = Object.keys(b).filter((key) => b[key] !== undefined);
-	if (aKeys.length !== bKeys.length) return false;
-	return aKeys.every((key) => Object.hasOwn(b, key) && settingsDeepEqual(a[key], b[key]));
-}
-
-/**
- * Apply only the fields that changed between `current` and `next` onto `target`
- * (cloned from `fresh`), leaving untouched leaves (including values inherited
- * from project, host, or concurrent user layers) at `fresh`'s values.
- */
-function patchSettingsDelta(
-	target: Record<string, unknown>,
-	current: Record<string, unknown>,
-	next: Record<string, unknown>,
-	skipKeys?: ReadonlySet<string>,
-): void {
-	const keys = new Set([...Object.keys(current), ...Object.keys(next)]);
-	for (const key of keys) {
-		if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
-		if (skipKeys?.has(key)) continue;
-		const prevVal = current[key];
-		const nextVal = next[key];
-		if (settingsDeepEqual(prevVal, nextVal)) continue;
-		if (nextVal === undefined) {
-			delete target[key];
-			continue;
-		}
-		const targetVal = target[key];
-		// A group the saved settings lack is written whole, so a required sibling is never left out.
-		if (isPlainObject(prevVal) && isPlainObject(nextVal) && isPlainObject(targetVal)) {
-			patchSettingsDelta(targetVal, prevVal, nextVal);
-			continue;
-		}
-		target[key] = structuredClone(nextVal);
-	}
-}
-
-function mergeChangedSettingsBlob(
-	fresh: PancodeSettings,
-	current: PancodeSettings,
-	next: PancodeSettings,
-	scopeChanged: boolean,
-	overridePaths: ReadonlyArray<string>,
-): PancodeSettings {
-	const persisted = structuredClone(fresh);
-	patchSettingsDelta(
-		persisted as unknown as Record<string, unknown>,
-		current as unknown as Record<string, unknown>,
-		next as unknown as Record<string, unknown>,
-		TOP_LEVEL_SKIP_KEYS,
-	);
-	persisted.chat.modelPicker.cycleSet = scopeChanged
-		? [...next.chat.modelPicker.cycleSet]
-		: [...fresh.chat.modelPicker.cycleSet];
-	for (const path of overridePaths) {
-		setAtPath(persisted, path, structuredClone(getAtPath(fresh, path)));
-	}
-	return persisted;
-}
-
-interface SessionCommitOps {
-	sessionRouting: SessionRoutingState;
-	getSessionOverrides(): SessionOverrides;
-	getCurrentSettings(): PancodeSettings;
-	bumpSessionState(): void;
-	clearPreservedMain(
-		routes: Record<string, RouteEntryValue | null> | undefined,
-		routeSets: PancodeSettings["routeSets"],
-	): void;
-	withExplicitMainSave(editsMain: boolean, run: () => void): void;
-	applyRoutingAtScope(patch: RoutingPatch, scope: SettingsScope, source: ConfigChangeSource): void;
-	publishSessionSettingsChange(previous: PancodeSettings, source: ConfigChangeSource): void;
-	persistCurrentThinkingLevel(): void;
-	persistForScope(scope: "project" | "global"): (mutator: SettingsMutator, source: ConfigChangeSource) => void;
-}
-
 function clearedRoutingPatch(patch: RoutingPatch): RoutingPatch {
 	return {
 		...(patch.routes !== undefined
@@ -308,138 +215,6 @@ function clearedRoutingPatch(patch: RoutingPatch): RoutingPatch {
 			: {}),
 		...(patch.scope !== undefined ? { scope: patch.scope } : {}),
 	};
-}
-
-function commitSingleSetting(
-	ops: SessionCommitOps,
-	id: string,
-	next: PancodeSettings,
-	scope: SettingsScope,
-	source: ConfigChangeSource,
-): void {
-	if (id === "chat.modelPicker.cycleSet") {
-		ops.applyRoutingAtScope({ scope: [...next.chat.modelPicker.cycleSet] }, scope, source);
-		return;
-	}
-	if (id === "routes" || id.startsWith("routes.")) {
-		const key = id === "routes" ? null : id.slice("routes.".length);
-		if (key !== null) {
-			const value = (next.routes[key] ?? null) as RouteEntryValue | null;
-			ops.applyRoutingAtScope({ routes: { [key]: value } }, scope, source);
-			return;
-		}
-		const patchRoutes: Record<string, RouteEntryValue | null> = {};
-		for (const [k, v] of Object.entries(next.routes)) patchRoutes[k] = v;
-		ops.applyRoutingAtScope({ routes: patchRoutes }, scope, source);
-		return;
-	}
-	const previous = ops.getCurrentSettings();
-	const value = getAtPath(next, id);
-	const overrides = ops.getSessionOverrides();
-	if (scope === "session") {
-		overrides.set(id, value);
-		ops.bumpSessionState();
-		ops.publishSessionSettingsChange(previous, source);
-		return;
-	}
-	const hadOverride = overrides.has(id);
-	const priorOverride = overrides.get(id);
-	overrides.delete(id);
-	ops.bumpSessionState();
-	try {
-		ops.persistForScope(scope)((saved) => setAtPath(saved, id, value), source);
-	} catch (error) {
-		if (hadOverride) ops.getSessionOverrides().set(id, priorOverride);
-		ops.bumpSessionState();
-		throw error;
-	}
-}
-
-function commitSettingsBatch(
-	ops: SessionCommitOps,
-	ids: ReadonlyArray<string>,
-	next: PancodeSettings,
-	scope: SettingsScope,
-	source: ConfigChangeSource,
-): void {
-	const first = ids[0];
-	if (first === undefined) return;
-	if (ids.length === 1) {
-		commitSingleSetting(ops, first, next, scope, source);
-		return;
-	}
-	let patchRoutes: Record<string, RouteEntryValue | null> | undefined;
-	let patchScope: string[] | undefined;
-	const nonRouting: Array<{ id: string; value: unknown }> = [];
-	for (const id of ids) {
-		if (id === "chat.modelPicker.cycleSet") {
-			patchScope = [...next.chat.modelPicker.cycleSet];
-		} else if (id === "routes") {
-			patchRoutes ??= {};
-			for (const [k, v] of Object.entries(next.routes)) patchRoutes[k] = v;
-		} else if (id.startsWith("routes.")) {
-			const key = id.slice("routes.".length);
-			patchRoutes ??= {};
-			patchRoutes[key] = (next.routes[key] ?? null) as RouteEntryValue | null;
-		} else {
-			nonRouting.push({ id, value: getAtPath(next, id) });
-		}
-	}
-	const hasRouting = patchRoutes !== undefined || patchScope !== undefined;
-	const routingPatch: RoutingPatch = {
-		...(patchRoutes !== undefined ? { routes: patchRoutes } : {}),
-		...(patchScope !== undefined ? { scope: patchScope } : {}),
-	};
-	if (scope === "session") {
-		const previous = ops.getCurrentSettings();
-		if (hasRouting) {
-			ops.clearPreservedMain(routingPatch.routes, previous.routeSets);
-			applyRoutingPatch(ops.sessionRouting, routingPatch);
-		}
-		const overrides = ops.getSessionOverrides();
-		for (const { id, value } of nonRouting) overrides.set(id, value);
-		ops.bumpSessionState();
-		ops.publishSessionSettingsChange(previous, source);
-		if (hasRouting) ops.persistCurrentThinkingLevel();
-		return;
-	}
-	const current = ops.getCurrentSettings();
-	const editsMain = hasRouting && routesPatchEditsMain(routingPatch.routes, current.routeSets);
-	const overrides = ops.getSessionOverrides();
-	const priorOverrides = new Map<string, { had: boolean; value: unknown }>();
-	for (const { id } of nonRouting) {
-		if (!priorOverrides.has(id)) {
-			priorOverrides.set(id, { had: overrides.has(id), value: overrides.get(id) });
-		}
-	}
-	for (const id of priorOverrides.keys()) overrides.delete(id);
-	const persist = ops.persistForScope(scope);
-	const runPersist = (): void =>
-		persist((saved) => {
-			if (hasRouting) applyRoutesPatchToSaved(saved, routingPatch);
-			for (const { id, value } of nonRouting) setAtPath(saved, id, value);
-		}, source);
-	try {
-		if (hasRouting) {
-			ops.withExplicitMainSave(editsMain, () =>
-				commitRoutingPatch(ops.sessionRouting, clearedRoutingPatch(routingPatch), runPersist, ops.bumpSessionState),
-			);
-		} else {
-			ops.bumpSessionState();
-			runPersist();
-		}
-	} catch (error) {
-		if (priorOverrides.size > 0) {
-			const liveOverrides = ops.getSessionOverrides();
-			for (const [id, prior] of priorOverrides) {
-				if (prior.had) liveOverrides.set(id, prior.value);
-				else liveOverrides.delete(id);
-			}
-			ops.bumpSessionState();
-		}
-		throw error;
-	}
-	if (hasRouting) ops.persistCurrentThinkingLevel();
 }
 
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
@@ -707,27 +482,60 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			for (const unsubscribe of unsubscribeSettingsProjectionSync) unsubscribe();
 		});
 	};
-	const applyRoutingAtScope = (patch: RoutingPatch, scope: SettingsScope, source: ConfigChangeSource): void => {
-		if (scope === "global" || scope === "project") {
-			const persist = scope === "global" ? persistSavedMutation : persistProjectMutation;
-			const cleared = clearedRoutingPatch(patch);
-			withExplicitMainSave(routesPatchEditsMain(patch.routes, getCurrentSettings().routeSets), () =>
-				commitRoutingPatch(
-					sessionRouting,
-					cleared,
-					() => persist((saved) => applyRoutesPatchToSaved(saved, patch), source),
-					bumpSessionState,
-				),
-			);
-			persistCurrentThinkingLevel();
-			return;
-		}
+	/** One change at one scope: routes and the cycle set beside plain values, saved in one write or not at all. */
+	const commitChange = (
+		routing: RoutingPatch,
+		values: ReadonlyMap<string, unknown>,
+		scope: SettingsScope,
+		source: ConfigChangeSource,
+	): void => {
 		const previous = getCurrentSettings();
-		clearPreservedMain(patch.routes, previous.routeSets);
-		applyRoutingPatch(sessionRouting, patch);
-		bumpSessionState();
-		publishSessionSettingsChange(previous, source);
-		persistCurrentThinkingLevel();
+		if (scope === "session") {
+			clearPreservedMain(routing.routes, previous.routeSets);
+			applyRoutingPatch(sessionRouting, routing);
+			for (const [id, value] of values) sessionOverrides.set(id, value);
+			bumpSessionState();
+			publishSessionSettingsChange(previous, source);
+		} else {
+			const persist = scope === "global" ? persistSavedMutation : persistProjectMutation;
+			const save = (saved: PancodeSettings): void => {
+				applyRoutesPatchToSaved(saved, routing);
+				for (const [id, value] of values) setAtPath(saved, id, value);
+			};
+			const replaced = [...sessionOverrides].filter(([id]) => values.has(id));
+			for (const [id] of replaced) sessionOverrides.delete(id);
+			try {
+				withExplicitMainSave(routesPatchEditsMain(routing.routes, previous.routeSets), () =>
+					commitRoutingPatch(sessionRouting, clearedRoutingPatch(routing), () => persist(save, source), bumpSessionState),
+				);
+			} catch (error) {
+				for (const [id, value] of replaced) sessionOverrides.set(id, value);
+				bumpSessionState();
+				throw error;
+			}
+		}
+		if (routing.routes !== undefined || routing.scope !== undefined) persistCurrentThinkingLevel();
+	};
+	const applyRoutingAtScope = (patch: RoutingPatch, scope: SettingsScope, source: ConfigChangeSource): void =>
+		commitChange(patch, new Map(), scope, source);
+	/** Save the named settings of `next`, a view with those leaves changed. */
+	const commitSettings = (
+		ids: ReadonlyArray<string>,
+		next: PancodeSettings,
+		scope: SettingsScope,
+		source: ConfigChangeSource,
+	): void => {
+		const routing: RoutingPatch = {};
+		const values = new Map<string, unknown>();
+		for (const id of ids) {
+			if (id === "chat.modelPicker.cycleSet") routing.scope = [...next.chat.modelPicker.cycleSet];
+			else if (id === "routes") routing.routes = { ...routing.routes, ...next.routes };
+			else if (id.startsWith("routes.")) {
+				const key = id.slice("routes.".length);
+				routing.routes = { ...routing.routes, [key]: next.routes[key] ?? null };
+			} else values.set(id, getAtPath(next, id));
+		}
+		commitChange(routing, values, scope, source);
 	};
 	/** Put a session's team tables in force, or say why the one its lead sent cannot be (#99). */
 	const takeTeamRoutes = (team: TeamRouting): { refusal: string } | { mainMoved: boolean } => {
@@ -741,7 +549,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			resumedMain = false;
 		}
 		clearPreservedMain(received, previous.routeSets);
-		applyRoutingAtScope({}, "session", "slash-command");
+		applyRoutingAtScope({ routes: {} }, "session", "slash-command");
 		return { mainMoved: JSON.stringify(mainRoute(previous)) !== JSON.stringify(mainRoute(getCurrentSettings())) };
 	};
 	const teamPins = (): string[] =>
@@ -786,43 +594,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		}, source);
 		return readAcpSafeSettings();
 	};
-	const applySettingsBlob = (next: PancodeSettings, source: ConfigChangeSource, previous?: PancodeSettings): void => {
-		const baseline = previous ?? getCurrentSettings();
-		const scopeChanged = !settingsDeepEqual(baseline.chat.modelPicker.cycleSet, next.chat.modelPicker.cycleSet);
-		const patch: RoutingPatch = scopeChanged ? { scope: [...next.chat.modelPicker.cycleSet] } : {};
-		const overridePaths = [...startupOverrides.keys(), ...sessionOverrides.keys()];
-		commitRoutingPatch(
-			sessionRouting,
-			patch,
-			() =>
-				persistSavedMutation(
-					(fresh) => mergeChangedSettingsBlob(fresh, baseline, next, scopeChanged, overridePaths),
-					source,
-				),
-			bumpSessionState,
-		);
-		persistCurrentThinkingLevel();
-	};
-	const commitOps: SessionCommitOps = {
-		sessionRouting,
-		getSessionOverrides: () => sessionOverrides,
-		getCurrentSettings,
-		bumpSessionState,
-		clearPreservedMain,
-		withExplicitMainSave,
-		applyRoutingAtScope,
-		publishSessionSettingsChange,
-		persistCurrentThinkingLevel,
-		persistForScope: (s) => (s === "project" ? persistProjectMutation : persistSavedMutation),
-	};
-	const commitSetting = (id: string, next: PancodeSettings, scope: SettingsScope, source: ConfigChangeSource): void =>
-		commitSingleSetting(commitOps, id, next, scope, source);
-	const commitSettings = (
-		ids: ReadonlyArray<string>,
-		next: PancodeSettings,
-		scope: SettingsScope,
-		source: ConfigChangeSource,
-	): void => commitSettingsBatch(commitOps, ids, next, scope, source);
 	const routingGestures = createRoutingGestures({
 		currentMain: () => mainRoute(getCurrentSettings()),
 		nextThinkingLevel: () => {
@@ -908,8 +679,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		clampAtScope,
 		readAcpSafeSettings,
 		commitAcpSafeSettings,
-		applySettingsBlob,
-		commitSetting,
 		commitSettings,
 		routingGestures,
 		restoreResumedRoute,
