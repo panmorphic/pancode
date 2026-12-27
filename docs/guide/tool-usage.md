@@ -240,26 +240,14 @@ Reads a UTF-8 text file, an image, or a document rendered as text: a Jupyter not
 
 | Argument | Contract |
 | --- | --- |
-| `path` | One file; relative/absolute, with `~` home expansion. Required unless `paths` is given. |
-| `paths` | Several files in one call, up to 16, in place of `path`; `offset`, `limit`, `tail` and `line_numbers` apply to each. Not with `pages` or `member`. |
-| `offset` | 1-indexed line, default 1. |
+| `path` | One file, relative or absolute; `~` expands. Required unless `paths` is given. |
+| `paths` | Up to 16 files in one call. `offset`, `limit`, `tail` and `line_numbers` apply to each. Not with `pages` or `member`. |
+| `offset` | 1-indexed first line, default 1. |
 | `limit` | Maximum lines, at least 1. |
-| `tail` | Last N lines, N at least 1; overrides offset/limit. |
-| `line_numbers` | Prefix source line numbers; default false. |
-| `pages` | PDF only: a page range such as `3-7`; default the first 50 pages. |
-| `member` | Archive only: the member to read; without it, read lists the members. |
-
-Each call stops at 2000 lines or the 50 KiB read cap; the turn budget may lower it. A `limit` or `tail` below 1 is refused in one line, such as `read: limit and tail must be at least 1 (got limit=0); omit limit for the default window`; a `paths` call with one is refused once, before any file is read. Files are read in bounded windows; exact line counts stop after 32 MiB, then total is unknown (`N+`). Images are limited to 20 MB. A read image stays in the session history on any route, and each request decides whether to send it: a model whose resolved vision capability accepts images gets the image, and any other model gets `[Image omitted from this request: the current model does not accept image input.]` in its place, so switching to a vision model later shows the original image ([image-context.ts](../../src/engine/image-context.ts)). An explicit text-only deployment probe counts as no image input even when the model family normally accepts images. The managed Codex, Pi, OpenCode and Claude Code CLI bridges and the Claude SDK runtime take text work orders, so they never receive image blocks even if the underlying model supports vision. NUL and invalid UTF-8 in inspected bytes error with zero-based byte offsets. A bounded read says nothing about unread regions.
-
-Truncation provides the first unshown line as `next: offset=...`; read uses the file itself for continuation, never offloads. Oversized single lines return a UTF-8 prefix and hint to narrow grep/edit. Tail continuation widens when total is unknown; numbered tail is refused if absolute line numbers cannot be established. `details.file` includes bytes/mtime and `details.fileChange` reports observed identity changes; neither locks against writers.
-
-Documents render to text first, and `offset`, `limit`, `tail` and `line_numbers` then page that text like a source file. A notebook shows each cell's source under a heading with its number and id, then its stream, result and error outputs; image and other binary outputs become a one-line placeholder naming the MIME type. A PDF runs poppler's `pdfinfo` and `pdftotext` with a 60 s timeout and renders each page under a page marker; without poppler on `PATH` the call refuses and names `run_script` with pypdf. An archive lists its members with size and time, and `member` inflates one UTF-8 text member in memory, up to 4 MiB; nothing is extracted to disk, and encrypted or binary members are refused.
-
-A bundled `docs/*.md` file read with no `offset`, `limit` or `tail` returns an 80-line head plus an index of its sections with start and end lines, and no `next` continuation. Read one section with `offset` and `limit`, or pass `offset=1` without `limit` for an explicit full read within the per-call caps. `pancode_docs` hits carry the ready `read` arguments.
-
-Use grep to locate a region, then read that span. Use tail for logs. A directory path is refused with a pointer to `ls`.
-
-In an installed package, most `.ts` files under `src/` ship packed in `dist/assets/source.pack` rather than as loose files. `read` serves a packed member at its `src/` path exactly like the loose file, and answers a directory that exists only in the pack as a directory. `grep`, `find` and `bash` do not see packed files; `code_nav source=pancode` does. A checkout reads its real files ([source-pack.ts](../../src/core/source-pack.ts)).
+| `tail` | Last N lines, at least 1; overrides `offset` and `limit`. |
+| `line_numbers` | Prefix line numbers; default false. |
+| `pages` | PDF only: a range such as `3-7`; default the first 50 pages. |
+| `member` | Archive only: the member to read. Without it the members are listed. |
 
 ```text
 read(path="src/tools/read.ts", offset=80, limit=60)
@@ -267,379 +255,323 @@ read(path="build.log", tail=100)
 read(paths=["src/tools/read.ts", "src/tools/read-fan-out.ts"], line_numbers=true)
 ```
 
-A call with `paths` is run as one read per file ([read-fan-out.ts](../../src/tools/read-fan-out.ts)). Each path is admitted on its own, so the safety policy, the workspace boundary and the sandbox treat it exactly as they treat a single read, and a refused path shows `not read:` with its reason in place while the others are returned. The result has one `== <path> ==` section per file, and all sections share the one per-call cap: a path the cap left no room for reads `not read: this call's byte cap was used by the files above; read it in another call`, and a section cut by the cap ends `[cut: this call's byte cap]`. An image is read alone, with `path`. The call is blocked when every path was refused and is an error when no path returned content.
+- **Limits.** A call stops at 2,000 lines or 50 KiB, and the notice gives the next `offset`. The line total is unknown (`N+`) past 32 MiB. A single line too long for the cap returns its start.
+- **Refused.** Files with NUL bytes or invalid UTF-8, with the byte offset, and directories, with a pointer to `ls`.
+- **Several files.** Each path passes admission on its own. The result has one `== <path> ==` section per file under one shared byte cap; a file that was refused or did not fit shows `not read:` with the reason. Read images one at a time with `path`.
+- **Images.** At most 20 MB. A model without image input gets `[Image omitted from this request: the current model does not accept image input.]`; after a switch to a vision model the same session shows it the image. CLI bridges and the Claude SDK runtime never receive images.
+- **Notebooks.** Each cell is shown under a heading with its number and id, then its text outputs; image outputs become a placeholder.
+- **PDFs.** Needs poppler (`pdfinfo`, `pdftotext`) on `PATH`; without it the refusal names `run_script` with pypdf. Timeout 60 s.
+- **Archives.** `member` reads one UTF-8 text member up to 4 MiB in memory. Encrypted and binary members are refused, and nothing is extracted to disk.
+- **Bundled `docs/*.md`.** Without `offset`, `limit` or `tail` the result is the first 80 lines and an index of sections with line ranges. Read one range, or pass `offset=1` for the whole file. [`pancode_docs`](#pancodedocs-retrieve-bundled-documentation-through-the-gateway) hits carry the range.
+- **PanCode's own source.** In an installed package most `src/` files are packed in `dist/assets/source.pack`. `read` serves them at their `src/` path; `grep`, `find` and `bash` do not see them, `code_nav` with `source=pancode` does.
 
 ## edit: exact text replacements in one file
 
-Replaces disjoint exact text regions in an existing file. Sources: [edit.ts](../../src/tools/edit.ts), [edit-diff.ts](../../src/tools/edit-diff.ts).
+Replaces one or more exact text regions in an existing file. Prefer it to `write` for an existing file, and put several changes to one file in one call. Sources: [edit.ts](../../src/tools/edit.ts), [edit-diff.ts](../../src/tools/edit-diff.ts).
 
 | Argument | Contract |
 | --- | --- |
 | `path` | Required target file. |
-| `edits` | Array of `{oldText,newText}`; each old text must identify one unique, non-overlapping region. One of `edits` and `cells` is required. |
-| `cells` | Notebook only: array of `{op, cell, source, type}`. `op` is `replace`, `insert` or `delete`; `cell` is the number `read` shows or the cell id, and an insert goes after it (`0` inserts at the top); `source` is the whole cell source; `type` is `code` (the insert default), `markdown` or `raw`. Every `cell` refers to the notebook as it was before the call. |
-
-Files up to 1 MiB try exact match, then Unicode punctuation/nonbreaking-space/trailing-whitespace normalization, then indentation-relaxed line matching that preserves file indentation. Ambiguous or absent matches error. Above 1 MiB only exact matching applies. NUL, invalid UTF-8, mixed LF/CRLF, and bare CR are refused; BOM and uniform line endings are preserved. JSON-string edits and a top-level `oldText`/`newText` pair sent beside `path` instead of inside `edits` are normalized. An `edits` entry sent as a string of JSON in the exact shape is read the same way. Any other shape is refused with the accepted shape and an example, `[{"oldText":"...","newText":"..."}]`, and nothing changes.
-
-On a Jupyter notebook (`.ipynb`, nbformat 4), `oldText` matches a cell's source as `read` shows it, not the JSON that escapes it, and each match stays inside one cell. The file stays valid nbformat: sources are written as line lists, a new cell gets an id when the notebook carries ids, a code cell whose source changes loses its outputs and execution count until the notebook runs again, and the rest of the JSON (outputs, metadata, key order, indentation) is kept. The diff covers cell sources. An `oldText` that holds the heading `read` puts above a cell (`## [N] code id=...`) is refused with the `cells` replacement that would do the same, because the heading is not part of the cell. Cell numbers count from 1 as `read` shows them; the id is the safer handle. The result names the type and id of every cell the call touched.
-
-Edit and write serialize same-target changes and publish through a temporary file, fsync, and rename. Symlink paths update their target; mode bits are preserved. Ownership/ACL/xattrs/timestamps are not copied, external writers are not locked, and the last rename wins. A post-rename directory-fsync failure reports publication with a durability warning.
-
-Success reports replacement counts, `details.paths`, before/after byte and mtime identities, `firstChangedLine`, and a structured `details.diffDoc` classified by content kind (`code`, `prose`, `structured`, `table`, `binary`, `empty`, or `text`) when both versions are at most 1 MiB. Larger diffs are skipped explicitly. An ACP client, a JSON stream and the session ledger get it with the value of each secret name hidden, such as `DB_PASSWORD=[redacted:assignment]`; the terminal that ran the edit shows the value until the session is reopened. When the edited file lies inside the working directory, the result line also asks for validation: `Validate now: rerun the failing test or verify; navigation tools do not validate edits.`, or `run the notebook` for a notebook. An edit to a file outside it carries no such request.
-
-Prefer edit for existing files; batch disjoint edits to one file in one call.
+| `edits` | Array of `{oldText,newText}`. Each `oldText` must match exactly one region, and regions may not overlap. |
+| `cells` | Notebook only, instead of `edits`: array of `{op, cell, source, type}`. `op` is `replace`, `insert` or `delete`; `cell` is the number `read` shows (from 1) or the cell id, and an insert goes after it (`0` is the top); `type` is `code` (default), `markdown` or `raw`. Every `cell` means the notebook as it was before the call. |
 
 ```text
 edit(path="src/tools/ls.ts", edits=[{oldText: "const DEFAULT_LIMIT = 500;", newText: "const DEFAULT_LIMIT = 1000;"}])
 ```
 
+- **Matching.** Up to 1 MiB, a text that does not match exactly is tried again ignoring Unicode punctuation and trailing spaces, then ignoring indentation. Above 1 MiB only an exact match counts. No match or several matches is an error and nothing changes.
+- **Refused.** NUL bytes, invalid UTF-8, mixed LF and CRLF, and bare CR. A BOM and uniform line endings are kept.
+- **Notebooks.** `oldText` matches a cell's source as `read` shows it, inside one cell and without the `## [N] code id=...` heading. A code cell whose source changes loses its outputs until it runs again.
+- **Writing.** Edits to one file are serialized and published by rename, so the file is never half written. A symlink updates its target, and the mode is kept. Ownership, ACLs and timestamps are not. Another program's concurrent write is not locked out.
+- **Result.** Replacement count, file identity before and after, and `details.diffDoc` for files up to 1 MiB. Clients and the session ledger get the diff with secret values hidden. An edit inside the working directory ends with `Validate now: rerun the failing test or verify; navigation tools do not validate edits.`
+
 ## write: create or overwrite a whole file
 
-Writes complete UTF-8 content, creating parent directories and replacing an existing file. Source: [write.ts](../../src/tools/write.ts).
+Writes complete UTF-8 content, creates parent directories and replaces an existing file. Source: [write.ts](../../src/tools/write.ts).
 
 | Argument | Contract |
 | --- | --- |
 | `path` | Required target path. |
 | `content` | Required complete file content. |
 
-Returns bytes written. If prior content ended in newline and new content does not, the result notes the dropped newline. When an existing file of at least 20 lines keeps at least two thirds of its lines, the result adds a note that names the unchanged count and steers the next partial change to `edit`; the write itself is never refused, because a deliberate full rewrite stays legitimate. Publication, symlink, mode, mutation-queue, and external-writer semantics match [edit](#edit-exact-text-replacements-in-one-file). The previous file is read only up to 1 MiB plus one byte; a structured `details.diffDoc` is included only if both versions are at most 1 MiB, otherwise the skip is reported. Result includes before/after file identity.
-
-Use write for a new or fully regenerated file; use edit for a surgical change.
-
 ```text
 write(path="docs/session.md", content="# Session notes\n")
 ```
 
+The result gives the bytes written and notes a dropped final newline. Rewriting a file of at least 20 lines that keeps two thirds of them adds a note to use `edit` next time. Publishing, symlinks, mode and diffs work as in [edit](#edit-exact-text-replacements-in-one-file).
+
 ## bash: run a shell command
 
-Runs a fresh `/bin/bash` per call and returns stdout/stderr. Login environment is captured once and reused when possible; fallback is per-call `bash -lc`. Sources: [bash.ts](../../src/tools/bash.ts), [bash-exec.ts](../../src/core/bash-exec.ts). On Windows the tool runs Git Bash, the first `bash.exe` on `PATH` and then the standard Git for Windows locations, and never the WSL launcher; with no usable bash the tool is not offered, `find`, `ls` and `count` stay attached, and dispatch admission drops `bash` ([bash-shell.ts](../../src/core/bash-shell.ts)).
+Runs one command in a fresh shell and returns stdout and stderr; no shell state survives the call. Sources: [bash.ts](../../src/tools/bash.ts), [bash-exec.ts](../../src/core/bash-exec.ts).
 
 | Argument | Contract |
 | --- | --- |
 | `command` | Required shell command. |
-| `cwd` | Optional; must remain within the session workspace, except in a contained call at `default` or at `yolo`. |
-| `unsandboxed` | Optional boolean. At `default`, run outside the main-session sandbox; ask for it only after a command failed because of the sandbox, for example for a credential variable, a secret file, a local Unix socket or a path outside the writable roots. The call asks even for a recognized command: the safety judge reviews it against the operator's request first, and a call the judge does not allow waits for the operator. |
-| `timeout_ms` | Optional, default 300 s (300000 ms). Set `timeout_ms` explicitly for long installs or builds (for example `1800000` for 30 min), including with `background=true`; backgrounding returns at once and does not extend wall time, and an enclosing headless `--timeout` or worker deadline still wins if it expires sooner. |
-| `background` | Optional boolean. The command runs on as `sh-<n>` and the call returns at once. `monitor(mode="collect", batch_id="sh-<n>")` returns its exit code and output, and the command `kill sh-<n>` stops it. |
-| `output_policy` | `full`, `bounded` (default), `summary`, or `metadata-only`. |
-
-Filesystem targets resolving outside the workspace escalate to `system_modify`. In the main session at `default` a contained call runs them inside the main-session sandbox, which refuses a write outside its writable roots, and an uncontained one goes to the safety judge; a worker asks; `yolo` admits them. Inside-workspace writes remain `execute`. Detection covers redirects, path operands to `tee`/`mkdir`/`touch`, `cp`/`mv`/`ln`, in-place `sed`, outside `cd`/`pushd`, runtime-expanded targets, and link-preserving/creating copies. Wrappers such as `nice`, `timeout`, `xargs`, or `find -exec` do not bypass it. Here-doc bodies are inspected for `cd`; child shells do not inherit `CDPATH`.
-
-| Policy | What the model receives | Limits |
-| --- | --- | --- |
-| `bounded` (default) | A result header (outcome facts, captured and shown bytes, truncation, retrieval path) followed by the output. When the output does not fit, the head and the tail are kept around an `[… omitted …]` marker. | `context.toolResultMaxBytes` (default 65,536 bytes, minimum 4,096) for the whole final model projection, header and notices included, through delivery (including single `gateway(op="call")` wrapping and background collection). The bytes left after the header and marker are split evenly between head and tail, and each cut moves to a whitespace boundary when one lies within 16 bytes. |
-| `summary` | A deterministic diagnostic excerpt: the first 4 non-empty lines, error-like lines from the middle (`error`, `exception`, `fail`, `fatal`, `panic`, `abort`, `assert`, `killed`, `signal`, `timeout`, `not ok`, `ERR!`), and the last 6 lines, with each line cut at 768 bytes. Repository-secret-redacted, with the source SHA-256, line count and algorithm as provenance. | `context.toolResultMaxBytes` (default 65,536 bytes). A short output that fits whole is returned without section labels. Under pressure the head, error and tail sections share the budget 25%, 45% and 30%, or 40% and 60% when no error-like line exists. |
-| `metadata-only` | The result header and outcome facts. Stdout and stderr stay out of model context. | `context.toolResultMaxBytes` cap on the header and notices. |
-| `full` | The complete output and a metadata trailer. | `context.toolResultMaxBytes` (default 65,536 bytes). When the output does not fit, the result downgrades to `bounded` with a tail excerpt, records a `full` to `bounded` downgrade with reason `hard-budget`, and names the retrieval path. |
-
-Operator display is independently folded and tail-biased at 16 KiB. If display or context omits captured bytes, the omitted bytes are saved to a per-session scratch file when possible; live updates follow the selected policy but create no artifacts. A background shell stores its model projection up to the launching `context.toolResultMaxBytes`, and `monitor(mode="collect")` delivers the shell header and body within the collecting invocation's `context.toolResultMaxBytes` (a lower collecting budget trims further, while raising the setting cannot restore bytes omitted at launch; this shell path is separate from worker dispatch batches). Results record requested/applied context modes, captured/display/context bytes, truncation/downgrade, retrieval path, and exit/signal/timeout/abort/cap facts. A command that ran also states the confinement it actually ran under as the `confinement` fact: `sandboxed: <backend>` (such as `sandboxed: bwrap`), `unconfined` or `host`; a command that never launched carries none ([result-disposition.ts](../../src/tools/result-disposition.ts)). Credentials are masked before any of these, the scratch artifact included, as [Command output](../architecture/evidence-and-memory.md#command-output) describes; `summary` also applies repository-secret redaction. More than 16 MiB combined stdout/stderr stops the child with error (bytes past that capture guard are never captured or retrievable from scratch); use `run_script` for larger output.
-
-A command that outlives `timeout_ms` (default 300 s) is stopped, and the result opens with `bash: this command ran past its own <limit> timeout and was stopped.`, where `<limit>` gives human units and the raw value, such as `5 min (300000 ms)`. An enclosing headless `--timeout` or worker wall-clock deadline wins if it expires sooner, and `background=true` does not extend time; timeout results record `timedOutBy` (`timeout`, `run-deadline`, or `idle`). It adds a note when the command printed nothing, then `The bash tool still works; the next call runs normally.` Only a test command also gets `Validation did not finish.` with a hint to narrow the selection. A command the host ended instead reads `bash: command aborted after <n>s of its <limit> time limit.` followed by the cause, or by a note that none was recorded.
-
-Exit code 141 on a command PanCode did not stop is not reported as a failure. Under `pipefail` a pipe such as `seq 1 100000 | head -1` ends with 141 (SIGPIPE) once its reader closes early, though the output is complete. The result returns that output with the note `bash: exit 141: the reading end of a pipe closed early (SIGPIPE).`, while `details` keep `exitCode: 141` and outcome `nonzero`, so a check whose pipe closed this way never counts as a passed check.
-
-`safety.limits.bashIdleTimeoutMs` (default `0`, off) adds an idle watchdog in milliseconds to the main session's `bash` calls (both foreground and background). A command that prints nothing and uses under 1% of one CPU core across its whole process tree for that duration is stopped, and the result opens with `bash: this command printed nothing and used no CPU for <limit> and was stopped as idle (safety.limits.bashIdleTimeoutMs), before the <limit> timeout ran out. Under 1% of one core counts as no CPU.` A command that is computing quietly keeps running, because CPU use counts as activity. A hung test run is not tick-silent (its runner's timers still wake), so the floor is a share of a core rather than zero, and a wait loop that only sleeps between checks reads as idle; use `job` for such waits. On Linux the process tree is read from `/proc`; elsewhere only output counts.
-
-A steer you queue while a call runs waits for that call to finish and is read at the next model step; press `Esc` to cancel a running call. An explicit `urgent: true` message or reply from this session's direct creator, or an urgent operator steer carrying command-stop authority, interrupts an active foreground `bash` call with `bash: stopped for urgent creator/operator mail; output may be partial; read the steer before retrying`; workspace peers, receipts, ordinary steers, and background shells never trigger command interruption.
-
-On routes that declare a short-TTL prompt cache (up to 5 minutes, `0 < cacheTtlMs <= 300000`), foreground `bash` calls in the main session slice long blocking waits when `monitor` is allowed and `timeout_ms` exceeds `cacheWaitSliceMs` (`Math.floor(cacheTtlMs * 0.8)`, 80% of the cache TTL; [contract.ts](../../src/tools/registry/contract.ts)). When the slice elapses, PanCode moves the still-running shell to the background and returns `waitSliced: true`, `waitSliceMs`, `backgroundId`, and a live output tail so the provider prompt cache stays warm while the command continues with its full `timeout_ms` intact; continue waiting or collect the result with `monitor(mode="collect", batch_id=...)`. Routes with uncached, unknown, or long-TTL (over 5 minutes) prompt caches are not sliced.
-
-At `default` the main session runs `bash` inside the main-session sandbox when the host has a backend, and such a contained call runs without asking whatever the recognition below says; see [Containment at default](../architecture/safety-model.md#containment-at-default). A contained command gets a tool cache of its own, `<cache dir>/sandbox-cache`, through `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`, and Jupyter's `JUPYTER_CONFIG_DIR`, `IPYTHONDIR` and `MPLCONFIGDIR`, so `jupyter nbconvert --execute` runs contained; `~/.cache` and `~/.npm` stay read-only, so a tool that ignores those variables fails on write there. Recognition decides a worker's command and the main session's command on a host without a backend or with `safety.sandbox: off`; a call with `unsandboxed: true` asks whatever its recognition, so the safety judge reviews it first. Repository test runners are allowed without confirmation at both levels, except that an attended main session (TUI or ACP) at `default` asks once before its first uncontained test runner, whoever wrote the code it runs, and that approval covers test runners for the rest of the session. A headless `pancode run` runs them without asking. The runners are `npm test`, `npm run test` and `npm run test:<name>` (also `pnpm`, `yarn` and `bun`), `node --test`, `pytest`, `python -m pytest`, `python -m unittest` (python/python3/python3.N), `uv run --no-sync pytest` and `uv run --no-sync python -m pytest`, `cargo test`, `go test`, `ctest`, `make test`, `make check`, `ninja test`, `meson test`, `mvn test`, `gradle test`, `./gradlew test`. Arguments must be bare words to qualify as recognized. The Python runners also accept a leading `PYTHONPATH=<relative paths>`, such as `PYTHONPATH=src python3 -m pytest`; an absolute or `..` entry leaves the command unrecognized ([Recognized commands](../architecture/safety-model.md#recognized-commands)). Read-only inspection on workspace paths also runs without asking (`cat`, `head`, `tail`, `wc`, `ls`, `grep`, `rg`, `find`, `sed -n`, `git status`, `git diff`, `git log`, `git show` and similar), joined by `&&`, `||`, `;` or `|` and redirected only to `/dev/null` or `2>&1`. The statement the main session receives is the `safety.default` body for its shell (`safety.default-sandboxed` or `safety.default-unsandboxed`); a worker receives `safety.worker`. An `&&` chain is admitted in `default` only if each command qualifies. Repository build, lint, typecheck and CI scripts (`npm run lint`, `npm run build`, `npm run typecheck`, `npm run ci`) are unrecognized by default: uncontained at `default` they go to the safety judge, and they run in `yolo`. A project safety policy entry can recognize one. Its `requireConfirmation` setting asks in `default`, contained or not, and is skipped in `yolo`.
-
-A `git push` other than `--dry-run`, a code-host or cloud CLI such as `gh` or `aws`, `ssh`, `scp` and `sftp`, a Slurm, PBS, LSF or Flux client such as `sbatch` or `squeue`, a publish command such as `npm publish`, and a network write such as `curl -X POST` reach outward: they run outside the sandbox after the safety judge reviews them at `default`, and run at `yolo`. A workspace file named like one of these clients (`./sbatch`, `bin/ssh`) is not one and stays contained, and so does a script that calls `sbatch` itself.
-
-A delete is judged by where it lands. At `default` the main session runs a delete inside the workspace after a workspace snapshot that `/rewind` can restore, and one confined to a scratch root, whose contents are disposable, with no snapshot, and the safety judge decides a delete anywhere else; a worker's delete of the workspace root, a path outside the workspace, the workspace `.git` or a path named only at run time is blocked, with `/tmp` and the system temp directory exempt. At `yolo` only the floor refuses a delete: `/`, the home directory or an ancestor of it, or a system tree. Other damage-control rules are re-sorted the same way: worktree discards such as `git reset --hard` run after a snapshot, the rest go to the safety judge in the main session at `default`, they block or ask for a worker, and they run at `yolo`. See the [safety model](../architecture/safety-model.md#damage-control-at-default).
-
-Shell commands inside `$(...)` or backticks are scanned for damage-control rules, including substitutions inside double quotes. An escaped delimiter in the outer shell word or a single-quoted substitution remains literal text. Escaped backticks inside a backtick script can delimit a nested substitution. A rule matched inside a substitution is treated as the same command written plainly.
-
-Prefer dedicated read/search tools for envelope continuation and ignore rules, and `verify` for declared checks. The first successful bash call per session whose command starts with `cat`, `head`, `tail`, `ls`, `grep`, `rg` or `find` appends one note pointing at the structured observe tools.
+| `cwd` | Optional directory inside the workspace. Outside it needs the sandbox or `yolo`. |
+| `timeout_ms` | Default 300000 (5 minutes). Set it for long builds and installs, also with `background=true`. |
+| `background` | The command runs on as `sh-<n>` and the call returns at once. `monitor(mode="collect", batch_id="sh-<n>")` returns its output, and the command `kill sh-<n>` stops it. |
+| `unsandboxed` | At `default`, run outside the sandbox, with a reason. Use it only after the sandbox blocked the command; the safety judge or the operator decides. |
+| `output_policy` | `bounded` (default), `summary`, `metadata-only` or `full`. |
 
 ```text
 bash(command="npm run build", timeout_ms=600000, output_policy="summary")
 bash(command="make artifact", output_policy="metadata-only")
 ```
 
+What runs without asking, inside or outside the sandbox, is in [Sandbox and safety](sandbox-and-safety.md) and [Recognized commands](../architecture/safety-model.md#recognized-commands). On Windows the tool uses Git Bash, never the WSL launcher; without a usable bash it is not offered.
+
+### bash output_policy: what the model sees
+
+All policies share the cap `context.toolResultMaxBytes` (default 65,536 bytes), header included. Output that was left out is saved to a scratch file the result names.
+
+| Policy | Result |
+| --- | --- |
+| `bounded` | Outcome header and output. Output that does not fit keeps its head and tail around `[… omitted …]`. |
+| `summary` | The first 4 non-empty lines, lines that look like errors, and the last 6 lines. |
+| `metadata-only` | Outcome header only. |
+| `full` | All output; becomes `bounded` with a tail excerpt when it does not fit. |
+
+The result says how the command was confined: `sandboxed: <backend>`, `unconfined` or `host`. [Credentials are masked](../architecture/evidence-and-memory.md#command-output) everywhere. More than 16 MiB of output stops the command; use `run_script` for that.
+
+### bash timeouts, exit 141 and stopped commands
+
+- **Timeout.** `bash: this command ran past its own <limit> timeout and was stopped.` A headless `--timeout` or worker deadline that ends sooner wins. A test command also says `Validation did not finish.`
+- **Idle.** `safety.limits.bashIdleTimeoutMs` (default 0, off) stops a main-session command that prints nothing and uses under 1% of a CPU core for that long. A loop that only sleeps counts as idle; use [`job`](#bounded-main-runner-jobs) for such waits.
+- **Exit 141.** A pipe whose reader closed early, such as `seq 1 100000 | head -1`, returns its output with a SIGPIPE note, not as a failure. It never counts as a passed check.
+- **Steering.** A steer you queue is read after the call ends; `Esc` cancels the call. An urgent message from the session's direct creator stops it with `bash: stopped for urgent creator/operator mail; ...`.
+- **Moved to the background.** On a route with a prompt cache of up to 5 minutes, a long foreground command is moved to the background after 80% of that time and returns `backgroundId`. It keeps its full `timeout_ms`; collect it with `monitor`.
+
 ### Exact toolchain version probes
 
-Exact version probes such as `node --version`, `go version` and `python3 -V`
-are recognized commands that run without an approval ask, including in a worker
-with `fleet.permissions.mode: deny`. The recognition covers the fixed program
-and flag pairs in `versionProbePattern` in `src/domains/safety/policy-command-tables.ts`.
-It does not admit arbitrary arguments, interpreter code or package execution.
+`node --version`, `go version`, `python3 -V` and similar exact probes run without asking, also in a worker with `fleet.permissions.mode: deny`. The pairs are in `src/domains/safety/policy-command-tables.ts`.
 
 ## run_script: stream a scientific processing step to disk
 
-Runs one workspace script through safe-exec, with stdout/stderr logs and a provenance manifest. Sources: [run-script.ts](../../src/tools/run-script.ts), [run-records.ts](../../src/core/run-records.ts), [safe-exec.ts](../../src/core/safe-exec.ts). It inherits Bash admission; an allowed interpreter is not a sandbox or policy bypass. At `default` the main session runs it inside the main-session sandbox when the host has a backend; contained `yolo` runs it as `default` does, and unconfined `yolo` runs it unsandboxed. The yolo floor reads the script line by line only for the `bash` and `sh` interpreters. Execute class; sequential.
+Runs one workspace script and keeps its full logs and a provenance record. It is admitted like the same `bash` command, inside the same sandbox. Sources: [run-script.ts](../../src/tools/run-script.ts), [run-records.ts](../../src/core/run-records.ts).
 
 | Argument | Contract |
 | --- | --- |
-| `interpreter` | Required PATH name: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby`, or `octave`; paths refused. `python` and `python3` run the workspace's `.venv` interpreter first when there is one (`.venv/bin/python` or `.venv/bin/python3`, `.venv\Scripts\python.exe` on Windows), so a uv or venv project's packages are importable, and only then `PATH`. On Windows `python3` falls back to `python.exe` and then the Python Launcher (`py -3`) when no real `python3` is on `PATH`. |
-| `script` | Required regular file inside workspace; symlink escapes refused. A contained call at `default` and a call at `yolo` may name a script outside it. |
-| `args`, `interpreter_args` | Optional string arrays, max 64 items/4096 UTF-8 bytes each, no NUL. Interpreter args precede script. Omission defaults Python to `-u`; explicit `[]` suppresses it. |
-| `cwd` | Workspace-relative directory, default root; symlink escapes refused, except in a contained call at `default` or at `yolo`. |
-| `timeout_ms` | Positive integer, default 600000; values above 21600000 clamp to six hours. |
-| `inputs`, `outputs` | Up to 64 workspace-relative provenance references each; they do not restrict process I/O. An input may also be a store blob, as `<tag>:<blob>` or the path `store get` returned; any other absolute path is refused. The script reads the blob from the store, never from a copy in the workspace, and an `args` entry equal to a declared `<tag>:<blob>` is replaced with the blob's readable path. |
-| `env` | Optional map, max 32 keys matching `[A-Z_][A-Z0-9_]*`, values max 4096 bytes. Adds to safe-exec environment. `BASH_ENV`, `CDPATH`, `PANCODE_INTERACTIVE`, `PANCODE_AUTONOMY_CEILING` and `PANCODE_YOLO_CONFINEMENT` are refused with `env.<KEY> is set by PanCode and cannot be declared`; the runner carries the session's autonomy ceiling and contained-yolo pin itself. Manifest stores keys/redacted key names, not values. Args are literal. Script output is masked as [Command output](../architecture/evidence-and-memory.md#command-output) describes, which covers a declared value only under a credential name and any other secret only by its shape. |
-| `unsandboxed` | Optional boolean. At `default`, run outside the main-session sandbox, only after the script failed because of the sandbox; the safety judge reviews that call. |
-
-Logs stream to `.pancode/runs/<runId>/stdout.log` and `stderr.log` with credentials masked as in the result; `run.json` counts the bytes the script wrote. Disk use is not bounded by model-view caps. Progress is throttled with 2 KiB tails; terminal tails retain 8 KiB. `run.json` records script/interpreter identity, exact argv/cwd/timeout/timing, environment keys, input identities (a store input as its `tag` and `blob` with the path read), and output state (`created`, `modified`, `unchanged`, `absent`). File hashes cap at 64 MiB and record omission reason if unavailable. No install or automatic retry occurs.
-
-Outcomes: `succeeded`, `failed`, `timed-out`, `aborted`, `spawn-failed`, `cleanup-incomplete`, `pipe-drain-incomplete`. Failure returns retained logs and observed partial outputs. `exitCode` is effective status; `leaderExit` records the process code/signal. Cleanup/drain failure changes a leader zero to effective 1. Cancellation after leader exit can retain exit 0 with `aborted=true`; inspect outcome and flags. Neither zero exit nor output existence proves scientific validity; verify separately.
-
-On POSIX, the original process group receives TERM, 3s grace, then KILL; cleanup waits at most 1s for disappearance and pipe drain is independently capped at 1s. Escaped processes are not contained and outputs may still change. Windows cleans the direct child only. Retention keeps 100 newest completed records and removes manifest-less orphans after 24h. See [artifact placement](../architecture/artifact-placement.md) for run records and retention. Explicit `urgent: true` agent mail from this session's direct creator, or an urgent operator steer carrying command-stop authority, stops an active foreground `run_script` call with `run_script: stopped for urgent creator/operator mail; output may be partial; read the steer before retrying`; workspace peers and ordinary steers never stop a running script.
+| `interpreter` | Required name, not a path: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby` or `octave`. Python uses the workspace's `.venv` first. |
+| `script` | Required file inside the workspace. Outside it needs the sandbox or `yolo`. |
+| `args`, `interpreter_args` | Up to 64 literal strings of at most 4096 bytes each. Python gets `-u` unless you pass `interpreter_args: []`. |
+| `cwd` | Workspace-relative directory, default the root. |
+| `timeout_ms` | Default 600000 (10 minutes), at most six hours. |
+| `inputs`, `outputs` | Up to 64 paths each, recorded for provenance; they do not restrict the script. An input can be a [store](#store-keep-results-and-datasets-outside-the-working-tree) blob `<tag>:<blob>`, and an equal `args` entry becomes its readable path. |
+| `env` | Up to 32 `[A-Z_][A-Z0-9_]*` variables. A value is masked in the output only when its name or shape marks a credential. PanCode's own variables are refused with `env.<KEY> is set by PanCode and cannot be declared`. |
+| `unsandboxed` | As in [bash](#bash-run-a-shell-command). |
 
 ```text
 run_script(interpreter="python3", script="scripts/analyze.py", args=["inputs.csv"], outputs=["out/stats.json"])
-verify(check="compare-stats")
 run_script(interpreter="python3", script="scripts/summarize.py", args=["sim:run042.h5", "results/summary.csv"], inputs=["sim:run042.h5"], outputs=["results/summary.csv"])
 ```
 
+Logs go to `.pancode/runs/<runId>/stdout.log` and `stderr.log`, unlimited in size. `run.json` records the script, interpreter, arguments, timing, environment names, input identities and whether each output was `created`, `modified`, `unchanged` or `absent`. Files above 64 MiB are not hashed. The 100 newest records are kept.
+
+The outcome is `succeeded`, `failed`, `timed-out`, `aborted`, `spawn-failed`, `cleanup-incomplete` or `pipe-drain-incomplete`. On stop, the process group gets TERM and, after 3 s, KILL; on Windows only the direct child is stopped. Exit 0 does not prove the result right; check it with `verify`.
+
 ## data: inspect structured files through the gateway
 
-Read-only `inspect`, `select`, `validate`, and `stats` for CSV and TSV; `inspect`, `select`, and `validate` for JSON and JSONL; `inspect`, `select`, and `stats` for `.xlsx` workbooks, HDF5, NetCDF, Parquet, and Zarr stores; `inspect` and `select` for SQLite databases; and `inspect` for ADIOS2 BP4 and BP5 outputs. Sources: [data-tool.ts](../../src/tools/gateway/data-tool.ts), `src/tools/data/`, `packages/scidata/src/`. No file is rewritten and nothing is installed into the project or PanCode's package.
+Reads structured files without a script and never changes them. Sources: [data-tool.ts](../../src/tools/gateway/data-tool.ts), `src/tools/data/`, `packages/scidata/src/`. `gateway(op="describe", capability="data")` lists every argument.
 
-| Argument | Contract |
-| --- | --- |
-| `op`, `path` | Required operation and file path. |
-| `format` | Optional explicit `csv`, `tsv`, `json`, `jsonl`, `sqlite`, `hdf5`, `netcdf`, `parquet`, `zarr`, `adios2`, or `xlsx`. A `.zarr` or `.bp` path, or a directory holding the format's metadata files, selects Zarr or ADIOS2. The file's signature still decides between HDF5 (which includes NetCDF-4) and classic NetCDF. |
-| `delimiter`, `header` | CSV/TSV overrides; delimiter is one character, `header` defaults to `auto` (`header` applies to `xlsx` too, and an all-numeric first row read as data under `auto` adds a note). Detection considers comma, tab, semicolon, pipe. |
-| `sample_rows` | Inspection preview; default 10, max 1000. |
-| `max_rows` | Inspect/validate scan bound; default 100000, `null` means scan to EOF. |
-| `offset`, `limit` | Select window (of matching rows when `where` is set), or `stats` with `group_by` group window: zero-based offset (default 0), limit (default 50, max 1000). Continuations advance by `offset + returned`. |
-| `columns` | Table `select` (CSV, TSV, xlsx, Parquet) projection by header or zero-based index; table `stats` columns to profile (default all); SQLite with `table` column names. |
-| `pointer` | JSON RFC 6901 pointer; empty string selects the document. |
-| `sql` | SQLite select: one read-only `SELECT`, `WITH`, `VALUES` or `EXPLAIN` statement, windowed by `offset` and `limit`. |
-| `table` | SQLite: inspect counts and samples this table; select reads it instead of `sql`, with `columns` as a projection. `xlsx`: the sheet name (default the first sheet; alias `sheet`). |
-| `where` | Table `stats` and `select` (CSV, TSV, xlsx, Parquet): object keyed by column whose conditions all must hold. A value is a bare value (`eq`), an array (`in`), `null` (`is_null`), or an object of operators: `eq`, `ne`, `in`, `lt`, `lte`, `gt`, `gte`, `is_null`, `starts_with`, `contains`. Only `is_null` matches an empty cell; `contains` and `starts_with` test the original cell text before numeric or date normalization. |
-| `group_by` | Table `stats`: key columns; returns one row per distinct group (capped at 100,000 groups) plus `total` over every matching row so groups reconcile. |
-| `aggregates` | Table `stats`: list of `count`, `count:col` (present values), `count_distinct:col`, `sum:col`, `mean:col`, `min:col`, `max:col`; `col` may be `A*B` (per-row product of two columns). Defaults to `["count"]` with `group_by`. Without `group_by`, returns only `total` (for example `aggregates: ["count"]` gives the exact count of matching rows). |
-| `order_by` | Table `stats` with `group_by`: an output column name, with leading `-` for descending (default `"-count"`). Groups whose ordering aggregate is null sort last. |
-| `date_format` | Tables: one format string for every day/month column or a per-column map (`{"Order Date": "D/M/YYYY H:mm"}`). Tokens: `YYYY`, `YY`, `MM`, `M`, `DD`, `D`, `HH`, `H`, `mm`, `ss`; other characters are literal. |
-| `variable` | HDF5/NetCDF/Zarr: a variable or group path (`inspect` narrows to it, `select` and `stats` read it). ADIOS2: variable name (`inspect` only). Table `stats`: one column to profile. |
-| `start`, `count`, `stride` | HDF5/NetCDF/Zarr hyperslab, one entry per dimension: first index (default 0), elements (default the rest of the dimension), step (default 1). |
-| `max_bytes` | `stats`, and `select` with `where`: bytes read before the pass stops and reports `complete: false` with `stoppedBy`; default 256 MiB, max 8 GiB (`xlsx` counts inflated sheet bytes, Parquet counts decoded column bytes). |
-
-`path` is workspace-relative or absolute and uses normal path policy. Inspect returns schema/dimensions and a bounded sample; select returns rows, records, or a JSON value. Validate covers text formats only (scanned rows unless `max_rows=null`; `rowCount:null` means scan stopped early). Results include `view={exact,sampled,converted}`: `sampled` means scan stopped before EOF; `exact=false,sampled=false` means a selected value was cut to budget; `converted` is `true` when `xlsx` date serials were converted to ISO dates on `stats` or `select` (`inspect` keeps Excel serial day numbers as stored). `$summary`/`$truncated` mark cuts. Samples may be cut while whole-file counts remain exact.
-
-### Tabular queries (CSV, TSV, xlsx and Parquet)
-
-Tables (CSV, TSV, `.xlsx` and Parquet) share one streaming query engine for `op="stats"` and filtered `op="select"` (`where`), so exact profiles, filtered counts, group-by totals and grand totals need no Python script:
-
-- **Profiles (`op="stats"` without `group_by` or `aggregates`).** Profiles every selected column (default all): present count, nulls (empty cells), missing-value sentinels (`NA`, `N/A`, `n/a`, `#N/A`, `NaN`, `nan`, `null`, `NULL`, `None`, `<NA>`, `-`, and `.xlsx` error cells, counted apart as missing with a note), `distinct` (exact up to 100,000 values per column or group and 4,000,000 across one call, then a flagged HyperLogLog estimate with ~0.8% standard error and up to ~2.5% error), top 5 values, numeric `min`/`max`/`mean`/`sum`/population `std`, and earliest/latest dates.
-- **Numbers, decimals and text.** Leading-zero strings such as `00123` stay text; pure numbers compare and group by value (`17850.0` equals `17850`) after whitespace trimming. In a column that also holds text, values key as text (so exponent-shaped identifiers like `15E02` are not coerced to `1500`) while `sum`, `mean` and numeric `where` bounds (`lt`, `lte`, `gt`, `gte`) still read plain numbers. Sums, means and standard deviations use exact decimal arithmetic (`DECIMAL` Parquet columns decode as exact decimals too).
-- **Dates and durations.** ISO 8601 text is read as a date; day/month text such as `12/1/2010` is read as a date only when values settle which field is the day (tolerating stray text), otherwise `stats` flags it ambiguous and `where` or `min`/`max` refuses it (showing both date orders neutrally) until `date_format` is passed. Times are naive and read as UTC, and `dateFormats` reports the format used per column. In `.xlsx`, date-styled serials convert to ISO dates (honoring `date1904` and Excel's nonexistent `1900-02-29`), elapsed duration formats (`[h]`, `[mm]`, `[ss]`) read as durations ordered by elapsed time rather than as dates, error cells count as missing with a skipped note, and all-empty rows anywhere in a sheet are skipped. `.xlsx` sheets stream through a zip64-capable reader in bounded memory.
-- **Filtered select (`op="select"` with `where`).** Returns matching rows paged by `offset` and `limit`. Stopping at `limit` before EOF sets `complete: false` and `rowsMatched: null` with a note pointing to `op="stats"` with `aggregates: ["count"]` for the exact match count.
-- **Parquet tables.** `op="stats"` and filtered `op="select"` run in the reader worker, decoding only projected columns and enforcing `max_bytes` in batches even inside a single row group. `TIME` columns format as readable times for all units. Nested columns are skipped with a note on default profiles and `where`-select, and refused with an actionable message if explicitly referenced.
-- **Bounds and honesty.** Every pass streams until `max_bytes` (default 256 MiB) or 60 s; `complete: false` with `stoppedBy` (`"byte-cap"` or `"deadline"`) means every figure covers only the rows scanned.
-
-For `op="inspect"` and unfiltered `op="select"`, CSV cells stay strings, empty cells and missing sentinels are counted separately, numeric precision issues are surfaced (`unsafe-integer`, `excess-digits`, `inexact`, `overflow`, `underflow`, `oversized-literal`), and unrepresentable JSON numbers use `$literal` plus precision metadata. No units are inferred; extrema affected by precision loss are approximate. Format/schema validity establishes neither physical meaning nor transformation correctness.
-
-Readers stream with bounded captures: CSV fields 1,048,576 chars, records 16,777,216; JSONL lines 1,048,576; JSON nesting 1024. Binary/NUL, invalid UTF-8, malformed syntax, unsupported formats, missing pointers, and unknown columns error. Duplicate-key and precision tracking are bounded and report omissions. Gateway observations cap data at 32 KiB and use the shared turn budget. SQLite runs in a child process that opens the database read-only, sets `query_only`, and accepts one statement with a 30 s timeout; a database whose read-only open fails is reopened with `immutable=1`, and the result says changes still in its WAL are not visible. After a transform, validate output schema, precision, missing values, and scientific invariants separately.
-
-### Scientific formats
-
-HDF5 and NetCDF-4 are read by h5wasm 0.10.3 (the HDF5 C library compiled to wasm), Parquet by hyparquet 1.34.1, and classic NetCDF (CDF-1, CDF-2 and CDF-5) by a reader built into PanCode. The two libraries are not shipped: each is downloaded once on first use as its npm registry tarball, accepted only when its sha256 matches the pin in `packages/scidata/src/assets.ts`, and unpacked under `<cache>/data-readers/<package>@<version>/`. The cached tarball is hashed again on every load, so a copy whose sha256 differs is fetched afresh. One download may hold the call for up to 20 s. A failed download is recorded beside the cache path, and no process on the host tries again for 10 minutes; when the record cannot be written, the next process tries again at once. The refusal names the reader, the URL, the cache path to copy the tarball to on an offline or air-gapped host, and the `run_script` route with h5py, netCDF4 or pyarrow. Classic NetCDF needs no download.
-
-Every call runs in a worker thread with a 120 s ceiling, so a long pass never blocks the session and an abort stops it. Files are opened read-only and read lazily: HDF5 reads only the metadata and chunks a call touches, Parquet reads its footer and then only the column chunks of the row groups in the window.
-
-Zarr and ADIOS2 are read by readers built into PanCode, with no download. A Zarr store is a directory holding `zarr.json` (v3) or `.zgroup`/`.zarray` (v2); `inspect`, `select` and `stats` read it with raw, zlib, gzip and zstd chunks. A chunk that needs blosc, lz4, sharding or a filter is refused by name with a pointer to `run_script` and the `zarr` Python package. An ADIOS2 output is a directory holding `md.idx` and `md.0`. Only its metadata is read, so `inspect` reports variables, types, shapes, steps, block counts, min/max and attributes, while `select` and `stats` are refused with a pointer to `run_script` with the `adios2` Python package or `bpls -d`. Single-file BP3, big-endian outputs and older BP5 metadata layouts are refused the same way ([zarr.ts](../../packages/scidata/src/zarr.ts), [adios2.ts](../../packages/scidata/src/adios2.ts)).
-
-- `inspect` lists groups, variables (dtype, shape, unlimited dimensions as `null` in `maxshape`, named dimensions), global and per-variable attributes with a `cf` block for `units`, `long_name`, `standard_name`, `_FillValue`, `missing_value`, `scale_factor`, `add_offset`, `calendar`, `valid_min`, `valid_max`, `valid_range` and `coordinates`, plus layout, chunk shape, the filter pipeline with deflate level, and uncompressed size. NetCDF-4 files report `format: "netcdf"` with their dimensions, and the netCDF library's own bookkeeping attributes are hidden. Classic NetCDF also reports each variable's exact on-disk size; HDF5 reports `storageBytes: null`, because the bundled reader exposes no storage size. Parquet pages compressed with SNAPPY, GZIP, ZSTD or BROTLI are decoded; other codecs such as LZ4 are refused with the column named. Parquet reports rows, the schema with physical and logical types, per-column codecs and compressed and uncompressed sizes, row groups, and the footer statistics folded across row groups (min, max, null count, and how many row groups carried them). Nothing is scanned. A result past 28 KiB drops attributes to the `cf` block and a count, then lists fewer variables, and says so.
-- `select` reads a hyperslab. With `count` omitted it returns the first 200 elements in row-major order, fewer if their values render past 24 KiB, and marks the result truncated. An explicit `count` above 2000 elements, or one whose values render past 24 KiB, is refused with `selection-too-large`. Parquet selects a row window (`offset`, `limit` up to 1000, `columns`, optional `where`) and cuts rows to 24 KiB, saying so. Values are raw as stored: `scale_factor` and `add_offset` are not applied and fill values are not masked. Float32 values print at float32 precision; integers past 2^53 and non-finite values are `$literal`; classic NetCDF `char` variables are joined into strings along their last dimension.
-- `stats` on an HDF5, NetCDF or Zarr variable reports `min`, `max`, `mean`, population `std`, and `validCount`, `nanCount`, `infCount`, `fillCount` and `missingValueCount` over the selection. `argmin` and `argmax` give the absolute dataset index of the first `min` and `max` in reading order, one entry per dimension, or `null` when no value is valid. It reads 8 MiB slabs, chunk by chunk for chunked HDF5 data, and stops before `max_bytes` or after 60 s with `complete: false`, `stoppedBy` and the elements actually covered. With `scale_factor` or `add_offset`, an `unpacked` block repeats the summary in unpacked units. Fill and missing values come only from the `_FillValue` and `missing_value` attributes, so an HDF5 dataset-creation fill value (h5py `fillvalue=`) is not counted. On Parquet, `stats` runs the tabular query engine described above rather than returning `argmin`, `argmax` or a row window.
+| Format | `inspect` | `select` | `stats` | `validate` |
+| --- | --- | --- | --- | --- |
+| CSV, TSV | yes | yes | yes | yes |
+| JSON, JSONL | yes | yes | no | yes |
+| `.xlsx`, Parquet | yes | yes | yes | no |
+| HDF5, NetCDF, Zarr | yes | yes | yes | no |
+| SQLite | yes | yes | no | no |
+| ADIOS2 BP4, BP5 | yes | no | no | no |
 
 ```text
 gateway(op="call", capability="data", args={op: "inspect", path: "results.csv", max_rows: null})
-gateway(op="call", capability="data", args={op: "stats", path: "orders.csv", group_by: ["Region"], aggregates: ["count", "sum:Sales"], order_by: "-sum:Sales"})
-gateway(op="call", capability="data", args={op: "stats", path: "workbook.xlsx", table: "Orders", where: {"Status": "Returned"}, aggregates: ["count"]})
-gateway(op="call", capability="data", args={op: "select", path: "results.json", pointer: "/runs/0"})
-gateway(op="call", capability="data", args={op: "select", path: "runs.db", sql: "SELECT host, sum(bytes) FROM runs GROUP BY host"})
-gateway(op="call", capability="data", args={op: "inspect", path: "climate.nc", variable: "tas"})
 gateway(op="call", capability="data", args={op: "select", path: "sim.h5", variable: "fields/pressure", start: [0, 0], count: [4, 10], stride: [10, 5]})
 gateway(op="call", capability="data", args={op: "stats", path: "sim.h5", variable: "fields/pressure", max_bytes: 1073741824})
 ```
 
+- **Windows.** `inspect` samples 10 rows (`sample_rows`, at most 1000) and scans 100,000 (`max_rows`, `null` for all). `select` returns 50 rows (`limit`, at most 1000) from `offset`.
+- **Selectors.** JSON takes `pointer` (RFC 6901). SQLite takes `table` or one read-only statement in `sql`, with a 30 s timeout. `.xlsx` takes the sheet name in `table`. HDF5, NetCDF and Zarr take `variable` with `start`, `count` and `stride` per dimension.
+- **Completeness.** `view.sampled` means the scan stopped before the end of the file; `view.exact=false` alone means a value was cut to fit. A pass over a whole file stops at `max_bytes` (default 256 MiB, at most 8 GiB) or 60 s and reports `complete: false` with `stoppedBy`.
+- **Precision.** Numbers JavaScript cannot hold exactly are shown as `$literal`. A valid format does not prove units or meaning.
+
+### Tabular queries (CSV, TSV, xlsx and Parquet)
+
+`op="stats"` answers counts, sums and group totals exactly, without a Python script. `op="select"` with `where` returns matching rows.
+
+| Argument | Contract |
+| --- | --- |
+| `where` | Object keyed by column; all conditions must hold. A value is a bare value, an array (any of), `null` (empty cell), or operators `eq`, `ne`, `in`, `lt`, `lte`, `gt`, `gte`, `is_null`, `starts_with`, `contains`. |
+| `group_by` | Key columns: one row per group, at most 100,000, plus `total` over all matching rows. |
+| `aggregates` | `count`, `count:col`, `count_distinct:col`, `sum:col`, `mean:col`, `min:col`, `max:col`; `col` may be `A*B`. |
+| `order_by` | An output column, `-` for descending; default `-count`. |
+| `date_format` | Such as `D/M/YYYY H:mm`, for all date columns or per column. |
+
+- Without `group_by` and `aggregates`, `stats` profiles every column: present, empty and missing values, distinct count (an estimate above 100,000), top 5 values, minimum, maximum, mean, sum and population `std`, and date range.
+- Codes with leading zeros stay text. In a column that also holds text, values group as text and sums still read the numbers.
+- A day/month date is used only when the values settle which field is the day; otherwise pass `date_format`. Times are read as UTC.
+- A filtered `select` that stops at `limit` does not know the total; use `aggregates: ["count"]` for it.
+
+### Scientific formats
+
+`inspect` lists groups, variables, shapes, attributes and compression without reading the data. `select` returns raw stored values: `scale_factor`, `add_offset` and fill values are not applied. `stats` leaves out values equal to `_FillValue` and `missing_value`, gives `argmin` and `argmax`, and adds an `unpacked` block when a scale or offset exists.
+
+- **Size.** `select` without `count` returns the first 200 elements. More than 2000 elements, or 24 KiB of text, is refused with `selection-too-large`. Every call ends after 120 s.
+- **Readers.** HDF5 with NetCDF-4 (h5wasm) and Parquet (hyparquet) are downloaded once on first use to `<cache>/data-readers/` and checked against a pinned sha256. On an offline host the refusal names the URL and the path to copy the tarball to. NetCDF classic, Zarr and ADIOS2 readers are built in.
+- **Not decoded.** Zarr with blosc, lz4, sharding or filters, Parquet with codecs such as LZ4, and ADIOS2 data. The refusal names the `run_script` route.
+
 ## store: keep results and datasets outside the working tree
 
-The `store` capability, reached through the gateway, keeps a project's results and datasets outside the working tree. The main session, its workers and the project's linked worktrees share one store. A tag is a named container and a blob is a named file in it; a reference takes the form `<tag>:<blob>`, such as `results:summary.parquet`. Sources: [surface.ts](../../src/tools/store/surface.ts), [store-tool.ts](../../src/tools/store/store-tool.ts), `src/domains/store/`.
+`store` keeps a project's results and datasets outside the working tree, shared by the main session, its workers and linked worktrees. A tag is a container, a blob is a file in it, and `<tag>:<blob>` names one. [The store](panstore.md) describes roots, sharing, limits and the `pancode store` commands. Source: [store-tool.ts](../../src/tools/store/store-tool.ts).
 
 | Op | Arguments | What it does |
 | --- | --- | --- |
 | `tags` | none | Lists the project's tags. |
-| `create` | `tag`, `description`, `class` | Creates a tag. `class` is `input`, `output` (the default), `cache` or `archive`. |
-| `list` | `tag`, `pattern`, `offset`, `limit` | Lists a tag's blobs. `pattern` is a regular expression matched against the whole blob name, at most 256 characters, with no backreferences and no quantified group that contains another quantifier; `limit` defaults to 100, at most 500. |
-| `stat` | `tag`, `blob` | Reports what PanCode recorded (size, hash, producing script and inputs) and drift: `none`, `changed`, `missing` or `unrecorded`. |
-| `get` | `tag`, `blob` | Returns the path of a read-only copy to pass unchanged to `data`, `read`, `run_script` (in `args` and `inputs`) or an MCP tool. Reading that path does not ask, and writing it does not change the stored blob. |
-| `put` | `tag`, `path`, `blob`, `note`, `derived_from` | Copies a workspace file into the tag, named after its basename unless `blob` is given, and records where it came from. When a `run_script` run produced the file, the record keeps its script hash, redacted arguments and declared inputs, so provenance outlives the run-record sweep; an input that was a store blob is named by its `<tag>:<blob>` and sha256. |
-| `note` | `tag`, `blob`, `note`, `derived_from` | Adds a remark to a blob's record. `derived_from` lists the `<tag>:<blob>` refs the blob was made from. |
-| `remove` | `tag`, `blob` | Removes a blob. |
+| `create` | `tag`, `description`, `class` | Creates a tag. `class` is `input`, `output` (default), `cache` or `archive`. |
+| `list` | `tag`, `pattern`, `offset`, `limit` | Lists blobs, 100 by default and at most 500. `pattern` is a regular expression for the whole name. |
+| `stat` | `tag`, `blob` | Size, hash, origin, and drift: `none`, `changed`, `missing` or `unrecorded`. |
+| `get` | `tag`, `blob` | Path of a read-only copy to pass unchanged to `data`, `read`, `run_script` or an MCP tool. |
+| `put` | `tag`, `path`, `blob`, `note`, `derived_from` | Copies a workspace file in, under its basename unless `blob` is given. A file a `run_script` run made keeps the script hash, arguments and inputs. |
+| `note` | `tag`, `blob`, `note`, `derived_from` | Adds a remark or the `<tag>:<blob>` refs the blob was made from. |
+| `remove` | `tag`, `blob` | Removes a blob for good. |
 
-Every blob keeps a write-once history of its puts, notes and removals. `ref: "<tag>:<blob>"` is accepted in place of `tag` and `blob`, and `file` or `file_path` in place of `path`.
-
-Admission is per op. `tags`, `list`, `stat` and `get` are reads. `create`, `put` and `note` are writes, judged at their real target in PanCode's data directory. `remove` asks, and so does a `put` that would replace an existing blob, because the store keeps no earlier versions of a blob and no snapshot covers it; both approval reasons name the blob. The gateway's `describe` of `store` states each op's authority. A `put` source is held to the workspace, the read scope and the path policy. Dispatched workers can read the store, and may `put` and `note` only into the tags their dispatch grants ([fleet-dispatch.md](fleet-dispatch.md#store-tag-grants)); the built-in coder, researcher and scout workers have `store` and `data` without extra setup.
-
-The store lives at `<dataDir>/store/projects/<key>/tags/`, keyed by the main checkout's real path, and `pancode reset --data`, `reset --all` and `uninstall` without `--keep-data` remove it with the data root for good. A worker on a fleet host sees that host's own store, and `put` copies bytes rather than linking. Store files are owner-only: blobs and records are 0600 and directories 0700. [The store](panstore.md) page describes it, and its known limits are under [Limits](panstore.md#limits).
+`tags`, `list`, `stat` and `get` are reads; `create`, `put` and `note` are writes. `remove`, and a `put` over an existing blob, ask, because no earlier version is kept. A worker reads the store and may `put` and `note` only into the tags its dispatch grants.
 
 ## grep: search file contents with ripgrep
 
-Search a file or directory with ripgrep, or a bounded pure-Node fallback. Source: [grep.ts](../../src/tools/grep.ts).
+Searches a file or directory with ripgrep, or with a slower built-in search when `rg` is missing. Source: [grep.ts](../../src/tools/grep.ts).
 
 | Argument | Contract |
 | --- | --- |
-| `pattern` | Required; regex by default. |
-| `path` | File/directory, default `.`. |
-| `mode` | `content` (default, paths/lines), `files`, or `count`. |
-| `glob` | Optional file filter. |
-| `ignore_case`, `literal` | Optional booleans; fixed-text matching when literal. |
-| `context` | Optional non-negative lines per match (default 0), content mode only. |
+| `pattern` | Required; a regular expression unless `literal` is true. |
+| `path` | File or directory, default `.`. |
+| `mode` | `content` (default), `files` or `count`. |
+| `glob` | File filter, such as `*.ts`. |
+| `ignore_case`, `literal` | Optional booleans. |
+| `context` | Lines around each match, `content` only; default 0. |
 | `limit` | Maximum matches, default 100. |
-| `include_ignored` | Also include gitignored/generated paths. |
-
-Native rg honors `.gitignore`; both implementations always exclude `.git`, `.fallow`, and `.pancode`, and exclude generated directories such as `node_modules`, `dist`, `build`, `coverage`, `target`, `.venv`, `.next`, `.cache`, `.pytest_cache`, and `.turbo`. `include_ignored=true` lifts gitignore/generated exclusions, not internal ones. Explicitly searching inside an excluded directory works. The fallback does not parse `.gitignore`, so native/fallback results can differ; result details disclose the path.
-
-Content renders `path:line: text`; context uses `path-line- text`. Lines over 500 chars are cut. A match in a line longer than 1 MiB, as in a minified bundle, is omitted, and the result says how many were. Limits yield `next: limit=<2x>`; byte caps are 16 KiB content, 8 KiB files/count, with full offload and a `mode=files` hint for content. Searches stop after 30s and retain partial results. `details.search` reports completeness, reason (`timeout`, `errors`, `limit`, `cancelled`), and bounded skipped-path diagnostics. Invalid patterns error; recoverable native errors may retain matches. Invalid UTF-8 bytes render as U+FFFD.
-
-Use `mode=files` to map breadth, `count` to size a sweep, then read relevant lines.
+| `include_ignored` | Also search gitignored and generated paths. |
 
 ```text
 grep(pattern="finalizeObservation", path="src", mode="files")
 grep(pattern="TODO|FIXME", path="src/tools", context=2, limit=50)
 ```
 
+Skipped by default: `.gitignore` matches and generated directories such as `node_modules`, `dist`, `build`, `coverage`, `target`, `.venv` and `.next`. `.git`, `.fallow` and `.pancode` are skipped even with `include_ignored`. A search that starts inside a skipped directory works. The built-in search does not read `.gitignore`.
+
+Lines are cut at 500 characters, and matches in lines longer than 1 MiB are left out and counted. A search ends after 30 s with what it found; `details.search` says why it is incomplete.
+
 ## find: locate files and directories by glob pattern
 
-Locate paths using fd or a bounded dirent fallback. Source: [find.ts](../../src/tools/find.ts).
+Finds paths with `fd`, or with a built-in walk when `fd` is missing. Source: [find.ts](../../src/tools/find.ts).
 
 | Argument | Contract |
 | --- | --- |
-| `pattern` | Required glob: `*`, `**`, `?`, `[abc]`. A bare filename pattern matches any depth; slash patterns match root-relative paths and auto-prefix `**/` unless anchored. |
+| `pattern` | Required glob. A bare file name matches at any depth; a pattern with a slash matches the path below the search directory. |
 | `path` | Search directory, default `.`. |
-| `order` | `path` (default) or `mtime` (newest first). |
+| `order` | `path` (default) or `mtime`, newest first. |
 | `limit` | Maximum results, default 500. |
-| `include_ignored` | Same visibility rules as grep; see [grep](#grep-search-file-contents-with-ripgrep). |
-
-Results are search-root-relative; directories end in `/`. `mtime` gathers at most `max(4 * limit, 2000)` candidates before stat/sort, so ordering is approximate when capped; details report the cap. Neither implementation follows symlinked directories. The fallback counts symlink skips; fd reports that it cannot count them. Native/fallback glob behavior may differ.
-
-Limit gives `next: limit=<2x>`; the 8 KiB byte cap offloads the complete list. A 30s timeout returns partial paths and search diagnostics like grep. Use `mtime` with a small limit for recent files.
+| `include_ignored` | As in [grep](#grep-search-file-contents-with-ripgrep). |
 
 ```text
 find(pattern="*.test.ts", path="tests")
 find(pattern="*", path="src/tools", order="mtime", limit=10)
 ```
 
+Results are relative to the search directory, and directories end in `/`. Linked directories are not followed. `mtime` sorts at most `max(4 * limit, 2000)` candidates. A search ends after 30 s with partial results.
+
 ## ls: list one directory
 
-Lists one directory without recursion. Source: [ls.ts](../../src/tools/ls.ts).
+Lists one directory, without recursion and without ignore rules. Source: [ls.ts](../../src/tools/ls.ts).
 
 | Argument | Contract |
 | --- | --- |
 | `path` | Directory, default `.`. |
 | `limit` | Maximum entries, default 500. |
 
-Entries include dotfiles, sort case-insensitively, and mark directories with `/`. No ignore policy applies. Symlinks display their target or a broken marker. Uninspectable entries stay visible and `details.skipped` counts failures. Selection retains the requested alphabetical prefix in O(limit) memory but still enumerates the directory. Empty directories return `(empty directory)`; a reached limit gives `next: limit=<2x>`, and an 8 KiB output cut offloads the listing.
-
-Use ls to orient in one directory, find for recursive matching.
-
-```text
-ls(path="src/tools")
-```
+Dotfiles are included, directories end in `/`, and symlinks show their target.
 
 ## count: words, lines and bytes of one file
 
-Counts a file without reading it into context. Source: [count.ts](../../src/tools/count.ts). Read class; parallel.
-
-| Argument | Contract |
-| --- | --- |
-| `path` | File to count. A directory is refused. |
-
-Returns `<path>: <words> words, <lines> lines, <bytes> bytes`. Words are runs of non-whitespace, as `wc -w` counts them, and a last line without a trailing newline still counts as a line. The file is streamed, so a large one is counted in bounded memory. `count` is held to the same workspace scope, path policy and information-flow rules as `read`. It exists for a delegated worker without `bash` that must check its length against a budget; a prompt template lists it in `delegated-tools` ([tool ceilings](extensions-and-sharing.md#prompt-template-tool-ceilings)).
-
-This tool measures one regular file only. It does not scan directories,
-expand globs, infer a document's rendered length or apply extension-specific
-word rules. Its read action and workspace path boundary are the contract
-enforced by [count.ts](../../src/tools/count.ts),
-[read-scope.ts](../../src/domains/safety/read-scope.ts) and
-[information-flow.ts](../../src/domains/safety/information-flow.ts). On a
-surface that already has `bash`, `surfaceToolPlacement` leaves the schema
-behind the gateway; a worker without `bash` receives it directly so a
-writer/verifier recipe can measure its own output. The tool is still
-subject to the session and worker tool ceiling.
-
-```text
-count(path="paper/sections/introduction.tex")
-```
+Returns `<path>: <words> words, <lines> lines, <bytes> bytes` for `path`, without putting the file in context. Words are counted as `wc -w` does; a last line without a newline counts. Directories and globs are refused. It serves workers without `bash` that must check a length. Source: [count.ts](../../src/tools/count.ts).
 
 ## credential_present: check environment or file for a credential key
 
-Checks whether a credential key is present in the process environment or an env-style file (like `.env`) without ever returning the value of the credential. Source: [credential-present.ts](../../src/tools/credential-present.ts). Read class; parallel.
-
-Arguments:
-
-- `name` (required). Credential key name, e.g. `OPENAI_API_KEY`. Must match `[A-Za-z_][A-Za-z0-9_]*`.
-- `source` (optional). One of `auto`, `environment` (or `env`), or `file`. Default `auto`.
-  - `auto`: Checks the process environment, and checks the env-style file if `file` is supplied.
-  - `environment`/`env`: Checks only the process environment.
-  - `file`: Checks only the env-style file.
-- `file` (optional). Env-style file path to check, e.g. `.env`.
-
-Returns a JSON presence summary mapping containing:
-- `name`: The checked credential key name.
-- `present`: Boolean indicating if the credential is found in any checked source.
-- `source`: The source that matched (`environment`, `file`, `both`, or `none`).
-- `checked`: Array listing the sources actually checked (`environment` and/or `file`).
-- `file`: The env-style file path checked, if applicable.
-- `fileMissing`: True if the file path was specified but does not exist.
-
-```text
-gateway(op="call", capability="credential_present", args={name: "OPENAI_API_KEY"})
-gateway(op="call", capability="credential_present", args={name: "MY_SECRET_KEY", source: "file", file: ".env"})
-```
-
-## dispatch: run bounded tasks on fleet agents
-
-Runs one task or a batch on configured fleet agents. Source: [`src/tools/dispatch.ts`](../../src/tools/dispatch.ts), [`src/tools/dispatch-schema.ts`](../../src/tools/dispatch-schema.ts), and [`src/tools/dispatch-types.ts`](../../src/tools/dispatch-types.ts).
+Says whether a credential is set, never its value. Source: [credential-present.ts](../../src/tools/credential-present.ts).
 
 | Argument | Contract |
 | --- | --- |
-| `list` | Return the agent catalog instead of dispatching. Its text, like the tool's description, opens with the job table. |
-| `from_scout` | `{run_id, run_digest}` only; compiles a terminal Scout run's split result into an approval-gated dependency plan. `run_digest` is the sha256 run digest the Scout result names. |
-| `task` / `tasks` | Supply exactly one. `task` is one assignment; `tasks` is an array of strings or task objects. A task object may set `context`, `briefing`, `agent`, `route`, `host`, `intent`, `gate`, `budget`, `worktree`, `tags`, `record`, or `result_summary_max_bytes`; each overrides the batch default. |
-| `mode` | `parallel` (default), `sequential`, `pipeline` (each task receives prior output), `compete` (candidates run in scratch worktrees for a judge), or `council` (members answer the same task). A singular ordinary task uses the sequential path. |
-| `roster` / `members` | Council only; provide exactly one. `roster` names a configured `fleet.rosters` entry; `members` supplies 2–5 `{label?,route?,agent?}` entries (`route` is a target string or fallback list). |
-| `synthesis`, `rounds`, `judge` | Council synthesis is `none` (default), `judge`, or `vote`; rounds are 1–3 (default 1). `judge` may set `agent`, `route` and `host`; it is also used by `compete`, where the judge agent defaults to `verifier`. A council's synthesis judge defaults to `oracle`, or to `researcher` when the call's own agent is `oracle`, so by default the judge is never the call's own recipe. Set `judge.agent` to choose another. |
-| `candidates`, `apply_winner` | Compete only; `candidates` is a count of 2–4 (default 2) or a list of route target strings or `{route?, host?}` objects, one per candidate. `judge` is a read-only ranker; `apply_winner` merges `{branch,cwd?}` from a preserved winner after approval. |
-| `writers`, `worktree`, `apply` | `writers:1` serializes writers while reads run concurrently. `worktree:true` isolates a singular writer; `apply` is `merge` (default) or `preserve` and requires a worktree. |
-| `detach` | Parallel fan-out only; returns durable `batch_id` and `assignmentIds` while workers continue. Use `monitor`/`steer`, then `collect` before final synthesis. |
-| `review` | One task only; optional bool or `{reviewer?,max_cycles?,host?,route?}`; read-only pass/fail/revise review by `review.reviewer`, which defaults to the builtin `reviewer` (to `verifier` when this install has no `reviewer`) and never to the builder's agent, cycles default 2 (max 4). |
-| `agent`, `persona`, `tool_profile` | Batch defaults. There is no default recipe: an omitted agent, or `auto`, takes the recipe of the task's row in the [job table](fleet-dispatch.md#job-table-and-the-reviewer-recipe). Declared `write_roots` or `expected_outputs`, `review` or compete turn a read job into `implement` (`coder`), and `write_roots: []` with `expected_outputs` absent or empty turns a writing job into `inspect` (`scout`). A council's members default to `scout`. Persona max 8000 chars; profiles are `minimal-local`, `science-local`, `full-agent`. |
-| `context` | Parent history: `isolated` (default), `fork` (full native transcript), or `splice` (selected text). Fork/splice `max_tokens` 256–262144; splice takes 1–64 `paths` or `refs`, each 1–4096 chars (`tool:<id>` or `message:<index>`). Per-task override supported. |
-| `route`, `host`, `cwd` | Top-level route (`connection[/model][:thinking]`, `acp:<peerId>`, `main`, `off`, or a fallback list), host (fleet host id or fallback list) and working-directory defaults. A task object may override `route` and `host`. This is how a one-off request for a named connection or model runs: the coordinator passes `route` here and never edits routing settings. |
-| `routing` | Hard bounds: positive `maxCostUsd`, positive `deadlineMs`, and `requiredCapabilities`. |
-| `timeout_ms` | Abort the whole dispatch after this duration; remaining sequential tasks are skipped. |
-| `briefing` | Optional parent context, not a task or worker instruction; trimmed, max 12,000 UTF-8 bytes, and recorded as byte/hash provenance. A task-level briefing overrides the batch value. |
-| `intent` | Top-level or task-level `{read_roots, write_roots, relevant_paths, expected_outputs, verification}` scope. Path arrays allow up to 32 entries. `verification` is an array of up to 8 `{check,timeout_ms?}` entries using only check IDs `verify` can run: package scripts, project catalog entries and available [derived checks](#derived-checks). An unknown ID is refused with the available IDs named, and a single object, shell command, or invented label such as `test suite` is refused. Paths normalize repository-relative, and `expected_outputs` are file paths, never `.` or an action such as commit; task intent can narrow, not widen, the top-level ceiling. Parallel write roots must be disjoint; expected outputs do not confine access. A read-only `scout` task may name one absolute directory in `read_roots` to inspect a checkout outside the workspace, after the operator approves that root for the run; headless runs refuse it with `external_read_approval_required`. Any other task that works in its own workspace may list absolute directories outside it in `read_roots` as a read-only grant: its worker may read them and never write them, and a system tree, the home directory, a credential store or an ancestor of the workspace is refused. See [typed dispatch intent](../architecture/dispatch-typed-intent.md#67-external-scout-read) and [granted read roots](../architecture/dispatch-typed-intent.md#68-granted-read-roots). |
-| `gate` | Shorthand for `intent.verification=[{check: gate}]`; refused when both forms are supplied. |
-| `budget`, `max_output_bytes`, `result_summary_max_bytes` | Budget is `{toolCalls>=1,retryRevision?}`; `retryRevision` uses the same field. They are estimates, but a native worker stops at a hard tool-call ceiling, which in the default advisory mode is never below the phase's `toolCalls` (`retryRevision.toolCalls` on a retry or review revision). Requests are not range-checked, but an estimate above `fleet.limits.toolCallsPerRun` is held at that cap with a `global-cap-clamp` reason, so a larger `toolCalls` can raise the ceiling above a recipe's maximum and never above the cap ([budget admission](fleet-dispatch.md#worker-prompt-and-budget-admission)). Without `max_output_bytes` each run returns a compact form: its key facts, trust or verdict line, evidence notices, and its answer up to the run's answer budget (12,000 bytes shared equally across the batch, at least 2,000 each, told to the worker), a cut one naming `monitor(mode="answer", run_id=...)` for the whole answer. Setting `max_output_bytes` returns each run's full answer within that many bytes in total (20000 when the value is not a positive number). Inline summary defaults to 16384 bytes; mutation-report workers accept 1–32768, with per-task override. Explicit mutation summary limits on other steps are refused. |
+| `name` | Required key name, such as `OPENAI_API_KEY`. |
+| `source` | `auto` (default: the environment, and `file` when given), `environment` (or `env`), or `file`. |
+| `file` | Env-style file to check, such as `.env`. |
 
-`tasks` accepts a JSON-string array, single object, or bare string. The result is batch-shaped even for one task: `details` carries `assignmentIds`, counts, and `runs[]`; each run distinguishes `assignmentId` from terminal `runId`, and includes verification and run-integrity status. There is no `runIds` alias. Any nonzero terminal attempt makes the call fail with the same summary.
+```text
+gateway(op="call", capability="credential_present", args={name: "MY_SECRET_KEY", source: "file", file: ".env"})
+```
 
-Run integrity, worker evidence, orchestrator verification, parent briefing, and rendered project context are separate facts. A zero exit alone is not a deliverable: native and ACP workers need nonempty final output. A `verifier-report` run whose own verdict is fail, with no executed check behind the failure, is labeled `review verdict: fail (N findings)` rather than as a failed validation. Treat worker prose as advisory until you inspect its settled run record or verify the stated result. For detached batches, `wait` observes; `collect` closes the batch and resolves each assignment to its terminal attempt. See [Fleet dispatch](fleet-dispatch.md) for run record and verification workflows.
+The result has `name`, `present`, `source` (`environment`, `file`, `both` or `none`), `checked`, and `file` or `fileMissing` when a file was given.
 
-Before admission, a normalize stage rewrites a few admissible shapes into their canonical form instead of refusing them, and each rewrite puts one `[dispatch normalize]` line at the top of the result ([The normalize stage](fleet-dispatch.md#the-normalize-stage)).
+## dispatch: run bounded tasks on fleet agents
 
-### Compact schema in the main session
-
-The main session attaches a compact schema (`coordinatorDispatchParameters` in [dispatch-schema.ts](../../src/tools/dispatch-schema.ts)) instead of the canonical one, so the permanent surface stays small. Its fields are `host`, `route`, `list`, `agent`, `task`, `tasks` (strings, or objects with `host`, `route`, `agent`, `task`, `briefing`, `intent`), `intent` (`read_roots`, `write_roots`, `expected_outputs`, `verification`), `briefing`, `mode`, `worktree` (`false` is the same as omitted), `apply` (`merge` or `preserve`, with `worktree`) and `detach`. `mode` is a plain string there so the compete and council modes that `describe` teaches are not refused by the compact schema, and its description points the model at describe. `gateway(op="describe", capability="dispatch")` returns the attached schema as `parameters` and the canonical fields the attached schema omits, plus the canonical `mode`, as `advanced`. Canonical validation checks every call whichever schema the model saw.
-
-The canonical schema is composed once per session from the fleet. The council block (`roster`, `members`, `synthesis`, `rounds`) is advertised only when `fleet.rosters` names at least one roster. The compete block (`candidates`, `judge`, `apply_winner`) is always advertised. Admission reads every field regardless, so a call that sends a field the schema did not advertise is still honored.
-
-A one-off route belongs on the call's `route` field. Persistent fleet routing is operator-owned: a `configure_pancode` apply or rollback that changes `routes` or `routeSets` at project or user scope (or `session` `main`/`side`/`judge`/`use`, or any `thread` route) asks the operator on an approval card at both `default` and `yolo` (auto-denying when unattended), while headless and read-only runs only propose it. See [configure_pancode](#configurepancode-propose-pancode-settings-and-connections-with-an-approved-diff).
+Runs one task or a batch on fleet agents. Sources: [dispatch.ts](../../src/tools/dispatch.ts), [dispatch-schema.ts](../../src/tools/dispatch-schema.ts). How runs behave, are reviewed and recorded is in [Fleet dispatch](fleet-dispatch.md).
 
 ```text
 dispatch(list=true)
 dispatch(agent="debugger", task="Check the dispatch run record contract", intent={read_roots: ["src/domains/dispatch/"]})
 dispatch(tasks=[{agent: "coder", task: "Fix the admission test", intent: {write_roots: ["tests/contracts/"], expected_outputs: ["tests/contracts/admission.test.ts"], verification: [{check: "test"}]}}], mode="parallel", detach=true)
 ```
+
+A call does one of these things:
+
+| Argument | What it does |
+| --- | --- |
+| `task` | Runs one assignment. |
+| `tasks` | Runs a list of strings or task objects. With `id` and `depends_on` on every task the list becomes one dependency plan that is approved once. |
+| `list` | Returns the agent catalog and starts nothing. |
+| `playbook` | Starts a saved playbook: `{name, vars, preview, detach}`. |
+| `from_scout` | `{run_id, run_digest}` turns a finished scout's split into a dependency plan for approval. |
+| `continue_run` | With `task`: continues a settled run of an ACP agent in its own session. |
+| `land`, `discard` | Lands or removes kept task branches after an operator card. |
+| `apply_winner` | `{branch, cwd}` merges a preserved compete winner after approval. |
+
+These shape the work. Most may also be set per task, where they override the batch.
+
+| Argument | Contract |
+| --- | --- |
+| `agent` | Recipe id or ACP peer id. When it is left out, the [job table](fleet-dispatch.md#job-table-and-the-reviewer-recipe) picks one. |
+| `route`, `host` | A target or a fallback list. Routes are `connection[/model][:thinking]`, `acp:<peerId>`, `main` or `off`. This is how a one-off model request runs, without changing settings. |
+| `intent` | `{read_roots, write_roots, relevant_paths, expected_outputs, verification}`, at most 32 paths each. `verification` is up to 8 `{check, timeout_ms}` with ids [`verify`](#verify-run-declared-verification-checks) can run; an unknown id or a shell command is refused. Parallel tasks need separate `write_roots`. See [typed dispatch intent](../architecture/dispatch-typed-intent.md), also for reading [outside the workspace](../architecture/dispatch-typed-intent.md#68-granted-read-roots). |
+| `gate` | One check id, short for `intent.verification`. Not both. |
+| `briefing` | Background for the worker, not instructions; at most 12,000 bytes. |
+| `context` | Parent history: `isolated` (default), `fork` (all) or `splice` (chosen `paths` or `refs`). |
+| `mode` | `parallel` (default), `sequential`, `pipeline` (each task gets the previous output), `compete` or `council`. |
+| `detach` | Returns ids at once; collect with [`monitor`](#monitor-inspect-dispatched-runs). Parallel mode only, not with `review` or `timeout_ms`. |
+| `worktree`, `apply` | `worktree: true` isolates a writer in a git worktree; `apply` is `merge` (default) or `preserve`. |
+| `writers: 1` | Runs writers one after another while readers run in parallel. |
+| `review` | One task: `true` or `{reviewer, max_cycles, host, route}`. Two review cycles by default, at most 4. |
+| `budget` | `{toolCalls}`, an estimate, held at `fleet.limits.toolCallsPerRun` (default 300). |
+| `routing` | Hard bounds `maxCostUsd`, `deadlineMs`, `requiredCapabilities`. |
+| `envelope` | Bounds for the whole batch: `deadline_ms`, `tokens`, `runs`. |
+| `timeout_ms` | Aborts the whole call. |
+| `max_output_bytes` | Returns full answers within this many bytes, instead of the compact form that names `monitor(mode="answer", run_id=...)`. |
+| `persona`, `tool_profile`, `tags`, `record`, `result_summary_max_bytes` | Prompt persona, narrower tool set (`minimal-local`, `science-local`), store tags the worker may write, recording, and summary size. |
+
+Compete and council:
+
+| Argument | Contract |
+| --- | --- |
+| `candidates` | Compete: 2 to 4 (default 2), or one `{route, host}` per candidate. Each works in its own worktree. |
+| `team` | Compete: 1 to 4 members per candidate; above 1 needs `select`. |
+| `select` | `{check, metric, direction}` picks the winner by a number the host measures. |
+| `judge` | `{agent, route, host}`. Default `verifier` for compete and `oracle` for a council. |
+| `roster` or `members` | Council: a `fleet.rosters` name, or 2 to 5 `{label, route, agent}`. |
+| `synthesis`, `rounds`, `member_deadline_ms` | Council: `none` (default), `judge` or `vote`; 1 to 3 rounds; a limit per member. |
+
+The result is a batch even for one task: `details.assignmentIds` and `details.runs[]`, each with its `runId` and verification status. A failed final attempt makes the call fail. Exit 0 is not a deliverable; check a worker's claim against its run record or with `verify`.
+
+A `[dispatch normalize]` line at the top says PanCode rewrote an argument into its standard form ([the normalize stage](fleet-dispatch.md#the-normalize-stage)).
+
+### Compact schema in the main session
+
+The main session's attached schema shows only `host`, `route`, `list`, `agent`, `task`, `tasks`, `intent`, `briefing`, `mode`, `worktree`, `apply` and `detach`. Every other argument above works too, at the top level of the call; `gateway(op="describe", capability="dispatch")` returns the full schema in `parameters`. The council arguments are listed only when `fleet.rosters` has a roster.
 
 ## verify: run declared verification checks
 
