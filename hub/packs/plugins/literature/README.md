@@ -99,5 +99,5 @@ GET requests against the Crossref, DataCite, doi.org and arXiv APIs.
 | arXiv API (`export.arxiv.org`) | arXiv IDs, metadata and arXiv BibTeX | arXiv's API terms of use: descriptive metadata is CC0; make no more than one request every three seconds, one connection at a time; do not store and serve e-prints; do not imply arXiv endorses your project. See https://info.arxiv.org/help/api/tou.html. |
 | doi.org handle API | Whether a DOI is registered at all (fallback only) | A public resolver lookup; the pack makes one request per DOI. |
 
-PanCite itself is Apache-2.0-licensed. The pack is under the Panmorphic License 1.0 and bundles no
-third-party code or data.
+PanCite and the pack are both under the Panmorphic License 1.0. The pack bundles no third-party code
+or data.

@@ -2,14 +2,14 @@ rows:
   - kind: plugin
     publisher: panmorphic
     name: panwrite
-    version: 1.4.2
+    version: 1.4.3
     description: Portable, evidence-grounded academic research and writing workflows.
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: b4cd76d2484e247b2d4c4c475e9c7aa26f241a34
+      commit: 45921123bf2a3a84b63357912dd50ac47ea9b800
       subdir: pancode/plugin
-    sha256: 2672d461ea6a33d02b60ecd1d831227a0798eb288c25f3624bbdd25eed11d647
-    license: Apache-2.0
+    sha256: 52b35762b9d5a440e861c0128edfc82327e56c7f0cc566e47cd00d72f8457136
+    license: LicenseRef-Panmorphic-1.0
     tier: verified
     category: papers-and-writing
     lineage:
@@ -17,14 +17,14 @@ rows:
   - kind: extension
     publisher: panmorphic
     name: panwrite
-    version: 1.4.2
+    version: 1.4.3
     description: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: b4cd76d2484e247b2d4c4c475e9c7aa26f241a34
+      commit: 45921123bf2a3a84b63357912dd50ac47ea9b800
       subdir: pancode/extension
-    sha256: 6c32ee56c330899428ff12b31ef9ecb1b4993bce183feb7859c5d895e77819d4
-    license: Apache-2.0
+    sha256: 8f94c33e9a746ef8330842f14caee090a96c293a7a8b463ef2273d9b5486bcc4
+    license: LicenseRef-Panmorphic-1.0
     tier: verified
     plugin: panwrite
     category: papers-and-writing

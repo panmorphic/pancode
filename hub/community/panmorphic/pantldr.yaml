@@ -2,16 +2,16 @@ rows:
   - kind: plugin
     publisher: panmorphic
     name: pantldr
-    version: 0.5.0
+    version: 0.5.2
     description: >-
       PanTLDR turns a file, folder, archive or documentation URL into a short brief whose claims link back to their
       evidence.
     source:
       repo: https://github.com/panmorphic/pantldr
-      commit: 23461fbf605511920863e46730421eda1e19ef8f
+      commit: e81f520079c08f756a06803b2f5ce953ea1d735b
       subdir: pancode
-    sha256: fbb7222378681c9f416d8ce04095b48e5ee8cd34bac047ed191ae1d047423492
-    license: Apache-2.0
+    sha256: 591c90ccd42eae718df1cc2815eba7fa1f379053abe5f56d30132b8e87163a00
+    license: LicenseRef-Panmorphic-1.0
     tier: verified
     category: documents-and-knowledge
     lineage:
