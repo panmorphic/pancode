@@ -16,7 +16,6 @@ import { decideBackgroundStep } from "../../src/domains/memory/background-budget
 import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { retainCompletedTask } from "../../src/domains/memory/completion-retention.js";
-import { foldRecallUseRecords, type RecallUseEntry } from "../../src/domains/memory/delivery-ledger.js";
 import { distillCluster, nextDistillCluster } from "../../src/domains/memory/distill.js";
 import {
 	forgetKey,
@@ -72,12 +71,6 @@ import {
 	renderMemoryPromptSection,
 	selectMemoryForPrompt,
 } from "../../src/domains/memory/prompt-section.js";
-import {
-	createMemoryRecallUseRegistration,
-	demotedMemoryIds,
-	MEMORY_DEMOTE_AFTER_UNUSED,
-	readRecallUseLedger,
-} from "../../src/domains/memory/recall-use.js";
 import {
 	entriesBeforeMemoryOff,
 	MEMORY_OFF_ENTRY_TYPE,
@@ -172,7 +165,6 @@ describe("memory guardian gate", () => {
 		const { record, repository } = await propose(dataDir, scratch(), "knowledge");
 		strictEqual(evaluateMemoryGate(record), "hold");
 		const delivered = await recordMemoryObservations(dataDir, [
-			{ memoryId: record.id, sessionId: "s1", kind: "delivered" },
 			{ memoryId: record.id, sessionId: "s1", kind: "held" },
 			{ memoryId: record.id, sessionId: "s2", kind: "held" },
 		]);
@@ -359,7 +351,7 @@ describe("memory guardian gate", () => {
 		strictEqual(revised?.approved, true);
 		strictEqual(revised?.revisions?.length, 2);
 
-		// A contradiction outlives 33 later deliveries and 33 later verdicts.
+		// A contradiction outlives 33 later verdicts.
 		const compatId = fork.find((item) => item.approved && item.claim?.kind === "command")?.id ?? "";
 		const contradiction = await recordMemoryObservations(
 			dataDir,
@@ -368,12 +360,8 @@ describe("memory guardian gate", () => {
 		);
 		strictEqual(contradiction.demoted.length, 1);
 		for (let index = 0; index < 33; index++)
-			await recordMemoryObservations(dataDir, [
-				{ memoryId: compatId, sessionId: `d${index}`, kind: "delivered" },
-				{ memoryId: compatId, sessionId: `d${index}`, kind: "held" },
-			]);
+			await recordMemoryObservations(dataDir, [{ memoryId: compatId, sessionId: `d${index}`, kind: "held" }]);
 		const survived = (await loadMemoryRecords(dataDir)).find((item) => item.id === compatId);
-		strictEqual(survived?.deliveredCount, 33);
 		strictEqual(survived?.observations?.length, 32);
 		strictEqual(survived?.observations?.filter((item) => item.kind === "contradicted").length, 1);
 
@@ -478,16 +466,13 @@ describe("memory guardian gate", () => {
 		await recordMemoryObservations(
 			dataDir,
 			[
-				{ memoryId: approvedId, sessionId: "s21", kind: "delivered" },
 				{ memoryId: approvedId, sessionId: "s21", kind: "held", prompted: true },
-				{ memoryId: approvedId, sessionId: "s22", kind: "delivered" },
 				{ memoryId: approvedId, sessionId: "s22", kind: "contradicted" },
 			],
 			new Date("2099-06-01T00:00:00.000Z"),
 		);
 		const approvedAfter = await current(approvedId);
 		strictEqual(decision(approvedAfter), decision(approvedBefore), "text and decision are byte-identical");
-		strictEqual(approvedAfter?.deliveredCount, (approvedBefore?.deliveredCount ?? 0) + 2);
 		deepStrictEqual(
 			approvedAfter?.observations?.slice(-2).map((item) => [item.sessionId, item.kind]),
 			[
@@ -1141,35 +1126,24 @@ describe("memory recall hygiene", () => {
 
 	it("the gate drops records with no distinctive overlap and never promotes a zero-overlap fallback", () => {
 		const records = [PNPM, HDF5, FORMAT];
-		const ids = (taskText: string, demoted?: ReadonlySet<string>) =>
-			selectRelevantMemory(records, { ...ELIGIBLE, scopes: ["global"] }, { taskText }, demoted).map((c) => c.record.id);
+		const ids = (taskText: string) =>
+			selectRelevantMemory(records, { ...ELIGIBLE, scopes: ["global"] }, { taskText }).map((c) => c.record.id);
 		deepStrictEqual(ids("tune the HDF5 chunk cache for parallel reads"), ["mem-00000000000000a2"]);
 		deepStrictEqual(ids("fix the failing test in the parser file"), [], "generic coding words are not a subject");
 		deepStrictEqual(ids(""), []);
 		deepStrictEqual(ids("install dependencies for the workspace"), ["mem-00000000000000a1"]);
-		deepStrictEqual(
-			ids("install dependencies for the workspace", new Set(["mem-00000000000000a1"])),
-			[],
-			"a demoted record needs more",
-		);
-		deepStrictEqual(
-			ids("install workspace dependencies, the lockfile must stay frozen", new Set(["mem-00000000000000a1"])),
-			["mem-00000000000000a1"],
-		);
 	});
 
-	it("an exact active path carries even a demoted record, and shared path fragments carry nothing", () => {
+	it("an exact active path carries a record, and shared path fragments carry nothing", () => {
 		const SCHEMA = record(
 			"mem-00000000000000a4",
 			"Regenerate src/schema/settings.json after editing the settings types.",
 		);
 		const records = [SCHEMA, record("mem-00000000000000a5", "Keep src/locale/strings.json sorted by key.")];
-		const ids = (taskText: string, activePaths: string[], demoted?: ReadonlySet<string>) =>
-			selectRelevantMemory(records, ELIGIBLE, { taskText, activePaths }, demoted).map((c) => c.record.id);
+		const ids = (taskText: string, activePaths: string[]) =>
+			selectRelevantMemory(records, ELIGIBLE, { taskText, activePaths }).map((c) => c.record.id);
 		deepStrictEqual(ids("look at src/app/config.json", []), [], "src and json are layout, not a subject");
-		deepStrictEqual(ids("bump a default", ["src/schema/settings.json"], new Set(["mem-00000000000000a4"])), [
-			"mem-00000000000000a4",
-		]);
+		deepStrictEqual(ids("bump a default", ["src/schema/settings.json"]), ["mem-00000000000000a4"]);
 	});
 
 	function readerFixture(t: TestContext, records: MemoryRecord[]) {
@@ -1192,95 +1166,16 @@ describe("memory recall hygiene", () => {
 
 	it("the gated reader carries only what the turn concerns", (t) => {
 		const f = readerFixture(t, [PNPM, HDF5, FORMAT]);
-		let demoted = new Set<string>();
-		const gated = createMemoryPromptReader({ getDataDir: () => f.root, relevanceGate: { demoted: () => demoted } });
+		const gated = createMemoryPromptReader({ getDataDir: () => f.root });
 		const unrelated = { ...f.request, taskText: "rename the parser variable in the test file" };
 		strictEqual(gated(unrelated), "");
 		const hdf5 = gated({ ...f.request, turnId: "2", taskText: "size the HDF5 chunk cache before parallel reads" });
 		ok(hdf5.includes("mem-00000000000000a2"));
 		ok(!hdf5.includes("mem-00000000000000a1") && !hdf5.includes("mem-00000000000000a3"));
-		demoted = new Set(["mem-00000000000000a2"]);
-		strictEqual(gated({ ...f.request, turnId: "3", taskText: "check HDF5 chunk sizes" }), "");
 		strictEqual(
 			gated({ ...f.request, turnId: "4", taskText: "throws reading the demoted record set" }),
 			"",
 			"a turn naming nothing carries nothing",
-		);
-		const throwing = createMemoryPromptReader({
-			getDataDir: () => f.root,
-			relevanceGate: {
-				demoted: () => {
-					throw new Error("unreadable");
-				},
-			},
-		});
-		ok(
-			throwing({ ...f.request, taskText: "size the HDF5 chunk cache before parallel reads" }).includes(
-				"mem-00000000000000a2",
-			),
-		);
-	});
-
-	it("records left unused turn after turn are demoted, and one use restores them", () => {
-		let records: Record<string, RecallUseEntry> = {};
-		for (let turn = 0; turn < MEMORY_DEMOTE_AFTER_UNUSED - 1; turn++)
-			records = foldRecallUseRecords(records, {
-				recalled: ["a", "b"],
-				used: ["b"],
-				at: `2026-10-0${turn + 1}T00:00:00Z`,
-			});
-		deepStrictEqual([...demotedMemoryIds({ version: 1, records })], []);
-		records = foldRecallUseRecords(records, { recalled: ["a"], used: [], at: "2026-10-09T00:00:00Z" });
-		deepStrictEqual([...demotedMemoryIds({ version: 1, records })], ["a"]);
-		deepStrictEqual(records.a, {
-			recalled: MEMORY_DEMOTE_AFTER_UNUSED,
-			used: 0,
-			consecutiveUnused: MEMORY_DEMOTE_AFTER_UNUSED,
-			lastRecalledAt: "2026-10-09T00:00:00Z",
-		});
-		strictEqual(records.b?.used, MEMORY_DEMOTE_AFTER_UNUSED - 1);
-		records = foldRecallUseRecords(records, { recalled: ["a"], used: ["a"], at: "2026-10-10T00:00:00Z" });
-		deepStrictEqual([...demotedMemoryIds({ version: 1, records })], []);
-	});
-
-	it("the registration records recall against use at turn end and skips aborted turns", async (t) => {
-		const f = readerFixture(t, [PNPM, HDF5]);
-		const stateDir = join(f.root, "state");
-		let recalled: string[] = [];
-		const turns: Array<{ recalled: ReadonlyArray<string>; used: ReadonlyArray<string> }> = [];
-		const hook = createMemoryRecallUseRegistration({
-			dataDir: () => f.root,
-			stateDir: () => stateDir,
-			enabled: () => true,
-			takeRecalled: () => {
-				const ids = recalled;
-				recalled = [];
-				return ids;
-			},
-			onTurn: (turn) => turns.push(turn),
-		});
-		const turn = async (task: string, toolArgs: Record<string, unknown>, text: string, stopReason = "stop") => {
-			hook.evaluate({ hook: "turn_start", text: task });
-			hook.evaluate({
-				hook: "after_tool",
-				toolName: "bash",
-				toolArgs,
-				metadata: { resultKind: "ok" },
-				toolResultDetails: { outcome: "success", exitCode: 0 },
-			});
-			recalled = ["mem-00000000000000a1", "mem-00000000000000a2"];
-			await hook.evaluateAsync?.({ hook: "turn_end", text, metadata: { stopReason } });
-		};
-		await turn("set up the repo", { command: "pnpm install --frozen-lockfile" }, "Dependencies installed.");
-		deepStrictEqual(turns, [
-			{ recalled: ["mem-00000000000000a1", "mem-00000000000000a2"], used: ["mem-00000000000000a1"], exposed: [] },
-		]);
-		await turn("set up the repo", { command: "ls" }, "Stopped.", "aborted");
-		strictEqual(turns.length, 1);
-		const ledger = readRecallUseLedger(stateDir);
-		deepStrictEqual(
-			Object.fromEntries(Object.entries(ledger.records).map(([id, entry]) => [id, [entry.recalled, entry.used]])),
-			{ "mem-00000000000000a1": [1, 1], "mem-00000000000000a2": [1, 0] },
 		);
 	});
 });
@@ -1983,7 +1878,6 @@ describe("memory history pacing", () => {
 			writeFileSync(join(repoDir, "scripts", "check.mjs"), 'console.log("ok");\n', { mode: 0o755 });
 			const root = realpathSync(repoDir);
 			const dataDir = pancodeDataDir();
-			const stateDir = pancodeStateDir();
 			const promotedCmd = "node scripts/check.mjs --verify";
 			const promotedSeg = commandSegment(promotedCmd, root);
 			ok(promotedSeg);
@@ -2020,7 +1914,6 @@ describe("memory history pacing", () => {
 			let calls = 0;
 			const feedback = new MemoryLessonFeedback({
 				dataDir: () => dataDir,
-				stateDir: () => stateDir,
 				session: () => ({ id: "s-live", cwd: root }),
 				notice: () => {},
 				diagnostic: () => {},
@@ -2510,7 +2403,7 @@ describe("memory forget primitive (M1)", () => {
 			now: new Date("2026-12-08T00:00:00.000Z"),
 		});
 		let clock = new Date("2026-12-14T23:59:00.000Z");
-		const reader = createMemoryPromptReader({ getDataDir: () => dataDir, relevanceGate: {}, now: () => clock });
+		const reader = createMemoryPromptReader({ getDataDir: () => dataDir, now: () => clock });
 		const req = (turnId: string): MemoryPromptRequest => ({
 			turnId,
 			sessionAuthority: "sess-1",
