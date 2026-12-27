@@ -1,241 +1,229 @@
-# Troubleshooting & Error Remediation
+# Troubleshooting
 
-Diagnose errors, permission refusals, connection failures, and runtime anomalies. Quoted messages match source strings; `<...>` denotes runtime-interpolated values.
+Messages PanCode prints, what each means and what fixes it. `<...>` stands for a value that changes. When a message names a command, run that command; those messages are listed here only when more helps.
 
 ## First problems
 
-Run `pancode doctor` first ([doctor.md](doctor.md)): its `chat` row identifies missing prerequisites and prints `` ; next: `<command>` `` when a direct fix exists.
+Run `pancode doctor` first. Every row that needs you names its command, and `pancode doctor --fix` repairs what is safe to repair ([Doctor](doctor.md)).
 
-| Symptom | Remediation | Reference |
-| --- | --- | --- |
-| `pancode: command not found` right after install | Open a new shell or run the `export PATH=...` line printed at the end of install (`~/.local/bin`). | [Installation](installation-and-lifecycle.md#install-pancode) |
-| `<connection> at <url> did not answer (<detail>). Start the server, or change the address with /config.` | Start the model server or update its URL with `/config`. Re-run `pancode doctor`. | [Configuration and connections](configuration-and-connections.md#configure-connections) |
-| `The connection dropped before the reply finished.` or `The connection dropped before a reply arrived.` | The stream ended early, including when the GitHub Copilot runtime exited mid-answer. Press Up to recall the message and Enter to resend it, or switch route with `/model`. The model does not see a partial reply. | [Configuration and connections](configuration-and-connections.md#github-copilot) |
-| `<provider> has no key or sign-in stored. Run: pancode auth login <provider>`, or `connection <id>` HTTP 401/403 | Run the named `pancode auth login` command or fix credentials in `/config`. | [Doctor](doctor.md#core-install-rows) |
-| `orchestrator model '<model>' on connection '<id>' reports no tool support; PanCode drives every agent role through typed tools.` | Pick a tool-capable model via `/model` or `pancode connections use <id> --model <model>`. | [Configuration and connections](configuration-and-connections.md#chat) |
-| `shell sandbox` row WARN: `<reason>; <yoloState>; default-autonomy shell commands run uncontained and keep the approval rails` | Host lacks OS sandboxing (`bubblewrap` on Linux, plus unprivileged user namespaces inside containers). PanCode works uncontained with tighter approval prompts. | [Sandbox and safety](sandbox-and-safety.md) |
-| Final reply names an open decision; call denied without answer | An interactive approval card exceeded `safety.unattendedAfterMs` (default `300000`, 5 minutes). Name the needed action in your prompt so the safety judge can evaluate it, or set `0` to wait indefinitely. | [Sandbox and safety](sandbox-and-safety.md#how-each-level-treats-an-escaping-command) |
+| Look at | Command |
+| --- | --- |
+| Install, settings, chat route, sandbox | `pancode doctor` |
+| Whether each connection answers | `pancode connections --probe` |
+| Why a turn or run stopped | `pancode telemetry why-stopped <session>` |
+| One worker run: record, transcript, diagnostics | `pancode fleet view <runId>` |
+| Whether stored telemetry is intact | `pancode telemetry verify <session>`, `pancode telemetry doctor` |
 
-## Install and startup
+## PanCode does not start
 
-### Node runtime and startup checks
+| Message or symptom | Fix |
+| --- | --- |
+| `pancode: command not found` after an install | Open a new shell, or put `~/.local/bin` on `PATH`. |
+| `error: the current working directory no longer exists; change to an existing directory and try again` (exit 1) | The shell's folder was deleted or renamed. `cd` elsewhere and start again. |
+| `pancode requires Node.js >=24.7.0; this is <version> (<path>).` (exit 1; npm says `EBADENGINE`) | Use the installer, which brings its own Node.js, or a Node.js in `>=24.7.0 <26 \|\| >=26.15.1`, or name one in `PANCODE_NODE=/path/to/node`. |
+| `pancode refuses Node.js <version> (<path>): its JSON.parse can corrupt memory on malformed input (CVE-2026-143945), fixed in 26.15.1.` (exit 1) | Node.js 26.0.0 to 26.15.0 is refused. Same fixes as above. |
+| `settings.yaml failed validation:` with a file, line and key for each fault | Correct the named key. `pancode doctor --fix --yes` removes unknown keys, except keys that look like safety settings, which you edit yourself; it never changes a wrong value. A value: `pancode config set <key> <value>` or `pancode config unset <key>`. |
+| `settings.yaml cannot be loaded:` | The file is not readable or not YAML; the next line says where. |
+| `No model connection is configured.` or `No usable default connection is configured.` | `pancode configure`. |
+| `Connection '<id>' has no chat model.`, `Connection '<id>' runs on '<runtime>', which cannot drive the main agent.` (exit 2) | `pancode connections use <id> --model <model>`, or `pancode routes set main <id>/<model>`. PanCode keeps your saved route and never picks another connection for you. |
+| `Chat: <connection> / <model> is unavailable. <reason> Your saved chat route is kept.` | The session opens without a usable route. Do what `<reason>` says, or choose another with `/model`. |
+| `<connection> needs the <component> component, which is not installed.` or `..., whose install is broken (<error>).` (exit 2) | `pancode programs install <component>`. |
+| `pancode: a task on stdin needs a subcommand; use: pancode run -` (exit 2) | Pipe into `pancode run -`. |
+| The PanCode window ends at once on Linux X11 | It needs `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` (Debian and Ubuntu: `libxkbcommon-x11-0`, `libxcb-xkb1`). Or run `pancode` in another terminal. |
 
-- **`error: the current working directory no longer exists; change to an existing directory and try again`** (exit `1`): The shell's directory was deleted or renamed after the shell entered it. `cd` to an existing directory and rerun.
-- **`pancode requires Node.js >=24.7.0; this is <version> (<path>).`** (exit `1`, or npm `EBADENGINE` warnings on older Node such as Node 18 or 22): PanCode requires Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer, excluding Node 26.0.0–26.15.0). Install with the installer, which brings its own Node.js (`curl -fsSL https://pancode.dev/install.sh | sh`), upgrade to a supported Node.js release (`>=24.7.0 <26 || >=26.15.1`) and reinstall with that Node's npm, or point PanCode at a supported runtime with `PANCODE_NODE=/path/to/node/bin/node`. See [HPC clusters](hpc-clusters.md).
-- **`pancode refuses Node.js <version> (<path>): its JSON.parse can corrupt memory on malformed input (CVE-2026-143945), fixed in 26.15.1.`** (exit `1`, or npm `EBADENGINE` warnings): Node 26.0.0 through 26.15.0 ship a V8 whose `JSON.parse` a remote request can use to crash the process or run code in it. Upgrade to Node 26.15.1 or later or use Node 24 (`>=24.7.0`), then reinstall with that Node's npm; or install with the installer, which brings Node 24; or point `PANCODE_NODE` at a fixed Node.
-- **`No model connection is configured.` / `No usable default connection is configured.`**: Bare `pancode` found no saved or detected main route and launches `pancode configure`. Finish setup or run `pancode routes set main <id>/<model>`.
-- **`Connection '<id>' has no chat model. ...` / `Connection '<id>' runs on '<runtime>', which cannot drive the main agent.`** (exit `2`): Saved `routes.main` cannot run the orchestrator (`Your saved chat route is kept and no other connection is used.`). Repair via `pancode configure`, `pancode connections use <id> --model <model>`, or `pancode routes set main <id>/<model>`.
-- **`Chat: <connection> / <model> is unavailable. <what is missing> Your saved chat route is kept.`**: Opens the TUI with credentials missing. Fix in `/config`, set the named env var, or run the printed `pancode auth login <provider>`.
-- **`<connection> needs the <component> component, which is not installed. Run: pancode programs install <component>` / `<connection> needs the <component> component, whose install is broken (<error>). Run: pancode programs install <component>`** (bare `pancode`, exit `2`): The saved chat route needs a runtime SDK component such as `copilot-sdk`. Run the printed command, or `pancode configure` to choose another route. An install or `pancode upgrade` also restores it.
-- **``configuration canceled; no connection saved. Run `pancode configure` when you are ready.``** (exit `130`): Setup aborted before saving; rerun `pancode configure`.
-- **`pancode: a task on stdin needs a subcommand; use: pancode run -`** (exit `2`): Piped non-empty stdin into bare `pancode` without `PANCODE_INTERACTIVE=1`. Pipe into `pancode run -`, or pass the task as `pancode run "<task>"`.
+## Installer errors
 
-### Installer and update errors
+`install.sh` and `install.ps1` print these after `[install] error:`. The previous version stays active unless the message says otherwise.
 
-| Message | Cause | Fix |
-| --- | --- | --- |
-| `[install] error: do not run this installer with sudo; it installs into your home directory. Rerun the same command without sudo, or set PANCODE_INSTALL_ALLOW_SUDO=1 to install for root on purpose.` | `install.sh` run with `SUDO_USER` set | Rerun without `sudo`, or set `PANCODE_INSTALL_ALLOW_SUDO=1` for root installs. |
-| `[install] error: refusing to overwrite <launcher>, which this installer did not write; move it aside, choose another --bin-dir, or rerun with --force` / `refusing to replace <launcher>; it points to <target> (a source-checkout launcher, perhaps). Rerun with --force to replace it, or choose another --bin-dir.` | Non-installer binary or external symlink at `--bin-dir` | Move existing file, choose another `--bin-dir`, or pass `--force`. |
-| `[install] error: installation locked at <root>/.install-lock by pid <pid> on <host>. ...` (exit `75`) | Concurrent installer/rollback/uninstall/update, or stale lock (`> 10` min with dead local PID is reclaimed automatically as `reclaimed stale installation lock`) | Wait for owner; remove only `.install-lock` if the owning local process died recently. Background updaters retry exit `75`. |
-| `[install] error: only <N> MB free under <root>; PanCode needs about 488 MB.` | Less than `500000` KB free under install root | Free space or pass `--install-dir` on a larger filesystem. |
-| `[install] error: <asset> has SHA-256 <actual>, but the release lists <expected>; nothing was installed` | Corrupt or truncated download, or a mirror serving a modified bundle | Retry, or fix the mirror named by `PANCODE_RELEASE_MIRROR`. A checksum mismatch always stops the install. |
-| `[install] error: could not read <base>/channel/<channel> (<reason>); ...` / `could not read <base>/v<version>/SHA256SUMS (<reason>); check the network or proxy (https_proxy)` (`install.ps1`: `...; PanCode <version> may not exist, ...`) | No route to pancode.dev or GitHub, or a proxy that blocks them; `<reason>` is the downloader's own message | Set `https_proxy`, pass `--version <exact version>` when only pancode.dev is blocked, set `PANCODE_RELEASE_MIRROR`, or install a downloaded bundle with `--bundle`. |
-| `[install] error: PanCode <version> is not published at <base> (it has no v<version>/SHA256SUMS); check the version, or leave out --version to install the latest release` | The release server or mirror answered that no such release exists (HTTP 404, or no such file in a `file://` mirror) | Check the version at the project's releases, or leave out `--version`. |
-| `[install] error: PanCode <version> ships no <target> bundle. ...` | The release has no bundle for this system | Install Node.js `>=24.7.0 <26 \|\| >=26.15.1` (excluding Node 26.0.0–26.15.0) yourself, then `npm install -g @panmorphic/pancode@<version>`. |
-| `[install] error: could not unpack <file> under <root> (a full disk, or not a PanCode bundle)` | Disk or quota filled while unpacking, or `--bundle` names another file | Free space or choose a larger `--install-dir`; check the file given to `--bundle`. |
-| `[install] error: the bundled Node at <path> does not run: ...` | The bundle does not match this system, usually a forced `PANCODE_TARGET` | Unset `PANCODE_TARGET`, or install Node.js `>=24.7.0 <26 \|\| >=26.15.1` (excluding Node 26.0.0–26.15.0) yourself, then `npm install -g @panmorphic/pancode`. |
-| `[install] error: neither curl nor wget was found; install one, or fetch a bundle by hand and pass --bundle` | Missing downloader | Install `curl` or `wget`, or download the bundle elsewhere and pass `--bundle`. |
-| `[install] error: the <channel> channel resolved to <version>, older than the active <active>; the installation was left unchanged. To leave the pre-release for stable <version>, pass --leave-prerelease; to return to the previous install, use --rollback.` (or `To install <version>, pass --version <version>; to return to the previous install, use --rollback.`) | Channel points older than installed version | Use `pancode upgrade --channel latest` (passes `--leave-prerelease`), pass `--version <version>`, pass `--rollback`, or check the mirror named by `PANCODE_RELEASE_MIRROR`. |
-| `[install] error: PanCode is installed, but local initialization needs attention; run: <launcher> upgrade --post-install. Previous binary remains available via --rollback.` | Post-install checks failed (`install.ps1` prints the equivalent with `pancode upgrade --post-install`) | Inspect output above the line, run `<launcher> upgrade --post-install` then `pancode doctor`, or `--rollback`. |
-| `[install] error: candidate checks failed; previous install remains active` | New version failed startup check | Read errors above line, fix, and rerun; previous version remains active. |
-| `[install] error: no PanCode bundle for <system>; bundles cover Linux x64 on glibc 2.28 or newer and Apple Silicon Macs. ...` (`install.ps1`: `no PanCode bundle for Windows on <cpu>; ...`) | The installer builds no bundle for this OS, CPU or C library | Install Node.js `>=24.7.0 <26 \|\| >=26.15.1` (excluding Node 26.0.0–26.15.0; conda-forge `nodejs` runs on older glibc: `conda create -n node -c conda-forge 'nodejs>=24.7,<26'` or `'nodejs>=26.15.1'`), then `npm install -g @panmorphic/pancode`. |
-| `What's new in PanCode <to>` page | First interactive launch after an upgrade whose release carries a `### What's new` block in `CHANGELOG.md` | Press `Esc` or `Enter` to close; `/whatsnew` reopens it, and `interface.whatsNew: false` skips it at start. |
-| `Installation changed · /quit, then run pancode --continue` / `build replaced · /restart` | Files or dev build replaced under live session | `/quit`, then `pancode --continue` (or `/restart` after dev rebuild). |
-| `v<version> available · installs after you quit[; the last attempt waited for <pid@host,...>]` / `v<version> available · <command>` / `v<version> available · /upgrade to review and install` / `v<version> available · installing in the background` | Update check found newer release | Quit live sessions (pm updates), run printed command / `/upgrade` / `pancode upgrade`. Silence with `PANCODE_UPDATE_CHECK=0`; with `interface.autoUpdate` off the notice stays and asks through `/upgrade` instead of installing. |
-| `Updated to v<version> · restart pancode to use it; this session keeps v<running>; upgrade --rollback undoes` / `Updated to v<version> · installed by <manager> after your last session` / `background update to v<version> failed (<detail>); log: <path>; run <command>` / `v<version> available · background update failed: <detail>; PanCode retries tomorrow` | Background or after-quit update settled or failed | Restart with `pancode --continue` (`pancode upgrade --rollback` undoes); on failure, read `<log>` and run the printed upgrade command. |
-| `Other PanCode processes of this install are running; nothing was replaced` (exit `75`) | Live sessions hold package lease | Quit listed `<pid>@<host>` processes and rerun, or use `/upgrade` in a session. |
-| `pancode: the update is still running after 120 s; see <log>` (exit `75`) | Concurrent package-manager update took `> 120` s | Wait for completion and inspect `<log>`. |
-| `[install] error: PANCODE_INSTALL_GUI must be 1 or 0, got '<value>'` | Invalid `PANCODE_INSTALL_GUI` | Set `1`, `0`, or unset for automatic desktop detection. |
-| `[install] warning: the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui` | `--gui` / `PANCODE_INSTALL_GUI=1` on another system | Run `pancode gui` in your session. |
-| `[install] warning: the graphical background service was not set up. Retry with: pancode doctor --fix` | Missing systemd user session, launcher clash, or busy background service | Finish active work, ensure a systemd user session exists on Linux, run `pancode doctor --fix`. |
-| `[install] error: no installer manifest at <root>/install.json; nothing to roll back` | `--rollback` on non-installer root | Pass the matching `--install-dir` or reinstall. |
-| `This install is pinned to <version> since <date> (<origin>); release with pancode upgrade --channel <channel>. Upgrade and background updates leave it there.` | Pinned by `--version` or `--package` | Run the printed installer command (`--version <channel> --auto-update`) to unpin. |
+| Message | Fix |
+| --- | --- |
+| `refusing to overwrite <launcher>, which this installer did not write; ...` or `refusing to replace <launcher>; it points to <target> ...` | Another `pancode` is in the way, often a source checkout's link. Move it, choose another `--bin-dir`, or pass `--force`. |
+| `installation locked at <root>/.install-lock by pid <pid> on <host>. ...` (exit 75) | Another install, update or uninstall runs. If that process is gone, remove only that folder; on the same machine the installer does so itself once the lock is 10 minutes old. |
+| `only <N> MB free under <root>; PanCode needs about 488 MB. ...` | Free space or choose `--install-dir`. |
+| `<asset> has SHA-256 <actual>, but the release lists <expected>; nothing was installed` | Damaged download or a wrong mirror. Try again; check `PANCODE_RELEASE_MIRROR`. |
+| `could not read <url> (<reason>); check the network or proxy ...` | Set `https_proxy` or `PANCODE_RELEASE_MIRROR`, or install a downloaded file with `--bundle`. When only pancode.dev is blocked, `--version <version>` is enough. |
+| `PanCode <version> is not published at <base> (it has no v<version>/SHA256SUMS)` | That version does not exist there. |
+| `no PanCode bundle for <system>; ...`, `the bundled Node at <path> does not run: ...` | No bundle fits this system. Install Node.js in `>=24.7.0 <26 \|\| >=26.15.1` and run `npm install -g @panmorphic/pancode`. On old glibc: `conda create -n node -c conda-forge 'nodejs>=24.7,<26'`. If you set `PANCODE_TARGET`, unset it. |
+| `could not unpack <file> under <root> (a full disk, or not a PanCode bundle)` | Free space, or check the file you gave `--bundle`. |
+| `the <channel> channel resolved to <version>, older than the active <active>; the installation was left unchanged. ...` | To go from a pre-release to stable: `pancode upgrade --channel latest`. To go back: `pancode upgrade --rollback`. |
+| `candidate checks failed; previous install remains active` | The new version did not start. The lines above say why. |
+| `PanCode is installed, but local initialization needs attention ...` | The new version is active. Run `pancode upgrade --post-install`, then `pancode doctor`; or roll back. |
+| `no installer manifest at <root>/install.json; nothing to roll back` | Pass the `--install-dir` you installed with. |
 
-## Lifecycle commands
+## Update, rollback, reset and uninstall errors
 
-- **`This installation needs a package-manager update; no package was replaced.`** (`upgrade`, exit `1`): Run the printed package-manager command, then `pancode upgrade --post-install`.
-- **`PanCode could not tell whether a newer release is out; no package was replaced.`** (`upgrade`, exit `1`): Run the printed check, which changes nothing. When it names a version newer than the installed one, run the printed package-manager command, then `pancode upgrade --post-install`.
-- **`Rollback works only for native installer installs, made by install.sh or install.ps1`** (`upgrade --rollback`, exit `2`): Use your package manager (`npm`/`pnpm`/`bun`) to downgrade.
-- **`No previous version is installed, so there is nothing to roll back to`** (`upgrade --rollback`, exit `1`): Pass `--version <ver>` to the installer instead.
-- **`Rollback failed; the active version is unchanged`** (`upgrade --rollback`, exit `1`): Inspect installer output; active install was preserved.
-- **`installation integrity check failed`** (`upgrade`, exit `1`): Run `pancode doctor --fix`, then `pancode upgrade --post-install`.
-- **`unsafe directory layout`** (`doctor`/`uninstall`/`reset`, exit `2`): Four XDG roots overlap, nest, are relative, or point at/above `$HOME`. Set four distinct non-nesting absolute paths below `$HOME` via `PANCODE_*_DIR`, then verify with `pancode paths` and `pancode doctor`.
-- **`not a PanCode-only directory (...); remove PanCode's files inside it by hand`** (`reset` exit `1`, or `uninstall` `Kept, and why`): Override root cannot be proven owned by PanCode (contains foreign entries or misses `settings.yaml` / `home.json` / `.pancode-root`). Clean manually or use a dedicated directory.
-- **`` `pancode reset` needs a terminal to confirm; pass --yes to skip the prompt ``** (same for `uninstall`, exit `2`): Pass `--dry-run` to preview or `--yes` to execute non-interactively.
-- **`Another native session (pid <N>) is still running; close it before uninstalling`** / **`Native installation is locked; retry after the installer exits`**: Stop the listed PID or wait for `.install-lock`.
-- **`Reset stopped; PanCode state was preserved.` / `Could not stop the graphical installation; PanCode state was preserved.`**: Run `pancode gui background uninstall && pancode gui launcher uninstall`, then retry.
-- **`Background service belongs to another installation; PanCode state was left unchanged.`** (`reset`/`uninstall`, exit `1`): Run `reset`/`uninstall` (or `pancode gui background uninstall`) from the owning installation.
-- **`PanCode background app is running but did not prove it is this installation's app, so it was left running. See pancode gui background status.`** (`gui background restart --if-idle`): Check `pancode gui background status`, then run `pancode gui background restart` once active work is finished.
-- **`<N> path(s) could not be removed:`**: Fix file permissions or close processes holding handles, then rerun the printed command.
+| Message | Fix |
+| --- | --- |
+| `v<version> available · installs after you quit; ...`, `· /upgrade to review and install`, `· installing in the background` | A newer version exists. `/upgrade` installs it now. `PANCODE_UPDATE_CHECK=0` stops the check, `interface.autoUpdate: false` stops installing without asking. |
+| `Installation changed · /quit, then run pancode --continue` | The files changed under this session. Do that. |
+| `background update to v<version> failed (<detail>); log: <path>; run <command>` | Read the log, run the command. |
+| `Other PanCode processes of this install are running; nothing was replaced` (exit 75) | Quit the listed processes, or use `/upgrade` in a session, which waits for them. |
+| `pancode: the update is still running after 120 s; see <log>` (exit 75) | Wait, then start again. |
+| `This install is pinned to <version> ...` | `pancode upgrade --channel <channel>` releases it. |
+| `This installation needs a package-manager update; no package was replaced.` (exit 1) | Run the printed npm, pnpm, Bun or Homebrew command, then `pancode upgrade --post-install`. |
+| `Rollback works only for native installer installs, made by install.sh or install.ps1` (exit 2) | Install the older version with your package manager. |
+| `No previous version is installed, so there is nothing to roll back to` (exit 1) | Run the installer with `--version <version>`. |
+| `installation integrity check failed` (exit 1) | `pancode doctor --fix`, then `pancode upgrade --post-install`. |
+| `refused an unsafe directory layout: ...` (`reset`, `uninstall`; exit 2) | The config, data, state and cache folders must be four absolute paths, none inside another. Correct the `PANCODE_*_DIR` variables; `pancode paths` shows them. |
+| `not a PanCode-only directory (<why>); remove PanCode's files inside it by hand` | PanCode could not prove the folder is its own, so it stays. |
+| `needs a terminal to confirm; pass --yes to skip the prompt` (exit 2) | Use `--dry-run` to look and `--yes` to do it. |
+| `Another native session (pid <pid>) is still running; close it before uninstalling` | Quit that session. |
+| `Reset stopped; PanCode state was preserved.` or `Could not stop the graphical installation; PanCode state was preserved.` | `pancode gui background uninstall && pancode gui launcher uninstall`, then again. |
+| `PanCode background app is running but did not prove it is this installation's app, so it was left running. ...` | Look at `pancode gui background status`, then `pancode gui background restart`. |
 
-## Claude Agent SDK
+## Provider and connection errors
 
-- **`CLAUDE_AGENT_SDK_UNAVAILABLE`** (`The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.337. Run: pancode programs install claude-sdk.`): Install `@anthropic-ai/claude-agent-sdk@0.3.337` under `<dataDir>/components/claude-agent-sdk/0.3.337` via `pancode programs install claude-sdk` (uses paired `npm`, or `npm` on `PATH` for unmanaged Linux installs).
-- **`The Claude SDK runtime needs a separate component. Install it now?`**: Choosing **Not now** disables `claude-sdk` connections until restart; choose **Install now** or run `pancode programs install claude-sdk`.
-- **`No @anthropic-ai/claude-agent-sdk in prepared prefix <dir>.`**: `PANCODE_CLAUDE_SDK_DIR` lacks `node_modules/@anthropic-ai/claude-agent-sdk`. Populate that prefix or unset `PANCODE_CLAUDE_SDK_DIR` and run `pancode programs install claude-sdk`.
+| Message | Meaning and fix |
+| --- | --- |
+| `<connection> at <url> did not answer (<detail>). Start the server, or change the address ...` | The model server is down or the address is wrong. Then `pancode connections --probe`. |
+| `The connection dropped before the reply finished.` or `... before a reply arrived.` | The stream broke. Up recalls your message, Enter sends it again. The model does not see a partial reply. |
+| `Connection error. (through proxy <url>)` | The proxy failed. Correct `HTTPS_PROXY`, or name the host in `NO_PROXY` (`*` turns proxies off). `localhost`, `127.0.0.1` and `[::1]` never use one. The `proxy` row of `pancode doctor` shows what is active. |
+| `pancode: proxy variables ignored (<error>); requests go direct` | A proxy variable holds no valid URL. |
+| `<provider> has no key or sign-in stored. Run: pancode auth login <provider>` | Run it. |
+| `The provider refused the credential.`, `The saved credential has expired.` | `pancode auth login <connection>`, or `pancode configure --id <connection>` to replace the key. |
+| `Antigravity CLI answered Authentication required for this profile; sign in once in a terminal with: <command>` | Run that command in a terminal. |
+| `The provider is rate limiting this route.` | Send again after the limit clears, or switch with `/model`. |
+| `This route's free daily quota is used up.` or `This route's provider quota or credit limit is used up.` | Final for this turn: no retry and no switch to another connection. Wait for the reset if one is named, or choose another route with `/model`. |
+| `no model <id> on connection <connection>; available: ...` | The provider does not list that model. Only cloud and subscription connections are checked. Pick one with `/model` or `--model`. |
+| `requested <model>, provider served <other>; the turn is refused` | The provider answered with a different model. Same fix. |
+| `... reports no tool support; PanCode drives every agent role through typed tools` | Choose a model that can call tools. |
+| `This model's context window is unknown, so PanCode compacts at its token budget instead.` | It compacts at `context.compaction.maxTokens`. Set `connections[].capabilities.contextWindow`, or load the model and run `pancode connections --probe`. |
+| `no connection with id <id>` or `unknown connection or runtime: <id>` | `pancode connections` lists the ids. |
+| `LM Studio connection '<id>' does not advertise model '<model>'. ...` | Load it in LM Studio, pick a listed one, or add a [load profile](configuration-and-connections.md#lm-studio-load-profile). |
+| `LM Studio instance '<id>' is also loaded on <peers>`, `LM Studio resolved '<model>' to loaded instance '<instance>' ...` | Information only. |
+| `Sign-in canceled` | Start again with `pancode auth login <connection>`. |
+
+## Claude Agent SDK is missing
+
+`The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@...` has the code `CLAUDE_AGENT_SDK_UNAVAILABLE`. Run `pancode programs install claude-sdk`, or answer **Install now** when PanCode asks. `No @anthropic-ai/claude-agent-sdk in prepared prefix <dir>.` means `PANCODE_CLAUDE_SDK_DIR` names a folder without `node_modules/@anthropic-ai/claude-agent-sdk`: fill it, or unset the variable and install.
 
 ## Project files ignored for lack of trust
 
-Project settings, hooks, and `safety.yaml` require SHA-256 approval of their exact file bytes; project extensions and plugins require approval of package identities in `.pancode/extensions/state.json` or `.pancode/plugins/state.json`. Unapproved surfaces are ignored (ACP surfaces them in `_meta["pancode/trust"]` on `session/new`, `session/load`, `session/resume`).
+A project's settings, hooks, `safety.yaml`, extensions and plugins do nothing until you approve them. Use `/trust` in a session, or `pancode config trust <surface>` to read them and `pancode config trust <surface> --hash <sha256>` to approve ([Project trust](commands-and-modes.md#project-trust)).
 
-- **`[pancode:trust] <file> is untrusted; project <surface> ignored. Review with pancode config trust <surface>.`** (or **`is changed;`**): `<surface>` is `settings`, `hooks`, `safety`, `extensions`, or `plugins`. Run `pancode config trust <surface>` to inspect files and digest, approve with `pancode config trust <surface> --hash <sha256>`, then restart or reload (`/reload extensions`, `/reload hub`). `--revoke` removes approval.
-- **`project <surface> changed since review; inspect it again before approving`** (exit `1`): Re-run `pancode config trust <surface>` and approve the updated digest.
-- **`no readable project <surface> files to approve`** (exit `1`): File missing/unreadable or no project package installed yet.
-- **`hub list` shows `untrusted`, `invalid`, or `requires trust`**: In-session diagnostics report `project extensions are not trusted for this workspace and are not loaded; review with pancode config trust extensions` ([listing.ts](../../src/domains/extensions/listing.ts)) or `project plugins are not trusted for this workspace and are not loaded; review them with /trust in a session, or pancode config trust plugins in a shell and then /reload hub` ([state.ts](../../src/domains/plugins/state.ts)). Approve `.pancode/extensions/state.json` or `.pancode/plugins/state.json` with `/trust` in a session (**Trust all and restart**), or with `pancode config trust extensions|plugins` in a shell and then reload. Packages installed by `hub import`, `interop adopt`, `archive import`, `/archive import`, or skill install offers never auto-trust the workspace; hand-created `git worktree` directories never inherit trust.
-- **`usage: pancode config trust ...`** (exit `2`): Supply a valid surface and, for `--hash`, the full 64-hex SHA-256 digest.
-- **`credentials are not allowed in project settings; project value ignored`**: Move secrets to `pancode auth` or user settings.
-- **`a project may only tighten your own setting, which is <value>; project value ignored`** / **`a project may not turn a limit off; project value ignored`** / **`<setting> is set only in user settings; project value ignored`**: The project's file asks for less care than your own settings, or for something only you decide, such as `trustedUnmediated`. Change it in user `settings.yaml` if you want it (or pass `--autonomy` / session toggle for `safety.autonomy`), and take the line out of the project's file.
+| Message | Fix |
+| --- | --- |
+| `[pancode:trust] <file> is untrusted; project <surface> ignored. Review with pancode config trust <surface>.` | Approve it. `is changed` instead of `is untrusted` means the file was edited after you approved it. |
+| `project extensions are not trusted for this workspace and are not loaded; ...`, `project plugins are not trusted ...` | Approve `extensions` or `plugins`, then `/reload extensions` or `/reload hub`. Installing a package never approves the project. |
+| `project <surface> changed since review; inspect it again before approving` | The digest is old. Run `pancode config trust <surface>` again. |
+| `no readable project <surface> files to approve` | The project has no such file, or it cannot be read. |
+| `credentials are not allowed in project settings; project value ignored` | Store the key with `pancode auth login`. |
+| `a project may only tighten your own setting, which is <value>; project value ignored`, `a project may not turn a limit off; ...`, `<setting> is set only in user settings; ...` | Take the line out of the project file, or change your own `settings.yaml` ([What a project file may set](configuration-reference.md#what-a-project-file-may-set)). |
 
-## Policy, approval, and sandbox refusals
+## A tool call was refused
 
-Refused tool calls start with `Refused by PanCode policy`, `Refused by operator approval`, `Refused by MCP server policy`, or, when an operator had to approve and nobody was asked or answered, `Refused by rule <id>`, and print a `To allow it:` line ([denial.ts](../../src/domains/safety/denial.ts)). Within a turn, identical repeats of policy/MCP refusals are cached and denied without re-execution; attended operator refusals can re-prompt.
+A refusal starts with `Refused by <who>` and has a line `To allow it:`, which is the fix. Repeating the call unchanged in the same turn gives the same refusal, except after an operator's no, which asks again.
 
-| Message / Failure | Cause | Remediation |
-| --- | --- | --- |
-| `PanCode's safety judge blocked this <tool> call (rule <rule>): <reason>` | At `default` autonomy, safety judge saw no user authorization (reviews only operator messages + call). After `3` consecutive or `20` total blocks, the next call escalates to the operator; approving resets review. | Explicitly ask for the action in your prompt, or configure `safety.judge.environment` / `safety.judge.allow` in user settings ([Choosing an autonomy level](commands-and-modes.md#telling-the-safety-judge-about-your-environment)). |
-| Remedy reads `nothing within this run; it is the yolo floor, which holds at every autonomy level.` | Yolo floor hit (e.g., wiping `/`, `$HOME`, system trees, `mkfs`/`wipefs`, block-device writes, fork bombs, writing PanCode config, state or trust files, reading credential store). | Run manually outside PanCode if genuinely required. |
-| `<tool> blocked: no workspace snapshot` | Snapshot required to admit destructive action at `default` failed. | Fix the reported Git error, run manually, or set `safety.snapshots: off` (switches calls to ask). |
-| `The operator did not answer this <tool> approval within <n> s, so PanCode denied it automatically; the call did not run.` | Approval card timed out on `safety.unattendedAfterMs` (default `300000`, 5 minutes). | Raise `safety.unattendedAfterMs` (`0` disables timeout). Inspect with `/decisions`. |
-| `sandbox: this command could write only to <roots> ...` | Contained command wrote outside writable roots (`~/.cache`, `~/.npm` are read-only; sandbox sets `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`, `JUPYTER_CONFIG_DIR`, `IPYTHONDIR`, `MPLCONFIGDIR`). | Rerun with `unsandboxed: true` (safety-judge reviewed) or add writable path to `safety.scratchRoots` in user settings. |
-| `Operation not permitted` (EPERM) opening Unix sockets (Docker, `tsx`, X11/D-Bus, Python `forkserver`) | `safety.sandboxUnixSockets: block` blocks new Unix-domain sockets (`socketpair`, pipes, TCP remain open). | Rerun with `unsandboxed: true`, set Python multiprocessing to `spawn`, or set `safety.sandboxUnixSockets: owned` or `allow` in user settings. |
-| Empty `GITHUB_TOKEN`/`NPM_TOKEN` or blocked `.env`/keys in sandbox | Sandbox strips credential env vars by name/value and masks secret files (`.env.example` and unmodified tracked files stay readable). | Rerun with `unsandboxed: true` or whitelist specific vars in `safety.sandboxPassEnv` in user settings. |
-| `<tool> needs operator approval: git hooks or executable git config changed during this session` | Git hooks or executable git config changed mid-session; safety judge never auto-approves. | Inspect changed files/config; approve interactively or revert changes. |
-| `sandbox: the main-session sandbox is unavailable (<reason>); the command was not run` | Sandbox backend answered at admission but failed at spawn. | Check `shell sandbox` row in `pancode doctor`. |
-| `yolo is refused: PanCode runs as root outside a container, ...` | Effective UID `0` with no detected container (`run --autonomy yolo` exits `2`). | Run as non-root user, run in a container, or set `PANCODE_SANDBOXED=1` inside custom sandboxes. |
+| Message | Meaning and fix |
+| --- | --- |
+| `PanCode's safety judge blocked this <tool> call (rule <rule>): <reason>` | The judge found no request for this action in your own messages. Ask for it in plain words, or describe your setup in `safety.judge.environment` or `safety.judge.allow` ([how](commands-and-modes.md#telling-the-safety-judge-about-your-environment)). After 3 blocks in a row or 20 in total the next call asks you. |
+| `nothing within this run; it is the yolo floor, which holds at every autonomy level.` | No setting allows it, for example wiping a disk or your home. Run it yourself outside PanCode. |
+| `<tool> blocked: no workspace snapshot` | The call would discard work, and PanCode could not take the snapshot that undoes it. Fix the named cause. With `safety.snapshots: off` such calls ask instead. |
+| `The operator did not answer this <tool> approval within <n> s, so PanCode denied it automatically; the call did not run.` | Nobody answered the card within `safety.unattendedAfterMs` (`0` waits forever). Name the action in your prompt so the judge can decide. |
+| `<tool> needs operator approval: it could run git hooks or executable git config you have not accepted` | Hooks or git config changed. Look at the files it names, then approve. |
+| `yolo is refused: PanCode runs as root outside a container, ...` | Use a normal user or a container. `PANCODE_SANDBOXED=1` states that this process is already isolated. |
 
-## Cost shows "not measured" (pricing unknown)
+## A command fails inside the sandbox
 
-- **Cost omitted, `not measured`, or `$<amount> +?`**: Model call has no rate (no `connections[].pricing`, not a local-native runtime, not in the `pi-ai` catalog). Declare `connections[].pricing: free` or USD per million tokens; local-native runtimes report `$0.00 free (local-native)`, catalog entries report `~$<amount> est`.
-- **`Tracked spending` `$<amount> per session; unpriced usage is not covered`**: `safety.limits.sessionCostUsd` tracks priced spend only; unpriced calls never trip the ceiling.
-- **`no session ceiling` / `Session cost limit: none` / `ceiling none`**: `safety.limits.sessionCostUsd` is `0` (disables cap enforcement while still tracking usage).
-- **`budget_ceiling: session priced spend $<spent> reached the $<ceiling> ceiling; raise safety.limits.sessionCostUsd`** (`run` exits `4`): Raise `safety.limits.sessionCostUsd` or set `0` for uncapped.
-- **`settings.yaml failed validation:` `safety.limits.sessionCostUsd: expected a number of at least 0, got <val>` / `budget: ceiling must be >= 0`** ([budget.ts](../../src/domains/scheduling/budget.ts)): Set a non-negative number in `settings.yaml`.
+The failed command's result ends with a line that starts with `sandbox:`. Approving the call with `unsandboxed: true` runs it outside. What is writable, hidden and reachable stands in [Sandbox and safety](sandbox-and-safety.md#what-a-contained-command-may-do).
 
-## Headless runs and dispatched workers
+| Message or symptom | Fix |
+| --- | --- |
+| `sandbox: this command could write only to <roots> ...` | Add the folder to `safety.scratchRoots`. Tool caches such as `~/.cache` and `~/.npm` stay read-only; point the tool at the sandbox cache the message names. |
+| `sandbox: contained commands cannot create Unix-domain sockets ...`, or `Operation not permitted` from Docker, tmux, X11, `tsx` or Python's `forkserver` | Run it unsandboxed, or set `safety.sandboxUnixSockets` to `owned` or `allow`. |
+| `GITHUB_TOKEN`, `NPM_TOKEN` or a `.env` file is empty or missing | Credentials are hidden. Name the variable in `safety.sandboxPassEnv`, or run unsandboxed. |
+| `sandbox: the main-session sandbox is unavailable (<reason>); the command was not run` | See the `shell sandbox` row of `pancode doctor`. |
+| `shell sandbox` row says commands run uncontained | The host has no usable sandbox, on Linux usually no `bubblewrap` or no user namespaces. PanCode works and asks more often. |
 
-- **`pancode run cannot confirm permission requests; rerun interactively to approve this action.`**: Headless run hit an ask with no judge verdict (judge off, escalated, or operator-only action). State required actions explicitly in the task prompt, whitelist commands in approved `.pancode/safety.yaml`, run interactively, or run unconfined yolo (`--autonomy yolo` with `safety.yoloConfinement: unconfined` and `safety.yoloUnconfinedAccepted: true` in user settings) inside a container.
-- **`permission refusal limit reached: the worker ended after 3 refused commands with no approval route: ...`** (`run` exits `3`, outcome `failed/permission_required`): Whitelist needed commands in `.pancode/safety.yaml` + `pancode config trust safety`, adjust task, or run attended. See [Exit codes and output](exit-codes-and-output.md).
-- **`permission required for <tool> (<class>); fleet.permissions.mode=fail ends this run`**: Switch `fleet.permissions.mode` to `judge` (default) or `deny`, or adjust permissions.
-- **`pancode run: output token limit reached (stopReason=length)`** (exit `1`): Narrow task, lower reasoning effort, or raise output limit.
-- **`pancode run: [PanCode] the model spent its whole output budget thinking and stopped before acting or answering, twice in this turn.`** (exit `1`): The first such stop in a turn is retried once with a reminder and thinking one step lower where the route controls thinking. Lower `--thinking` or raise `chat.maxOutputTokens`.
-- **`pancode run: provider stream ended without an assistant response or terminal tool result`** (exit `1`): Probe the connection (`pancode connections --probe`) and retry.
-- **`pancode run: the agent recorded an explicit limitation; the task is incomplete`** (exit `1`): Read reported limitation and supply missing input/permissions. A `no-runner` limitation never raises it.
-- **`no model <id> on connection <connection>; available: ...`** and **`requested <a>, provider served <b>; the turn is refused`** (exit `1`, causes `model_unavailable` and `served_model_mismatch`). The connection's live model list does not contain the requested model, or the provider answered with a different one. Pick a listed model with `/model` or `--model`. Only cloud and subscription connections are checked; local and gateway connections, and a router id ending in `/auto`, are not.
-- **`pancode run: no-op: <N> tool calls were blocked without recovery and no write succeeded`** / **`no-op under --fail-on-noop`** (exit `1`): Resolve blocked call or pass `--turn-mode answer` for read-only Q&A tasks.
-- **`pancode run: <N> dispatched worker(s) did not deliver: <runId> (<agent>, <outcome>): <detail>`** (exit `1`, detail clipped to 600 chars): Inspect full settled record with `pancode fleet view <runId>` or `monitor(run_id="<id>", mode="record")`.
-- **`pancode run: timed out after <N>s (--timeout)`** (exit `124`): Increase `--timeout` or split the task.
-- **`worker_final_output_missing`** (`terminalReason: final_output_missing_no_repair`, [outcome.ts](../../src/domains/dispatch/outcome.ts)): Two paths trigger it: (1) the worker process exited **`1`** and logged `[worker] worker loop ended without a final assistant output (last role=<role>, stopReason=<reason>)` ([worker-runtime.ts](../../src/engine/worker-runtime.ts)); (2) the worker exited `0` without a sealed, durable final output, so the host failed the run with detail `worker loop ended without a sealed final assistant output` ([attempt-grade.ts](../../src/domains/dispatch/attempt-grade.ts)). Inspect settled run with `pancode fleet view <runId>`.
-- **`[worker] bulk output incomplete: <reason>`**: Worker failed writing stdout event frames (frame `> 4 MiB`, backlog `> 16 MiB`, write/drain failure) and exited nonzero. Check orchestrator for stalls; inspect settled run.
-- **`[worker] bulk evidence incomplete: <reason>`**: Orchestrator detected truncated/unparsable/overflowing worker event frames or unread stdout `> 1` s after exit; forces exit `1` and marks tool telemetry `partial`.
-- **`worker_turn_timeout` / `worker_output_cap_exhausted`**: Worker round exceeded `safety.limits.workerResponseTimeoutMs` or output token cap. Deterministic (no automatic retry or breaker penalty). Narrow task, raise `safety.limits.workerResponseTimeoutMs`, or change model.
-- **`result_contract_exhausted`**: Worker exhausted repair attempts without satisfying the result contract (`terminalReason: contract_exhausted_after_repair`). Deterministic (no retry). Simplify task or pick a stronger model.
-- **`result_contract_invalid`**: Worker finished, but host validator rejected result (`result contract failed: <reason>`). Classified `model-quality`, eligible for retry on another agent/model without connection breaker penalty. Inspect with `pancode fleet view <runId>`.
-- **`vram_capacity_fit_failure`**: Emitted when the model residency sink reports `will-not-fit` for the requested model/context allocation on the connection's endpoint. Choose a smaller quantization, reduce context size, or move to a higher-VRAM host.
-- **`loop_guard_tools_disabled_exhausted`**: Loop guard locked tools after repeated identical calls and asked for text-only synthesis, but the model kept emitting tool calls instead of text. Tighten prompt instructions or inspect tool failures.
+## Cost shows "not measured" or stops the session
 
-## Settings, connections, proxies, and skills
+| Message | Meaning and fix |
+| --- | --- |
+| `not measured`, or an amount with `+?` | No price is known for some calls. Set `connections[].pricing` to `free` or to USD per million tokens ([Pricing](configuration-and-connections.md#pricing-and-cost-provenance)). Calls without a price never count toward a limit. |
+| `budget_ceiling: session priced spend <spent> reached the <limit> ceiling; raise safety.limits.sessionCostUsd` (`run` exits 4) | Raise it; `0` means no limit. |
+| `budget_ceiling: this run's priced spend <spent> reached its --max-cost-usd <limit> cap` (exit 4) | Raise `--max-cost-usd`. |
 
-| Error / Symptom | Cause | Fix |
-| --- | --- | --- |
-| `unknown key` in `settings.yaml` | `settings.yaml` holds a key outside the current version-2 schema | Run `pancode doctor --fix` (`--fix --yes` non-interactively) to remove unknown keys, repair a key under `safety` yourself, and check valid keys in [Configuration reference](configuration-reference.md) and [Routes](configuration-and-connections.md#routes). |
-| `systemOne.engines.<name>.connection: connection '<id>' is not defined in connections` / absent `consult` | Missing connection definition, unrouted `routes.decide`, missing key, open breaker, or window overflow | Define the connection under `connections`, route `routes.decide` (`pancode systemone use <connection>` or `pancode routes set decide <connection>`), and inspect `pancode systemone status` and `pancode systemone check <connection> --live`. |
-| Judge screen never parks anything | Engine uses `generic` profile (no token probabilities), judge disabled, or no recent web/MCP result | Route `routes.decide` to a `systemone` connection with a non-`generic` `systemOne.engines` profile (such as `profile: jev`) ([Judge screen](system-one.md#judge-screen)). |
-| `Antigravity CLI answered Authentication required for this profile; sign in once in a terminal with: <command>` | `agy` profile has no sign-in, or sign-in expired before or mid-turn | Run the printed `agy ... --login` command in a terminal, then check `pancode doctor` (`connection <id>` reports passively whether the profile sign-in file is present). |
-| The PanCode window fails to start on Linux X11 with a missing shared library | Missing X11 keyboard library (`libxkbcommon.so.0`, `libxkbcommon-x11.so.0` or `libxcb-xkb.so.1`) | Install your distribution's `libxkbcommon-x11` and `libxcb-xkb` packages (for example `libxkbcommon-x11-0` and `libxcb-xkb1` on Debian/Ubuntu), or launch `pancode` directly in your terminal emulator. |
-| `safety.autonomy: expected one of default \| yolo, got "auto-edit"` (or `suggest`, `read-only`, `full-auto`) | `safety.autonomy` holds a value this build does not accept | Name the level you want: `pancode config set safety.autonomy default` (or `yolo`), or `pancode config unset safety.autonomy` for the built-in default. `pancode doctor --fix` leaves the value alone. |
-| `<arg> is a global option and must come before the subcommand: pancode <usage> <command> ...` (exit `2`) | `--api-key`, `--no-context-files`, or `-nc` placed after a subcommand (note: `--skill` and `--no-skills` work in either position on `run`) | Move `--api-key`/`--no-context-files`/`-nc` before the subcommand (`pancode --api-key <key> run ...`). |
-| `<flag> applies only to the interactive session, pancode run, and pancode acp; pancode <cmd> does not honor it.` / `--allow-tools, --deny-tools and --delegate-tools apply to the interactive session, pancode run, and pancode acp; pancode <cmd> does not honor them.` (exit `2`) | `--api-key`, `--no-context-files`/`-nc`, `--skill`, or `--no-skills` (first form), or `--allow-tools`/`--deny-tools`/`--delegate-tools` (second form), passed before a subcommand other than `run`/`acp` | Omit the flag for `<cmd>`, or run interactive / `run` / `acp`. |
-| `--autonomy before a subcommand applies to the interactive session only. For a headless turn use: pancode run --autonomy <level> "<task>"` (exit `2`) | `--autonomy` placed before a subcommand | Move `--autonomy <level>` *after* `run` (`pancode run --autonomy <level> "<task>"`). |
-| `--autonomy before a subcommand applies to the interactive session only; pass it after it: pancode acp --autonomy <level>` (exit `2`) | `--autonomy` placed before `acp` | Move it after `acp` (`pancode acp --autonomy default`). |
-| `--allow-tools, --deny-tools and --delegate-tools before a subcommand apply to the interactive session only; pass them after it: pancode <run\|acp> --allow-tools <names>` (exit `2`) | `--allow-tools`/`--deny-tools`/`--delegate-tools` placed before `run` or `acp` | Move them *after* `run` or `acp`. |
-| `--session-file applies to the interactive session only; start pancode without a subcommand.` (exit `2`) | Interactive-only startup flag used with a subcommand | Remove subcommand to run interactively, or drop the interactive-only flag. |
-| `no connection with id <id>` / `unknown connection or runtime: <id>` | Unknown connection ID in `settings.yaml` | Inspect with `pancode connections` or add via `pancode configure`. |
-| `context-window-unverified`: `This model's context window is unknown, so PanCode compacts at its token budget instead.` | Connection probe did not report window size; compaction uses `context.compaction.maxTokens` (default `400000`) | Probe loaded server (`pancode connections --probe`) or set `connections[].capabilities.contextWindow`. |
-| `Connection error. (through proxy <url>)` / `pancode: proxy variables ignored (<error>); requests go direct` | Request routed via `HTTPS_PROXY`/`HTTP_PROXY` (only `localhost`, `127.0.0.1`, `[::1]` bypass automatically) or malformed proxy URL | Fix proxy env vars or add host/CIDR to `NO_PROXY` (`NO_PROXY=*` disables proxy). Verify active routing via `pancode doctor` `proxy` row. |
-| `timed out after <ms>ms waiting for <path>.lock: held by pid <pid> on <host>; wait for it to finish or stop that process` (or `its owner pid <pid> on <host> is gone; delete <path>.lock`) | Another PanCode process holds the lock on a state file such as `credentials.yaml`. A `credentials.yaml` that is a symlink to a shared file is resolved first, so every home that links to it waits on the one lock beside the real file. | Wait for the named process, stop it, or delete the lock file once its owner is gone. |
-| `This route's free daily quota is used up.` / `This route's provider quota or credit limit is used up.`, with `Resets <time> UTC.` when the provider says when | The provider reported a daily, monthly or credit limit (OpenRouter `free-models-per-day`, Gemini free-tier daily quota, `insufficient_quota`, insufficient credits, a credit or key limit, a monthly usage limit). PanCode treats it as final: the turn is not retried and no other connection is tried, in a session, `pancode run` and a dispatched worker alike. A per-minute rate limit is not this; it is still retried | Keep working locally without the agent (run your scripts or notebooks yourself), wait for the reset, or choose another route with `/model`. PanCode never switches to a paid route on its own. Source: [quota-exhaustion.ts](../../src/core/quota-exhaustion.ts). |
-| `<provider>: <message>` after an OpenRouter error | OpenRouter relayed an error from the provider behind it; PanCode shows that provider's name and its own message, redacted and clipped, in place of OpenRouter's generic `Provider returned error` | Read the provider's message. A temporary upstream rate limit is retried as before. |
-| `Sign-in canceled` | OAuth flow dismissed in wizard | Rerun `pancode auth login <connection>` or `pancode configure`. |
+## pancode run fails
 
-## Telemetry, sessions, and local model servers
+Exit codes are in [Exit codes and output](exit-codes-and-output.md).
 
-- **`unsealed <path>: no bundle.json (live or never sealed)`** (`telemetry verify`, exit `1`): Process still live or crashed before sealing. Re-verify once exited; `pancode telemetry doctor` summarizes live vs sealed scopes.
-- **`failed <path>: <mismatch>`** (`telemetry verify` / `telemetry doctor`, exit `1`): Post-seal modification detected; treat scope as untrusted.
-- **`session was written by a newer PanCode (format version <N>, this build reads version 7): <path>. Upgrade pancode to resume this session.`**: The session was written or resumed by a newer PanCode. Upgrade, or resume the session with the newer version. ACP `session/load` returns the same text without the path as error `-32602` with `code: "session_format"`.
-- **`session metadata has an unsupported format version (expected 7, got <N>): <path>. Remove it with \`pancode session remove <id>\`.`**: The session uses a format version this build does not read. Other sessions in the project still list normally, and `pancode session remove <id>` deletes the unreadable session without parsing its ledger.
-- **`session ledger contains an unreadable entry (<cause>): <path>. Remove it with \`pancode session remove <id>\`.`**: One entry in `current.jsonl` does not match this build's schema. Listing surfaces still show the rest of the project and mark the broken session as unreadable; run `pancode session remove <id>` to delete it without parsing the ledger. ACP `session/load` and `session/resume` report the same reason and command without the path as `-32602` with `code: "session_unreadable"`.
-- **`the session recorded no working directory` / `no longer exists` / `is not a directory`** (`/resume`): Recorded path missing; pick **Continue here** or cancel.
-- **`Copy unconfirmed: <reasons>; OSC 52 sent` / `Sent to terminal clipboard (OSC 52)`**: Terminal clipboard integration used OSC 52 fallback (expected over non-X11 SSH). Locally on Linux, install `wl-copy`, `xclip`, or `xsel`, or enable X11 forwarding/OSC 52 in your terminal/multiplexer. Where a remote multiplexer or IDE daemon hides that the session is remote, set `PANCODE_CLIPBOARD_OSC52=1` so every copy also goes out as OSC 52; an unconfirmed copy then reads `Sent to terminal clipboard (OSC 52)`.
-- **LM Studio notices**:
-  - `LM Studio instance '<id>' is also loaded on <peers>`: Informational; footer and ledger show which LM Link peer served the request. Check via `pancode connections --probe`.
-  - `LM Studio resolved '<model>' to loaded instance '<instance>' on connection '<id>'.`: Informational; reused resident instance.
-  - `LM Studio connection '<id>' does not advertise model '<model>'. Resident instances: <ids or none>.`: Pick a listed model or add an explicit load profile.
-- **`400 model is already running`** (llama.cpp router): Another client loaded/kept slots active or router slot state is stale; inspect router slots before evicting.
+| Message | Fix |
+| --- | --- |
+| `pancode run cannot confirm permission requests; rerun interactively to approve this action.` | Nobody can answer in a headless run. Ask for the action in the task text, or run it in a session. |
+| `pancode run: output token limit reached (stopReason=length); generation incomplete. ...` | Narrow the task, lower `--thinking`, or raise `chat.maxOutputTokens`. |
+| `[PanCode] the model spent its whole output budget thinking and stopped before acting or answering, twice in this turn. ...` | Same. |
+| `pancode run: provider stream ended without an assistant response or terminal tool result` | Test the connection with `pancode connections --probe`, then run again. |
+| `pancode run: the agent recorded an explicit limitation; the task is incomplete` | Its answer says what it lacked. |
+| `pancode run: no-op: <N> tool calls were blocked without recovery and no write succeeded` | Remove the block. For a question that changes nothing, pass `--turn-mode answer`. |
+| `pancode run: <N> dispatched worker(s) did not deliver: <runId> (<agent>, <outcome>): <detail>` | `pancode fleet view <runId>`. |
+| `pancode run: timed out after <N>s (--timeout)` (exit 124) | Raise `--timeout` or split the task. |
+| `<flag> is a global option and must come before the subcommand: pancode <flag> <command> ...` (exit 2) | Move it: `pancode --api-key <key> run ...`. The opposite holds for `--autonomy`, `--allow-tools`, `--deny-tools` and `--delegate-tools`, which stand after `run` or `acp`. |
 
-## Reading a cold cache
+## A dispatched worker fails
 
-Use `/context` to inspect cache hit telemetry, compiled-prompt reuse, and prefill timing. If PanCode knows why the prefix went cold, `/context` displays it (e.g., `prompt read again after trimmed tool output (reuse measured separately)`).
+`pancode fleet view <runId>` shows the record. These outcome codes are final and are not retried by themselves, except where the row says so; more codes are in [Exit codes and output](exit-codes-and-output.md#worker-failure-outcomes-exit-1-no-automatic-retry).
 
-For finished runs, inspect `current.jsonl` under the session store (`pancode paths`): check `promptCache.expectedColdReasons` (`working_set_evict`, `compaction`, `dispatch`, `residency`, `thinking_change`, `tool_surface_change`, `prompt_recompiled`, `system_prompt_changed`, `background_memory`, `model_changed`, `transport_reset`, `input_changed`, `tool_choice_change`, `observation_aging`, `step_checkpoint`), `promptCache.backendVerdict`, and `promptCache.backend`. Run summaries via:
+| Code or message | Meaning and fix |
+| --- | --- |
+| `permission refusal limit reached: the worker ended after 3 refused commands with no approval route: ...` | It kept proposing commands nobody may approve. Change the task, or allow the commands in the project's `.pancode/safety.yaml`. |
+| `permission required for <tool> (<class>); fleet.permissions.mode=fail ends this run` | Set `fleet.permissions.mode` to `judge` (the default) or `deny`. |
+| `worker_turn_timeout` | One reply took longer than `safety.limits.workerResponseTimeoutMs`. Raise it or use a faster model. |
+| `worker_output_cap_exhausted` | One reply hit the output limit. Narrow the task. |
+| `result_contract_exhausted` | The worker could not produce the required result format. Use a stronger model. |
+| `result_contract_invalid` | The result was rejected (`result contract failed: <reason>`). It may be tried again on another model. |
+| `worker_final_output_missing` | The worker ended without a final answer. |
+| `loop_guard_tools_disabled_exhausted` | It repeated the same calls, lost its tools, and still wrote no answer. |
+| `vram_capacity_fit_failure` | The model and context do not fit the server's memory. Use a smaller quantization or context. |
+| `[worker] bulk output incomplete: <reason>`, `[worker] bulk evidence incomplete: <reason>` | Output between worker and host was lost, so its tool record has a gap. Run it again. |
 
-```bash
-pancode doctor
-pancode telemetry cache <session>
-pancode usage report
-```
+## Session and file errors
 
-If compiled prompts were identical yet the backend missed cache, check:
-1. **Server lifetime and sleep settings**: a restart, unload, or router sleep can discard resident cache state.
-2. **Idle-slot caching & slow hits**: cache hits can still show long time-to-first-token while restoring slots from host memory or queuing behind another request; llama.cpp routers can toggle idle-slot caching with `--no-cache-idle-slots` / `cache-idle-slots = false`.
-3. **Hybrid/recurrent models**: recurrent-state models may reprocess from a context checkpoint when earlier history changes; check serving checkpoint settings.
-4. **Concurrent traffic / residency swaps / prompt identity**: compare `pancode connections --probe` slot availability, router model residency, and `promptHash`/`toolSignature` across `context.snapshotted` records.
+| Message | Fix |
+| --- | --- |
+| `session was written by a newer PanCode (format version <N>, this build reads version 7)` | Upgrade PanCode. |
+| `session metadata has an unsupported format version (expected 7, got <N>)`, `session ledger contains an unreadable entry (<cause>)` | This build cannot read that session; others are not affected. `pancode session remove <id>` deletes it. |
+| `the session's working directory no longer exists`, `the session recorded no working directory` | **Continue here** resumes it in the current folder. |
+| `timed out after <ms>ms waiting for <file>.lock: held by pid <pid> on <host>; ...` | Another PanCode process holds the file. Wait for it or stop it; delete the lock only when the message says the owner is gone. |
+| `unsealed <path>: no bundle.json (live or never sealed)` | The session or run still runs, or crashed. |
+| `failed <path>: <mismatch>` | The telemetry was changed after it was sealed. Do not rely on it. |
+| `Report sharing is turned off in this build.` | See [Share with the maintainers](#share-with-the-maintainers). |
+
+## Copy does not reach the clipboard
+
+`Copy unconfirmed: <reasons>; OSC 52 sent` means no local clipboard program took the text and PanCode asked the terminal instead. On Linux install `wl-copy`, `xclip` or `xsel`. Over SSH allow OSC 52 in your terminal and multiplexer; when PanCode does not notice that it is remote, set `PANCODE_CLIPBOARD_OSC52=1`.
+
+## The next reply is slow: cold prompt cache
+
+`next reply may be slower: the whole prompt is read again after <reason>` means the provider's prompt cache no longer fits this prompt. Reasons are a model, thinking, tool list or system prompt change, a compaction, trimmed tool output, or a model reload. `/context` shows it for the session and `pancode telemetry cache <session>` for each call.
+
+When PanCode names no reason and the cache still misses, look at the server: a restart, unload or sleep, another client using its slots, or a model that cannot reuse part of a prompt. [Provider cache matrix](../architecture/provider-cache-matrix.md) says what each provider keeps.
 
 ## A TUI that stops answering the keyboard
 
-Interactive sessions buffer the last `256` input-ingress events and `256` committed stdout frames in memory, writing `<stateDir>/input-wedge/<ISO timestamp>-<pid>.json` on `SIGTERM` (keeps newest `5` dumps):
-- `classification`: `input-not-committed` (renderer stuck), `no-input-recorded` (stdin reader stuck), `input-committed` (pipeline moving; check `msSinceLastInputIngress`, `msSinceLastCommittedFrame`, `inputIngress`, `frames`).
-- Full live trace: `PANCODE_RENDER_TRACE=/path/to/trace.jsonl` (takes a file path, not `1`).
+End the process with `kill <pid>` (SIGTERM). PanCode then writes `<state>/input-wedge/<time>-<pid>.json` and keeps the newest five. Its `classification` says what stopped: `no-input-recorded` means no key arrived, `input-not-committed` means keys arrived and no frame showed them, `input-committed` means neither was stuck. For a full trace start with `PANCODE_RENDER_TRACE=/path/to/trace.jsonl`.
 
 ## Report a problem to the maintainers
 
-`/report` (TUI/ACP/desktop) and `pancode report` (shell) draft bugs, features, or questions for `github.com/panmorphic/pancode` (`--dry-run` previews locally without network calls):
+`/report` in a session and `pancode report` in a shell file a bug, a feature request or a question at github.com/panmorphic/pancode. You see the exact text first and nothing is sent until you choose send.
 
-- **Draft & mask**: `/report bug|feature|question [summary]` or `pancode report ... [--title <text>] [--body-file <file>] [--last|--session <id>]`; `--body-file -` reads stdin. Masks local paths, external URLs, user/host/repo/branch/remote/connection names, emails, IPs, and process API keys; refuses send (even `--yes`) if unmasked identifiers or hidden control characters remain.
-- **Confirm, batch review & exit codes**: TUI single-draft review sends only on `s` (`e` edits, `m` toggles masks, `f` then `d` forgets an unsent draft; `Enter` and `f` are inert on the forget confirmation step). `/report send` also accepts multiple draft ids (`/report send <id1> <id2> ...`), `--all`, `all`, or bare `/report send` to review and send all unsent drafts in one batch overlay: `Space` toggles whether each draft is included, `v` views the full body, `e` edits in `$EDITOR`, `m` toggles masks, `f` then `d` forgets a draft, and `Enter` moves to the send screen, where `c` toggles release-note credit, `r` toggles daily reply checks, and only explicit `s` sends the selected drafts sequentially (`Enter` is inert on send and forget). On ACP and desktop text surfaces, `/report send <id>`, `/report send <id1> <id2> ...`, or `/report send --all` previews any unshown or changed drafts first and requires a matching `/report send` command to send (`--comment <n>` and `--new` apply to one draft id at a time). In a shell, `pancode report send <id...> | --all` previews and sends drafts after a single confirmation: `--all` sends all pending drafts in chronological order (`createdAt`, then `id`), while explicitly supplied report ids preserve the order given on the command line (drafts in state `sending` are skipped and must be checked individually with `pancode report send <id>`). Shell requires terminal confirm or `--yes` (`2` on usage / non-TTY without `--yes`, `0` sent/opened/previewed, `1` send error/refused bundle). Signed-in `gh` checks duplicates (`--on-duplicate comment|new|stop`; `stop` saves draft and exits `3`; a closed match with a newer release out suggests upgrading first and also exits `3`); without `gh`, opens browser URL or writes local file. `--credit` requests release-note credit. Security issues use `/report security` or `pancode report security`.
-- **Manage & replies**: `/report status`, `/report forget <id>`, and `pancode report status [--refresh] [--json]|show <id> [--bundle]|send <id...> | --all|forget <id>|sweep|selftest|security`. Reply checks (`--reply-check` / `r`) run `<= 1/day` via `gh` for open reports `< 90` days old (off in CI or `PANCODE_UPDATE_CHECK=0` / `NO_UPDATE_NOTIFIER`).
-- **Diagnostic bundle**: `--bundle mechanics --consent debug|dataset` (`--last`/`--session <id>`, `--transcript [N]` default `3` max `10`, `--with-tool-output`, `--anonymize-models`). Stored mode `0600` in `<stateDir>/reports/bundles/`, auto-deleted `30` days after send (or immediately via `forget <id>`). `pancode report selftest [--session <id>]` verifies zero leaks. The leak check refuses paths, remotes, private names and install tokens, and matches the workspace path exactly; product vocabulary (shipped runtime ids such as `copilot`, settings field names, billing providers) is never taken as an identity name; dataset builds (`scripts/maint/report-dataset.ts`) require `dataset` consent (`>= 20` traces, re-keyed, `2000-01-01` epoch).
-- **Agent limits & multi-ticket drafting**: The `report` tool supports `action="draft"` (callable multiple times in one turn, once per distinct PanCode issue), `action="status"`, `action="review"` (taking `draft_id`, `draft_ids`, or omitting both to queue all unsent drafts from this session), and `action="offer"`. Up to `8` unsent agent drafts per session and `12` unsent agent drafts per install are kept (control chars stripped); once a cap is reached, no new draft is written until the operator sends or forgets existing drafts. Multiple drafts saved during one turn (or queued by `action="review"`) accumulate in arrival order and open together in the TUI batch review overlay once the turn settles, falling back to a `/report send <id>` or `/report send all` notice when an approval, modal, composer text, queued turn, or unattended yolo takes precedence. The agent **never** sends (`--yes`, non-TTY, and `--json` are refused on agent drafts and tool shells). `action="status"` lists only reports from the current session (up to `15` rows, capped under `3500` bytes, returning only `id`, `state`, `kind`, `title`, and optional `url` with no draft bodies, secrets, or local paths). `action="review"` queues operator review only for unsent drafts owned by the current session on an attended interactive surface (headless and ACP surfaces have no interactive review overlay, so `review` returns `queued: false` and directs the operator to `pancode report send <id...>` or `pancode report forget <id>` in a terminal). The operator sends agent drafts from the TUI single or batch review overlay, from `pancode report send <id...> | --all` in a terminal, or with `Send report` after `Review` in the desktop app's General settings; ACP's `/report send` (single or batch) refuses agent drafts.
-- **Crashes & offers**: Crashes write `<stateDir>/reports/crashes/` (`settings.yaml` validation excluded); headless faults print `pancode: this looks like a PanCode fault; ...` to `stderr` (unless CI, `--output-format json|stream-json`, `report.offers: off`). Report offers fire `<= 1/session` and `<= 1/week`, never in first session, mid-turn, or unattended yolo (2 min idle), and lapse after 2 min (`REPORT_OFFER_TAKE_MS`) or session change (`report.offers: off` disables; [offers.ts](../../src/domains/report/offers.ts), [extension.ts](../../src/domains/report/extension.ts)).
+```bash
+pancode report bug --last         # with what PanCode observed in the newest session here
+pancode report bug --dry-run      # preview only, no network
+pancode report status             # what this machine stored
+pancode report send <id>          # send a saved draft; --all sends every draft
+pancode report security           # security problems go to a private advisory
+```
+
+- **Masked:** paths, addresses, emails, keys and the names of your user, host, repository, branch and connections. Sending is refused while one is still in the text.
+- **Sending** uses your signed-in `gh`, which also looks for duplicates; without `gh`, PanCode opens the browser or writes a file. In the session's review `s` sends, `e` edits, `m` masks and `f` then `d` deletes a draft; Enter never sends.
+- **Drafts by the agent:** the agent can draft, at most 8 unsent per session and 12 per install, and can never send. You send them from `/report send` or `pancode report send <id>`; in ACP clients `/report send` refuses agent drafts.
+- **Offers:** PanCode suggests a report at most once per session and once a week. `report.offers: off` stops it.
+- **Exit codes:** 0 done, 1 failed, 2 wrong usage or no terminal and no `--yes`, 3 a duplicate or a newer release was found and the draft was saved.
+
+A diagnostic bundle (`--bundle mechanics --consent debug`) adds the session's telemetry. It stays on this machine: `pancode report show <id> --bundle` prints it.
 
 ### Share with the maintainers
 
-Report sharing is turned off in this build. `pancode report ... --share`, `pancode report send <id> --share` and `pancode telemetry share --send` upload nothing: each prints `Report sharing is turned off in this build.` and exits `2`. A diagnostic bundle and a telemetry share archive stay on this machine.
+Sharing is turned off in this build. `pancode report ... --share`, `pancode report send <id> --share` and `pancode telemetry share --send` upload nothing, print `Report sharing is turned off in this build.` and exit 2.
 
-Diagnostic bundles kept on this machine are deleted with:
-
-```bash
-pancode report forget <id>
-pancode report sweep
-```
-
-- **Deletion**: `report forget <id>` deletes a report's local draft and bundle, or only the bundle of a report already sent; it never withdraws the public issue, which you edit or close on GitHub. `report sweep` deletes now every bundle sent `30` days ago or withdrawn, and names them; the same sweep runs first whenever `report` composes, sends or forgets. `dataset` consent cannot be recalled once published.
-
-## Diagnostic Commands
-
-| Check | Command |
-| --- | --- |
-| System & workspace health (add `--fix` for safe repairs) | `pancode doctor [--fix]` |
-| Endpoint reachability & auth probes | `pancode connections --probe` |
-| Full settled run ledger, display feed & diagnostic text | `pancode fleet view <runId>` |
-| Session model calls, stop reasons & cold-cache breakdown | `pancode telemetry calls <session>`, `why-stopped <session>`, `cache <session>` |
-| Verify sealed telemetry integrity | `pancode telemetry verify <scope-dir>`, `pancode telemetry doctor`, `pancode fleet verify <runId> --json` |
+`pancode report forget <id>` deletes a local draft and its bundle; it does not withdraw a public issue. `pancode report sweep` deletes the bundles sent or saved 30 days ago, or withdrawn, which also happens by itself when you use `report`.
