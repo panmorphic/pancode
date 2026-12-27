@@ -705,41 +705,6 @@ const ATTACH_TASK_OUTPUTS_MAX = 16;
 const ATTACH_TASK_MAIL_ROWS_MAX = 128;
 const ATTACH_TASK_BOARD_ROWS_MAX = 100;
 
-const ATTACH_TASKS_KEYS: ReadonlySet<string> = new Set(["assigned", "held", "activeTool", "plan", "operatorTasks"]);
-const ATTACH_ACTIVE_TOOL_KEYS: ReadonlySet<string> = new Set(["tool", "startedAt", "lastOutputAt", "bytes", "others"]);
-const ATTACH_MAIL_TASK_KEYS: ReadonlySet<string> = new Set([
-	"taskId",
-	"title",
-	"state",
-	"assigner",
-	"assignee",
-	"dependsOn",
-	"deadlineAt",
-	"note",
-	"assignmentNote",
-	"acceptance",
-	"role",
-	"updatedAt",
-]);
-const ATTACH_PLAN_KEYS: ReadonlySet<string> = new Set(["title", "tasks"]);
-const ATTACH_PLAN_TASK_KEYS: ReadonlySet<string> = new Set(["id", "title", "status", "origin", "reason"]);
-const ATTACH_OPERATOR_TASK_KEYS: ReadonlySet<string> = new Set([
-	"id",
-	"title",
-	"status",
-	"blockedReason",
-	"evidence",
-	"expectedOutputs",
-	"verificationChecks",
-]);
-
-function hasOnlyAllowedKeys(record: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
-	for (const key of Object.keys(record)) {
-		if (!allowed.has(key)) return false;
-	}
-	return true;
-}
-
 function clipTaskText(text: string, max: number): string {
 	return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
 }
@@ -986,7 +951,7 @@ export function mergeAttachTasks(
 }
 
 function isValidAttachActiveTool(value: unknown): value is AttachActiveTool {
-	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_ACTIVE_TOOL_KEYS)) return false;
+	if (!isRecord(value)) return false;
 	if (typeof value.tool !== "string" || value.tool.length === 0 || value.tool.length > ATTACH_TASK_ID_MAX) return false;
 	if (typeof value.startedAt !== "number" || !Number.isSafeInteger(value.startedAt) || value.startedAt <= 0)
 		return false;
@@ -1002,7 +967,7 @@ function isValidAttachActiveTool(value: unknown): value is AttachActiveTool {
 }
 
 function isValidAttachMailTaskDetail(value: unknown): value is AttachMailTaskDetail {
-	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_MAIL_TASK_KEYS)) return false;
+	if (!isRecord(value)) return false;
 	if (typeof value.taskId !== "string" || value.taskId.length === 0 || value.taskId.length > ATTACH_TASK_ID_MAX)
 		return false;
 	if (typeof value.title !== "string" || value.title.length === 0 || value.title.length > ATTACH_TASK_TITLE_MAX)
@@ -1053,7 +1018,7 @@ function isValidAttachMailTaskDetail(value: unknown): value is AttachMailTaskDet
 }
 
 function isValidAttachPlanTaskDetail(value: unknown): value is AttachPlanTaskDetail {
-	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_PLAN_TASK_KEYS)) return false;
+	if (!isRecord(value)) return false;
 	if (
 		value.id !== undefined &&
 		(typeof value.id !== "string" || value.id.length === 0 || value.id.length > ATTACH_TASK_ID_MAX)
@@ -1073,7 +1038,7 @@ function isValidAttachPlanTaskDetail(value: unknown): value is AttachPlanTaskDet
 }
 
 function isValidAttachOperatorTaskDetail(value: unknown): value is AttachOperatorTaskDetail {
-	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_OPERATOR_TASK_KEYS)) return false;
+	if (!isRecord(value)) return false;
 	if (
 		value.id !== undefined &&
 		(typeof value.id !== "string" || value.id.length === 0 || value.id.length > ATTACH_TASK_ID_MAX)
@@ -1112,7 +1077,7 @@ function isValidAttachOperatorTaskDetail(value: unknown): value is AttachOperato
 }
 
 function isValidAttachTasks(value: unknown): value is AttachTasks {
-	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_TASKS_KEYS)) return false;
+	if (!isRecord(value)) return false;
 	if (
 		value.assigned !== undefined &&
 		(!Array.isArray(value.assigned) ||
@@ -1130,7 +1095,7 @@ function isValidAttachTasks(value: unknown): value is AttachTasks {
 	if (value.activeTool !== undefined && value.activeTool !== null && !isValidAttachActiveTool(value.activeTool))
 		return false;
 	if (value.plan !== undefined && value.plan !== null) {
-		if (!isRecord(value.plan) || !hasOnlyAllowedKeys(value.plan, ATTACH_PLAN_KEYS)) return false;
+		if (!isRecord(value.plan)) return false;
 		if (typeof value.plan.title !== "string" || value.plan.title.length > ATTACH_TASK_TITLE_MAX) return false;
 		if (
 			!Array.isArray(value.plan.tasks) ||
@@ -1172,7 +1137,10 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"bye",
 ]);
 
-/** Parse one host line on the client side; null for anything this client does not understand. */
+/**
+ * Parse one host line on the client side; null for anything this client does not understand. A field it does not know is
+ * ignored, so a newer host may add one.
+ */
 export function parseAttachEvent(line: string): AttachServerEvent | null {
 	let value: unknown;
 	try {

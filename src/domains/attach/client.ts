@@ -409,7 +409,9 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 				view.lastRenderedPhase = event.status.phase;
 				return [`status: ${event.status.phase}`];
 			}
-			const digest = JSON.stringify(event.status.tasks);
+			// Compared as printed, so a field this client does not know never prints the same tasks again.
+			const details = taskDetailLines(event.status.tasks);
+			const digest = details.join("\n");
 			const prevDigest = view.lastRenderedTasksDigest;
 			const tasksChanged = prevDigest !== digest;
 			const lines: string[] = [];
@@ -419,9 +421,8 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			view.lastRenderedPhase = event.status.phase;
 			if (tasksChanged) {
 				view.lastRenderedTasksDigest = digest;
-				const details = taskDetailLines(event.status.tasks);
 				if (details.length > 0) lines.push(...details);
-				else if (prevDigest !== null && prevDigest !== "{}") lines.push("  tasks: (none)");
+				else if (prevDigest) lines.push("  tasks: (none)");
 			}
 			return lines;
 		}
