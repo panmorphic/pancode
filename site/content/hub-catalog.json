@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "b24f227af5ef160b9e974c62afc64f2a0ed2ec0c4b204ca92edc935dda6707f3",
+		"sha256": "a889079074e7d9cfadd570fcdd4af9b7f11b547f0b2824815b68e7b465c54c9d",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -1651,7 +1651,7 @@
 			"kind": "skill",
 			"name": "panvoice",
 			"publisher": "pancode",
-			"version": "0.1.4",
+			"version": "0.1.5",
 			"description": "Puts a PanCode session on the operator's phone with PanVoice: installs the daemon, opens the phone line with /attach pair, and explains what a call can do, including which approvals a spoken yes may answer. Not for building a voice client; read references/attach-line.md for the attach wire.",
 			"domain": "communications",
 			"lineage": {
@@ -1668,7 +1668,7 @@
 					"name": "panvoice"
 				}
 			],
-			"sha256": "ba93c7da3a2d6377360e5fc7d24cb522cd94e092ec997b7df70900c83a760c0b",
+			"sha256": "d3c77c8b4ffa9df1998772a62e9346a911f669e315e72fb10e4e5d8b4a81ccc7",
 			"install": "pancode hub install skill:panvoice"
 		},
 		{

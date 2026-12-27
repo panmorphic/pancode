@@ -23,19 +23,6 @@ import type { SessionControlDenialCode, SessionControlView } from "../../core/vi
 
 export const ATTACH_PROTOCOL_VERSION = 2;
 
-/**
- * The client label PanVoice attaches with. Its `say` turns are answered in
- * Panos's voice register, as every `ask` is; `brief` is written for the ear
- * whoever asks.
- */
-const ATTACH_VOICE_LABEL = "panvoice";
-export type AttachRegister = "voice" | "text";
-
-/** The register Panos answers a client's `say` or `ask` in. */
-export function attachRegister(command: "say" | "ask", label: string | undefined): AttachRegister {
-	return command === "ask" || label === ATTACH_VOICE_LABEL ? "voice" : "text";
-}
-
 /** observer watches; approver also answers the approval card; pair also speaks into the session. */
 export const ATTACH_ROLES = ["observer", "approver", "pair"] as const;
 export type AttachRole = (typeof ATTACH_ROLES)[number];
@@ -399,9 +386,10 @@ export type AttachLiveEvent = Extract<
 
 /**
  * Commands a client sends. Nothing else is accepted. Includes `ask` (a side
- * question that never enters the transcript; approver and pair), `talk` (the
- * operator's words to the comms manager, which answers beside the main loop or
- * steers it; approver and pair) and `talk.cancel` (stops that reply; a finished
+ * question that never enters the transcript, answered for the ear; approver
+ * and pair), `talk` (the operator's words to the comms manager, which answers
+ * beside the main loop or steers it, for the ear when `channel` is `voice`;
+ * approver and pair) and `talk.cancel` (stops that reply; a finished
  * or unknown id is ignored), `reply` (answers an open `ask_user` question;
  * approver and pair), `page.ack` (acknowledges a pending `page`; approver and
  * pair), `interrupt` (the terminal's interrupt, refused where it refuses; pair)

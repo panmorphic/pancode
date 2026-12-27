@@ -55,7 +55,6 @@ import type {
 import {
 	attachApprovalView,
 	attachQuestionView,
-	attachRegister,
 	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "../domains/attach/protocol.js";
@@ -762,13 +761,12 @@ function buildAttachSessionPort(input: {
 				.answerOnScreen(requestId, answers, { answeredBy: `attach:${by.clientId}` }) ?? {
 				status: "stale",
 			},
-		say: (text, by) => input.say(text, by, attachRegister("say", by.label) === "voice"),
-		ask: async (question, by, signal) => {
+		say: (text, by) => input.say(text, by, false),
+		ask: async (question, _by, signal) => {
 			if (asking) return { status: "refused", reason: "a side question is already being answered; ask again in a moment" };
 			asking = true;
 			try {
-				const text = attachRegister("ask", by.label) === "voice" ? withVoiceRegister(question) : question;
-				const answer = await input.deps.chat.askSideQuestion(text, { signal, thinkingLevel: "off" });
+				const answer = await input.deps.chat.askSideQuestion(withVoiceRegister(question), { signal, thinkingLevel: "off" });
 				return projectAsideAnswer(answer, (line) => input.notify("warn", line));
 			} finally {
 				asking = false;
@@ -857,7 +855,7 @@ function createAttachComms(input: {
 		steer: (instruction, by, channel) =>
 			looksLikeSlashCommand(instruction)
 				? { status: "refused", detail: "slash commands stay with the host operator" }
-				: input.say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice"),
+				: input.say(instruction, by, channel === "voice"),
 	});
 }
 

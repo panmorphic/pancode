@@ -206,7 +206,7 @@
 			"name": "panvoice",
 			"source": "./hub/packs/skills/workflow/panvoice",
 			"description": "Puts a PanCode session on the operator's phone with PanVoice: installs the daemon, opens the phone line with /attach pair, and explains what a call can do, including which approvals a spoken yes may answer. Not for building a voice client; read references/attach-line.md for the attach wire.",
-			"version": "0.1.4",
+			"version": "0.1.5",
 			"category": "communications",
 			"license": "LicenseRef-Panmorphic-1.0"
 		},

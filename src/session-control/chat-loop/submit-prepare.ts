@@ -17,7 +17,6 @@ import {
 	turnScopeGuidance,
 } from "../../core/turn-constraints.js";
 import { stepCheckpointApplies } from "../../domains/context/fold/contract.js";
-import { voiceRegisterForOrigin } from "../../domains/prompts/index.js";
 import { acceptsImageInput } from "../../domains/providers/index.js";
 import { newestPromptCompile } from "../../domains/session/prompt-manifest.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
@@ -560,12 +559,10 @@ export async function prepareSubmittedTurn(
 	// ensureSessionPrompt below has compared the live inputs (#423).
 	// Pinned extension blocks and the scope's argument shapes are read
 	// then too, after any compaction, and go only when the context lacks them.
-	const voiceRegister = voiceRegisterForOrigin(options.origin, text);
 	const reminderProjection = middleware.takePendingReminderProjection(() => {
 		const framed = hostFramedTexts(agentRuntime.agent.state.messages);
 		return [
 			turnScope,
-			...(voiceRegister.length > 0 ? [voiceRegister] : []),
 			...hostSkills.map((load) => load.body),
 			undeliveredBlock(scopeShapes, framed),
 			context.sessionPromptDelta(),
