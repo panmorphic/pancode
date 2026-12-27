@@ -88,7 +88,6 @@ async function test(directory, { tiers, withSmoke }) {
 	rmSync(join(root, "dist"), { recursive: true, force: true });
 	execFileSync("tar", ["-xzf", tarball, "--strip-components=1", "-C", root, "package/dist"]);
 	writeFileSync(join(root, "dist", "metafile-esm.json"), readFileSync(join(directory, "metafile-esm.json")));
-	process.env.PANCODE_RELEASE_TARBALL = tarball;
 	const tools = await useSearchTools();
 	const compileCache = process.env.NODE_COMPILE_CACHE
 		? null
