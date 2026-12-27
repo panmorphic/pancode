@@ -11,8 +11,8 @@ import {
 	latestOperatorUndoable,
 	loadMemoryRecords,
 	proposeTaskBankPromotion,
+	readLessonUse,
 	readMemoryDecisions,
-	readRecallUseLedger,
 	rejectMemoryRecord,
 	undoForget,
 } from "../../domains/memory/index.js";
@@ -28,7 +28,6 @@ export function createMemoryOpener(
 		| "getTaskMemoryStatus"
 		| "dataDir"
 		| "notify"
-		| "stateDir"
 		| "getSessionMeta"
 		| "tui"
 		| "getSettings"
@@ -54,8 +53,8 @@ export function createMemoryOpener(
 				"memory:durable-read",
 			);
 		}
-		let recallUse = readRecallUseLedger(deps.stateDir).records;
-		let recallReadAt = performance.now();
+		let lessonUse = readLessonUse(deps.dataDir);
+		let useReadAt = performance.now();
 		// Resolving the repository identity walks ancestor `.git` metadata synchronously;
 		// cache by cwd instead of walking the filesystem on every render and keypress.
 		let cachedRepo: { cwd: string; identity: MemoryRepositoryIdentity | null } | null = null;
@@ -121,13 +120,13 @@ export function createMemoryOpener(
 				},
 				activeAgent: () => null,
 				getDecisions: () => decisions,
-				recallUse: () => {
-					// The observer rewrites the ledger as each turn settles; one bounded read per refresh, as for records.
-					if (performance.now() - recallReadAt >= 1000) {
-						recallReadAt = performance.now();
-						recallUse = readRecallUseLedger(deps.stateDir).records;
+				lessonUse: () => {
+					// The running session writes these as it goes; one bounded read per refresh, as for records.
+					if (performance.now() - useReadAt >= 1000) {
+						useReadAt = performance.now();
+						lessonUse = readLessonUse(deps.dataDir);
 					}
-					return recallUse;
+					return lessonUse;
 				},
 				deliveryRefusal,
 				onClose: deps.closeOverlay,

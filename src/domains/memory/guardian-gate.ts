@@ -82,17 +82,6 @@ export interface MemoryGateOutcome {
 	demoted: MemoryRecord[];
 	/** Ids named by an observation that the store no longer holds. */
 	missing: string[];
-	/**
-	 * Each observation as recorded: the record's claim revision after it, and whether an operator decided the record.
-	 * Delivery's unsettled-session ledger is fed from this; the record itself carries nothing more.
-	 */
-	observed: Array<{
-		memoryId: string;
-		sessionId: string;
-		kind: MemoryObservationKind;
-		revision: string;
-		operator: boolean;
-	}>;
 }
 
 /**
@@ -234,21 +223,16 @@ export function applyMemoryGate(
 }
 
 /**
- * Add one observation to a record already cloned for this mutation. A delivery
- * is counted; a verdict joins the window scoped to the record's current
- * revision, once per session, kind and revision, and the window keeps its
- * newest contradiction however many verdicts follow it.
+ * Add one verdict to a record already cloned for this mutation. It joins the
+ * window scoped to the record's current revision, once per session, kind and
+ * revision, and the window keeps its newest contradiction however many
+ * verdicts follow it.
  */
 export function observeMemoryRecord(
 	record: MemoryRecord,
 	input: { sessionId: string; kind: MemoryObservationKind } & MemoryVerdictScope,
 	at: string,
 ): void {
-	if (input.kind === "delivered") {
-		record.deliveredCount = (record.deliveredCount ?? 0) + 1;
-		if (record.lastDeliveredAt === undefined || at > record.lastDeliveredAt) record.lastDeliveredAt = at;
-		return;
-	}
 	const revision = memoryRevision(record);
 	const seen = (record.observations ?? []).some(
 		(item) => item.sessionId === input.sessionId && item.kind === input.kind && item.revision === revision,
@@ -341,7 +325,7 @@ export async function recordMemoryObservations(
 	now: Date = new Date(),
 	options: MemoryMutationOptions = {},
 ): Promise<MemoryGateOutcome> {
-	const outcome: MemoryGateOutcome = { approved: [], demoted: [], missing: [], observed: [] };
+	const outcome: MemoryGateOutcome = { approved: [], demoted: [], missing: [] };
 	if (inputs.length === 0) return outcome;
 	const at = now.toISOString();
 	return mutateMemoryRecords(
@@ -355,18 +339,11 @@ export async function recordMemoryObservations(
 					outcome.missing.push(input.memoryId);
 					continue;
 				}
-				// An operator-decided record still collects verdicts and deliveries, which delivery holds or withholds it
-				// by; `observeMemoryRecord` touches neither its words, its claim nor the decision, and the gate holds it.
+				// An operator-decided record still collects verdicts; `observeMemoryRecord` touches neither its words, its
+				// claim nor the decision, and the gate holds it.
 				const next = touched.has(current.id) ? current : cloneMemoryRecord(current);
 				observeMemoryRecord(next, input, at);
 				touched.set(next.id, next);
-				outcome.observed.push({
-					memoryId: next.id,
-					sessionId: input.sessionId,
-					kind: input.kind,
-					revision: memoryRevision(next),
-					operator: operatorDecided(next),
-				});
 			}
 			if (touched.size === 0) return { result: outcome };
 			gateTouched(records, touched, at, outcome, fold.tombstones);

@@ -22,7 +22,7 @@ import { commandSubject, readInsideRoot, repositoryRelativePath } from "../lesso
 import { exercisesWork, fixPairOf, type MemoryNoteArgs, type MemoryNoteEvidence } from "../notes.js";
 import { collapseWhitespace } from "../util.js";
 import { noteCommandEvidence } from "./deliveries.js";
-import { settleDurableLessons } from "./lessons.js";
+import { settleShownLessons } from "./lessons.js";
 import { type InterventionScope, interventionSettings, setBounded, workspaceRoot } from "./scope.js";
 import { WORKSPACE_CHANGING_CLASSES } from "./tool-step.js";
 
@@ -253,7 +253,7 @@ export function rememberSucceededCommand(scope: InterventionScope, command: stri
 	for (const segment of segments) {
 		touchBounded(scope.succeededSegments, segment.key, segment, VERIFIED_COMMAND_LIMIT);
 		noteCommandEvidence(scope, segment);
-		settleDurableLessons(scope, segment);
+		settleShownLessons(scope, segment);
 		pairFix(scope, segment);
 	}
 }

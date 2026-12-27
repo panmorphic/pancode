@@ -22,6 +22,7 @@ export {
 } from "./forget.js";
 export { completedLessonSource } from "./history-review.js";
 export { lessonSubject } from "./lesson-evidence.js";
+export { type LessonUse, readLessonUse } from "./lesson-use.js";
 export { createTaskMemoryTelemetrySink, type TaskMemoryTelemetryDecision } from "./memory-events.js";
 export {
 	createNextPromptSuggestionService,
@@ -71,7 +72,6 @@ export {
 	withOperatorSessionNotes,
 } from "./prompt-section.js";
 export { proposeMemoryFromEvidence } from "./proposal.js";
-export { type RecallUseEntry, readRecallUseLedger } from "./recall-use.js";
 export { markMemoryOffRecording } from "./recording-marker.js";
 export { MemoryRuntime } from "./runtime.js";
 export {

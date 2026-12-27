@@ -12,6 +12,7 @@ import type {
 	SuccessfulMemoryContextCommit,
 } from "../commit-state.js";
 import type { KeptLesson } from "../lesson-projection.js";
+import type { LessonUseEvent } from "../lesson-use.js";
 import type { TaskMemoryTelemetrySink, TaskMemoryTelemetryTrigger } from "../memory-events.js";
 import type { MemoryNoteArgs, MemoryNoteEvidence } from "../notes.js";
 import type { MemoryRestorationInput } from "../restoration.js";
@@ -210,15 +211,14 @@ export interface MemoryInterventionDeps {
 	/** Checkout source evidence is verified against; defaults to the process workspace. */
 	workspaceRoot?: () => string;
 	/**
-	 * Approved lessons whose reminder entered an admitted request (`delivered`),
-	 * and those whose recommended command this session then ran successfully,
-	 * exactly, after that submission (`held`). Ids only; the owner records them
-	 * on the durable records.
+	 * What happened to the lessons this session was shown. `reminded` names the ones a submitted reminder carried and,
+	 * on a use, whose recommended command then succeeded: that success is also a verdict on the lesson.
 	 */
-	onDurableLessonOutcomes?: (input: {
+	onLessonUse?: (input: {
 		sessionId: string | undefined;
-		delivered: ReadonlyArray<string>;
-		held: ReadonlyArray<string>;
+		event: LessonUseEvent;
+		ids: ReadonlyArray<string>;
+		reminded: ReadonlyArray<string>;
 	}) => void;
 }
 
@@ -266,6 +266,8 @@ export interface MemoryInterventionRegistration extends MiddlewareHookRegistrati
 	 * submitted or go stale.
 	 */
 	acknowledgeSubmission(texts: ReadonlyArray<string>): ReadonlyArray<MemoryInterventionOffer>;
+	/** An admitted request or a `memory_recall` result put these lessons in the session's view, outside a reminder. */
+	lessonsShown(lessons: ReadonlyArray<Pick<KeptLesson, "id" | "commands">>): void;
 	/** Produced reminders are waiting for a submission receipt. */
 	hasPendingOffers(): boolean;
 	/**

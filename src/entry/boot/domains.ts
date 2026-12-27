@@ -18,7 +18,6 @@ import { createExtensionsDomainModule } from "../../domains/extensions/module.js
 import { createHubDomainModule } from "../../domains/hub/module.js";
 import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
-import { whenMemoryDeliveryLedgerSettled } from "../../domains/memory/delivery-ledger.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
 import { MemoryRuntime } from "../../domains/memory/index.js";
 import { createMiddlewareDomain } from "../../domains/middleware/module.js";
@@ -263,7 +262,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 						start: () => {},
 						stop: async () => {
 							memoryOwner.dispose();
-							await Promise.allSettled([memoryOwner.whenLessonsSettled(), whenMemoryDeliveryLedgerSettled()]);
+							await memoryOwner.whenLessonsSettled();
 						},
 					},
 				}),

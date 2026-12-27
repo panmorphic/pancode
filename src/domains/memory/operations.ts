@@ -203,8 +203,6 @@ export function cloneMemoryRecord(record: MemoryRecord): MemoryRecord {
 	if (record.claim !== undefined) next.claim = cloneClaim(record.claim);
 	if (record.revisions !== undefined) next.revisions = record.revisions.map((item) => ({ ...item }));
 	if (record.supersedes !== undefined) next.supersedes = record.supersedes.map((item) => ({ ...item }));
-	if (record.deliveredCount !== undefined) next.deliveredCount = record.deliveredCount;
-	if (record.lastDeliveredAt !== undefined) next.lastDeliveredAt = record.lastDeliveredAt;
 	return next;
 }
 

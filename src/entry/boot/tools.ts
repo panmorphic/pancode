@@ -214,7 +214,6 @@ export function registerBootTools(input: BootToolsInput) {
 		getDataDir: pancodeDataDir,
 		readStore: readTurnMemorySnapshot,
 		onSelection: (selection) => memoryOwner.recordPromptSelection(selection),
-		relevanceGate: { demoted: () => memoryOwner.delivery.demoted() },
 		delivery: memoryOwner.delivery,
 	});
 	const memoryReader: MemoryPromptReader = (request) => {

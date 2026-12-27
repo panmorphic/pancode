@@ -34,6 +34,7 @@ import type {
 import { createMemoryInterventionRegistration } from "./intervention.js";
 import { type HistoryLessons, MemoryLessonFeedback } from "./lesson-feedback.js";
 import { createKeptLessonSource, type KeptLesson, MemoryDeliveryGate, projectKeptLesson } from "./lesson-projection.js";
+import { LESSON_UNUSED_MAX, readLessonUse } from "./lesson-use.js";
 import type { TaskMemoryTelemetrySink } from "./memory-events.js";
 import { fileFixNote, type MemoryNoteArgs, type MemoryNoteWritten, writeAgentNote } from "./notes.js";
 import type { MemoryObservationEvent } from "./observation-events.js";
@@ -43,7 +44,6 @@ import { observationDigest } from "./observations.js";
 import { canonicalMemoryRepositoryIdentity } from "./operations.js";
 import { memorySelectionFacts } from "./prompt-cache.js";
 import { memorySectionBlocks } from "./prompt-section.js";
-import { readDemotedMemoryIds } from "./recall-use.js";
 import { memoryStorePath, readMemoryStoreSnapshot } from "./store.js";
 import { TaskMemoryBank, type TaskMemoryEntry } from "./task-bank.js";
 import type { TaskMemoryModelClient } from "./task-memory-policy.js";
@@ -115,7 +115,7 @@ type MemoryInterventionInfrastructure = Omit<
 	| "deferBoundaryPolicy"
 	| "onContentCancelled"
 	| "onInjectedEntries"
-	| "onDurableLessonOutcomes"
+	| "onLessonUse"
 	| "onDeliveryOutcomes"
 	| "onKnowledgeReview"
 	| "onScopeEnd"
@@ -185,8 +185,6 @@ export class MemoryRuntime {
 	#selectionJournal: string | null = null;
 	/** What the last request carried, so lifecycle rows record changes rather than every request. */
 	#submittedSection: string | null = null;
-	/** Records carried into the turn in progress (section, reminders, recall hits), for recall-versus-use accounting. */
-	readonly #turnRecalled = new Set<string>();
 	/** Arms of a scope the lesson step already settled a task for, keyed by the scope's digest. */
 	#armsReviewed: { key: string; count: number } | null = null;
 	/** The last hygiene pass: the store revision it left and when, monotonic. */
@@ -204,7 +202,6 @@ export class MemoryRuntime {
 	/** Proposal tracking, delivery feedback and history filing, owned here rather than by composition. */
 	readonly #feedback = new MemoryLessonFeedback({
 		dataDir: () => this.#requireDataDir(),
-		stateDir: () => this.#requireStateDir(),
 		session: () => this.#infrastructure?.currentSession?.() ?? null,
 		sessionFlowRestricted: (sessionId) => this.#infrastructure?.sessionFlowRestricted?.(sessionId) === true,
 		notice: (line) => {
@@ -230,12 +227,7 @@ export class MemoryRuntime {
 	 */
 	readonly delivery = new MemoryDeliveryGate({
 		dataDir: () => this.#requireDataDir(),
-		stateDir: () => this.#requireStateDir(),
 		sessionId: () => this.#infrastructure?.currentSession?.()?.id,
-		demoted: () => {
-			const stateDir = this.#infrastructure?.stateDir();
-			return stateDir ? readDemotedMemoryIds(stateDir) : new Set<string>();
-		},
 		mode: () => this.#infrastructure?.settings().surfaces.delivery ?? "decision",
 		notice: (line) => this.#infrastructure?.notice?.(line),
 		diagnostic: (line) => this.#infrastructure?.diagnostic?.(line),
@@ -317,12 +309,6 @@ export class MemoryRuntime {
 		return dataDir;
 	}
 
-	#requireStateDir(): string {
-		const stateDir = this.#infrastructure?.stateDir();
-		if (!stateDir) throw new Error("memory state root unavailable");
-		return stateDir;
-	}
-
 	#cwd(infra = this.#infrastructure): string {
 		return infra?.cwd?.() ?? process.cwd();
 	}
@@ -349,9 +335,9 @@ export class MemoryRuntime {
 	}
 
 	/**
-	 * Kept lessons reminders may carry in this session: admitted by the delivery gate, not demoted by recall-use, and,
-	 * mid-session, only those this session could see when it began or that an operator approved since. A lesson another
-	 * running session got approved reaches this session's successor, not this session (DESIGN 4.4).
+	 * Kept lessons reminders may carry in this session: admitted by the delivery gate and, mid-session, only those this
+	 * session could see when it began or that an operator approved since. A lesson another running session got approved
+	 * reaches this session's successor, not this session (DESIGN 4.4).
 	 */
 	deliverableLessons(): readonly KeptLesson[] {
 		const infra = this.#infrastructure;
@@ -359,9 +345,8 @@ export class MemoryRuntime {
 		try {
 			const root = this.#cwd(infra);
 			const baseline = this.#sessionBaseline(root);
-			const demoted = this.delivery.demoted();
 			return this.#keptLessons
-				.lessons(root, (record) => !demoted.has(record.id) && this.delivery.admit(record, root))
+				.lessons(root, (record) => this.delivery.admit(record, root))
 				.filter((lesson) => baseline.has(lesson.revision) || lesson.approval === "operator");
 		} catch {
 			return []; /* An unreadable store surfaces nothing; the session continues without it. */
@@ -384,8 +369,8 @@ export class MemoryRuntime {
 
 	/**
 	 * Unpromoted fix notes earlier sessions of this repository wrote, for the `_variant` reminder only (DESIGN 4.4):
-	 * undecided, uncontradicted, not demoted, not this session's own, and in the store when this session first asked,
-	 * since a claim another running session writes reaches its successor, not this session.
+	 * undecided, uncontradicted, not left unused too often, not this session's own, and in the store when this session
+	 * first asked, since a claim another running session writes reaches its successor, not this session.
 	 */
 	fixNotes(): readonly KeptLesson[] {
 		const infra = this.#infrastructure;
@@ -395,9 +380,10 @@ export class MemoryRuntime {
 			const repository = canonicalMemoryRepositoryIdentity(root);
 			if (repository === null) return [];
 			const session = infra.currentSession?.()?.id;
-			const demoted = this.delivery.demoted();
+			const uses = readLessonUse(infra.dataDir());
 			const notes = this.#fixNoteCandidates(infra.dataDir(), repository).filter(
-				([record]) => record.provenance?.sourceSessionId !== session && !demoted.has(record.id),
+				([record]) =>
+					record.provenance?.sourceSessionId !== session && (uses[record.id]?.unusedInARow ?? 0) < LESSON_UNUSED_MAX,
 			);
 			if (this.#notesBaseline === null || this.#notesBaseline.session !== session)
 				this.#notesBaseline = { session, ids: new Set(notes.map(([record]) => record.id)) };
@@ -498,10 +484,12 @@ export class MemoryRuntime {
 				this.#event("reminder-entries-submitted", { count: entries.length, ids: entries.map((entry) => entry.id) });
 				this.#feedback.delivered(entries);
 			},
-			onDurableLessonOutcomes: (input) => {
-				if (input.delivered.length) this.#event("durable-lessons-submitted", { ids: input.delivered });
-				if (input.held.length) this.#event("durable-lessons-held", { ids: input.held });
-				this.#feedback.durableOutcomes(input);
+			onLessonUse: (input) => {
+				if (input.reminded.length)
+					this.#event(input.event === "shown" ? "durable-lessons-submitted" : "durable-lessons-held", {
+						ids: input.reminded,
+					});
+				this.#feedback.lessonUse(input);
 			},
 			onDeliveryOutcomes: (outcomes, final) => {
 				// A final settlement with nothing decided is bookkeeping, not an outcome worth a journal row (C-32).
@@ -673,7 +661,6 @@ export class MemoryRuntime {
 		this.#retention = EMPTY_RETENTION;
 		this.#promptSelection = null;
 		this.#submittedSection = null;
-		this.#turnRecalled.clear();
 	}
 
 	/**
@@ -969,14 +956,16 @@ export class MemoryRuntime {
 
 	recordRecall(ids: readonly string[]): void {
 		this.#event("memory-recall-results", { count: ids.length, ids });
-		for (const id of ids) this.#turnRecalled.add(id);
+		this.#lessonsShown(ids);
 	}
 
-	/** The record ids carried into the turn now ending, cleared by the read. */
-	takeTurnRecalledMemory(): string[] {
-		const ids = [...this.#turnRecalled];
-		this.#turnRecalled.clear();
-		return ids;
+	#lessonsShown(ids: readonly string[]): void {
+		try {
+			const shown = readMemoryStoreSnapshot(this.#requireDataDir()).records.filter((record) => ids.includes(record.id));
+			this.#registration?.lessonsShown(shown.map(projectKeptLesson));
+		} catch {
+			// The counts are advisory; an unreadable store never fails the request or the lookup that showed the text.
+		}
 	}
 
 	recordPromptSelection(selection: MemoryPromptSelection): void {
@@ -1022,7 +1011,6 @@ export class MemoryRuntime {
 		);
 		const recordIds =
 			selection?.items.filter((item) => item.reason === "selected" && delivered.has(item.id)).map((item) => item.id) ?? [];
-		for (const id of recordIds) this.#turnRecalled.add(id);
 		const section = recordIds.length > 0 ? (selection?.section ?? "") : "";
 		const at = new Date().toISOString();
 		if (selection && section) this.#promptSelection = { ...selection, submittedAt: at };
@@ -1036,15 +1024,16 @@ export class MemoryRuntime {
 			});
 		// Lifecycle rows record a change, not every request that carried the same section again.
 		const sectionKey = recordIds.length ? observationDigest([selection?.turnId ?? null, section, ...recordIds]) : null;
-		if (sectionKey !== null && sectionKey !== this.#submittedSection)
+		if (sectionKey !== null && sectionKey !== this.#submittedSection) {
 			this.#event("memory-section-submitted", { ids: recordIds, count: recordIds.length });
+			this.#lessonsShown(recordIds);
+		}
 		this.#submittedSection = sectionKey;
 		// Reminders are acknowledged by their exact offered text inside the
 		// admitted request, never by matching cited ids in arbitrary prose.
 		const registration = this.#registration;
 		if (!registration?.hasPendingOffers()) return;
 		const submitted = registration.acknowledgeSubmission(framed.filter((text) => text.includes("Memory:")));
-		for (const offer of submitted) for (const lesson of offer.lessons) this.#turnRecalled.add(lesson.id);
 		if (submitted.length)
 			this.#event("memory-reminders-submitted", {
 				count: submitted.length,

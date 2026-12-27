@@ -19,12 +19,6 @@ import { sha256Hex } from "../../core/hash.js";
 import { canonicalCheckout } from "../../core/project-root.js";
 import { MEMORY_DELIVERY_MODES } from "../../core/settings-schema.js";
 import { COMMAND_EVIDENCE_REF_PREFIX, parseSourceEvidenceRef, type SourceEvidence } from "./command-evidence.js";
-import {
-	MEMORY_UNSETTLED_SESSIONS_MAX,
-	readUnsettledLedger,
-	type UnsettledLedger,
-	unsettledSessions,
-} from "./delivery-ledger.js";
 import { evaluateMemoryGate, operatorDecided } from "./guardian-gate.js";
 import {
 	type LessonCommands,
@@ -34,6 +28,7 @@ import {
 	readInsideRoot,
 	repositoryRelativePath,
 } from "./lesson-evidence.js";
+import { LESSON_UNUSED_MAX, type LessonUse, readLessonUse } from "./lesson-use.js";
 import { canonicalMemoryRepositoryIdentity, cloneMemoryRecord, eligibleMemoryRecords } from "./operations.js";
 import { memoryRevision, recordClaim } from "./promotion.js";
 import { memoryStorePath, mutateMemoryRecords, readMemoryStoreSnapshot } from "./store.js";
@@ -328,7 +323,7 @@ type MemoryDeliveryVerdict =
 	| { readonly deliver: true }
 	| {
 			readonly deliver: false;
-			readonly code: "delivery-check" | "promotion-bar" | "unsettled";
+			readonly code: "delivery-check" | "promotion-bar" | "unused";
 			readonly reason: string;
 			readonly action: "withhold" | "note" | "demote";
 	  };
@@ -336,12 +331,12 @@ type MemoryDeliveryVerdict =
 /**
  * DESIGN 4.4 at load for delivery. A lesson failing its delivery check is withheld, and demoted unless an operator
  * decided it: an operator-approved lesson is withheld for the session with its approval intact. A guardian approval
- * that does not meet the current promotion bar returns to the note layer. A lesson delivered in three sessions in a
- * row (other than this one) with no verdict, by the state-root ledger, is demoted. Nothing here writes the store.
+ * that does not meet the current promotion bar returns to the note layer. A lesson shown in `LESSON_UNUSED_MAX`
+ * sessions in a row without a use is demoted. Nothing here writes the store.
  */
 function memoryDeliveryVerdict(
 	record: MemoryRecord,
-	input: { check: DeliveryCheckInput; sessionId: string | undefined; unsettled: readonly string[] },
+	input: { check: DeliveryCheckInput; use: LessonUse | undefined },
 ): MemoryDeliveryVerdict {
 	const failed = memoryDeliveryCheck(record, input.check);
 	const operator = operatorDecided(record);
@@ -365,12 +360,12 @@ function memoryDeliveryVerdict(
 				action: "note",
 			};
 	}
-	const unsettled = input.unsettled.filter((id) => id !== input.sessionId);
-	if (unsettled.length >= MEMORY_UNSETTLED_SESSIONS_MAX)
+	const unused = input.use?.unusedInARow ?? 0;
+	if (unused >= LESSON_UNUSED_MAX)
 		return {
 			deliver: false,
-			code: "unsettled",
-			reason: `delivered in ${unsettled.length} sessions in a row with no verdict`,
+			code: "unused",
+			reason: `was shown in ${unused} sessions in a row and not used`,
 			action: "demote",
 		};
 	return { deliver: true };
@@ -406,11 +401,7 @@ async function returnLessonsToNotes(
 
 interface MemoryDeliveryPorts {
 	dataDir(): string;
-	/** The state root, where the unsettled-session ledger lives beside recall-use. */
-	stateDir(): string;
 	sessionId(): string | undefined;
-	/** Records recall-use demoted for being carried unused; every delivery path honours them. */
-	demoted(): ReadonlySet<string>;
 	mode(): MemoryDeliveryMode;
 	notice(line: string): void;
 	diagnostic(line: string): void;
@@ -433,10 +424,10 @@ export class MemoryDeliveryGate {
 	/** Refusals already journaled and named, by record and reason, so the session a pre-bind check hands to stays quiet. */
 	#announced = new Set<string>();
 	readonly #inFlight = new Set<Promise<unknown>>();
-	/** Per session: each cwd's checkout root, each checkout file as read, and the unsettled-session ledger. */
+	/** Per session: each cwd's checkout root, each checkout file as read, and what happened to each shown lesson. */
 	readonly #roots = new Map<string, string>();
 	readonly #files = new Map<string, SourceFile | null | undefined>();
-	#ledger: UnsettledLedger | null = null;
+	#uses: Record<string, LessonUse> | null = null;
 
 	constructor(ports: MemoryDeliveryPorts) {
 		this.#ports = ports;
@@ -447,15 +438,6 @@ export class MemoryDeliveryGate {
 			return this.#ports.mode();
 		} catch {
 			return "decision";
-		}
-	}
-
-	/** Recall-use's demoted ids, the one source every delivery path reads; none when the ledger cannot be read. */
-	demoted(): ReadonlySet<string> {
-		try {
-			return this.#ports.demoted();
-		} catch {
-			return new Set();
 		}
 	}
 
@@ -471,7 +453,7 @@ export class MemoryDeliveryGate {
 			this.#byRecord = new WeakMap();
 			this.#roots.clear();
 			this.#files.clear();
-			this.#ledger = null;
+			this.#uses = null;
 		}
 		const root = this.#checkoutRoot(cwd);
 		if (this.#refused.has(record.id)) return false;
@@ -481,10 +463,10 @@ export class MemoryDeliveryGate {
 		let verdict = this.#verdicts.get(key);
 		if (verdict === undefined) {
 			try {
+				this.#uses ??= readLessonUse(this.#ports.dataDir());
 				verdict = memoryDeliveryVerdict(record, {
 					check: { root, file: (path) => this.#file(root, path) },
-					sessionId: session,
-					unsettled: unsettledSessions(this.#unsettled(), record.id, memoryRevision(record)),
+					use: this.#uses[record.id],
 				});
 			} catch {
 				// A check that cannot run proves nothing either way; the lesson stands as it did.
@@ -516,17 +498,6 @@ export class MemoryDeliveryGate {
 		const key = resolve(root, path);
 		if (!this.#files.has(key)) this.#files.set(key, readSourceFile(root, path));
 		return this.#files.get(key);
-	}
-
-	#unsettled(): UnsettledLedger {
-		if (this.#ledger === null) {
-			try {
-				this.#ledger = readUnsettledLedger(this.#ports.stateDir());
-			} catch {
-				this.#ledger = { version: 1, records: {} };
-			}
-		}
-		return this.#ledger;
 	}
 
 	/** Resolves when every store write this gate started has settled. */

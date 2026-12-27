@@ -16,6 +16,7 @@ import {
 	type ForgetOutcome,
 	type ForgetRequest,
 	forgetMemory,
+	type LessonUse,
 	listScratchpadEntries,
 	loadMemoryStore,
 	type MemoryConsolidation,
@@ -35,6 +36,7 @@ import {
 	proposeMemoryPromotion,
 	type ReviewedTaskMemoryHandoffSnapshot,
 	readClearedMemoryRegressions,
+	readLessonUse,
 	readMemoryDecisions,
 	rejectMemoryRecord,
 	type ScratchpadClearResult,
@@ -179,6 +181,7 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			const approvedBy = command.flags["approved-by"];
 			const records = approvedBy === undefined ? stored : stored.filter((record) => memoryApprover(record) === approvedBy);
 			const cleared = readClearedMemoryRegressions(dataDir);
+			const uses = readLessonUse(dataDir);
 			// An approved lesson whose cited command or span this checkout no longer holds is withheld from its prompts.
 			const withheld = checkoutWithholding(process.cwd());
 			// Records the validator set aside are absent from the listing; say so rather than look like data loss.
@@ -188,7 +191,7 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 				);
 			if (command.flags.json)
 				process.stdout.write(
-					`${JSON.stringify({ records: records.map((record) => publicMemoryRecord(record, cleared, withheld(record))), invalid })}\n`,
+					`${JSON.stringify({ records: records.map((record) => publicMemoryRecord(record, cleared, withheld(record), uses[record.id])), invalid })}\n`,
 				);
 			else {
 				const pending = stored.filter((record) => memoryStatus(record) === "proposed").length;
@@ -810,6 +813,7 @@ function publicMemoryRecord(
 	record: MemoryRecord,
 	cleared: ReadonlyArray<ClearedMemoryRegressions>,
 	withheld: string | null,
+	use: LessonUse | undefined,
 ) {
 	const clearings = cleared.filter((entry) => entry.id === record.id);
 	return {
@@ -838,10 +842,7 @@ function publicMemoryRecord(
 				}
 			: {}),
 		...(record.revisions !== undefined ? { revisions: record.revisions.map((item) => ({ ...item })) } : {}),
-		...(record.deliveredCount !== undefined && record.deliveredCount > 0
-			? { deliveredCount: record.deliveredCount }
-			: {}),
-		...(record.lastDeliveredAt !== undefined ? { lastDeliveredAt: record.lastDeliveredAt } : {}),
+		...(use !== undefined ? { use } : {}),
 		...(record.regressions !== undefined && record.regressions.length > 0
 			? { regressions: [...record.regressions] }
 			: {}),

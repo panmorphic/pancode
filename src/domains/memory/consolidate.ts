@@ -240,7 +240,6 @@ function foldInto(survivor: MemoryRecord, other: MemoryRecord): void {
 		survivor.revisions = [...earlier, ...(ownCurrent === undefined ? [] : [ownCurrent])].slice(-MEMORY_REVISIONS_MAX);
 	}
 
-	const deliveries = (survivor.deliveredCount ?? 0) + (other.deliveredCount ?? 0);
 	const verdicts = new Map<string, MemoryObservation>();
 	for (const item of [...(survivor.observations ?? []), ...(other.observations ?? [])]) {
 		const key = JSON.stringify([item.sessionId, item.kind, item.revision]);
@@ -251,11 +250,8 @@ function foldInto(survivor: MemoryRecord, other: MemoryRecord): void {
 		[...verdicts.values()].sort((left, right) => left.at.localeCompare(right.at)),
 		survivor,
 	);
-	const lastDelivered = latest(survivor.lastDeliveredAt, other.lastDeliveredAt);
 	if (joined.length > 0) survivor.observations = joined;
 	else Reflect.deleteProperty(survivor, "observations");
-	if (deliveries > 0) survivor.deliveredCount = deliveries;
-	if (lastDelivered !== undefined) survivor.lastDeliveredAt = lastDelivered;
 	const lastVerified = latest(survivor.lastVerifiedAt, other.lastVerifiedAt);
 	if (lastVerified !== undefined) survivor.lastVerifiedAt = lastVerified;
 

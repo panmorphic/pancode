@@ -99,8 +99,6 @@ const PATH_FRAGMENT_TERMS = new Set(
 );
 /** Distinctive subject terms a record must share with the turn to ride in unasked. */
 const MEMORY_GATE_MIN_TERMS = 2;
-/** What a record the model kept leaving unused must share instead. */
-const MEMORY_GATE_DEMOTED_MIN_TERMS = 4;
 
 /** Distinctive subject terms, plural folded, generic coding words dropped. */
 export function memoryGateTerms(value: string): Set<string> {
@@ -116,27 +114,23 @@ export function memoryGateTerms(value: string): Set<string> {
  * it, or at least `MEMORY_GATE_MIN_TERMS` distinctive subject terms
  * of the lesson's own text and conditions. A record with no overlap is never
  * promoted, so an unrelated lesson stays out of the request; `memory_recall`
- * still reaches it. A `demoted` record, one the model kept leaving unused when
- * it was carried, needs `MEMORY_GATE_DEMOTED_MIN_TERMS` shared terms unless an
- * active path names it. Path fragments (`src`, `json`) are not subject terms.
+ * still reaches it. Path fragments (`src`, `json`) are not subject terms.
  * Order is the ranking's, fallback promotion excluded.
  */
 export function selectRelevantMemory(
 	records: ReadonlyArray<MemoryRecord>,
 	options: Omit<MemoryRetrievalOptions, "tokenBudget">,
 	input: MemoryRelevanceInput,
-	demoted: ReadonlySet<string> = new Set(),
 ): RankedMemoryCandidate[] {
 	const task = memoryGateTerms(input.taskText.slice(0, TASK_TEXT_LIMIT));
 	return rankMemoryByRelevance(records, options, input)
 		.filter((candidate) => {
 			const own = memoryGateTerms([candidate.record.lesson, ...candidate.record.appliesWhen].join("\n"));
 			const shared = [...task].filter((term) => own.has(term)).length;
-			// An exact active path is the strongest signal the gate has, so it carries even a demoted record.
 			if (candidate.matches.paths.length > 0) return true;
 			// The operator said to remember it: a standing instruction applies whatever the turn is about.
 			if (candidate.record.provenance?.sourceKind === "operator-stated") return true;
-			return shared >= (demoted.has(candidate.record.id) ? MEMORY_GATE_DEMOTED_MIN_TERMS : MEMORY_GATE_MIN_TERMS);
+			return shared >= MEMORY_GATE_MIN_TERMS;
 		})
 		.map((candidate) => (candidate.fallback ? { ...candidate, fallback: false } : candidate))
 		.sort((a, b) => b.score - a.score);

@@ -11,6 +11,7 @@ import { TASK_MEMORY_DEFAULT_PROCEDURAL_CAP, type TaskMemoryEntry } from "../tas
 import { shortText } from "../util.js";
 import { settleDeliveries, startDeliveryWatch } from "./deliveries.js";
 import { observeDeclaration } from "./evidence.js";
+import { observeAnswer } from "./lessons.js";
 import { cancelStoppedTurn, observeSession } from "./lifecycle.js";
 import { produceOffer } from "./offers.js";
 import {
@@ -58,6 +59,7 @@ export function evaluate(
 					return NO_EFFECTS;
 				}
 				observeDeclaration(scope, input);
+				observeAnswer(scope, input);
 				// Middleware continuations can evaluate turn_end again without any
 				// completed tools. They are not new memory boundaries and must not
 				// replace the prior operator-visible outcome or emit telemetry.

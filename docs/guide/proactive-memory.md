@@ -142,9 +142,9 @@ A session whose information flow is restricted writes no note. A note that would
 
 `pancode memory consolidate [--json]` is the explicit pass over the store. It makes no model call and runs only when you run it ([consolidate.ts](../../src/domains/memory/consolidate.ts)). For the records the current checkout would use, it:
 
-- merges records of one claim into one, keeping the other wordings as earlier revisions and joining their verdicts and delivery counts;
+- merges records of one claim into one, keeping the other wordings as earlier revisions and joining their verdicts;
 - re-checks each lesson of this repository with the [delivery check](#delivery-checks) and demotes one that fails to a note with a regression, or reports it as withheld when you approved it;
-- drops notes the automatic tier wrote that carry no command or source evidence and that no session ever observed or was delivered.
+- drops notes the automatic tier wrote that carry no command or source evidence and that no session ever observed or was shown.
 
 A record you approved or rejected is never merged, demoted, dropped or rewritten, and another repository's records are left alone. The text result is one line, `memory consolidate: scanned N, merged N, demoted N, withheld N, dropped N`, ending `; nothing changed` when the store was left as it was.
 
@@ -401,8 +401,8 @@ stands behind the lesson, such as `operator-approved`,
 `retained automatically from execution evidence` or
 `unverified note from an earlier session`, and
 carries its stored `Applies when` and `Avoid when` conditions. An approved
-lesson whose reminder was submitted is observed `delivered`, and `held` once
-its recommended command then succeeds exactly. The reminder is advice and never
+lesson whose reminder was submitted is observed `held` once its recommended
+command then succeeds exactly. The reminder is advice and never
 grants permission to execute the command. Source:
 `src/domains/memory/intervention.ts` and `src/domains/memory/lesson-projection.ts`.
 
@@ -427,8 +427,13 @@ What happens next depends on who approved the lesson:
   the notice opens `Memory: returned a repository lesson to the notes (<id>)`.
 - An automatic approval that no longer meets the two-demonstration bar returns
   to the notes.
-- A lesson delivered in three other sessions in a row with no verdict is
-  demoted.
+- An automatically approved lesson that five sessions in a row were shown and
+  did not use returns to the notes the same way. The `# Memory` section, a
+  reminder and a `memory_recall` hit all show a lesson. A session uses it when
+  its recommended command succeeds afterwards or an answer cites its id, and one
+  use sets the count to zero. A session counts once, when it ends, and not at
+  all when no turn of it ended with an answer. Source:
+  `src/domains/memory/lesson-use.ts`.
 
 `/memory` opens on **Lessons**: the reusable lessons eligible for this session,
 what each concerns, whether the main prompt carries it (`off` while memory is

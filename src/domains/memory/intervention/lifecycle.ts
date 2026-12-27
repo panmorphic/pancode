@@ -12,6 +12,7 @@ import {
 } from "../commit-state.js";
 import type { MemoryRestorationInput } from "../restoration.js";
 import { settleDeliveries } from "./deliveries.js";
+import { settleUnusedLessons } from "./lessons.js";
 import { type InterventionScope, interventionSettings, noTokens, resetScopeFields } from "./scope.js";
 import { emitTelemetry } from "./telemetry.js";
 
@@ -152,6 +153,7 @@ export function reset(scope: InterventionScope): void {
 		// Same contract as onInjectedEntries: the store's failure is not the session's.
 	}
 	settleDeliveries(scope, true);
+	settleUnusedLessons(scope);
 	scope.commitState?.dispose();
 	scope.commitState = null;
 	scope.commitScope = null;
@@ -171,7 +173,6 @@ export function reset(scope: InterventionScope): void {
 	scope.pendingTriggers.clear();
 	scope.activity.length = 0;
 	scope.annotatedThisTurn.clear();
-	scope.durableWatch.clear();
 	scope.deliveredLessons.clear();
 	resetScopeFields(scope);
 	scope.telemetryBankSnapshot = deps.bank.snapshot();
