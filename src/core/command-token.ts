@@ -14,6 +14,8 @@ interface Wrapper {
 	readonly other?: string;
 	/** Options that run the command in another directory, or from a string split again. */
 	readonly moves?: string;
+	/** Options that name the text the words from input replace, `{}` when none does. */
+	readonly fills?: string;
 	/** The word between the options and the command: a duration, a CPU mask, a priority, a lock file. */
 	readonly operand?: RegExp;
 	/** `NAME=value` words may stand before the command. */
@@ -102,8 +104,9 @@ const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
 		"xargs",
 		{
 			plain:
-				"-0 --null -r --no-run-if-empty -t --verbose -x --exit -o --open-tty -n: --max-args: -L: --max-lines -s: --max-chars: -P: --max-procs: -d: --delimiter: -E: --eof -a: --arg-file: -I: --replace",
-			other: "-e? -i? -l? -p --interactive --process-slot-var: --show-limits -J: -R:",
+				"-0 --null -r --no-run-if-empty -t --verbose -x --exit -o --open-tty -n: --max-args: -L: --max-lines -s: --max-chars: -P: --max-procs: -d: --delimiter: -E: --eof -a: --arg-file:",
+			fills: "-I: -i? --replace",
+			other: "-e? -l? -p --interactive --process-slot-var: --show-limits -J: -R:",
 			changes: "input",
 		},
 	],
@@ -116,7 +119,7 @@ const OPTIONS: ReadonlyMap<string, ReadonlyMap<string, { value: string; kind: st
 	[...WRAPPERS].map(([name, row]) => [
 		name,
 		new Map(
-			(["plain", "other", "moves"] as const).flatMap((kind) =>
+			(["plain", "other", "moves", "fills"] as const).flatMap((kind) =>
 				(row[kind]?.split(" ") ?? []).map((option) => {
 					const value = /[:?]$/u.exec(option)?.[0] ?? "";
 					return [value === "" ? option : option.slice(0, -1), { value, kind }] as const;
@@ -146,6 +149,8 @@ export interface WrapperReading {
 	readonly moves: ReadonlyArray<{ option: string; value: string; index: number; prefix: number }>;
 	/** The string it hands `sh -c`: what follows `flock FILE -c`, or the words `watch` joins. */
 	readonly script: string | undefined;
+	/** The text the words from input replace, when an option names it. */
+	readonly fills: string | undefined;
 }
 
 /** A word a shell reads back as it stands. */
@@ -162,6 +167,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 	let readable = true;
 	let split = false;
 	let joins = name === "watch";
+	let fills: string | undefined;
 	let index = at + 1;
 	for (; !split; index += 1) {
 		const word = argv[index] ?? "";
@@ -178,17 +184,21 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 			const option = long ? word.slice(0, equals === -1 ? undefined : equals) : `-${word[letter]}`;
 			const known = options.get(option);
 			if (option === "-x" || option === "--exec") joins = false;
-			if (known?.kind !== "plain") plain = false;
+			if (known?.kind !== "plain" && known?.kind !== "fills") plain = false;
 			if (known === undefined) {
 				readable = false;
 				break;
 			}
 			if (known.value === "" && equals === -1) continue;
 			const attached = long ? equals + 1 : letter + 1 < word.length ? letter + 1 : 0;
-			if (attached === 0 && known.value === ":") index += 1;
+			if (attached === 0) {
+				if (known.value === "?") break;
+				index += 1;
+			}
 			const value = argv[index]?.slice(attached);
 			if (value === undefined) plain = false;
 			else if (known.kind === "moves") moves.push({ option, value, index, prefix: attached });
+			else if (known.kind === "fills") fills = value;
 			// What follows `env -S STR` belongs to the command STR starts.
 			split = option === "-S" || option === "--split-string";
 			break;
@@ -219,6 +229,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 		operands: row.operand === undefined ? 0 : 1,
 		moves,
 		script,
+		fills,
 	};
 }
 
@@ -281,10 +292,31 @@ export function commandTokenIndex(
 			continue;
 		}
 		const wrapper = readWrapper(segment, index);
-		if (wrapper === undefined || wrapper.next === null || !accepts(wrapper)) return index;
+		if (wrapper === undefined || !accepts(wrapper) || wrapper.next === null) return index;
 		index = wrapper.next;
 	}
 	return null;
+}
+
+/**
+ * The command that really runs, through every wrapper and the `-exec`, `-execdir`, `-ok` or `-okdir` of a `find`: its
+ * index, the programs passed on the way to it, and whether some of its words come from input.
+ */
+export function wrappedCommandIndex(argv: ReadonlyArray<string>): {
+	index: number;
+	passed: ReadonlyArray<Pick<WrapperReading, "word" | "changes" | "script" | "fills">>;
+	fromInput: boolean;
+} | null {
+	const passed: Array<Pick<WrapperReading, "word" | "changes" | "script" | "fills">> = [];
+	const passes = (wrapper: WrapperReading): boolean => passed.push(wrapper) > 0;
+	let index = commandTokenIndex(argv, 0, passes);
+	while (index !== null && basenameToken(argv[index]) === "find") {
+		const from = index;
+		passed.push({ word: argv[from] ?? "", changes: "input", script: undefined, fills: undefined });
+		const exec = argv.findIndex((word, at) => at > from && /^-(?:exec|execdir|ok|okdir)$/u.test(word));
+		index = exec === -1 ? null : commandTokenIndex(argv, exec + 1, passes);
+	}
+	return index === null ? null : { index, passed, fromInput: passed.some(({ changes }) => changes === "input") };
 }
 
 export const NO_WRAPPERS = (): ReadonlyArray<string> => [];

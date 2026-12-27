@@ -2,10 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { WrapperReading } from "../../core/command-token.js";
-import { basenameToken, commandTokenIndex, isRelativeCommandPath, wrappersThrough } from "../../core/command-token.js";
+import {
+	basenameToken,
+	commandTokenIndex,
+	isRelativeCommandPath,
+	wrappedCommandIndex,
+} from "../../core/command-token.js";
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { classifyBashGit } from "./git-policy.js";
+import { segmentShellScript } from "./shell-segments.js";
 
 /**
  * Containment at autonomy default: containment first, judgment second, asking
@@ -157,8 +163,9 @@ function curlSends(args: ReadonlyArray<string>): boolean {
 	return false;
 }
 
-/** A wrapper by its bare name or in a system directory: `./setsid gh` runs a workspace file, which stays sandboxed. */
-const systemWrapper = ({ word }: WrapperReading): boolean => /^(?:\/(?:usr\/)?bin\/)?[^/]+$/u.test(word);
+/** A program by its bare name or in a system directory: `./setsid gh` runs a workspace file, which stays sandboxed. */
+const systemProgram = (word: string): boolean => /^(?:\/(?:usr\/)?bin\/)?[^/]+$/u.test(word);
+const systemWrapper = ({ word }: WrapperReading): boolean => systemProgram(word);
 
 function stepOutwardReason(words: ReadonlyArray<string>, rebound: (name: string) => boolean): string | null {
 	const at = commandTokenIndex(words, 0, systemWrapper);
@@ -205,7 +212,7 @@ function nameOutwardReason(name: string, args: ReadonlyArray<string>): string | 
  * R2-safety-secrets-09: a predicate for names this line may have pointed at
  * something other than the CLI on PATH. A PATH assignment, a sourced file or a
  * `command_not_found_handle` can rebind every name; a function, an alias or a
- * hash entry rebinds the name it defines, and a workspace file named `watch` can
+ * hash entry rebinds the name it defines, and a workspace file named `watch` or `find` can
  * run its string any way it likes. Such a name is not read as that CLI, so at
  * default and contained yolo the line stays sandboxed.
  */
@@ -215,10 +222,16 @@ function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>)
 		LOADER_ASSIGNMENT.test(command) ||
 		GIT_COMMAND_CONFIG.test(command) ||
 		/\bcommand_not_found_handle\b/u.test(command) ||
-		steps.some(({ argv, executable, index }) => {
-			const wrappers = wrappersThrough(argv, index ?? 0);
-			const handsString = wrappers.some((wrapper) => wrapper.script !== undefined);
-			return executable === "source" || executable === "." || (handsString && !wrappers.every(systemWrapper));
+		steps.some(({ argv, executable }) => {
+			if (executable === "source" || executable === ".") return true;
+			const run = segmentShellScript(argv) === null ? null : wrappedCommandIndex(argv);
+			if (run === null) return false;
+			const programs = run.passed.map(({ word }) => word);
+			if (run.passed.every(({ script }) => script === undefined)) {
+				if (!run.fromInput) return false;
+				programs.push(argv[run.index] ?? "");
+			}
+			return !programs.every(systemProgram);
 		})
 	) {
 		return () => true;
