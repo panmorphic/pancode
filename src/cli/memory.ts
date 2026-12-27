@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFile, stat } from "node:fs/promises";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeDataDir, pancodeStateDir } from "../core/xdg.js";
 import { claimSealReader, claimsProjectRoot, readClaims } from "../domains/claims/index.js";
 import { inspectRunFlowProvenance } from "../domains/evidence/index.js";
@@ -46,24 +47,23 @@ import { projectDeclaresFlowRules } from "../domains/safety/flow-policy-snapshot
 import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/listing-scan.js";
 import { openSession } from "../engine/session.js";
 import { printError, printNote, printOk } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import type { FlagDeclarations } from "./lib/help.js";
-import { leafUsage } from "./lib/help.js";
-import { leaves as memoryLeaves } from "./specs/memory.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
+import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as memoryLeaves, type SCOPE_FLAGS } from "./specs/memory.js";
 
-const HELP = `pancode ${leafUsage(memoryLeaves, "memory list")}
-pancode memory propose --from-evidence <runId> [scope options]
-pancode memory propose --from-claim <claim-id-prefix>
-pancode ${leafUsage(memoryLeaves, "memory promote")}
-pancode ${leafUsage(memoryLeaves, "memory approve")}
-pancode ${leafUsage(memoryLeaves, "memory reject")}
-pancode ${leafUsage(memoryLeaves, "memory forget")}
-pancode ${leafUsage(memoryLeaves, "memory undo")}
-pancode ${leafUsage(memoryLeaves, "memory log")}
-pancode ${leafUsage(memoryLeaves, "memory consolidate")}
-pancode ${leafUsage(memoryLeaves, "memory scratchpad list")}
-pancode ${leafUsage(memoryLeaves, "memory scratchpad export")}
-pancode ${leafUsage(memoryLeaves, "memory scratchpad clear")}
+const HELP = `pancode ${leafSpec(memoryLeaves, "memory list").usage}
+pancode ${leafSpec(memoryLeaves, "memory propose").usage}
+pancode ${leafSpec(memoryLeaves, "memory promote").usage}
+pancode ${leafSpec(memoryLeaves, "memory approve").usage}
+pancode ${leafSpec(memoryLeaves, "memory reject").usage}
+pancode ${leafSpec(memoryLeaves, "memory forget").usage}
+pancode ${leafSpec(memoryLeaves, "memory undo").usage}
+pancode ${leafSpec(memoryLeaves, "memory log").usage}
+pancode ${leafSpec(memoryLeaves, "memory consolidate").usage}
+pancode ${leafSpec(memoryLeaves, "memory scratchpad list").usage}
+pancode ${leafSpec(memoryLeaves, "memory scratchpad export").usage}
+pancode ${leafSpec(memoryLeaves, "memory scratchpad clear").usage}
 
 Manage scoped, approved, evidence-linked local memory records.
 
@@ -108,9 +108,9 @@ entries, export writes a safe JSON snapshot to stdout, and clear removes one
 entry (--id or --key) or resets this repository's store (--yes).
 `;
 
-const SCRATCHPAD_HELP = `pancode ${leafUsage(memoryLeaves, "memory scratchpad list")}
-pancode ${leafUsage(memoryLeaves, "memory scratchpad export")}
-pancode ${leafUsage(memoryLeaves, "memory scratchpad clear")}
+const SCRATCHPAD_HELP = `pancode ${leafSpec(memoryLeaves, "memory scratchpad list").usage}
+pancode ${leafSpec(memoryLeaves, "memory scratchpad export").usage}
+pancode ${leafSpec(memoryLeaves, "memory scratchpad clear").usage}
 
 Manage the Panos-owned working scratchpad for the current confirmed Git repository.
 
@@ -120,32 +120,8 @@ clear removes one entry (--id <id> or --key <key>) or resets this repository's
 scratchpad store (--yes), including recovering from a corrupt store file.
 `;
 
-type MemoryCommand = "list" | "propose" | "promote" | "approve" | "reject" | "forget" | "undo" | "log" | "consolidate";
 type MemoryApprover = "operator" | "guardian";
-
-interface ParsedMemoryArgs {
-	command?: MemoryCommand;
-	evidenceId?: string;
-	claimId?: string;
-	handoffPath?: string;
-	entryIds: string[];
-	memoryId?: string;
-	memoryIds: string[];
-	decisionId?: string;
-	scope?: "repo" | "global" | "runtime" | "agent";
-	repositoryPath?: string;
-	acknowledgeGlobal: boolean;
-	runtimeId?: string;
-	agentId?: string;
-	purge: boolean;
-	after?: string;
-	into?: string;
-	reason?: string;
-	distill: boolean;
-	json: boolean;
-	help: boolean;
-	approvedBy?: MemoryApprover;
-}
+type ScopeFlags = CommandFlags<{ flags: typeof SCOPE_FLAGS }>;
 
 const MAX_AFTER_DAYS = 3650;
 const AFTER_UNITS_MS: Record<string, number> = {
@@ -168,217 +144,39 @@ function parseAfterDurationMs(raw: string): number | null {
 	return ms;
 }
 
-const SCOPE_FLAGS = {
-	scope: { kind: "value" },
-	repository: { kind: "value" },
-	"acknowledge-global": { kind: "boolean" },
-	runtime: { kind: "value" },
-	agent: { kind: "value" },
-} as const satisfies FlagDeclarations;
+/** The flag that names each scope's owner. */
+const SCOPE_OWNER = {
+	repo: "repository",
+	global: "acknowledge-global",
+	runtime: "runtime",
+	agent: "agent",
+} as const satisfies Record<string, keyof ScopeFlags>;
 
-const MEMORY_FLAGS = {
-	list: {
-		help: { kind: "boolean", short: "h" },
-		json: { kind: "boolean" },
-		"approved-by": { kind: "value" },
-	},
-	propose: {
-		help: { kind: "boolean", short: "h" },
-		"from-evidence": { kind: "value" },
-		"from-claim": { kind: "value" },
-		...SCOPE_FLAGS,
-	},
-	promote: {
-		help: { kind: "boolean", short: "h" },
-		"from-handoff": { kind: "value" },
-		entry: { kind: "value", repeatable: true },
-		...SCOPE_FLAGS,
-	},
-	approve: { help: { kind: "boolean", short: "h" } },
-	reject: { help: { kind: "boolean", short: "h" } },
-	forget: {
-		help: { kind: "boolean", short: "h" },
-		purge: { kind: "boolean" },
-		after: { kind: "value" },
-		into: { kind: "value" },
-		reason: { kind: "value" },
-		json: { kind: "boolean" },
-	},
-	undo: { help: { kind: "boolean", short: "h" }, json: { kind: "boolean" } },
-	log: { help: { kind: "boolean", short: "h" }, json: { kind: "boolean" } },
-	consolidate: {
-		help: { kind: "boolean", short: "h" },
-		distill: { kind: "boolean" },
-		json: { kind: "boolean" },
-	},
-} as const satisfies Record<MemoryCommand, FlagDeclarations>;
-
-function isMemoryCommand(value: string): value is MemoryCommand {
-	return Object.hasOwn(MEMORY_FLAGS, value);
-}
-
-function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
-	const parsed: ParsedMemoryArgs = {
-		entryIds: [],
-		memoryIds: [],
-		acknowledgeGlobal: false,
-		purge: false,
-		distill: false,
-		json: false,
-		help: false,
-	};
-	const first = args[0];
-	if (first === undefined) {
-		throw new Error(
-			"memory requires list, propose, promote, approve, reject, forget, undo, log, consolidate, or scratchpad",
-		);
-	}
-	if (first === "--help" || first === "-h") {
-		parsed.help = true;
-		return parsed;
-	}
-	if (!isMemoryCommand(first)) {
-		throw new Error(`unknown memory command: ${first}`);
-	}
-	parsed.command = first;
-	const result = parseCommandFlags(args.slice(1), MEMORY_FLAGS[first]);
-	if (!result.ok) throw new Error(result.message);
-	const flags = result.flags as Record<string, string | boolean | string[] | undefined>;
-	if (flags.help === true) {
-		parsed.help = true;
-		return parsed;
-	}
-	parsed.json = flags.json === true;
-	parsed.acknowledgeGlobal = flags["acknowledge-global"] === true;
-	parsed.purge = flags.purge === true;
-	parsed.distill = flags.distill === true;
-	if (typeof flags["from-evidence"] === "string") parsed.evidenceId = flags["from-evidence"];
-	if (typeof flags["from-claim"] === "string") parsed.claimId = flags["from-claim"];
-	if (typeof flags["from-handoff"] === "string") parsed.handoffPath = flags["from-handoff"];
-	if (Array.isArray(flags.entry)) parsed.entryIds = [...flags.entry];
-	if (typeof flags.scope === "string") {
-		if (flags.scope !== "repo" && flags.scope !== "global" && flags.scope !== "runtime" && flags.scope !== "agent") {
-			throw new Error("--scope requires repo, global, runtime, or agent");
-		}
-		parsed.scope = flags.scope;
-	}
-	if (typeof flags.repository === "string") parsed.repositoryPath = flags.repository;
-	if (typeof flags.runtime === "string") parsed.runtimeId = flags.runtime;
-	if (typeof flags.agent === "string") parsed.agentId = flags.agent;
-	if (typeof flags.after === "string") parsed.after = flags.after;
-	if (typeof flags.into === "string") parsed.into = flags.into;
-	if (typeof flags.reason === "string") parsed.reason = flags.reason;
-	if (typeof flags["approved-by"] === "string") {
-		if (flags["approved-by"] !== "operator" && flags["approved-by"] !== "guardian") {
-			throw new Error("--approved-by requires operator or guardian");
-		}
-		parsed.approvedBy = flags["approved-by"];
-	}
-	const { positional } = result;
-	if (first === "approve" || first === "reject") {
-		if (positional.length > 1) throw new Error(`unexpected memory ${first} argument: ${positional[1]}`);
-		if (positional[0] !== undefined) parsed.memoryId = positional[0];
-	} else if (first === "forget") {
-		parsed.memoryIds = [...positional];
-	} else if (first === "undo") {
-		if (positional.length > 1) throw new Error(`unexpected memory undo argument: ${positional[1]}`);
-		if (positional[0] !== undefined) parsed.decisionId = positional[0];
-	} else if (positional.length > 0) {
-		throw new Error(`unexpected memory argument: ${positional[0]}`);
-	}
-	if (parsed.command === "propose" && (parsed.evidenceId === undefined) === (parsed.claimId === undefined)) {
-		throw new Error("propose requires one of --from-evidence <runId> or --from-claim <claim-id-prefix>");
-	}
-	if (parsed.claimId !== undefined && parsed.scope !== undefined) {
-		throw new Error("--from-claim takes no scope options; the record is scoped to the claim's repository");
-	}
-	if (parsed.command === "promote" && parsed.handoffPath === undefined) {
-		throw new Error("promote requires --from-handoff <path>");
-	}
-	if ((parsed.command === "approve" || parsed.command === "reject") && parsed.memoryId === undefined) {
-		throw new Error(`${parsed.command} requires a memory id`);
-	}
-	if (parsed.command === "forget") {
-		if (parsed.memoryIds.length === 0) throw new Error("forget requires at least one memory id");
-		if (parsed.after !== undefined && parsed.into !== undefined) {
-			throw new Error("forget cannot combine --after and --into");
-		}
-		if (parsed.purge && (parsed.after !== undefined || parsed.into !== undefined)) {
-			throw new Error("--purge is valid only when dropping records directly");
-		}
-	}
-	if (parsed.command === "undo" && parsed.decisionId === undefined) {
-		throw new Error("undo requires a decision id");
-	}
-	if (parsed.command === "promote" && parsed.scope === undefined) {
-		throw new Error("promote requires --scope <repo|global|runtime|agent>");
-	}
-	validateScopeArguments(parsed);
-	return parsed;
-}
-
-function validateScopeArguments(parsed: ParsedMemoryArgs): void {
-	const hasIdentityOption =
-		parsed.repositoryPath !== undefined ||
-		parsed.acknowledgeGlobal ||
-		parsed.runtimeId !== undefined ||
-		parsed.agentId !== undefined;
-	if (parsed.scope === undefined) {
-		if (hasIdentityOption) throw new Error("scope identity options require --scope");
-		return;
-	}
-	if (parsed.scope === "repo") {
-		if (parsed.repositoryPath === undefined)
-			throw new Error("repo scope requires --repository <canonical-absolute-path>");
-		if (parsed.acknowledgeGlobal || parsed.runtimeId !== undefined || parsed.agentId !== undefined) {
-			throw new Error("repo scope accepts only --repository");
-		}
-		return;
-	}
-	if (parsed.scope === "global") {
-		if (!parsed.acknowledgeGlobal) throw new Error("global scope requires --acknowledge-global");
-		if (parsed.repositoryPath !== undefined || parsed.runtimeId !== undefined || parsed.agentId !== undefined) {
-			throw new Error("global scope accepts only --acknowledge-global");
-		}
-		return;
-	}
-	if (parsed.scope === "runtime") {
-		if (parsed.runtimeId === undefined) throw new Error("runtime scope requires --runtime <source-runtime-id>");
-		if (parsed.repositoryPath !== undefined || parsed.acknowledgeGlobal || parsed.agentId !== undefined) {
-			throw new Error("runtime scope accepts only --runtime");
-		}
-		return;
-	}
-	if (parsed.agentId === undefined) throw new Error("agent scope requires --agent <source-agent-id>");
-	if (parsed.repositoryPath !== undefined || parsed.acknowledgeGlobal || parsed.runtimeId !== undefined) {
-		throw new Error("agent scope accepts only --agent");
-	}
+/** What is wrong with the flags beside `--scope`: a scope takes its own and no other. */
+function scopeFault(flags: ScopeFlags): string | null {
+	if (flags.scope === undefined) return null;
+	const owner = SCOPE_OWNER[flags.scope];
+	if (flags[owner] === undefined) return `--scope ${flags.scope} requires --${owner}`;
+	const stray = Object.values(SCOPE_OWNER).find((name) => name !== owner && flags[name] !== undefined);
+	return stray === undefined ? null : `--scope ${flags.scope} does not go with --${stray}`;
 }
 
 export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<number> {
-	if (args[0] === "scratchpad") {
-		return await runMemoryScratchpadCommand(args.slice(1));
-	}
-	let parsed: ParsedMemoryArgs;
-	try {
-		parsed = parseMemoryArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		// Usage that accompanies an error goes to stderr with it; see the same
-		// note in evidence.ts.
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (parsed.help) {
+	const [verb, ...rest] = args;
+	if (verb === "scratchpad") return runMemoryScratchpadCommand(rest);
+	if (helpRequested(args)) {
 		process.stdout.write(HELP);
-		return 0;
+		return EXIT_CODES.success;
 	}
+	const read = <const P extends string>(path: P) => readCommand(leafSpec(memoryLeaves, path), rest, HELP);
 
 	const dataDir = pancodeDataDir();
 	try {
-		if (parsed.command === "list") {
+		if (verb === "list") {
+			const command = read("memory list");
+			if (typeof command === "number") return command;
 			const { records: stored, invalid } = await loadMemoryStore(dataDir);
-			const { approvedBy } = parsed;
+			const approvedBy = command.flags["approved-by"];
 			const records = approvedBy === undefined ? stored : stored.filter((record) => memoryApprover(record) === approvedBy);
 			const cleared = readClearedMemoryRegressions(dataDir);
 			// An approved lesson whose cited command or span this checkout no longer holds is withheld from its prompts.
@@ -388,7 +186,7 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 				printNote(
 					`${invalid.length} memory record${invalid.length === 1 ? "" : "s"} set aside as invalid: ${memoryStorePath(dataDir)}: ${invalid[0]?.issues[0] ?? "invalid record"}`,
 				);
-			if (parsed.json)
+			if (command.flags.json)
 				process.stdout.write(
 					`${JSON.stringify({ records: records.map((record) => publicMemoryRecord(record, cleared, withheld(record))), invalid })}\n`,
 				);
@@ -402,18 +200,22 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			}
 			return 0;
 		}
-		if (parsed.command === "propose" && parsed.claimId !== undefined)
-			return await proposeFromClaim(dataDir, parsed.claimId);
-		if (parsed.command === "propose") {
-			const evidenceId = parsed.evidenceId;
-			if (evidenceId === undefined) {
-				printError("propose requires --from-evidence <runId>");
-				return 2;
+		if (verb === "propose") {
+			const command = read("memory propose");
+			if (typeof command === "number") return command;
+			const { flags } = command;
+			const claimId = flags["from-claim"];
+			if (claimId !== undefined) {
+				if (flags.scope === undefined) return await proposeFromClaim(dataDir, claimId);
+				return command.usageError("--from-claim takes no scope options; the record is scoped to the claim's repository");
 			}
+			const fault = scopeFault(flags);
+			if (fault !== null) return command.usageError(fault);
+			const evidenceId = flags["from-evidence"] as string;
 			// The ledger row words and scopes the lesson; the run's sealed evidence carries its claims (#434).
 			const { openRunRegistry } = await import("../domains/dispatch/state.js");
 			const row = openRunRegistry().get(evidenceId);
-			const selection = scopeSelection(parsed);
+			const selection = scopeSelection(flags);
 			const flowRefusal = await evidenceFlowRefusal(
 				evidenceId,
 				selection?.scope === "repo" ? selection.repository.key : (row?.cwd ?? process.cwd()),
@@ -432,14 +234,14 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			renderProposal(result.record, result.created);
 			return 0;
 		}
-		if (parsed.command === "promote") {
-			const handoffPath = parsed.handoffPath;
-			const selection = scopeSelection(parsed);
-			if (handoffPath === undefined || selection === undefined) {
-				printError("promote requires a handoff and explicit scope");
-				return 2;
-			}
-			const snapshot = await readReviewedHandoff(handoffPath);
+		if (verb === "promote") {
+			const command = read("memory promote");
+			if (typeof command === "number") return command;
+			const { flags } = command;
+			const fault = scopeFault(flags);
+			if (fault !== null) return command.usageError(fault);
+			const selection = scopeSelection(flags) as MemoryScopeSelection;
+			const snapshot = await readReviewedHandoff(flags["from-handoff"]);
 			const flowRefusal = promotionFlowRefusal(
 				snapshot.source.sessionId,
 				selection.scope === "repo" ? selection.repository.key : process.cwd(),
@@ -448,7 +250,7 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 				printError(`${flowRefusal}; nothing was promoted`);
 				return 1;
 			}
-			const entries = selectHandoffEntries(snapshot, parsed.entryIds);
+			const entries = selectHandoffEntries(snapshot, flags.entry ?? []);
 			for (const entry of entries) {
 				const result = await proposeMemoryPromotion(
 					dataDir,
@@ -470,22 +272,18 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			}
 			return 0;
 		}
-		if (parsed.command === "approve") {
-			const memoryId = parsed.memoryId;
-			if (memoryId === undefined) {
-				printError("approve requires a memory id");
-				return 2;
-			}
+		if (verb === "approve") {
+			const command = read("memory approve");
+			if (typeof command === "number") return command;
+			const [memoryId] = command.positional;
 			const record = await approveMemoryRecord(dataDir, memoryId);
 			printOk(`approved ${record.id}`);
 			return 0;
 		}
-		if (parsed.command === "reject") {
-			const memoryId = parsed.memoryId;
-			if (memoryId === undefined) {
-				printError("reject requires a memory id");
-				return 2;
-			}
+		if (verb === "reject") {
+			const command = read("memory reject");
+			if (typeof command === "number") return command;
+			const [memoryId] = command.positional;
 			const record = await rejectMemoryRecord(dataDir, memoryId);
 			const decisionId = readMemoryDecisions(dataDir, { recordId: record.id, op: "reject" }).at(-1)?.id;
 			printOk(
@@ -495,41 +293,45 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			);
 			return 0;
 		}
-		if (parsed.command === "forget") {
-			return await runMemoryForget(dataDir, parsed);
+		if (verb === "forget") {
+			const command = readForget(rest);
+			if (typeof command === "number") return command;
+			return await runMemoryForget(dataDir, command);
 		}
-		if (parsed.command === "undo") {
-			const decisionId = parsed.decisionId;
-			if (decisionId === undefined) {
-				printError("undo requires a decision id");
-				return 2;
-			}
+		if (verb === "undo") {
+			const command = read("memory undo");
+			if (typeof command === "number") return command;
+			const [decisionId] = command.positional;
 			const outcome = await undoForget(dataDir, decisionId, { actor: "operator", sessionId: null, surface: "cli" });
-			if (parsed.json) process.stdout.write(`${JSON.stringify(outcome)}\n`);
+			if (command.flags.json) process.stdout.write(`${JSON.stringify(outcome)}\n`);
 			else renderUndoOutcome(decisionId, outcome);
 			const restoredCount = (outcome.restored?.length ?? 0) + (outcome.updated?.length ?? 0);
 			return restoredCount === 0 && outcome.refused.length > 0 ? 1 : 0;
 		}
-		if (parsed.command === "log") {
+		if (verb === "log") {
+			const command = read("memory log");
+			if (typeof command === "number") return command;
 			const decisions = readMemoryDecisions(dataDir);
-			if (parsed.json) process.stdout.write(`${JSON.stringify({ decisions })}\n`);
+			if (command.flags.json) process.stdout.write(`${JSON.stringify({ decisions })}\n`);
 			else renderDecisionLog(decisions);
 			return 0;
 		}
-		if (parsed.command === "consolidate") {
+		if (verb === "consolidate") {
+			const command = read("memory consolidate");
+			if (typeof command === "number") return command;
 			const result = await consolidateMemory(dataDir, { cwd: process.cwd() });
-			const waiting = parsed.distill
+			const waiting = command.flags.distill
 				? (await loadMemoryStore(dataDir)).records.filter(
 						(record) => !record.approved && (record.supersedes?.length ?? 0) > 0,
 					).length
 				: 0;
-			if (parsed.json) {
+			if (command.flags.json) {
 				process.stdout.write(
-					`${JSON.stringify(parsed.distill ? { ...result, distillRequested: true, waitingProposals: waiting } : result)}\n`,
+					`${JSON.stringify(command.flags.distill ? { ...result, distillRequested: true, waitingProposals: waiting } : result)}\n`,
 				);
 			} else {
 				renderConsolidation(result);
-				if (parsed.distill) {
+				if (command.flags.distill) {
 					printNote(
 						waiting > 0
 							? `${waiting} distillation proposal${waiting === 1 ? "" : "s"} waiting for review; run pancode memory list or open /memory`
@@ -539,139 +341,68 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			}
 			return 0;
 		}
-		printError("memory requires list, propose, promote, approve, reject, forget, undo, log, consolidate, or scratchpad");
-		return 2;
+		const message =
+			verb === undefined || verb.startsWith("-") ? "name a memory command" : `unknown memory command: ${verb}`;
+		writeCliFailure({ path: ["memory"], slug: "unknown_command", message, json: args.includes("--json") });
+		return EXIT_CODES.notStarted;
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
 		return 1;
 	}
-}
-
-type ScratchpadCommand = "list" | "export" | "clear";
-
-interface ParsedScratchpadArgs {
-	command?: ScratchpadCommand;
-	id?: string;
-	key?: string;
-	yes: boolean;
-	json: boolean;
-	help: boolean;
-}
-
-const SCRATCHPAD_FLAGS = {
-	list: {
-		help: { kind: "boolean", short: "h" },
-		json: { kind: "boolean" },
-	},
-	export: {
-		help: { kind: "boolean", short: "h" },
-	},
-	clear: {
-		help: { kind: "boolean", short: "h" },
-		id: { kind: "value" },
-		key: { kind: "value" },
-		yes: { kind: "boolean" },
-		json: { kind: "boolean" },
-	},
-} as const satisfies Record<ScratchpadCommand, FlagDeclarations>;
-
-function isScratchpadCommand(value: string): value is ScratchpadCommand {
-	return Object.hasOwn(SCRATCHPAD_FLAGS, value);
-}
-
-function parseScratchpadArgs(args: ReadonlyArray<string>): ParsedScratchpadArgs {
-	const parsed: ParsedScratchpadArgs = {
-		yes: false,
-		json: false,
-		help: false,
-	};
-	const first = args[0];
-	if (first === undefined) {
-		throw new Error("memory scratchpad requires list, export, or clear");
-	}
-	if (first === "--help" || first === "-h") {
-		parsed.help = true;
-		return parsed;
-	}
-	if (!isScratchpadCommand(first)) {
-		throw new Error(`unknown memory scratchpad command: ${first}`);
-	}
-	parsed.command = first;
-	const result = parseCommandFlags(args.slice(1), SCRATCHPAD_FLAGS[first]);
-	if (!result.ok) throw new Error(result.message);
-	const flags = result.flags as Record<string, string | boolean | string[] | undefined>;
-	if (flags.help === true) {
-		parsed.help = true;
-		return parsed;
-	}
-	if (result.positional.length > 0) {
-		throw new Error(`unexpected memory scratchpad ${first} argument: ${result.positional[0]}`);
-	}
-	parsed.json = flags.json === true;
-	parsed.yes = flags.yes === true;
-	if (typeof flags.id === "string") parsed.id = flags.id;
-	if (typeof flags.key === "string") parsed.key = flags.key;
-	if (parsed.command === "clear") {
-		if (parsed.id !== undefined && parsed.key !== undefined) {
-			throw new Error("scratchpad clear cannot combine --id and --key");
-		}
-		if (parsed.id === undefined && parsed.key === undefined && !parsed.yes) {
-			throw new Error("whole-repository scratchpad clear requires --yes (or specify --id <id> or --key <key>)");
-		}
-	}
-	return parsed;
 }
 
 async function runMemoryScratchpadCommand(args: ReadonlyArray<string>): Promise<number> {
-	let parsed: ParsedScratchpadArgs;
-	try {
-		parsed = parseScratchpadArgs(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(SCRATCHPAD_HELP);
-		return 2;
-	}
-	if (parsed.help) {
+	const [verb, ...rest] = args;
+	if (helpRequested(args)) {
 		process.stdout.write(SCRATCHPAD_HELP);
-		return 0;
+		return EXIT_CODES.success;
 	}
-
+	const read = <const P extends string>(path: P) => readCommand(leafSpec(memoryLeaves, path), rest, SCRATCHPAD_HELP);
 	try {
-		if (parsed.command === "list") {
-			const result = listScratchpadEntries(process.cwd());
-			if (parsed.json) {
-				process.stdout.write(
-					`${JSON.stringify({ repository: result.repository, path: result.path, entries: result.entries }, null, 2)}\n`,
-				);
-			} else {
-				renderScratchpadList(result.entries);
-			}
-			return 0;
+		if (verb === "list") {
+			const command = read("memory scratchpad list");
+			if (typeof command === "number") return command;
+			const { repository, path, entries } = listScratchpadEntries(process.cwd());
+			if (command.flags.json) process.stdout.write(`${JSON.stringify({ repository, path, entries }, null, 2)}\n`);
+			else renderScratchpadList(entries);
+			return EXIT_CODES.success;
 		}
-		if (parsed.command === "export") {
-			const result = exportScratchpadEntries(process.cwd());
-			process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-			return 0;
+		if (verb === "export") {
+			const command = read("memory scratchpad export");
+			if (typeof command === "number") return command;
+			process.stdout.write(`${JSON.stringify(exportScratchpadEntries(process.cwd()), null, 2)}\n`);
+			return EXIT_CODES.success;
 		}
-		if (parsed.command === "clear") {
+		if (verb === "clear") {
+			const command = read("memory scratchpad clear");
+			if (typeof command === "number") return command;
+			const { id, key, yes, json } = command.flags;
+			if (id === undefined && key === undefined && !yes)
+				return command.usageError("name one entry with --id or --key, or clear the whole scratchpad with --yes");
 			const result = await clearScratchpadEntries(process.cwd(), {
-				...(parsed.id !== undefined ? { id: parsed.id } : {}),
-				...(parsed.key !== undefined ? { key: parsed.key } : {}),
-				...(parsed.yes ? { confirm: true } : {}),
+				...(id !== undefined ? { id } : {}),
+				...(key !== undefined ? { key } : {}),
+				...(yes ? { confirm: true } : {}),
 			});
-			if (parsed.json) {
-				process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-			} else {
-				renderScratchpadClear(parsed, result);
-			}
-			return 0;
+			if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+			else renderScratchpadClear({ id, key }, result);
+			return EXIT_CODES.success;
 		}
-		printError("memory scratchpad requires list, export, or clear");
-		return 2;
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
-		return 1;
+		return EXIT_CODES.failed;
 	}
+	const message =
+		verb === undefined || verb.startsWith("-")
+			? "name a memory scratchpad command"
+			: `unknown memory scratchpad command: ${verb}`;
+	writeCliFailure({
+		path: ["memory", "scratchpad"],
+		slug: "unknown_command",
+		message,
+		json: args.includes("--json"),
+	});
+	return EXIT_CODES.notStarted;
 }
 
 function renderScratchpadList(entries: ReadonlyArray<ScratchpadEntry>): void {
@@ -688,7 +419,10 @@ function renderScratchpadList(entries: ReadonlyArray<ScratchpadEntry>): void {
 	}
 }
 
-function renderScratchpadClear(parsed: ParsedScratchpadArgs, result: ScratchpadClearResult): void {
+function renderScratchpadClear(
+	parsed: { id: string | undefined; key: string | undefined },
+	result: ScratchpadClearResult,
+): void {
 	if (result.wasCorrupt) {
 		printOk(`cleared corrupt scratchpad store at ${result.path}`);
 		return;
@@ -731,27 +465,20 @@ function renderConsolidation(result: MemoryConsolidation): void {
 	}
 }
 
-function scopeSelection(parsed: ParsedMemoryArgs): MemoryScopeSelection | undefined {
-	if (parsed.scope === undefined) return undefined;
-	if (parsed.scope === "repo") {
-		const repositoryPath = parsed.repositoryPath;
-		if (repositoryPath === undefined) throw new Error("repo scope requires --repository");
+/** The scope `scopeFault` found nothing wrong with. */
+function scopeSelection(flags: ScopeFlags): MemoryScopeSelection | undefined {
+	if (flags.scope === undefined) return undefined;
+	if (flags.scope === "repo") {
+		const repositoryPath = flags.repository as string;
 		const repository = canonicalMemoryRepositoryIdentity(repositoryPath);
 		if (repository === null || repository.key !== repositoryPath) {
 			throw new Error("--repository must be an existing canonical absolute repository path");
 		}
 		return { scope: "repo", repository };
 	}
-	if (parsed.scope === "global") {
-		if (!parsed.acknowledgeGlobal) throw new Error("global scope requires --acknowledge-global");
-		return { scope: "global", acknowledgeGlobal: true };
-	}
-	if (parsed.scope === "runtime") {
-		if (parsed.runtimeId === undefined) throw new Error("runtime scope requires --runtime");
-		return { scope: "runtime", runtime: memoryRuntimeIdentity(parsed.runtimeId) };
-	}
-	if (parsed.agentId === undefined) throw new Error("agent scope requires --agent");
-	return { scope: "agent", agent: memoryAgentIdentity(parsed.agentId) };
+	if (flags.scope === "global") return { scope: "global", acknowledgeGlobal: true };
+	if (flags.scope === "runtime") return { scope: "runtime", runtime: memoryRuntimeIdentity(flags.runtime as string) };
+	return { scope: "agent", agent: memoryAgentIdentity(flags.agent as string) };
 }
 
 /**
@@ -936,41 +663,42 @@ function memoryApprover(record: MemoryRecord): MemoryApprover | null {
 	return record.approval?.by ?? "operator";
 }
 
-async function runMemoryForget(dataDir: string, parsed: ParsedMemoryArgs): Promise<number> {
+type ForgetCommand = Exclude<ReturnType<typeof readForget>, number>;
+const readForget = (args: ReadonlyArray<string>) => readCommand(leafSpec(memoryLeaves, "memory forget"), args, HELP);
+
+async function runMemoryForget(dataDir: string, command: ForgetCommand): Promise<number> {
+	const { after, purge = false, reason, json } = command.flags;
 	let mode: ForgetRequest["mode"] = "drop";
 	let expiresAt: string | undefined;
 	let into: ForgetRequest["into"] | undefined;
-	let defaultReason = parsed.purge ? "operator forgot with --purge" : "operator forgot";
+	let defaultReason = purge ? "operator forgot with --purge" : "operator forgot";
 
-	if (parsed.after !== undefined) {
-		const ms = parseAfterDurationMs(parsed.after);
+	if (after !== undefined) {
+		const ms = parseAfterDurationMs(after);
 		if (ms === null) {
-			printError(`invalid --after duration "${parsed.after}"; use e.g. 7d, 24h, 2w, or a positive number of days`);
-			return 2;
+			return command.usageError(`invalid --after duration "${after}"; use e.g. 7d, 24h, 2w, or a positive number of days`);
 		}
 		mode = "expire";
 		expiresAt = new Date(Date.now() + ms).toISOString();
-		defaultReason = `operator set expiry (--after ${parsed.after})`;
-	} else if (parsed.into !== undefined) {
-		const lesson = parsed.into.trim();
+		defaultReason = `operator set expiry (--after ${after})`;
+	} else if (command.flags.into !== undefined) {
+		const lesson = command.flags.into.trim();
 		if (lesson.length === 0) {
-			printError("--into requires non-empty text");
-			return 2;
+			return command.usageError("--into requires non-empty text");
 		}
 		if (operatorStatementHoldsSecret(lesson)) {
 			printError(OPERATOR_SECRET_REFUSAL);
 			return 1;
 		}
 		if (lesson.length > OPERATOR_STATEMENT_MAX_CHARS) {
-			printError(`--into text exceeds ${OPERATOR_STATEMENT_MAX_CHARS} characters (${lesson.length})`);
-			return 2;
+			return command.usageError(`--into text exceeds ${OPERATOR_STATEMENT_MAX_CHARS} characters (${lesson.length})`);
 		}
 		mode = "consolidate";
 		into = { lesson, distilledBy: "operator" };
 		defaultReason = "operator distilled records";
 	}
 
-	const ids = [...new Set(parsed.memoryIds)];
+	const ids = [...new Set(command.positional)];
 	const { records } = await loadMemoryStore(dataDir);
 	const byId = new Map(records.map((record) => [record.id, record]));
 	const expect: Record<string, string> = {};
@@ -983,17 +711,17 @@ async function runMemoryForget(dataDir: string, parsed: ParsedMemoryArgs): Promi
 		ids,
 		mode,
 		by: { actor: "operator", sessionId: null, surface: "cli" },
-		reason: parsed.reason ?? defaultReason,
-		...(parsed.purge ? { purge: true } : {}),
+		reason: reason ?? defaultReason,
+		...(purge ? { purge: true } : {}),
 		...(expiresAt !== undefined ? { expiresAt } : {}),
 		...(into !== undefined ? { into } : {}),
 		...(Object.keys(expect).length > 0 ? { expect } : {}),
 	});
 
-	if (parsed.json) {
+	if (json) {
 		process.stdout.write(`${JSON.stringify(outcome)}\n`);
 	} else {
-		renderForgetOutcome(mode, parsed.purge, expiresAt, outcome);
+		renderForgetOutcome(mode, purge, expiresAt, outcome);
 	}
 	const changed = outcome.dropped.length > 0 || (outcome.updated?.length ?? 0) > 0 || outcome.created !== undefined;
 	return !changed && outcome.refused.length > 0 ? 1 : 0;
