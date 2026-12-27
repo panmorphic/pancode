@@ -49,8 +49,8 @@ scope is resealed with share.sealed over exactly what the archive carries, and
 the archive's manifest names the profile, this installation's random install id
 and the PanCode version, never a hostname or path; a report archive gets an
 install id and anonymization key of its own, so no anonymous id links it to
-another share, though a settings fingerprint matches across shares of unchanged
-settings. It previews scope, record and object counts and what the profile drops
+another share, and its settings fingerprints match only inside that share. It
+previews scope, record and object counts and what the profile drops
 before writing, and for report every name left readable; --dry-run stops there.
 --out defaults to a timestamped file in the current directory and is never
 overwritten.

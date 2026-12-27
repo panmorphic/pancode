@@ -23,7 +23,7 @@ const FIELDS = {
 	units: text("json"),
 	shapes: text("json"),
 	url: text("url"),
-	ready: text("text"),
+	ready: text("url"),
 	steps: path,
 	assert: text("a,b"),
 } as const satisfies FlagDeclarations;
