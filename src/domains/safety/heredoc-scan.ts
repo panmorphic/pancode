@@ -299,6 +299,22 @@ function mayRedefineHeredocCopier(command: string): boolean {
  */
 export type HeredocRule = "rails" | "scripts" | "paths" | "writes";
 
+let scriptsHeld = false;
+
+/**
+ * Run a judgement of a call, given whether a sandbox holds that call. Only then is a program's here-document data to the
+ * damage rules; outside one, and outside a judgement, they read the script for what it deletes or pushes.
+ */
+export function judgeScripts<T>(held: boolean, judge: () => T): T {
+	const outer = scriptsHeld;
+	scriptsHeld = held;
+	try {
+		return judge();
+	} finally {
+		scriptsHeld = outer;
+	}
+}
+
 /** Whether a step that is no plain reader names one of `files`, so it may run it. */
 function namedByAnotherStep(text: string, files: ReadonlyArray<string>): boolean {
 	const names = files.map((file) => basenameToken(file).toLowerCase());
@@ -310,8 +326,11 @@ function namedByAnotherStep(text: string, files: ReadonlyArray<string>): boolean
 	});
 }
 
-/** The here-document bodies of `command` that `rule` reads as text for their reader, not as commands. */
-export function dataHeredocBodies(command: string, rule: HeredocRule): HeredocBody[] {
+/**
+ * The here-document bodies of `command` that `rule` reads as text for their reader, not as commands. A rule a script's
+ * words cannot break (trust, settings, what reaches outward) passes `held` itself: to it a program's body is always data.
+ */
+export function dataHeredocBodies(command: string, rule: HeredocRule, held = scriptsHeld): HeredocBody[] {
 	if (!command.includes("<<")) return [];
 	const bodies = heredocBodies(command);
 	const data = bodies.filter(heredocIsData);
@@ -326,14 +345,15 @@ export function dataHeredocBodies(command: string, rule: HeredocRule): HeredocBo
 	return data.filter((body) => {
 		if (written && body.quoted) return true;
 		// What a program prints is not its body, so only a step that names the file it went to counts.
-		if (body.reader === "program") return rule !== "paths" && plain && !namedByAnotherStep(outside, body.copies);
+		if (body.reader === "program")
+			return (held || rule === "writes") && rule !== "paths" && plain && !namedByAnotherStep(outside, body.copies);
 		return copied && (rule !== "scripts" || !body.copies.some((copy) => isExecutableTrustTarget(copy, body.text)));
 	});
 }
 
 /** The command without the here-document bodies `rule` reads as data; the substitutions the shell runs in one stay. */
-export const withoutDataHeredocBodies = (command: string, rule: HeredocRule = "rails"): string =>
-	withoutBodies(command, dataHeredocBodies(command, rule), true);
+export const withoutDataHeredocBodies = (command: string, rule: HeredocRule = "rails", held = scriptsHeld): string =>
+	withoutBodies(command, dataHeredocBodies(command, rule, held), true);
 
 /**
  * A command with its locale quotes (`$"..."`) read as the plain double quotes
@@ -365,7 +385,7 @@ export function scanCredentialHeredocTokens(
 ): { tokens: ShellToken[]; topLevelCount: number; bodyStart: number } | null {
 	const bodies = heredocBodies(command);
 	if (bodies.length === 0) return null;
-	const data = new Set(dataHeredocBodies(command, "rails").map((body) => body.start));
+	const data = new Set(dataHeredocBodies(command, "rails", true).map((body) => body.start));
 	const heads = new Set(bodies.flatMap((body) => body.head));
 	const top = scanShellText(command, bodies).filter((token) => !heads.has(token.start));
 	const outer = scanTokensDeep(top);

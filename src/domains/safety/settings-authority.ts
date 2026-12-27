@@ -318,7 +318,7 @@ export function settingsMutationMatch(
 	const scripts = inline !== null && inline !== command ? [command, inline] : [command];
 	for (const script of scripts) {
 		// FX-9: a here-document body only a program reads is that program's text.
-		const scanned = withoutDataHeredocBodies(script);
+		const scanned = withoutDataHeredocBodies(script, "rails", true);
 		const reading = readCommand(scanned);
 		const topLevelCount = scanned === command ? reading.tokens.length : 0;
 		let segment: ShellToken[] = [];

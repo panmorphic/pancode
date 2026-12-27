@@ -255,7 +255,7 @@ function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>)
  * only sends the call through the safety judge.
  */
 export function outwardShellReason(command: string): string | null {
-	const read = withoutDataHeredocBodies(command);
+	const read = withoutDataHeredocBodies(command, "rails", true);
 	const steps = readCommand(read).steps();
 	const rebound = reboundNames(read, steps);
 	if (!rebound("git") && classifyBashGit(read)?.effects.pushes === true) {

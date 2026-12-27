@@ -510,7 +510,7 @@ function redirectedPrintGrantsTrust(command: string, depth = 0): boolean {
  */
 export function yoloFloorTrustGrant(command: string, rawText = false, depth = 0): boolean {
 	const hasHeredoc = /<<(?!<)/u.test(command);
-	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "scripts") : command;
+	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "scripts", true) : command;
 	const hasRedirect = command.includes(">") || command.includes("tee");
 	const texts = hasHeredoc && stripped === command ? [] : [command];
 	if (hasHeredoc) {
@@ -689,7 +689,7 @@ function hasActiveSubOrHeredoc(tokens: ReadonlyArray<ShellToken>, depth = 0): bo
 }
 
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
-	const effective = withoutDataHeredocBodies(command);
+	const effective = withoutDataHeredocBodies(command, "rails", true);
 	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
 	if (!rawSub && !effective.includes("`")) return null;
 	if (!hasActiveSubOrHeredoc(readCommand(effective).tokens)) return null;

@@ -350,6 +350,8 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 	});
 	const { evaluateScoped, evaluateOperatorDefault } = createEngineScoped({
 		cwd,
+		workerSandboxContained,
+		sourcedRules,
 		startupPathHit,
 		settingsHomes,
 		floorBlock,
