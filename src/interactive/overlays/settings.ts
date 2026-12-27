@@ -7,7 +7,7 @@ import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { resolveSettingsArea, SETTINGS_AREAS as SETTINGS_SECTIONS } from "../../core/settings-areas.js";
-import { settingControl, settingsPathForRow } from "../../core/settings-controls.js";
+import { refusedValueText, settingControl, settingsPathForRow } from "../../core/settings-controls.js";
 import { SETTINGS_COPY } from "../../core/settings-copy.js";
 import type { SettingsShortcuts } from "../../core/settings-shortcuts.js";
 import { listSettingsShortcuts, rememberChangedSetting, setSettingPinned } from "../../core/settings-shortcuts.js";
@@ -53,7 +53,6 @@ import {
 } from "./settings-center-model.js";
 import { createSettingsChangePlan, formatScopeConfirmTitle, type SettingsChangePlan } from "./settings-change-plan.js";
 import { parseScopedModelSelection, TYPED_CHARACTER } from "./settings-editors.js";
-import { valueProblem } from "./settings-item-rows.js";
 import { buildSettingItems } from "./settings-items.js";
 import {
 	clippedSettingValue,
@@ -913,7 +912,7 @@ export class SettingsCenter implements Component, RowBudgetedBody, GrowableBody 
 		};
 		list.onCancel = () => this.closeSubmenu();
 		const wrapper = new SubmenuWrapper("Change not saved", list, [{ key: "Enter", verb: "choose" }]);
-		wrapper.setProblem(valueProblem(error));
+		wrapper.setProblem(refusedValueText(error, item.label));
 		this.submenuComponent = wrapper;
 		this.options.requestRender?.();
 	}

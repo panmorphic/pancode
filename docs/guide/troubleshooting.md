@@ -119,7 +119,7 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 - **`Tracked spending` `$<amount> per session; unpriced usage is not covered`**: `safety.limits.sessionCostUsd` tracks priced spend only; unpriced calls never trip the ceiling.
 - **`no session ceiling` / `Session cost limit: none` / `ceiling none`**: `safety.limits.sessionCostUsd` is `0` (disables cap enforcement while still tracking usage).
 - **`budget_ceiling: session priced spend $<spent> reached the $<ceiling> ceiling; raise safety.limits.sessionCostUsd`** (`run` exits `4`): Raise `safety.limits.sessionCostUsd` or set `0` for uncapped.
-- **`settings.yaml failed validation:` `safety.limits.sessionCostUsd: expected a number >= 0, got <val>` / `budget: ceiling must be >= 0`** ([budget.ts](../../src/domains/scheduling/budget.ts)): Set a non-negative number in `settings.yaml`.
+- **`settings.yaml failed validation:` `safety.limits.sessionCostUsd: expected a number of at least 0, got <val>` / `budget: ceiling must be >= 0`** ([budget.ts](../../src/domains/scheduling/budget.ts)): Set a non-negative number in `settings.yaml`.
 
 ## Headless runs and dispatched workers
 

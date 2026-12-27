@@ -12,11 +12,11 @@ import {
 	applyControlValue,
 	controlInstructions,
 	formatControlValue,
+	refusedValueText,
 	settingsPathForRow,
 } from "../../core/settings-controls.js";
 import type { SettingsCopyRowId } from "../../core/settings-copy.js";
 import { SETTINGS_COPY } from "../../core/settings-copy.js";
-import { SettingsValidationError } from "../../core/settings-issues.js";
 import type { SettingsLeafPath } from "../../core/settings-schema.js";
 import { settingsChangeKind, settingsLeaf } from "../../core/settings-schema.js";
 import { settingValueMeaning } from "../../core/views/setting-value-words.js";
@@ -210,47 +210,12 @@ function controlValueSubmenu(control: SettingControl, live: () => Readonly<Panco
 					keptSettingDrafts.delete(`control:${control.path}`);
 					finish(value);
 				} catch (error) {
-					wrapper.setProblem(valueProblem(error));
+					wrapper.setProblem(refusedValueText(error, control.label));
 				}
 			};
 			return wrapper;
 		});
 	};
-}
-
-/**
- * Why a typed value was refused, about the value. The validator checks a copy of
- * the whole file with the value in it, and its error is written for a broken
- * file: it named settings.yaml as failing validation and sent the operator to
- * fix keys in it and run doctor, when the file was untouched and only the
- * typed value was wrong.
- */
-export function valueProblem(error: unknown): string {
-	if (error instanceof SettingsValidationError && error.issues.length > 0) {
-		const reasons = error.issues.map((issue) => plainValueReason(issue.message));
-		return `Not accepted: ${reasons.join("; ")}. The setting is unchanged.`;
-	}
-	return error instanceof Error ? error.message : String(error);
-}
-
-/** The validator's `expected a number >= 0, got -3` in the operator's words: `it must be 0 or more, and -3 is not`. */
-function plainValueReason(message: string): string {
-	const bound = /^expected a number (>=|<=|>|<) (\S+), got (.+)$/u.exec(message);
-	if (bound) {
-		const [, op, limit, got] = bound;
-		const words =
-			op === ">="
-				? `${limit} or more`
-				: op === "<="
-					? `${limit} or less`
-					: op === ">"
-						? `more than ${limit}`
-						: `less than ${limit}`;
-		return `it must be ${words}, and ${got} is not`;
-	}
-	const kind = /^expected a number, got (.+)$/u.exec(message);
-	if (kind) return `it must be a number, and ${kind[1]} is not`;
-	return message;
 }
 
 export function commonControlItem(control: SettingControl, live: () => Readonly<PancodeSettings>): SettingsCenterItem {
