@@ -7,9 +7,12 @@ import {
 	executionPlanStepScope,
 } from "../domains/dispatch/execution-plan.js";
 import type { FleetRunPreviewInput, FleetRunPreviewRoute } from "../domains/dispatch/fleet-run-preview.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { inspectPlaybook } from "./playbook-preflight.js";
 import { parsePlaybookVars, playbookVarsOrUndefined } from "./playbook-vars.js";
+import { leaves as playbookLeaves } from "./specs/playbook.js";
 
 /**
  * The playbook-level kind of a compiled step. The execution plan knows only
@@ -115,26 +118,12 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 }
 
 function runPlaybookGraph(args: ReadonlyArray<string>, resolveRoute?: PlaybookGraphRouteResolver): number {
-	const { vars, rest, error } = parsePlaybookVars(args);
-	const json = rest.includes("--json");
-	const name = rest.find((arg) => !arg.startsWith("-"));
-	const unknown = rest.find((arg, index) => (arg.startsWith("-") && arg !== "--json") || index > 1);
-	if (name === undefined || unknown !== undefined || error !== undefined) {
-		const flag = unknown?.startsWith("-") === true;
-		writeCliFailure({
-			path: ["playbook", "graph"],
-			slug: flag ? "unknown_flag" : "usage",
-			message:
-				error ??
-				(flag
-					? `unknown flag: ${unknown}`
-					: unknown !== undefined
-						? `unexpected argument: ${unknown}`
-						: "name a playbook: pancode playbook graph <name> [--var key=value ...] [--json]"),
-			json,
-		});
-		return 2;
-	}
+	const command = readCommand(leafSpec(playbookLeaves, "playbook graph"), args);
+	if (typeof command === "number") return command;
+	const [name] = command.positional;
+	const { json = false } = command.flags;
+	const vars = parsePlaybookVars(command.flags.var);
+	if (typeof vars === "string") return command.usageError(vars);
 	try {
 		const { plan, playbook } = inspectPlaybook(name, playbookVarsOrUndefined(vars));
 		const instructionsOf = (loopId: string): { checkInstructions?: string } => {

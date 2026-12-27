@@ -10,7 +10,6 @@
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseDuration } from "../core/duration.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import {
 	fleetRootResultNotSavedMessage,
@@ -23,49 +22,13 @@ import {
 	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet wait")}`;
 const POLL_MS = 250;
 const PATH = ["fleet", "wait"] as const;
-
-interface WaitArgs {
-	token: string;
-	json: boolean;
-	timeoutMs: number | null;
-}
-
-function parseArgs(args: ReadonlyArray<string>): WaitArgs | string {
-	let token: string | undefined;
-	let json = false;
-	let timeout: string | undefined;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === undefined) continue;
-		if (arg === "--json") json = true;
-		else if (arg === "--timeout" || arg.startsWith("--timeout=")) {
-			if (timeout !== undefined) return "--timeout given more than once";
-			const value = arg === "--timeout" ? args[index + 1] : arg.slice("--timeout=".length);
-			if (value === undefined || value.length === 0 || (arg === "--timeout" && value.startsWith("-"))) {
-				return "--timeout requires a value";
-			}
-			timeout = value;
-			if (arg === "--timeout") index += 1;
-		} else if (arg.startsWith("-")) return `unknown flag: ${arg}`;
-		else if (token === undefined) token = arg;
-		else return `unexpected argument: ${arg}`;
-	}
-	if (token === undefined) return "missing <fleetRootId>";
-	let timeoutMs: number | null = null;
-	if (timeout !== undefined) {
-		const parsed = parseDuration(timeout, { bareUnit: "s" });
-		if (!parsed.ok) return `--timeout: ${parsed.message}`;
-		timeoutMs = parsed.ms;
-	}
-	return { token, json, timeoutMs };
-}
 
 function writeDocument(document: Record<string, unknown>, json: boolean): void {
 	if (json) {
@@ -87,19 +50,10 @@ function resultExitCode(document: Record<string, unknown>): number {
 }
 
 export async function runFleetWait(args: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseArgs(args);
-	if (typeof parsed === "string") {
-		const json = args.includes("--json");
-		writeCliFailure({
-			path: PATH,
-			slug: parsed.startsWith("unknown flag") ? "unknown_flag" : "usage",
-			message: parsed,
-			json,
-		});
-		if (!json) process.stderr.write(`${USAGE}\n`);
-		return 2;
-	}
-	const { token, json, timeoutMs } = parsed;
+	const command = readCommand(leafSpec(fleetLeaves, "fleet wait"), args);
+	if (typeof command === "number") return command;
+	const [token] = command.positional;
+	const { json = false, timeout: timeoutMs = null } = command.flags;
 	ensurePancodeState();
 	const matches = matchFleetRootIds(token);
 	if (matches.length > 1) {

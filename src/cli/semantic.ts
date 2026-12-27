@@ -9,7 +9,8 @@ import { detachRouteLayers } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SEMANTIC_MODALITIES } from "../core/settings-schema.js";
 import { SEMANTIC_SOURCE_KINDS, type SemanticSourceKind } from "../domains/semantic/types.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import type { FlagDeclarations } from "./lib/help.js";
 import { helpRequested, leafUsage } from "./lib/help.js";
 import { leaves as semanticLeaves } from "./specs/semantic.js";
 

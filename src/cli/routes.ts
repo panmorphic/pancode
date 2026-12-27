@@ -55,7 +55,8 @@ import {
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import type { FlagDeclarations } from "./lib/help.js";
 import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";

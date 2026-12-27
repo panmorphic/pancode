@@ -11,7 +11,8 @@ import {
 	type UserTasksStore,
 	UserTasksStoreError,
 } from "../domains/user-tasks/store.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import type { FlagDeclarations } from "./lib/help.js";
 import { helpRequested, leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { CliUsageError } from "./lib/usage-error.js";

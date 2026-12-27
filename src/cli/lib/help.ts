@@ -5,8 +5,10 @@
  * convention C1). A spec under `src/cli/specs/` holds what root help and
  * `help --json` need without importing the command's implementation.
  *
- * Leaf of the CLI lib: imports nothing.
+ * Leaf of the CLI lib: imports types only.
  */
+import type { DurationUnit } from "../../core/duration.js";
+
 /** What a command may touch when it runs, declared on its spec for `help --json`. */
 export type CommandEffect = "read" | "write-local" | "network" | "model" | "destructive";
 
@@ -16,6 +18,50 @@ export interface CommandOutput {
 	readonly schema?: string;
 }
 
+interface FlagBase {
+	/** A one-letter alias such as `y` for `-y`. */
+	readonly short?: string;
+	/** Must be given. Among flags that conflict with each other, one of them must. */
+	readonly required?: boolean;
+	/** What this flag does not go with, as printed: `--quiet` or `<task>`. Naming it on one side is enough. */
+	readonly conflicts?: readonly string[];
+	/** Parsed but published nowhere: what PanCode passes to its own processes. */
+	readonly hidden?: boolean;
+	/** `both` when the root side of the command is accepted too (C18). */
+	readonly placement?: "leaf" | "both";
+	/** How long what the flag carries lives: `persisted` when the command writes it to disk (SPEC 6.4, review R08). */
+	readonly persistence?: "ephemeral" | "persisted";
+}
+
+/** One flag of a leaf. `value` names what it takes in the usage line: `value: "text"` prints `<text>`. */
+export type FlagDeclaration =
+	| (FlagBase & { readonly kind: "boolean" })
+	| (FlagBase & {
+			readonly kind: "value";
+			readonly value?: string;
+			readonly choices?: readonly string[];
+			readonly type?: "number" | "path";
+			/** A token starting with `--` is a value too. */
+			readonly freeText?: boolean;
+			readonly repeatable?: boolean;
+			/** The flag may stand alone, and then parses as `true`. */
+			readonly bare?: boolean;
+			/** What the value looks like. After a bare flag, a token that does not match is the next argument. */
+			readonly pattern?: RegExp;
+	  })
+	| (FlagBase & { readonly kind: "duration"; readonly bareUnit: DurationUnit; readonly allowZero?: boolean })
+	/** A whole number from `min` (1 when absent) to `max`. */
+	| (FlagBase & { readonly kind: "count"; readonly value?: string; readonly min?: number; readonly max?: number });
+
+/** Declarations keyed by long name without dashes: `{ json: { kind: "boolean" } }` declares `--json`. */
+export type FlagDeclarations = Readonly<Record<string, FlagDeclaration>>;
+
+/** One operand: `{ name: "id" }` prints `<id>`, and `{ choices: ["on", "off"] }` prints `on|off`. */
+export type PositionalDeclaration = { readonly optional?: boolean; readonly variadic?: boolean } & (
+	| { readonly name: string; readonly choices?: never }
+	| { readonly choices: readonly string[]; readonly name?: never }
+);
+
 export interface CommandSpec {
 	/** The command path after `pancode`, such as `["fleet"]` or `["session", "history"]`. */
 	readonly path: readonly [string, ...string[]];
@@ -23,6 +69,9 @@ export interface CommandSpec {
 	readonly summary: string;
 	/** Absent from the default root help; the command still resolves. */
 	readonly hidden: boolean;
+	/** The operands and flags the command takes: what it parses, its usage line and its `help --json` rows. */
+	readonly positionals?: readonly PositionalDeclaration[];
+	readonly flags?: FlagDeclarations;
 	/**
 	 * The leaf's synopsis without the `pancode` prefix. A group that lists its leaves in its own `--help` renders
 	 * that list from these, so its help, root `--help --all` and `help --json` read one tree.
@@ -99,8 +148,93 @@ export type CommandSpecLoader = () => Promise<CommandSpecModule>;
 
 export type CommandSpecLoaders = ReadonlyMap<string, CommandSpecLoader>;
 
-export function defineCommandSpec(spec: CommandSpec): CommandSpec {
-	return Object.freeze({ ...spec, path: Object.freeze([...spec.path]) as CommandSpec["path"] });
+/** An operand or flag of a command as its usage line prints it, with its conflicts named from either side. */
+interface CommandArgument {
+	readonly name: string;
+	readonly text: string;
+	readonly required: boolean;
+	readonly repeatable: boolean;
+	readonly hidden: boolean;
+	readonly conflicts: readonly string[];
+}
+
+export function positionalName(positional: PositionalDeclaration): string {
+	return positional.choices?.join("|") ?? `<${positional.name}>`;
+}
+
+function flagText(name: string, flag: FlagDeclaration): string {
+	if (flag.kind === "boolean") return `--${name}`;
+	if (flag.kind === "duration") return `--${name} <duration>`;
+	const value = flag.kind === "value" && flag.choices !== undefined ? flag.choices.join("|") : `<${flag.value ?? "n"}>`;
+	return flag.kind === "value" && flag.bare === true ? `--${name} [${value}]` : `--${name} ${value}`;
+}
+
+export function commandArguments(spec: Pick<CommandSpec, "positionals" | "flags">): CommandArgument[] {
+	const declared: CommandArgument[] = [
+		...(spec.positionals ?? []).map((positional) => ({
+			name: positionalName(positional),
+			text: `${positionalName(positional)}${positional.variadic === true ? "..." : ""}`,
+			required: positional.optional !== true,
+			repeatable: false,
+			hidden: false,
+			conflicts: [],
+		})),
+		...Object.entries(spec.flags ?? {}).map(([name, flag]) => ({
+			name: `--${name}`,
+			text: flagText(name, flag),
+			required: flag.required === true,
+			repeatable: flag.kind === "value" && flag.repeatable === true,
+			hidden: flag.hidden === true,
+			conflicts: flag.conflicts ?? [],
+		})),
+	];
+	return declared.map((arg) => ({
+		...arg,
+		conflicts: declared
+			.filter((other) => other.conflicts.includes(arg.name) || arg.conflicts.includes(other.name))
+			.map((other) => other.name),
+	}));
+}
+
+/** `fleet stop <fleetRootId> [--json] [--reason <text>]`; arguments that all exclude each other share one bracket. */
+function renderUsage(spec: CommandSpec): string {
+	const words: string[] = [...spec.path];
+	const shown = new Set<string>();
+	const args = commandArguments(spec).filter((arg) => !arg.hidden);
+	for (const arg of args) {
+		if (shown.has(arg.name)) continue;
+		const rivals = args.filter((other) => other === arg || arg.conflicts.includes(other.name));
+		const names = rivals.map((rival) => rival.name).join(" ");
+		const exclusive = rivals.every(
+			(rival) =>
+				args
+					.filter((other) => other === rival || rival.conflicts.includes(other.name))
+					.map((other) => other.name)
+					.join(" ") === names,
+		);
+		const group = exclusive ? rivals : [arg];
+		for (const member of group) shown.add(member.name);
+		const text = group.map((member) => member.text).join(" | ");
+		const required = group.some((member) => member.required);
+		words.push(`${required ? (group.length > 1 ? `(${text})` : text) : `[${text}]`}${arg.repeatable ? "..." : ""}`);
+	}
+	return words.join(" ");
+}
+
+export function defineCommandSpec<const S extends CommandSpec>(spec: S): S & { readonly usage: string } {
+	return Object.freeze({ ...spec, usage: spec.usage ?? renderUsage(spec) });
+}
+
+type Words<P extends string> = P extends `${infer Head} ${infer Tail}` ? readonly [Head, ...Words<Tail>] : readonly [P];
+
+/** The leaf at a space-joined command path, failing loudly if renamed or omitted. */
+export function leafSpec<S extends CommandSpec, const P extends string>(
+	leaves: ReadonlyArray<S>,
+	path: P,
+): Extract<S, { readonly path: Words<P> }> {
+	const leaf = leaves.find((candidate) => candidate.path.join(" ") === path);
+	if (leaf === undefined) throw new Error(`missing command spec for ${path}`);
+	return leaf as Extract<S, { readonly path: Words<P> }>;
 }
 
 /** `--help` or `-h` among a command's own arguments, before any `--`. */

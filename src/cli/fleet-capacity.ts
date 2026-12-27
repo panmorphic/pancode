@@ -26,9 +26,7 @@ import {
 	type CapacitySnapshot,
 	evaluateCapacity,
 	type Headroom,
-	HOST_RESOURCES,
 	type HostObservation,
-	type HostResource,
 	type QuotaLogin,
 	type RouteObservation,
 	readingIsOfLogin,
@@ -63,14 +61,14 @@ import {
 import { loadHostQuotaRecordsAsync } from "../domains/telemetry/telemetry-source.js";
 import { endpointIdentityHash } from "../lib/worker-wire/protocol.js";
 import { formatColumns } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure, writeJson } from "./lib/json-out.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const PATH = ["fleet", "capacity"] as const;
+const CAPACITY = leafSpec(fleetLeaves, "fleet capacity");
 
-const HELP = `pancode ${leafUsage(fleetLeaves, "fleet capacity")}
+const HELP = `pancode ${CAPACITY.usage}
 
 Say whether a workload would fit, from cached observations only. Nothing starts and nothing is
 written: no SSH, quota poll, model call, reservation or dispatch. Each requirement answers fits,
@@ -390,11 +388,6 @@ async function readCapacity(question: CapacityQuestion): Promise<CapacitySnapsho
 	});
 }
 
-function parseCount(text: string): number | null {
-	const value = /^\d+$/u.test(text) ? Number(text) : 0;
-	return Number.isSafeInteger(value) && value > 0 ? value : null;
-}
-
 /** `20GB`, `512MiB` or a bare byte count; every unit is a power of 1024. */
 function parseSize(text: string): number | null {
 	const match = /^(\d+(?:\.\d+)?)([kmgt]?)(?:i?b)?$/iu.exec(text);
@@ -426,50 +419,19 @@ function printSnapshot(snapshot: CapacitySnapshot): string {
 }
 
 export async function runFleetCapacity(args: ReadonlyArray<string>): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return EXIT_CODES.success;
-	}
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		workers: { kind: "value" },
-		disk: { kind: "value" },
-		memory: { kind: "value" },
-		cpus: { kind: "value" },
-		gpus: { kind: "value" },
-		vram: { kind: "value" },
-		path: { kind: "value" },
-		host: { kind: "value" },
-		route: { kind: "value" },
-	});
-	const json = parsed.ok ? parsed.flags.json === true : args.includes("--json");
-	const usage = (message: string): number => {
-		writeCliFailure({ path: PATH, slug: "usage", message, json });
-		return EXIT_CODES.notStarted;
-	};
-	if (!parsed.ok) return usage(parsed.message);
-	const { flags, positional } = parsed;
-	if (positional.length > 0) return usage(`unexpected argument: ${positional[0]}`);
-	const asked: Record<HostResource, [flag: string, text: string | undefined, parse: (text: string) => number | null]> = {
-		disk: ["--disk", flags.disk, parseSize],
-		memory: ["--memory", flags.memory, parseSize],
-		cpu: ["--cpus", flags.cpus, parseCount],
-		gpu: ["--gpus", flags.gpus, parseCount],
-		vram: ["--vram", flags.vram, parseSize],
-	};
-	const need: WorkloadNeed = { workers: 1, resources: {} };
-	for (const resource of HOST_RESOURCES) {
-		const [flag, text, parse] = asked[resource];
+	const command = readCommand(CAPACITY, args, HELP);
+	if (typeof command === "number") return command;
+	const { flags, usageError: usage } = command;
+	const json = flags.json === true;
+	const need: WorkloadNeed = { workers: flags.workers ?? 1, resources: {} };
+	if (flags.cpus !== undefined) need.resources.cpu = flags.cpus;
+	if (flags.gpus !== undefined) need.resources.gpu = flags.gpus;
+	for (const resource of ["disk", "memory", "vram"] as const) {
+		const text = flags[resource];
 		if (text === undefined) continue;
-		const value = parse(text);
-		if (value === null)
-			return usage(`${flag} takes ${parse === parseSize ? "a size such as 20GB" : "a whole number above zero"}`);
-		need.resources[resource] = value;
-	}
-	if (flags.workers !== undefined) {
-		const workers = parseCount(flags.workers);
-		if (workers === null) return usage("--workers takes a whole number above zero");
-		need.workers = workers;
+		const size = parseSize(text);
+		if (size === null) return usage(`--${resource} takes a size such as 20GB`);
+		need.resources[resource] = size;
 	}
 	const route = flags.route === undefined ? null : parseRouteTarget(flags.route);
 	if (flags.route !== undefined && route === null) return usage("--route takes <connection>/<model>");
@@ -479,7 +441,12 @@ export async function runFleetCapacity(args: ReadonlyArray<string>): Promise<num
 		const target = resolve(project, flags.path ?? ".");
 		snapshot = await readCapacity({ project, target, need, host: flags.host ?? null, route });
 	} catch (error) {
-		writeCliFailure({ path: PATH, slug: "io", message: error instanceof Error ? error.message : String(error), json });
+		writeCliFailure({
+			path: CAPACITY.path,
+			slug: "io",
+			message: error instanceof Error ? error.message : String(error),
+			json,
+		});
 		return EXIT_CODES.failed;
 	}
 	if (snapshot === null) return usage(`unknown fleet host '${flags.host}'; use 'pancode fleet hosts list'`);

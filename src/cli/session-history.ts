@@ -74,7 +74,8 @@ import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../li
 import { liveSessionRefusal, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { formatColumns } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import type { FlagDeclarations } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { terminalColumns, truncate } from "./text-layout.js";

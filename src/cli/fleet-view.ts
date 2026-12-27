@@ -41,24 +41,14 @@ import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
 import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import {
-	focusPantermTab,
-	PANTERM_CLOSE_AFTER_RUN_FLAG,
-	PANTERM_LANE_FLAG,
-	PANTERM_PARENT_TAB_FLAG,
-} from "../lib/panterm/control.js";
+import { focusPantermTab } from "../lib/panterm/control.js";
 import { createLaneAutoClose, type LaneMode, laneSelected, resolveLaneMode } from "../lib/panterm/lane-view.js";
 import { createTabMarkPump, type TabMarkPump } from "../lib/panterm/tab-mark-pump.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import { followViewOwner, type ViewOwner, viewOwner } from "../lib/panterm/view-owner.js";
-import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
+import { applyCliDirs } from "./dir-flags.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
-import {
-	isCollectiveIdToken,
-	parseCollectiveTarget,
-	resolveAgentLedgerId,
-	runCollectiveView,
-} from "./fleet-view-collective.js";
+import { parseCollectiveTarget, resolveAgentLedgerId, runCollectiveView } from "./fleet-view-collective.js";
 import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, type RunViewModel, resolveRunId } from "./fleet-view-model.js";
 import { renderRunView } from "./fleet-view-render.js";
 import {
@@ -70,6 +60,11 @@ import {
 	renderCodeStepView,
 	renderFleetRunView,
 } from "./fleet-view-root.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
+
+const VIEW = leafSpec(fleetLeaves, "fleet view");
 
 const HELP = `pancode fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--follow] [--all]
 pancode fleet view <ledgerId> --collective [<collectiveId>] [--follow | --json] [--all]
@@ -118,103 +113,6 @@ function fail(message: string): number {
 	return 2;
 }
 
-interface ParsedViewArgs {
-	runId?: string;
-	taskBoard?: true;
-	agentsBoard?: true;
-	collective: boolean;
-	collectiveId?: string;
-	dirs?: CliDirs;
-	follow: boolean;
-	all: boolean;
-	json: boolean;
-	help: boolean;
-	pantermLane: boolean;
-	closeAfterRun: boolean;
-	parentTabId?: string;
-}
-
-function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
-	const parsed: ParsedViewArgs = {
-		collective: false,
-		follow: false,
-		all: false,
-		json: false,
-		help: false,
-		pantermLane: false,
-		closeAfterRun: false,
-	};
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i];
-		if (arg === undefined) continue;
-		if (arg === "--task-board") {
-			parsed.taskBoard = true;
-			continue;
-		}
-		if (arg === "--agents-board") {
-			parsed.agentsBoard = true;
-			continue;
-		}
-		if (arg === "--collective") {
-			parsed.collective = true;
-			const next = args[i + 1];
-			if (next !== undefined && isCollectiveIdToken(next)) {
-				parsed.collectiveId = next;
-				i += 1;
-			}
-			continue;
-		}
-		if (arg === "--follow") {
-			parsed.follow = true;
-			continue;
-		}
-		if (arg === "--json") {
-			parsed.json = true;
-			continue;
-		}
-		if (arg === "--all") {
-			parsed.all = true;
-			continue;
-		}
-		if (arg === PANTERM_LANE_FLAG) {
-			parsed.pantermLane = true;
-			continue;
-		}
-		if (arg === PANTERM_CLOSE_AFTER_RUN_FLAG) {
-			parsed.closeAfterRun = true;
-			continue;
-		}
-		if (arg === PANTERM_PARENT_TAB_FLAG) {
-			const next = args[i + 1];
-			if (next === undefined || next.length === 0 || next.startsWith("-")) {
-				return `${PANTERM_PARENT_TAB_FLAG} requires a tab id`;
-			}
-			parsed.parentTabId = next;
-			i += 1;
-			continue;
-		}
-		const dirFlag = parseCliDirFlag(arg, args[i + 1]);
-		if (dirFlag !== null) {
-			if (typeof dirFlag === "string") return dirFlag;
-			parsed.dirs ??= {};
-			parsed.dirs[dirFlag.role] = dirFlag.value;
-			i += 1;
-			continue;
-		}
-		if (arg === "--help" || arg === "-h") {
-			parsed.help = true;
-			continue;
-		}
-		if (arg.startsWith("-")) return `unknown flag: ${arg}`;
-		if (parsed.runId !== undefined) return `unexpected argument: ${arg}`;
-		parsed.runId = arg;
-	}
-	if (parsed.json && parsed.follow) {
-		return "--json prints one snapshot; drop --follow";
-	}
-	return parsed;
-}
-
 function terminalWidth(): number {
 	const columns = process.stdout.columns;
 	return typeof columns === "number" && columns >= MIN_WIDTH ? columns : DEFAULT_WIDTH;
@@ -222,35 +120,26 @@ function terminalWidth(): number {
 
 export async function runFleetView(args: ReadonlyArray<string>): Promise<number> {
 	const owner = viewOwner(args);
-	const parsed = parseViewArgs(owner ? args.slice(0, -1) : args);
-	if (typeof parsed === "string") {
-		process.stderr.write(`pancode fleet view: ${parsed}\n`);
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (parsed.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	applyCliDirs(parsed.dirs);
-	const scope = fleetInspectionScope(parsed.all);
-	if (parsed.runId === undefined) {
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (parsed.taskBoard) {
-		if (!parsed.follow || parsed.json || parsed.collective || parsed.agentsBoard || !owner || parsed.runId !== owner.id)
+	const command = readCommand(VIEW, owner ? args.slice(0, -1) : args, HELP);
+	if (typeof command === "number") return command;
+	const { flags } = command;
+	const { follow = false, json = false } = flags;
+	const [target] = command.positional;
+	applyCliDirs(flags);
+	const scope = fleetInspectionScope(flags.all === true);
+	if (flags["task-board"]) {
+		if (!follow || flags.collective || flags["agents-board"] || !owner || target !== owner.id)
 			return fail("the task board follows its opening session");
 		return (await import("./fleet-view-tasks.js")).followTaskBoard(owner);
 	}
-	if (parsed.agentsBoard) {
-		if (!parsed.follow || parsed.json || parsed.collective || parsed.taskBoard || !owner || parsed.runId !== owner.id)
+	if (flags["agents-board"]) {
+		if (!follow || flags.collective || !owner || target !== owner.id)
 			return fail("the agents board follows its opening session");
 		return (await import("./fleet-view-agents.js")).followAgentsBoard(owner);
 	}
-	const collectiveTarget = parseCollectiveTarget(parsed.runId);
-	const requestedCollectiveId = parsed.collectiveId ?? collectiveTarget.collectiveId;
-	if (parsed.collective || collectiveTarget.collectiveId !== undefined) {
+	const collectiveTarget = parseCollectiveTarget(target);
+	const requestedCollectiveId = typeof flags.collective === "string" ? flags.collective : collectiveTarget.collectiveId;
+	if (flags.collective || collectiveTarget.collectiveId !== undefined) {
 		const resolvedLedger = resolveAgentLedgerId(collectiveTarget.ledgerInput);
 		if (!("ledgerId" in resolvedLedger)) {
 			return resolvedLedger.candidates.length === 0
@@ -263,102 +152,100 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			owner,
 			ledgerId: resolvedLedger.ledgerId,
 			...(requestedCollectiveId !== undefined ? { collectiveId: requestedCollectiveId } : {}),
-			follow: parsed.follow,
-			json: parsed.json,
+			follow,
+			json,
 			width: terminalWidth(),
 		});
 	}
 	// A fleet root names a whole run, not a dispatched one, so it renders as the
 	// step index rather than as a run. When an agentives ledger exists for the
 	// fleet root, `--follow` follows its whole lines directly.
-	if (parsed.runId.startsWith(FLEET_ROOT_PREFIX)) {
-		const root = resolveFleetRootId(parsed.runId, scope);
+	if (target.startsWith(FLEET_ROOT_PREFIX)) {
+		const root = resolveFleetRootId(target, scope);
 		if (!("rootId" in root)) {
-			const fallbackLedger = resolveAgentLedgerId(parsed.runId);
+			const fallbackLedger = resolveAgentLedgerId(target);
 			if ("ledgerId" in fallbackLedger) {
 				return runCollectiveView({
 					owner,
 					ledgerId: fallbackLedger.ledgerId,
-					follow: parsed.follow,
-					json: parsed.json,
+					follow,
+					json,
 					width: terminalWidth(),
 				});
 			}
 			return root.candidates.length === 0
-				? fail(
-						`unknown fleet run '${parsed.runId}' (no record under ${fleetRunsDir()}); run 'pancode fleet list' to list roots`,
-					)
-				: fail(`fleet root id '${parsed.runId}' is ambiguous: ${root.candidates.slice(0, 8).join(", ")}`);
+				? fail(`unknown fleet run '${target}' (no record under ${fleetRunsDir()}); run 'pancode fleet list' to list roots`)
+				: fail(`fleet root id '${target}' is ambiguous: ${root.candidates.slice(0, 8).join(", ")}`);
 		}
-		if (parsed.follow) {
+		if (follow) {
 			const ledgerForRoot = resolveAgentLedgerId(root.rootId);
 			if ("ledgerId" in ledgerForRoot) {
 				return runCollectiveView({
 					owner,
 					ledgerId: ledgerForRoot.ledgerId,
 					follow: true,
-					json: parsed.json,
+					json,
 					width: terminalWidth(),
 				});
 			}
 		}
 		const fleetModel = loadFleetRunViewModel(root.rootId, { scope });
 		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'; run 'pancode fleet list' to list roots`);
-		if (parsed.json) {
+		if (json) {
 			process.stdout.write(`${JSON.stringify(fleetModel, null, 2)}\n`);
 			return 0;
 		}
-		if (parsed.follow) {
+		if (follow) {
 			process.stderr.write("pancode fleet view: --follow applies to a run id, not a fleet root; printing the index\n");
 		}
 		process.stdout.write(`${renderFleetRunView(fleetModel, terminalWidth()).join("\n")}\n`);
 		return 0;
 	}
-	let resolved = resolveRunId(parsed.runId, scope);
-	if (!("runId" in resolved) && resolved.candidates.length === 0 && parsed.pantermLane) {
+	let resolved = resolveRunId(target, scope);
+	if (!("runId" in resolved) && resolved.candidates.length === 0 && flags["panterm-lane"]) {
 		// Background ledger persistence after run.started can lag tab launch by a moment; retry briefly.
 		for (let attempt = 0; attempt < 20; attempt += 1) {
 			await new Promise<void>((resolveDelay) => {
 				setTimeout(resolveDelay, 100);
 			});
-			resolved = resolveRunId(parsed.runId, scope);
+			resolved = resolveRunId(target, scope);
 			if ("runId" in resolved || resolved.candidates.length > 0) break;
 		}
 	}
-	if (!("runId" in resolved) && parsed.runId.startsWith(CODE_STEP_PREFIX)) {
-		const step = loadCodeStepViewModel(parsed.runId, scope);
+	if (!("runId" in resolved) && target.startsWith(CODE_STEP_PREFIX)) {
+		const step = loadCodeStepViewModel(target, scope);
 		if (step !== null) {
-			if (parsed.follow) return fail("a code step has settled; drop --follow");
-			if (parsed.json) process.stdout.write(`${JSON.stringify(step, null, 2)}\n`);
+			if (follow) return fail("a code step has settled; drop --follow");
+			if (json) process.stdout.write(`${JSON.stringify(step, null, 2)}\n`);
 			else process.stdout.write(`${renderCodeStepView(step, terminalWidth()).join("\n")}\n`);
 			return 0;
 		}
 	}
 	if (!("runId" in resolved)) {
-		const resolvedLedger = resolveAgentLedgerId(parsed.runId);
+		const resolvedLedger = resolveAgentLedgerId(target);
 		if ("ledgerId" in resolvedLedger) {
 			return runCollectiveView({
 				owner,
 				ledgerId: resolvedLedger.ledgerId,
-				follow: parsed.follow,
-				json: parsed.json,
+				follow,
+				json,
 				width: terminalWidth(),
 			});
 		}
 		if (resolvedLedger.candidates.length > 0) {
-			return fail(`agent ledger id '${parsed.runId}' is ambiguous: ${resolvedLedger.candidates.slice(0, 8).join(", ")}`);
+			return fail(`agent ledger id '${target}' is ambiguous: ${resolvedLedger.candidates.slice(0, 8).join(", ")}`);
 		}
 		return resolved.candidates.length === 0
 			? fail(
-					`unknown run '${parsed.runId}' (not in the run ledger under ${pancodeStateDir()}); run 'pancode fleet status' to list runs`,
+					`unknown run '${target}' (not in the run ledger under ${pancodeStateDir()}); run 'pancode fleet status' to list runs`,
 				)
-			: fail(`run id '${parsed.runId}' is ambiguous: ${resolved.candidates.slice(0, 8).join(", ")}`);
+			: fail(`run id '${target}' is ambiguous: ${resolved.candidates.slice(0, 8).join(", ")}`);
 	}
 	const runId = resolved.runId;
 	if (blindRuns(() => readLedgerSnapshot(null).runs).has(runId)) return fail(`run '${runId}': ${BLIND_RUNS_NOTE}`);
 	const snapshot = loadRunViewModel(runId, { scope });
 	if (snapshot === null) return fail(`unknown run '${runId}'; run 'pancode fleet status' to list runs`);
-	if (parsed.json) {
+	if (json) {
 		process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
 		return 0;
 	}
@@ -366,14 +253,21 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 	// A non-TTY stdout has no alternate screen and no keypresses, so --follow
 	// there would spin without ever being readable or quittable. Print the
 	// snapshot and say why, rather than hanging a pipe.
-	if (!parsed.follow || process.stdout.isTTY !== true || process.stdin.isTTY !== true) {
-		if (parsed.follow) {
+	if (!follow || process.stdout.isTTY !== true || process.stdin.isTTY !== true) {
+		if (follow) {
 			process.stderr.write("pancode fleet view: --follow needs an interactive terminal; printing a snapshot\n");
 		}
 		process.stdout.write(`${renderRunView(snapshot, terminalWidth()).join("\n")}\n`);
 		return 0;
 	}
-	const laneMode = resolveLaneMode(parsed, process.env);
+	const laneMode = resolveLaneMode(
+		{
+			pantermLane: flags["panterm-lane"] === true,
+			parentTabId: flags["parent-tab"] ?? null,
+			closeAfterRun: flags["close-after-run"] === true,
+		},
+		process.env,
+	);
 	return followRun(runId, scope, laneMode, owner);
 }
 

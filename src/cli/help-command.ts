@@ -19,11 +19,13 @@ import type {
 	CommandOutput,
 	CommandSpec,
 	CommandSpecLoaders,
+	FlagDeclaration,
 	FlagSpec,
 	ManifestFlag,
 	ManifestPositional,
 	ManifestValue,
 } from "./lib/help.js";
+import { commandArguments, positionalName } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { ERROR_SLUGS } from "./lib/slugs.js";
 import { specTree } from "./lib/spec-tree.js";
@@ -165,6 +167,41 @@ function fromUsage(usage: string, pathLength: number): { positionals: ManifestPo
 	return { positionals, flags: [...flags.values()] };
 }
 
+function flagValue(flag: FlagDeclaration): ManifestValue {
+	if (flag.kind === "count") return "number";
+	return flag.kind === "value" ? (flag.choices ?? flag.type ?? "string") : flag.kind;
+}
+
+/** The manifest rows of the operands and flags a spec declares, with each conflict named from both sides. */
+function declaredArguments(spec: CommandSpec): { positionals: ManifestPositional[]; flags: LeafFlag[] } {
+	const args = new Map(commandArguments(spec).map((arg) => [arg.name, arg]));
+	return {
+		positionals: (spec.positionals ?? []).map((positional) => ({
+			name: positional.name ?? positionalName(positional),
+			required: positional.optional !== true,
+			variadic: positional.variadic === true,
+		})),
+		flags: [
+			...Object.entries(spec.flags ?? {})
+				.filter(([, flag]) => flag.hidden !== true)
+				.map(([word, flag]) => {
+					const name = `--${word}`;
+					const conflicts = args.get(name)?.conflicts.filter((other) => args.get(other)?.hidden !== true) ?? [];
+					return {
+						name,
+						...(flag.short !== undefined ? { aliases: [`-${flag.short}`] } : {}),
+						value: flagValue(flag),
+						...(flag.kind === "value" && flag.repeatable ? { repeatable: true } : {}),
+						...(flag.placement !== undefined ? { placement: flag.placement } : {}),
+						...(flag.persistence !== undefined ? { persistence: flag.persistence } : {}),
+						...(conflicts.length > 0 ? { conflicts } : {}),
+					};
+				}),
+			{ name: "--help", aliases: ["-h"], value: "boolean" },
+		],
+	};
+}
+
 function leafEntry(
 	path: string[],
 	spec: CommandSpec,
@@ -176,13 +213,16 @@ function leafEntry(
 		flags?: ReadonlyArray<ManifestFlag>;
 	},
 ): ManifestLeaf {
-	const usage = spec.usage !== undefined && spec.usage.length > 0 ? spec.usage : undefined;
+	const declared = spec.flags !== undefined || spec.positionals !== undefined ? declaredArguments(spec) : null;
+	// A bare group takes nothing itself, so it has no usage line of its own.
+	const usage = declared !== null || spec.usage !== spec.path.join(" ") ? spec.usage : undefined;
 	const derived =
-		options.positionals !== undefined && options.flags !== undefined
+		declared ??
+		(options.positionals !== undefined && options.flags !== undefined
 			? null
 			: usage !== undefined
 				? fromUsage(usage, path.length)
-				: { positionals: [], flags: [{ name: "--help", aliases: ["-h"], value: "boolean" as const }] };
+				: { positionals: [], flags: [{ name: "--help", aliases: ["-h"], value: "boolean" as const }] });
 	const positionals = options.positionals ?? derived?.positionals ?? [];
 	const flags = options.flags ?? derived?.flags ?? [];
 	const exit =

@@ -22,6 +22,9 @@ import { runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { CapacityDrain } from "../domains/dispatch/capacity-lease.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
 export type FleetAdmissionStatus =
 	| { state: "open" }
@@ -382,19 +385,16 @@ async function writeStatusText(out: StatusWriter, snapshot: StatusSnapshot): Pro
 
 /** `fleet status` with the arguments after `status`; src/cli/index.ts and fleet.ts both answer it here. */
 export async function runFleetStatus(
-	flags: ReadonlyArray<string>,
+	args: ReadonlyArray<string>,
 	stdout: StatusWriter = process.stdout,
 	stderr: StatusWriter = process.stderr,
 ): Promise<number> {
-	const unknown = flags.find((arg) => arg !== "--json" && arg !== "--all");
-	if (unknown) {
-		stderr.write(`pancode fleet: status: unknown flag: ${unknown}\n`);
-		return 2;
-	}
+	const command = readCommand(leafSpec(fleetLeaves, "fleet status"), args);
+	if (typeof command === "number") return command;
 	const nowMs = Date.now();
-	const all = flags.includes("--all");
+	const all = command.flags.all === true;
 	const snapshot = ledgerHasNoRows() ? await emptySnapshot(all, nowMs) : await ledgerSnapshot(all, nowMs, stderr);
-	if (flags.includes("--json")) {
+	if (command.flags.json) {
 		stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
 		return 0;
 	}

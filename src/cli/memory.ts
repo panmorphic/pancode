@@ -46,7 +46,8 @@ import { projectDeclaresFlowRules } from "../domains/safety/flow-policy-snapshot
 import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/listing-scan.js";
 import { openSession } from "../engine/session.js";
 import { printError, printNote, printOk } from "./argv.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import type { FlagDeclarations } from "./lib/help.js";
 import { leafUsage } from "./lib/help.js";
 import { leaves as memoryLeaves } from "./specs/memory.js";
 
