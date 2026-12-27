@@ -40,7 +40,7 @@ import { followTerminalColors } from "../terminal-color-follow.js";
 import { followTerminalRefresh } from "../terminal-refresh-follow.js";
 import { createThreadHeader } from "../thread-header.js";
 import { createWebOpener } from "../web-open.js";
-import { createYoloActivation } from "../yolo-activation.js";
+import { createYoloActivation, isYoloGated } from "../yolo-activation.js";
 import type { ApplicationScope } from "./scope.js";
 
 const LIVE_PROMPTS_TTL_MS = 2_000;
@@ -353,58 +353,39 @@ export function createAppPresentation(scope: ApplicationScope) {
 		};
 	// Turning yolo on is gated: refused as root outside a container, and the
 	// first activation shows the acceptance card (#407).
-	const commitSetting = deps.commitSetting;
-	const yoloActivation =
-		commitSetting === undefined
-			? undefined
-			: createYoloActivation({
-					getSettings: () => deps.getSettings?.(),
-					refusal: deps.yoloRefusal ?? null,
-					commitSetting,
-					ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
-					prepareScreen: () => {
-						const state = scope.overlayLifecycle.getState();
-						if (state !== "closed" && state !== "ask-user") scope.overlayLifecycle.closeOverlay();
-					},
-					notify: (level, text, key) => notify(level, text, key),
-					afterCommit: () => {
-						suggestionController?.onContextOrSettingsChange();
-						presentation.announceSettingChanges();
-						footer.refresh();
-						tui.requestRender();
-					},
-				});
+	const yoloActivation = createYoloActivation({
+		getSettings: () => deps.getSettings?.(),
+		refusal: deps.yoloRefusal ?? null,
+		commitSetting: (id, next, settingScope, source) => deps.commitSettings([id], next, settingScope, source),
+		ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+		prepareScreen: () => {
+			const state = scope.overlayLifecycle.getState();
+			if (state !== "closed" && state !== "ask-user") scope.overlayLifecycle.closeOverlay();
+		},
+		notify: (level, text, key) => notify(level, text, key),
+		afterCommit: () => {
+			suggestionController?.onContextOrSettingsChange();
+			presentation.announceSettingChanges();
+			footer.refresh();
+			tui.requestRender();
+		},
+	});
 	const settingActions = {
-		...(yoloActivation
-			? {
-					commitSetting: withSettingFeedback((...args: Parameters<typeof yoloActivation.commit>) => {
-						const committed = yoloActivation.commit(...args);
-						const [id, next, settingScope] = args;
-						// Session overrides skip config.hot_reloaded.
-						if (committed && id === "interface.keybindings" && settingScope === "session")
-							keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
-						if (committed && id === "interface.smoothStreaming" && settingScope === "session")
-							chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
-						return committed;
-					}),
-				}
-			: {}),
-		...(deps.commitSettings
-			? {
-					commitSettings: withSettingFeedback((...args: Parameters<NonNullable<typeof deps.commitSettings>>) => {
-						const committed = deps.commitSettings?.(...args);
-						const [ids, next, settingScope] = args;
-						if (committed !== false && settingScope === "session") {
-							if (ids.includes("interface.keybindings"))
-								keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
-							if (ids.includes("interface.smoothStreaming"))
-								chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
-						}
-						return committed;
-					}),
-				}
-			: {}),
-		...(deps.writeSettings ? { writeSettings: withSettingFeedback(deps.writeSettings) } : {}),
+		commitSettings: withSettingFeedback((...args: Parameters<typeof deps.commitSettings>): boolean => {
+			const [ids, next, settingScope, source] = args;
+			let committed = true;
+			// The yolo gate decides one setting at a time, and one it holds does not hold the others.
+			if (ids.some(isYoloGated)) {
+				for (const id of ids) if (!yoloActivation.commit(id, next, settingScope, source)) committed = false;
+			} else deps.commitSettings(...args);
+			// Session overrides skip config.hot_reloaded.
+			if (settingScope === "session") {
+				if (ids.includes("interface.keybindings"))
+					keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
+				if (ids.includes("interface.smoothStreaming")) chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
+			}
+			return committed;
+		}),
 		...(deps.onSetThinkingLevel ? { onSetThinkingLevel: withSettingFeedback(deps.onSetThinkingLevel) } : {}),
 		...(deps.onSelectModel ? { onSelectModel: withSettingFeedback(deps.onSelectModel) } : {}),
 		...(deps.onCycleThinking ? { onCycleThinking: withSettingFeedback(deps.onCycleThinking) } : {}),

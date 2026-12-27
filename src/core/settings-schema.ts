@@ -30,6 +30,7 @@ import {
 import type { SettingsAreaId } from "./settings-areas.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { DEFAULT_OPTION_AS_ALT, OPTION_AS_ALT_VALUES } from "./views/keyboard-actions.js";
+import type { NumberRange } from "./views/number-range.js";
 
 /**
  * Non-stall posture for dispatched native workers, in the order /settings and configure offer them. A worker tool
@@ -121,10 +122,7 @@ export type SettingsCustomCheckId =
 	| "rosters"
 	| "fleetHosts"
 	| "concurrency"
-	| "escalationTimeout"
 	| "worktreeRoot"
-	| "fractionAboveZero"
-	| "fractionFromZero"
 	| "modalities"
 	| "inboxes"
 	| "scratchRoots"
@@ -147,8 +145,8 @@ export type SettingsSectionValidatorId = "fleetWorktrees" | "systemOne" | "egres
 
 export type SettingsCheck =
 	| { readonly type: "bool" }
-	| { readonly type: "int"; readonly min?: number; readonly max?: number }
-	| { readonly type: "num"; readonly min?: number; readonly max?: number }
+	/** A whole number above `cap` is stored as `cap`. */
+	| { readonly type: "number"; readonly range: NumberRange; readonly cap?: number }
 	| { readonly type: "enum"; readonly choices: readonly string[] }
 	| { readonly type: "string" }
 	| { readonly type: "strings" }
@@ -221,10 +219,13 @@ const BOOL = { type: "bool" } as const;
 const STRING = { type: "string" } as const;
 const STRINGS = { type: "strings" } as const;
 const BY_SECTION = { type: "section" } as const;
-const int = (min?: number, max?: number) =>
-	({ type: "int", ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) }) as const;
-const num = (min?: number, max?: number) =>
-	({ type: "num", ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) }) as const;
+const within = (range: NumberRange) => ({ type: "number", range }) as const;
+const ends = (min?: number, max?: number): NumberRange => ({
+	...(min !== undefined ? { min } : {}),
+	...(max !== undefined ? { max } : {}),
+});
+const int = (min?: number, max?: number) => within({ whole: true, ...ends(min, max) });
+const num = (min?: number, max?: number) => within(ends(min, max));
 const oneOf = <const C extends readonly string[]>(choices: C) => ({ type: "enum", choices }) as const;
 const custom = <const I extends SettingsCustomCheckId>(id: I) => ({ type: "custom", id }) as const;
 const at = (area: SettingsAreaId, group: string): SettingsPlacement => ({ area, group });
@@ -563,7 +564,8 @@ export const SETTINGS_SCHEMA = {
 						escalation: {
 							fields: {
 								timeoutMs: {
-									check: custom("escalationTimeout"),
+									// The deadline is armed as a timer, and past the ceiling Node fires one at once.
+									check: { ...int(1), cap: MAX_TIMER_DELAY_MS },
 									default: 120000,
 									flags: ["menu", "portable"],
 									presets: ["30000", "60000", "120000", "300000", "600000"],
@@ -728,7 +730,7 @@ export const SETTINGS_SCHEMA = {
 							labels: { default: "Default", "data-analysis": "Data analysis", "web-design": "Web design" },
 						},
 						target: {
-							check: custom("fractionAboveZero"),
+							check: within({ above: 0, below: 1 }),
 							default: 0.6,
 							place: at("context", "Context cleanup"),
 							flags: ["menu", "portable"],
@@ -765,7 +767,7 @@ export const SETTINGS_SCHEMA = {
 						// grown by this share of the window; the replay sweep over 0, 0.05, 0.1 and 0.15 is recorded in the
 						// commit that introduced it. Zero disables the band; overflow recovery ignores it.
 						rearmFraction: {
-							check: custom("fractionFromZero"),
+							check: within({ min: 0, below: 1 }),
 							default: 0.1,
 							flags: ["offMenu", "portable"],
 							presets: ["0", "0.02", "0.05", "0.1"],

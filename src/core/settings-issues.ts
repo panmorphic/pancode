@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { routeKeyOf } from "./routes.js";
 import { SETTINGS_LEAVES, settingsLeaf } from "./settings-schema.js";
 import { isRecord } from "./type-guards.js";
+import { type NumberRange, numberInRange, numberRangeWords } from "./views/number-range.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
 /**
@@ -22,6 +23,9 @@ export interface SettingsIssue {
 	/** Dotted key path, e.g. `chat.connection` or `connections[2].runtime`. */
 	path: string;
 	message: string;
+	/** What the key takes and what it was given, in words, when the value itself is at fault. */
+	expected?: string;
+	got?: string;
 	kind?: SettingsIssueKind;
 	/** Settings file that holds the offending key, when known from a file read. */
 	file?: string;
@@ -338,6 +342,11 @@ export class Issues {
 		this.list.push({ path, message });
 	}
 
+	expected(path: string, expected: string, value: unknown): void {
+		const got = describe(value);
+		this.list.push({ path, message: `expected ${expected}, got ${got}`, expected, got });
+	}
+
 	unknownConnection(path: string, id: string): void {
 		this.list.push({ path, message: `unknown connection '${id}'`, unknownConnection: id });
 	}
@@ -369,7 +378,7 @@ export class Issues {
 
 export function expectString(issues: Issues, path: string, value: unknown): string | undefined {
 	if (typeof value !== "string") {
-		issues.add(path, `expected a string, got ${describe(value)}`);
+		issues.expected(path, "a string", value);
 		return undefined;
 	}
 	const trimmed = value.trim();
@@ -382,30 +391,7 @@ export function expectString(issues: Issues, path: string, value: unknown): stri
 
 export function expectBoolean(issues: Issues, path: string, value: unknown): boolean | undefined {
 	if (typeof value !== "boolean") {
-		issues.add(path, `expected a boolean, got ${describe(value)}`);
-		return undefined;
-	}
-	return value;
-}
-
-function expectBoundNumber(
-	issues: Issues,
-	path: string,
-	value: unknown,
-	check: (n: number) => boolean,
-	label: string,
-	opts?: { min?: number; max?: number },
-): number | undefined {
-	if (typeof value !== "number" || !check(value)) {
-		issues.add(path, `expected ${label}, got ${describe(value)}`);
-		return undefined;
-	}
-	if (opts?.min !== undefined && value < opts.min) {
-		issues.add(path, `expected ${label} >= ${opts.min}, got ${value}`);
-		return undefined;
-	}
-	if (opts?.max !== undefined && value > opts.max) {
-		issues.add(path, `expected ${label} <= ${opts.max}, got ${value}`);
+		issues.expected(path, "a boolean", value);
 		return undefined;
 	}
 	return value;
@@ -415,18 +401,11 @@ export function expectNumber(
 	issues: Issues,
 	path: string,
 	value: unknown,
-	opts?: { min?: number; max?: number },
+	range: NumberRange = {},
 ): number | undefined {
-	return expectBoundNumber(issues, path, value, Number.isFinite, "a number", opts);
-}
-
-export function expectInteger(
-	issues: Issues,
-	path: string,
-	value: unknown,
-	opts?: { min?: number; max?: number },
-): number | undefined {
-	return expectBoundNumber(issues, path, value, Number.isInteger, "an integer", opts);
+	if (numberInRange(range, value)) return value;
+	issues.expected(path, numberRangeWords(range), value);
+	return undefined;
 }
 
 export function expectEnum<T extends string>(
@@ -446,13 +425,13 @@ export function expectEnum<T extends string>(
 			return spelled as T;
 		}
 	}
-	issues.add(path, `expected one of ${allowed.join(" | ")}, got ${describe(value)}`);
+	issues.expected(path, `one of ${allowed.join(" | ")}`, value);
 	return undefined;
 }
 
 export function expectStringArray(issues: Issues, path: string, value: unknown): string[] | undefined {
 	if (!Array.isArray(value)) {
-		issues.add(path, `expected a list of strings, got ${describe(value)}`);
+		issues.expected(path, "a list of strings", value);
 		return undefined;
 	}
 	const seen = new Set<string>();
@@ -469,7 +448,7 @@ export function expectStringArray(issues: Issues, path: string, value: unknown):
 
 export function expectStringRecord(issues: Issues, path: string, value: unknown): Record<string, string> | undefined {
 	if (!isRecord(value)) {
-		issues.add(path, `expected a string map, got ${describe(value)}`);
+		issues.expected(path, "a string map", value);
 		return undefined;
 	}
 	const out: Record<string, string> = {};
@@ -487,7 +466,7 @@ export function expectMap(
 	known?: ReadonlyArray<string>,
 ): Record<string, unknown> | undefined {
 	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
+		issues.expected(path, "a map", value);
 		return undefined;
 	}
 	if (known !== undefined) issues.unknownKeys(path, value, known);
@@ -513,11 +492,11 @@ export function fieldReader<T extends object>(issues: Issues, path: string, raw:
 		bool(...keys: ReadonlyArray<KeysAssignableFrom<T, boolean>>): void {
 			for (const key of keys) if (key in raw) assign(key, expectBoolean(issues, fieldPath(key), raw[key]));
 		},
-		int(key: KeysAssignableFrom<T, number>, opts?: { min?: number; max?: number }): void {
-			if (key in raw) assign(key, expectInteger(issues, fieldPath(key), raw[key], opts));
+		int(key: KeysAssignableFrom<T, number>, range?: NumberRange): void {
+			if (key in raw) assign(key, expectNumber(issues, fieldPath(key), raw[key], { whole: true, ...range }));
 		},
-		num(key: KeysAssignableFrom<T, number>, opts?: { min?: number; max?: number }): void {
-			if (key in raw) assign(key, expectNumber(issues, fieldPath(key), raw[key], opts));
+		num(key: KeysAssignableFrom<T, number>, range?: NumberRange): void {
+			if (key in raw) assign(key, expectNumber(issues, fieldPath(key), raw[key], range));
 		},
 		oneOf<K extends keyof T & string, V extends string & Exclude<T[K], undefined>>(
 			key: K,

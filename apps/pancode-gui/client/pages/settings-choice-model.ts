@@ -115,15 +115,17 @@ export interface OpenChoiceInputProps {
 
 /** Input attributes for an open control when the operator chooses to enter their own value. */
 export function openChoiceInputProps(control: SettingControl): OpenChoiceInputProps {
-	if (control.kind === "number")
+	if (control.range) {
+		const { whole, min, max } = control.range;
 		return {
 			type: "number",
-			step: control.integer ? 1 : "any",
-			...(control.minimum !== undefined ? { min: control.minimum } : {}),
-			...(control.maximum !== undefined ? { max: control.maximum } : {}),
-			inputMode: control.integer ? "numeric" : "decimal",
+			step: whole ? 1 : "any",
+			...(min !== undefined ? { min } : {}),
+			...(max !== undefined ? { max } : {}),
+			inputMode: whole ? "numeric" : "decimal",
 			placeholder: valueWords(control, ""),
 		};
+	}
 	return {
 		type: "text",
 		inputMode: control.path === "fleet.concurrency" ? "numeric" : "text",

@@ -7,7 +7,7 @@ import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { resolveSettingsArea, SETTINGS_AREAS as SETTINGS_SECTIONS } from "../../core/settings-areas.js";
-import { settingControl, settingsPathForRow } from "../../core/settings-controls.js";
+import { refusedValueText, settingControl, settingsPathForRow } from "../../core/settings-controls.js";
 import { SETTINGS_COPY } from "../../core/settings-copy.js";
 import type { SettingsShortcuts } from "../../core/settings-shortcuts.js";
 import { listSettingsShortcuts, rememberChangedSetting, setSettingPinned } from "../../core/settings-shortcuts.js";
@@ -53,7 +53,6 @@ import {
 } from "./settings-center-model.js";
 import { createSettingsChangePlan, formatScopeConfirmTitle, type SettingsChangePlan } from "./settings-change-plan.js";
 import { parseScopedModelSelection, TYPED_CHARACTER } from "./settings-editors.js";
-import { valueProblem } from "./settings-item-rows.js";
 import { buildSettingItems } from "./settings-items.js";
 import {
 	clippedSettingValue,
@@ -913,7 +912,7 @@ export class SettingsCenter implements Component, RowBudgetedBody, GrowableBody 
 		};
 		list.onCancel = () => this.closeSubmenu();
 		const wrapper = new SubmenuWrapper("Change not saved", list, [{ key: "Enter", verb: "choose" }]);
-		wrapper.setProblem(valueProblem(error));
+		wrapper.setProblem(refusedValueText(error, item.label));
 		this.submenuComponent = wrapper;
 		this.options.requestRender?.();
 	}
@@ -1446,20 +1445,8 @@ export class SettingsCenter implements Component, RowBudgetedBody, GrowableBody 
 export interface OpenSettingsOverlayDeps {
 	getSettings: () => Readonly<PancodeSettings>;
 	providers?: ProvidersContract;
-	writeSettings: (next: PancodeSettings, previous?: PancodeSettings) => void;
-	/**
-	 * Scoped commit for a single edit. When present, the overlay routes session
-	 * and global saves through it; when absent it falls back to writeSettings
-	 * (every edit goes global). It returns false when a
-	 * gate held the change instead of applying it (the yolo acceptance card).
-	 */
-	commitSetting?: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => unknown;
-	/**
-	 * Atomic scoped commit for a multi-leaf edit. When present and no leaf is
-	 * yolo-gated, the overlay commits all leaves in one write so a failure on a
-	 * later leaf never leaves an earlier leaf persisted.
-	 */
-	commitSettings?: (
+	/** Saves the named settings of `next` at one scope; false when a gate held the change (the yolo acceptance card). */
+	commitSettings: (
 		ids: ReadonlyArray<string>,
 		next: PancodeSettings,
 		scope: "session" | "project" | "global",
@@ -1576,8 +1563,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		onFleetSettingsChanged: (saved) => {
 			const next = structuredClone(deps.getSettings()) as PancodeSettings;
 			next.fleet.hosts = saved.fleet.hosts;
-			if (deps.commitSetting) deps.commitSetting("fleet.hosts", next, "global");
-			else deps.writeSettings(next);
+			deps.commitSettings(["fleet.hosts"], next, "global");
 		},
 		editConnection: (connectionId) => launchWizard(connectionId),
 		requestRefresh: () => refreshRows(),
@@ -1601,39 +1587,19 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		getMaxBodyHeight: () => decisionRows(tui),
 		getContentWidth: () => Math.max(1, (tui.terminal?.columns ?? 80) - 4),
 		onWantBodyRows: (rows) => setDockGrowthFloor(tui, "settings", rows),
-		prepareChange: (item, value) =>
-			createSettingsChangePlan(deps.getSettings(), item, value, Boolean(deps.commitSetting)),
+		prepareChange: (item, value) => createSettingsChangePlan(deps.getSettings(), item, value),
 		shortcuts: listSettingsShortcuts(),
 		pinSetting: setSettingPinned,
 		...(deps.settingOrigin ? { originFor: (item) => deps.settingOrigin?.(item.configPath) ?? null } : {}),
 		settingsFileFor: settingsFileResolver(process.cwd()),
 		onApply: (plan, scope) => {
-			const hasYoloGatedLeaf = plan.leaves.some(
-				(leaf) => leaf.path === "safety.autonomy" || leaf.path === "safety.yoloConfinement",
-			);
-			if (plan.leaves.length > 1 && deps.commitSettings && !hasYoloGatedLeaf) {
-				if (
-					deps.commitSettings(
-						plan.leaves.map((leaf) => leaf.path),
-						plan.proposed as PancodeSettings,
-						scope,
-					) === false
-				) {
-					refreshRows();
-					return;
-				}
-			} else if (deps.commitSetting) {
-				let held = false;
-				for (const leaf of plan.leaves) {
-					if (deps.commitSetting(leaf.path, plan.proposed as PancodeSettings, scope) === false) held = true;
-				}
-				// A held change (turning yolo on waits for its acceptance card, which
-				// reports the outcome) is not announced as set (#407).
-				if (held) {
-					refreshRows();
-					return;
-				}
-			} else deps.writeSettings(plan.proposed as PancodeSettings, plan.original as PancodeSettings);
+			const paths = plan.leaves.map((leaf) => leaf.path);
+			// A held change (turning yolo on waits for its acceptance card, which reports the outcome) is not announced as
+			// set (#407).
+			if (deps.commitSettings(paths, plan.proposed as PancodeSettings, scope) === false) {
+				refreshRows();
+				return;
+			}
 			// Only a committed edit counts: a canceled or refused one never reaches this line.
 			if (isShortcutRow(items.find((entry) => entry.id === plan.rowId)))
 				center.setShortcuts(rememberChangedSetting(plan.rowId));
