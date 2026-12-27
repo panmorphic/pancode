@@ -31,19 +31,19 @@ function receivedOffset(received: string, repairedOffset: number): number {
 	return low;
 }
 
-function faultLines(parseError: string, received: string): string[] {
+function faultLines(parseError: string, received: string, whole = "the arguments"): string[] {
 	const position = /^(.*?) in JSON at position (\d+)/su.exec(parseError);
 	if (position === null) {
 		const ended = parseError.startsWith("Unexpected end");
-		return [`What failed: ${parseError}.`, ...(ended ? ["The arguments ended before the JSON did."] : [])];
+		return [`What failed: ${parseError}.`, ...(ended ? [`The text of ${whole} ended before the JSON did.`] : [])];
 	}
 	const offset = receivedOffset(received, Number(position[2]));
 	const start = Math.max(0, offset - EXCERPT_CHARS);
 	const excerpt = `${received.slice(start, offset)}<<<HERE>>>${received.slice(offset, offset + EXCERPT_CHARS)}`;
-	const lines = [`What failed: ${position[1]}, at character ${offset} of the arguments:`, excerpt];
+	const lines = [`What failed: ${position[1]}, at character ${offset} of ${whole}:`, excerpt];
 	const fault = position[1] ?? "";
 	if (fault.startsWith("Unterminated string")) {
-		lines.push("A string value never closed, so the arguments ended inside it.");
+		lines.push(`A string value never closed, so ${whole} ended inside it.`);
 	} else if (fault.includes("after property name")) {
 		// Haiku's own tab-led shape: `{"oldText">` then the raw text, in 5 of 10 runs measured.
 		lines.push('The name just before HERE needs a colon and then a quoted value, as in "name":"value".');
@@ -76,4 +76,26 @@ export function explainToolArgumentsError(argumentsError: string): string {
 	]
 		.join("\n")
 		.concat(RECEIVED_DELIMITER, received);
+}
+
+/**
+ * The schema refuses a list or object sent as broken JSON text only as a string. Say where the text breaks off, after the
+ * echoed arguments: what stands there never reaches the loop guard, which knows the call by its fault.
+ */
+export function explainStringArgument(refusal: string, args: unknown): string {
+	const path = /^ {2}- (\S+): expected (?:object|array), got string$/mu.exec(refusal)?.[1]?.split(".") ?? [];
+	let value = args;
+	let depth = 0;
+	// A string sent for a list is refused as the list's first entry, so the walk ends at the string itself.
+	while (depth < path.length && typeof value === "object" && value !== null)
+		value = (value as Record<string, unknown>)[path[depth++] ?? ""];
+	if (typeof value !== "string" || !/^\s*[[{]/u.test(value)) return refusal;
+	const name = path.slice(0, depth).join(".");
+	try {
+		JSON.parse(value);
+		return refusal;
+	} catch (error) {
+		const fault = faultLines(error instanceof Error ? error.message : String(error), value, name);
+		return [refusal, "", `${name} arrived as a string that is not valid JSON.`, ...fault].join("\n");
+	}
 }

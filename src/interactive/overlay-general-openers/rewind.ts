@@ -16,6 +16,7 @@ import {
 	type WriteSpan,
 } from "../../domains/workspace-snapshots/index.js";
 import type { OverlayHandle } from "../../engine/tui.js";
+import { loopLabel } from "../../session-control/loop-command.js";
 import { backgroundShellLabel } from "../../tools/background-work.js";
 import {
 	formatRewindOutcome,
@@ -58,6 +59,13 @@ export function createRewindOpener(
 				.snapshot()
 				.running.filter((run) => run.writesIn !== undefined && here(run.writesIn))
 				.map((run) => `worker ${run.agentId} (${run.runId})`),
+			// The list holds this session's jobs in this folder only.
+			...(deps.jobs?.list() ?? []).flatMap((job) => {
+				const { runner } = job.spec;
+				if (runner.kind !== "command" || job.active === null) return [];
+				const onlyReads = [runner, ...(runner.also ?? [])].every(({ argv }) => shellCommandOnlyReads(argv.join(" ")));
+				return onlyReads ? [] : [`/loop ${loopLabel(job)} (${job.id})`];
+			}),
 		];
 	};
 
