@@ -13,7 +13,6 @@ import type { HarnessHold } from "../tools/registry/contract.js";
 import { localActionKeyLabel } from "./keybinding-manager.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { AskUserOverlaySession, openAskUserOverlay } from "./overlays/ask-user.js";
-import type { UnattendedTimers } from "./unattended-countdown.js";
 
 /**
  * How long a harness round ignores keys after it appears. Time rather than
@@ -67,7 +66,6 @@ export interface OverlayAskUserLifecycleDeps {
 	 * Read per round; 0 or absent waits forever.
 	 */
 	getUnattendedWindowMs?(questions: ReadonlyArray<AskUserQuestion>): number;
-	unattendedTimers?: UnattendedTimers;
 	/** A round closed with nobody answering; the tool is about to settle the unattended timeout. */
 	onRoundTimedOut?(
 		questions: ReadonlyArray<AskUserQuestion>,
@@ -522,9 +520,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		const confirmation = !recordAnswer && !toolBacked;
 		const round = {
 			...(toolBacked && invokeOptions?.askUserPolicy ? { priorRounds: invokeOptions.askUserPolicy.rounds } : {}),
-			...(windowMs > 0
-				? { unattended: { windowMs, ...(deps.unattendedTimers !== undefined ? { timers: deps.unattendedTimers } : {}) } }
-				: {}),
+			...(windowMs > 0 ? { unattended: { windowMs } } : {}),
 			...(confirmation ? { confirmation } : {}),
 		};
 		clearDismissTimer();

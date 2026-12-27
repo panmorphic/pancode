@@ -106,7 +106,6 @@ export interface FooterDashboardDeps {
 	getAutonomyStatus?: () => AutonomyStatus | null;
 	/** True while `/fleet` owns the dock, which hides the deck. */
 	isFleetBoardOpen?: () => boolean;
-	now?: () => number;
 }
 
 export interface FooterDashboardRenderState {
@@ -247,7 +246,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	// compose the footer once instead of multiple times per frame.
 	let frameNow: number | null = null;
 	const currentNow = (): number => {
-		if (deps.now !== undefined) return deps.now();
 		if (frameNow === null) {
 			frameNow = Date.now();
 			queueMicrotask(() => {
