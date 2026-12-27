@@ -12,13 +12,14 @@ export type HeredocReader = "shell" | "program" | "copied" | "unknown";
 const readers = (reader: HeredocReader, names: string): Array<[string, HeredocReader]> =>
 	names.split(" ").map((name) => [name, reader]);
 
-const INTERPRETERS = "python pypy node deno bun tsx ts-node ruby perl php lua luajit julia R Rscript";
+const INTERPRETERS = "python pypy node deno bun tsx ts-node ruby perl php lua luajit julia r rscript";
+const DATABASES = "psql mysql mariadb sqlite duckdb";
 
 /** Readers by name, a version suffix dropped (`python3.12`). */
 const HEREDOC_READERS: ReadonlyMap<string, HeredocReader> = new Map([
 	...readers("shell", "sh bash dash zsh ksh mksh ash fish csh tcsh rbash busybox source . eval exec xargs parallel"),
 	...readers("shell", "make gmake ssh su runuser script expect at batch crontab"),
-	...readers("program", `${INTERPRETERS} psql mysql mariadb sqlite duckdb bc gh glab curl patch openssl gpg wc`),
+	...readers("program", `${INTERPRETERS} ${DATABASES} bc gh glab curl patch openssl gpg wc`),
 	...readers("copied", "cat tee : true false echo printf pwd grep egrep fgrep rg head tail sort uniq cut tr nl rev"),
 	...readers("copied", "tac fold fmt column paste comm diff cmp md5sum sha1sum sha256sum jq yq iconv base64 xxd od"),
 ]);
@@ -26,9 +27,20 @@ const HEREDOC_READERS: ReadonlyMap<string, HeredocReader> = new Map([
 /** Commands that never read their input, so nothing of a body reaches the next stage. */
 const NON_READERS: ReadonlySet<string> = new Set([":", "true", "false", "echo", "printf", "pwd"]);
 
+/**
+ * Each is matched against a program's name and one argument. Code on the line may hand the input to a shell: a short
+ * option with a code letter anywhere (`-ne'system$_'`, and by its looks `-Werror`), a long one, a subcommand, `<(...)`.
+ */
+const RUNS_CODE = /^\S+ (?:-(?!-).*[ceEprR]|--(?:ev|pri|proc|run)|(?:eval|exec|task|timeit|x)$|<\()|^php\S* -B/su;
+/** A database client starts one itself: `\! sh`, `` \set x `sh` ``, `-o '|sh'`, `.shell sh`, `system sh`. */
+const RUNS_SHELL = /[\\`]|\|.|\s\.s[hy]|system\s/isu;
+/** A list of file names is opened, not read; `sort` starts a program to compress with, `gh codespace ssh` a shell. */
+const OPENS_NAMES = /^(?:wc|sort) --(?:f|co)|^\S+ (?:--files0.*|ssh)$/su;
+
+const unversioned = (name: string): string => name.replace(/[\d.]+$/u, "");
 const readerNamed = (word: string): HeredocReader | undefined => {
 	const name = basenameToken(word);
-	return HEREDOC_READERS.get(name) ?? HEREDOC_READERS.get(name.replace(/[\d.]+$/u, ""));
+	return HEREDOC_READERS.get(name) ?? HEREDOC_READERS.get(unversioned(name));
 };
 
 /**
@@ -42,13 +54,14 @@ export function heredocReader(stages: ReadonlyArray<ReadonlyArray<ShellToken>>):
 	const at = commandTokenIndex(argv);
 	const word = at === null ? "" : (argv[at] ?? "");
 	const args = argv.slice((at ?? -1) + 1);
+	const name = basenameToken(word);
 	const named = readerNamed(word);
-	if ([next, named].includes("shell") || (named === undefined && args.some((arg) => readerNamed(arg) === "shell")))
-		return "shell";
+	// `docker exec -i c sh` and `bun run sh` name the shell they start.
+	const starts = named === undefined || name === "bun";
+	if ([next, named].includes("shell") || (starts && args.some((arg) => readerNamed(arg) === "shell"))) return "shell";
 	// A workspace file named like a reader may be any program; an environment's `bin/python` is that interpreter.
 	if (at === null || words[at]?.hiddenContent || /[$`]/u.test(word) || /^(?!.*\bbin\/[^/]+$).*\//u.test(word))
 		return "unknown";
-	const name = basenameToken(word);
 	// `uv run python -` reads as `python -`, and `uv run -` is Python itself.
 	if (/^(?:uv|poetry|pdm|pipenv)$/u.test(name) && args[0] === "run") {
 		const inner = args.findIndex((arg, index) => index > 0 && (arg === "-" || !arg.startsWith("-")));
@@ -56,11 +69,9 @@ export function heredocReader(stages: ReadonlyArray<ReadonlyArray<ShellToken>>):
 		return inner === -1 ? "unknown" : heredocReader([words.slice(at + 1 + inner), ...rest]);
 	}
 	if (name === "git") return args[0] === "commit" && commitReadsMessage(args.slice(1)) ? "copied" : "unknown";
-	// Code on the line may hand its input to a shell, and a list of file names is opened, not read.
-	const program = INTERPRETERS.split(" ").includes(name.replace(/[\d.]+$/u, ""));
-	const opensNames = name === "wc" || name === "sort" ? /^--f/u : /^--files0/u;
-	if (args.some((arg) => (program && /^-(?:-eval|-print|c|[a-zA-Z]*[ceEpr]$)/u.test(arg)) || opensNames.test(arg)))
-		return "unknown";
+	const among = (names: string): boolean => names.split(" ").includes(unversioned(name));
+	const turns = among(INTERPRETERS) ? RUNS_CODE : among(DATABASES) ? RUNS_SHELL : OPENS_NAMES;
+	if (args.some((arg) => turns.test(`${name} ${arg}`))) return "unknown";
 	return named === "copied" && next !== null && !NON_READERS.has(name) ? next : (named ?? "unknown");
 }
 

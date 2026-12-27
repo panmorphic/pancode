@@ -262,7 +262,8 @@ function insideArithmetic(tokens: ReadonlyArray<ShellToken>, operatorIndex: numb
  * that is exactly its word (tabs stripped first for `<<-`), or at the end of the command, as in bash; an unquoted
  * word's body joins its backslash-newlines before that comparison, a quoted one's never does. Several here-documents
  * on one line take their bodies in order. A head bash rejects or reads unlike this scanner ends the search: that body
- * and every later one stays commands. A function, alias or PATH change on the line may turn any reader into a shell.
+ * and every later one stays commands. A function, an alias, a PATH change, code in a variable an interpreter runs
+ * first or in a `data:` URL may turn any reader into a shell.
  */
 export function heredocBodies(command: string): HeredocBody[] {
 	const bodies: HeredocBody[] = [];
@@ -323,7 +324,9 @@ export function heredocBodies(command: string): HeredocBody[] {
 			bodies.push({ head, headEnd: word.end, start, end: cursor, text, quoted, closed, substitutions, ...read });
 		}
 	}
-	return /\bPATH=|\balias\b|\bfunction\b|\(\s*\)/u.test(withoutBodies(command, bodies))
+	return /\b(?:PATH|PERL5OPT|PERL5DB|LUA_INIT\w*)=|\bdata:\w+\/|\balias\b|\bfunction\b|\(\s*\)/u.test(
+		withoutBodies(command, bodies),
+	)
 		? bodies.map((body) => ({ ...body, reader: "unknown", copies: [] }))
 		: bodies;
 }
