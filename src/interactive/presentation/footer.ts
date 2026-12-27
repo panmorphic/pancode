@@ -19,7 +19,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 	const { harnessFacts, notify } = scope.factsStage;
 	scope.footer = buildFooterDashboard({
 		facts: harnessFacts,
-		providers: deps.providers,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
 		getAsk: () => dockTop(deps.tui)?.frame.dockAsk?.() ?? null,
 		isScrolledAway: () => scope.transcriptView?.isFollowingEnd === false,
@@ -31,7 +30,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 		},
 		hasDraft: () => (scope.composerEditor?.getText() ?? "").length > 0,
 		onNoRoom: () => notify("info", "The footer opens in a window of 60 columns and 23 rows or more.", "keyboard:footer"),
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		...(deps.workspaceSurfaces
 			? {
 					getExtensionFacts: () => deps.workspaceSurfaces?.statusFacts() ?? [],

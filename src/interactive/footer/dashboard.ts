@@ -1,30 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { PancodeSettings } from "../../core/config.js";
 import type { OutputStyle } from "../../core/defaults.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { tierRevision } from "../../core/presentation-tier.js";
-import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
-import type { ProvidersContract } from "../../domains/providers/index.js";
-import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
-import type { ContextUsageSnapshot } from "../../domains/session/context-accounting.js";
-import type { ContextLedger } from "../../domains/session/context-ledger.js";
-import type { TaskBoardSnapshot } from "../../domains/session/task-board.js";
-import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
-import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { TokenThroughputSnapshot } from "../../domains/telemetry/index.js";
 import { type Component, matchesKey, Text } from "../../engine/tui.js";
 import type { BackgroundShell } from "../../tools/background-work.js";
-import type { BackgroundCall } from "../background-calls.js";
-import type { ContextActivitySnapshot } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, type FooterPanel } from "../footer-panel.js";
 import type { HarnessFactsSnapshot, HarnessFactsSource, HarnessRouteReadinessData } from "../harness-facts.js";
-import { createHarnessFactsSource } from "../harness-facts.js";
 import { continuousMotionAllowed } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
-import type { AgentStatus, TurnSummary } from "../status/index.js";
+import type { AgentStatus } from "../status/index.js";
 import { animationStep } from "../theme/index.js";
 import type { StoneAsk } from "../theme/stone.js";
 import { skinEpoch } from "../theme/tokens.js";
@@ -54,35 +42,15 @@ interface FooterAction {
 	readonly choice: FooterChoice;
 }
 
-export interface FooterDashboardDeps {
-	/** Shared harness facts source; when supplied, all harness facts read from it. */
-	facts?: HarnessFactsSource;
-	getQuotaSnapshots?: () => QuotaProviders;
+interface FooterDashboardDeps {
+	facts: HarnessFactsSource;
 	/** Live extension status facts for row 2 and the Alt+U deck. */
 	getExtensionFacts?: () => ReadonlyArray<ExtensionFact>;
 	/** The active extension workspace's footer line, with how to leave it. */
 	getWorkspaceLine?: (width: number) => string | null;
-	getLifecycleHint?: () => string | null;
-	providers: ProvidersContract;
-	getSettings?: () => Readonly<PancodeSettings>;
-	getAgentStatus?: () => AgentStatus;
 	getTerminalColumns?: () => number;
 	getTerminalRows?: () => number;
 	onHeightChange?: (rows: number) => void;
-	/** The telemetry read model's live view; absent when there is no read model, which renders "not available". */
-	getTelemetry?: () => TelemetryView | null;
-	getContextUsage?: () => ContextUsageSnapshot &
-		Partial<Pick<LiveBudgetView, "revision" | "historical" | "inputSource">>;
-	getContextLedger?: () => ContextLedger;
-	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
-	getTaskBoard?: () => TaskBoardSnapshot | null;
-	getContextActivity?: () => ContextActivitySnapshot | null;
-	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
-	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
-	getLastTurnSummary?: () => TurnSummary | null;
-	getNotifications?: () => ReadonlyArray<Notification>;
-	/** Side-agent model calls in flight; the rail names them, and the footer stops repeating them. */
-	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
 	/** Unretired background shell commands for the Alt+U deck's SHELL row (#58). */
 	getBackgroundShells?: () => ReadonlyArray<BackgroundShell>;
 	/** Alt+U found the screen too small for the opened footer. */
@@ -95,15 +63,6 @@ export interface FooterDashboardDeps {
 	getAsk?: () => StoneAsk | null;
 	/** Whether the operator scrolled the transcript away from its newest text. */
 	isScrolledAway?: () => boolean;
-	/** Whether the Ctrl+G leader is armed and waiting for its next key. */
-	getLeaderArmed?: () => boolean;
-	/** Whether a Ctrl+C armed the double tap and its window is still open. */
-	getShutdownArmed?: () => boolean | string;
-	/** Active local voice state (phase, setup detail, stop control); null while idle. */
-	getVoiceState?: () => import("./widgets.js").VoiceChromeState | null;
-	getActiveEggs?: () => readonly string[];
-	/** The autonomous window at yolo; null below it. */
-	getAutonomyStatus?: () => AutonomyStatus | null;
 	/** True while `/fleet` owns the dock, which hides the deck. */
 	isFleetBoardOpen?: () => boolean;
 }
@@ -164,34 +123,6 @@ export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {
 	dispose(): void;
 }
 
-function factsSourceFromDeps(deps: FooterDashboardDeps): HarnessFactsSource {
-	if (deps.facts) return deps.facts;
-	return createHarnessFactsSource({
-		providers: deps.providers,
-		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		...(deps.getTerminalRows ? { getTerminalRows: deps.getTerminalRows } : {}),
-		...(deps.getAgentStatus ? { getAgentStatus: deps.getAgentStatus } : {}),
-		...(deps.getContextUsage ? { getContextUsage: deps.getContextUsage } : {}),
-		...(deps.getContextLedger ? { getContextLedger: deps.getContextLedger } : {}),
-		...(deps.getContextActivity ? { getContextActivity: deps.getContextActivity } : {}),
-		...(deps.getDispatchRows ? { getDispatchRows: deps.getDispatchRows } : {}),
-		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
-		...(deps.getTelemetry ? { getTelemetry: deps.getTelemetry } : {}),
-		...(deps.getQuotaSnapshots ? { getQuotaSnapshots: deps.getQuotaSnapshots } : {}),
-		...(deps.getWorkspaceSnapshot ? { getWorkspaceSnapshot: deps.getWorkspaceSnapshot } : {}),
-		...(deps.getSessionInfo ? { getSessionInfo: deps.getSessionInfo } : {}),
-		...(deps.getLastTurnSummary ? { getLastTurnSummary: deps.getLastTurnSummary } : {}),
-		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
-		...(deps.getNotifications ? { getNotifications: deps.getNotifications } : {}),
-		...(deps.getBackgroundCalls ? { getBackgroundCalls: deps.getBackgroundCalls } : {}),
-		...(deps.getLeaderArmed ? { getLeaderArmed: deps.getLeaderArmed } : {}),
-		...(deps.getShutdownArmed ? { getShutdownArmed: deps.getShutdownArmed } : {}),
-		...(deps.getVoiceState ? { getVoiceState: deps.getVoiceState } : {}),
-		...(deps.getActiveEggs ? { getActiveEggs: deps.getActiveEggs } : {}),
-		...(deps.getAutonomyStatus ? { getAutonomyStatus: deps.getAutonomyStatus } : {}),
-	});
-}
-
 /** The footer's rows, drawn again only when what they show has changed: an unchanged frame is the same array. */
 class FooterView extends Text {
 	private lines: string[] = [];
@@ -233,7 +164,7 @@ class FooterView extends Text {
 }
 
 export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboardPanel {
-	const facts = factsSourceFromDeps(deps);
+	const { facts } = deps;
 	const terminalRows = () => deps.getTerminalRows?.() ?? process.stdout.rows ?? 40;
 	const fleetBoardOpenProbe = () => deps.isFleetBoardOpen?.() === true;
 	const surfaceOpen = (): boolean => deps.isSurfaceOpen?.() === true || fleetBoardOpenProbe();
