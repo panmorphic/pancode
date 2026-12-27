@@ -1055,11 +1055,15 @@ export function createTurnContextAutoCompact(
 			let cleared = false;
 			if (!bypassBackground && cfg?.auto !== false) {
 				background.maybeStartBackgroundCompaction(agentRuntime, pendingUserText, (estimate, tokensAfter) => {
-					const workingSet = settings.context.workingSet;
-					if (!deps.session || !workingSet.enabled || workingSet.policy === "age-horizon") return false;
+					const configured = settings.context.workingSet;
+					if (!deps.session || !configured.enabled || configured.policy === "age-horizon") return false;
+					// A replaced result needs less protection than one that is only old: eight steps held nearly every
+					// replaced read of an 80K window, and the summary ran instead.
+					const workingSet = { ...configured, protectLastSteps: Math.min(configured.protectLastSteps, 4) };
 					cleared = contextFold.runEvictionStage({
 						...foldInput(deps.session, estimate),
 						...stageRoute,
+						settings: { ...settings, context: { ...settings.context, workingSet } },
 						requiredFit: false,
 						structural: true,
 						superseded: false,
