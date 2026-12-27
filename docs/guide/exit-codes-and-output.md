@@ -226,6 +226,8 @@ Most commands take `--json` and print one document. When such a command cannot p
 
 `error.code` is one of the `errorSlugs` that `pancode help --json` lists. `pancode schema <name>` prints a JSON Schema for `run-result`, `run-events`, `task`, `help` and `fleet-result`.
 
+A program can rely on these: `session list`, `session start` and `session attach`, the result and the events of `run` as their schemas state them, the task file, `help`, and the fleet result. Their fields keep name and meaning, and new ones may be added, so ignore a field you do not know. The JSON of every other command may change in any release.
+
 | Command | Document |
 | --- | --- |
 | `fleet run --output-format json\|stream-json`, `fleet wait --json` | One `fleet_end` with `rootId`, `exitCode`, `completion`, `verdict`, `usage`, `cost`, `causes` and a kept `worktree`. `stream-json` prints `fleet_started`, `step_dispatched` and `step_settled` before it. `fleet run --detach` prints `fleet_accepted`. |
