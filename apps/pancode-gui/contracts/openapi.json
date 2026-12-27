@@ -25056,7 +25056,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
 								}
 							}
 						},
@@ -26152,7 +26152,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
 								}
 							}
 						},
@@ -26421,7 +26421,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
 								}
 							}
 						},
@@ -27189,7 +27189,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
 									}
 								}
 							}
@@ -27765,7 +27765,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_3aa3cca2"
 								}
 							}
 						},
@@ -32930,6 +32930,13 @@
 				},
 				"maxItems": 64
 			},
+			"Array_85f99eac": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_consequence_id_label_b8d509a5"
+				},
+				"maxItems": 4
+			},
 			"Array_881efca5": {
 				"type": "array",
 				"items": {
@@ -32971,6 +32978,13 @@
 					"maxLength": 512
 				},
 				"maxItems": 9
+			},
+			"Array_93099873": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_ab965f2b"
+				},
+				"maxItems": 32
 			},
 			"Array_9329d183": {
 				"type": "array",
@@ -33176,13 +33190,6 @@
 					"$ref": "#/components/schemas/Object_actionClass_reasonCode_ruleId_30be48f7"
 				},
 				"maxItems": 64
-			},
-			"Array_cbfac080": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_218c36a6"
-				},
-				"maxItems": 32
 			},
 			"Array_cee698f6": {
 				"type": "array",
@@ -35152,7 +35159,7 @@
 								"const": "permission.requested"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_dd4ee0b6"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_af78bd4d"
 							}
 						}
 					},
@@ -35180,7 +35187,7 @@
 								"const": "permission.escalated"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_dd4ee0b6"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_af78bd4d"
 							}
 						}
 					},
@@ -35208,7 +35215,7 @@
 								"const": "permission.resolved"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_dd4ee0b6"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_af78bd4d"
 							}
 						}
 					},
@@ -35236,7 +35243,7 @@
 								"const": "permission.expired"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_permission_resource_revision_dd4ee0b6"
+								"$ref": "#/components/schemas/Object_permission_resource_revision_af78bd4d"
 							}
 						}
 					},
@@ -36502,7 +36509,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_actionClass_affectedScope_authorizationCopy_9b53eaff": {
+			"Object_actionClass_affectedScope_answers_e9e88cc8": {
 				"type": "object",
 				"required": [
 					"tier",
@@ -36513,6 +36520,7 @@
 					"consequenceCopy",
 					"reversibilityCopy",
 					"requestedByCopy",
+					"answers",
 					"actionClass",
 					"affectedScope",
 					"reversibility"
@@ -36548,6 +36556,9 @@
 					"requestedByCopy": {
 						"type": "string",
 						"maxLength": 512
+					},
+					"answers": {
+						"$ref": "#/components/schemas/Array_85f99eac"
 					},
 					"actionClass": {
 						"type": "string",
@@ -40965,7 +40976,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_canStopTurn_decision_escalateAt_218c36a6": {
+			"Object_canStopTurn_decision_escalateAt_ab965f2b": {
 				"type": "object",
 				"required": [
 					"id",
@@ -41013,7 +41024,7 @@
 						"$ref": "#/components/schemas/Union_6975f85f"
 					},
 					"decision": {
-						"$ref": "#/components/schemas/Object_actionClass_affectedScope_authorizationCopy_9b53eaff"
+						"$ref": "#/components/schemas/Object_actionClass_affectedScope_answers_e9e88cc8"
 					},
 					"plan": {
 						"$ref": "#/components/schemas/Object_costCeilingDisplay_costCeilingUsd_deadlineMs_8436db4b"
@@ -42345,7 +42356,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_785462d9": {
+			"Object_config_contextWork_fleet_3aa3cca2": {
 				"type": "object",
 				"required": [
 					"id",
@@ -42409,7 +42420,7 @@
 						"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
 					},
 					"permissions": {
-						"$ref": "#/components/schemas/Array_cbfac080"
+						"$ref": "#/components/schemas/Array_93099873"
 					},
 					"fleet": {
 						"$ref": "#/components/schemas/Array_3260a5ab"
@@ -42773,6 +42784,27 @@
 					},
 					"truncated": {
 						"type": "boolean"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_consequence_id_label_b8d509a5": {
+				"type": "object",
+				"required": ["id", "label", "consequence"],
+				"properties": {
+					"id": {
+						"$ref": "#/components/schemas/Union_ceabb917"
+					},
+					"label": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"consequence": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"lifetime": {
+						"$ref": "#/components/schemas/Union_dccbd701"
 					}
 				},
 				"additionalProperties": false
@@ -46283,7 +46315,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_permission_resource_revision_dd4ee0b6": {
+			"Object_permission_resource_revision_af78bd4d": {
 				"type": "object",
 				"required": ["resource", "revision", "permission"],
 				"properties": {
@@ -46296,7 +46328,7 @@
 						"minimum": 1
 					},
 					"permission": {
-						"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_218c36a6"
+						"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_ab965f2b"
 					}
 				},
 				"additionalProperties": false
@@ -51342,6 +51374,26 @@
 					}
 				]
 			},
+			"Union_ceabb917": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "allow-once"
+					},
+					{
+						"type": "string",
+						"const": "reject-once"
+					},
+					{
+						"type": "string",
+						"const": "reject-and-stop"
+					},
+					{
+						"type": "string",
+						"const": "allow-session-scope"
+					}
+				]
+			},
 			"Union_ceb97bb9": {
 				"anyOf": [
 					{
@@ -51437,6 +51489,22 @@
 					},
 					{
 						"$ref": "#/components/schemas/Object_amount_d5cd2e22"
+					}
+				]
+			},
+			"Union_dccbd701": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "once"
+					},
+					{
+						"type": "string",
+						"const": "session"
+					},
+					{
+						"type": "string",
+						"const": "kept"
 					}
 				]
 			},

@@ -96,10 +96,7 @@ function mergeCardPresentation(
 		consequenceCopy: "The answer decides what happens to this task's branch and worktree.",
 		reversibilityCopy: reversibility,
 		requestedByCopy: "the dispatch merge gate",
-		requiredActions: [
-			{ id: "record-answer", label: "Choose", consequence: "Applies the highlighted option to this task branch." },
-			{ id: "cancel", label: "Keep branch", consequence: "Leaves the branch preserved and merges nothing." },
-		],
+		answers: [],
 		...extra,
 	};
 }

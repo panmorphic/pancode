@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { ApprovalAnswer, ApprovalAnswerFacts } from "../../core/views/approval-words.js";
 import {
 	actionClassWords,
+	approvalAnswers,
 	DECISION_TIER_LABELS,
+	lastingApproval,
 	SESSION_CODE_CONSENT_RULE_ID,
 	SESSION_CODE_CONSENT_TEXT,
 	SESSION_CODE_CONSENT_TIER_LABEL,
-	SHELL_EGRESS_RULE_ID,
 	TERMINAL_SURFACE_EFFECT_TEXT,
 	TERMINAL_SURFACE_RULE_ID,
 	WORKER_ASK_CONSEQUENCE,
@@ -25,8 +28,6 @@ type DecisionAffectedScope = "conversation" | "workspace" | "outside-workspace" 
 /** How far a call reaches when its class keeps it off this machine's system tier; `unknown` when no fact says. */
 type DecisionCallReach = "workspace" | "outside-workspace" | "unknown";
 type DecisionReversibility = "reversible" | "limited" | "unknown";
-type DecisionAuthorityEffect = "records-answer" | "grants-once";
-type DecisionActionId = "record-answer" | "cancel" | "approve-once" | "deny" | "stop";
 
 type DecisionAxis = { kind: "answer" } | { kind: "autonomy"; level: string } | { kind: "safety-net"; ruleId: string };
 
@@ -45,28 +46,15 @@ type DecisionOrigin =
  * No model-authored title, question, reason, summary, or option label belongs
  * here, so prose has no path to the tier selection.
  */
-export interface TrustedDecisionFacts {
+export interface TrustedDecisionFacts extends ApprovalAnswerFacts {
 	requestKind: DecisionRequestKind;
 	axis: DecisionAxis;
 	exposure: AutonomyExposure;
 	affectedScope: DecisionAffectedScope;
 	reversibility: DecisionReversibility;
 	origin: DecisionOrigin;
-	authorityEffect: DecisionAuthorityEffect;
 	tool?: string;
 	actionClass?: ActionClass;
-	/** The approved call still runs inside an OS sandbox, which the approval does not widen. */
-	sandboxed?: true;
-	/** How many workers one approval starts, for a dispatch plan of more than one. */
-	workers?: number;
-	/** How many origins a shell-egress preset bundle ask grants together. */
-	egressOriginCount?: number;
-}
-
-interface DecisionPresentationAction {
-	id: DecisionActionId;
-	label: string;
-	consequence: string;
 }
 
 /**
@@ -87,7 +75,8 @@ export interface DecisionPresentation {
 	/** The host fact `reversibilityCopy` words, for a surface that keys a row on it. */
 	reversibility?: DecisionReversibility;
 	requestedByCopy: string;
-	requiredActions: ReadonlyArray<DecisionPresentationAction>;
+	/** What a permission request can be answered with; empty for a question, which its own options answer. */
+	answers: ReadonlyArray<ApprovalAnswer>;
 }
 
 const ACTION_CLASS_SET: ReadonlySet<string> = new Set(ACTION_CLASSES);
@@ -121,36 +110,38 @@ function actionConsequence(
 	}
 }
 
+/** Reads an approval request view, or the same facts of a request that has none. */
 export function decisionFactsForPermission(input: {
 	tool: string;
 	actionClass: ActionClass;
-	axis: Exclude<DecisionAxis, { kind: "answer" }>;
+	axis: { kind: "net"; ruleId: string } | { kind: "autonomy"; level: string };
 	origin: DecisionOrigin;
 	exposure?: AutonomyExposure;
 	sandboxed?: true;
 	workers?: number;
 	egressOriginCount?: number;
+	artifact?: { kind: string };
+	escapeScope?: { consequence: string };
 	/** How far the call reaches (`mainCallReach`); absent, as for a worker ask that carries no path facts, is unknown. */
 	reach?: DecisionCallReach;
 }): TrustedDecisionFacts {
 	const exposure = input.exposure ?? "local";
 	const consequence = actionConsequence(input.actionClass, input.reach ?? "unknown");
-	const terminalSurface = input.axis.kind === "safety-net" && input.axis.ruleId === TERMINAL_SURFACE_RULE_ID;
+	const terminalSurface = input.axis.kind === "net" && input.axis.ruleId === TERMINAL_SURFACE_RULE_ID;
 	return {
 		requestKind: "permission",
-		axis: input.axis,
+		axis: input.axis.kind === "net" ? { kind: "safety-net", ruleId: input.axis.ruleId } : input.axis,
 		exposure,
 		affectedScope: exposure === "outward" ? "outward" : consequence.affectedScope,
 		reversibility: exposure === "outward" || terminalSurface ? "limited" : consequence.reversibility,
 		origin: input.origin,
-		authorityEffect: "grants-once",
 		tool: input.tool,
 		actionClass: input.actionClass,
 		...(input.sandboxed === true ? { sandboxed: true as const } : {}),
-		...(input.workers !== undefined && input.workers > 1 ? { workers: input.workers } : {}),
-		...(input.egressOriginCount !== undefined && input.egressOriginCount > 1
-			? { egressOriginCount: input.egressOriginCount }
-			: {}),
+		...(input.workers !== undefined ? { workers: input.workers } : {}),
+		...(input.egressOriginCount !== undefined ? { egressOriginCount: input.egressOriginCount } : {}),
+		...(input.artifact !== undefined ? { artifact: input.artifact.kind } : {}),
+		...(input.escapeScope !== undefined ? { sessionScope: input.escapeScope.consequence } : {}),
 	};
 }
 
@@ -162,7 +153,6 @@ export function decisionFactsForAnswer(exposure: AutonomyExposure): TrustedDecis
 		affectedScope: exposure === "outward" ? "outward" : "conversation",
 		reversibility: exposure === "outward" ? "limited" : "reversible",
 		origin: { kind: "main" },
-		authorityEffect: "records-answer",
 	};
 }
 
@@ -171,20 +161,15 @@ function classifyTier(facts: TrustedDecisionFacts): DecisionTier {
 	if (facts.affectedScope === "system") return "system";
 	if (facts.exposure === "outward" || facts.affectedScope === "outward") return "outward";
 	if (facts.axis.kind === "safety-net") return "safety-net";
-	if (facts.authorityEffect === "grants-once") return "workspace";
+	if (facts.requestKind === "permission") return "workspace";
 	return "conversation";
 }
 
-/** The once-per-session test-runner ask. Approving it covers later test runners, so its copy cannot say "once". */
+/** The once-per-session test-runner ask. */
 function isSessionCodeConsent(facts: TrustedDecisionFacts): boolean {
 	return (
 		facts.origin.kind === "main" && facts.axis.kind === "safety-net" && facts.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID
 	);
-}
-
-/** The shell-egress ask: approving lets the session's sandboxed commands reach one origin, so its copy cannot say "once". */
-function isShellEgress(facts: TrustedDecisionFacts): boolean {
-	return facts.origin.kind === "main" && facts.axis.kind === "safety-net" && facts.axis.ruleId === SHELL_EGRESS_RULE_ID;
 }
 
 function tierIdentity(
@@ -268,12 +253,14 @@ function requestedByCopy(facts: TrustedDecisionFacts): string {
  */
 const SANDBOX_STILL_APPLIES = "The call still runs inside the OS sandbox, so a write outside its writable roots fails.";
 
-function authorizationCopy(facts: TrustedDecisionFacts): string {
-	if (facts.authorityEffect === "records-answer") {
+function authorizationCopy(facts: TrustedDecisionFacts, answers: ReadonlyArray<ApprovalAnswer>): string {
+	if (facts.requestKind === "question") {
 		return facts.exposure === "outward"
 			? "Your response records an answer about an outward step. It does not publish or send anything by itself."
 			: "Your response records an answer for this interview. It grants no tool authority.";
 	}
+	const lasting = lastingApproval(answers);
+	if (lasting !== undefined) return `${lasting.consequence} The autonomy level does not change.`;
 	const tool = facts.tool ?? "the presented tool";
 	// The class reads as what it does (`runs a command`), the way the card's identity row says it.
 	const effect =
@@ -283,13 +270,6 @@ function authorizationCopy(facts: TrustedDecisionFacts): string {
 	const contained = facts.sandboxed === true ? ` ${SANDBOX_STILL_APPLIES}` : "";
 	if (facts.origin.kind === "worker") {
 		return `Approval allows this one call to ${tool}, which ${effect}. An identical call in this worker run asks again. Each call still passes the safety net.${contained} The autonomy level does not change.`;
-	}
-	if (isSessionCodeConsent(facts)) {
-		return `Approval runs this call to ${tool}, which ${effect}, and lets test runners run without asking for the rest of this session. It does not change the autonomy level.`;
-	}
-	if (isShellEgress(facts)) {
-		const target = (facts.egressOriginCount ?? 1) > 1 ? "these origins" : "this origin";
-		return `Approval lets this session's sandboxed commands connect to ${target}, through PanCode's egress proxy, until the session ends or restarts. It does not change the autonomy level.`;
 	}
 	if (tool === "ask_user" && facts.exposure === "outward") {
 		return "Approval opens this one outward-decision interview. It does not publish or send anything by itself.";
@@ -346,83 +326,18 @@ function reversibilityCopy(facts: TrustedDecisionFacts): string {
 	}
 }
 
-function requiredActions(facts: TrustedDecisionFacts, tier: DecisionTier): ReadonlyArray<DecisionPresentationAction> {
-	if (facts.authorityEffect === "records-answer") {
-		return [
-			{
-				id: "record-answer",
-				label: facts.exposure === "outward" ? "Record outward answer" : "Record answer",
-				consequence: "Records the selected or typed answer without granting tool authority.",
-			},
-			{ id: "cancel", label: "Cancel", consequence: "Closes the interview without recording an answer for this round." },
-		];
-	}
-	const sessionConsent = isSessionCodeConsent(facts);
-	const shellEgress = isShellEgress(facts);
-	const egressPlural = (facts.egressOriginCount ?? 1) > 1;
-	const approveLabel = sessionConsent
-		? "Approve test runners for this session"
-		: shellEgress
-			? egressPlural
-				? "Allow these origins for this session"
-				: "Allow this origin for this session"
-			: tier === "system"
-				? "Approve system change once"
-				: tier === "safety-net"
-					? "Approve guarded action once"
-					: tier === "worker"
-						? "Approve this worker call once"
-						: tier === "outward"
-							? "Approve this outward call once"
-							: facts.affectedScope === "workspace"
-								? "Approve workspace action once"
-								: "Approve action once";
-	const stopConsequence =
-		facts.origin.kind === "worker"
-			? facts.origin.endsWithTurn === true
-				? "Denies this worker request and ends the main-agent turn, which also stops this worker because the turn is waiting on it. Other worker requests still wait for you."
-				: "Denies this worker request and ends any active main-agent turn. This worker keeps running without the call, and other worker requests still wait for you."
-			: "Denies every request waiting in this turn and ends the turn.";
-	return [
-		{
-			id: "approve-once",
-			label: approveLabel,
-			consequence:
-				facts.origin.kind === "worker"
-					? "Runs only this request. An identical call in this worker run asks again."
-					: sessionConsent
-						? "Runs the presented request and lets test runners run without asking until this session ends."
-						: shellEgress
-							? `Lets this session's sandboxed commands connect to ${egressPlural ? "these origins" : "this origin"} until the session ends.`
-							: "Runs only the presented request and does not change the autonomy level.",
-		},
-		{
-			id: "deny",
-			label: "Deny this request",
-			consequence:
-				facts.origin.kind === "worker"
-					? "Denies this request and refuses identical calls under the same permission conditions in this worker run without asking."
-					: sessionConsent
-						? "Denies only the presented request; the next test runner asks again."
-						: shellEgress
-							? `Refuses ${egressPlural ? "these origins" : "this origin"} to this session's sandboxed commands without asking again.`
-							: "Denies only this call. PanCode continues the turn without it, and the next waiting request, if any, comes up.",
-		},
-		{ id: "stop", label: "Deny and stop", consequence: stopConsequence },
-	];
-}
-
 /** Pure presentation classifier. It performs no I/O and has no execution authority. */
 export function classifyDecisionPresentation(facts: TrustedDecisionFacts): DecisionPresentation {
 	const tier = classifyTier(facts);
+	const answers = facts.requestKind === "permission" ? approvalAnswers(facts, tier) : [];
 	return {
 		tier,
 		...tierIdentity(tier, facts),
-		authorizationCopy: authorizationCopy(facts),
+		authorizationCopy: authorizationCopy(facts, answers),
 		consequenceCopy: consequenceCopy(facts, tier),
 		reversibilityCopy: reversibilityCopy(facts),
 		reversibility: facts.reversibility,
 		requestedByCopy: requestedByCopy(facts),
-		requiredActions: requiredActions(facts, tier),
+		answers,
 	};
 }
