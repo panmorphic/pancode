@@ -848,9 +848,9 @@ entries:
       - voice line to this session
       - phone approvals
       - push notifications for approvals
-    version: 0.1.4
+    version: 0.1.5
     sourceUrl: packs/skills/workflow/panvoice
-    sha256: ba93c7da3a2d6377360e5fc7d24cb522cd94e092ec997b7df70900c83a760c0b
+    sha256: d3c77c8b4ffa9df1998772a62e9346a911f669e315e72fb10e4e5d8b4a81ccc7
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:

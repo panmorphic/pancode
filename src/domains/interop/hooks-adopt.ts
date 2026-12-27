@@ -235,7 +235,9 @@ export function applyHookAdoption(
 		{ workspaceRoot: destination.root },
 	);
 	// The operator's own hooks are theirs to fix; only the ported ones must load.
-	const problems = check.issues.filter((issue) => issue.index >= kept.length).flatMap((issue) => issue.issues);
+	const problems = check.issues
+		.filter((issue) => (issue.index ?? kept.length) >= kept.length)
+		.flatMap((issue) => issue.issues);
 	if (problems.length > 0) return { ok: false, reason: `Merged hooks would be invalid: ${problems.join("; ")}.` };
 	safeResourceWrite(current.destination, text, { mode: 0o600 });
 	return { ok: true, destination: current.destination };

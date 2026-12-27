@@ -136,7 +136,7 @@ skills:
     sha256: c6138a535abe77feda7f52a266df4ee153867a8943fbe40d0d67639623be9bcf
   - name: panvoice
     path: workflow/panvoice
-    version: 0.1.4
+    version: 0.1.5
     sha256: 4cba27edd268f368d2298a8d81405cd9c5d7d20282a6c1049f93fe3102bbdfe4
   - name: plan-interview
     path: workflow/plan-interview

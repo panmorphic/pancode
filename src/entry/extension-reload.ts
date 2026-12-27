@@ -56,6 +56,7 @@ import {
 	type MiddlewareRegistrar,
 	type MiddlewareRegistrationConflict,
 	type UserHookCommandRunner,
+	userHookIssueText,
 } from "../domains/middleware/index.js";
 import {
 	WORKER_EXTENSION_HOOKS_MAX,
@@ -282,7 +283,7 @@ function issueLines(
 		lines.push(`[pancode:hooks] ${issue.message}`);
 	}
 	for (const issue of built.issues) {
-		lines.push(`[pancode:hooks] ${issue.source.sourcePath}#${issue.index}: ${issue.issues.join("; ")}`);
+		lines.push(`[pancode:hooks] ${userHookIssueText(issue)}`);
 	}
 	for (const { loser, winner } of built.overridden) {
 		lines.push(`[pancode:hooks] ${loser.source.sourcePath} hook '${loser.id}' overridden by ${winner.sourcePath}`);

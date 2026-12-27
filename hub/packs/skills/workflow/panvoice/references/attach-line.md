@@ -20,7 +20,7 @@ PanVoice connects with `pancode session attach <session-id> --role pair`, attach
 
 Send the next `talk` only after the previous one's `talk.done`. A `talk` sent while an earlier one is still settling is refused with an `error` that carries that talk's `id`. After `talk.cancel`, wait for exactly one `talk.done` for that `id` before sending again.
 
-`talk.delta` events stream the reply one clause at a time so speech starts on the first. `talk.done` carries the full text and `action`: `answered`, or `steered` with the `turnId` of the main-loop turn it started. A steered turn's outcome arrives later as a response block in voice register.
+`talk.delta` events stream the reply one clause at a time so speech starts on the first. `talk.done` carries the full text and `action`: `answered`, or `steered` with the `turnId` of the main-loop turn it started. A steered turn's outcome arrives later as a response block, in voice register when the `talk` had `channel: "voice"`.
 
 ## The voice approval rule
 

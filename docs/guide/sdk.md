@@ -1,6 +1,6 @@
-# Extension API (unstable): write and test extensions and MCP servers
+# Extension API: write and test extensions and MCP servers
 
-`pancode/sdk/<name>` are the modules for writing extensions and MCP tool servers. They are part of the `@panmorphic/pancode` npm package and may change in any release, so note the PanCode version you tested with. Code: `packages/sdk/src/`.
+`pancode/sdk/<name>` are the modules for writing extensions and MCP tool servers. They are part of the `@panmorphic/pancode` npm package. Additions to the extension API stay in api 2; a change that breaks an extension gets a new api number. If you use something added later, name the PanCode version that has it in `compatibility`. Code: `packages/sdk/src/`.
 
 | Import | Holds |
 | --- | --- |

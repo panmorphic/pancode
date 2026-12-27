@@ -37,7 +37,7 @@ import { listExtensionEntries } from "../domains/extensions/listing.js";
 import { extensionSnapshotFor } from "../domains/extensions/snapshot-access.js";
 import { defaultScopedResourceRoots } from "../domains/hub/common-loader.js";
 import { memoryStorePath, readMemoryStoreSnapshot } from "../domains/memory/store.js";
-import { loadUserHooks } from "../domains/middleware/hooks.js";
+import { loadUserHooks, userHookIssueText } from "../domains/middleware/hooks.js";
 import { readHookSources } from "../domains/middleware/hooks-io.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
@@ -348,7 +348,7 @@ function inspectHooks(cwd: string, graph: CustomizationGraph): void {
 		for (const issue of fileIssues) graph.issues.push(`hook ${issue.source.origin}: ${issue.message}`);
 		const loaded = loadUserHooks(batches, { workspaceRoot: cwd });
 		for (const issue of loaded.issues) {
-			graph.issues.push(`hook ${issue.source.sourcePath}#${issue.index}: ${issue.issues.join("; ")}`);
+			graph.issues.push(`hook ${userHookIssueText(issue)}`);
 		}
 		// Every loaded hook already passed its trust gate: project hooks need an
 		// approved hooks surface, and extension hooks come only from loadable

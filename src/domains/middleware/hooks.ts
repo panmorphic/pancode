@@ -369,13 +369,14 @@ function normalizeUserHook(
 
 export interface UserHookDeclarationBatch {
 	source: UserHookSource;
-	/** Parsed declarations; the loader tolerates `unknown[]` or `{ hooks: [] }`. */
+	/** Parsed declarations: a list of hooks, or a map with `hooks` and an optional `version`. */
 	declarations: unknown;
 }
 
 export interface UserHookLoadIssue {
 	source: UserHookSource;
-	index: number;
+	/** The refused hook's place in its file; absent when the whole file is refused. */
+	index?: number;
 	issues: string[];
 }
 
@@ -391,6 +392,14 @@ function declarationsArray(declarations: unknown): unknown[] {
 	if (isRecord(declarations) && Array.isArray(declarations.hooks)) return declarations.hooks;
 	return [];
 }
+
+/** A load issue as one line: the file, the hook's place in it, and what is wrong. */
+export function userHookIssueText({ source, index, issues }: UserHookLoadIssue): string {
+	return `${source.sourcePath}${index === undefined ? "" : `#${index}`}: ${issues.join("; ")}`;
+}
+
+/** The format a `hooks.yaml` map may name, and the one a hook command's stdin carries. A list means it too. */
+const USER_HOOK_FORMAT_VERSION = 1;
 
 /**
  * Load and merge user hooks across sources. Sources are merged in
@@ -409,6 +418,12 @@ export function loadUserHooks(
 	const overridden: UserHookLoadResult["overridden"] = [];
 	const issues: UserHookLoadIssue[] = [];
 	for (const batch of ordered) {
+		const version = isRecord(batch.declarations) ? batch.declarations.version : undefined;
+		if (version !== undefined && version !== USER_HOOK_FORMAT_VERSION) {
+			const said = `version ${JSON.stringify(version)}; this PanCode reads version ${USER_HOOK_FORMAT_VERSION}`;
+			issues.push({ source: batch.source, issues: [`this file needs a newer PanCode: it says ${said}`] });
+			continue;
+		}
 		const declarations = declarationsArray(batch.declarations);
 		declarations.forEach((raw, index) => {
 			const result = normalizeUserHook(raw, batch.source, options);
@@ -716,6 +731,7 @@ function hookPayload(
 				? dialectToolCall(spec.dialect, input.toolName, input.toolArgs)
 				: { name: input.toolName, input: input.toolArgs };
 	const payload: Record<string, unknown> = {
+		version: USER_HOOK_FORMAT_VERSION,
 		hook_event_name: spec.eventName ?? hook.on,
 		...(sessionId !== undefined ? { session_id: sessionId } : {}),
 		...(input.turnId !== undefined ? { turn_id: input.turnId } : {}),

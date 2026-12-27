@@ -226,6 +226,8 @@ Most commands take `--json` and print one document. When such a command cannot p
 
 `error.code` is one of the `errorSlugs` that `pancode help --json` lists. `pancode schema <name>` prints a JSON Schema for `run-result`, `run-events`, `task`, `help` and `fleet-result`.
 
+A program can rely on these: `session list`, `session start` and `session attach`, the result and the events of `run` as their schemas state them, the task file, `help`, and the fleet result. Their fields keep name and meaning, and new ones may be added, so ignore a field you do not know. The JSON of every other command may change in any release.
+
 | Command | Document |
 | --- | --- |
 | `fleet run --output-format json\|stream-json`, `fleet wait --json` | One `fleet_end` with `rootId`, `exitCode`, `completion`, `verdict`, `usage`, `cost`, `causes` and a kept `worktree`. `stream-json` prints `fleet_started`, `step_dispatched` and `step_settled` before it. `fleet run --detach` prints `fleet_accepted`. |
@@ -237,7 +239,7 @@ Most commands take `--json` and print one document. When such a command cannot p
 | `routes` | `activeSet`, `routeSets`, `rows[]` with `role`, `status`, `targetText`, `origin`, `fallbacks`. `--why <role>` explains one. |
 | `connections`, `models`, `agents` | `{connections: [...]}`; `models` and `agents` print a bare array. An expired sign-in has `authExpired: true`. |
 | `config get`, `set`, `unset` | `path`, `scope`, `value`, `source`, `file`; `removed` for `unset`. |
-| `session list` | `stateDir`, `staleAfterMs`, `sessions`, `malformed`, `clockOffsetMs`. |
+| `session list` | `stateDir`, `staleAfterMs`, `sessions`, `malformed`, `clockOffsetMs`. A row has `id`, `cwd`, `state` (`live`, `stale`, `terminating`, `saved`), `live`, `saved`, `attachAvailable`, `persistent`, `host`, `pid`, `surface`, `startedAt`, `createdAt`, `endedAt`, `lastActivityAt` and `control`, and when known `name`, `model`, `connection`, `activity`, `ageMs` and `skewMs`. `--include-saved` adds the saved sessions, and `firstMessagePreview`, `messageCount` and `hasModelTurn`, which it reads from each session's ledger. |
 | `session attach` | One event per line; stdin takes one JSON command per line. |
 | `upgrade`, `reset`, `uninstall` | `command`, `title`, `status` (`success`, `skipped`, `dry-run`, `error`), `items`, `steps`, `warnings`, `errors`, `advice`. |
 | `telemetry doctor` | `mode`, `consent`, `latestSession`, `seals`, `failures`. |
