@@ -74,9 +74,6 @@ export interface OverlaySessionLifecycleDeps {
 	absorbFlow?: HandoffServiceDeps["absorbFlow"];
 	/** Stop and restart the terminal around an external editor child process. */
 	suspendTerminal?<T>(run: () => T): T;
-	resolveEditor?: typeof resolveExternalEditor;
-	editExternally?: typeof editTextExternally;
-	openHandoffReviewOverlay?: typeof openHandoffReviewOverlay;
 	announceTaskMemorySeedOffer(): void;
 	/**
 	 * The telemetry read model's session binding, moved whenever the session under it changes. Without this a resumed
@@ -95,12 +92,8 @@ export interface OverlaySessionLifecycleDeps {
 	terminal?: { columns: number };
 	stderr(text: string): void;
 	notify(level: NotificationLevel, text: string, key?: string): void;
-	openSessionOverlay?: typeof openSessionOverlay;
 	/** The goals owning the `/resume` listing's sessions; absent, the picker lists sessions. */
 	goalRows?: (sessions: readonly SessionMeta[]) => readonly ThreadRow[];
-	openTreeOverlay?: typeof openTreeOverlay;
-	openMessagePickerOverlay?: typeof openMessagePickerOverlay;
-	openCwdFallbackOverlay?: typeof openCwdFallbackOverlay;
 }
 
 interface OverlaySessionLifecycle {
@@ -186,15 +179,13 @@ function readSessionListing(session: SessionContract): SessionListing {
 
 /** Hand the handoff document to `$EDITOR`, or say why it could not go. */
 function editHandoffDocument(deps: OverlaySessionLifecycleDeps, current: string): string | null {
-	const resolve = deps.resolveEditor ?? resolveExternalEditor;
-	const edit = deps.editExternally ?? editTextExternally;
-	const command = resolve();
+	const command = resolveExternalEditor();
 	if (!command) {
 		deps.notify("warning", "handoff: no external editor configured; set VISUAL or EDITOR", "handoff:no-editor");
 		return null;
 	}
 	const suspend = deps.suspendTerminal ?? (<T>(run: () => T): T => run());
-	const result = suspend(() => edit(current, command));
+	const result = suspend(() => editTextExternally(current, command));
 	if (result.ok) return result.text ?? current;
 	if (result.error) deps.notify("warning", `handoff: ${result.error}`, "handoff:editor-failed");
 	return null;
@@ -266,11 +257,6 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.sessionUsage?.resetSession(defaults.sessionId);
 		deps.setLastTurnSummary?.(lastTurnSummaryFromLedger(turns, defaults, leafTurnId));
 	}
-
-	const openResumeOverlay = deps.openSessionOverlay ?? openSessionOverlay;
-	const openTreeSelector = deps.openTreeOverlay ?? openTreeOverlay;
-	const openMessagePicker = deps.openMessagePickerOverlay ?? openMessagePickerOverlay;
-	const openCwdFallback = deps.openCwdFallbackOverlay ?? openCwdFallbackOverlay;
 
 	/**
 	 * One switch path for the picker and `/resume <id>`, so a direct resume
@@ -397,7 +383,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			if ("miss" in match) emitCommandNotice(deps.getSlashNotice(), "warn", "resume", match.miss);
 		}
 		deps.transitions.state = "resume";
-		deps.transitions.handle = openResumeOverlay(deps.tui, {
+		deps.transitions.handle = openSessionOverlay(deps.tui, {
 			session,
 			listing: listed,
 			...(target !== undefined ? { initialQuery: target } : {}),
@@ -421,7 +407,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		}
 		const session = deps.session;
 		deps.transitions.state = "tree";
-		deps.transitions.handle = openTreeSelector(deps.tui, {
+		deps.transitions.handle = openTreeOverlay(deps.tui, {
 			session,
 			onSwitchTurn: async (chosenTurnId) => {
 				const settlement = settleChatBeforeSessionSwitch(deps.chat, deps.notify, "tree");
@@ -491,7 +477,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			return;
 		}
 		deps.transitions.state = "message-picker";
-		deps.transitions.handle = openMessagePicker(deps.tui, {
+		deps.transitions.handle = openMessagePickerOverlay(deps.tui, {
 			session,
 			onFork: async (parentTurnId) => {
 				const settlement = settleChatBeforeSessionSwitch(deps.chat, deps.notify, "fork");
@@ -589,7 +575,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			deps.refreshFooter();
 		};
 		deps.transitions.state = "cwd-fallback";
-		deps.transitions.handle = openCwdFallback(deps.tui, {
+		deps.transitions.handle = openCwdFallbackOverlay(deps.tui, {
 			sessionCwd: args.sessionCwd,
 			currentCwd,
 			reason: args.reason,
@@ -654,9 +640,8 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		let draft: HandoffDraft | null = null;
 		// Closing the box answers as a cancel, and a failed extraction is not one: its own row says what happened.
 		let failed = false;
-		const openReview = deps.openHandoffReviewOverlay ?? openHandoffReviewOverlay;
 		deps.transitions.state = "handoff-review";
-		const review = openReview(deps.tui, {
+		const review = openHandoffReviewOverlay(deps.tui, {
 			document: null,
 			goal,
 			onEdit: (current) => editHandoffDocument(deps, current),

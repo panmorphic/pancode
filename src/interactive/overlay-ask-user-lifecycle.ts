@@ -12,8 +12,7 @@ import {
 import type { HarnessHold } from "../tools/registry/contract.js";
 import { localActionKeyLabel } from "./keybinding-manager.js";
 import type { OverlayState } from "./overlay-key-routing.js";
-import { type AskUserOverlaySession, openAskUserOverlay } from "./overlays/ask-user.js";
-import type { UnattendedTimers } from "./unattended-countdown.js";
+import type { AskUserOverlaySession, openAskUserOverlay } from "./overlays/ask-user.js";
 
 /**
  * How long a harness round ignores keys after it appears. Time rather than
@@ -49,7 +48,7 @@ export interface OverlayAskUserLifecycleDeps {
 	renderTaskIsland(): void;
 	requestRender(): void;
 	registerHandler?(handler: AskUserHandler): () => void;
-	openAskUserOverlay?: typeof openAskUserOverlay;
+	openAskUserOverlay: typeof openAskUserOverlay;
 	/**
 	 * An ask_user request parked waiting for the operator. Fired when the
 	 * overlay session opens, not per question, so one interview notifies once.
@@ -67,7 +66,6 @@ export interface OverlayAskUserLifecycleDeps {
 	 * Read per round; 0 or absent waits forever.
 	 */
 	getUnattendedWindowMs?(questions: ReadonlyArray<AskUserQuestion>): number;
-	unattendedTimers?: UnattendedTimers;
 	/** A round closed with nobody answering; the tool is about to settle the unattended timeout. */
 	onRoundTimedOut?(
 		questions: ReadonlyArray<AskUserQuestion>,
@@ -251,7 +249,6 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		activeQuestion = null;
 		notifyListeners(questionClosedListeners, { requestId, status, ...(answeredBy !== undefined ? { answeredBy } : {}) });
 	};
-	const openSession = deps.openAskUserOverlay ?? openAskUserOverlay;
 
 	const refresh = (): void => {
 		deps.renderContextIsland();
@@ -329,7 +326,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		if (deps.getOverlayState() !== "closed" && deps.getOverlayState() !== "ask-user") return null;
 		if (session) return session;
 		deps.setOverlayState("ask-user");
-		session = openSession(deps.tui, {
+		session = deps.openAskUserOverlay(deps.tui, {
 			onCancel: () => pendingCancel?.(),
 			screenKeys: (data) => {
 				if (activeQuestion === null) return [data];
@@ -461,7 +458,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			savedCancel = pendingCancel;
 			session?.setHidden(true);
 			deps.setOverlayState("ask-user");
-			const opened = openSession(deps.tui, { onCancel: () => pendingCancel?.() });
+			const opened = deps.openAskUserOverlay(deps.tui, { onCancel: () => pendingCancel?.() });
 			cardSession = opened;
 			deps.setOverlayHandle(opened);
 			deps.onOperatorParked?.();
@@ -523,9 +520,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		const confirmation = !recordAnswer && !toolBacked;
 		const round = {
 			...(toolBacked && invokeOptions?.askUserPolicy ? { priorRounds: invokeOptions.askUserPolicy.rounds } : {}),
-			...(windowMs > 0
-				? { unattended: { windowMs, ...(deps.unattendedTimers !== undefined ? { timers: deps.unattendedTimers } : {}) } }
-				: {}),
+			...(windowMs > 0 ? { unattended: { windowMs } } : {}),
 			...(confirmation ? { confirmation } : {}),
 		};
 		clearDismissTimer();

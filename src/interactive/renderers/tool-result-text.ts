@@ -7,7 +7,7 @@ import { type DiffDocument, fromPlainTextDiff, ownDiff } from "../../core/views/
 import { projectDiff } from "../../core/views/diff-presentation.js";
 import { reviewDiffStat } from "../../core/views/diff-rows.js";
 import { formatSize } from "../../core/views/tool-words.js";
-import { stripTerminalSequences, truncateToWidth } from "../../engine/tui.js";
+import { truncateToWidth } from "../../engine/tui.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { holdUnresolvedUserinfo, redactSecretString } from "../../lib/secrets/redaction.js";
 import { toolResultPresentationText } from "../../tools/result-disposition.js";
@@ -400,19 +400,6 @@ export function changeStat(result: unknown): { added: number; removed: number } 
 	}
 	const diff = resultDiff(result);
 	return diff === null ? null : reviewDiffStat(diff);
-}
-
-const DIFF_CONTINUATION_ROW = new RegExp(`^[\\s${GLYPH.rail}]*(?:<-|->|[-+ ~])\\s*${GLYPH.codeWrap} `, "u");
-
-/** A diff's rows as file lines: a wrapped line's continuation rows belong to the line above them. */
-export function diffLines(rows: readonly string[]): string[][] {
-	const lines: string[][] = [];
-	for (const row of rows) {
-		const last = lines.at(-1);
-		if (last && DIFF_CONTINUATION_ROW.test(stripTerminalSequences(row))) last.push(row);
-		else lines.push([row]);
-	}
-	return lines;
 }
 
 export interface RenderMutationDiffOptions {

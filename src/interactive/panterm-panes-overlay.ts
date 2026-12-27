@@ -108,7 +108,6 @@ export interface OpenPanesManagerOverlayOptions {
 	readonly requestRender?: () => void;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly platform?: NodeJS.Platform;
-	readonly showOverlayFrame?: typeof showPancodeOverlayFrame;
 }
 
 function statusToken(state: SurfaceState): PancodeToken {
@@ -973,7 +972,6 @@ export function openPanesManagerOverlay(tui: TUI, options: OpenPanesManagerOverl
 		},
 	});
 
-	const showFrame = options.showOverlayFrame ?? showPancodeOverlayFrame;
 	const footerHint = buildResponsiveHint(
 		[
 			{ key: `${GLYPH.up}${GLYPH.down}`, verb: "select" },
@@ -987,7 +985,7 @@ export function openPanesManagerOverlay(tui: TUI, options: OpenPanesManagerOverl
 		{ key: "Esc", verb: "close" },
 	);
 
-	const handle = showFrame(tui, body, {
+	const handle = showPancodeOverlayFrame(tui, body, {
 		markerId: "panes-manager",
 		size: "half",
 		title: "Panes & tabs",

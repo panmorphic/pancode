@@ -177,19 +177,3 @@ export function servedModelMismatch(requestedModelId: string, observation: unkno
 	if (requestedModelId.trim().toLowerCase().split("/").at(-1) === "auto") return null;
 	return sameServedModel(requestedModelId, parsed.reportedModelId) ? null : parsed.reportedModelId;
 }
-
-/** Model id used for accounting without claiming more than the observation supports. */
-export function attributedModelId(
-	observation: ResponseModelIdObservation,
-	requestedModelId: string,
-	differingResponseModelId: string | null,
-): string {
-	switch (observation.state) {
-		case "reported":
-			return observation.reportedModelId;
-		case "not-reported":
-			return "unknown";
-		case "not-observed":
-			return differingResponseModelId ?? requestedModelId;
-	}
-}

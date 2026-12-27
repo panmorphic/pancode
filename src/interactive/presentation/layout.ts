@@ -8,6 +8,10 @@
 
 import { type Component, TuiAltScreen } from "../../engine/tui.js";
 import { formatChatLinkFlash, openChatLink } from "../chat-link.js";
+import { createCoalescingChatRenderer } from "../chat-renderer.js";
+import { createCommandOutputRunIo } from "../command-output.js";
+import { createDispatchBoardView } from "../dispatch-board.js";
+import { buildLayout } from "../layout.js";
 import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -18,7 +22,6 @@ export function createPresentationLayout(
 	scope: Pick<
 		PresentationScope,
 		| "deps"
-		| "factories"
 		| "requestRender"
 		| "panelsStage"
 		| "factsStage"
@@ -28,16 +31,16 @@ export function createPresentationLayout(
 		| "transcriptView"
 	>,
 ) {
-	const { deps, factories, requestRender } = scope;
+	const { deps, requestRender } = scope;
 	const { banner, chatPanel, dispatchBoardStore, followUpQueuePanel, renderTrace, settings } = scope.panelsStage;
 	const { editor } = scope.editorStage;
-	const dispatchBoard = factories.createDispatchBoardView(
+	const dispatchBoard = createDispatchBoardView(
 		() => dispatchBoardStore.rows(),
 		() => scope.telemetrySnapshot,
 		{ failureReview: scope.factsStage.failureReview, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) },
 	);
 	const autoEligible = processAutoPacingAllowed();
-	const chatRenderer = factories.createChatRenderer({
+	const chatRenderer = createCoalescingChatRenderer({
 		chatPanel,
 		frameClock: deps.tui.frameClock,
 		requestRender,
@@ -56,7 +59,7 @@ export function createPresentationLayout(
 				}
 			: {}),
 	});
-	const io = factories.createIo({
+	const io = createCommandOutputRunIo({
 		appendReplayBlock: (renderBlock) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
 		requestRender: () => {},
 	});
@@ -73,7 +76,7 @@ export function createPresentationLayout(
 	// row that says where you are heads the footer.
 	const mode = settings.interface?.mode ?? "regular";
 	const above = mode === "fullscreen" ? NOTHING : banner;
-	const root = factories.buildLayout(
+	const root = buildLayout(
 		{
 			banner: deps.workspaceSurfaces?.banner(above) ?? above,
 			chat: chatPanel,
