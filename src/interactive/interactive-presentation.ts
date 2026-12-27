@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { setPresentationTier } from "../core/presentation-tier.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -21,27 +20,19 @@ import type { RunIo } from "../session-control/slash-command-types.js";
 import type { BackgroundWork } from "../tools/background-work.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ChatPanel } from "./chat-panel.js";
-import { createChatPanel } from "./chat-panel.js";
 import type { CoalescingChatRenderer } from "./chat-renderer.js";
-import { createCoalescingChatRenderer } from "./chat-renderer.js";
 import type { TurnTimingRecord } from "./command-output.js";
-import { createCommandOutputRunIo } from "./command-output.js";
-import { createContextActivityStore } from "./context-activity.js";
+import type { createContextActivityStore } from "./context-activity.js";
 import type { DispatchBoardView } from "./dispatch-board.js";
-import { createDispatchBoardView } from "./dispatch-board.js";
-import { createDispatchBoardStore } from "./dispatch-board-store.js";
+import type { createDispatchBoardStore } from "./dispatch-board-store.js";
 import type { FollowUpQueuePanel } from "./follow-up-queue-panel.js";
-import { createFollowUpQueuePanel } from "./follow-up-queue-panel.js";
 import type { FooterDashboardPanel } from "./footer/dashboard.js";
-import { buildFooterDashboard } from "./footer/dashboard.js";
 import type { NotificationCenter } from "./footer/notifications.js";
-import { createNotificationCenter } from "./footer/notifications.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
-import { createKeybindingManager } from "./keybinding-manager.js";
-import { buildLayout, type TranscriptSide } from "./layout.js";
-import { PancodeEditor } from "./pancode-editor.js";
+import type { TranscriptSide } from "./layout.js";
+import type { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
 import { createPresentationAutocomplete } from "./presentation/autocomplete.js";
 import { createPresentationEditor } from "./presentation/editor.js";
@@ -54,34 +45,13 @@ import type { PresentationScope } from "./presentation/scope.js";
 import { createPresentationTickers } from "./presentation/tickers.js";
 import type { QuotaProviders } from "./quota-view.js";
 import type { SessionTranscript } from "./session-transcript.js";
-import { createSlashCommandAutocompleteProvider } from "./slash-autocomplete.js";
 import type { StatusController, TurnSummary } from "./status/index.js";
-import { createStatusController } from "./status/index.js";
 import type { WorkspaceSurfaces } from "./surfaces/registry.js";
 import type { WelcomeDashboardComponent } from "./welcome-dashboard.js";
-import { createWelcomeDashboard } from "./welcome-dashboard.js";
 import type { WorkspaceFacts } from "./workspace-facts.js";
 
 type DispatchBoardStore = ReturnType<typeof createDispatchBoardStore>;
 type ContextActivityStore = ReturnType<typeof createContextActivityStore>;
-
-export interface InteractivePresentationFactories {
-	createKeybindings: typeof createKeybindingManager;
-	createBanner: (deps: Parameters<typeof createWelcomeDashboard>[0]) => WelcomeDashboardComponent;
-	createChatPanel: typeof createChatPanel;
-	createFollowUpQueuePanel: typeof createFollowUpQueuePanel;
-	createStatusController: typeof createStatusController;
-	createDispatchBoardStore: typeof createDispatchBoardStore;
-	createContextActivityStore: typeof createContextActivityStore;
-	createNotificationCenter: typeof createNotificationCenter;
-	buildFooter: typeof buildFooterDashboard;
-	createEditor: (tui: ApplicationInputTui, chrome: ConstructorParameters<typeof PancodeEditor>[1]) => PancodeEditor;
-	createAutocomplete: typeof createSlashCommandAutocompleteProvider;
-	createDispatchBoardView: typeof createDispatchBoardView;
-	createChatRenderer: typeof createCoalescingChatRenderer;
-	createIo: typeof createCommandOutputRunIo;
-	buildLayout: typeof buildLayout;
-}
 
 export interface InteractivePresentationDeps {
 	/** The live card for a run a replayed transcript finds still underway; see the chat panel's option. */
@@ -156,7 +126,6 @@ export interface InteractivePresentationDeps {
 	focusedRailHint?: () => import("./keyboard-owner.js").RailFocusHint | null;
 	/** Which empty-composer arrow destinations are live now (keys spec row E). */
 	edgeTargets?: () => { readonly workers: boolean; readonly tasks: boolean };
-	getCwd?: () => string;
 	/**
 	 * True when this process resumed an existing session at boot (`--continue`,
 	 * `--session <id>`). The header opens collapsed rather than showing
@@ -166,8 +135,6 @@ export interface InteractivePresentationDeps {
 	commitFrame?: (reason?: string) => Promise<unknown>;
 	hasObservedBackpressure?: () => boolean;
 	onPacingChange?: (active: boolean) => void;
-	now?: () => number;
-	factories?: Partial<InteractivePresentationFactories>;
 }
 
 export interface PresentationToolEnd {
@@ -220,24 +187,6 @@ export interface InteractivePresentation {
 	dispose(): void;
 }
 
-const DEFAULT_FACTORIES: InteractivePresentationFactories = {
-	createKeybindings: createKeybindingManager,
-	createBanner: createWelcomeDashboard,
-	createChatPanel,
-	createFollowUpQueuePanel,
-	createStatusController,
-	createDispatchBoardStore,
-	createContextActivityStore,
-	createNotificationCenter,
-	buildFooter: buildFooterDashboard,
-	createEditor: (tui, chrome) => new PancodeEditor(tui, chrome),
-	createAutocomplete: createSlashCommandAutocompleteProvider,
-	createDispatchBoardView,
-	createChatRenderer: createCoalescingChatRenderer,
-	createIo: createCommandOutputRunIo,
-	buildLayout,
-};
-
 /**
  * Construct the terminal-independent presentation graph around an injected
  * TUI. The composition root retains process/session ownership; this unit owns
@@ -245,16 +194,10 @@ const DEFAULT_FACTORIES: InteractivePresentationFactories = {
  * timers as one lifecycle.
  */
 export function createInteractivePresentation(deps: InteractivePresentationDeps): InteractivePresentation {
-	const factories = { ...DEFAULT_FACTORIES, ...deps.factories };
-	const getCwd = deps.getCwd ?? (() => process.cwd());
-	const now = deps.now ?? performance.now.bind(performance);
 	const requestRender = (): void => deps.tui.requestRender();
 	const sessionId = (): string | null => deps.session?.current()?.id ?? deps.getSessionId?.() ?? null;
 	const scope: PresentationScope = {
 		deps,
-		factories,
-		getCwd,
-		now,
 		requestRender,
 		sessionId,
 		bumpFacts: undefined,

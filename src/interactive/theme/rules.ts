@@ -76,42 +76,29 @@ export interface RuleOptions {
 	left?: string;
 	leftToken?: PancodeToken;
 	leftRaw?: boolean;
-	/**
-	 * Cells of fill drawn before the left label, then one space: the overlay title form `━ Models ━━━`. The lead is
-	 * drawn the way the rest of the fill is, so a heavy rule leads with heavy cells.
-	 */
-	leftLead?: number;
 	right?: string;
 	fillToken?: PancodeToken;
-	rightToken?: PancodeToken;
 	rightRaw?: boolean;
 	rightTail?: string;
-	/** Render only the rule's fill, with its absolute starting column. */
-	renderFill?: (columns: number, offset: number) => string;
 }
 
 export function rule(theme: PancodeTheme, width: number, options: RuleOptions = {}): string {
 	const safeWidth = Math.max(0, width);
 	if (safeWidth === 0) return "";
-	const drawFill = (columns: number, offset: number): string =>
-		options.renderFill
-			? options.renderFill(columns, offset)
-			: theme.style(options.fillToken ?? "divider", GLYPH.rule.repeat(columns), {
-					bold: options.fillToken === "composerRail",
-				});
-	// Without a lead, a left label starts flush at column 0 with a single trailing
+	// A left label starts flush at column 0 with a single trailing
 	// space before the fill, so labeled rules align with the body under them.
 	const leftBody = options.leftRaw
 		? options.left
 		: theme.style(options.leftToken ?? "sectionHeading", options.left ?? "", { bold: true });
-	const leadCells = options.left ? Math.max(0, Math.floor(options.leftLead ?? 0)) : 0;
-	const lead = leadCells > 0 ? `${drawFill(leadCells, 0)} ` : "";
-	const left = options.left ? `${lead}${leftBody} ` : "";
-	const rightBody = options.rightRaw ? options.right : theme.fg(options.rightToken ?? "annotation", options.right ?? "");
+	const left = options.left ? `${leftBody} ` : "";
+	const rightBody = options.rightRaw ? options.right : theme.fg("annotation", options.right ?? "");
 	const right = options.right ? ` ${rightBody} ${options.rightTail ?? ""}` : "";
 	const labelsWidth = visibleWidth(left) + visibleWidth(right);
 	if (labelsWidth >= safeWidth) return truncateToWidth(`${left}${right}`.trim(), safeWidth, "", true);
-	return `${left}${drawFill(safeWidth - labelsWidth, visibleWidth(left))}${right}`;
+	const fill = theme.style(options.fillToken ?? "divider", GLYPH.rule.repeat(safeWidth - labelsWidth), {
+		bold: options.fillToken === "composerRail",
+	});
+	return `${left}${fill}${right}`;
 }
 
 export interface FrameOptions {
@@ -193,9 +180,7 @@ export function innerDivider(theme: PancodeTheme, width: number): string {
 export interface BoxIslandOptions {
 	readonly title: string;
 	readonly titleToken?: PancodeToken;
-	readonly borderToken?: PancodeToken;
 	readonly rightMeta?: string;
-	readonly rightMetaRaw?: boolean;
 	readonly lines: readonly string[];
 	readonly width: number;
 }
@@ -209,7 +194,7 @@ export function boxIsland(baseTheme: PancodeTheme, opts: BoxIslandOptions): stri
 	const safeWidth = Math.max(6, Math.floor(opts.width));
 	const contentWidth = Math.max(1, safeWidth - 4);
 	const theme = onRaisedTheme(baseTheme);
-	const border = (text: string): string => theme.fg(opts.borderToken ?? "border", text);
+	const border = (text: string): string => theme.fg("border", text);
 
 	const titleStyled = opts.title
 		? opts.title.includes("\u001b")
@@ -219,11 +204,7 @@ export function boxIsland(baseTheme: PancodeTheme, opts: BoxIslandOptions): stri
 	const titleWidth = visibleWidth(titleStyled);
 
 	const rawMeta = opts.rightMeta ?? "";
-	const metaStyled = !rawMeta
-		? ""
-		: opts.rightMetaRaw || rawMeta.includes("\u001b")
-			? rawMeta
-			: theme.fg("annotation", rawMeta);
+	const metaStyled = !rawMeta ? "" : rawMeta.includes("\u001b") ? rawMeta : theme.fg("annotation", rawMeta);
 	const metaWidth = visibleWidth(metaStyled);
 
 	const opening = border(`${GLYPH.topLeft}${GLYPH.rule}`);

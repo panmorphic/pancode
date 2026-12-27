@@ -2,13 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import {
-	basenameToken,
-	commandTokenIndex,
-	NO_WRAPPERS,
-	pastTransparentWrapper,
-	TRANSPARENT_WRAPPERS,
-} from "../../core/command-token.js";
+import type { WrapperReading } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, NO_WRAPPERS, readWrapper } from "../../core/command-token.js";
 import { SHELL_REDIRECTIONS, scanShellLike, splitSegments } from "../../core/shell-scan.js";
 import {
 	isRefusedValidationWrapper,
@@ -82,57 +77,28 @@ function isValidationWrapper(word: string, cwd?: string): boolean {
 	return target !== null && !isRefusedValidationWrapper(target);
 }
 
-/** GNU time's options a check reader skips; `-o` writes a file, so a `time` that names one is not looked through. */
-const TIME_FLAG_OPTIONS: ReadonlySet<string> = new Set(["-p", "--portability", "-v", "--verbose", "-q", "--quiet"]);
+/** Wrappers that keep a check's name: `timeout 300 npm test` is `npm test`. */
+const IDENTITY_WRAPPERS = ["time", "corepack", "timeout", "nice", "stdbuf", "ionice", "nohup", "xvfb-run"];
 
-const TIME_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-f", "--format"]);
+/**
+ * Wrappers a check is read through, because its exit status is theirs. `setsid`, `watch` and `xargs` return before it
+ * ends or run it more than once or never, and the rest are not read as part of a check.
+ */
+const CHECK_WRAPPERS: ReadonlySet<string> = new Set([
+	...IDENTITY_WRAPPERS,
+	"env",
+	"command",
+	"builtin",
+	"sudo",
+	"doas",
+]);
 
-/** Built-in prefixes that run the rest unchanged, by the bare name a path spelling (`/usr/bin/timeout`) stands for. */
-const PATH_SPELLED_BUILTINS: ReadonlySet<string> = new Set(["env", "time", "corepack", ...TRANSPARENT_WRAPPERS.keys()]);
-
-/** `argv` with each built-in prefix spelled by a path read as its bare name; only command-word positions read it. */
-function withBareBuiltins(argv: ReadonlyArray<string>): string[] {
-	return argv.map((word) => {
-		const name = basenameToken(word);
-		return name !== word && PATH_SPELLED_BUILTINS.has(name) ? name : word;
-	});
-}
+/** `time -o FILE` writes a file, so a check is not read through it. */
+const runsCheck = (wrapper: WrapperReading): boolean =>
+	CHECK_WRAPPERS.has(wrapper.name) && (wrapper.name !== "time" || wrapper.plain);
 
 /** Prefixes looked through in one segment; deeper nesting is read as written. */
 const CHECK_PREFIX_MAX_HOPS = 8;
-
-/**
- * The command word of `argv` from `start`, past every built-in prefix that runs the rest unchanged, bare or spelled
- * with a path: env words, `time` with its options (`-o FILE` writes, so it stops there), the transparent wrappers and
- * `corepack <manager>`. They carry no program of their own, so a check's step and its identity read past them alike
- * (FX-44).
- */
-function builtinCommandIndex(argv: ReadonlyArray<string>, start = 0): number | null {
-	const bare = withBareBuiltins(argv);
-	let index = commandTokenIndex(bare, start);
-	for (let hop = 0; index !== null && hop < CHECK_PREFIX_MAX_HOPS; hop += 1) {
-		// After the reserved word `time` (and the `-p` commandTokenIndex consumed with it) its options stand at `index`.
-		const afterTime =
-			bare[index]?.startsWith("-") === true &&
-			(bare[index - 1] === "time" || (bare[index - 1] === "-p" && bare[index - 2] === "time"));
-		const past = afterTime ? pastTimeOptions(bare, index) : null;
-		if (past === null) break;
-		index = commandTokenIndex(bare, past);
-	}
-	return index;
-}
-
-/** The index past GNU time's options from `start`, or null when one is not a reader-safe option (`-o FILE`). */
-function pastTimeOptions(segment: ReadonlyArray<string>, start: number): number | null {
-	let next = start;
-	for (let option = segment[next]; option?.startsWith("-") === true; option = segment[next]) {
-		if (option === "--") return next + 1;
-		if (TIME_VALUE_OPTIONS.has(option)) next += 2;
-		else if (TIME_FLAG_OPTIONS.has(option) || option.startsWith("--format=")) next += 1;
-		else return null;
-	}
-	return next;
-}
 
 /** The index past a declared wrapper at `index` and its leading options. */
 function pastWrapperOptions(segment: ReadonlyArray<string>, index: number): number {
@@ -145,17 +111,15 @@ function pastWrapperOptions(segment: ReadonlyArray<string>, index: number): numb
 }
 
 /**
- * The index past one prefix a check's identity is read through (FX-44): `time` with its options, a transparent
- * wrapper or `corepack` bare or spelled with a path, and a declared wrapper when a check stands behind it
- * ({@link checkBehindWrapper}, the step reader's own). Environment words stay part of the identity, so
- * `env CI=1 npm test` and `CI=1 npm test` keep their own names (bt-27).
+ * The index past one prefix a check's identity is read through (FX-44): an {@link IDENTITY_WRAPPERS} row bare or
+ * spelled with a path, and a declared wrapper when a check stands behind it ({@link checkBehindWrapper}, the step
+ * reader's own). Environment words stay part of the identity, so `env CI=1 npm test` and `CI=1 npm test` keep their
+ * own names (bt-27).
  */
 export function pastIdentityPrefix(argv: ReadonlyArray<string>, start: number): number {
-	const word = argv[start];
-	if (word === undefined) return start;
-	const name = basenameToken(word);
-	if (name === "time") return pastTimeOptions(argv, start + 1) ?? start;
-	if (name !== "env" && PATH_SPELLED_BUILTINS.has(name)) return pastTransparentWrapper(withBareBuiltins(argv), start);
+	const wrapper = readWrapper(argv, start);
+	if (wrapper !== undefined && IDENTITY_WRAPPERS.includes(wrapper.name) && runsCheck(wrapper))
+		return wrapper.next ?? start;
 	return checkBehindWrapper(argv, start, checkStepMatch) ?? start;
 }
 
@@ -187,7 +151,7 @@ function checkBehindWrapper(
 function pastDeclaredWrapper(argv: ReadonlyArray<string>, index: number): number | null {
 	const word = argv[index];
 	if (word === undefined || !isValidationWrapper(word)) return null;
-	return builtinCommandIndex(argv, pastWrapperOptions(argv, index));
+	return commandTokenIndex(argv, pastWrapperOptions(argv, index), runsCheck);
 }
 
 /** `text` with each span replaced by spaces, so offsets and every other character stay where they were. */
@@ -201,12 +165,17 @@ function blankedSpans(text: string, spans: ReadonlyArray<{ start: number; end: n
 /** More candidate command starts than this behind one wrapper are not tried; the last one tried stands for the rest. */
 const WRAPPER_START_CANDIDATES = 8;
 
+const readable = (wrapper: WrapperReading): boolean => wrapper.readable;
+
 /**
- * Where the command behind a declared wrapper at `index` may start (r261f-3). Nothing here knows the wrapper's options,
- * so each separate option may take the next plain word as its value or not: every plain word after an option is a
- * candidate, up to the first plain word no option precedes. `-s 1 -q rm -rf .git` may run `1`, `rm` or `.git`.
+ * Where the command behind a wrapper at `index` may start when its options are not known (r261f-3): a declared wrapper,
+ * or a built-in one with an option outside its table row; null for any other word. Each separate option may take the
+ * next plain word as its value or not: every plain word after an option is a candidate, up to the first plain word no
+ * option precedes. `-s 1 -q rm -rf .git` may run `1`, `rm` or `.git`.
  */
-function wrapperCommandStarts(argv: ReadonlyArray<string>, index: number): number[] {
+function wrapperCommandStarts(argv: ReadonlyArray<string>, index: number, cwd: string): number[] | null {
+	const builtin = readWrapper(argv, index);
+	if (builtin?.readable !== false && !isValidationWrapper(argv[index] ?? "", cwd)) return null;
 	const starts: number[] = [];
 	let valueNext = false;
 	for (let at = index + 1; at < argv.length; at += 1) {
@@ -223,14 +192,15 @@ function wrapperCommandStarts(argv: ReadonlyArray<string>, index: number): numbe
 		if (!valueNext) break;
 		valueNext = false;
 	}
-	return starts.length > 0 ? starts : [argv.length];
+	return starts.length > 0 ? starts.map((at) => at + (builtin?.operands ?? 0)) : [argv.length];
 }
 
 /** A word that may stand as a command word in a nested script (`sh -c '...'`, `$(...)`), with the plain words after it. */
 const NESTED_COMMAND_WORD = /(^|[\s'"(;&|`])([^\s'"();&|`<>]+)((?:[ \t]+[^\s'"();&|`<>]+)*)/gu;
 
 /**
- * The readings of a command with its declared validation wrappers blanked out, so the rails read what they run (FX-46):
+ * The readings of a command with its declared validation wrappers, and any built-in wrapper whose options are not
+ * known, blanked out, so the rails read what they run (FX-46):
  * `scripts/test-slot.sh rm -rf .git` reads as `rm -rf .git`. A wrapper at a top-level command position is blanked with
  * its leading options up to each place its command may start ({@link wrapperCommandStarts}), one reading per
  * candidate; redirections between them stay. A wrapper word anywhere else, inside `sh -c '...'` or a substitution, is
@@ -239,19 +209,16 @@ const NESTED_COMMAND_WORD = /(^|[\s'"(;&|`])([^\s'"();&|`<>]+)((?:[ \t]+[^\s'"()
  * only tightens.
  */
 export function declaredWrapperReadings(command: string, cwd: string = process.cwd()): string[] {
-	const entries = validationWrappers();
-	if (entries.length === 0) return [];
-	const names = new Set(entries.map((entry) => basenameToken(entry.replace(/\\/gu, "/"))));
 	const readings = new Set<string>();
 	const segments = splitSegments(scanShellLike(command, true));
 	const nested = [...command.matchAll(NESTED_COMMAND_WORD)].flatMap((match) => {
 		const word = match[2] ?? "";
-		if (!names.has(basenameToken(word.replace(/\\/gu, "/"))) || !isValidationWrapper(word, cwd)) return [];
 		const start = match.index + (match[1] ?? "").length;
 		const tail = match[3] ?? "";
 		const after = [...tail.matchAll(/\S+/gu)].map((rest) => ({ value: rest[0], at: start + word.length + rest.index }));
 		const end = start + word.length + tail.length;
-		const starts = wrapperCommandStarts([word, ...after.map((rest) => rest.value)], 0);
+		const starts = wrapperCommandStarts([word, ...after.map((rest) => rest.value)], 0, cwd);
+		if (starts === null) return [];
 		return [{ start, ends: starts.map((at) => after[at - 1]?.at ?? end) }];
 	});
 	for (let rank = 0; rank < WRAPPER_START_CANDIDATES; rank += 1) {
@@ -264,15 +231,14 @@ export function declaredWrapperReadings(command: string, cwd: string = process.c
 					!token.operator && !(segment[at - 1]?.operator === true && SHELL_REDIRECTIONS.has(segment[at - 1]?.value ?? "")),
 			);
 			const argv = words.map((token) => token.value);
-			let index = builtinCommandIndex(argv);
+			let index = commandTokenIndex(argv, 0, readable);
 			for (let hop = 0; index !== null && hop < CHECK_PREFIX_MAX_HOPS; hop += 1) {
-				const word = argv[index];
-				if (word === undefined || !isValidationWrapper(word, cwd)) break;
-				const starts = wrapperCommandStarts(argv, index);
+				const starts = wrapperCommandStarts(argv, index, cwd);
+				if (starts === null) break;
 				if (starts.length > rank + 1) more = true;
 				const start = starts[Math.min(rank, starts.length - 1)] as number;
 				for (const token of words.slice(index, start)) blanks.push({ start: token.start, end: token.end });
-				index = builtinCommandIndex(argv, start);
+				index = commandTokenIndex(argv, start, readable);
 			}
 		}
 		if (blanks.length > 0) readings.add(blankedSpans(command, blanks));
@@ -297,7 +263,7 @@ export function checkWordOf(
 	argv: ReadonlyArray<string>,
 	isCheck: (executable: string, args: ReadonlyArray<string>) => boolean,
 ): { index: number | null; declared: boolean } {
-	const index = builtinCommandIndex(argv);
+	const index = commandTokenIndex(argv, 0, runsCheck);
 	if (index === null) return { index: null, declared: false };
 	const behind = checkBehindWrapper(argv, index, isCheck);
 	return behind === null ? { index, declared: false } : { index: behind, declared: true };

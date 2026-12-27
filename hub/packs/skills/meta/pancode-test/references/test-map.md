@@ -14,5 +14,5 @@ For a requested wider gate, `scripts/ci/ci-tests.mjs` is the suite definition, `
 
 - `test`: top-level `tests/contracts/` cases, package tests and the report-label check. Core and full both require built CLI and worker entries.
 - `test:full`: top-level contracts, extended and smoke files; not the GUI suite. Its precheck builds missing `dist/` or refuses a mismatched commit. Do not use it to avoid selecting a check.
-- `test:gui`: top-level GUI test files, not the real-browser scenarios. `test:package` selects the install, native-call timing, instant-shell graph and read-only doctor checks; use it for package qualification, not ordinary edits.
+- `test:gui`: top-level GUI test files, not the real-browser scenarios. `test:package` selects the native-call timing, instant-shell graph and read-only doctor checks; use it for package qualification, not ordinary edits.
 - `ci`: release qualification for the current machine. It is neither necessary for every fix nor evidence on another operating system. For release work use `scripts/release/README.md`.

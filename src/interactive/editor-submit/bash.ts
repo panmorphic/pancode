@@ -132,7 +132,6 @@ export function createEditorBash(scope: EditorSubmitScope) {
 						deps.ui.requestRender();
 					},
 					...(deps.labelOperatorCommand ? { label: deps.labelOperatorCommand } : {}),
-					...(deps.runBash ? { runBash: deps.runBash } : {}),
 					...(work
 						? {
 								onLeftRunning: (excluded: boolean) => {
@@ -156,7 +155,7 @@ export function createEditorBash(scope: EditorSubmitScope) {
 					: ({
 							...input,
 							turnId: "local-bash-preview",
-							timestamp: deps.nowIso?.() ?? new Date().toISOString(),
+							timestamp: new Date().toISOString(),
 						} as SessionEntry);
 				if (entry.kind === "bashExecution") {
 					deps.onLocalEntry?.(entry);

@@ -10,10 +10,9 @@
 import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
 import { motionEnabled } from "../core/terminal-preferences.js";
 
-/** Canonical PanCode motion timings (`MOTION_BASE_MS` matches `site/design-system.json`; `MOTION_FLOW_MS` deliberately paces all continuous TUI brand-shimmer and activity-mark loops at a calmer 3.6 s). */
+/** Canonical PanCode motion timings (`MOTION_BASE_MS` matches `site/design-system.json`; `MOTION_FLOW_MS` deliberately paces all continuous TUI brand-shimmer loops at a calmer 3.6 s). */
 export const MOTION_BASE_MS = 220;
 export const MOTION_FLOW_MS = 3_600;
-export const MOTION_SWEEP_MS = 260;
 
 /** Wall-clock 50 ms post-stall clamp for closed-form exponential spring decay so a pause cannot teleport a transition. */
 const MAX_DT_SECONDS = 0.05;

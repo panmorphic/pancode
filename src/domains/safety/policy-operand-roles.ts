@@ -3,6 +3,7 @@
 import type { SpawnSyncReturns } from "node:child_process";
 import type { Dirent } from "node:fs";
 import path from "node:path";
+import { commandTokenIndex } from "../../core/command-token.js";
 import { expandHome } from "../../core/expand-home.js";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
 import { canonicalizePath, type PathWalkMemo, RAW_SEPARATORS, resolveOperand } from "../../core/path-canonical.js";
@@ -72,18 +73,6 @@ const ROLE_SEGMENT_SEPARATORS: ReadonlySet<string> = new Set([";", "&", "&&", "|
 const ROLE_WRITE_REDIRECTS: ReadonlySet<string> = new Set([">", ">>", ">&", ">|", "&>", "&>>"]);
 
 const ROLE_OTHER_REDIRECTS: ReadonlySet<string> = new Set(["<", "<<", "<<<", "<&", "<>"]);
-
-const ROLE_PREFIX_WRAPPERS: ReadonlySet<string> = new Set([
-	"command",
-	"builtin",
-	"sudo",
-	"doas",
-	"env",
-	"nohup",
-	"time",
-	"nice",
-	"exec",
-]);
 
 /**
  * The role each word of a bash command plays for the zero-access rail.
@@ -193,19 +182,6 @@ const FILE_READERS: ReadonlySet<string> = new Set([
 /** Commands whose quoted patterns name the files they select, so every operand keeps the base judgement (FX-7). */
 const FILE_FINDERS: ReadonlySet<string> = new Set(["find", "fd", "fdfind", "locate", "plocate", "mlocate", "slocate"]);
 
-/** Reserved words that may stand before the command word of a segment (`if cat x.key; then`). */
-const READER_PREFIX_WORDS: ReadonlySet<string> = new Set([
-	"{",
-	"!",
-	"if",
-	"then",
-	"elif",
-	"else",
-	"while",
-	"until",
-	"do",
-]);
-
 /** A word the shell expands before the command sees it, so its literal text is no file name to test. */
 function shellExpandsWord(token: ShellToken): boolean {
 	return /[$`]/u.test(token.value) || (!token.quoted && /[*?[{]/u.test(token.value));
@@ -240,29 +216,16 @@ function segmentOperandRoles(tokens: ReadonlyArray<ShellToken>, roles: BashOpera
 			index += 1;
 		}
 	}
-	let at = 0;
-	let wrapped = false;
-	while (at < words.length) {
-		const word = words[at]?.value ?? "";
-		if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(word) || (wrapped && word.startsWith("-"))) at += 1;
-		else if (ROLE_PREFIX_WRAPPERS.has(word)) {
-			wrapped = true;
-			at += 1;
-		} else break;
-	}
+	const at = commandTokenIndex(words.map((word) => word.value)) ?? words.length;
 	const positioned = new Set<ShellToken>(inputs);
 	const head = words[at];
 	if (head !== undefined) {
 		const name = path.basename(head.value);
 		const args = words.slice(at + 1);
-		let reader = at;
-		while (READER_PREFIX_WORDS.has(words[reader]?.value ?? "")) reader += 1;
-		const readerWord = words[reader]?.value ?? "";
 		// A program named by path (`./tool`, `bin/run`) is the workspace's own code, so any operand may be a file it opens.
 		// A file finder's pattern (`find -name '*.key'`) selects the files its -exec or a later xargs reads.
-		const readerName = path.basename(readerWord);
-		if (FILE_READERS.has(readerName) || FILE_FINDERS.has(readerName) || readerWord.includes("/")) {
-			for (const arg of words.slice(reader + 1)) positioned.add(arg);
+		if (FILE_READERS.has(name) || FILE_FINDERS.has(name) || head.value.includes("/")) {
+			for (const arg of args) positioned.add(arg);
 		}
 		if (name === "cp" || name === "mv" || name === "install" || name === "ln") {
 			for (const arg of args) positioned.add(arg);

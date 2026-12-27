@@ -4,6 +4,7 @@ import type { Dirent } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { braceExpand, Minimatch } from "minimatch";
+import { wrappersThrough } from "../../../core/command-token.js";
 import {
 	canonicalizePath,
 	canonicalizeRawPath,
@@ -435,48 +436,12 @@ function unsafeStepInsideConfigDir(
 ): boolean {
 	if (/</u.test(command) || !expandsOnlyParameters(command)) return true;
 	const allowedMoveTarget = (target: string): boolean => isConfigDirTarget(target) || isSafeOutsideConfigOperand(target);
-	for (const rawStep of steps) {
-		let { executable, args, commandPath } = rawStep;
-		// Unwrap `env [-C DIR ...] [NAME=VAL ...] <cmd> <args...>` so the wrapped command is checked too.
-		while (executable === "env") {
-			let i = 0;
-			for (; i < args.length; i += 1) {
-				const arg = args[i] ?? "";
-				if (arg === "--") {
-					i += 1;
-					break;
-				}
-				const chdir =
-					arg === "-C" || arg === "--chdir"
-						? (args[++i] ?? "")
-						: arg.startsWith("--chdir=")
-							? arg.slice("--chdir=".length)
-							: arg.startsWith("-C") && arg.length > 2
-								? arg.slice(2)
-								: null;
-				if (chdir !== null) {
-					if (!allowedMoveTarget(chdir)) return true;
-					continue;
-				}
-				if (arg === "-S" || arg.startsWith("--split-string")) return true;
-				if (arg === "-u" || arg === "--unset") {
-					i += 1;
-					continue;
-				}
-				if (arg.startsWith("-") || /^[A-Za-z_]\w*=/u.test(arg)) continue;
-				break;
-			}
-			const next = args[i];
-			if (next === undefined) {
-				executable = "";
-				args = [];
-				break;
-			}
-			executable = path.posix.basename(next);
-			commandPath = next.includes("/") ? next : undefined;
-			args = args.slice(i + 1);
+	for (const { argv, index, executable, args, commandPath } of steps) {
+		// `env -C DIR` before the command moves it too, and `env -S` hides it.
+		for (const { option, value } of wrappersThrough(argv, index ?? 0).flatMap((wrapper) => wrapper.moves)) {
+			if (option === "-S" || option === "--split-string" || !allowedMoveTarget(value)) return true;
 		}
-		if (executable === "") continue;
+		if (executable === "" || executable === "env") continue;
 		if (SHELL_MOVES.has(executable)) {
 			if (executable === "popd") return true;
 			let afterEnd = false;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, wrappersThrough } from "../../core/command-token.js";
 import { RAW_SEPARATORS } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
@@ -31,7 +31,7 @@ export const INNER_SHELL_MAX_DEPTH = 3;
  * /etc/foo'` exposed no redirect target at all, which is how a recorded drive
  * got a write past the gate that refused the same redirect written plainly
  * (REPORT-dispatch-drive-1.md S1). Flag clusters (`-lc`, `-ec`) count, since
- * the shell reads them the same way.
+ * the shell reads them the same way, and so does the string `watch` or `flock FILE -c` hands one.
  */
 export function segmentShellScript(segment: ReadonlyArray<string>): string | null | undefined {
 	const invocation = segmentShellInvocation(segment);
@@ -130,7 +130,10 @@ export function segmentShellInvocation(segment: ReadonlyArray<string>): ShellInv
 	const commandIndex = commandTokenIndex(segment);
 	if (commandIndex === null) return { kind: "none" };
 	const shell = shellName(segment[commandIndex]);
-	if (!INNER_SHELLS.has(shell)) return { kind: "none" };
+	if (!INNER_SHELLS.has(shell)) {
+		const script = wrappersThrough(segment, commandIndex).find((wrapper) => wrapper.script !== undefined)?.script;
+		return script === undefined ? { kind: "none" } : { kind: "inline", script };
+	}
 	const nextWordOptions = NEXT_WORD_OPTION_SHELLS.has(shell);
 	for (let index = commandIndex + 1; index < segment.length; index += 1) {
 		const token = segment[index];
@@ -222,9 +225,6 @@ export function scriptLineSources(line: string): ShellScriptRuns {
 	return { sources, unnamed: !named };
 }
 
-/** Options of `exec` that take the next word: `-a name`. */
-const EXEC_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-a"]);
-
 /**
  * Adds the scripts a command names to `sources`; false when it also runs one it does not name. Every segment is
  * read either way, so `bash x.sh && cat y | bash` still names `x.sh` (row 215).
@@ -246,7 +246,7 @@ function collectScriptSources(
 		for (const token of segment) {
 			for (const substitution of token.substitutions ?? []) nested(substitution);
 		}
-		let argv = shellCommandWords(segment).map((token) => homeExpanded(token, home));
+		const argv = shellCommandWords(segment).map((token) => homeExpanded(token, home));
 		if (sourced) {
 			const commandIndex = commandTokenIndex(argv);
 			const executable = commandIndex === null ? "" : basenameToken(argv[commandIndex]);
@@ -260,17 +260,13 @@ function collectScriptSources(
 				sources.push({ path: target, program: false, sourced: true, stdin: false });
 				continue;
 			}
-			if (commandIndex !== null && executable === "exec") {
-				let next = commandIndex + 1;
-				while (argv[next]?.startsWith("-") === true) next += EXEC_VALUE_OPTIONS.has(argv[next] ?? "") ? 2 : 1;
-				const target = argv[next];
-				// `exec >log` only redirects; `exec node app.js` runs a program found on PATH.
-				if (target === undefined) continue;
-				if (!INNER_SHELLS.has(shellName(target))) {
-					if (RAW_SEPARATORS.test(target)) sources.push({ path: target, program: true, sourced: false, stdin: false });
+			// `exec ./app` replaces the shell with a program named by path; `exec node app.js` runs one found on PATH.
+			if (commandIndex !== null && argv.slice(0, commandIndex).includes("exec")) {
+				const target = argv[commandIndex] ?? "";
+				if (RAW_SEPARATORS.test(target) && !INNER_SHELLS.has(shellName(target))) {
+					sources.push({ path: target, program: true, sourced: false, stdin: false });
 					continue;
 				}
-				argv = argv.slice(next);
 			}
 		}
 		const invocation = segmentShellInvocation(argv);

@@ -272,7 +272,7 @@ export function createAppStartup(scope: ApplicationScope) {
 		});
 		// A session started at yolo before the operator ever accepted it holds at
 		// default and asks once, now that the screen can show the card (#407).
-		if (deps.yoloHeldAtBoot === true && yoloActivation !== undefined) {
+		if (deps.yoloHeldAtBoot === true) {
 			afterPaint(() => {
 				if (!startupAbort.signal.aborted) void yoloActivation.requestHeldAtBoot();
 			});

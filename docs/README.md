@@ -239,9 +239,8 @@ boosts. The index is deterministic and needs no network or embedding service.
 `docs/corpus.json` is maintainer-facing policy metadata, not an executable
 manifest. It declares the product-corpus roots relative to `docs/` (this map,
 `architecture/`, and `guide/`) and the package-root files that also count. It
-ships in the package, and the installed-package smoke test checks that it
-exists, but no retrieval, build, or
-website code reads it. Adding or removing a page changes runtime
+ships in the package, but no retrieval, build, or website code reads it.
+Adding or removing a page changes runtime
 retrieval through the Markdown file alone; editing `corpus.json` does not change
 what `pancode_docs` returns.
 

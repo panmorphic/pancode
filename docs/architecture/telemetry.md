@@ -76,14 +76,14 @@ Every journal event has one tier and one content class. The tier says why the re
 | --- | --- | --- |
 | `accountability` | Safety, spend, outcomes and approvals: calls, turns, runs, seals, gaps, budget, tool and approval decisions, gate verdicts. | Always. There is no off. |
 | `operational` | How PanCode ran: routing, prompt compiles, config, health, auth refreshes, middleware, System One decisions, worker channel failures, boot and shutdown. | Always. |
-| `research` | Content and high-volume detail: prompt text, request bodies, memory traces, delta histograms, prefix blocks, provider headers, the bus trace. | Only in research mode, each behind its flag. |
+| `research` | Content and high-volume detail: prompt text, request bodies, memory traces, delta histograms, prefix blocks, provider headers. | Only in research mode, each behind its flag. |
 
 Content classes are `content-free` (ids, counts, closed vocabularies), `structural` (shapes and object references without operator text) and `content-bearing` (text a person or model wrote, always through an object).
 
 `telemetry.mode` is `standard` (the default) or `research` ([settings inventory](../guide/configuration-and-connections.md#telemetry)).
 
 - **Standard** admits accountability and operational records.
-- **Research** also admits `health.samples_captured` and `prompt.prefix_captured`, and the research events the `telemetry.research` flags turn on: `content` admits `prompt.text_captured`, `request.captured`, `memory.traced` and `memory.observed`; `busTrace` admits `bus.traced`, one record naming each live event the hub delivers; `deltas` admits `call.timing_captured`; `providerHeaders` admits `provider.headers_captured`. `content` also needs the operator's consent for the workspace, recorded by `pancode telemetry consent` in `<stateDir>/telemetry/consent.json`, keyed by the workspace's real path and never stored in the workspace. The process scope has no workspace, so it never captures content.
+- **Research** also admits `prompt.prefix_captured`, and the research events the `telemetry.research` flags turn on: `content` admits `prompt.text_captured`, `request.captured`, `memory.traced` and `memory.observed`; `deltas` admits `call.timing_captured`; `providerHeaders` admits `provider.headers_captured`. `content` also needs the operator's consent for the workspace, recorded by `pancode telemetry consent` in `<stateDir>/telemetry/consent.json`, keyed by the workspace's real path and never stored in the workspace. The process scope has no workspace, so it never captures content.
 - A project or local settings layer can lower capture but never raise it.
 - Research capture is capped at 256 MiB per session, counting its research records and the objects they store. A refusal is a `journal.gap` with reason `research-cap`, and accountability records continue.
 
@@ -205,7 +205,7 @@ A shared record or object must be a fixed point of its profile's projection: pro
 
 ## Retention
 
-`pancode telemetry prune` is a dry run unless `--apply` ([retention.ts](../../src/domains/telemetry/retention.ts)). It removes, oldest first, session journals, bundles and their objects older than `--days` (90 by default) or while all standard telemetry together exceeds `--max-gib` (1 GiB), and unreferenced run journals and process journals by the same rule. Whole-session retirement also removes bundle-only remnants. No setting changes these limits. It never touches a live or locked session, run or process journal, a fork parent a kept child reads, a run a kept journal references, a session whose `meta.json` it cannot read, or a symlinked directory. A journal lock whose owner process is gone does not count as live. `--apply` checks each owner again before it deletes, prints every file it removed and removes the scope directories it emptied. `pancode telemetry prune --apply` prunes at once.
+`pancode telemetry prune` is a dry run unless `--apply` ([retention.ts](../../src/domains/telemetry/retention.ts)). It removes every scope older than `--days` (90 by default): its journal, bundle and objects. While all standard telemetry together still exceeds `--max-gib` (1 GiB), it removes process journals, then run journals no kept session references, and only then whole sessions with the runs only they reference, oldest first within each. A removal cut short keeps that order. Whole-session retirement also removes bundle-only remnants. No setting changes these limits. It never touches a live or locked session, run or process journal, a fork parent a kept child reads, a run a kept journal references, a session whose `meta.json` it cannot read, or a symlinked directory. A journal lock whose owner process is gone does not count as live. `--apply` checks each owner again before it deletes, prints every file it removed and removes the scope directories it emptied. `pancode telemetry prune --apply` prunes at once.
 
 Each process also sweeps under the default policy (90 days or 1 GiB) once a day per state directory, five seconds after the telemetry domain starts. The `telemetry/prune.stamp` file under the state directory claims the day's sweep, and each sweep spends at most two seconds removing files, so the first sweep of a large home can take several days.
 
@@ -344,7 +344,7 @@ The journal events, grouped by subject. The registry in [events.ts](../../src/co
 | `quota.read`, `health.sampled` | operational | content-free | Quota readings and one 10 s health window (event-loop lag, RSS, writer queue depth and drops), in the process journal. |
 | `auth.refreshed`, `middleware.fired`, `surface.settled`, `middleware.hook_failed`, `hook.ran`, `system_one.decided`, `worker.channel_failed` | operational | content-free or structural | OAuth refreshes, middleware rule firings, the one settlement of each firing that settles, hook failures, operator hook runs, System One decisions, and worker channel failures. |
 | `prompt.text_captured`, `request.captured`, `memory.traced`, `memory.observed` | research | content-bearing | Prompt text, request bodies, memory traces and observations, each as an object. Need `content` and consent. |
-| `prompt.prefix_captured`, `call.timing_captured`, `provider.headers_captured`, `health.samples_captured`, `bus.traced` | research | structural or content-free | Prefix block hashes, inter-delta gap histograms, allowlisted provider headers, full health curves, and the live-event trace. |
+| `prompt.prefix_captured`, `call.timing_captured`, `provider.headers_captured` | research | structural or content-free | Prefix block hashes, inter-delta gap histograms and allowlisted provider headers. |
 
 ## Design decisions
 

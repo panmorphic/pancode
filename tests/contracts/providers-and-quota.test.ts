@@ -103,6 +103,7 @@ import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../../src/interactive/chat-renderer.js";
 import { dockTop } from "../../src/interactive/dock.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
+import { createHarnessFactsSource } from "../../src/interactive/harness-facts.js";
 import type { OverlayKeyDeps, OverlayState } from "../../src/interactive/overlay-key-routing.js";
 import { routeOverlayKey } from "../../src/interactive/overlay-key-routing.js";
 import { createOverlayModelSelectors } from "../../src/interactive/overlay-model-selectors.js";
@@ -1746,9 +1747,11 @@ describe("quota tui", () => {
 		let notices: { key: string | null; id: string; level: "error"; text: string; addedAt: number; expiresAt: null }[] =
 			[];
 		const footer = buildFooterDashboard({
-			providers: { list: () => [], catalogRevision: () => 0 } as never,
-			getQuotaSnapshots: () => quotaRows(accounts()),
-			getNotifications: () => notices,
+			facts: createHarnessFactsSource({
+				providers: { list: () => [], catalogRevision: () => 0 } as never,
+				getQuotaSnapshots: () => quotaRows(accounts()),
+				getNotifications: () => notices,
+			}),
 			getTerminalColumns: () => columns,
 			getTerminalRows: () => 48,
 		});
@@ -1785,31 +1788,33 @@ describe("quota tui", () => {
 					: a,
 			);
 		const boundFooter = buildFooterDashboard({
-			providers: {
-				list: () => [
-					{
-						connection: { id: "claude", runtime: "claude-code", defaultModel: "claude-opus" },
-						runtime: { id: "claude-code" },
-						capabilities: EMPTY_CAPABILITIES,
-					},
-					{
-						connection: { id: "local", runtime: "ollama", defaultModel: "qwen" },
-						runtime: { id: "ollama" },
-						capabilities: EMPTY_CAPABILITIES,
-					},
-				],
-				knowledgeBase: null,
-				catalogRevision: () => 0,
-			} as never,
-			getSettings: () => ({
-				...DEFAULT_SETTINGS,
-				connections: [
-					{ id: "claude", runtime: "claude-code", defaultModel: "claude-opus" },
-					{ id: "local", runtime: "ollama", defaultModel: "qwen" },
-				],
-				routes: { main: connection },
+			facts: createHarnessFactsSource({
+				providers: {
+					list: () => [
+						{
+							connection: { id: "claude", runtime: "claude-code", defaultModel: "claude-opus" },
+							runtime: { id: "claude-code" },
+							capabilities: EMPTY_CAPABILITIES,
+						},
+						{
+							connection: { id: "local", runtime: "ollama", defaultModel: "qwen" },
+							runtime: { id: "ollama" },
+							capabilities: EMPTY_CAPABILITIES,
+						},
+					],
+					knowledgeBase: null,
+					catalogRevision: () => 0,
+				} as never,
+				getSettings: () => ({
+					...DEFAULT_SETTINGS,
+					connections: [
+						{ id: "claude", runtime: "claude-code", defaultModel: "claude-opus" },
+						{ id: "local", runtime: "ollama", defaultModel: "qwen" },
+					],
+					routes: { main: connection },
+				}),
+				getQuotaSnapshots: () => quotaRows(critical()),
 			}),
-			getQuotaSnapshots: () => quotaRows(critical()),
 			getTerminalColumns: () => 160,
 			getTerminalRows: () => 48,
 		});

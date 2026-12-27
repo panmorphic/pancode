@@ -5,24 +5,23 @@
  * pnpm run check:packed-install -- --tarball <panmorphic-pancode-*.tgz> --prefix <dir>
  *
  * PanCode publishes one npm package, `@panmorphic/pancode`. This proves its tarball (`npm pack`) is all an npm
- * user needs: every `bin` and `exports` target is in the tarball, it installs alone into an empty prefix with an
- * empty npm cache of its own and no `@pancode/*` package beside it, and from inside that prefix `pancode --version`
- * and `pancode store --help` run and every `sdk/<subpath>` export imports; `pancode --version` must name the packed
- * version. Then the installed CLI
- * scaffolds an extension outside the prefix and `pancode extensions test` runs its tests against
- * `pancode/sdk/testing`; when this checkout has TypeScript, the scaffold also type-checks against the installed
- * declarations. Third-party runtime dependencies come from the configured registry or mirror.
+ * user needs: it installs alone into an empty prefix with no `@pancode/*` package beside it, and from inside that
+ * prefix `pancode --version` names the packed version, `pancode store --help` runs, `pancode agents` lists every
+ * built-in agent of this checkout, the bundled terminal carries PanCode's pi-tui patch, and every `sdk/<subpath>`
+ * export imports. Then the installed CLI scaffolds an extension outside the prefix and `pancode extensions test` runs
+ * its tests against `pancode/sdk/testing`; when this checkout has TypeScript, the scaffold also type-checks against
+ * the installed declarations. Third-party runtime dependencies come from the configured registry or mirror.
+ * Which files the tarball must hold is `scripts/release/check-release.mjs`'s question.
  *
  * `--prefix` must be absent or empty. The installed CLI runs with a scratch PanCode home.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { gunzipSync } from "node:zlib";
 
 const shell = process.platform === "win32";
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -30,58 +29,87 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 /** The name PanCode is published under on npm. */
 const PACKAGE_NAME = "@panmorphic/pancode";
 
-/** The regular files in a gzipped tarball, as a map of path to contents. Reads ustar and pax headers. */
-function readTarball(bytes) {
-	const tar = gunzipSync(bytes);
-	const files = new Map();
-	let longName;
-	for (let offset = 0; offset + 512 <= tar.length; ) {
-		const header = tar.subarray(offset, offset + 512);
-		if (header.every((byte) => byte === 0)) break;
-		const field = (start, length) => header.toString("utf8", start, start + length).replace(/\0.*$/su, "");
-		const size = Number.parseInt(field(124, 12).trim() || "0", 8);
-		const type = field(156, 1) || "0";
-		const body = tar.subarray(offset + 512, offset + 512 + size);
-		const prefix = field(345, 155);
-		const name = longName ?? (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
-		longName = undefined;
-		if (type === "x") longName = /(?:^|\n)\d+ path=([^\n]*)\n/u.exec(body.toString("utf8"))?.[1];
-		else if (type === "L") longName = body.toString("utf8").replace(/\0.*$/su, "");
-		else if (type === "0") files.set(name, body);
-		offset += 512 + Math.ceil(size / 512) * 512;
-	}
-	return files;
+/** The one installed `dist/` file that defines the class `name`, as a file URL. */
+function chunkDefining(name, dist) {
+	const found = readdirSync(dist, { recursive: true, withFileTypes: true })
+		.filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
+		.map((entry) => join(entry.parentPath, entry.name))
+		.filter((file) => new RegExp(`(?<![\\w$])${name}\\s*=\\s*class\\b`, "u").test(readFileSync(file, "utf8")));
+	if (found.length !== 1) throw new Error(`${found.length} files under dist/ define ${name}; expected one`);
+	return pathToFileURL(found[0]).href;
 }
 
-/** Every string target in an `exports` value, at any condition depth. */
-function exportTargets(value) {
-	if (typeof value === "string") return [value];
-	if (value === null || typeof value !== "object") return [];
-	return Object.values(value).flatMap(exportTargets);
-}
-
-/** Problems with the packed root package: its name, its commands, and the files its bin and exports name. */
-function tarballProblems(files) {
-	const raw = files.get("package/package.json");
-	if (raw === undefined) return ["the tarball has no package/package.json"];
-	const text = raw.toString("utf8");
-	const manifest = JSON.parse(text);
-	const problems = [];
-	if (manifest.name !== PACKAGE_NAME)
-		problems.push(`the packed name is ${manifest.name}; PanCode publishes only ${PACKAGE_NAME}`);
-	if (text.includes("workspace:")) problems.push("the packed package.json still contains a workspace: specifier");
-	for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
-		for (const name of Object.keys(manifest[field] ?? {}))
-			if (name.startsWith("@pancode/")) problems.push(`package.json ${field} names ${name}, which is never published`);
-	const bin = manifest.bin ?? {};
-	if (!bin.pancode) problems.push("package.json bin has no pancode");
-	for (const target of [...exportTargets(manifest.exports), ...Object.values(bin)]) {
-		const inside = `package/${target.replace(/^\.\//u, "")}`;
-		if (!files.has(inside)) problems.push(`${target} is named by exports or bin but missing from the tarball`);
+/**
+ * npm gives a user stock pi-tui, which lacks the editor and search calls PanCode patches in, so the bundle must carry
+ * the patched one. Its source runs in a child `node -e` with the scratch home, so it uses nothing from this file.
+ */
+async function probeKeyboard(patchedUrl, instrumentedUrl, keysUrl) {
+	const { default: assert } = await import("node:assert/strict");
+	const { existsSync } = await import("node:fs");
+	const { createRequire } = await import("node:module");
+	const { dirname, join } = await import("node:path");
+	const { pathToFileURL } = await import("node:url");
+	const { Editor, Input, ScrollView, Text, VStack } = await import(patchedUrl);
+	const { InstrumentedTuiAltScreen } = await import(instrumentedUrl);
+	const keys = await import(keysUrl);
+	const stockPath = createRequire(patchedUrl).resolve("@earendil-works/pi-tui");
+	const stock = await import(pathToFileURL(stockPath).href);
+	assert.equal(stock.TuiAltScreen.prototype.setApplicationInputPolicy, undefined);
+	for (const platform of ["darwin", "linux", "win32"])
+		for (const arch of ["arm64", "x64"]) {
+			const file = `${platform}-platform${platform === "linux" ? "-x11" : ""}.node`;
+			const prebuilds = join(dirname(stockPath), "..", "native", platform, "prebuilds");
+			assert.ok(existsSync(join(prebuilds, `${platform}-${arch}`, file)), `${file} ${arch}`);
+		}
+	let type;
+	const noop = () => {};
+	const terminal = new Proxy(
+		{ columns: 80, rows: 24, kittyProtocolActive: false, start: (onInput) => (type = onInput) },
+		{ get: (target, key) => target[key] ?? noop },
+	);
+	const observer = { beginFrame: () => 1, endFrame: noop, beginPhase: () => 1, endPhase: noop };
+	const tui = new InstrumentedTuiAltScreen(terminal, observer);
+	const input = new Input();
+	const screen = new VStack();
+	screen.addChild(new ScrollView(new Text("alpha\nalpha", 0, 0), { primary: true }), { grow: 1 });
+	screen.addChild(input);
+	tui.addChild(screen);
+	tui.setFocus(input);
+	const bindings = { "tui.altScreen.search": "ctrl+r", "tui.input.submit": "ctrl+u" };
+	keys.setKeybindings(new keys.KeybindingsManager(keys.TUI_KEYBINDINGS, bindings));
+	let submitted = 0;
+	let seen = 0;
+	let ownsSearchKey = true;
+	input.onSubmit = () => submitted++;
+	tui.setApplicationInputPolicy((data) => {
+		seen++;
+		if (ownsSearchKey && keys.matchesKey(data, "ctrl+r")) return { consume: true };
+		if (!keys.matchesKey(data, "ctrl+u")) return undefined;
+		input.applyEdit("deleteToLineStart");
+		return { consume: true };
+	});
+	tui.start();
+	tui.renderNow();
+	try {
+		type("\x12");
+		assert.equal(tui.isSearchFocused, false);
+		ownsSearchKey = false;
+		type("\x12");
+		assert.equal(tui.isSearchFocused, true);
+		tui.undoSearchQuery();
+		tui.closeSearch();
+		for (const char of "draft") type(char);
+		type("\x15");
+		assert.equal(input.getValue(), "");
+		assert.equal(submitted, 0);
+		// A key release never reaches the policy.
+		const before = seen;
+		type("\x1b[108;3:3u");
+		assert.equal(seen, before);
+		assert.equal(typeof Editor.prototype.applyEdit, "function");
+	} finally {
+		tui.stop();
 	}
-	for (const required of ["LICENSE", "NOTICE", "README.md"])
-		if (!files.has(`package/${required}`)) problems.push(`${required} is missing from the tarball`);
-	return problems;
 }
 
 function run(command, args, options) {
@@ -107,10 +135,6 @@ function checkoutTsc() {
 
 /** Installs `tarball` into the empty `prefix`, runs every check above and returns the report lines. */
 async function checkPackedInstall({ tarball, prefix }) {
-	const files = readTarball(readFileSync(tarball));
-	const problems = tarballProblems(files);
-	if (problems.length > 0) throw new Error(problems.join("\n"));
-	const manifest = JSON.parse(files.get("package/package.json").toString("utf8"));
 	if (existsSync(prefix) && readdirSync(prefix).length > 0) throw new Error(`--prefix ${prefix} is not empty`);
 	mkdirSync(prefix, { recursive: true });
 	const cache = join(tmpdir(), "pancode-npm-cache");
@@ -138,6 +162,11 @@ async function checkPackedInstall({ tarball, prefix }) {
 		);
 		const scoped = join(prefix, "node_modules", "@pancode");
 		if (existsSync(scoped)) throw new Error(`${scoped} exists; the tarball must install with no @pancode/*`);
+		const installed = join(prefix, "node_modules", PACKAGE_NAME);
+		const manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+		// No check may reach the network through the hub index.
+		mkdirSync(join(home, "config"));
+		writeFileSync(join(home, "config", "settings.yaml"), 'version: 2\nintegrations:\n  hub:\n    index: ""\n');
 		const env = {
 			...process.env,
 			PANCODE_HOME: home,
@@ -157,6 +186,19 @@ async function checkPackedInstall({ tarball, prefix }) {
 		const lines = [`pancode --version: ${reported}`];
 		run(bin("pancode"), ["store", "--help"], { cwd: prefix, env });
 		lines.push("pancode store --help ok");
+		const agents = JSON.parse(run(bin("pancode"), ["agents", "--all", "--json"], { cwd: prefix, env }));
+		const listed = agents.map((agent) => agent.id).sort();
+		const recipes = readdirSync(join(root, "src/domains/agents/builtins")).map((file) => file.replace(/\.md$/u, ""));
+		if (listed.join() !== recipes.sort().join())
+			throw new Error(`pancode agents lists ${listed.join(", ")}; expected ${recipes.join(", ")}`);
+		if (!agents.some((agent) => agent.skills.length > 0)) throw new Error("no built-in agent has a bound skill");
+		lines.push(`pancode agents: all ${listed.length} built-in agents`);
+		const chunks = ["TuiAltScreen", "InstrumentedTuiAltScreen", "KeybindingsManager"].map((name) =>
+			chunkDefining(name, join(installed, "dist")),
+		);
+		const probe = `await (${probeKeyboard})(...process.argv.slice(1));`;
+		run(process.execPath, ["--input-type=module", "-e", probe, ...chunks], { cwd: prefix, env, shell: false });
+		lines.push("the bundled terminal carries the pi-tui patch");
 		const specifiers = Object.keys(manifest.exports ?? {})
 			.filter((key) => key.startsWith("./sdk/"))
 			.map((key) => `${manifest.name}/${key.slice(2)}`);

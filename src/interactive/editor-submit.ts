@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { runBashCommand } from "../core/bash-exec.js";
 import { type ExternalEditResult, editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -162,10 +161,6 @@ export interface EditorSubmitDeps {
 	backgroundWork?: Pick<BackgroundWork, "startShell" | "settleShell" | "collect">;
 	/** Runs before an operator shell line reaches the ledger, so a ledger fact can precede it. */
 	beforeShellEntryRecorded?: () => void;
-	runBash?: typeof runBashCommand;
-	resolveEditor?: () => string | null;
-	editExternally?: (initialText: string, command: string) => ExternalEditResult;
-	nowIso?: () => string;
 }
 
 export interface EditorSubmitController {
@@ -203,7 +198,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 	const { runEditorBash } = createEditorBash(scope);
 
 	const openExternalEditorForInput = (explicitText?: string): boolean => {
-		const command = (deps.resolveEditor ?? resolveExternalEditor)();
+		const command = resolveExternalEditor();
 		if (!command) {
 			deps.io.stderr("[editor] no external editor configured; set VISUAL or EDITOR\n");
 			return false;
@@ -212,7 +207,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		let result: ExternalEditResult;
 		try {
 			deps.ui.stop();
-			result = (deps.editExternally ?? editTextExternally)(currentText, command);
+			result = editTextExternally(currentText, command);
 		} catch (error) {
 			result = { ok: false, error: error instanceof Error ? error.message : String(error) };
 		} finally {

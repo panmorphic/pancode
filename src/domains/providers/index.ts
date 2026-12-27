@@ -112,6 +112,7 @@ export {
 export type { PickerEntry, PickerRowsInput } from "./picker-rows.js";
 export {
 	buildPickerEntries,
+	getDistinctModelName,
 	type JobPickerRows,
 	pickerEntries,
 	pickerRows,
