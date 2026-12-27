@@ -384,7 +384,7 @@ export function sendingButtonLabel(situation: ComposerSituation): string | null 
 
 /**
  * The delivery switch takes the route's place in the row, and only once there is a message to
- * deliver: an empty field mid-turn offers Stop alone.
+ * deliver: an empty field mid-turn offers Cancel alone.
  */
 export function offersSteerChoice(running: boolean, modes: readonly SteerModeOffer[], text: string): boolean {
 	return running && modes.length > 1 && text.trim() !== "";
@@ -1144,7 +1144,7 @@ export function composerDelivery(
 		? { label: "After this turn", detail: "Send adds this message to the follow-up queue.", tone: "running" }
 		: {
 				label: "During this turn",
-				detail: "Send adds direction between tool calls. Stop ends the current turn.",
+				detail: "Send adds direction between tool calls. Cancel ends the current turn.",
 				tone: "running",
 			};
 }

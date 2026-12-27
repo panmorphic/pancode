@@ -502,8 +502,8 @@ export const Composer = memo(function Composer({
 	});
 	const { controls } = useSessionCommands();
 	const control = controls.records.find((row) => row.sessionId === sessionId && row.stage !== "complete");
-	// A confirmed stop settles before the turn's own end arrives. Until it does, the control keeps saying
-	// Stopping rather than flicking back to Stop for the few frames in between.
+	// A confirmed cancel settles before the turn's own end arrives. Until it does, the control keeps saying
+	// Canceling rather than flicking back to Cancel for the few frames in between.
 	const stopping =
 		control ??
 		controls.records.find(
