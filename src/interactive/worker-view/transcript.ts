@@ -9,18 +9,20 @@
 
 import { sanitizeAssistantProse } from "../../core/assistant-prose.js";
 import { escapeTerminalControls } from "../../core/terminal-controls.js";
+import type { SurfaceState } from "../../core/views/surface-state.js";
 import {
 	balanceMarkdownFences,
-	type WorkerHeaderFacts,
-	type WorkerNoticeSegment,
+	noticeWords,
+	type RunStorySegment,
 	type WorkerProseSegment,
-	type WorkerSummaryFacts,
-	type WorkerThinkingSegment,
 	type WorkerToolSegment,
 	type WorkerTransitionSegment,
-	type WorkerViewSegment,
-	type WorkerViewState,
 } from "../../core/views/worker-view-model.js";
+import { feedProseWords } from "../../domains/dispatch/report-words.js";
+import { missingFeedReason, type RunFacts } from "../../domains/dispatch/run-facts.js";
+import { runFeedPath } from "../../domains/dispatch/run-feed.js";
+import type { RunStory } from "../../domains/dispatch/run-feed-fold.js";
+import { routeSettledLabel } from "../../domains/telemetry/index.js";
 import { type Input, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
@@ -42,8 +44,21 @@ import { renderMutationDiffBlock, renderResultBlock } from "../renderers/tool-re
 import { assistantMarkerGlyph, GLYPH, pancodeTheme, RAIL_MARKS, rule } from "../theme/index.js";
 
 const COMPACT_HEIGHT_THRESHOLD = 20;
+const EDIT_WRITE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "artifact"]);
+const SHELL_VERIFY_TOOLS: ReadonlySet<string> = new Set(["bash", "run_script", "verify"]);
 const WORKER_DIFF_MAX_ROWS = 40;
 const WORKER_OUTPUT_MAX_ROWS = 30;
+
+/** One worker's run as the tab draws it: what its records say, the story its feed tells, and the retries it followed. */
+export interface WorkerSnapshot {
+	readonly facts: RunFacts;
+	readonly story: RunStory;
+	readonly outcomeWords: string;
+	readonly surface: SurfaceState;
+	/** The feed closed, the ledger row ended, or the owner is gone. */
+	readonly terminal: boolean;
+	readonly transitions: readonly WorkerTransitionSegment[];
+}
 
 function formatTotalBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
@@ -78,29 +93,27 @@ function wrapPrefixed(prefix: string, value: string, width: number, style: (text
  * Task wraps to 1 line when `< 20` terminal rows, up to 2 lines otherwise, or full wrapped lines when `taskExpanded` is true.
  */
 export function renderWorkerHeader(
-	header: WorkerHeaderFacts,
+	{ facts, surface }: WorkerSnapshot,
 	width: number,
 	rows: number,
 	taskExpanded: boolean,
 ): string[] {
 	const theme = pancodeTheme();
 	const safeWidth = Math.max(20, width);
-	const mark = RAIL_MARKS[header.state];
+	const { run } = facts;
+	const mark = RAIL_MARKS[surface];
 	const glyph = theme.fg(mark.tone, mark.glyph);
-	const agent = theme.style("transcriptHeading", sanitizeInline(header.agentId), { bold: true });
+	const agent = theme.style("transcriptHeading", sanitizeInline(run.agentId), { bold: true });
 	// A run is idle only once it was stopped.
-	const stateWord = theme.fg(mark.tone, header.state === "idle" ? "canceled" : header.state);
+	const stateWord = theme.fg(mark.tone, surface === "idle" ? "canceled" : surface);
 	const metaParts: string[] = [
-		sanitizeInline(header.model),
-		sanitizeInline(header.host),
-		sanitizeInline(header.elapsed),
+		sanitizeInline(run.wireModelId),
+		sanitizeInline(run.host?.id ?? "local"),
+		sanitizeInline(facts.telemetry.activity.elapsed.display),
 	];
-	if (header.cost !== null) {
-		metaParts.push(sanitizeInline(header.cost));
-	}
-	if (header.attempt !== null && header.attempt > 0) {
-		metaParts.push(`attempt #${header.attempt + 1}`);
-	}
+	if (facts.record !== undefined) metaParts.push(sanitizeInline(facts.telemetry.row.usd.display));
+	const attempt = run.lineage?.attempt ?? 0;
+	if (attempt > 0) metaParts.push(`attempt #${attempt + 1}`);
 	const sep = dimText(` ${GLYPH.sep} `);
 	const row1 = truncateToWidth(
 		`${glyph} ${agent} ${stateWord}${sep}${metaParts.map((part) => dimText(part)).join(sep)}`,
@@ -110,36 +123,34 @@ export function renderWorkerHeader(
 	);
 
 	const out: string[] = [row1];
-	if (header.task !== undefined) {
-		const cleanTask = sanitizeInline(header.task).trim();
-		if (cleanTask.length > 0) {
-			const taskPrefix = dimText("task ");
-			const prefixWidth = visibleWidth(taskPrefix);
-			const taskWidth = Math.max(1, safeWidth - prefixWidth);
-			const wrapped = wrapTextWithAnsi(theme.fg("body", cleanTask), taskWidth);
-			const maxTaskLines = taskExpanded ? wrapped.length : rows < COMPACT_HEIGHT_THRESHOLD ? 1 : 2;
-			const visible = wrapped.slice(0, maxTaskLines);
-			for (let i = 0; i < visible.length; i += 1) {
-				const isLastClipped = !taskExpanded && i === visible.length - 1 && wrapped.length > maxTaskLines;
-				const body = isLastClipped
-					? truncateToWidth(`${visible[i] ?? ""}${GLYPH.ellipsis}`, taskWidth, GLYPH.ellipsis, false)
-					: (visible[i] ?? "");
-				out.push(`${i === 0 ? taskPrefix : " ".repeat(prefixWidth)}${body}`);
-			}
+	const cleanTask = sanitizeInline(run.task).trim();
+	if (cleanTask.length > 0) {
+		const taskPrefix = dimText("task ");
+		const prefixWidth = visibleWidth(taskPrefix);
+		const taskWidth = Math.max(1, safeWidth - prefixWidth);
+		const wrapped = wrapTextWithAnsi(theme.fg("body", cleanTask), taskWidth);
+		const maxTaskLines = taskExpanded ? wrapped.length : rows < COMPACT_HEIGHT_THRESHOLD ? 1 : 2;
+		const visible = wrapped.slice(0, maxTaskLines);
+		for (let i = 0; i < visible.length; i += 1) {
+			const isLastClipped = !taskExpanded && i === visible.length - 1 && wrapped.length > maxTaskLines;
+			const body = isLastClipped
+				? truncateToWidth(`${visible[i] ?? ""}${GLYPH.ellipsis}`, taskWidth, GLYPH.ellipsis, false)
+				: (visible[i] ?? "");
+			out.push(`${i === 0 ? taskPrefix : " ".repeat(prefixWidth)}${body}`);
 		}
 	}
 	out.push(rule(theme, safeWidth));
 	return out;
 }
 
-function renderProseSegment(seg: WorkerProseSegment, width: number): string[] {
-	const safeText = balanceMarkdownFences(sanitizeProse(seg.text));
+function renderProseSegment(seg: WorkerProseSegment, width: number, snapshot: WorkerSnapshot): string[] {
+	const safeText = balanceMarkdownFences(sanitizeProse(feedProseWords(seg.text, snapshot.facts.reportKind)));
 	if (safeText.trim().length === 0) return [];
 	const innerWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
 	const textSeg: TextSegment = {
 		kind: "text",
 		text: safeText,
-		finalized: seg.finalized,
+		finalized: seg.finalized || snapshot.terminal,
 	};
 	const rendered = renderTextSegmentLines(textSeg, innerWidth, false);
 	let start = 0;
@@ -152,12 +163,12 @@ function renderProseSegment(seg: WorkerProseSegment, width: number): string[] {
 	return hangProseLines(trimmed, prefix);
 }
 
-function renderThinkingSegment(seg: WorkerThinkingSegment, width: number): string[] {
-	const label = seg.settled ? "Thinking" : `Thinking${GLYPH.ellipsis}`;
+function renderThinkingSegment(settled: boolean, width: number): string[] {
+	const label = settled ? "Thinking" : `Thinking${GLYPH.ellipsis}`;
 	return [`${REASON_RAIL()}${dimLine(label, Math.max(1, width - PROSE_GUTTER_WIDTH))}`];
 }
 
-function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {
+function renderToolSegment(seg: WorkerToolSegment, width: number, terminal: boolean): string[] {
 	const theme = pancodeTheme();
 	const safeWidth = Math.max(20, width);
 	const toolName = sanitizeInline(seg.tool);
@@ -165,11 +176,13 @@ function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {
 	const detail = seg.detail !== undefined ? sanitizeInline(seg.detail) : "";
 	const callDesc = [verb, detail].filter((part) => part.length > 0).join(" ");
 
+	const running = seg.finish === undefined;
+	const unresolved = running && terminal;
 	let markGlyph: string;
 	let markTone: "accent" | "success" | "warning" | "error" | "annotation";
-	if (seg.state === "running") {
-		markGlyph = seg.unresolved ? GLYPH.warn : GLYPH.running;
-		markTone = seg.unresolved ? "warning" : "accent";
+	if (running) {
+		markGlyph = unresolved ? GLYPH.warn : GLYPH.running;
+		markTone = unresolved ? "warning" : "accent";
 	} else if (seg.outcome === "ok") {
 		markGlyph = GLYPH.ok;
 		markTone = "success";
@@ -185,8 +198,8 @@ function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {
 	}
 
 	const tags: string[] = [];
-	if (seg.state === "running") {
-		tags.push(seg.unresolved ? "unresolved" : "running");
+	if (running) {
+		tags.push(unresolved ? "unresolved" : "running");
 	} else {
 		if (seg.notExecuted === "observation_budget") {
 			tags.push("not executed (observation budget)");
@@ -197,11 +210,8 @@ function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {
 			tags.push(`${seg.durationMs}ms`);
 		}
 	}
-	if (seg.pairing === "unpaired_finish") {
-		tags.push("start not in retained feed");
-	} else if (seg.pairing === "ambiguous") {
-		tags.push("unpaired finish");
-	}
+	if (seg.unpaired !== undefined)
+		tags.push(seg.unpaired === "ambiguous" ? "unpaired finish" : "start not in retained feed");
 
 	const headParts = [
 		`${theme.fg(markTone, markGlyph)} ${theme.style("body", toolName, { bold: true })}`,
@@ -254,13 +264,15 @@ function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {
 			const summary = `Output truncated (${formatTotalBytes(seg.outputPreview.totalBytes)} total)`;
 			lines.push(`${PROSE_GUTTER}${dimLine(summary, Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`);
 		}
-	} else if (seg.state === "settled" && seg.unretainedNote !== undefined) {
-		const noteText =
-			seg.unretainedNote === "diff" ? "diff not retained in saved feed" : "command output not retained in saved feed";
-		lines.push(`${PROSE_GUTTER}${dimLine(noteText, Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`);
+	} else if (!running && seg.notExecuted === undefined) {
+		const lost = EDIT_WRITE_TOOLS.has(seg.tool) ? "diff" : SHELL_VERIFY_TOOLS.has(seg.tool) ? "command output" : null;
+		if (lost !== null)
+			lines.push(
+				`${PROSE_GUTTER}${dimLine(`${lost} not retained in saved feed`, Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`,
+			);
 	}
 
-	if (seg.unresolved) {
+	if (unresolved) {
 		lines.push(
 			`${PROSE_GUTTER}${dimLine("no finish recorded before run ended", Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`,
 		);
@@ -269,135 +281,90 @@ function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {
 	return lines;
 }
 
-function renderNoticeSegment(seg: WorkerNoticeSegment, width: number): string[] {
-	const label = sanitizeInline(seg.label);
-	const detail = seg.detail !== undefined ? sanitizeInline(seg.detail) : "";
-	const text = detail.length > 0 ? `${label}: ${detail}` : label;
-	return renderNoticeRow(text, seg.level, width);
-}
-
 function renderTransitionSegment(seg: WorkerTransitionSegment, width: number): string[] {
 	const theme = pancodeTheme();
 	const safeWidth = Math.max(20, width);
 	const title = `Retry attempt #${seg.attempt + 1} ${GLYPH.sep} ${sanitizeInline(seg.fromRunId)} -> ${sanitizeInline(seg.toRunId)}`;
-	const detail = seg.reason !== undefined ? ` (${sanitizeInline(seg.reason)})` : "";
-	return [rule(theme, safeWidth), ...renderNoticeRow(`${clockOf(seg.at)} ${title}${detail}`, "retry", safeWidth)];
+	return [rule(theme, safeWidth), ...renderNoticeRow(`${clockOf(seg.at)} ${title}`, "retry", safeWidth)];
 }
 
-function renderSegment(seg: WorkerViewSegment, width: number): string[] {
+function renderSegment(seg: RunStorySegment, width: number, snapshot: WorkerSnapshot): string[] {
 	switch (seg.kind) {
 		case "prose":
-			return renderProseSegment(seg, width);
+			return renderProseSegment(seg, width, snapshot);
 		case "thinking":
-			return renderThinkingSegment(seg, width);
+			return renderThinkingSegment(seg.settled || snapshot.terminal, width);
 		case "tool":
-			return renderToolSegment(seg, width);
+			return renderToolSegment(seg, width, snapshot.terminal);
 		case "notice":
-			return renderNoticeSegment(seg, width);
-		case "transition":
-			return renderTransitionSegment(seg, width);
+			return renderNoticeRow(sanitizeInline(noticeWords(seg)), seg.level, width);
 	}
 }
 
-function renderSummaryCard(summary: WorkerSummaryFacts, width: number): string[] {
+function renderSummaryCard({ facts, outcomeWords }: WorkerSnapshot, width: number): string[] {
 	const theme = pancodeTheme();
 	const safeWidth = Math.max(20, width);
-	const lines: string[] = ["", rule(theme, safeWidth), assistantAccentText("Run Summary", true)];
-
-	const evidenceText = sanitizeInline(summary.evidence);
-	if (summary.sealFailed) {
-		lines.push(
-			...wrapPrefixed(`${theme.fg("error", GLYPH.error)} `, evidenceText, safeWidth, (text) =>
-				theme.style("error", text, { bold: true }),
-			),
-		);
-	} else if (summary.sealed) {
-		lines.push(
-			...wrapPrefixed(`${theme.fg("success", GLYPH.ok)} `, evidenceText, safeWidth, (text) => theme.fg("body", text)),
-		);
-	} else {
-		lines.push(...wrapPrefixed(`${theme.fg("annotation", GLYPH.info)} `, evidenceText, safeWidth, dimText));
+	const body = (text: string): string => theme.fg("body", text);
+	const { record } = facts;
+	const [mark, style] = facts.sealFailed
+		? [theme.fg("error", GLYPH.error), (text: string) => theme.style("error", text, { bold: true })]
+		: record !== undefined
+			? [theme.fg("success", GLYPH.ok), body]
+			: [theme.fg("annotation", GLYPH.info), dimText];
+	const lines: string[] = [
+		"",
+		rule(theme, safeWidth),
+		assistantAccentText("Run Summary", true),
+		...wrapPrefixed(`${mark} `, sanitizeInline(facts.evidence), safeWidth, style),
+	];
+	const row = (label: string, value: string): void => {
+		lines.push(...wrapPrefixed(dimText(label.padEnd(9)), sanitizeInline(value), safeWidth, body));
+	};
+	if (record !== undefined) {
+		row("model", facts.modelWords ?? "");
+		row("cost", facts.telemetry.row.usd.display);
+		row("settled", routeSettledLabel(record.settled));
 	}
-
-	if (summary.sealed && !summary.sealFailed) {
-		if (summary.modelObservation !== undefined) {
-			lines.push(
-				...wrapPrefixed(dimText("model    "), sanitizeInline(summary.modelObservation), safeWidth, (text) =>
-					theme.fg("body", text),
-				),
-			);
-		}
-		if (summary.cost !== undefined) {
-			lines.push(
-				...wrapPrefixed(dimText("cost     "), sanitizeInline(summary.cost), safeWidth, (text) => theme.fg("body", text)),
-			);
-		}
-		if (summary.settledLabel !== undefined) {
-			lines.push(
-				...wrapPrefixed(dimText("settled  "), sanitizeInline(summary.settledLabel), safeWidth, (text) =>
-					theme.fg("body", text),
-				),
-			);
-		}
-	}
-
-	const outcomeText =
-		summary.outcome === null
-			? "terminal, outcome not recorded"
-			: summary.outcomeDetail !== null && summary.outcomeDetail.trim().length > 0
-				? `${sanitizeInline(summary.outcome)} (${sanitizeInline(summary.outcomeDetail)})`
-				: sanitizeInline(summary.outcome);
-	lines.push(...wrapPrefixed(dimText("outcome  "), outcomeText, safeWidth, (text) => theme.fg("body", text)));
-
-	if (summary.gate !== undefined) {
+	row("outcome", outcomeWords);
+	if (facts.gate !== undefined) {
 		lines.push(
 			...wrapPrefixed(
 				`${theme.fg("error", GLYPH.error)} ${theme.fg("error", "gate   ")}`,
-				`verdict_failed: ${sanitizeInline(summary.gate.message)}`,
+				`verdict_failed: ${sanitizeInline(facts.gate.message)}`,
 				safeWidth,
 				(text) => theme.fg("error", text),
 			),
 		);
 	}
-
 	return lines;
 }
 
 /**
  * Render the scrollable transcript body and, when terminal, the settled Run Summary Card.
  */
-export function renderWorkerBody(state: WorkerViewState, width: number): string[] {
+export function renderWorkerBody(snapshot: WorkerSnapshot, width: number): string[] {
+	const { facts, story } = snapshot;
 	const safeWidth = Math.max(20, width);
-	const lines: string[] = [];
+	const lines = snapshot.transitions.flatMap((seg) => renderTransitionSegment(seg, safeWidth));
 
-	if (!state.journalPresent) {
+	if (!story.present) {
 		lines.push(...renderNoticeRow("No display feed was recorded or retained for this run.", "info", safeWidth));
-		if (state.journalUnavailableReason !== undefined) {
-			lines.push(...wrapPrefixed(PROSE_GUTTER, sanitizeInline(state.journalUnavailableReason), safeWidth, dimText));
-		}
-		lines.push(...wrapPrefixed(PROSE_GUTTER, `expected ${sanitizeInline(state.journalPath)}`, safeWidth, dimText));
-	} else if (state.segments.length === 0) {
+		lines.push(...wrapPrefixed(PROSE_GUTTER, sanitizeInline(missingFeedReason(facts.run)), safeWidth, dimText));
+		lines.push(
+			...wrapPrefixed(PROSE_GUTTER, `expected ${sanitizeInline(runFeedPath(facts.run.id))}`, safeWidth, dimText),
+		);
+	} else if (story.segments.length === 0) {
 		lines.push(dimLine("No events recorded yet.", safeWidth));
-	} else {
-		if (state.incompleteHistoryNotice !== undefined) {
-			lines.push(...renderNoticeRow(state.incompleteHistoryNotice, "info", safeWidth));
-		}
-		for (let i = 0; i < state.segments.length; i += 1) {
-			const seg = state.segments[i];
-			if (seg === undefined) continue;
-			const rendered = renderSegment(seg, safeWidth);
-			if (rendered.length === 0) continue;
-			if (lines.length > 0 && seg.kind === "prose") {
-				lines.push("");
-			}
-			lines.push(...rendered);
-		}
+	} else if (story.headDropped) {
+		lines.push(...renderNoticeRow("Earlier history is incomplete", "info", safeWidth));
 	}
-
-	if (state.terminal || state.summary.sealed || state.summary.sealFailed) {
-		lines.push(...renderSummaryCard(state.summary, safeWidth));
+	for (const seg of story.segments) {
+		const rendered = renderSegment(seg, safeWidth, snapshot);
+		if (rendered.length > 0 && lines.length > 0 && seg.kind === "prose") lines.push("");
+		lines.push(...rendered);
 	}
-
+	if (snapshot.terminal || facts.record !== undefined || facts.sealFailed)
+		lines.push(...renderSummaryCard(snapshot, safeWidth));
 	return lines;
 }
 

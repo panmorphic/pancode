@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { runRecordEnded, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { runSurfaceState, type SurfaceState } from "../core/views/surface-state.js";
-import { feedNeedsInput, readRunFeed } from "../domains/dispatch/run-feed.js";
+import { readRunFeed } from "../domains/dispatch/run-feed.js";
+import { readRunStory } from "../domains/dispatch/run-feed-fold.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { PantermPaneRect } from "../lib/panterm/control-types.js";
 import type {
@@ -44,7 +45,7 @@ function ledgerRunState(): (runId: string) => SurfaceState | null {
 		if (run === undefined) return null;
 		return runSurfaceState(
 			runRecordLifecycle(run).view,
-			!runRecordEnded(run) && feedNeedsInput(readRunFeed(runId).lines),
+			!runRecordEnded(run) && readRunStory(readRunFeed(runId).lines).pendingApprovals > 0,
 		);
 	};
 }
