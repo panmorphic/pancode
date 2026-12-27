@@ -101,7 +101,7 @@ function settledFacts(
 	};
 }
 
-export function loadRunFacts(run: RunEnvelope, now: Date = new Date()): RunFacts {
+export function loadRunFacts(run: RunEnvelope): RunFacts {
 	const stateDir = pancodeStateDir();
 	const evidence = readEvidence(run, stateDir);
 	const { record } = evidence;
@@ -123,7 +123,7 @@ export function loadRunFacts(run: RunEnvelope, now: Date = new Date()): RunFacts
 		run,
 		phase,
 		ended: run.endedAt !== null || phase === "orphaned",
-		telemetry: runTelemetry(run.id, source, { now }),
+		telemetry: runTelemetry(run.id, source, { now: new Date() }),
 		...evidence,
 		callModels,
 		sessionModel,

@@ -9,7 +9,6 @@ import { loadRunFacts, missingFeedReason, type RunFacts, runOutcome } from "../d
 import { readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
 import { type RunStory, readRunStory } from "../domains/dispatch/run-feed-fold.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
-import type { RunEnvelope } from "../domains/dispatch/types.js";
 import type { SettledRunRecord } from "../domains/telemetry/index.js";
 import { truncateToWidth } from "../engine/tui-primitives.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -123,13 +122,6 @@ function transcriptOf(story: RunStory, reportKind: string | undefined): RunViewT
 	return rows.sort((a, b) => a.seq - b.seq).map((row) => row.line);
 }
 
-interface LoadRunViewOptions {
-	now?: () => number;
-	scope?: ReturnType<typeof fleetInspectionScope>;
-	/** The ledger rows a poller keeps; absent, the run's row is read from runs.json. */
-	ledger?: () => ReadonlyArray<RunEnvelope>;
-}
-
 /**
  * Resolve a run id the way `fleet status` prints them: an exact ledger id
  * first, then a unique prefix. An ambiguous prefix resolves to nothing so the
@@ -163,15 +155,12 @@ export interface RunView {
 	outcomeWords: string;
 }
 
-export function loadRunView(runId: string, options: LoadRunViewOptions = {}): RunView | null {
-	const run =
-		options.ledger !== undefined
-			? (options.ledger().find((row) => row.id === runId) ?? null)
-			: openRunRegistry().get(runId);
-	if (run === null || (options.scope !== undefined && !options.scope.seesRun(run))) return null;
+export function loadRunView(runId: string, scope: ReturnType<typeof fleetInspectionScope>): RunView | null {
+	const run = openRunRegistry().get(runId);
+	if (run === null || !scope.seesRun(run)) return null;
 	const feed = readRunFeed(runId, { maxLines: TRANSCRIPT_LIMIT });
 	const story = readRunStory(feed.lines);
-	const facts = loadRunFacts(run, options.now === undefined ? undefined : new Date(options.now()));
+	const facts = loadRunFacts(run);
 	const outcome = runOutcome(facts, story.terminal);
 	const task = sanitizeBounded(run.task, TASK_MAX_WIDTH);
 	const model: RunViewModel = {

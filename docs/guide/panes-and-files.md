@@ -157,8 +157,9 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   controls while the run is live), or goes to the tab that run already has;
   that tab stays until you close it. A worker tab Panos opens through the
   `terminal` tool closes itself after its run ends, once you are not looking at
-  it, and the run stays readable on the Agents hub; `pancode fleet view` stays
-  plain text in other terminals and scripts
+  it, and the run stays readable on the Agents hub. A tab whose run lost the
+  PanCode that ran it says so and counts as ended. `pancode fleet view` prints
+  plain text in other terminals and scripts, and its `--follow` opens this view
   ([dispatch-board-tabs.ts](../../src/interactive/dispatch-board-tabs.ts),
   [run.ts](../../src/interactive/worker-view/run.ts),
   [fleet-view.ts](../../src/cli/fleet-view.ts)).

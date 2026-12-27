@@ -107,7 +107,8 @@ function wrapPrefixed(prefix: string, text: string, width: number, indent: numbe
 
 function outcomeMark(theme: PancodeTheme, call: WorkerToolSegment, live: boolean): string {
 	const took = call.durationMs === undefined ? "" : ` ${formatElapsed(call.durationMs)}`;
-	if (call.finish === undefined) return live ? theme.fg("info", ` ${GLYPH.ellipsis}`) : "";
+	if (call.finish === undefined)
+		return live ? theme.fg("info", ` ${GLYPH.ellipsis}`) : theme.fg("warning", ` ${GLYPH.warn} unresolved`);
 	if (call.outcome === "error") return theme.fg("error", ` ${GLYPH.error} failed${took}`);
 	if (call.outcome === "blocked") return theme.fg("warning", ` ${GLYPH.cancelled} blocked${took}`);
 	if (call.outcome === "ok") return `${theme.fg("success", ` ${GLYPH.ok}`)}${theme.fg("toolMetadata", took)}`;
@@ -117,7 +118,7 @@ function outcomeMark(theme: PancodeTheme, call: WorkerToolSegment, live: boolean
 const NOTICE_MARKS: Readonly<Record<WorkerNoticeLevel, readonly [string, PancodeToken]>> = {
 	info: [GLYPH.dot, "toolMetadata"],
 	success: [GLYPH.ok, "success"],
-	warning: [GLYPH.phaseBlocked, "warning"],
+	warning: [GLYPH.warn, "warning"],
 	error: [GLYPH.error, "error"],
 	retry: [GLYPH.dot, "warning"],
 };
