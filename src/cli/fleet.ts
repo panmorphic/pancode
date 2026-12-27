@@ -47,7 +47,7 @@ import { bindPlaybookTask, playbookTaskRefusal } from "../domains/agents/playboo
 import { clearRootCancelRequest, readRootCancelRequest } from "../domains/dispatch/cancel-requests.js";
 import { capacityDrain, fleetAdmissionRefusal, setCapacityDraining } from "../domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { rentedHostNotice } from "../domains/dispatch/delivery-status.js";
+import { freeHostNotice } from "../domains/dispatch/delivery-status.js";
 import { bindExecutionPlanEndpoints, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import {
@@ -667,7 +667,7 @@ async function runFleetTracked(
 						}
 						const budgetStop = fleetCostCapStopMessage(track.spent, track.limits.maxCostUsd);
 						if (budgetStop !== null) stopFleet("max_cost_usd", budgetStop);
-						const hostNotice = stepRunId === null || step.replayed === true ? null : rentedHostNotice(stepRunId);
+						const hostNotice = stepRunId === null || step.replayed === true ? null : freeHostNotice(stepRunId);
 						if (hostNotice !== null) reporter.stderr(`step ${step.stepId}: ${hostNotice}\n`);
 						if (structured) return;
 						if (step.replayed === true && step.result !== undefined) {

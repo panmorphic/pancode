@@ -14,7 +14,7 @@ import {
 	readHomeDeliveryRecord,
 } from "./delivery-state.js";
 
-const HOST_FREE_NOTICE = "This job no longer needs the rented host";
+const hostFree = (delivery: HomeDeliveryRecord): string => `This job no longer needs ${delivery.host.id}`;
 
 /** What the job still needs its host for, in a few words; null once every condition for letting the host go holds. */
 function hostStillNeededFor(delivery: HomeDeliveryRecord): string | null {
@@ -49,10 +49,10 @@ function hostStillNeededFor(delivery: HomeDeliveryRecord): string | null {
 }
 
 /** The line a finished run's end notice adds; null for a local run and for any state that does not prove it. */
-export function rentedHostNotice(runId: string, stateDir = pancodeStateDir()): string | null {
+export function freeHostNotice(runId: string, stateDir = pancodeStateDir()): string | null {
 	try {
 		const delivery = readHomeDeliveryRecord(stateDir, runId);
-		return delivery !== null && hostStillNeededFor(delivery) === null ? HOST_FREE_NOTICE : null;
+		return delivery !== null && hostStillNeededFor(delivery) === null ? hostFree(delivery) : null;
 	} catch {
 		// A record this version cannot read proves nothing.
 		return null;
@@ -90,7 +90,7 @@ export async function remoteJobsByHost(
 				safeToStop: needed === null,
 				phase: record.phase,
 				reasonCode: record.reasonCode,
-				status: needed ?? HOST_FREE_NOTICE,
+				status: needed ?? hostFree(record),
 			},
 		});
 	}

@@ -27,7 +27,7 @@ import { integrityClause, trustStateWord, validationClause } from "../evidence/t
 import type { CanonicalTrustStatus } from "../evidence/trust-status.js";
 import { TELEMETRY_FOLD_VERSION } from "../telemetry/folds.js";
 import { readRunRecord } from "../telemetry/run-record.js";
-import { rentedHostNotice } from "./delivery-status.js";
+import { freeHostNotice } from "./delivery-status.js";
 import { reviewFindingsWords } from "./failure-headline.js";
 import { hostCheckNotRunNote } from "./host-verification-note.js";
 import { readRunLanding } from "./run-directory-records.js";
@@ -109,7 +109,7 @@ export interface RunResultSummary {
 	 * no-work run's worktree with nothing in it is removed at settlement, one holding changes is kept on its branch.
 	 */
 	taskWorktree?: { branch: string; changedPaths: number; kept: boolean };
-	/** Says that this remote run no longer needs its rented host; absent until its delivery state proves it (#41). */
+	/** Says that this remote run no longer needs its host; absent until its delivery state proves it (#41). */
 	hostNotice?: string;
 }
 
@@ -420,7 +420,7 @@ export function runResultReader(
 			record = held === undefined ? readRunRecord(stateDir, runId) : held;
 			const settled = runResultFactsOf(record, gates(runId));
 			if (settled === null) return { record, facts: null };
-			const hostNotice = rentedHostNotice(runId, stateDir);
+			const hostNotice = freeHostNotice(runId, stateDir);
 			const facts = hostNotice === null ? settled : { ...settled, hostNotice };
 			if (facts.checkerVerdict === true) {
 				const caveat =

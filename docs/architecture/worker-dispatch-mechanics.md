@@ -619,7 +619,7 @@ Finalized remote spools carry a fixed retention horizon of `DELIVERY_TTL_MS` (8 
 
 ### When a job no longer needs its host
 
-`delivery.json` stores the phase and a reason code, never an answer. `hostStillNeededFor` ([delivery-status.ts](../../src/domains/dispatch/delivery-status.ts)) works out what a job still needs its host for each time that is shown. `rentedHostNotice` gives the run's end notice its line through `readRunResultFacts` (terminal card and ACP run-end frame) and directly for headless runs, and `remoteJobsByHost` feeds `pancode fleet hosts list`. `"This job no longer needs the rented host"` appears only when every condition holds:
+`delivery.json` stores the phase and a reason code, never an answer. `hostStillNeededFor` ([delivery-status.ts](../../src/domains/dispatch/delivery-status.ts)) works out what a job still needs its host for each time that is shown. `freeHostNotice` gives the run's end notice its line through `readRunResultFacts` (terminal card and ACP run-end frame) and directly for headless runs, and `remoteJobsByHost` feeds `pancode fleet hosts list`. `"This job no longer needs <host id>"` appears only when every condition holds:
 
 - `phase === "confirmed"` and `receipt.state === "confirmed"`
 - `settlementDigest` and `sealDigest` are non-null
