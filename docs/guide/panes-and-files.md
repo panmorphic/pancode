@@ -111,7 +111,7 @@ Type `@` to pick a file. An empty `@` offers recent and changed files first. `â†
 
 ## The Board panel
 
-`Alt+4` or `/board` shows the Board in any terminal, and again returns to the chat. It has three views: Data (datasets the session read, wrote or queried), Chart (figures it produced) and Experiment (the project's model runs against their baselines). They are built from [board facts](analytics.md#board-facts). `/board data`, `/board chart` and `/board experiment` open one directly; `/board hide` closes the panel. `/views board` lists the same views inside `/views`.
+`Alt+4` or `/board` shows the Board in any terminal, and again returns to the chat. It has three views: Data (datasets the session read, wrote or queried), Chart (figures it produced) and Experiment (the project's model runs against their baselines). Data and Chart record from the moment you first open the Board in a session; before that they stay empty ([Board views](../architecture/board-views.md)). `/board data`, `/board chart` and `/board experiment` open one directly; `/board hide` closes the panel. `/views board` lists the same views inside `/views`.
 
 | Key | What it does |
 | --- | --- |

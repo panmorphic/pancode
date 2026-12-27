@@ -1,22 +1,31 @@
 # Board views and board facts
 
-The board shows analysis views inside the in-process Board panel (`Alt+4` / `/board`),
-in `/views board`, and in the desktop app's Board drill-in. This page is the reference for the two JSON
-contracts behind it: the view document every view arrives as,
-`pancode.board.view/v1`, and the fact file analysis code writes for PanCode's
-own views, `pancode.board.fact/v1`. The [analytics guide](../guide/analytics.md)
-shows them in use.
+What the Board shows, when it records, and the two JSON formats behind it: a view (`pancode.board.view/v1`) and a fact a script writes (`pancode.board.fact/v1`). How to open and use the Board is in [Panes and files](../guide/panes-and-files.md#the-board-panel); analysis examples are in [Analytics](../guide/analytics.md).
 
-## How a view reaches the screen
+## Why the Board says "Nothing recorded yet"
 
-```text
-core builder ─> BoardViewSource.load() ─> pancode.board.view/v1 ─> layout ─> Board panel, /views, desktop app
-```
+A session records figures and datasets only after you open a Board view in it for the first time. Until then, Data and Chart say `Nothing recorded yet. A session records the figures and datasets its turns produce from the turn after its board first opened.` What earlier turns made is not added later ([collector.ts](../../src/domains/board-facts/collector.ts)). Experiment does not depend on that: it reads the project's [fact files](#board-fact-files), from every session.
 
-- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the Board panel, `/views` and the desktop app read: the core views Data, Chart and Experiment.
-- **Core views.** `boardFactViews` ([views.ts](../../src/domains/board-facts/views.ts)) builds Data, Chart and Experiment from the session's board-facts store and the project's fact files on every load; see [The core views](#the-core-views).
-- **Failures.** A load that cannot produce a valid document returns `boardFailureDocument`: the view's title and one `fail` status row whose detail names the reason.
-- **Layout.** `layoutBoardView` ([board-layout.ts](../../src/core/views/board-layout.ts)) turns a document and a width into rows of spans tagged with theme roles. It imports no terminal or React code, so the in-process Board panel ([board-panel.ts](../../src/interactive/board-panel.ts)), `/views` ([board-render.ts](../../src/interactive/board-render.ts)) and other surfaces paint the same rows with their own colors.
+## The core views
+
+| View | Shows |
+| --- | --- |
+| `data` | Each dataset the session read, wrote or queried, newest first: rows (`≥` when only a lower bound is known), columns, grain, turn and time, then the last DuckDB query. `fail` marks a broken grain, `pending` a dataset without a profile, `changed since profiled` a file that changed later. |
+| `chart` | The newest figure, then every figure with the script or notebook cell that made it. `skipped` marks a file that is gone. |
+| `experiment` | Each model run, newest first: metric against baseline, features, leakage. `★` marks the best run per target and metric without leakage. `fail` marks a run that does not beat its baseline or leaks, `pending` one without a baseline. |
+
+Opening a row shows that dataset, figure or run alone.
+
+## What the session store records
+
+After a turn, the main session notes which data and image files the turn touched, in `board-facts.json` in the session's directory ([store.ts](../../src/domains/board-facts/store.ts)). It holds paths, column names and types, row and null counts, sizes, times and up to 500 characters of a query, never cell values.
+
+- **Found through:** the paths of file tools, scripts and notebooks a command ran, paths on the command line and in those scripts, the `data` tool, MCP calls that name a data file, and DuckDB queries. When a command, `run_script` or a worker may have written files, PanCode also looks through the working directory for up to 1.5 seconds, 20,000 entries and 8 levels.
+- **File types:** `.csv`, `.tsv`, `.parquet`, `.xlsx`, `.xls`, `.jsonl`, `.feather`; `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`; image outputs of notebooks up to 32 MiB.
+- **Profiles:** up to 20 datasets per turn. CSV and TSV are read up to 200,000 rows; one that takes over 2 seconds gets no profile. The first sheet of an `.xlsx` is read up to 8 MiB. Other formats show only their size.
+- **Kept:** the newest 200 figures and 100 datasets. Resuming continues the store, a fork copies it, removing the session deletes it.
+
+Workers do not record; what they leave in the workspace is found when the dispatch returns.
 
 ## The view document: `pancode.board.view/v1`
 
@@ -61,39 +70,11 @@ The validator is `validateBoardView` in [board-view.ts](../../src/core/views/boa
 | `image` | `path`: relative to the session's working directory, forward slashes, no leading `/`, drive letter, `..` or empty part (at most 400 characters). `alt`: required text (at most 400). `output`: for a notebook path, `{cell, index}`, both counted from 1: which image output of which cell. |
 | `text` | `text`: at most 16,000 characters, newlines allowed. |
 
-`/views board` lists each view, and once a view is opened it lists every distinct `open` word of its status and table rows as a child entry titled `<view> › <row label or first cell>`, so every level is reachable from `/views` as well as the Board panel ([board-views.ts](../../src/session-control/board-views.ts)).
+A source of a view is a `BoardViewSource` with `id`, `title` and `load(arg?)` ([board-source.ts](../../src/core/views/board-source.ts)); `boardViewSources` in [board-views.ts](../../src/session-control/board-views.ts) lists them, and [board-layout.ts](../../src/core/views/board-layout.ts) turns a document into rows for the terminal and the desktop app. A document that is not valid becomes one `fail` row that names the reason.
 
-The layout draws an image section as its `alt` text, wrapped, above its path (and cell and output for a notebook), also wrapped. The first `alt` row carries the image's locator and how many rows the `alt` text takes, so a surface that can draw pictures puts the picture in place of those rows and keeps the path rows under it as the caption. The terminal Board panel and `/views board` render the text rows; the desktop app draws the picture itself ([PanCode on the desktop](../guide/gui.md#board)).
+## Board fact files
 
-## Board facts
-
-PanCode keeps two kinds of board facts. Neither holds cell values: only paths, column names and types, null and row counts, sizes, times, turn numbers and, for a DuckDB query, the query text as the agent sent it (cut at 500 characters).
-
-### The session store
-
-The `observer.board-facts` middleware (registered in `src/entry/boot/turn-hooks.ts` for the main session on every surface; workers never run it) records each turn of the session in `board-facts.json` in the session directory ([store.ts](../../src/domains/board-facts/store.ts), [collector.ts](../../src/domains/board-facts/collector.ts)), whether or not a board has opened. The store file is created lazily: a pass that found no figure, dataset or query and has no store yet writes nothing. It emits no effects and the turn never waits for it. Each pass that writes the store publishes `board.facts_stored`, and the Board panel then reruns a shown core view and marks the other loaded core views stale, so the board shows the turn that just ended.
-
-- **During the turn**, after each tool call: the paths `read`, `write` and `edit` named, the scripts and notebooks a shell command ran (the same parser that decides whether a turn checked its files), dataset and image paths named on a shell command line (a leading `$TMPDIR` or `${TMPDIR}` expands to the session's temporary directory, and a named image is checked by modification time after the turn without a walk), the `data` tool's path, the dataset files any other MCP call named: the host files its server's declared path arguments resolve to (`toolPathArguments` in the pack's `mcp.json`, such as the Excel server's `read_range` and `write_range` workbook), read or written as declared, or, for a server that declares none, the string arguments of a read-class call that end in a dataset extension; and the files and text of a query to a DuckDB MCP server (`mcp_<id>__execute_query` or `__query` on a server whose id holds `duckdb`).
-- **After the turn**, in one pass that yields to the event loop: when a call that can write files PanCode cannot name ran (`bash`, `run_script`, `dispatch`, whose workers write in the workspace, or an MCP tool not classed `read`), a bounded walk of the working directory (hidden folders, `node_modules`, `__pycache__`, `venv` and `site-packages` skipped; at most 20,000 entries, 8 levels and 1.5 seconds) finds images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`), notebooks and datasets (`.csv`, `.tsv`, `.parquet`, `.xlsx`, `.xls`, `.jsonl`, `.feather`) written since the turn started.
-- **Figures.** An image file is attributed (`madeBy`) to a script or notebook whose run returned after the file was written: the one whose source names the file, else the earliest such run. An inline script, such as a here-document fed to `python -`, names no file and claims nothing. A changed notebook of at most 32 MiB yields one figure per image output, by cell number, cell id and output index (both counted from 1), attributed to the run that executed it, or executed the notebook it was written from (`analysis.ipynb` for `analysis.nbconvert.ipynb`).
-- **Datasets.** Each touched dataset records how it was touched (`read`, `written`, `queried`). A script or notebook that ran also touches each dataset it names in a string literal (`pd.read_csv("data/orders.csv")`) or joins from quoted parts (`ROOT / "data" / "orders.csv"`, `os.path.join("data", "orders.csv")`), looked up from the run's directory, the script's folder and each folder above it up to the project root. Up to 20 a turn get a profile: rows (exact, or a lower bound when a size or time bound stopped the scan), and each column's name, type and null count. A CSV or TSV file is streamed through the `data` tool's reader. An `.xlsx` workbook of at most 8 MiB is profiled from its first sheet by the workbook reader in `packages/scidata` (`inspectXlsx`), which reads only the zip members it needs and refuses encryption, zip64 and other compression; a date-formatted column keeps Excel's serial numbers and reads `date (Excel serial)`. Other formats record their size.
-- **Bounds.** The store keeps the newest 200 figures and 100 datasets, the turn count and the last query. A resumed session continues it, a fork copies it, and deleting the session removes it.
-
-### The core views
-
-Each core view reads the store and the fact files when it loads, turns tab, carriage return and newline in any string it shows into a space and every other control character into U+FFFD, so a multi-line query or a file name holding an escape shows on one row instead of refusing the whole view, refreshes after turns, and reads `Nothing recorded yet.` when there is nothing to show; Data and Chart instead read `Nothing recorded yet. The figures and datasets this session's turns produce appear here.` ([views.ts](../../src/domains/board-facts/views.ts)). Data and Experiment end with a note counting the fact files that did not validate.
-
-| View | Shows | Opens |
-| --- | --- | --- |
-| `data` (Data) | One status row per dataset the session touched, newest first: its shape (rows, `≥` when the count is a lower bound, and columns), how it was touched, the grain a dataset fact reports for the same file, `changed since profiled`, and the turn and time. A broken grain is `fail` and a dataset without a profile `pending`. Dataset facts that name no touched file follow under Reported by analysis code, then the last query. | `d` and 10 hex digits naming the dataset: one dataset's path, shape, size, touches, grain, staleness and last query, and its columns with type and null count. |
-| `chart` (Chart) | The newest figure as an image section, then one row per figure: the file, or the notebook and cell, with turn, time, the script that made it and the cell id. A figure whose file is gone is `skipped`. | `f` and 10 hex digits naming the figure: that figure alone. |
-| `experiment` (Experiment) | One row per experiment fact in the project, newest first: model and target, metric against baseline, the feature count, leakage flags and `stale`. `★` marks the best run per target and metric among runs without leakage flags. A run that does not beat its baseline or carries leakage flags is `fail`; one with no baseline is `pending`. | `e` and 10 hex digits naming the run: model, target, score with its direction, whether the baseline was beaten on the test data, split, leakage, source and time, and the feature list. |
-
-Data and Chart follow the session's store, with Data adding the project's dataset facts; Experiment reads only the project's fact files, so it shows runs from every session.
-
-### Board fact files
-
-Analysis code records what the session store cannot see, such as a dataset's grain or a model's score, as one JSON file per fact in the project's facts directory, `board/projects/<key>/facts/` under PanCode's state directory, where `<key>` is the first 32 hex digits of the SHA-256 of the project root's real path. PanCode reads them with `readBoardFacts` ([fact-files.ts](../../src/domains/board-facts/fact-files.ts)) from `factsDirectory(cwd)`, so the facts outlive any one session and never enter the project or its Git history. Every command the main session runs (bash, `run_script`, verify and other tool children) gets that directory as `PANCODE_BOARD_FACTS` ([tool-env-controls.ts](../../src/core/tool-env-controls.ts)), and the main session's sandbox binds it writable inside the otherwise read-only state directory ([main-session.ts](../../src/core/sandbox/main-session.ts)). Dispatched workers get neither: their sandbox writes only the run's declared write boundaries, a remote worker does not share this host's state directory, and the figures and datasets a worker leaves in the workspace are recorded by the main session's collector when the dispatch returns. A script writes a fact only when `PANCODE_BOARD_FACTS` is set. The `grain_report.py` script and the `ml-baseline` skill of `plugin:data-analytics` write these files.
+A script reports what PanCode cannot see, such as a dataset's grain or a model's score, by writing one JSON file per fact into the folder named by `PANCODE_BOARD_FACTS`. Every command of the main session gets that variable and may write there; a dispatched worker gets neither, so a script writes only when it is set. The folder is `board/projects/<key>/facts/` in PanCode's state directory ([fact-files.ts](../../src/domains/board-facts/fact-files.ts)), so facts outlive the session and stay out of the project. The `grain_report.py` script and the `modelling` skill of `plugin:data-analytics` write such files.
 
 ```json
 {
