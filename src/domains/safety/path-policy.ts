@@ -4,10 +4,13 @@ import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import {
 	canonicalizeExistingPath,
+	canonicalizePath,
 	canonicalizeRawPath,
 	createPathWalkMemo,
+	isOutOfSight,
 	judgeByText,
 	knowHostsOf,
+	linkAt,
 	type PathWalkMemo,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
@@ -33,7 +36,11 @@ export interface CompiledPathPolicy {
 	root: string;
 	entries: ReadonlyArray<PathPolicyEntry>;
 	diagnostics: ReadonlyArray<string>;
+	/** Every folder and name on the way to an entry, with the place it led to at this compile when it was a link. */
+	ways: Ways;
 }
+
+type Ways = Map<string, string | null>;
 
 export type PathPolicyDecision =
 	| { kind: "allow" }
@@ -51,13 +58,31 @@ const ORDERED_KINDS: readonly PathPolicyKind[] = ["zeroAccessPaths", "readOnlyPa
  * The path a rule holds. A link in the workspace is the repository's word and not the author's, so where one leads to
  * another computer the rule goes by the link's text. The computer a rule outside the workspace lies on joins `places`.
  */
-function normalizePolicyEntry(rawPath: string, root: string, memo: PathWalkMemo, places: string[]): string {
+function normalizePolicyEntry(rawPath: string, root: string, memo: PathWalkMemo, places: string[], ways: Ways): string {
 	const expanded = expandHome(rawPath.trim());
 	const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(root, expanded);
-	if (isSameOrDescendantResolved(resolved, root)) return judgeByText(() => canonicalizeExistingPath(resolved, memo));
-	const canonical = canonicalizeExistingPath(resolved, memo);
+	const resolve = (): string => {
+		for (let name = resolved; !ways.has(name); name = path.dirname(name)) ways.set(name, leadsTo(name));
+		return canonicalizeExistingPath(resolved, memo);
+	};
+	if (isSameOrDescendantResolved(resolved, root)) return judgeByText(resolve);
+	const canonical = resolve();
 	places.push(canonical);
 	return canonical;
+}
+
+/** Where a link leads, or null for a name that is none. */
+function leadsTo(name: string): string | null {
+	return isOutOfSight(name) || linkAt(name) === null ? null : canonicalizePath(name);
+}
+
+/**
+ * Whether a link on the way to an entry was moved or taken away since the compile, so that the entries name old places;
+ * with `made` also whether a plain name became one, which asks the disk about each of some 250 names.
+ */
+export function linksMoved(policy: CompiledPathPolicy, made: boolean): boolean {
+	for (const [name, place] of policy.ways) if ((made || place !== null) && leadsTo(name) !== place) return true;
+	return false;
 }
 
 function blocksOperation(kind: PathPolicyKind, operation: PathPolicyOperation): boolean {
@@ -135,6 +160,7 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 	const resolvedRoot = canonicalizeExistingPath(path.resolve(root), memo);
 	knowHostsOf([resolvedRoot]);
 	const places: string[] = [];
+	const ways: Ways = new Map();
 	const entries: PathPolicyEntry[] = [];
 	const diagnostics: string[] = [];
 	for (const kind of ORDERED_KINDS) {
@@ -146,7 +172,7 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 			}
 			const entry: PathPolicyEntry = {
 				kind,
-				path: normalizePolicyEntry(trimmed, resolvedRoot, memo, places),
+				path: normalizePolicyEntry(trimmed, resolvedRoot, memo, places, ways),
 				source: trimmed,
 			};
 			const pattern = compilePathPattern(trimmed, resolvedRoot);
@@ -158,6 +184,7 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 		root: resolvedRoot,
 		entries: entries.sort((a, b) => a.kind.localeCompare(b.kind) || a.path.localeCompare(b.path)),
 		diagnostics,
+		ways,
 	};
 	policyIndex(compiled);
 	knowHostsOf(places);

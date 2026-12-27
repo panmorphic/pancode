@@ -42,7 +42,7 @@ export function toolEscapesWriteRoots(tool: string): boolean {
 
 // Write-class tools (action class "write"). bash is execute class and runs its
 // own loop, so it is not covered by the lexical write-root containment below.
-export const WRITE_ROOT_TOOLS = new Set<string>([ToolNames.Write, ToolNames.Edit, ToolNames.Artifact]);
+const WRITE_ROOT_TOOLS = new Set<string>([ToolNames.Write, ToolNames.Edit, ToolNames.Artifact]);
 
 /** A call this session may not make writes nothing; the tool refuses it with how to get a grant. */
 function storeWriteTargets(call: ClassifierCall, cwd: string): string[] {

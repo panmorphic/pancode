@@ -33,7 +33,6 @@ import {
 	createGitControlChecker,
 	createStartupPathChecker,
 	mayRewriteGitConfig,
-	WRITE_ROOT_TOOLS,
 	writeRootViolation,
 } from "./policy-write-landing.js";
 import type { LoadedProjectSafetyPolicy } from "./project-policy.js";
@@ -366,7 +365,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 
 	const loggedEvaluationErrors = new Set<string>();
 	const evaluateUnguarded: SafetyPolicyEngine["evaluate"] = (rawCall, posture, scope) => {
-		if (!WRITE_ROOT_TOOLS.has(rawCall.tool)) paths.refreshConfigSecrets();
+		paths.refresh();
 		const oversized = oversizedPathToken(rawCall.args);
 		if (oversized !== null) {
 			return gateDecision("block", baseDecision(rawCall, classify(rawCall), cwd, posture, commandArg(rawCall.args)), {
@@ -453,7 +452,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 			return writeRootViolation(writeRoots, target, canonicalizeRawPath(target, writeRootCwd, memo), memo);
 		},
 		readablePath(target) {
-			paths.refreshConfigSecrets();
+			paths.refresh(true);
 			return evaluatePathPolicy(paths.zeroAccessPolicy, "read", target, cwd).kind === "allow";
 		},
 		informationFlow: () => informationFlow,
