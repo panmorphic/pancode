@@ -729,15 +729,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 0.5.2
+    version: 0.6.0
     source:
       repo: https://github.com/panmorphic/pancite
-      commit: b57de8dd8b4389da61533b2fdfd6bde4923bd2c2
+      commit: 76fcca153e151b27eb4879e8a443f361c9f3b3a9
       subdir: pancode
-    sha256: 452037311446b82e40518ef2e76018445c4ae4d2f0fbb962f025283244de8a6c
+    sha256: 184710eb204cf6de5fdd6ce0c7c86ffed13cd33d4f9e3b8a6c2b62593464cea8
     license: LicenseRef-Panmorphic-1.0
     tier: verified
-    mcpDigest: 22c43ce2adb0d22cccc4da6996eff59f9efe61460c6223c19ee5b68012ec1870
+    mcpDigest: ef88495ec8261ff974c515d0c984c8ba93b287e41a65f9882fea1af858507dfd
     provides:
       - kind: mcp
         name: pancite

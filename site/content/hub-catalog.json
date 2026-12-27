@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "f4f3b53c593d2bd75d6b7fe78af455ea05198f5b8755a7bc53217f35f8783379",
+		"sha256": "65533d422dcbc1b4e5b416b605f9875d65be752ad5d71904b7543970d52859e8",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -1337,7 +1337,7 @@
 			"kind": "plugin",
 			"name": "pancite",
 			"publisher": "panmorphic",
-			"version": "0.5.2",
+			"version": "0.6.0",
 			"description": "PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1347,7 +1347,7 @@
 			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/pancite",
-				"commit": "b57de8dd8b4389da61533b2fdfd6bde4923bd2c2",
+				"commit": "76fcca153e151b27eb4879e8a443f361c9f3b3a9",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1356,8 +1356,8 @@
 					"name": "pancite"
 				}
 			],
-			"mcpDigest": "22c43ce2adb0d22cccc4da6996eff59f9efe61460c6223c19ee5b68012ec1870",
-			"sha256": "452037311446b82e40518ef2e76018445c4ae4d2f0fbb962f025283244de8a6c",
+			"mcpDigest": "ef88495ec8261ff974c515d0c984c8ba93b287e41a65f9882fea1af858507dfd",
+			"sha256": "184710eb204cf6de5fdd6ce0c7c86ffed13cd33d4f9e3b8a6c2b62593464cea8",
 			"install": "pancode hub install plugin:pancite"
 		},
 		{
