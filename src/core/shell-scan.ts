@@ -28,6 +28,8 @@ export interface ShellToken {
 	spans?: ShellWordSpan[];
 	/** Scripts of the `$(...)`, backtick, `<(...)`, and `>(...)` substitutions this word carries. */
 	substitutions?: string[];
+	/** Where each of them that holds a `<<` stands in the scanned text; one with escapes in its backticks is left out. */
+	scripts?: Array<{ start: number; end: number; opener: string }>;
 	/**
 	 * The word begins with a reference the shell expands to the home directory:
 	 * an unquoted `~`, or `$HOME` and `${HOME}` outside single quotes. `value`
@@ -51,6 +53,8 @@ export const BARE_WRAPPER_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "
 
 /** More here-documents than this in one command are left in place. */
 export const MAX_HEREDOCS = 64;
+/** One inside more substitutions than this leaves every here-document of the command in place. */
+const MAX_HEREDOC_DEPTH = 4;
 
 /** The `$(...)` and backtick substitutions an unquoted here-document body runs, each with its offset in `body`. */
 function heredocSubstitutions(body: string): Array<{ start: number; text: string }> {
@@ -181,6 +185,8 @@ export interface HeredocBody {
 	reader: HeredocReader;
 	/** The files its reader copies it into, or a program's output goes to. */
 	copies: ReadonlyArray<string>;
+	/** It stands inside a `$(...)` or backticks, so what its reader prints goes to the command around it. */
+	nested: boolean;
 }
 
 interface ShellScan {
@@ -209,6 +215,24 @@ export function cachedShellScan(command: string, skipHeredocBodies: boolean): Sh
 	return { tokens: scanShellText(command, data).filter((token) => !heads.has(token.start)), bodies };
 }
 
+/** The files the steps write by a redirection or `tee`, `/dev/null` left out. */
+export function writtenFiles(steps: ReadonlyArray<ReadonlyArray<ShellToken>>): ShellToken[] {
+	return steps
+		.flatMap((step) => {
+			const words = shellCommandWords(step);
+			const tee = words.findIndex((token) => basenameToken(token.value) === "tee");
+			const operands =
+				tee === -1 ? [] : words.slice(tee + 1).filter(({ value }) => !value.startsWith("-") || value === "-");
+			const targets = step.filter((token, index) => {
+				const { operator, value } = step[index - 1] ?? token;
+				if (token.operator || !operator || !SHELL_WRITE_REDIRECTIONS.has(value)) return false;
+				return value !== ">&" || !/^[12]$/u.test(token.value);
+			});
+			return [...targets, ...operands];
+		})
+		.filter(({ value }) => value !== "/dev/null");
+}
+
 /** Who reads the here-document at `operatorIndex`, and the files its pipeline writes. */
 function readHeredoc(tokens: ReadonlyArray<ShellToken>, operatorIndex: number): Pick<HeredocBody, "reader" | "copies"> {
 	const separates = (index: number): boolean =>
@@ -225,20 +249,7 @@ function readHeredoc(tokens: ReadonlyArray<ShellToken>, operatorIndex: number): 
 	if (stages.flat().some((token) => token.substitutions && token.value.startsWith(">(")))
 		return { reader: "shell", copies: [] };
 	const reader = heredocReader(stages.map(shellCommandWords));
-	const files = stages
-		.flatMap((stage) => {
-			const words = shellCommandWords(stage);
-			const tee = words.findIndex((token) => basenameToken(token.value) === "tee");
-			const operands =
-				tee === -1 ? [] : words.slice(tee + 1).filter(({ value }) => !value.startsWith("-") || value === "-");
-			const targets = stage.filter((token, index) => {
-				const { operator, value } = stage[index - 1] ?? token;
-				if (token.operator || !operator || !SHELL_WRITE_REDIRECTIONS.has(value)) return false;
-				return value !== ">&" || !/^[12]$/u.test(token.value);
-			});
-			return [...targets, ...operands];
-		})
-		.filter(({ value }) => value !== "/dev/null");
+	const files = writtenFiles(stages);
 	// A copy through another descriptor, into a device or into a file a substitution names lands where the text does not say.
 	const unplaced = files.some(({ value, substitutions }) => substitutions || /^(?:\d*-?$|\/dev\/)/u.test(value));
 	return unplaced && reader === "copied"
@@ -257,24 +268,73 @@ function insideArithmetic(tokens: ReadonlyArray<ShellToken>, operatorIndex: numb
 	return false;
 }
 
+const BRACED_EXPANSION = /\$\{(?:[^{}\\]|\\.)*\}/gsu;
+
+/** The shell may end this word elsewhere: it is cut inside a `${...}`, or a `case` pattern or `$'...'` moves its `)`. */
+function endsUnsure({ value, substitutions = [] }: ShellToken): boolean {
+	const cut = value.replace(BRACED_EXPANSION, "").replace(BRACED_EXPANSION, "").includes("${");
+	const scripts = substitutions.map((script) => script.replaceAll("\\\n", ""));
+	return cut || scripts.some((script) => script.includes("$'") || (/\bcase\b/u.test(script) && /\bin\b/u.test(script)));
+}
+
+interface FoundHeredoc {
+	/** The tokens it stands among, the command's own or those of one substitution, and its `<<` in them. */
+	tokens: ReadonlyArray<ShellToken>;
+	index: number;
+	/** The text its body may stand in: only backticks end one. */
+	source: string;
+	/** The openers of the substitutions around it. */
+	around: ReadonlyArray<string>;
+	/** One lies deeper than is read, or a word before this one may end elsewhere. */
+	unsure: boolean;
+}
+
+/** The first here-document of `source`, from `start` on and inside its substitutions, that is not among `seen`. */
+function nextHeredoc(
+	source: string,
+	bodies: ReadonlyArray<HeredocBody>,
+	seen: ReadonlySet<number>,
+	around: ReadonlyArray<string> = [],
+	{ start, end } = { start: 0, end: source.length },
+): FoundHeredoc | null {
+	const tokens = scanShellText(source.slice(0, end), bodies, start);
+	for (const [index, token] of tokens.entries()) {
+		if (token.operator && token.value === "<<" && !seen.has(token.start))
+			return { tokens, index, source, around, unsure: false };
+		for (const script of token.scripts ?? []) {
+			if (around.length === MAX_HEREDOC_DEPTH) return { tokens, index, source, around, unsure: true };
+			const inside = script.opener === "`" ? source.slice(0, script.end) : source;
+			const found = nextHeredoc(inside, bodies, seen, [...around, script.opener], script);
+			if (found !== null) return { ...found, unsure: found.unsure || tokens.slice(0, index + 1).some(endsUnsure) };
+		}
+	}
+	return null;
+}
+
 /**
  * The here-documents of a command, each with its reader. A body starts on the line after its head and ends at the line
  * that is exactly its word (tabs stripped first for `<<-`), or at the end of the command, as in bash; an unquoted
  * word's body joins its backslash-newlines before that comparison, a quoted one's never does. Several here-documents
  * on one line take their bodies in order. A head bash rejects or reads unlike this scanner ends the search: that body
- * and every later one stays commands. A function, an alias, a PATH change, code in a variable an interpreter runs
+ * and every later one stays commands. One inside a substitution is placed as well, so nothing in it passes for a
+ * command or a head, but listed only when a program in `$(...)` or backticks reads it; one there that shells may read in
+ * two ways leaves all of them commands. A function, an alias, a PATH change, code in a variable an interpreter runs
  * first or in a `data:` URL may turn any reader into a shell.
  */
 export function heredocBodies(command: string): HeredocBody[] {
 	const bodies: HeredocBody[] = [];
 	const seen = new Set<number>();
 	search: for (let pass = 0; pass < MAX_HEREDOCS && command.includes("<<"); pass += 1) {
-		const tokens = scanShellText(command, bodies);
-		const first = tokens.findIndex((token) => token.operator && token.value === "<<" && !seen.has(token.start));
-		if (first === -1) break;
+		const found = nextHeredoc(command, bodies, seen);
+		if (found === null) break;
+		const { tokens, index: first, source, around, unsure } = found;
+		const nested = around.length > 0;
 		const lineEnd = tokens.findIndex(
 			(token, index) => index > first && token.operator && token.value === ";" && command[token.start] === "\n",
 		);
+		// A substitution that ends on the head's line is read in more than one way.
+		if (unsure || (nested && lineEnd === -1)) return [];
+		if (tokens.slice(0, lineEnd === -1 ? tokens.length : lineEnd).some(endsUnsure)) return [];
 		let cursor = lineEnd === -1 ? command.length : (tokens[lineEnd]?.start ?? 0) + 1;
 		for (let index = first; index < (lineEnd === -1 ? tokens.length : lineEnd); index += 1) {
 			const operator = tokens[index];
@@ -288,27 +348,35 @@ export function heredocBodies(command: string): HeredocBody[] {
 				word = tokens[index + 2];
 				head.push(word?.start ?? 0);
 			}
-			if (!word || word.operator || word.ansiCQuoted || word.hiddenContent) break search;
+			if (!word || word.operator || word.ansiCQuoted || word.hiddenContent) {
+				if (nested) return [];
+				break search;
+			}
 			const dash = stripTabs && command[word.start] === "-" ? 1 : 0;
 			const delimiter = word.value.slice(dash);
 			const quoted = word.quoted;
 			const start = cursor;
 			let bodyEnd = cursor;
 			let closed = false;
-			while (cursor < command.length && !closed) {
+			while (cursor < source.length && !closed) {
 				bodyEnd = cursor;
 				let line = "";
 				for (;;) {
-					const lineBreak = command.indexOf("\n", cursor);
-					const physical = command.slice(cursor, lineBreak === -1 ? command.length : lineBreak);
-					cursor = lineBreak === -1 ? command.length : lineBreak + 1;
+					const lineBreak = source.indexOf("\n", cursor);
+					const physical = source.slice(cursor, lineBreak === -1 ? source.length : lineBreak);
+					cursor = lineBreak === -1 ? source.length : lineBreak + 1;
 					const continued = !quoted && lineBreak !== -1 && /(?:^|[^\\])(?:\\\\)*\\$/u.test(physical);
 					line += continued ? physical.slice(0, -1) : physical;
 					if (!continued) break;
 				}
-				closed = (stripTabs ? line.replace(/^\t+/u, "") : line) === delimiter;
+				if (stripTabs) line = line.replace(/^\t+/u, "");
+				closed = line === delimiter;
+				// Inside `$(...)` bash also ends a body at `EOF)`, other shells do not.
+				if (nested && !closed && line.startsWith(delimiter) && line.includes(")")) return [];
 				if (!closed) bodyEnd = cursor;
 			}
+			// One on the line of a head around it stands before that head's body, which was placed without it.
+			if (nested && (!closed || start < (bodies.at(-1)?.end ?? 0))) return [];
 			const text = command.slice(start, bodyEnd);
 			const substitutions = quoted
 				? []
@@ -320,15 +388,17 @@ export function heredocBodies(command: string): HeredocBody[] {
 					delimiter === command.slice(word.start + dash, word.end) &&
 					!/\\\r?\n|\$\{(?![A-Za-z_]\w*\})/u.test(text) &&
 					!substitutions.some((found) => /\bcase\b|<</u.test(found.text)));
-			const read = plain ? readHeredoc(tokens, index) : { reader: "unknown" as const, copies: [] };
-			bodies.push({ head, headEnd: word.end, start, end: cursor, text, quoted, closed, substitutions, ...read });
+			const known = plain && around.every((opener) => opener === "$" || opener === "`");
+			const read = known ? readHeredoc(tokens, index) : { reader: "unknown" as const, copies: [] };
+			bodies.push({ head, headEnd: word.end, start, end: cursor, text, quoted, closed, substitutions, nested, ...read });
 		}
 	}
+	const listed = bodies.filter((body) => !body.nested || body.reader === "program");
 	return /\b(?:PATH|PERL5OPT|PERL5DB|LUA_INIT\w*)=|\bdata:\w+\/|\balias\b|\bfunction\b|\(\s*\)/u.test(
-		withoutBodies(command, bodies),
+		withoutBodies(command, listed),
 	)
-		? bodies.map((body) => ({ ...body, reader: "unknown", copies: [] }))
-		: bodies;
+		? listed.flatMap((body) => (body.nested ? [] : [{ ...body, reader: "unknown", copies: [] }]))
+		: listed;
 }
 
 /** The command with `bodies` and their heads taken out, each substitution the shell runs in one on a line of its own. */
@@ -342,7 +412,11 @@ export function withoutBodies(command: string, bodies: ReadonlyArray<HeredocBody
 	return text;
 }
 
-export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody> = []): ShellToken[] {
+/**
+ * The words and operators of `command` from `from` on, those of the here-document `bodies` left out. A substitution
+ * keeps the text of the bodies inside it, which only tell where it ends.
+ */
+export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody> = [], from = 0): ShellToken[] {
 	const tokens: ShellToken[] = [];
 	let current = "";
 	let braceBuf = "";
@@ -358,6 +432,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 	let nextBody = 0;
 
 	let substitutions: string[] = [];
+	let scripts: NonNullable<ShellToken["scripts"]> = [];
 	let spans: ShellWordSpan[] = [];
 	const pushSpan = (text: string, kind: ShellWordSpanKind): void => {
 		if (text.length === 0) return;
@@ -370,6 +445,7 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		const token: ShellToken = { value: current, operator: false, quoted, start: wordStart, end };
 		if (spans.some((span) => span.kind !== "plain")) token.spans = spans;
 		if (substitutions.length > 0) token.substitutions = substitutions;
+		if (scripts.length > 0) token.scripts = scripts;
 		if (HOME_REFERENCE_START.test(command.slice(wordStart, end))) token.homeRelative = true;
 		if (hiddenContent) token.hiddenContent = true;
 		if (ansiCQuoted) token.ansiCQuoted = true;
@@ -391,6 +467,19 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		commandSubstitution = false;
 		bareDollar = false;
 		substitutions = [];
+		scripts = [];
+	};
+	/** Take the text from `start` through the substitution between `open` and `close` into the word; its script. */
+	const appendScript = (start: number, open: number, close: number, kind: ShellWordSpanKind): string => {
+		const slice = command.slice(start, close + 1);
+		current += slice;
+		braceBuf += slice;
+		pushSpan(slice, kind);
+		const script = command.slice(open + 1, close);
+		// `$((1 << 2))` shifts.
+		if (script.includes("<<") && !/^\(.*$/u.test(script))
+			scripts.push({ start: open + 1, end: close, opener: command[command[open] === "`" ? open : open - 1] ?? "" });
+		return script;
 	};
 	const appendQuoted = (text: string, kind: ShellWordSpanKind = "literal"): void => {
 		current += text;
@@ -404,18 +493,14 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 		const close = matchingBacktick(command, open);
 		if (close === null) return null;
 		wordStart ??= open;
-		const slice = command.slice(open, close + 1);
-		current += slice;
-		braceBuf += slice;
-		pushSpan(slice, inDouble ? "double" : "plain");
+		const script = appendScript(open, open, close, inDouble ? "double" : "plain");
 		// ORCH-006: escaped ticks inside a backtick script become nested delimiters; inside double quotes bash also
 		// drops the backslash before `"`, `$` and `\`, so `\"` is a quote in the script.
-		const script = command.slice(open + 1, close);
 		substitutions.push(inDouble ? script.replace(/\\([`"$\\])/gu, "$1") : script.replace(/\\`/gu, "`"));
 		return close;
 	};
 
-	for (let index = 0; index < command.length; index += 1) {
+	for (let index = from; index < command.length; index += 1) {
 		const char = command[index];
 		if (char === undefined) continue;
 		while ((bodies[nextBody]?.start ?? command.length) < index) nextBody += 1;
@@ -463,12 +548,8 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 				if (command[after] === "(") {
 					// ORCH-005: double quotes preserve the word but still execute $(...).
 					commandSubstitution = true;
-					const close = matchingParen(command, after);
-					const slice = command.slice(index, close + 1);
-					current += slice;
-					braceBuf += slice;
-					pushSpan(slice, "double");
-					substitutions.push(command.slice(after + 1, close));
+					const close = matchingParen(command, after, bodies);
+					substitutions.push(appendScript(index, after, close, "double"));
 					index = close;
 					continue;
 				}
@@ -548,7 +629,6 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 			if (dollar || processSubstitution) {
 				bareDollar = false;
 				if (dollar) commandSubstitution = true;
-				const close = matchingParen(command, index);
 				if (processSubstitution) {
 					tokens.pop();
 					wordStart = index - 1;
@@ -556,11 +636,8 @@ export function scanShellText(command: string, bodies: ReadonlyArray<HeredocBody
 					braceBuf = previous.value;
 					spans = [{ text: previous.value, kind: "plain" }];
 				}
-				const slice = command.slice(index, close + 1);
-				current += slice;
-				braceBuf += slice;
-				pushSpan(slice, "plain");
-				substitutions.push(command.slice(index + 1, close));
+				const close = matchingParen(command, index, bodies);
+				substitutions.push(appendScript(index, index, close, "plain"));
 				index = close;
 				continue;
 			}
@@ -604,20 +681,34 @@ function matchingBacktick(command: string, open: number): number | null {
 }
 
 /**
- * The index of the `)` that closes the `(` at `open`, skipping quoted text and
- * escapes, or the last index when the substitution is never closed.
+ * The index of the `)` that closes the `(` at `open`, skipping quoted text, backticks, escapes and the here-document
+ * `bodies`, or the last index when the substitution is never closed.
  */
-function matchingParen(command: string, open: number): number {
+function matchingParen(command: string, open: number, bodies: ReadonlyArray<HeredocBody> = []): number {
+	const ends = new Map(bodies.map((body) => [body.start, body.end]));
 	let depth = 0;
 	let quote: "'" | '"' | null = null;
+	// The depths a `$(` opened at inside double quotes, which go on after its `)`.
+	const quotedAt: number[] = [];
 	for (let index = open; index < command.length; index += 1) {
 		const char = command[index];
+		if (char === "`" && quote !== "'") {
+			index = matchingBacktick(command, index) ?? index;
+			continue;
+		}
+		if (quote === '"' && char === "$" && command[index + 1] === "(") {
+			quotedAt.push(depth);
+			quote = null;
+			continue;
+		}
 		if (quote !== null) {
 			if (char === "\\" && quote === '"') index += 1;
 			else if (char === quote) quote = null;
 			continue;
 		}
-		if (char === "\\") index += 1;
+		const bodyEnd = ends.get(index);
+		if (bodyEnd !== undefined) index = bodyEnd - 1;
+		else if (char === "\\") index += 1;
 		else if (char === "'" || char === '"') quote = char;
 		else if (char === "#" && (index === open + 1 || /[ \t\n;&|()<>]/.test(command[index - 1] ?? ""))) {
 			while (index + 1 < command.length && command[index + 1] !== "\n") index += 1;
@@ -625,6 +716,10 @@ function matchingParen(command: string, open: number): number {
 		else if (char === ")") {
 			depth -= 1;
 			if (depth === 0) return index;
+			if (quotedAt.at(-1) === depth) {
+				quotedAt.pop();
+				quote = '"';
+			}
 		}
 	}
 	return command.length - 1;

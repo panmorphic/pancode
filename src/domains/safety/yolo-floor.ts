@@ -5,7 +5,7 @@ import path from "node:path";
 import { braceExpand } from "minimatch";
 import { canonicalizePath, isOutOfSight } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
-import { COMMAND_SEPARATORS, scanShellLike } from "../../core/shell-scan.js";
+import { COMMAND_SEPARATORS, scanShellLike, withoutBodies } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	type Edit,
@@ -18,7 +18,7 @@ import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
-import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { dataHeredocBodies, isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { openSync, statSync } from "./judged-files.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
 
@@ -672,7 +672,8 @@ function rawCdOperand(words: ReadonlyArray<string>, at: number): string | null {
  * `printf` ({@link withPrintedArgumentsBlanked}). Null when the line has no such shape; `overflow` when its
  * candidates hold more text than the floor reads. The floor recognizes literal and brace-expanded spellings only;
  * spellings assembled at run time (variables, commands piped into a second shell, interpreters, extglob or
- * same-command planted links) are stopped only by the sandbox.
+ * same-command planted links) are stopped only by the sandbox. With `readsScripts`, a program's here-document inside
+ * a substitution is read too.
  */
 function hasActiveSubOrHeredoc(tokens: ReadonlyArray<ShellToken>, depth = 0): boolean {
 	for (const token of tokens) {
@@ -688,8 +689,12 @@ function hasActiveSubOrHeredoc(tokens: ReadonlyArray<ShellToken>, depth = 0): bo
 	return false;
 }
 
-export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
-	const effective = withoutDataHeredocBodies(command, "rails", true);
+export function yoloFloorRawCandidates(
+	command: string,
+	readsScripts = false,
+): { candidates: string[]; overflow: boolean } | null {
+	const data = dataHeredocBodies(command, "rails", true);
+	const effective = withoutBodies(command, readsScripts ? data.filter(({ nested }) => !nested) : data, true);
 	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
 	if (!rawSub && !effective.includes("`")) return null;
 	if (!hasActiveSubOrHeredoc(readCommand(effective).tokens)) return null;

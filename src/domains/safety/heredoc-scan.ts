@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import { heredocReader } from "../../core/heredoc-reader.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	type HeredocBody,
@@ -11,8 +12,10 @@ import {
 	scanShellLike,
 	scanShellText,
 	shellCommandArguments,
+	shellCommandWords,
 	splitSegments,
 	withoutBodies,
+	writtenFiles,
 } from "../../core/shell-scan.js";
 import { readCommand, stepsOf } from "./command-reading.js";
 import { readOnlyInspectionStep } from "./read-only-steps.js";
@@ -102,6 +105,13 @@ const HEREDOC_REDEFINERS: ReadonlySet<string> = new Set([
 	"unset",
 	"coproc",
 ]);
+
+/**
+ * `source .venv/bin/activate`: it redefines no reader, by the maintainer's word. Only a file of that name in a `bin`
+ * folder, written out, since an expansion may name another.
+ */
+const sourcesActivate = ([name = "", file = ""]: ReadonlyArray<string>): boolean =>
+	/^(?:source|\.)$/u.test(name) && /^(?:[^$`{*?[]*\/)?bin\/activate$/u.test(file);
 
 /** What may run after a here-document is copied into a file: readers that run no file and write none. */
 const HEREDOC_INERT_READERS: ReadonlySet<string> = new Set([
@@ -209,9 +219,10 @@ export function isExecutableTrustTarget(filePath: string, content?: string): boo
  * step opens a subshell or defines a function, and no word is an ANSI-C string. When a body is copied into files
  * (`outputs`), none lands in `.git` or `.husky`, and every step after the first copy is a pure reader
  * ({@link HEREDOC_INERT_READERS}) with no `$`, backtick or substitution, named unlike any copy, writing nowhere but those
- * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it.
+ * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it. With
+ * `activates`, a step may be {@link sourcesActivate}.
  */
-function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boolean {
+function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>, activates = false): boolean {
 	if (outputs.some((output) => output.split(/[\\/]/u).some((part) => /^(?:\.git|\.husky)/iu.test(part)))) return false;
 	if (namedByAnotherStep(text, outputs)) return false;
 	const written = new Set(outputs);
@@ -260,7 +271,9 @@ function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boole
 					const name = /^([A-Za-z_]\w*)(?:\+?=|$)/u.exec(raw(word));
 					if (name === null || HEREDOC_DANGEROUS_NAMES.test(name[1] ?? "")) return false;
 				}
-			} else if (HEREDOC_REDEFINERS.has(head.value)) return false;
+			} else if (HEREDOC_REDEFINERS.has(head.value)) {
+				if (!activates || !sourcesActivate(words.slice(at).map(({ value }) => value))) return false;
+			}
 			if (head.value === "printf" && words.some((word) => word.value.startsWith("-v"))) return false;
 		}
 		const copies =
@@ -283,6 +296,30 @@ function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boole
 		if (copies) copied = true;
 	}
 	return true;
+}
+
+/**
+ * {@link heredocDataTrusted} for a program's body inside `$(...)` or backticks. What the program prints reaches the
+ * command around it and may be kept in a variable, so every level of `text` is read, and none of its steps is a shell,
+ * takes its name from an expansion, or names a file the line writes.
+ */
+function nestedDataTrusted(text: string): boolean {
+	const { deep, unparsed } = readCommand(text);
+	const steps = splitSegments(deep);
+	const files = writtenFiles(steps).map(({ value }) => value);
+	const runsText = (step: ReadonlyArray<ShellToken>): boolean => {
+		const words = shellCommandWords(step);
+		const argv = words.map(({ value }) => value);
+		const command = argv.slice(commandTokenIndex(argv) ?? argv.length);
+		return /[$`]/u.test(command[0] ?? "") || (heredocReader([words]) === "shell" && !sourcesActivate(command));
+	};
+	const trusted = (level: string): boolean =>
+		heredocDataTrusted(level, [], true) &&
+		!namedByAnotherStep(level, files) &&
+		readCommand(level).tokens.every((token) => (token.substitutions ?? []).every(trusted));
+	// A here-document another command reads still has its text in the line.
+	const unplaced = deep.some((token) => token.operator && token.value === "<<");
+	return !unparsed && !unplaced && !steps.some(runsText) && trusted(text);
 }
 
 /** A redefined recipient need not treat stdin as data, even when its original command did. */
@@ -339,14 +376,19 @@ export function dataHeredocBodies(command: string, rule: HeredocRule, held = scr
 	// A here-document the scanner could not place leaves its body in the line.
 	if (readCommand(outside).tokens.some((token) => token.operator && token.value === "<<")) return [];
 	const copies = data.flatMap((body) => (body.reader === "copied" ? body.copies : []));
-	const plain = heredocDataTrusted(outside, []);
+	const plain = heredocDataTrusted(outside, [], true);
 	const copied = plain && heredocDataTrusted(outside, copies);
+	const nested = plain && data.some((body) => body.nested) && nestedDataTrusted(outside);
 	const written = rule === "writes" && !mayRunHeredocOutputs(outside, copies);
 	return data.filter((body) => {
-		if (written && body.quoted) return true;
+		if (written && body.quoted && !body.nested) return true;
 		// What a program prints is not its body, so only a step that names the file it went to counts.
 		if (body.reader === "program")
-			return (held || rule === "writes") && rule !== "paths" && plain && !namedByAnotherStep(outside, body.copies);
+			return (
+				(held || rule === "writes") &&
+				rule !== "paths" &&
+				(body.nested ? nested : plain && !namedByAnotherStep(outside, body.copies))
+			);
 		return copied && (rule !== "scripts" || !body.copies.some((copy) => isExecutableTrustTarget(copy, body.text)));
 	});
 }
@@ -387,12 +429,27 @@ export function scanCredentialHeredocTokens(
 	if (bodies.length === 0) return null;
 	const data = new Set(dataHeredocBodies(command, "rails", true).map((body) => body.start));
 	const heads = new Set(bodies.flatMap((body) => body.head));
-	const top = scanShellText(command, bodies).filter((token) => !heads.has(token.start));
+	// A program's body in a substitution is blanked where it stands, but for what the shell runs in it.
+	let text = command;
+	const blank = (from: number, to: number): void => {
+		text = `${text.slice(0, from)}${" ".repeat(to - from)}${text.slice(to)}`;
+	};
+	for (const body of bodies.filter(({ nested, start }) => nested && data.has(start))) {
+		blank(body.head[0] ?? 0, body.headEnd);
+		let from = body.start;
+		for (const found of body.substitutions) {
+			blank(from, found.start);
+			from = found.start + found.text.length;
+		}
+		blank(from, body.end);
+	}
+	const flat = bodies.filter(({ nested }) => !nested);
+	const top = scanShellText(text, flat).filter((token) => !heads.has(token.start));
 	const outer = scanTokensDeep(top);
 	const inert: ShellToken[] = [];
 	for (const body of bodies) {
 		const isData = data.has(body.start);
-		if (isData && body.reader === "copied") continue;
+		if (isData ? body.reader === "copied" : body.nested) continue;
 		let text = body.text;
 		for (const sub of body.substitutions) text = text.replace(sub.text, " ".repeat(sub.text.length));
 		for (const chunk of isData ? text.split("\n") : [text]) {

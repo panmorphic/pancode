@@ -5,6 +5,7 @@ import { canonicalizePath, canonicalizeRawPath } from "../../../core/path-canoni
 import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { sandboxAvailability } from "../../../core/sandbox/availability.js";
 import { workerSandboxWritesNothing } from "../../../core/sandbox/worker-process.js";
+import { withoutBodies } from "../../../core/shell-scan.js";
 import { selfPancodeBinDir } from "../../../core/tool-env-controls.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "../action-classifier.js";
@@ -13,6 +14,7 @@ import { readCommand, stepsOf } from "../command-reading.js";
 import { cleansIgnoredFiles, outwardShellReason, SNAPSHOT_RECOVERABLE_GIT_PATTERNS } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
+import { dataHeredocBodies } from "../heredoc-scan.js";
 import type { evaluateBashPolicy } from "../policy-bash-net.js";
 import { HIDDEN_CONTENT_RULE_ID } from "../policy-bash-net.js";
 import { hidesShellContent } from "../policy-bash-paths.js";
@@ -146,6 +148,9 @@ function containedBodies(
 	return true;
 }
 
+/** A program's here-documents in `$(...)`, which this worker's sandbox holds: their text is no command to judge. */
+const scripts = (command: string) => dataHeredocBodies(command, "scripts", true).filter(({ nested }) => nested);
+
 export function workerContainedAsk(
 	call: ClassifierCall,
 	decision: SafetyPolicyDecision,
@@ -160,7 +165,7 @@ export function workerContainedAsk(
 		workerSandboxWritesNothing() ||
 		sandboxAvailability().backend !== "bwrap" ||
 		!isSameOrDescendant(decision.cwd, cwd) ||
-		!containedBodies(command, cwd, judge)
+		!containedBodies(withoutBodies(command, scripts(command), true), cwd, judge)
 	)
 		return decision;
 	const classification: Classification = { actionClass: "execute", reasons: decision.classification.reasons };
