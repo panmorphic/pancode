@@ -1250,8 +1250,8 @@ function loadFile(filePath: string, scope: McpServerScope, root: string): McpCon
  * depend on where the plugin is installed or which workspace opened it. A
  * server of type `http` (or `streamable-http`) is reached at its `url`, and its
  * `headers` name stored credential keys as in mcp.yaml. The 2024 HTTP+SSE
- * transport (`sse`) and any other type are reported and skipped; a malformed
- * file contributes nothing (fail closed).
+ * transport (`sse`), any other type and a server PanCode cannot read are
+ * reported and skipped; a malformed file contributes nothing (fail closed).
  */
 export function loadPluginMcpFile(plugin: {
 	id: string;
@@ -1290,46 +1290,35 @@ export function loadPluginMcpFile(plugin: {
 		return fail(`mcpServers exceeds the ${MCP_CONFIG_CAPS.servers}-server cap`);
 	const servers: McpServerDeclaration[] = [];
 	const diagnostics: McpConfigDiagnostic[] = [];
-	for (const [id, value] of entries) {
+	const declare = (id: string, value: unknown): McpServerDeclaration | string => {
 		const location = `mcpServers.${id}`;
-		if (!isRecord(value)) return fail(`${location} must be an object`);
+		if (!isRecord(value)) return `${location} must be an object`;
 		if (value.type === "sse") {
-			diagnostics.push(
-				diagnostic(
-					`${location} uses transport "sse", the 2024 HTTP+SSE transport PanCode does not speak; a remote server must offer Streamable HTTP (type "http")`,
-				),
-			);
-			continue;
+			return `${location} uses transport "sse", the 2024 HTTP+SSE transport PanCode does not speak; a remote server must offer Streamable HTTP (type "http")`;
 		}
 		const httpType = value.type === "http" || value.type === "streamable-http";
 		if (value.type !== undefined && value.type !== "stdio" && !httpType) {
-			diagnostics.push(
-				diagnostic(
-					`${location} uses transport ${JSON.stringify(value.type)}; PanCode speaks stdio and Streamable HTTP (type "http")`,
-				),
-			);
-			continue;
+			return `${location} uses transport ${JSON.stringify(value.type)}; PanCode speaks stdio and Streamable HTTP (type "http")`;
 		}
 		if (httpType !== Object.hasOwn(value, "url")) {
-			return fail(httpType ? `${location} is type ${value.type} but names no url` : `${location}.url needs type "http"`);
+			return httpType ? `${location} is type ${value.type} but names no url` : `${location}.url needs type "http"`;
 		}
 		const unknown = unknownFields(value, PLUGIN_SERVER_FIELDS);
-		if (unknown.length > 0) return fail(`${location} has unknown field(s): ${unknown.join(", ")}`);
+		if (unknown.length > 0) return `${location} has unknown field(s): ${unknown.join(", ")}`;
 		const { type: _type, envVars: declaredEnvVars, ...declared } = value;
 		const validated = validateServer({ id, ...declared }, location, "plugin");
-		if (validated instanceof Error) return fail(validated.message);
+		if (validated instanceof Error) return validated.message;
 		const { fields } = validated;
 		let envVars: string[] = [];
 		if (declaredEnvVars !== undefined) {
-			if ("url" in fields) return fail(`${location}.envVars needs a stdio server`);
+			if ("url" in fields) return `${location}.envVars needs a stdio server`;
 			const parsedVars = parsePassedVariables(declaredEnvVars, `${location}.envVars`);
-			if (typeof parsedVars === "string") return fail(parsedVars);
+			if (typeof parsedVars === "string") return parsedVars;
 			envVars = parsedVars;
 		}
 		for (const message of validated.warnings) diagnostics.push({ ...diagnostic(message), severity: "warning" });
 		const reserved = "env" in fields ? Object.keys(fields.env).find((key) => PLUGIN_ENV_KEYS.has(key)) : undefined;
-		if (reserved !== undefined)
-			return fail(`${location}.env.${reserved} is set by PanCode for every plugin server; remove it`);
+		if (reserved !== undefined) return `${location}.env.${reserved} is set by PanCode for every plugin server; remove it`;
 		const resolved = resolvePluginCwd(
 			"cwd" in fields ? fields.cwd : null,
 			rootPath,
@@ -1337,7 +1326,7 @@ export function loadPluginMcpFile(plugin: {
 			workspaceRoot,
 			`${location}.cwd`,
 		);
-		if (resolved instanceof Error) return fail(resolved.message);
+		if (resolved instanceof Error) return resolved.message;
 		// Automatic core trust applies only to positively recognized tree-bound launch shapes: `node ${PLUGIN_ROOT}/<file>`
 		// with no interpreter flags ahead of the script, where `<file>` is an existing regular file strictly inside the
 		// hashed plugin root (`command` never expands `${PLUGIN_ROOT}`).
@@ -1374,22 +1363,25 @@ export function loadPluginMcpFile(plugin: {
 			value.replace(PLUGIN_VARIABLE, (_match, name: string) =>
 				name === "PLUGIN_ROOT" ? rootPath : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
 			);
-		servers.push(
-			"url" in fields
-				? { ...shared, url: fields.url, headers: fields.headers }
-				: {
-						...shared,
-						command: fields.command,
-						args: fields.args.map(expand),
-						env: {
-							...Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)])),
-							PLUGIN_ROOT: rootPath,
-							PLUGIN_DATA: dataDir,
-							WORKSPACE_ROOT: workspaceRoot,
-						},
-						...(envVars.length > 0 ? { envVars } : {}),
+		return "url" in fields
+			? { ...shared, url: fields.url, headers: fields.headers }
+			: {
+					...shared,
+					command: fields.command,
+					args: fields.args.map(expand),
+					env: {
+						...Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)])),
+						PLUGIN_ROOT: rootPath,
+						PLUGIN_DATA: dataDir,
+						WORKSPACE_ROOT: workspaceRoot,
 					},
-		);
+					...(envVars.length > 0 ? { envVars } : {}),
+				};
+	};
+	for (const [id, value] of entries) {
+		const server = declare(id, value);
+		if (typeof server === "string") diagnostics.push(diagnostic(server));
+		else servers.push(server);
 	}
 	return { servers, diagnostics };
 }

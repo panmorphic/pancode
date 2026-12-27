@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { expandHome } from "../../core/expand-home.js";
-import type { HubRevocation } from "../../core/hub-revocations.js";
+import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { parsePackagedYaml } from "../../core/packaged-yaml.js";
@@ -569,6 +569,11 @@ export interface HubCatalogValidationOptions extends HubCatalogReadOptions {
 	baseline?: HubCatalogBaseline;
 	/** Skip cross-row `requires` completeness when validating a partial row file in isolation. */
 	allowExternalRequires?: boolean;
+	/**
+	 * For an installed PanCode reading an index published after it: a field it does not know is ignored, and a row it
+	 * cannot use is left out, with one notice, instead of refusing the catalog and the revocations in it.
+	 */
+	dropBadRows?: boolean;
 }
 
 export interface HubCatalogValidationResult {
@@ -620,7 +625,8 @@ function checkCatalogDuplicatesAndGraph(
 	entries: ReadonlyArray<HubPackEntry>,
 	rawSourceUrls: ReadonlyMap<string, string>,
 	revoked: ReadonlyArray<HubRevocation>,
-	diagnostics: string[],
+	/** A finding names the row it is about, or none when it is about the whole catalog. */
+	problem: (message: string, ref?: string) => void,
 	options: HubCatalogValidationOptions,
 ): void {
 	const byRef = new Map<string, HubPackEntry>();
@@ -635,32 +641,32 @@ function checkCatalogDuplicatesAndGraph(
 		const ref = `${entry.kind}:${entry.name}`;
 		byRef.set(ref, entry);
 		if (entry.sha256 && revokedSet.has(entry.sha256)) {
-			diagnostics.push(`The hub index row ${ref} offers revoked digest ${entry.sha256}`);
+			problem(`The hub index row ${ref} offers revoked digest ${entry.sha256}`, ref);
 		}
 		if (entry.sha256) {
 			const prior = bySha256.get(entry.sha256);
-			if (prior) diagnostics.push(`The hub index duplicate content digest: ${ref} and ${prior} share ${entry.sha256}`);
+			if (prior) problem(`The hub index duplicate content digest: ${ref} and ${prior} share ${entry.sha256}`, ref);
 			else bySha256.set(entry.sha256, ref);
 		}
 		if (entry.source) {
 			const upstream = canonicalUpstreamKey(entry.source);
 			const prior = byUpstream.get(upstream);
-			if (prior) diagnostics.push(`The hub index duplicate upstream: ${ref} and ${prior} both point to ${upstream}`);
+			if (prior) problem(`The hub index duplicate upstream: ${ref} and ${prior} both point to ${upstream}`, ref);
 			else byUpstream.set(upstream, ref);
 		} else {
 			const localRoot = (rawSourceUrls.get(ref) ?? entry.sourceUrl).replace(/\/+$/u, "");
 			const prior = byLocalRoot.get(localRoot);
-			if (prior) diagnostics.push(`The hub index duplicate local root: ${ref} and ${prior} both point to ${localRoot}`);
+			if (prior) problem(`The hub index duplicate local root: ${ref} and ${prior} both point to ${localRoot}`, ref);
 			else byLocalRoot.set(localRoot, ref);
 		}
 		if (entry.kind === "extension") {
 			const prior = byExtensionName.get(entry.name);
-			if (prior) diagnostics.push(`The hub index duplicate extension name: ${entry.name}`);
+			if (prior) problem(`The hub index duplicate extension name: ${entry.name}`, ref);
 			else byExtensionName.set(entry.name, entry);
 		} else {
 			const prior = byPluginName.get(entry.name);
 			if (prior) {
-				diagnostics.push(`The hub index duplicate install name: ${ref} collides with ${prior.kind}:${prior.name}`);
+				problem(`The hub index duplicate install name: ${ref} collides with ${prior.kind}:${prior.name}`, ref);
 			} else {
 				byPluginName.set(entry.name, entry);
 			}
@@ -677,8 +683,9 @@ function checkCatalogDuplicatesAndGraph(
 			peer.publisher !== undefined &&
 			peer.publisher === extension.publisher;
 		if (!validPair) {
-			diagnostics.push(
+			problem(
 				`The hub index duplicate install name: extension:${name} and ${peer.kind}:${name} are not a linked same-publisher plugin/extension pair`,
+				`extension:${name}`,
 			);
 		}
 	}
@@ -688,7 +695,7 @@ function checkCatalogDuplicatesAndGraph(
 		for (const entry of entries) {
 			const ref = `${entry.kind}:${entry.name}`;
 			for (const req of entry.requires ?? []) {
-				if (!byRef.has(req)) diagnostics.push(`The hub index unresolved requirement: ${ref} requires ${req}`);
+				if (!byRef.has(req)) problem(`The hub index unresolved requirement: ${ref} requires ${req}`, ref);
 			}
 		}
 		const state = new Map<string, "visiting" | "done">();
@@ -697,7 +704,7 @@ function checkCatalogDuplicatesAndGraph(
 			if (state.get(ref) === "done") return;
 			const at = stack.indexOf(ref);
 			if (at >= 0) {
-				diagnostics.push(`The hub index requirement cycle: ${[...stack.slice(at), ref].join(" -> ")}`);
+				problem(`The hub index requirement cycle: ${[...stack.slice(at), ref].join(" -> ")}`, ref);
 				return;
 			}
 			const entry = byRef.get(ref);
@@ -716,19 +723,49 @@ function checkCatalogDuplicatesAndGraph(
 	if (baseline) {
 		const since = baseline.label ? ` since ${baseline.label}` : "";
 		for (const prev of baseline.revoked ?? []) {
-			if (!revokedSet.has(prev.sha256))
-				diagnostics.push(`The hub index dropped revocation tombstone ${prev.sha256}${since}`);
+			if (!revokedSet.has(prev.sha256)) problem(`The hub index dropped revocation tombstone ${prev.sha256}${since}`);
 		}
 		const prevByRef = new Map((baseline.entries ?? []).map((entry) => [`${entry.kind}:${entry.name}`, entry]));
 		for (const entry of entries) {
 			const ref = `${entry.kind}:${entry.name}`;
 			const prev = prevByRef.get(ref);
 			if (prev && prev.version === entry.version && prev.sha256 && entry.sha256 && prev.sha256 !== entry.sha256) {
-				diagnostics.push(
+				problem(
 					`The hub index version immutability violation: ${ref} changed bytes${since} while keeping version ${entry.version}`,
 				);
 			}
 		}
+	}
+}
+
+/** `entries` without every row the catalog-wide checks reject, and the first finding that condemns the whole catalog. */
+function dropRejectedRows(
+	entries: ReadonlyArray<HubPackEntry>,
+	rawSourceUrls: ReadonlyMap<string, string>,
+	revoked: ReadonlyArray<HubRevocation>,
+	diagnostics: string[],
+	options: HubCatalogValidationOptions,
+): { kept: ReadonlyArray<HubPackEntry>; refusal?: string } {
+	// A dropped row may leave another one's requirement open, so check again until none is rejected.
+	for (let kept = entries; ; ) {
+		const rejected = new Set<string>();
+		let refusal: string | undefined;
+		checkCatalogDuplicatesAndGraph(
+			kept,
+			rawSourceUrls,
+			revoked,
+			(message, ref) => {
+				if (ref === undefined) refusal ??= message;
+				else {
+					rejected.add(ref);
+					diagnostics.push(message);
+				}
+			},
+			options,
+		);
+		if (refusal !== undefined) return { kept: [], refusal };
+		if (rejected.size === 0) return { kept };
+		kept = kept.filter((entry) => !rejected.has(`${entry.kind}:${entry.name}`));
 	}
 }
 
@@ -753,7 +790,9 @@ export function validateHubCatalog(
 			diagnostics.push(`The hub index ${file} must be a mapping containing an entries list`);
 			return { ok: false, entries: [], revoked: [], diagnostics };
 		}
-		const extraTop = Object.keys(parsed).filter((key) => key !== "entries" && key !== "revoked");
+		const extraTop = options.dropBadRows
+			? []
+			: Object.keys(parsed).filter((key) => key !== "entries" && key !== "revoked");
 		if (extraTop.length > 0)
 			diagnostics.push(`The hub index ${file} has unknown top-level field(s): ${extraTop.join(", ")}`);
 	}
@@ -770,7 +809,16 @@ export function validateHubCatalog(
 		parsed && typeof parsed === "object" && !Array.isArray(parsed)
 			? (parsed as { revoked?: unknown }).revoked
 			: undefined;
-	const revoked = strict ? parseStrictRevocations(rawRevoked, file, diagnostics) : [];
+	const revoked = !strict
+		? []
+		: options.dropBadRows
+			? parseHubRevocations(rawRevoked)
+			: parseStrictRevocations(rawRevoked, file, diagnostics);
+	if (options.dropBadRows) {
+		if (rawRevoked !== undefined && (!Array.isArray(rawRevoked) || revoked.length !== rawRevoked.length))
+			diagnostics.push(`The hub index ${file} revokes a pack without a readable digest`);
+		if (diagnostics.length > 0) return { ok: false, entries: [], revoked: [], diagnostics };
+	}
 	const seen = new Set<string>();
 	const rawSourceUrls = new Map<string, string>();
 	const entries = rows.flatMap((row): HubPackEntry[] => {
@@ -779,7 +827,7 @@ export function validateHubCatalog(
 			return [];
 		}
 		const item = row as Record<string, unknown>;
-		if (strict) {
+		if (strict && !options.dropBadRows) {
 			const unknownFields = Object.keys(item).filter((key) => !STRICT_ROW_FIELDS.has(key));
 			if (unknownFields.length > 0) {
 				diagnostics.push(
@@ -883,8 +931,23 @@ export function validateHubCatalog(
 			},
 		];
 	});
+	if (options.dropBadRows) {
+		const { kept, refusal } = dropRejectedRows(entries, rawSourceUrls, revoked, diagnostics, options);
+		if (refusal !== undefined) return { ok: false, entries: [], revoked: [], diagnostics: [refusal] };
+		const dropped = rows.length - kept.length;
+		const notice = `The hub index ${file} has ${dropped} row(s) this PanCode cannot use; first problem: ${diagnostics[0]}`;
+		return { ok: true, entries: [...kept], revoked, diagnostics: dropped > 0 ? [notice] : [] };
+	}
 	if (strict) {
-		checkCatalogDuplicatesAndGraph(entries, rawSourceUrls, revoked, diagnostics, options);
+		checkCatalogDuplicatesAndGraph(
+			entries,
+			rawSourceUrls,
+			revoked,
+			(message) => {
+				diagnostics.push(message);
+			},
+			options,
+		);
 		// Official bundled and remote catalogs fail closed: any catalog-wide or row diagnostic yields zero trusted rows.
 		if (diagnostics.length > 0) return { ok: false, entries: [], revoked: [], diagnostics };
 	}
