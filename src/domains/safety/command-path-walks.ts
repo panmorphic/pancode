@@ -450,8 +450,8 @@ function collectSegmentPathEvents(
 
 /**
  * What an `env` does besides setting variables: `-C DIR` (`--chdir`) runs the command in DIR, and `-S STR`
- * (`--split-string`) runs the words of STR followed by the rest. Read through the wrappers that run what follows as the
- * same user, and through nested `env`s, whose chdirs apply in turn. `commandIndex` is where the command env runs stands.
+ * (`--split-string`) runs the words of STR followed by the rest. Read through every wrapper but xargs,
+ * whose operands no word shows, and through nested `env`s, whose chdirs apply in turn. `commandIndex` is where the command env runs stands.
  * Null when no env stands there.
  */
 function envInvocation(argv: ReadonlyArray<string>): {
@@ -469,7 +469,7 @@ function envInvocation(argv: ReadonlyArray<string>): {
 	while (split === undefined) {
 		while (argv[index] === "!" || isEnvAssignment(argv[index] ?? "")) index += 1;
 		const wrapper = readWrapper(argv, index);
-		if (wrapper === undefined || wrapper.changes === "user" || wrapper.changes === "input") break;
+		if (wrapper === undefined || wrapper.changes === "input") break;
 		index = wrapper.next ?? argv.length;
 		if (wrapper.name !== "env") continue;
 		found = true;

@@ -235,10 +235,6 @@ export const SHELL_RESERVED_PREFIXES: ReadonlySet<string> = new Set([
 	"time",
 ]);
 
-/** Builtins that move the shell itself, which no program can: `env cd /x` leaves the shell where it is. */
-const SHELL_MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
-const SHELL_LEVEL: ReadonlySet<string> = new Set(["command", "builtin", "time"]);
-
 /** Every wrapper whose command stands complete in its words. xargs adds operands no word shows. */
 const showsWholeCommand = (wrapper: WrapperReading): boolean => wrapper.changes !== "input";
 
@@ -254,17 +250,15 @@ export function commandTokenIndex(
 	start = 0,
 	accepts: (wrapper: WrapperReading) => boolean = showsWholeCommand,
 ): number | null {
-	let program: number | null = null;
-	for (let index = start; index < segment.length; ) {
+	let index = start;
+	while (index < segment.length) {
 		const token = segment[index] ?? "";
 		if ((token !== "time" && SHELL_RESERVED_PREFIXES.has(token)) || isEnvAssignment(token)) {
 			index += 1;
 			continue;
 		}
-		if (program !== null && SHELL_MOVES.has(token)) return program;
 		const wrapper = readWrapper(segment, index);
 		if (wrapper === undefined || wrapper.next === null || !accepts(wrapper)) return index;
-		if (!SHELL_LEVEL.has(token)) program ??= index;
 		index = wrapper.next;
 	}
 	return null;
