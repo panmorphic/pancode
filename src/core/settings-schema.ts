@@ -1842,7 +1842,6 @@ export const SETTINGS_SCHEMA = {
 						content: { strictness: [false, true], check: BOOL, default: false, flags: ["portable"] },
 						deltas: { strictness: [false, true], check: BOOL, default: true, flags: ["portable"] },
 						providerHeaders: { strictness: [false, true], check: BOOL, default: true, flags: ["portable"] },
-						busTrace: { strictness: [false, true], check: BOOL, default: false, flags: ["portable"] },
 					},
 				},
 			},
