@@ -57,8 +57,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "init", args: "init" }],
 		acp: {
-			subcommands: ["compact", "recall", "init", "refresh", "reset", "recover", "wiki"],
-			promptTurnSubcommands: ["recover"],
+			subcommands: ["compact", "recall", "init", "refresh", "reset", "wiki"],
 			reads: ["wiki"],
 			// Reset deletes project context files, so a ceiling refuses it.
 			sessionOnly: ["compact", "recall"],

@@ -129,9 +129,5 @@ export function actionCategoryRows(
 
 /** A command that takes the next prompt slot must wait for the active turn to settle. */
 export function actionWaitsForTurn(entry: SlashEntry, running: boolean): boolean {
-	if (!running || entry.kind !== "command") return false;
-	return (
-		entry.command.promptTurn === true ||
-		(!!entry.subcommand && entry.command.promptTurnSubcommands?.includes(entry.subcommand) === true)
-	);
+	return running && entry.kind === "command" && entry.command.promptTurn === true;
 }

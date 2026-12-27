@@ -55,6 +55,4 @@ export const CONTEXT_FLAG_LABELS: Readonly<Record<string, string>> = {
 export const CONTEXT_FIELD_LABELS: Readonly<Record<string, string>> = {
 	instructions: "Instructions for compaction (optional)",
 	ref: "Evicted result reference",
-	handoffId: "Handoff ID",
-	action: "Recovery action",
 };
