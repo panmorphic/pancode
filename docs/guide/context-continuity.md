@@ -1,6 +1,6 @@
 # Save and resume work: context and compaction
 
-A long session outgrows the model's context window. PanCode then removes old tool results first, which can be recalled, and replaces older history with a summary when that is not enough. The session file keeps everything. `/context` shows how full the window is; the triggers and numbers are in [Context engine](../architecture/context-engine.md#threshold-and-ceiling-compaction).
+A long session outgrows the model's context window. PanCode first removes tool results that a later one replaced: an earlier read of the same lines, a read of a file edited since, a command that ran again. When that is not enough, it replaces older history with a summary. A result that is only old is removed by itself only if the context still fills up to the trigger. Removed results can be recalled, and the session file keeps everything. Room made this way also gives the running turn a fresh allowance for tool output (`safety.limits.observationBytesPerTurn`). `/context` shows how full the window is; the triggers and numbers are in [Context engine](../architecture/context-engine.md#threshold-and-ceiling-compaction).
 
 ## Resume a session or move the work
 

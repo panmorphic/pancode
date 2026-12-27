@@ -108,7 +108,7 @@ A summary replaces the older conversation in the model's context; the session fi
 
 ### Background summary before the trigger
 
-At 70% of the trigger, PanCode starts the summary in the background and commits it once the trigger is reached. It needs `context.compaction.auto`, a window of at least 32,768 tokens and at least 12,000 tokens of context, and it does not run with native Codex compaction. Turns added meanwhile are kept. Switching route or session, or running `/compact`, discards it; so does a branch change or another summary in between (`createBackgroundCompactionManager` in `src/session-control/turn-context/auto-compact.ts`).
+At 70% of the trigger, PanCode first evicts what a later result replaced or a closed step no longer needs, never what is only old ([Working set](context-working-set.md#before-the-background-summary)). When that leaves enough room, the summary waits. Otherwise nothing is evicted, and PanCode starts the summary in the background and commits it at the next request after it is ready. It needs `context.compaction.auto`, a window of at least 32,768 tokens and at least 12,000 tokens of context, and it does not run with native Codex compaction. Turns added meanwhile are kept. Switching route or session, or running `/compact`, discards it; so does a branch change or another summary in between (`createBackgroundCompactionManager` in `src/session-control/turn-context/auto-compact.ts`).
 
 ## Superseded stage (S0)
 

@@ -52,6 +52,10 @@ Fields keep this order, and one that does not apply is left out. `by` names the 
 
 A `gateway` chain result leaves only as a whole, once every step in it has a reason to go.
 
+## Before the background summary
+
+At 70% of the trigger, where the [background summary](context-engine.md#background-summary-before-the-trigger) would start, a smaller eviction gets the first turn. It takes the reasons of `structural-v2` without `offloaded_body` and `age_horizon`: a marker carries no facts, so a result that is only old leaves here through the summary that keeps them. It commits only when the request ends at least `rearmFraction` of the window below that 70% line, and the summary then waits. Otherwise nothing is evicted and the summary starts. With `enabled: false`, or the policy `age-horizon`, the summary starts at once.
+
 ## What is never evicted
 
 The structural policies keep these whatever the pressure (`protect.ts`):
