@@ -17,8 +17,8 @@ The `pancite` pack provides the `pancite` MCP server
   `identifiers`.
 - Verify a cited ID: `mcp_pancite__verify-citation` with `citation`
   `arxiv:<id>`, plus `expected_title` and `expected_year` from the card. The
-  status is `verified`, `mismatch` (quote `differences`), `not_found`, or
-  `unavailable` (no provider reachable, so it is inconclusive). For a whole
+  status is `verified`, `mismatch` (quote `differences`), `retracted`,
+  `not_found`, or `unavailable` (no provider reachable, so it is inconclusive). For a whole
   bibliography, use the `citation-check` skill.
 
 These tools only read and run without asking. arXiv versions normalize to the

@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "6faa7b6327c27b112b78fc494d63ffb8dd43dda65fa92130cfaf25cef9f2e73e",
+		"sha256": "f4f3b53c593d2bd75d6b7fe78af455ea05198f5b8755a7bc53217f35f8783379",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -1297,7 +1297,7 @@
 					"name": "arxiv-literature"
 				}
 			],
-			"sha256": "d8646a0ac24e8261555650bbb3d29172ce4c06c81b94661700b84c7b450a451c",
+			"sha256": "4814e9f8becb00ac7de37e36b35b8f87d78f4352a1c00e1fa05a5f5812eb1aa0",
 			"install": "pancode hub install skill:arxiv-literature"
 		},
 		{
@@ -1329,7 +1329,7 @@
 					"name": "hypothesis-workflow"
 				}
 			],
-			"sha256": "942bb9bfe7450116d46251b925f2695f5b38e1d28b983b3d5d3676ea7b3206f0",
+			"sha256": "4a79043255d6eb38ff3765f04ebfa3236b256a64e2413b3837349a3c4b1870b4",
 			"install": "pancode hub install plugin:literature"
 		},
 		{

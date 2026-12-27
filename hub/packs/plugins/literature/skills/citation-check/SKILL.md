@@ -55,9 +55,9 @@ rules:
   subagent so raw provider payloads stay out of the main context window
   (requires `pancode mcp trust pancite --network`).
 
-Map PanCite's statuses to report verdicts (`VERIFIED`, `MISMATCH`, `AMBIGUOUS`,
-`NOT_FOUND`, `UNAVAILABLE`, or `UNVERIFIABLE` when a candidate has neither an
-identifier nor a title).
+Map PanCite's statuses to report verdicts (`VERIFIED`, `MISMATCH`, `RETRACTED`,
+`AMBIGUOUS`, `NOT_FOUND`, `UNAVAILABLE`, or `UNVERIFIABLE` for `unsupported`,
+`unreadable` and a candidate with neither an identifier nor a title).
 
 ## Phase 3. Fallback without the server
 
