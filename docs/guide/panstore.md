@@ -143,7 +143,7 @@ A worker reads the store. It writes only into tags its dispatch names, `dispatch
 - A worker on an SSH host needs `store.projectId`, the same `store.backend`, and the same roots or folder mounted there. A difference refuses the dispatch or the worker before it writes.
 - How many run at once is `fleet.concurrency` ([Fleet dispatch](fleet-dispatch.md)).
 
-## Give a blob to an MCP server: store references
+## MCP servers and store references
 
 An argument that an MCP server declares as a path can be `store:<tag>:<blob>`. For reading, the server gets a read-only copy. For writing, it gets a temporary file, which becomes the blob when the call succeeds. Each is judged like the same call of the `store` tool. `./store:a:b` is an ordinary path.
 
