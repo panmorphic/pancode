@@ -10,14 +10,15 @@ import type {
 } from "../domains/session/token-sources.js";
 import { loadTokenSourcesReport } from "../domains/session/token-sources.js";
 import { formatColumns } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
-export const TOKENS_HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry tokens")}
+const TOKENS = leafSpec(telemetryLeaves, "telemetry tokens");
+export const TOKENS_HELP = `pancode ${TOKENS.usage}
 
 tokens lists each turn of a session with its prompt tokens, split into cache read
 and fresh, and its output tokens. --by-source splits each turn's prompt by where
@@ -144,47 +145,24 @@ function renderTokenSources(report: TokenSourcesReportV1, bySource: boolean): st
 }
 
 export function runTelemetryTokens(argv: ReadonlyArray<string>): number {
-	const parsed = parseCommandFlags(argv, {
-		session: { kind: "value" },
-		"by-source": { kind: "boolean" },
-		json: { kind: "boolean" },
-	});
-	const fail = (slug: ErrorSlug, message: string, code: number): number => {
-		writeCliFailure({
-			path: ["telemetry", "tokens"],
-			slug,
-			message,
-			json: parsed.ok ? parsed.flags.json === true : argv.includes("--json"),
-		});
-		return code;
+	const read = readCommand(TOKENS, argv, TOKENS_HELP);
+	if (typeof read === "number") return read;
+	const { json = false, "by-source": bySource = false } = read.flags;
+	const fail = (slug: ErrorSlug, message: string): number => {
+		writeCliFailure({ path: TOKENS.path, slug, message, json });
+		return 1;
 	};
-	if (!parsed.ok) return fail(parsed.slug, parsed.message, 2);
-	const json = parsed.flags.json === true;
-	const bySource = parsed.flags["by-source"] === true;
-	const sessionFlag = parsed.flags.session;
-	if (parsed.positional.length > (sessionFlag === undefined ? 1 : 0)) {
-		return fail(
-			"usage",
-			sessionFlag === undefined
-				? `unexpected argument: ${parsed.positional[1]}`
-				: "give the session once: as an argument or as --session",
-			2,
-		);
-	}
-	let session = sessionFlag ?? parsed.positional[0];
-	if (session === undefined || session.length === 0) return fail("usage", "needs --session <id>", 2);
 	const stateDir = pancodeStateDir();
-	const selected = resolveSessionSelector(stateDir, session);
-	if ("miss" in selected)
-		return fail(selected.miss.startsWith("no session") ? "not_found" : "ambiguous", selected.miss, 1);
-	session = selected.id;
+	const selected = resolveSessionSelector(stateDir, read.flags.session ?? read.positional[0]);
+	if ("miss" in selected) return fail(selected.miss.startsWith("no session") ? "not_found" : "ambiguous", selected.miss);
+	const session = selected.id;
 	let report: TokenSourcesReportV1 | null;
 	try {
 		report = loadTokenSourcesReport(stateDir, session);
 	} catch (error) {
-		return fail("io", `cannot read session ${session}: ${error instanceof Error ? error.message : String(error)}`, 1);
+		return fail("io", `cannot read session ${session}: ${error instanceof Error ? error.message : String(error)}`);
 	}
-	if (report === null) return fail("not_found", `no session ${session} in ${stateDir}`, 1);
+	if (report === null) return fail("not_found", `no session ${session} in ${stateDir}`);
 	process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderTokenSources(report, bySource));
 	return 0;
 }

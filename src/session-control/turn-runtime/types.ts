@@ -17,7 +17,6 @@ import type { AgentEvent, AgentMessage, EngineModel } from "../../engine/types.j
 import type { ToolTelemetry } from "../../tools/agent-tools.js";
 import type { RequestCursor } from "../attempt-receipt.js";
 import type { ChatNoticeEvent } from "../chat-loop.js";
-import type { ContinuityController } from "../continuity-controller.js";
 import type { HostInserts } from "../host-inserts.js";
 import type { TurnContext } from "../turn-context.js";
 import type { TurnControlResult } from "../turn-control-runner.js";
@@ -82,7 +81,6 @@ export interface TurnRuntimeDeps {
 	middlewareToolChoice: MiddlewareToolChoiceControl;
 	persistence: TurnPersistence;
 	context: TurnContext;
-	continuity?: ContinuityController;
 	hasQueuedSteering?: () => boolean;
 	/**
 	 * PanCode's steering queue hands operator messages to the engine only at a

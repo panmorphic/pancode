@@ -13,11 +13,11 @@ import {
 	renderHubImportPlan,
 } from "../domains/interop/index.js";
 import { printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested, leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as hubLeaves } from "./specs/hub.js";
 
-const HELP = `pancode ${leafUsage(hubLeaves, "hub import")}
+const HELP = `pancode ${leafSpec(hubLeaves, "hub import").usage}
 
 Review and import a plugin or a bare skill from a local directory or a
 GitHub tree URL (https://github.com/owner/repo/tree/ref/path). A portable root
@@ -32,90 +32,37 @@ Imported packages keep foreign trust; --format (claude, claude-code, or codex)
 disambiguates when both hidden manifests exist. Source files are never changed.
 `;
 
-interface Parsed {
-	source?: string;
-	scope?: "user" | "project";
-	format?: "claude-code" | "codex";
-	dryRun: boolean;
-	json: boolean;
-	yes: boolean;
-}
-
-function parse(args: ReadonlyArray<string>): Parsed {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		yes: { kind: "boolean" },
-		"dry-run": { kind: "boolean" },
-		user: { kind: "boolean" },
-		project: { kind: "boolean" },
-		format: { kind: "value" },
-	});
-	if (!parsed.ok) throw new Error(parsed.message);
-	const { flags, positional } = parsed;
-	if (flags.user && flags.project) throw new Error("--user and --project are mutually exclusive");
-	const scope = flags.user ? "user" : flags.project ? "project" : undefined;
-	let format: "claude-code" | "codex" | undefined;
-	if (flags.format !== undefined) {
-		format =
-			flags.format === "claude" || flags.format === "claude-code"
-				? "claude-code"
-				: flags.format === "codex"
-					? "codex"
-					: undefined;
-		if (!format) throw new Error("--format requires claude or codex");
-	}
-	const sources = positional.filter((arg) => arg.length > 0);
-	if (sources.length > 1) throw new Error("hub import takes exactly one path or GitHub tree URL");
-	return {
-		...(sources[0] !== undefined ? { source: sources[0] } : {}),
-		...(scope !== undefined ? { scope } : {}),
-		...(format !== undefined ? { format } : {}),
-		dryRun: flags["dry-run"] === true,
-		json: flags.json === true,
-		yes: flags.yes === true,
-	};
-}
-
 export async function runHubImport(args: ReadonlyArray<string>): Promise<number> {
-	if (helpRequested(args)) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	let parsed: Parsed;
-	try {
-		parsed = parse(args);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		return 2;
-	}
-	if (!parsed.source) {
-		process.stdout.write(HELP);
-		return 2;
-	}
+	const command = readCommand(leafSpec(hubLeaves, "hub import"), args, HELP);
+	if (typeof command === "number") return command;
+	const { flags, positional } = command;
+	const { "dry-run": dryRun, json } = flags;
+	const scope = flags.user ? "user" : flags.project ? "project" : undefined;
+	const format = flags.format === "claude" ? "claude-code" : flags.format;
 	const emit = (value: unknown): void => {
 		process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 	};
 	let plan: HubImportPlan;
 	try {
-		plan = planHubImport(parsed.source, {
+		plan = planHubImport(positional[0], {
 			cwd: process.cwd(),
-			...(parsed.scope ? { scope: parsed.scope } : {}),
-			...(parsed.format ? { format: parsed.format } : {}),
+			...(scope ? { scope } : {}),
+			...(format ? { format } : {}),
 		});
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		if (parsed.json) emit({ ok: false, error: message });
+		if (json) emit({ ok: false, error: message });
 		else printError(message);
 		return 1;
 	}
 	try {
-		if (!parsed.json) process.stdout.write(`${renderHubImportPlan(plan)}\n`);
-		if (parsed.dryRun || plan.action !== "install") {
-			if (parsed.json) emit({ ok: plan.action === "install", confirmed: false, plan: hubImportPlanSummary(plan) });
+		if (!json) process.stdout.write(`${renderHubImportPlan(plan)}\n`);
+		if (dryRun || plan.action !== "install") {
+			if (json) emit({ ok: plan.action === "install", confirmed: false, plan: hubImportPlanSummary(plan) });
 			return plan.action === "install" ? 0 : 1;
 		}
-		let yes = parsed.yes;
-		if (!yes && !parsed.json && process.stdin.isTTY && process.stdout.isTTY) {
+		let yes = flags.yes === true;
+		if (!yes && !json && process.stdin.isTTY && process.stdout.isTTY) {
 			const rl = createInterface({ input: process.stdin, output: process.stdout });
 			try {
 				yes = (await rl.question("Import this plan? [y/N] ")).trim().toLowerCase() === "y";
@@ -132,7 +79,7 @@ export async function runHubImport(args: ReadonlyArray<string>): Promise<number>
 		const summary = hubImportPlanSummary(plan);
 		const result = applyHubImport(plan, yes, trustProjectImports === undefined ? {} : { trustProjectImports });
 		plan = { ...plan, cleanup: () => {} };
-		if (parsed.json) emit({ ok: result.published, confirmed: yes, plan: summary, result });
+		if (json) emit({ ok: result.published, confirmed: yes, plan: summary, result });
 		else {
 			if (result.installed) process.stdout.write(`Installed ${result.installed} at ${result.destination}\n`);
 			if (result.validation) {

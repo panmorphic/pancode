@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,11 +14,12 @@ import type { Codewiki } from "../domains/context/codewiki/schema.js";
 import { updatePancodeState } from "../domains/context/state.js";
 import { buildRepoMap, renderRepoMap } from "../domains/context/wiki/repo-map.js";
 import { publishFileAtomically, withFileMutationQueue } from "../tools/file-mutation-queue.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as contextLeaves } from "./specs/context.js";
 
 const HELP = `Usage:
-  pancode ${leafUsage(contextLeaves, "context map")}
+  pancode ${leafSpec(contextLeaves, "context map").usage}
 
 Create a standalone interactive HTML map from current repository evidence,
 without model calls or a separate renderer. Builds or refreshes the index.
@@ -127,31 +129,9 @@ function repositoryFacts(
 }
 
 export async function runContextMapCommand(args: string[]): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	let out: string | null = null;
-	let json = false;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index] as string;
-		if (arg === "--json") {
-			json = true;
-			continue;
-		}
-		if (arg === "--out") {
-			const value = args[index + 1];
-			if (!value || value.startsWith("--")) {
-				process.stderr.write("pancode context map: --out requires a path\n");
-				return 2;
-			}
-			out = value;
-			index += 1;
-			continue;
-		}
-		process.stderr.write(`pancode context map: unknown flag: ${arg}\n`);
-		return 2;
-	}
+	const command = readCommand(leafSpec(contextLeaves, "context map"), args, HELP);
+	if (typeof command === "number") return command;
+	const { out, json = false } = command.flags;
 	const cwd = process.cwd();
 	const target = out ? path.resolve(cwd, out) : defaultRepoMapPath(cwd);
 	if (!/\.html?$/i.test(target)) {

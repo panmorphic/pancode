@@ -82,7 +82,7 @@ export interface BootDispatchHostResult {
 	/**
 	 * Drains and disposes worker hooks, optionally records telemetry exit status, and stops domains.
 	 */
-	stop(options?: { exitCode?: number }): Promise<void>;
+	stop(): Promise<void>;
 }
 
 /**
@@ -179,14 +179,11 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 	}
 
 	const hostLoaded = loaded;
-	const stop = async (stopOptions?: { exitCode?: number }): Promise<void> => {
+	const stop = async (): Promise<void> => {
 		try {
 			await workerHooks.drain();
 			await workerHooks.dispose();
 		} finally {
-			if (stopOptions?.exitCode !== undefined) {
-				hostLoaded.getContract("telemetry")?.setExitStatus?.(stopOptions.exitCode);
-			}
 			await hostLoaded.stop();
 		}
 	};

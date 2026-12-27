@@ -52,7 +52,7 @@ export function usageReport(source: RepoSource, from: number, to: number, pools?
 	for (const record of decisions) byTool.set(record.data.tool, (byTool.get(record.data.tool) ?? 0) + 1);
 	const rate: Fact<number> = approvals.approvalRate === null ? notApplicable : localCount(100 * approvals.approvalRate);
 	return {
-		sessions: shownCount(source.sessions.filter((session) => session.processId === undefined).length),
+		sessions: shownCount(source.sessions.length),
 		runs: shownCount(settled.length),
 		stepPipelines: {
 			settled: shownCount(pipelines.length),
@@ -149,7 +149,6 @@ function operatorPerformance(source: RepoSource, windowed = true) {
 	const outcomes = { committed: 0, discarded: 0, failed: 0, unresolved: 0 };
 	for (const record of compactions) outcomes[record.data.outcome]++;
 	const sessions = source.sessions
-		.filter((session) => session.processId === undefined)
 		.map((session) => {
 			const telemetry = sessionTelemetry(session);
 			const view: View = windowed ? { repo: source } : { session };

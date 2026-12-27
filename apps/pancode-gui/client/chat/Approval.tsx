@@ -403,6 +403,13 @@ const RawRequest = memo(function RawRequest({ input }: { input: Readonly<Record<
 	);
 });
 
+const CHORDS = {
+	"allow-once": "allowOnce",
+	reject: "reject",
+	"reject-and-stop": "rejectAndStop",
+	"allow-session-scope": null,
+} as const satisfies Record<PermissionDecision, keyof typeof KEYBINDINGS | null>;
+
 /** The decision itself. The banner and the anchored card render the same buttons into one mutation. */
 function ApprovalButtons({
 	sessionId,
@@ -446,13 +453,12 @@ function ApprovalButtons({
 			    does is its description. A title attribute was read out as the name by some tools, so the text is a
 			    hidden element instead. */}
 			{actions.map((action) => {
-				// The turn-ending refusal's chord is declared here; the model keeps its two wire-era answers' ids.
-				const chord = action.keybinding ?? (action.decision === "reject-and-stop" ? "rejectAndStop" : null);
+				const chord = CHORDS[action.decision];
 				return [
 					<button
 						key={action.decision}
 						type="button"
-						className={action.variant === "primary" ? "primary" : ""}
+						className={action.decision === "allow-once" ? "primary" : ""}
 						data-decision={action.decision}
 						aria-describedby={`${describedBy}-${action.decision}`}
 						disabled={answering || answerSent}
@@ -683,7 +689,7 @@ export function ApprovalBanner({ client, session }: { client: Client; session: S
 	const allow = () => {
 		if (!permission || !access.canApprove) return;
 		if (anchored && !choicesInView(permission.id)) return revealCard(permission.id);
-		const primary = approvalActions(permission).find((action) => action.variant === "primary");
+		const primary = approvalActions(permission).find((action) => action.decision === "allow-once");
 		if (primary === undefined) return;
 		if (primary.review !== undefined) return setReviewing(permission.id);
 		answer.decide(permission.id, primary.decision, capturedGrant);

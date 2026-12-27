@@ -8,8 +8,7 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import { usageReportWindow } from "../domains/telemetry/usage-window.js";
-import { printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
 import { spec as usageSpec } from "./specs/usage.js";
 import { economyLines } from "./telemetry-read.js";
 
@@ -26,61 +25,11 @@ cacheRead and cacheWrite.
 `;
 const DEFAULT_WINDOW_DAYS = 30;
 
-interface ParsedArgs {
-	command?: string;
-	repo?: string;
-	days: number;
-	json: boolean;
-	help: boolean;
-}
-
-function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
-	const parsed = parseCommandFlags(argv, {
-		json: { kind: "boolean" },
-		help: { kind: "boolean", short: "h" },
-		repo: { kind: "value" },
-		days: { kind: "value" },
-	});
-	if (!parsed.ok) throw new Error(parsed.message);
-	const [command, extra] = parsed.positional;
-	if (extra !== undefined) throw new Error(`unexpected argument: ${extra}`);
-	const repo = parsed.flags.repo;
-	if (repo !== undefined && (repo.length === 0 || repo.startsWith("-"))) throw new Error("--repo requires a path");
-	let days = DEFAULT_WINDOW_DAYS;
-	if (parsed.flags.days !== undefined) {
-		const value = parsed.flags.days;
-		const n = /^\d+$/.test(value) ? Number.parseInt(value, 10) : Number.NaN;
-		if (!Number.isSafeInteger(n) || n <= 0) throw new Error("--days requires a positive integer");
-		days = n;
-	}
-	return {
-		...(command !== undefined ? { command } : {}),
-		...(repo !== undefined ? { repo } : {}),
-		days,
-		json: parsed.flags.json === true,
-		help: parsed.flags.help === true,
-	};
-}
-
 export async function runUsageCommand(argv: ReadonlyArray<string>): Promise<number> {
-	let parsed: ParsedArgs;
-	try {
-		parsed = parseArgs(argv);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (parsed.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	if (parsed.command !== undefined && parsed.command !== "report") {
-		printError(`unknown usage command: ${parsed.command}`);
-		process.stderr.write(HELP);
-		return 2;
-	}
-	const path = parsed.repo === undefined ? null : resolve(parsed.repo);
+	const command = readCommand(usageSpec, argv[0] === "report" ? argv.slice(1) : argv, HELP);
+	if (typeof command === "number") return command;
+	const { repo, days = DEFAULT_WINDOW_DAYS, json } = command.flags;
+	const path = repo === undefined ? null : resolve(repo);
 	const blind = blindRuns(() => openRunRegistry().list());
 	if (blind.size > 0) process.stderr.write(`pancode usage: ${BLIND_RUNS_NOTE}\n`);
 	const {
@@ -91,13 +40,13 @@ export async function runUsageCommand(argv: ReadonlyArray<string>): Promise<numb
 	} = await usageReportWindow(
 		pancodeStateDir(),
 		path === null ? null : cwdHash(path),
-		parsed.days,
+		days,
 		Date.now(),
 		validateSettingsFile().settings.funding,
 		blind,
 	);
 	for (const note of diagnostics.notes) process.stderr.write(`pancode usage: ${note}\n`);
-	if (parsed.json) {
+	if (json) {
 		process.stdout.write(`${JSON.stringify(report)}\n`);
 		return 0;
 	}

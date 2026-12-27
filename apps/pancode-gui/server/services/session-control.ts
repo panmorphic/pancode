@@ -59,19 +59,6 @@ interface ChildControlRecord {
 	retired: boolean;
 }
 
-function linkLabel(link: AcpSessionControlLink): string {
-	return (link.label?.trim() || link.surface).slice(0, 80);
-}
-
-function toControlLink(link: AcpSessionControlLink): ControlLink {
-	return {
-		linkId: link.linkId,
-		label: linkLabel(link),
-		surface: link.surface,
-		isOwner: link.isOwner,
-	};
-}
-
 function unknownView(sessionId: string, you: ClientIdentity): SessionControl {
 	return {
 		sessionId,
@@ -199,7 +186,7 @@ export class SessionControls {
 				isStarter: true,
 				closed: false,
 			});
-			const holderIdentity = this.identityForLink(sessionId, child, state.control.holder);
+			const holderIdentity = state.control.holder && this.identityForLink(sessionId, child, state.control.holder);
 			this.lastNotifiedHolder.set(sessionId, holderIdentity);
 			this.publish(sessionId, holderIdentity, null);
 		})();
@@ -446,7 +433,8 @@ export class SessionControls {
 		if (!record) {
 			const holder = control.holder && this.isPresent(sessionId, child, control.holder) ? control.holder : null;
 			const controller =
-				this.identityForLink(sessionId, child, holder) ?? this.clients.identity(this.sessionOwners.get(sessionId) ?? "");
+				(holder && this.identityForLink(sessionId, child, holder)) ??
+				this.clients.identity(this.sessionOwners.get(sessionId) ?? "");
 			// Another claim got there first: once it is done the host says whose it was, and it may be this client's own.
 			if (this.children.get(sessionId)?.claiming || (holder && controller?.clientId === clientId))
 				return this.admitOwned(sessionId, workspaceId, clientId, child, undefined);
@@ -501,8 +489,7 @@ export class SessionControls {
 		const { binding, control, grantId } = await this.ownState(sessionId, workspaceId, clientId, child);
 		if (grantId === null) {
 			if (!capturedGrantId) return this.claim(sessionId, workspaceId, clientId, child, null);
-			const holder = this.identityForLink(sessionId, child, control.holder);
-			if (holder) throw refusal(sessionId, holder);
+			if (control.holder) throw refusal(sessionId, this.identityForLink(sessionId, child, control.holder));
 			throw controlRefusal(
 				"Control of this session is reserved after the holder disconnected. Reclaim it to act on it here.",
 			);
@@ -592,7 +579,7 @@ export class SessionControls {
 	 * so every viewing client re-reads `_pancode/control/state` by its own bound link.
 	 */
 	onHostControlUpdate(sessionId: string, child: AcpClient, holder: AcpSessionControlLink | null) {
-		const next = this.identityForLink(sessionId, child, holder);
+		const next = holder && this.identityForLink(sessionId, child, holder);
 		const previous = this.lastNotifiedHolder.get(sessionId) ?? null;
 		this.lastNotifiedHolder.set(sessionId, next);
 		this.publish(sessionId, next, previous);
@@ -669,6 +656,13 @@ export class SessionControls {
 		grantId: string | null,
 		you: ClientIdentity,
 	): SessionControl {
+		// The first client holds the engine's own link, which the engine labels `acp`; the client's label is the one people know.
+		const toControlLink = (link: AcpSessionControlLink): ControlLink => ({
+			linkId: link.linkId,
+			label: this.identityForLink(sessionId, child, link).label,
+			surface: link.surface,
+			isOwner: link.isOwner,
+		});
 		const byLinkId = new Map(control.links.map((link) => [link.linkId, link]));
 		const targets: ControlLink[] = [];
 		for (const targetId of control.transferTargets) {
@@ -683,7 +677,7 @@ export class SessionControls {
 			seq: control.seq,
 			state: canReclaim ? "reserved" : control.grantState,
 			holder: holder && toControlLink(holder),
-			controller: this.identityForLink(sessionId, child, holder),
+			controller: holder && this.identityForLink(sessionId, child, holder),
 			linkId,
 			grantId,
 			targets,
@@ -698,14 +692,10 @@ export class SessionControls {
 		};
 	}
 
-	private identityForLink(
-		sessionId: string,
-		child: AcpClient,
-		link: AcpSessionControlLink | null,
-	): ClientIdentity | null {
-		if (!link) return null;
+	private identityForLink(sessionId: string, child: AcpClient, link: AcpSessionControlLink): ClientIdentity {
 		const binding = this.bindingForLink(sessionId, child, link);
-		return (binding && this.clients.identity(binding.clientId)) ?? { clientId: link.linkId, label: linkLabel(link) };
+		const label = (link.label?.trim() || link.surface).slice(0, 80);
+		return (binding && this.clients.identity(binding.clientId)) ?? { clientId: link.linkId, label };
 	}
 
 	private bindingForLink(sessionId: string, child: AcpClient, link: AcpSessionControlLink) {

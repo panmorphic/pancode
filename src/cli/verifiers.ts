@@ -4,11 +4,10 @@
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { readSettings } from "../core/config.js";
-import { parseDuration } from "../core/duration.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
 import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
-import { DECLARED_CHECK_KINDS, type DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
 import {
 	BROWSER_CHECK_ASSERTIONS,
 	type BrowserCheckAssertion,
@@ -20,8 +19,8 @@ import { normalizeNumericTolerance } from "../tools/verify/numeric.js";
 import { type DeclaredReproduce, normalizeReproduce } from "../tools/verify/reproduce.js";
 import { discoverDeclaredChecksAtRoot, recordPerfBaseline } from "../tools/verify/scripts.js";
 import { printError, printOk } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as verifierLeaves } from "./specs/verifiers.js";
@@ -32,7 +31,7 @@ import {
 	runVerifierAuthoringWorkflow,
 	type VerifierRevision,
 } from "./verifier-authoring.js";
-import { runVerifiersInspect } from "./verifiers-inspect.js";
+import { verifiersInspectSnapshot } from "./verifiers-inspect.js";
 
 const VERIFIER_HELP_ORDER = [
 	"verifiers discover",
@@ -50,7 +49,7 @@ const VERIFIER_HELP_ORDER = [
 const HELP = `Project verifier authoring
 
 Usage:
-${VERIFIER_HELP_ORDER.map((path) => `  pancode ${leafUsage(verifierLeaves, path)}`).join("\n")}
+${VERIFIER_HELP_ORDER.map((path) => `  pancode ${leafSpec(verifierLeaves, path).usage}`).join("\n")}
 
 Fields:
   --check-cwd <path>      repository-relative directory the check runs in (default .)
@@ -87,84 +86,11 @@ argument, runs no check, and carries no argv, cwd, source path, or diagnostic
 text: the toolchain each check drives is classified, and the arguments stay here.
 `;
 
-interface ParsedAuthoringArgs {
-	yes: boolean;
-	help: boolean;
-	json: boolean;
-	positional: string[];
-	values: Map<string, string[]>;
-	error?: string;
-	errorSlug?: ErrorSlug;
-}
+type CheckFields = CommandFlags<ReturnType<typeof editSpec>>;
+const addSpec = () => leafSpec(verifierLeaves, "verifiers add");
+const editSpec = () => leafSpec(verifierLeaves, "verifiers edit");
 
-function parseAuthoringArgs(argv: ReadonlyArray<string>): ParsedAuthoringArgs {
-	const values = new Map<string, string[]>();
-	const parsed = parseCommandFlags(argv, {
-		yes: { kind: "boolean" },
-		help: { kind: "boolean", short: "h" },
-		json: { kind: "boolean" },
-		id: { kind: "value" },
-		description: { kind: "value" },
-		command: { kind: "value" },
-		"check-cwd": { kind: "value" },
-		timeout: { kind: "value" },
-		tags: { kind: "value" },
-		exclude: { kind: "value", repeatable: true },
-		rename: { kind: "value", repeatable: true },
-		"dry-run": { kind: "value", repeatable: true },
-		kind: { kind: "value" },
-		reference: { kind: "value" },
-		tolerance: { kind: "value" },
-		budget: { kind: "value" },
-		"budget-relative": { kind: "value" },
-		baseline: { kind: "value" },
-		input: { kind: "value", repeatable: true },
-		compare: { kind: "value" },
-		environment: { kind: "value" },
-		seed: { kind: "value" },
-		units: { kind: "value" },
-		shapes: { kind: "value" },
-		url: { kind: "value" },
-		ready: { kind: "value" },
-		steps: { kind: "value" },
-		assert: { kind: "value" },
-	});
-	if (!parsed.ok) {
-		const first = argv[0];
-		return {
-			yes: false,
-			help: false,
-			json: argv.includes("--json"),
-			positional: first !== undefined && !first.startsWith("-") ? [first] : [],
-			values,
-			error: parsed.message,
-			errorSlug: parsed.slug,
-		};
-	}
-	for (const [name, value] of Object.entries(parsed.flags)) {
-		if (typeof value === "string") values.set(`--${name}`, [value]);
-		else if (Array.isArray(value)) values.set(`--${name}`, value);
-	}
-	return {
-		yes: parsed.flags.yes === true,
-		help: parsed.flags.help === true,
-		json: parsed.flags.json === true,
-		positional: parsed.positional,
-		values,
-	};
-}
-
-/** The check's directory, from `--check-cwd` (C10: `--cwd` means the process directory everywhere else). */
-function checkCwd(parsed: ParsedAuthoringArgs): string | undefined | Error {
-	return oneValue(parsed, "--check-cwd");
-}
-
-function oneValue(parsed: ParsedAuthoringArgs, option: string): string | undefined {
-	return parsed.values.get(option)?.at(-1);
-}
-
-function parseCommand(value: string | undefined): string[] | Error {
-	if (value === undefined) return new Error("--command is required and must be a JSON argv array");
+function parseCommand(value: string): string[] | Error {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(value) as unknown;
@@ -175,13 +101,6 @@ function parseCommand(value: string | undefined): string[] | Error {
 		return new Error("--command must be a non-empty JSON string array");
 	}
 	return parsed as string[];
-}
-
-function parseTimeout(value: string | undefined): number | Error {
-	if (value === undefined) return SAFE_EXEC_DEFAULT_TIMEOUT_MS;
-	const parsed = parseDuration(value, { bareUnit: "s" });
-	if (!parsed.ok) return new Error(`--timeout: ${parsed.message}`);
-	return parsed.ms;
 }
 
 function tags(value: string | undefined): string[] {
@@ -198,8 +117,16 @@ type KindFields = Pick<
 	"kind" | "numeric" | "perf" | "reproduce" | "browser"
 >;
 
-const REPRODUCE_OPTIONS = ["--input", "--compare", "--environment", "--seed", "--units", "--shapes"] as const;
-const BROWSER_OPTIONS = ["--url", "--ready", "--steps", "--assert"] as const;
+const REPRODUCE_FIELDS = ["input", "compare", "environment", "seed", "units", "shapes"] as const;
+const BROWSER_FIELDS = ["url", "ready", "steps", "assert"] as const;
+
+/** Those of `names` that were given, as printed. */
+function given(fields: CheckFields, names: ReadonlyArray<keyof CheckFields>): string {
+	return names
+		.filter((name) => fields[name] !== undefined)
+		.map((name) => `--${name}`)
+		.join(", ");
+}
 
 /** SHA-256 of a repository file, read in chunks so a large data file is never held whole. */
 function pinnedDigest(relative: string): string | Error {
@@ -232,9 +159,9 @@ function pinnedDigest(relative: string): string | Error {
 }
 
 /** The reproduce declaration from the option set, through the catalog's own normalizer. */
-function reproduceFromArgs(parsed: ParsedAuthoringArgs): DeclaredReproduce | Error {
+function reproduceFromArgs(fields: CheckFields): DeclaredReproduce | Error {
 	const inputs: Array<{ path: string; sha256: string }> = [];
-	for (const entry of parsed.values.get("--input") ?? []) {
+	for (const entry of fields.input ?? []) {
 		const separator = entry.lastIndexOf("=");
 		const pinPath = separator > 0 ? entry.slice(0, separator) : entry;
 		const digest = separator > 0 ? entry.slice(separator + 1) : pinnedDigest(entry);
@@ -242,25 +169,24 @@ function reproduceFromArgs(parsed: ParsedAuthoringArgs): DeclaredReproduce | Err
 		inputs.push({ path: pinPath, sha256: digest });
 	}
 	const record: Record<string, unknown> = { inputs };
-	const compare = oneValue(parsed, "--compare");
-	const reference = oneValue(parsed, "--reference");
+	const compare = fields.compare;
+	const reference = fields.reference;
 	if ((compare === undefined) === (reference === undefined)) {
 		return new Error("--kind reproduce requires exactly one of --compare twice or --reference <path>");
 	}
 	if (compare !== undefined) {
-		if (compare !== "twice") return new Error("--compare takes twice; use --reference <path> to compare with a file");
 		record.compare = "twice";
 	} else {
 		record.compare = { reference };
 	}
-	const toleranceValue = oneValue(parsed, "--tolerance");
+	const toleranceValue = fields.tolerance;
 	if (toleranceValue === undefined) return new Error("--tolerance is required for --kind reproduce");
 	const tolerance = parseJsonObject(toleranceValue, "--tolerance");
 	if (tolerance instanceof Error) return tolerance;
 	record.tolerance = tolerance;
-	const environment = oneValue(parsed, "--environment");
+	const environment = fields.environment;
 	if (environment !== undefined) record.environment = environment;
-	const seed = oneValue(parsed, "--seed");
+	const seed = fields.seed;
 	if (seed !== undefined) {
 		const separator = seed.indexOf("=");
 		if (separator <= 0) return new Error("--seed must be NAME=value");
@@ -270,7 +196,7 @@ function reproduceFromArgs(parsed: ParsedAuthoringArgs): DeclaredReproduce | Err
 		["--units", "units"],
 		["--shapes", "shapes"],
 	] as const) {
-		const value = oneValue(parsed, option);
+		const value = fields[field];
 		if (value === undefined) continue;
 		const json = parseJsonObject(value, option);
 		if (json instanceof Error) return json;
@@ -301,32 +227,23 @@ function parseJsonObject(value: string, option: string): Record<string, unknown>
  * would refuse them, so the operator reads one message here instead of a
  * rejected preview.
  */
-function kindFieldsFromArgs(parsed: ParsedAuthoringArgs): KindFields | Error {
-	const kindValue = oneValue(parsed, "--kind") ?? "command";
-	if (!(DECLARED_CHECK_KINDS as ReadonlyArray<string>).includes(kindValue)) {
-		return new Error(`--kind must be one of ${DECLARED_CHECK_KINDS.join(", ")}`);
-	}
-	const kind = kindValue as DeclaredCheckKind;
-	const reference = oneValue(parsed, "--reference");
-	const toleranceValue = oneValue(parsed, "--tolerance");
-	const budgetValue = oneValue(parsed, "--budget");
-	const budgetRelative = oneValue(parsed, "--budget-relative");
-	const baseline = oneValue(parsed, "--baseline");
-	const reproduceOptions = REPRODUCE_OPTIONS.filter((option) => oneValue(parsed, option) !== undefined);
-	const browserOptions = BROWSER_OPTIONS.filter((option) => oneValue(parsed, option) !== undefined);
+function kindFieldsFromArgs(fields: CheckFields): KindFields | Error {
+	const kind = fields.kind ?? "command";
+	const reference = fields.reference;
+	const toleranceValue = fields.tolerance;
+	const budgetValue = fields.budget;
+	const budgetRelative = fields["budget-relative"];
+	const baseline = fields.baseline;
+	const reproduceFields = given(fields, REPRODUCE_FIELDS);
+	const browserFields = given(fields, BROWSER_FIELDS);
 	if (kind === "browser") {
-		const stray = [
-			...reproduceOptions,
-			...(["--reference", "--tolerance", "--budget", "--budget-relative", "--baseline"] as const).filter(
-				(option) => oneValue(parsed, option) !== undefined,
-			),
-		];
-		if (stray.length > 0) return new Error(`${stray.join(", ")} do not belong to --kind browser`);
-		const url = oneValue(parsed, "--url");
+		const stray = given(fields, [...REPRODUCE_FIELDS, "reference", "tolerance", "budget", "budget-relative", "baseline"]);
+		if (stray !== "") return new Error(`${stray} do not belong to --kind browser`);
+		const url = fields.url;
 		if (url === undefined) return new Error("--url is required for --kind browser");
-		const ready = oneValue(parsed, "--ready");
-		const steps = oneValue(parsed, "--steps");
-		const assert = oneValue(parsed, "--assert");
+		const ready = fields.ready;
+		const steps = fields.steps;
+		const assert = fields.assert;
 		const assertions = assert === undefined ? undefined : tags(assert);
 		if (
 			assertions !== undefined &&
@@ -343,27 +260,18 @@ function kindFieldsFromArgs(parsed: ParsedAuthoringArgs): KindFields | Error {
 			},
 		};
 	}
-	if (browserOptions.length > 0) return new Error(`${browserOptions.join(", ")} belong to --kind browser`);
+	if (browserFields !== "") return new Error(`${browserFields} belong to --kind browser`);
 	if (kind === "reproduce") {
 		if (budgetValue !== undefined || budgetRelative !== undefined || baseline !== undefined) {
 			return new Error("--budget, --budget-relative, and --baseline belong to --kind perf-budget");
 		}
-		const reproduce = reproduceFromArgs(parsed);
+		const reproduce = reproduceFromArgs(fields);
 		return reproduce instanceof Error ? reproduce : { kind, reproduce };
 	}
-	if (reproduceOptions.length > 0) return new Error(`${reproduceOptions.join(", ")} belong to --kind reproduce`);
+	if (reproduceFields !== "") return new Error(`${reproduceFields} belong to --kind reproduce`);
 	if (kind === "command") {
-		const stray = [
-			["--reference", reference],
-			["--tolerance", toleranceValue],
-			["--budget", budgetValue],
-			["--budget-relative", budgetRelative],
-			["--baseline", baseline],
-		].filter(([, value]) => value !== undefined);
-		if (stray.length > 0)
-			return new Error(
-				`${stray.map(([name]) => name).join(", ")} require --kind numeric-compare, perf-budget, or reproduce`,
-			);
+		const stray = given(fields, ["reference", "tolerance", "budget", "budget-relative", "baseline"]);
+		if (stray !== "") return new Error(`${stray} require --kind numeric-compare, perf-budget, or reproduce`);
 		return {};
 	}
 	if (kind === "numeric-compare") {
@@ -384,9 +292,7 @@ function kindFieldsFromArgs(parsed: ParsedAuthoringArgs): KindFields | Error {
 	}
 	if (budgetValue !== undefined) {
 		if (toleranceValue !== undefined) return new Error("use --budget-relative for headroom over --budget");
-		const duration = parseDuration(budgetValue, { bareUnit: "s" });
-		if (!duration.ok) return new Error(`--budget: ${duration.message}`);
-		const budget: NonNullable<KindFields["perf"]>["budget"] = { wallTimeMs: duration.ms };
+		const budget: NonNullable<KindFields["perf"]>["budget"] = { wallTimeMs: budgetValue };
 		if (budgetRelative !== undefined) {
 			const relative = Number(budgetRelative);
 			if (!Number.isFinite(relative) || relative < 0) return new Error("--budget-relative must be a non-negative number");
@@ -409,103 +315,45 @@ function kindFieldsFromArgs(parsed: ParsedAuthoringArgs): KindFields | Error {
 	return { kind, perf };
 }
 
-function requiredValue(parsed: ParsedAuthoringArgs, option: string): string | Error {
-	const value = oneValue(parsed, option);
-	return value === undefined || value.length === 0 ? new Error(`${option} is required`) : value;
-}
-
-function authorRevisions(parsed: ParsedAuthoringArgs): VerifierRevision[] | Error {
-	const revisions: VerifierRevision[] = [];
-	for (const id of parsed.values.get("--exclude") ?? []) revisions.push({ kind: "remove", id });
-	for (const rename of parsed.values.get("--rename") ?? []) {
-		const separator = rename.indexOf("=");
-		if (separator <= 0 || separator === rename.length - 1) {
-			return new Error("--rename must use <old>=<new>");
-		}
-		revisions.push({ kind: "rename", id: rename.slice(0, separator), newId: rename.slice(separator + 1) });
-	}
-	return revisions;
-}
-
-function addRevision(parsed: ParsedAuthoringArgs): VerifierRevision | Error {
-	const id = requiredValue(parsed, "--id");
-	if (id instanceof Error) return id;
-	const description = requiredValue(parsed, "--description");
-	if (description instanceof Error) return description;
-	const command = parseCommand(oneValue(parsed, "--command"));
+function addRevision(
+	fields: CommandFlags<ReturnType<typeof addSpec>>,
+): Extract<VerifierRevision, { kind: "add" }> | Error {
+	const command = parseCommand(fields.command);
 	if (command instanceof Error) return command;
-	const timeoutMs = parseTimeout(oneValue(parsed, "--timeout"));
-	if (timeoutMs instanceof Error) return timeoutMs;
-	const kindFields = kindFieldsFromArgs(parsed);
+	const kindFields = kindFieldsFromArgs(fields);
 	if (kindFields instanceof Error) return kindFields;
-	const cwd = checkCwd(parsed);
-	if (cwd instanceof Error) return cwd;
 	return {
 		kind: "add",
 		check: {
-			id,
-			description,
+			id: fields.id,
+			description: fields.description,
 			command,
-			cwd: cwd ?? ".",
-			timeoutMs,
-			tags: tags(oneValue(parsed, "--tags")),
+			cwd: fields["check-cwd"] ?? ".",
+			timeoutMs: fields.timeout ?? SAFE_EXEC_DEFAULT_TIMEOUT_MS,
+			tags: tags(fields.tags),
 			...kindFields,
 		},
 	};
 }
 
-function editRevision(parsed: ParsedAuthoringArgs): VerifierRevision | Error {
-	const id = parsed.positional[1];
-	if (id === undefined) return new Error("edit requires a check ID");
+function editRevision(id: string, fields: CheckFields): VerifierRevision | Error {
 	const changes: Extract<VerifierRevision, { kind: "edit" }>["changes"] = {};
-	const description = oneValue(parsed, "--description");
-	if (description !== undefined) changes.description = description;
-	const commandValue = oneValue(parsed, "--command");
-	if (commandValue !== undefined) {
-		const command = parseCommand(commandValue);
+	if (fields.description !== undefined) changes.description = fields.description;
+	if (fields.command !== undefined) {
+		const command = parseCommand(fields.command);
 		if (command instanceof Error) return command;
 		changes.command = command;
 	}
-	const cwd = checkCwd(parsed);
-	if (cwd instanceof Error) return cwd;
-	if (cwd !== undefined) changes.cwd = cwd;
-	const timeoutValue = oneValue(parsed, "--timeout");
-	if (timeoutValue !== undefined) {
-		const timeoutMs = parseTimeout(timeoutValue);
-		if (timeoutMs instanceof Error) return timeoutMs;
-		changes.timeoutMs = timeoutMs;
-	}
-	const tagValue = oneValue(parsed, "--tags");
-	if (tagValue !== undefined) changes.tags = tags(tagValue);
-	if (oneValue(parsed, "--kind") !== undefined) {
-		const kindFields = kindFieldsFromArgs(parsed);
+	if (fields["check-cwd"] !== undefined) changes.cwd = fields["check-cwd"];
+	if (fields.timeout !== undefined) changes.timeoutMs = fields.timeout;
+	if (fields.tags !== undefined) changes.tags = tags(fields.tags);
+	if (fields.kind !== undefined) {
+		const kindFields = kindFieldsFromArgs(fields);
 		if (kindFields instanceof Error) return kindFields;
-		changes.kind = kindFields.kind ?? "command";
-		if (kindFields.numeric !== undefined) changes.numeric = kindFields.numeric;
-		if (kindFields.perf !== undefined) changes.perf = kindFields.perf;
-		if (kindFields.reproduce !== undefined) changes.reproduce = kindFields.reproduce;
-		if (kindFields.browser !== undefined) changes.browser = kindFields.browser;
+		Object.assign(changes, { kind: "command" }, kindFields);
 	}
 	if (Object.keys(changes).length === 0) return new Error("edit requires at least one changed field");
 	return { kind: "edit", id, changes };
-}
-
-function mutationRevision(parsed: ParsedAuthoringArgs): VerifierRevision | Error {
-	const command = parsed.positional[0];
-	if (command === "add") return addRevision(parsed);
-	if (command === "edit") return editRevision(parsed);
-	if (command === "rename") {
-		const id = parsed.positional[1];
-		const newId = parsed.positional[2];
-		if (id === undefined || newId === undefined) return new Error("rename requires <old> and <new> IDs");
-		return { kind: "rename", id, newId };
-	}
-	if (command === "remove") {
-		const id = parsed.positional[1];
-		if (id === undefined) return new Error("remove requires a check ID");
-		return { kind: "remove", id };
-	}
-	return new Error(`unknown verifiers command: ${command ?? "(none)"}`);
 }
 
 /**
@@ -540,23 +388,22 @@ function printDryRun(id: string, result: Awaited<ReturnType<typeof verifyTool.ru
 }
 
 async function executeWorkflow(
-	parsed: ParsedAuthoringArgs,
-	options: { includeProposals: boolean; revisions: VerifierRevision[] },
+	yes: boolean,
+	options: { includeProposals: boolean; revisions: VerifierRevision[]; dryRun?: readonly string[] },
 ): Promise<number> {
 	let printedPreview = false;
-	const dryRunCheckIds = parsed.values.get("--dry-run") ?? [];
 	const result = await runVerifierAuthoringWorkflow({
 		includeProposals: options.includeProposals,
 		initialRevisions: options.revisions,
 		runCheck: dryRunCheck,
-		confirmed: parsed.yes,
+		confirmed: yes,
 		decide(context) {
 			process.stdout.write(`${context.preview}\n`);
 			printedPreview = true;
-			if (!parsed.yes || (context.draft.checks.length === 0 && options.revisions.length === 0)) {
+			if (!yes || (context.draft.checks.length === 0 && options.revisions.length === 0)) {
 				return { kind: "reject" };
 			}
-			return { kind: "confirm", dryRunCheckIds };
+			return { kind: "confirm", dryRunCheckIds: [...(options.dryRun ?? [])] };
 		},
 	});
 	if (result.status === "invalid") {
@@ -568,7 +415,7 @@ async function executeWorkflow(
 		return 1;
 	}
 	if (result.status === "rejected") {
-		if (!parsed.yes) {
+		if (!yes) {
 			process.stdout.write("Review complete. Nothing changed; rerun the same command with --yes to write this preview.\n");
 		} else {
 			process.stdout.write(
@@ -583,12 +430,11 @@ async function executeWorkflow(
 	return code;
 }
 
-async function baselineCommand(id: string | undefined, json: boolean): Promise<number> {
+async function baselineCommand(id: string, json: boolean): Promise<number> {
 	const fail = (slug: ErrorSlug, message: string, code: number): number => {
 		writeCliFailure({ path: ["verifiers", "baseline"], slug, message, json });
 		return code;
 	};
-	if (id === undefined) return fail("usage", "baseline requires a check ID", 2);
 	const catalogRoot = pancodeProjectRoot(process.cwd(), "verifiers.yaml");
 	const loaded = loadProjectVerifierCatalog(catalogRoot);
 	if (!loaded.ok) return fail("not_configured", `production catalog parser rejected ${loaded.reason}`, 1);
@@ -668,52 +514,70 @@ function validateCommand(json: boolean): number {
 }
 
 export async function runVerifiersCommand(argv: string[]): Promise<number> {
-	// Routed before the authoring parser so the fixed read stays exactly fixed. No
-	// authoring flag can reach it, and no flag it does not name can be spent on it.
-	if (argv[0] === "inspect") return runVerifiersInspect(argv.slice(1));
-	const parsed = parseAuthoringArgs(argv);
-	const command = parsed.positional[0];
-	const known = ["discover", "validate", "baseline", "dry-run", "author", "add", "edit", "rename", "remove"];
-	const path = command !== undefined && known.includes(command) ? ["verifiers", command] : ["verifiers"];
-	const usage = (message: string, slug: ErrorSlug = "usage"): number => {
-		// One diagnostic and a pointer to help, never the whole page (C3).
-		writeCliFailure({ path, slug, message, json: parsed.json });
-		return 2;
-	};
-	if (parsed.error !== undefined) return usage(parsed.error, parsed.errorSlug);
-	if (parsed.help) {
+	const [verb, ...args] = argv;
+	if (verb === undefined || helpRequested(argv)) {
 		process.stdout.write(HELP);
-		return 0;
+		return EXIT_CODES.success;
 	}
-	if (command === undefined) {
-		if (parsed.json) return usage("name a subcommand");
-		process.stdout.write(HELP);
-		return 0;
+	const read = <const P extends string>(path: P) => readCommand(leafSpec(verifierLeaves, path), args, HELP);
+	switch (verb) {
+		case "inspect": {
+			const command = read("verifiers inspect");
+			if (typeof command === "number") return command;
+			process.stdout.write(`${JSON.stringify(verifiersInspectSnapshot(), null, 2)}\n`);
+			return EXIT_CODES.success;
+		}
+		case "discover":
+		case "validate": {
+			const command = read(`verifiers ${verb}`);
+			if (typeof command === "number") return command;
+			const { json = false } = command.flags;
+			return verb === "discover" ? discoverCommand(json) : validateCommand(json);
+		}
+		case "baseline":
+		case "dry-run": {
+			const command = read(`verifiers ${verb}`);
+			if (typeof command === "number") return command;
+			const [id] = command.positional;
+			const { json = false } = command.flags;
+			return verb === "baseline" ? baselineCommand(id, json) : printDryRun(id, await dryRunCheck(id), json);
+		}
+		case "author": {
+			const command = read("verifiers author");
+			if (typeof command === "number") return command;
+			const { exclude = [], rename = [], "dry-run": dryRun, yes = false } = command.flags;
+			const revisions: VerifierRevision[] = exclude.map((id) => ({ kind: "remove", id }));
+			for (const pair of rename) {
+				const separator = pair.indexOf("=");
+				if (separator <= 0 || separator === pair.length - 1) return command.usageError("--rename must use <old>=<new>");
+				revisions.push({ kind: "rename", id: pair.slice(0, separator), newId: pair.slice(separator + 1) });
+			}
+			return executeWorkflow(yes, { includeProposals: true, revisions, ...(dryRun !== undefined ? { dryRun } : {}) });
+		}
+		case "add":
+		case "edit": {
+			const command = verb === "add" ? readCommand(addSpec(), args, HELP) : readCommand(editSpec(), args, HELP);
+			if (typeof command === "number") return command;
+			const [id] = command.positional;
+			const revision = "id" in command.flags ? addRevision(command.flags) : editRevision(id as string, command.flags);
+			if (revision instanceof Error) return command.usageError(revision.message);
+			return executeWorkflow(command.flags.yes === true, { includeProposals: false, revisions: [revision] });
+		}
+		case "rename": {
+			const command = read("verifiers rename");
+			if (typeof command === "number") return command;
+			const [id, newId] = command.positional;
+			const revisions: VerifierRevision[] = [{ kind: "rename", id, newId }];
+			return executeWorkflow(command.flags.yes === true, { includeProposals: false, revisions });
+		}
+		case "remove": {
+			const command = read("verifiers remove");
+			if (typeof command === "number") return command;
+			const revisions: VerifierRevision[] = [{ kind: "remove", id: command.positional[0] }];
+			return executeWorkflow(command.flags.yes === true, { includeProposals: false, revisions });
+		}
 	}
-	// The authoring workflow prints a preview for review and has no document form, so --json there is refused
-	// rather than ignored (C5).
-	if (parsed.json && !["discover", "validate", "baseline", "dry-run"].includes(command))
-		return usage(
-			`--json is not supported by verifiers ${known.includes(command) ? command : "<command>"}`,
-			"unknown_flag",
-		);
-	if (command === "discover") return discoverCommand(parsed.json);
-	if (command === "validate") return validateCommand(parsed.json);
-	if (command === "baseline") return baselineCommand(parsed.positional[1], parsed.json);
-	if (command === "dry-run") {
-		const id = parsed.positional[1];
-		if (id === undefined) return usage("dry-run requires a check ID");
-		return printDryRun(id, await dryRunCheck(id), parsed.json);
-	}
-	if (command === "author") {
-		const revisions = authorRevisions(parsed);
-		if (revisions instanceof Error) return usage(revisions.message);
-		return executeWorkflow(parsed, { includeProposals: true, revisions });
-	}
-	if (["add", "edit", "rename", "remove"].includes(command)) {
-		const revision = mutationRevision(parsed);
-		if (revision instanceof Error) return usage(revision.message);
-		return executeWorkflow(parsed, { includeProposals: false, revisions: [revision] });
-	}
-	return usage(`unknown verifiers command: ${command}`, "unknown_command");
+	const message = `unknown verifiers command: ${verb}`;
+	writeCliFailure({ path: ["verifiers"], slug: "unknown_command", message, json: argv.includes("--json") });
+	return EXIT_CODES.notStarted;
 }

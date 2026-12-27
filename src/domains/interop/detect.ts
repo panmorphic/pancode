@@ -189,11 +189,6 @@ function interopFingerprint(kind: InteropAgentKind, facts: InteropAgentFacts): s
 	return `sha256:${sha256Hex(parts.join("\0"))}`;
 }
 
-function countBy<T>(values: ReadonlyArray<T> | undefined, match: T | undefined): number {
-	if (values === undefined || match === undefined) return 0;
-	return values.filter((value) => value === match).length;
-}
-
 function detected(facts: InteropAgentFacts): boolean {
 	return (
 		facts.presence === "present" || facts.installDir !== undefined || facts.skillCount > 0 || facts.projectArtifacts > 0
@@ -243,8 +238,9 @@ export async function detectInteropAgents(
 			...(resolved.binary !== undefined ? { binary: resolved.binary } : {}),
 			...(installDir !== undefined ? { installDir } : {}),
 			...(kind.acp !== undefined ? { adapter: adapterPresence(kind, cwd, resolved.presence) } : {}),
-			skillCount: countBy(input.skillSources, kind.skillSource),
-			projectArtifacts: countBy(input.artifactProviders, kind.adoptionProvider),
+			skillCount: input.skillSources?.filter((source) => source === kind.skillSource).length ?? 0,
+			// Only the inventory below counts them.
+			projectArtifacts: 0,
 		};
 		if (resolved.binary !== undefined) {
 			const version =

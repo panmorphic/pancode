@@ -4,7 +4,10 @@ import { existsSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { playbookCommandsPath } from "../domains/agents/index.js";
-import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { jsonDocument } from "./lib/json-out.js";
+import { leaves as playbookLeaves } from "./specs/playbook.js";
 import { discoverDeclaredProjectCommands } from "./verifier-authoring.js";
 
 function quoted(value: string): string {
@@ -12,28 +15,10 @@ function quoted(value: string): string {
 }
 
 export function runPlaybookCommands(argv: ReadonlyArray<string>): number {
-	const json = argv.includes("--json");
-	const args = argv.filter((arg) => arg !== "--json");
-	if (args.length !== 1 || args[0] !== "init") {
-		const stray = args.find((arg) => arg.startsWith("-"));
-		writeCliFailure({
-			path: ["playbook", "commands", ...(args[0] === "init" ? ["init"] : [])],
-			slug: stray !== undefined ? "unknown_flag" : "usage",
-			message: stray !== undefined ? `unknown flag: ${stray}` : "the only commands verb is init",
-			json,
-		});
-		return 2;
-	}
+	const command = readCommand(leafSpec(playbookLeaves, "playbook commands"), argv);
+	if (typeof command === "number") return command;
 	const destination = playbookCommandsPath(process.cwd());
-	if (existsSync(destination)) {
-		writeCliFailure({
-			path: ["playbook", "commands", "init"],
-			slug: "io",
-			message: `destination already exists: ${destination}`,
-			json,
-		});
-		return 2;
-	}
+	if (existsSync(destination)) return command.usageError(`destination already exists: ${destination}`, "io");
 	const entries = discoverDeclaredProjectCommands(process.cwd());
 	const lines = [
 		"# Draft playbook command registry.",
@@ -51,6 +36,8 @@ export function runPlaybookCommands(argv: ReadonlyArray<string>): number {
 	}
 	makeDirectorySync(dirname(destination));
 	writeFileSync(destination, `${lines.join("\n")}\n`, { flag: "wx" });
-	process.stdout.write(json ? `${JSON.stringify(jsonDocument({ path: destination }))}\n` : `${destination}\n`);
+	process.stdout.write(
+		command.flags.json ? `${JSON.stringify(jsonDocument({ path: destination }))}\n` : `${destination}\n`,
+	);
 	return 0;
 }

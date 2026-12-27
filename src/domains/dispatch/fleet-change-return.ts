@@ -29,7 +29,6 @@ import {
 import {
 	type DeliveryFaultHook,
 	type HomeDeliveryIo,
-	type HomeDeliveryRecord,
 	homeDeliveryPaths,
 	readHomeDeliveryRecord,
 	readHomeReceiptPrivateKeyPem,
@@ -38,7 +37,6 @@ import {
 	unwrapHomeToken,
 	updateHomeDeliveryRecord,
 } from "./delivery-state.js";
-import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
 
@@ -381,20 +379,16 @@ export async function importStagedFleetChanges(input: ImportStagedFleetChangesIn
 		updateHomeDeliveryRecord(
 			input.stateDir,
 			input.runId,
-			(current) => {
-				const next: HomeDeliveryRecord = {
-					...current,
-					work: {
-						...current.work,
-						intentRef: "apply-intent.json",
-						state: reconciled.phase,
-						unaccountedWork: imported.unaccountedWork,
-						unreturnedCount: imported.unreturned.length,
-					},
-				};
-				const { snapshot } = syncDeliveryStatusSnapshot(next);
-				return { ...next, status: snapshot };
-			},
+			(current) => ({
+				...current,
+				work: {
+					...current.work,
+					intentRef: "apply-intent.json",
+					state: reconciled.phase,
+					unaccountedWork: imported.unaccountedWork,
+					unreturnedCount: imported.unreturned.length,
+				},
+			}),
 			{
 				...(input.io !== undefined ? { io: input.io } : {}),
 				...(input.fault !== undefined ? { fault: input.fault } : {}),

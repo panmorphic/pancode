@@ -277,7 +277,7 @@ ledger, so resume and `context(scope="recall")` still reach them. After
 writing it PanCode does what it does after a native compaction: the
 `on_compaction` hook and the api 2 `compaction_end` observation fire with
 trigger `step`, the checkpoint carries the loaded skills' verified text and the
-continuity payload, which are sent again right after the summary, and memory
+newest `self_compact` note, which are sent again right after the summary, and memory
 restores into the turn's tail. When a loaded skill cannot be carried that way,
 the turn keeps the full history instead. A step turn that was cancelled, that failed, or that the loop guard
 or the tool budget stopped before its step ended leaves no state summary, and

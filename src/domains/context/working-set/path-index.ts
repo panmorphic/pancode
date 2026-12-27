@@ -4,7 +4,7 @@
  * What the session has observed about which files.
  *
  * One pass over the active-path entries produces one `PathObservation` per
- * tool result (and per `fileEntry`) that names a path: which file, which line
+ * tool result that names a path: which file, which line
  * range, which paths a listing surfaced, whether the call failed, and where in
  * the turn sequence it sits. The structural policy reads it to answer the four
  * questions its rules ask ("was this file written after I read it", "did a
@@ -74,7 +74,7 @@ export function covers(later: PathRange | null, earlier: PathRange | null): bool
 }
 
 export interface PathObservation {
-	/** The evictable unit: the tool_result entry, or the fileEntry entry for write/edit evidence. */
+	/** The evictable unit: the tool_result entry. */
 	ref: WorkingSetRef;
 	toolCallId: string | null;
 	toolName: string;
@@ -97,7 +97,7 @@ export interface PathObservation {
 	isError: boolean;
 	/** The safety rails refused the call: no observation happened, and it resolves nothing. */
 	isBlocked: boolean;
-	/** Turn starts (user message, bashExecution, branchSummary) strictly before this entry. */
+	/** Turn starts (user message, bashExecution) strictly before this entry. */
 	turnIndex: number;
 	/** Index in the entries array this index was built from. */
 	entryIndex: number;
@@ -368,12 +368,6 @@ function shouldParseSurfaced(op: PathOp, args: Record<string, unknown> | null, i
 	return verb !== null && LISTING_COMMANDS.has(verb);
 }
 
-function fileEntryOp(operation: "read" | "write" | "edit" | "create" | "delete"): PathOp {
-	if (operation === "read") return "read";
-	if (operation === "edit") return "edit";
-	return "write";
-}
-
 function resultDetails(obj: Record<string, unknown> | null): Record<string, unknown> | null {
 	const result = obj?.result;
 	return isRecord(result) && isRecord(result.details) ? result.details : null;
@@ -492,22 +486,7 @@ export function createPathIndexBuilder(options?: PathIndexOptions): PathIndexBui
 			if (entry === undefined) continue;
 			turnIndexOf.set(entry.turnId, turnIndex);
 			const entryObservations: PathObservation[] = [];
-			if (entry.kind === "fileEntry") {
-				entryObservations.push({
-					ref: { entry: entry.turnId },
-					toolCallId: null,
-					toolName: "fileEntry",
-					op: fileEntryOp(entry.operation),
-					path: canonicalize(entry.path, cwd),
-					range: null,
-					surfaced: [],
-					isError: false,
-					isBlocked: false,
-					turnIndex,
-					entryIndex,
-					argsKey: "",
-				});
-			} else if (entry.kind === "message" && entry.role === "tool_result") {
+			if (entry.kind === "message" && entry.role === "tool_result") {
 				const expanded = expandChainMessages([entry]);
 				const members: ChainMember[] | null = expanded.length > 1 ? [] : null;
 				for (const child of expanded) {

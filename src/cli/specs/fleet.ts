@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
+import { MAX_TIMER_DELAY_MS } from "../../core/timers.js";
+import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["fleet"],
@@ -8,47 +9,72 @@ export const spec = defineCommandSpec({
 	hidden: false,
 });
 
+const HOST_FLAGS = {
+	host: { kind: "value", value: "SSH alias or address" },
+	user: { kind: "value", value: "name" },
+	port: { kind: "count", value: "number" },
+	"identity-file": { kind: "value", value: "path", type: "path" },
+	entry: { kind: "value", value: "worker command" },
+	"version-command": { kind: "value", value: "command" },
+	labels: { kind: "value", value: "comma-separated labels" },
+	"max-workers": { kind: "count", value: "number" },
+} as const;
+
 export const leaves = [
 	defineCommandSpec({
 		path: ["fleet", "admission"],
 		summary: "show the dispatch admission gate, or drain or open it",
 		hidden: false,
-		usage: "fleet admission [status|drain|open] [--json]",
+		positionals: [{ choices: ["status", "drain", "open"], optional: true }],
+		flags: { json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["fleet", "cancel"],
 		summary: "cancel one running worker run, or a whole fleet root, from any terminal",
 		hidden: false,
-		usage: "fleet cancel <runId|fleetRootId> [--json] [--reason <text>]",
+		positionals: [{ name: "runId|fleetRootId" }],
+		flags: { json: { kind: "boolean" }, reason: { kind: "value", value: "text" } },
 		exit: { codes: [0, 1, 2, 75] },
 	}),
 	defineCommandSpec({
 		path: ["fleet", "capacity"],
 		summary: "say from cached observations whether a workload would fit, without starting it",
 		hidden: false,
-		usage:
-			"fleet capacity [--workers <n>] [--disk <size>] [--memory <size>] [--cpus <n>] [--gpus <n>] [--vram <size>] [--path <dir>] [--host <id>] [--route <connection/model>] [--json]",
+		flags: {
+			workers: { kind: "count" },
+			disk: { kind: "value", value: "size" },
+			memory: { kind: "value", value: "size" },
+			cpus: { kind: "count" },
+			gpus: { kind: "count" },
+			vram: { kind: "value", value: "size" },
+			path: { kind: "value", value: "dir", type: "path" },
+			host: { kind: "value", value: "id" },
+			route: { kind: "value", value: "connection/model" },
+			json: { kind: "boolean" },
+		},
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "code-steps"],
 		summary: "list the deterministic code steps one fleet root ran",
 		hidden: false,
-		usage: "fleet code-steps <rootId> [--json]",
+		positionals: [{ name: "rootId" }],
+		flags: { json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "decisions"],
 		summary: "emit a bounded window of sealed review and compete gate verdicts",
 		hidden: false,
-		usage: "fleet decisions --json [--all]",
+		flags: { json: { kind: "boolean", required: true }, all: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "events"],
 		summary: "print a fleet run's live event journal",
 		hidden: false,
-		usage: "fleet events <fleetRootId> [--follow] [--json] [--all]",
+		positionals: [{ name: "fleetRootId" }],
+		flags: { follow: { kind: "boolean" }, json: { kind: "boolean" }, all: { kind: "boolean" } },
 		effects: ["read"],
 		longRunning: true,
 	}),
@@ -56,53 +82,68 @@ export const leaves = [
 		path: ["fleet", "land"],
 		summary: "list, preview or land task branches finished runs kept",
 		hidden: false,
-		usage: "fleet land [<run>] [options]",
+		positionals: [{ name: "run", optional: true }],
+		flags: {
+			yes: { kind: "boolean" },
+			squash: { kind: "boolean" },
+			message: { kind: "value", value: "text" },
+			keep: { kind: "boolean" },
+			discard: { kind: "boolean", conflicts: ["--squash", "--message", "--keep", "--json"] },
+			plan: { kind: "value", value: "id" },
+			json: { kind: "boolean" },
+		},
 	}),
 	defineCommandSpec({
 		path: ["fleet", "list"],
 		summary: "list this project's fleet roots, newest first, with each one's state",
 		hidden: false,
-		usage: "fleet list [--all-projects] [--limit N] [--json]",
+		flags: { "all-projects": { kind: "boolean" }, limit: { kind: "count", max: 64 }, json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts"],
 		summary: "manage SSH worker hosts and project verification",
 		hidden: false,
-		usage: "fleet hosts setup|add|discover|install|programs|list|remove|test",
+		positionals: [{ choices: ["setup", "add", "discover", "install", "programs", "list", "remove", "test"] }],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts", "add"],
 		summary: "",
 		hidden: false,
-		usage:
-			"fleet hosts add <id> --host <SSH alias or address> [--user <name>] [--port <number>] [--identity-file <path>] [--entry <worker command>] [--version-command <command>] [--labels <comma-separated labels>] [--max-workers <number>] [--test] [--record]",
+		positionals: [{ name: "id" }],
+		flags: {
+			...HOST_FLAGS,
+			host: { ...HOST_FLAGS.host, required: true },
+			test: { kind: "boolean" },
+			record: { kind: "boolean" },
+		},
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts", "discover"],
 		summary: "list your own computers from Tailscale and SSH config",
 		hidden: false,
-		usage: "fleet hosts discover [--json]",
+		flags: { json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts", "install"],
 		summary: "preview a user-level install of this exact client; --yes executes",
 		hidden: false,
-		usage: "fleet hosts install <id> [--yes]",
+		positionals: [{ name: "id" }],
+		flags: { yes: { kind: "boolean" } },
 		effects: ["read", "write-local", "network"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts", "list"],
-		summary: "show recorded readiness for this project and check age",
+		summary: "show recorded readiness, check age and runs that still need the host",
 		hidden: false,
-		usage: "fleet hosts list [--json]",
+		flags: { json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts", "remove"],
 		summary: "remove a host without deleting remote files",
 		hidden: false,
-		usage: "fleet hosts remove <id>",
+		positionals: [{ name: "id" }],
 		effects: ["write-local", "destructive"],
 	}),
 	defineCommandSpec({
@@ -110,13 +151,15 @@ export const leaves = [
 		summary:
 			"add the host when --host is given, install this exact build when the host lacks it (preview without --yes), and record the check",
 		hidden: false,
-		usage: "fleet hosts setup <id> | --all [--host <SSH alias or address> [add flags]] [--yes]",
+		positionals: [{ name: "id", optional: true }],
+		flags: { all: { kind: "boolean", required: true, conflicts: ["<id>"] }, ...HOST_FLAGS, yes: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts", "test"],
 		summary: "probe without remote writes; --record updates local eligibility",
 		hidden: false,
-		usage: "fleet hosts test <id> [--record] [--json]",
+		positionals: [{ name: "id" }],
+		flags: { record: { kind: "boolean" }, json: { kind: "boolean" } },
 		effects: ["read", "write-local", "network"],
 	}),
 	defineCommandSpec({
@@ -124,15 +167,27 @@ export const leaves = [
 		summary:
 			"preview a user-level remote install of asciinema, copilot-sdk or claude-sdk pinned by the host's PanCode; --yes executes",
 		hidden: false,
-		usage: "fleet hosts programs install <id> <program> [--yes]",
+		positionals: [{ name: "id" }, { name: "program" }],
+		flags: { yes: { kind: "boolean" } },
 		effects: ["read", "write-local", "network"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "run"],
 		summary: "preflight and execute a playbook",
 		hidden: false,
-		usage:
-			"fleet run <playbook> [task] [--var k=v ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--route <role=target> ...] [--detach]",
+		positionals: [{ name: "playbook" }, { name: "task", optional: true }],
+		flags: {
+			var: { kind: "value", value: "k=v", freeText: true, repeatable: true },
+			resume: { kind: "value", value: "runId" },
+			"output-format": { kind: "value", choices: ["text", "json", "stream-json"] },
+			cwd: { kind: "value", value: "dir", type: "path" },
+			timeout: { kind: "duration", bareUnit: "s", max: MAX_TIMER_DELAY_MS },
+			"max-cost-usd": { kind: "value", value: "usd", type: "number" },
+			route: { kind: "value", value: "role=target", repeatable: true },
+			detach: { kind: "boolean" },
+			/** What `--detach` starts its background process with. */
+			"detached-root": { kind: "value", hidden: true, conflicts: ["--detach"] },
+		},
 		effects: ["read", "write-local", "network", "model"],
 		outputs: [
 			{ format: "text" },
@@ -147,42 +202,61 @@ export const leaves = [
 		path: ["fleet", "status"],
 		summary: "show running, retrying, and total dispatch state",
 		hidden: false,
-		usage: "fleet status [--json] [--all]",
+		flags: { json: { kind: "boolean" }, all: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "stop"],
 		summary: "stop a fleet root so it stays resumable with fleet run --resume",
 		hidden: false,
-		usage: "fleet stop <fleetRootId> [--json] [--reason <text>]",
+		positionals: [{ name: "fleetRootId" }],
+		flags: { json: { kind: "boolean" }, reason: { kind: "value", value: "text" } },
 		exit: { codes: [0, 1, 2, 75] },
 	}),
 	defineCommandSpec({
 		path: ["fleet", "transfer"],
 		summary: "copy a file or directory between this machine and a host, or host to host directly",
 		hidden: false,
-		usage: "fleet transfer <from> <to> [--json]",
+		positionals: [{ name: "from" }, { name: "to" }],
+		flags: { json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["fleet", "verify"],
 		summary: "re-verify one run's sealed scope now and print its trust state",
 		hidden: false,
-		usage: "fleet verify <runId|fleetRootId> [--json] [--exit-code]",
+		positionals: [{ name: "runId|fleetRootId" }],
+		flags: { json: { kind: "boolean" }, "exit-code": { kind: "boolean" } },
 		exit: { codes: [0, 1, 2, 75], exitCodeMap: { verified: 0, failed: 1, unavailable: 1, pending: 75 } },
 	}),
 	defineCommandSpec({
 		path: ["fleet", "view"],
 		summary: "read one run's ledger entry, event journal, and run record, or list a fleet root's steps",
 		hidden: false,
-		usage:
-			"fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--collective [<collectiveId>]] [--follow | --json] [--all]",
+		positionals: [{ name: "runId|fleetRootId|ledgerId[:collectiveId]" }],
+		flags: {
+			collective: { kind: "value", value: "collectiveId", bare: true, pattern: /^c[1-9][0-9]*$/u },
+			follow: { kind: "boolean", conflicts: ["--json"] },
+			json: { kind: "boolean" },
+			all: { kind: "boolean" },
+			/** What PanTerm tabs and boards open the view with. */
+			"task-board": { kind: "boolean", hidden: true },
+			"agents-board": { kind: "boolean", hidden: true },
+			"panterm-lane": { kind: "boolean", hidden: true },
+			"close-after-run": { kind: "boolean", hidden: true },
+			"parent-tab": { kind: "value", hidden: true },
+			"config-dir": { kind: "value", hidden: true },
+			"data-dir": { kind: "value", hidden: true },
+			"state-dir": { kind: "value", hidden: true },
+			"cache-dir": { kind: "value", hidden: true },
+		},
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["fleet", "wait"],
 		summary: "wait for a fleet root to seal and print its fleet result",
 		hidden: false,
-		usage: "fleet wait <fleetRootId> [--timeout <duration>] [--json]",
+		positionals: [{ name: "fleetRootId" }],
+		flags: { timeout: { kind: "duration", bareUnit: "s" }, json: { kind: "boolean" } },
 		effects: ["read"],
 		outputs: [{ format: "text" }, { format: "json", schema: "fleet-result" }],
 		exit: { codes: [0, 1, 2, 4, 75, 124, 129, 130, 141, 143] },
@@ -190,18 +264,3 @@ export const leaves = [
 		successMeans: "allChildrenPassed",
 	}),
 ] as const;
-
-export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
-	{
-		path: ["fleet", "land"],
-		flags: [
-			{ name: "--yes", value: "boolean" },
-			{ name: "--squash", value: "boolean", conflicts: ["--discard"] },
-			{ name: "--message", value: "string", conflicts: ["--discard"] },
-			{ name: "--keep", value: "boolean", conflicts: ["--discard"] },
-			{ name: "--discard", value: "boolean", conflicts: ["--squash", "--message", "--keep", "--json"] },
-			{ name: "--plan", value: "string" },
-			{ name: "--json", value: "boolean", conflicts: ["--discard"] },
-		],
-	},
-];

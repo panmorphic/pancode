@@ -353,8 +353,6 @@ export interface ChatTurnState {
 	phase: TurnPhase;
 	/** Provider context rebuilt on session switch, consumed by the next runtime build. */
 	replayedContextMessages: AgentMessage[];
-	/** The clock the installed history's continuity was rendered at, when a ledger render installed it (F14). */
-	continuityAtMs: number | null;
 	/** The user turn id of the in-flight submit; null between turns. */
 	activeUserTurnId: string | null;
 	/**
@@ -599,7 +597,7 @@ export type TurnContextState = TurnStateView<
 	| "lastTurnId"
 	| "runtime"
 	| "phase",
-	"continuityAtMs" | "replayedContextMessages"
+	"replayedContextMessages"
 >;
 
 /** turn-persistence: owns the ledger cursor, the filed user turn and the interrupt's closing records. */
@@ -660,7 +658,6 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "activeUserTurnId"
 	| "boundaryStop"
 	| "budgetRoll"
-	| "continuityAtMs"
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
 	| "finishRoundSpent"
@@ -876,7 +873,6 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "activeUserTurnId"
 	| "boundaryStop"
 	| "budgetRoll"
-	| "continuityAtMs"
 	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
 	| "currentTurnConstraints"
@@ -937,7 +933,6 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		lastTurnId: null,
 		phase: IDLE_TURN,
 		replayedContextMessages: [],
-		continuityAtMs: null,
 		activeUserTurnId: null,
 		activeInterruptReason: null,
 		activeInterruptSource: null,

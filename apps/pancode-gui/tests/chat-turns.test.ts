@@ -837,6 +837,7 @@ test("a group only says it changed a file when the change landed", () => {
 			status,
 			rawInput: { path },
 			...(rawOutput ? { rawOutput } : {}),
+			...(rawOutput === refusal ? { notRun: "refused" as const } : {}),
 		});
 	const refusal = {
 		result: { kind: "error", message: "write blocked: write was not approved" },
@@ -1014,6 +1015,7 @@ test("a refused call and a stopped run end without breaking, so groups count the
 		turnId: "t",
 		kind: "tool",
 		status: "failed",
+		notRun: "refused",
 		title: "write",
 		rawOutput: {
 			result: {

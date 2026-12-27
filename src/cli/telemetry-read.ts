@@ -18,7 +18,7 @@ import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import { parseFactRef } from "../core/telemetry/dto-refs.js";
 import type { EconomyProjection, EconomyQuantities } from "../core/telemetry/economy.js";
 import { AgentRole, Disposition } from "../core/telemetry/enums.js";
-import { TELEMETRY_INSTALL_ID, telemetryImportedStateDir, telemetrySessionDirectory } from "../core/telemetry/paths.js";
+import { telemetryImportedStateDir, telemetrySessionDirectory } from "../core/telemetry/paths.js";
 import {
 	COST_NOT_MEASURED,
 	renderCount,
@@ -54,10 +54,10 @@ import {
 } from "../domains/telemetry/telemetry-source.js";
 import { explainRepoRef, isRepoRef, usageWindow, withoutRuns } from "../domains/telemetry/usage-window.js";
 import { formatColumns, printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
-import { resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-target.js";
+import { isoArg, resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-target.js";
 
 /**
  * `pancode telemetry inspect|calls|cost|cache|timeline|why-stopped|explain` (#434 §11.3). Each command reads the
@@ -65,15 +65,10 @@ import { resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-targ
  * strings. Nothing here computes a total.
  */
 
-export const READ_HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry inspect")}
-pancode telemetry calls [<session> | --session <session>] [--run <run-id>] [--role <r,..>] [--disposition <d,..>]
-                           [--turn <id,..>] [--from <iso>] [--to <iso>] [--limit <n>] [--imported <install-id>] [--json]
-pancode telemetry cost <session> | --session <session> | --run <run-id> [--by role|model|turn] [--imported <install-id>] [--json]
-pancode telemetry cost [--repo <path>] --days <n> [--by role|model|turn] [--imported <install-id>] [--json]
-pancode ${leafUsage(telemetryLeaves, "telemetry cache")}
-pancode ${leafUsage(telemetryLeaves, "telemetry timeline")}
-pancode ${leafUsage(telemetryLeaves, "telemetry why-stopped")}
-pancode ${leafUsage(telemetryLeaves, "telemetry explain")}
+export type ReadVerb = "inspect" | "calls" | "cost" | "cache" | "timeline" | "why-stopped" | "explain";
+const READ_VERBS: readonly ReadVerb[] = ["inspect", "calls", "cost", "cache", "timeline", "why-stopped", "explain"];
+
+export const READ_HELP = `${READ_VERBS.map((verb) => `pancode ${leafSpec(telemetryLeaves, `telemetry ${verb}`).usage}`).join("\n")}
 
 <session> is a session id or a session directory, given as an argument or as
 --session <session>, the form telemetry tokens takes. Session spend covers the
@@ -90,36 +85,21 @@ and cost --run roll up the root's scope and every step run it settled.
 from that installation instead of your own; the two are never folded together.
 `;
 
-interface Args {
-	command: string;
-	positional: string[];
-	values: Map<string, string>;
-	json: boolean;
-}
-
-function parse(argv: ReadonlyArray<string>): Args | string {
-	const [command = "", ...rest] = argv;
-	const parsed = parseCommandFlags(rest, {
-		json: { kind: "boolean" },
-		session: { kind: "value" },
-		run: { kind: "value" },
-		role: { kind: "value" },
-		disposition: { kind: "value" },
-		turn: { kind: "value" },
-		from: { kind: "value" },
-		to: { kind: "value" },
-		limit: { kind: "value" },
-		by: { kind: "value" },
-		repo: { kind: "value" },
-		days: { kind: "value" },
-		imported: { kind: "value" },
-	});
-	if (!parsed.ok) return parsed.message;
-	const values = new Map<string, string>();
-	for (const [name, value] of Object.entries(parsed.flags)) {
-		if (typeof value === "string") values.set(name, value);
-	}
-	return { command, positional: parsed.positional, values, json: parsed.flags.json === true };
+/** The flags of all read commands together; each one's spec says which it takes. */
+interface ReadFlags {
+	json?: boolean;
+	session?: string;
+	run?: string;
+	role?: string;
+	disposition?: string;
+	turn?: string;
+	from?: string;
+	to?: string;
+	limit?: number;
+	by?: "role" | "model" | "turn";
+	repo?: string;
+	days?: number;
+	imported?: string;
 }
 
 function list<T extends string>(
@@ -131,12 +111,6 @@ function list<T extends string>(
 	const items = value.split(",").filter((item) => item.length > 0);
 	const bad = items.find((item) => !allowed.includes(item as T));
 	return bad === undefined ? (items as T[]) : `--${flag} does not accept ${bad}`;
-}
-
-function isoArg(value: string | undefined, flag: string): string | undefined | Error {
-	if (value === undefined) return undefined;
-	const time = Date.parse(value);
-	return Number.isFinite(time) ? new Date(time).toISOString() : new Error(`--${flag} is not a timestamp: ${value}`);
 }
 
 function loadSession(stateDir: string, target: string): SessionSource | null {
@@ -337,13 +311,6 @@ function unmeasuredUsd(usd: Quantity): boolean {
 
 function costDisplay(usd: Quantity, economy: Pick<EconomyQuantities, "seatCredits" | "display"> | undefined): string {
 	return unmeasuredUsd(usd) ? (creditCost(economy) ?? usd.display) : usd.display;
-}
-
-function parseCostGroupBy(value: string | undefined, fallback: "role" | "model"): "role" | "model" | "turn" | null {
-	const by = value ?? fallback;
-	if (by === "role" || by === "model" || by === "turn") return by;
-	printError(`--by does not accept ${by}`);
-	return null;
 }
 
 function emitCost(
@@ -551,38 +518,17 @@ function emit<T>(dto: T, json: boolean, text: (dto: T) => string): number {
 	return 0;
 }
 
-export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Promise<number> {
-	const args = parse(argv);
-	if (typeof args === "string") {
-		printError(args);
-		process.stderr.write(READ_HELP);
-		return 2;
-	}
-	const imported = args.values.get("imported");
-	let stateDir = pancodeStateDir();
-	if (imported !== undefined) {
-		if (!TELEMETRY_INSTALL_ID.test(imported)) {
-			printError(`--imported takes an install id (inst_ and 32 hex digits), not ${imported}`);
-			return 2;
-		}
-		// Imported scopes read as their own state directory, so nothing here mixes them into the operator's (#434).
-		stateDir = telemetryImportedStateDir(stateDir, imported);
-	}
-	const runId = args.values.get("run");
-	// `--session <id>` names the same session the positional argument does, as `telemetry tokens` takes it (bt-20).
-	const sessionFlag = args.values.get("session");
-	if (sessionFlag !== undefined && (args.command === "explain" || args.positional.length > 0)) {
-		printError(
-			args.command === "explain"
-				? "explain takes a reference, not --session"
-				: "give the session once: as an argument or as --session",
-		);
-		return 2;
-	}
-	const selector = sessionFlag ?? args.positional[0];
+export async function runTelemetryReadCommand(command: ReadVerb, argv: ReadonlyArray<string>): Promise<number> {
+	const read = readCommand(leafSpec(telemetryLeaves, `telemetry ${command}`), argv, READ_HELP);
+	if (typeof read === "number") return read;
+	const flags: ReadFlags = read.flags;
+	const { json = false, run: runId, imported, by, days } = flags;
+	// Imported scopes read as their own state directory, so nothing here mixes them into the operator's (#434).
+	const stateDir = imported === undefined ? pancodeStateDir() : telemetryImportedStateDir(pancodeStateDir(), imported);
+	const selector = flags.session ?? read.positional[0];
 	// A session selector is an id, a unique prefix or a name (C13); an imported install's scopes take exact ids only.
 	const selected =
-		selector === undefined || args.command === "explain" || imported !== undefined
+		selector === undefined || command === "explain" || imported !== undefined
 			? undefined
 			: resolveSessionSelector(stateDir, selector);
 	if (selected !== undefined && "miss" in selected) {
@@ -604,12 +550,9 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 	};
 	if (runId !== undefined && blind.has(runId)) return refuseBlind(runId);
 	try {
-		if (args.command === "explain") {
+		if (command === "explain") {
 			const ref = target === undefined ? null : parseFactRef(target);
-			if (!ref) {
-				printError(target === undefined ? "explain needs a reference" : `not a telemetry reference: ${target}`);
-				return 2;
-			}
+			if (!ref) return read.usageError(`not a telemetry reference: ${target}`);
 			const explained =
 				ref.scope === "run"
 					? explain(target as string, { runId: ref.owner, run: loadRunCallsTelemetrySource(stateDir, ref.owner) })
@@ -625,159 +568,112 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			}
 			const coder = [ref.owner, ...(explained.from.runIds ?? [])].find((id) => blind.has(id));
 			if (coder !== undefined) return refuseBlind(coder);
-			return emit(explained, args.json, printExplanation);
+			return emit(explained, json, printExplanation);
 		}
 		if (
 			target === undefined &&
 			runId !== undefined &&
-			(args.command === "inspect" || args.command === "cost" || args.command === "calls")
+			(command === "inspect" || command === "cost" || command === "calls")
 		) {
 			const run =
-				args.command === "inspect" ? loadRunTelemetrySource(stateDir, runId) : loadRunCallsTelemetrySource(stateDir, runId);
+				command === "inspect" ? loadRunTelemetrySource(stateDir, runId) : loadRunCallsTelemetrySource(stateDir, runId);
 			if (!run.present) {
 				printError(`no run journal for ${runId}`);
 				return 1;
 			}
 			// A fleet root settles no run itself; its spend is its step runs' (an imported install has no root records).
-			const steps = imported === undefined && args.command !== "calls" ? fleetRootStepRunIds(runId, stateDir) : null;
+			const steps = imported === undefined && command !== "calls" ? fleetRootStepRunIds(runId, stateDir) : null;
 			const rollupRuns = () =>
 				new Map([
-					[runId, args.command === "cost" ? run : loadRunCallsTelemetrySource(stateDir, runId)],
+					[runId, command === "cost" ? run : loadRunCallsTelemetrySource(stateDir, runId)],
 					...(steps ?? []).map((id) => [id, loadRunCallsTelemetrySource(stateDir, id)] as const),
 				]);
-			if (args.command === "inspect") {
+			if (command === "inspect") {
 				const dto = runTelemetry(runId, run, {}, loadRunScopeFiles(stateDir, runId));
-				if (steps === null) return emit(dto, args.json, printRun);
+				if (steps === null) return emit(dto, json, printRun);
 				const { total } = fleetRootCostReport(runId, rollupRuns(), "model");
 				const fleetRoot = { runIds: steps, calls: total.calls, tokens: total.tokens, usd: total.usd };
-				return emit({ ...dto, fleetRoot }, args.json, (shown) => printRun(shown, fleetRoot));
+				return emit({ ...dto, fleetRoot }, json, (shown) => printRun(shown, fleetRoot));
 			}
-			if (args.command === "cost") {
-				const by = parseCostGroupBy(args.values.get("by"), "model");
-				if (by === null) return 2;
+			if (command === "cost") {
 				const runs = steps === null ? null : rollupRuns();
-				const dto = runs === null ? runCostReport(runId, run, by) : fleetRootCostReport(runId, runs, by);
+				const dto =
+					runs === null ? runCostReport(runId, run, by ?? "model") : fleetRootCostReport(runId, runs, by ?? "model");
 				return emitCost(
 					dto,
 					runs === null
 						? { kind: "run", runId, source: run }
 						: { kind: "repo", source: { owner: runId, sessions: [], runs } },
-					args.json,
+					json,
 				);
 			}
-			const filter = callFilter(args);
-			if (typeof filter === "string") {
-				printError(filter);
-				return 2;
-			}
-			return emit(runCallsReport(runId, run, filter), args.json, printCalls);
+			const filter = callFilter(flags, target);
+			if (typeof filter === "string") return read.usageError(filter);
+			return emit(runCallsReport(runId, run, filter), json, printCalls);
 		}
-		if (args.command === "cost" && (args.values.has("repo") || args.values.has("days"))) {
-			if (target !== undefined || runId !== undefined) {
-				printError("cost takes a session, --run, or a --repo/--days window, one at a time");
-				return 2;
-			}
-			const daysArg = args.values.get("days");
-			const days = daysArg !== undefined && /^\d+$/.test(daysArg) ? Number.parseInt(daysArg, 10) : Number.NaN;
-			if (!Number.isSafeInteger(days) || days <= 0) {
-				printError("a repository window needs --days <n>, a positive whole number of days");
-				return 2;
-			}
-			const by = parseCostGroupBy(args.values.get("by"), "role");
-			if (by === null) return 2;
+		if (days !== undefined) {
 			// The window usage report folds, attributed the same way, so the two print the same spend (#434 §11.1).
-			const repoArg = args.values.get("repo");
-			const repoPath = repoArg === undefined ? undefined : resolve(repoArg);
+			const repoPath = flags.repo === undefined ? undefined : resolve(flags.repo);
 			const now = Date.now();
 			const window = { from: now - days * 24 * 60 * 60 * 1000, to: now };
 			const repo = told((await usageWindow(stateDir, repoPath === undefined ? null : cwdHash(repoPath), days, now)).repo);
-			const dto = repoCostReport(repo, { repo: repoPath ?? "all", days }, by, { ...pools, window });
-			return emitCost(dto, { kind: "repo", source: repo }, args.json, { ...pools, window });
+			const dto = repoCostReport(repo, { repo: repoPath ?? "all", days }, by ?? "role", { ...pools, window });
+			return emitCost(dto, { kind: "repo", source: repo }, json, { ...pools, window });
 		}
-		if (target === undefined && args.command !== "calls") {
-			printError(`${args.command} needs a session id or directory`);
-			process.stderr.write(READ_HELP);
-			return 2;
-		}
-		const filter = callFilter(args);
-		if (typeof filter === "string") {
-			printError(filter);
-			return 2;
-		}
-		if (target === undefined) {
-			printError("calls needs a session, or --run <run-id>");
-			return 2;
-		}
+		if (target === undefined) return read.usageError("name a <session> or a --run");
+		if (flags.from !== undefined && flags.to === undefined && command === "timeline")
+			return read.usageError("--from requires --to");
+		const filter = callFilter(flags, target);
+		if (typeof filter === "string") return read.usageError(filter);
 		const recorded = loadSession(stateDir, target);
 		if (!recorded) {
 			printError(`no session ${target} in ${stateDir}`);
 			return 1;
 		}
 		const session = told(recorded);
-		switch (args.command) {
+		switch (command) {
 			case "inspect":
-				return emit(sessionTelemetry(session), args.json, (dto) =>
+				return emit(sessionTelemetry(session), json, (dto) =>
 					printSession(dto, sessionSeal(stateDir, target, session.sessionId)),
 				);
 			case "calls":
-				return emit(callsReport(session, filter), args.json, printCalls);
+				return emit(callsReport(session, filter), json, printCalls);
 			case "cost": {
-				const by = parseCostGroupBy(args.values.get("by"), "role");
-				if (by === null) return 2;
-				return emitCost(costReport(session, by), { kind: "session", source: session }, args.json);
+				return emitCost(costReport(session, by ?? "role"), { kind: "session", source: session }, json);
 			}
 			case "cache":
-				return emit(cacheReport(session), args.json, printCache);
+				return emit(cacheReport(session), json, printCache);
 			case "timeline": {
-				const from = isoArg(args.values.get("from"), "from");
-				const to = isoArg(args.values.get("to"), "to");
-				if (from instanceof Error || to instanceof Error) {
-					printError((from instanceof Error ? from : (to as Error)).message);
-					return 2;
-				}
-				if ((from === undefined) !== (to === undefined)) {
-					printError("timeline takes --from and --to together");
-					return 2;
-				}
-				return emit(timeline(session, from && to ? { from, to } : null), args.json, printTimeline);
+				const { from, to } = filter;
+				return emit(timeline(session, from && to ? { from, to } : null), json, printTimeline);
 			}
 			case "why-stopped":
-				return emit(whyStopped(session), args.json, printWhyStopped);
+				return emit(whyStopped(session), json, printWhyStopped);
 		}
-		printError(`unknown telemetry command: ${args.command}`);
-		return 2;
 	} catch (error) {
 		printError(`cannot read telemetry: ${error instanceof Error ? error.message : String(error)}`);
 		return 1;
 	}
 }
 
-function callFilter(args: Args): CallFilter | string {
-	const roles = list(args.values.get("role"), AgentRole.enum, "role");
-	const dispositions = list(args.values.get("disposition"), [...Disposition.enum, "incomplete"] as const, "disposition");
+/** The attempts `calls` lists; with a session, `--run` narrows it to that run's. */
+function callFilter(flags: ReadFlags, session: string | undefined): CallFilter | string {
+	const roles = list(flags.role, AgentRole.enum, "role");
+	const dispositions = list(flags.disposition, [...Disposition.enum, "incomplete"] as const, "disposition");
 	if (typeof roles === "string") return roles;
 	if (typeof dispositions === "string") return dispositions;
-	const from = isoArg(args.values.get("from"), "from");
-	const to = isoArg(args.values.get("to"), "to");
+	const from = isoArg(flags.from, "from");
+	const to = isoArg(flags.to, "to");
 	if (from instanceof Error) return from.message;
 	if (to instanceof Error) return to.message;
-	const limitText = args.values.get("limit");
-	const limit = limitText === undefined ? undefined : Number(limitText);
-	if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) return `--limit needs a positive integer`;
-	const turns = args.values
-		.get("turn")
-		?.split(",")
-		.filter((turn) => turn.length > 0);
-	const filter: CallFilter = {
+	const turns = flags.turn?.split(",").filter((turn) => turn.length > 0);
+	return {
 		...(roles ? { roles } : {}),
 		...(dispositions ? { dispositions } : {}),
 		...(turns ? { turnIds: turns } : {}),
-		...(args.values.get("run") !== undefined && (args.positional[0] ?? args.values.get("session")) !== undefined
-			? { runId: args.values.get("run") as string }
-			: {}),
+		...(flags.run !== undefined && session !== undefined ? { runId: flags.run } : {}),
 		...(from ? { from } : {}),
 		...(to ? { to } : {}),
-		...(limit !== undefined ? { limit } : {}),
+		...(flags.limit !== undefined ? { limit: flags.limit } : {}),
 	};
-	return filter;
 }

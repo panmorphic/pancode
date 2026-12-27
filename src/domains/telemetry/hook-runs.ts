@@ -15,7 +15,7 @@ interface HookRunSummary {
 
 /**
  * A workspace's `hook.ran` records over the window, across its sessions and the runs they dispatched. Hook runs a
- * process recorded outside any session sit in that process's journal and are not counted here (#434).
+ * process ran outside any session are recorded nowhere and not counted here (#434).
  */
 export function workspaceHookRuns(stateDir: string, cwdHash: string, now = Date.now()): HookRunSummary {
 	const { sessions } = loadRepoTelemetrySources(stateDir, {

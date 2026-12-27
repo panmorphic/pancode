@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { renderUsdLimit } from "../core/telemetry/render.js";
-import {
-	parseWorkerContextPolicy,
-	type WorkerContextPolicy,
-	type WorkerContextProvenance,
-} from "../domains/context/worker/contract.js";
-import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js";
+import type { WorkerContextPolicy, WorkerContextProvenance } from "../domains/context/worker/contract.js";
 
 /**
  * Plan-scale dispatch detection and the operator-facing plan artifact.
@@ -19,10 +14,10 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
  * the dispatch tool logs the same artifact's hash into every run's receipt
  * (RunPlanProvenance) so the chain records what would have been approved.
  *
- * Production calls carry a strict v3 resolved artifact attached by the
- * dispatch tool's admission planner. That artifact pins effective
- * connection/model/host choices and any active route approval into execution.
- * Older artifact versions are rejected rather than interpreted.
+ * The dispatch tool's admission planner seals a resolved artifact for each
+ * production call and holds it beside the arguments, never in them. That
+ * artifact pins effective connection/model/host choices and any active route
+ * approval into execution.
  */
 
 import { sha256Hex } from "../core/hash.js";
@@ -30,20 +25,15 @@ import { gitExecFileSync } from "../core/internal-git-run.js";
 import { splitRouteReason } from "../core/routes.js";
 import { isRecord } from "../core/type-guards.js";
 import { refusedTaskLines } from "../core/views/approval-words.js";
-import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import type { ResultContract } from "../domains/agents/result-contract-types.js";
-import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../domains/agents/spec.js";
+import type { AgentAutomationAuthority } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { type ExecutionRole, isExecutionRole } from "../domains/dispatch/execution-role.js";
+import type { ExecutionRole } from "../domains/dispatch/execution-role.js";
 import type { FleetRunCard } from "../domains/dispatch/fleet-run-card.js";
-import { type DispatchIntent, isDispatchIntent } from "../domains/dispatch/intent.js";
+import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { DispatchPathScopeInferenceError, resolveDispatchPathScope } from "../domains/dispatch/path-scope.js";
-import {
-	cloneRouteResolutionSummary,
-	isRouteResolutionSummary,
-	type RouteResolutionSummary,
-} from "../domains/dispatch/route-decision.js";
-import { isRoutingIntent, type RoutingIntent } from "../domains/dispatch/routing-intent.js";
+import { cloneRouteResolutionSummary, type RouteResolutionSummary } from "../domains/dispatch/route-decision.js";
+import type { RoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchPlanTopology, RunPlanProvenance } from "../domains/dispatch/types.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "../domains/dispatch/validation.js";
 import { type DispatchRejectedTask, prepareDispatchArguments } from "./dispatch-arguments.js";
@@ -176,11 +166,7 @@ export interface DispatchPlanView {
 	fleetRun?: FleetRunCard;
 }
 
-export const RESOLVED_DISPATCH_PLAN_ARGUMENT = "__pancode_resolved_dispatch_plan";
-export const DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT = "__pancode_dispatch_plan_preparation_error";
-
 export interface ResolvedDispatchPlanArtifact {
-	version: 3;
 	topology: DispatchPlanTopology;
 	source: DispatchPlanSource;
 	maxWorkers: number | null;
@@ -337,15 +323,6 @@ export function withResolvedPlanTaskPin(
 			...(task.sshHost !== undefined ? { host: task.sshHost } : {}),
 		},
 	};
-}
-
-function isStringArray(value: unknown): value is string[] {
-	return Array.isArray(value) && value.every((entry) => typeof entry === "string");
-}
-
-/** A sealed reference or baseline digest: a sha256, or null for a file absent at admission. */
-function isSealedDigest(value: unknown): boolean {
-	return value === null || (typeof value === "string" && /^[0-9a-f]{64}$/u.test(value));
 }
 
 function str(value: unknown): string | undefined {
@@ -672,512 +649,6 @@ function renderPlanText(
 	return lines.join("\n");
 }
 
-function isResolvedTask(value: unknown): value is ResolvedDispatchPlanArtifact["tasks"][number] {
-	if (!isRecord(value)) return false;
-	try {
-		const context = value.context === undefined ? undefined : parseWorkerContextPolicy(value.context);
-		const provenance = value.workerContext === undefined ? undefined : parseWorkerContextProvenance(value.workerContext);
-		if (provenance && provenance.mode !== context?.mode) return false;
-		if (context && context.mode !== "isolated" && !provenance) return false;
-	} catch {
-		return false;
-	}
-	const allowedKeys = new Set([
-		"agent",
-		"task",
-		"briefing",
-		"record",
-		"context",
-		"workerContext",
-		"worktree",
-		"apply",
-		"worktreeDestination",
-		"model",
-		"host",
-		"hostKind",
-		"sshHost",
-		"connection",
-		"role",
-		"council",
-		"position",
-		"routingIntent",
-		"failover",
-		"allowedCandidates",
-		"routeResolution",
-		"agentSelection",
-		"stepId",
-		"dependencies",
-		"executionRole",
-		"expectedResultContract",
-		"authorityGrant",
-		"wave",
-		"intent",
-		"resolvedVerification",
-		"checkedAtRun",
-		"limits",
-		"writes",
-		"thinkingLevel",
-		"route",
-		"routeFrom",
-		"routeSkipped",
-		"withheld",
-		"forecasts",
-	]);
-	if (Object.keys(value).some((key) => !allowedKeys.has(key))) return false;
-	for (const key of [
-		"agent",
-		"task",
-		"model",
-		"host",
-		"hostKind",
-		"connection",
-		"routingIntent",
-		"failover",
-		"agentSelection",
-		"stepId",
-		"dependencies",
-		"executionRole",
-		"expectedResultContract",
-		"authorityGrant",
-		"wave",
-	])
-		if (!Object.hasOwn(value, key)) return false;
-	if (
-		value.role !== undefined &&
-		value.role !== "task" &&
-		value.role !== "builder" &&
-		value.role !== "reviewer" &&
-		value.role !== "candidate" &&
-		value.role !== "judge" &&
-		value.role !== "member" &&
-		value.role !== "synthesis"
-	) {
-		return false;
-	}
-	if (value.position !== undefined && (!Number.isInteger(value.position) || Number(value.position) < 1)) return false;
-	if (value.council !== undefined) {
-		if (
-			!isRecord(value.council) ||
-			typeof value.council.label !== "string" ||
-			value.council.label.length === 0 ||
-			(value.council.color !== undefined && typeof value.council.color !== "string") ||
-			!Number.isInteger(value.council.round) ||
-			Number(value.council.round) < 1 ||
-			!Number.isInteger(value.council.rounds) ||
-			Number(value.council.rounds) < 1 ||
-			(value.council.synthesis !== "none" && value.council.synthesis !== "judge" && value.council.synthesis !== "vote")
-		)
-			return false;
-	}
-	if (value.hostKind !== "local" && value.hostKind !== "ssh") return false;
-	if (value.hostKind === "ssh" && (typeof value.sshHost !== "string" || value.sshHost.trim().length === 0)) return false;
-	if (value.hostKind === "local" && value.sshHost !== undefined) return false;
-	if (value.briefing !== undefined && (typeof value.briefing !== "string" || value.briefing.trim().length === 0))
-		return false;
-	if (value.record !== undefined && typeof value.record !== "boolean") return false;
-	if (
-		value.checkedAtRun !== undefined &&
-		(!Array.isArray(value.checkedAtRun) ||
-			value.checkedAtRun.length === 0 ||
-			!value.checkedAtRun.every((note) => typeof note === "string" && note.length > 0))
-	)
-		return false;
-	if (value.limits !== undefined && (typeof value.limits !== "string" || value.limits.length === 0)) return false;
-	if (value.writes !== undefined && (typeof value.writes !== "string" || value.writes.length === 0)) return false;
-	if (
-		value.thinkingLevel !== undefined &&
-		(typeof value.thinkingLevel !== "string" || !(THINKING_LEVELS as ReadonlyArray<string>).includes(value.thinkingLevel))
-	)
-		return false;
-	if (value.route !== undefined && (typeof value.route !== "string" || value.route.length === 0)) return false;
-	if (
-		value.withheld !== undefined &&
-		(!Array.isArray(value.withheld) ||
-			value.withheld.length === 0 ||
-			!value.withheld.every((line) => typeof line === "string" && line.length > 0))
-	)
-		return false;
-	if (
-		value.forecasts !== undefined &&
-		(!Array.isArray(value.forecasts) ||
-			value.forecasts.length === 0 ||
-			!value.forecasts.every((line) => typeof line === "string" && line.length > 0))
-	)
-		return false;
-	if (value.worktree !== undefined && value.worktree !== true) return false;
-	if (value.apply !== undefined && value.apply !== "merge" && value.apply !== "preserve") return false;
-	if (value.apply !== undefined && value.worktree !== true) return false;
-	if (value.worktreeDestination !== undefined && typeof value.worktreeDestination !== "string") return false;
-	if (failoverModeOf(value.failover) === undefined) return false;
-	if (!isRoutingIntent(value.routingIntent)) return false;
-	if (
-		value.routeResolution !== undefined &&
-		value.routeResolution !== null &&
-		!isRouteResolutionSummary(value.routeResolution)
-	)
-		return false;
-	if (value.agentSelection !== null && !isResolvedAgentSelection(value.agentSelection)) return false;
-	if (
-		!isExecutionRole(value.executionRole) ||
-		!Array.isArray(value.dependencies) ||
-		!value.dependencies.every((dependency) => typeof dependency === "string" && dependency.length > 0) ||
-		new Set(value.dependencies).size !== value.dependencies.length
-	)
-		return false;
-	if (value.stepId !== null && (typeof value.stepId !== "string" || value.stepId.length === 0)) return false;
-	if (value.wave !== null && (!Number.isInteger(value.wave) || Number(value.wave) < 0)) return false;
-	if (
-		value.expectedResultContract !== null &&
-		!RESULT_CONTRACT_KINDS.has(value.expectedResultContract as ResultContract["kind"])
-	)
-		return false;
-	if (value.authorityGrant !== null && !isAuthorityGrant(value.authorityGrant)) return false;
-	if (value.intent !== undefined && !isDispatchIntent(value.intent)) return false;
-	if (
-		value.resolvedVerification !== undefined &&
-		(!Array.isArray(value.resolvedVerification) ||
-			!value.resolvedVerification.every(
-				(check) =>
-					isRecord(check) &&
-					typeof check.check === "string" &&
-					Array.isArray(check.argv) &&
-					check.argv.every((arg) => typeof arg === "string") &&
-					typeof check.cwd === "string" &&
-					typeof check.timeoutMs === "number" &&
-					(check.kind === undefined ||
-						check.kind === "numeric-compare" ||
-						check.kind === "perf-budget" ||
-						check.kind === "reproduce") &&
-					(check.kind !== "reproduce" ||
-						(isRecord(check.reproduce) &&
-							isRecord(check.reproduce.spec) &&
-							isRecord(check.reproduce.spec.compare) &&
-							typeof check.reproduce.declaredCwd === "string" &&
-							(check.reproduce.spec.compare.mode === "reference"
-								? isSealedDigest(check.reproduce.referenceSha256)
-								: check.reproduce.referenceSha256 === undefined))) &&
-					(check.numeric === undefined ||
-						(isRecord(check.numeric) &&
-							typeof check.numeric.reference === "string" &&
-							isSealedDigest(check.numeric.referenceSha256) &&
-							(check.numeric.inputs === undefined || isStringArray(check.numeric.inputs)) &&
-							(check.numeric.provenance === undefined ||
-								(Array.isArray(check.numeric.provenance) && check.numeric.provenance.every(isStringArray))) &&
-							(check.numeric.seed === undefined ||
-								(isRecord(check.numeric.seed) &&
-									typeof check.numeric.seed.env === "string" &&
-									typeof check.numeric.seed.value === "string")) &&
-							(check.numeric.repeat === undefined ||
-								(Number.isSafeInteger(check.numeric.repeat) &&
-									(check.numeric.repeat as number) >= 1 &&
-									(check.numeric.repeat as number) <= 5)))) &&
-					(check.perf === undefined ||
-						(isRecord(check.perf) &&
-							(typeof check.perf.baseline === "string"
-								? isSealedDigest(check.perf.baselineSha256)
-								: check.perf.baseline === undefined && check.perf.baselineSha256 === undefined))),
-			))
-	)
-		return false;
-	if (value.failover === "approved") {
-		if (canonicalCandidates(value.allowedCandidates) === null) return false;
-	} else if (value.allowedCandidates !== undefined) {
-		return false;
-	}
-	return [value.agent, value.task, value.model, value.host, value.connection].every(
-		(candidate) => typeof candidate === "string" && candidate.trim().length > 0,
-	);
-}
-
-const RESULT_CONTRACT_KINDS = new Set<ResultContract["kind"]>([
-	"architect-plan",
-	"scout-report",
-	"verifier-report",
-	"review-verdict",
-	"council-report",
-	"debugger-report",
-	"research-report",
-	"world-knowledge-report",
-	"mutation-report",
-	"provenance-report",
-	"oracle-report",
-	"external-delegation",
-	"artifact-report",
-	"text-report",
-	"context-handbook",
-	"delegation-plan",
-]);
-
-function isAuthorityGrant(value: unknown): value is Exclude<DispatchPlanAuthorityGrant, null> {
-	return (
-		isRecord(value) &&
-		Object.keys(value).sort().join("\u0000") === "basis\u0000requested" &&
-		AGENT_AUTOMATION_AUTHORITIES.includes(value.requested as AgentAutomationAuthority) &&
-		(value.basis === "operator-plan-approval" || value.basis === "yolo-policy" || value.basis === "harness-read-only")
-	);
-}
-
-function isResolvedAgentSelection(value: unknown): value is NonNullable<DispatchRequest["agentSelection"]> {
-	if (!isRecord(value)) return false;
-	if (
-		Object.keys(value).sort().join("\u0000") !==
-		["approvedAuthorities", "authorityBasis", "baselineAgentId", "mode", "version"].sort().join("\u0000")
-	)
-		return false;
-	if (value.version !== 1 || value.mode !== "auto") return false;
-	if (typeof value.baselineAgentId !== "string" || value.baselineAgentId.trim().length === 0) return false;
-	const authorityBasis = value.authorityBasis;
-	if (
-		authorityBasis !== "operator-plan-approval" &&
-		authorityBasis !== "yolo-policy" &&
-		authorityBasis !== "harness-read-only"
-	)
-		return false;
-	if (
-		!Array.isArray(value.approvedAuthorities) ||
-		value.approvedAuthorities.length === 0 ||
-		value.approvedAuthorities.some(
-			(authority) =>
-				typeof authority !== "string" ||
-				!AGENT_AUTOMATION_AUTHORITIES.includes(authority as (typeof AGENT_AUTOMATION_AUTHORITIES)[number]),
-		) ||
-		new Set(value.approvedAuthorities).size !== value.approvedAuthorities.length
-	)
-		return false;
-	return true;
-}
-
-export function resolvedDispatchPlanFromArgs(args: Record<string, unknown>): ResolvedDispatchPlanArtifact | null {
-	const value = args[RESOLVED_DISPATCH_PLAN_ARGUMENT];
-	if (!isRecord(value) || value.version !== 3) return null;
-	const artifactKeys = new Set([
-		"version",
-		"topology",
-		"source",
-		"maxWorkers",
-		"onFailure",
-		"tasks",
-		"costCeilingUsd",
-		"deadlineMs",
-		"confirmation",
-	]);
-	if (Object.keys(value).some((key) => !artifactKeys.has(key))) return null;
-	for (const key of [
-		"version",
-		"topology",
-		"source",
-		"maxWorkers",
-		"onFailure",
-		"tasks",
-		"costCeilingUsd",
-		"deadlineMs",
-	]) {
-		if (!Object.hasOwn(value, key)) return null;
-	}
-	if (!Array.isArray(value.tasks) || !value.tasks.every(isResolvedTask)) return null;
-	let confirmation: ResolvedDispatchPlanArtifact["confirmation"];
-	if (value.confirmation !== undefined) {
-		if (
-			!isRecord(value.confirmation) ||
-			!["branch\u0000group\u0000index", "branch\u0000cwd\u0000group\u0000index"].includes(
-				Object.keys(value.confirmation).sort().join("\u0000"),
-			) ||
-			typeof value.confirmation.branch !== "string" ||
-			value.confirmation.branch.trim().length === 0 ||
-			typeof value.confirmation.group !== "string" ||
-			value.confirmation.group.trim().length === 0 ||
-			(value.confirmation.cwd !== undefined &&
-				(typeof value.confirmation.cwd !== "string" || value.confirmation.cwd.trim().length === 0)) ||
-			!Number.isInteger(value.confirmation.index) ||
-			Number(value.confirmation.index) < 1
-		) {
-			return null;
-		}
-		confirmation = {
-			branch: value.confirmation.branch.trim(),
-			group: value.confirmation.group.trim(),
-			index: Number(value.confirmation.index),
-			...(value.confirmation.cwd === undefined ? {} : { cwd: value.confirmation.cwd.trim() }),
-		};
-	}
-	const source = parsePlanSource(value.source);
-	if (source === undefined) return null;
-	// A playbook's steps are its card's; its artifact seals the card's identity in the source and lists no tasks.
-	if (value.tasks.length === 0 && confirmation === undefined && source?.kind !== "playbook") return null;
-	if (
-		value.topology !== "parallel" &&
-		value.topology !== "sequential" &&
-		value.topology !== "pipeline" &&
-		value.topology !== "review" &&
-		value.topology !== "compete" &&
-		value.topology !== "council" &&
-		value.topology !== "detached" &&
-		value.topology !== "fleet"
-	) {
-		return null;
-	}
-	if (typeof value.costCeilingUsd !== "number" || !Number.isFinite(value.costCeilingUsd) || value.costCeilingUsd < 0) {
-		return null;
-	}
-	const fleet = value.topology === "fleet";
-	if (fleet !== (source !== null)) return null;
-	if (fleet) {
-		if (
-			!Number.isInteger(value.maxWorkers) ||
-			Number(value.maxWorkers) < 1 ||
-			(value.onFailure !== "stop" && value.onFailure !== "continue") ||
-			(value.deadlineMs !== null && (!Number.isInteger(value.deadlineMs) || Number(value.deadlineMs) < 1))
-		)
-			return null;
-		// A Scout successor's agent is chosen by the shared resolver; a dependency plan's tasks name their own.
-		const selected = source?.kind === "scout-transition";
-		if (
-			value.tasks.some(
-				(task) =>
-					task.stepId === null ||
-					task.expectedResultContract === null ||
-					task.authorityGrant === null ||
-					(selected && task.agentSelection === null) ||
-					task.wave === null ||
-					task.role !== "task" ||
-					task.position === undefined,
-			)
-		)
-			return null;
-	} else if (
-		value.maxWorkers !== null ||
-		value.onFailure !== null ||
-		value.deadlineMs !== null ||
-		value.tasks.some(
-			(task) =>
-				task.stepId !== null ||
-				task.dependencies.length > 0 ||
-				task.expectedResultContract !== null ||
-				task.authorityGrant !== null ||
-				task.wave !== null,
-		)
-	)
-		return null;
-	return {
-		version: 3,
-		topology: value.topology,
-		source,
-		maxWorkers: value.maxWorkers as number | null,
-		onFailure: value.onFailure as "stop" | "continue" | null,
-		tasks: value.tasks.map((task) => ({
-			agent: task.agent.trim(),
-			task: task.task.trim(),
-			...(task.briefing !== undefined ? { briefing: task.briefing.trim() } : {}),
-			...(task.record !== undefined ? { record: task.record } : {}),
-			...(task.checkedAtRun !== undefined ? { checkedAtRun: [...task.checkedAtRun] } : {}),
-			...(typeof task.limits === "string" ? { limits: task.limits } : {}),
-			...(typeof task.writes === "string" ? { writes: task.writes } : {}),
-			...(typeof task.thinkingLevel === "string" ? { thinkingLevel: task.thinkingLevel } : {}),
-			...(typeof task.route === "string" ? { route: task.route } : {}),
-			...(typeof task.routeFrom === "string" ? { routeFrom: task.routeFrom } : {}),
-			...(Array.isArray(task.routeSkipped) && task.routeSkipped.length > 0
-				? { routeSkipped: task.routeSkipped.map((entry) => ({ target: entry.target, reason: entry.reason })) }
-				: {}),
-			...(task.withheld !== undefined ? { withheld: [...task.withheld] } : {}),
-			...(task.forecasts !== undefined ? { forecasts: [...task.forecasts] } : {}),
-			...(task.context !== undefined ? { context: parseWorkerContextPolicy(task.context) } : {}),
-			...(task.workerContext !== undefined ? { workerContext: structuredClone(task.workerContext) } : {}),
-			...(task.worktree === true
-				? {
-						worktree: true as const,
-						apply: task.apply ?? "merge",
-						...(task.worktreeDestination === undefined ? {} : { worktreeDestination: task.worktreeDestination }),
-					}
-				: {}),
-			model: task.model.trim(),
-			host: task.host.trim(),
-			hostKind: task.hostKind,
-			connection: task.connection.trim(),
-			failover: task.failover,
-			routingIntent: structuredClone(task.routingIntent),
-			...(task.routeResolution !== undefined && task.routeResolution !== null
-				? { routeResolution: cloneRouteResolutionSummary(task.routeResolution) }
-				: {}),
-			agentSelection: task.agentSelection === null ? null : structuredClone(task.agentSelection),
-			stepId: task.stepId,
-			dependencies: [...task.dependencies],
-			executionRole: task.executionRole,
-			expectedResultContract: task.expectedResultContract,
-			authorityGrant: task.authorityGrant === null ? null : { ...task.authorityGrant },
-			wave: task.wave,
-			...(task.failover === "approved" && canonicalCandidates(task.allowedCandidates) !== null
-				? { allowedCandidates: canonicalCandidates(task.allowedCandidates) as DispatchFailoverCandidate[] }
-				: {}),
-			...(task.sshHost !== undefined ? { sshHost: task.sshHost.trim() } : {}),
-			...(task.role !== undefined ? { role: task.role } : {}),
-			...(task.council !== undefined ? { council: { ...task.council } } : {}),
-			...(task.position !== undefined ? { position: task.position } : {}),
-			...(task.intent !== undefined ? { intent: structuredClone(task.intent) } : {}),
-			...(task.resolvedVerification !== undefined
-				? { resolvedVerification: task.resolvedVerification.map((check) => ({ ...check, argv: [...check.argv] })) }
-				: {}),
-		})),
-		costCeilingUsd: value.costCeilingUsd,
-		deadlineMs: value.deadlineMs as number | null,
-		...(confirmation !== undefined ? { confirmation } : {}),
-	};
-}
-
-function parsePlanSource(value: unknown): DispatchPlanSource | undefined {
-	if (value === null) return null;
-	if (
-		isRecord(value) &&
-		value.kind === "playbook" &&
-		Object.keys(value).sort().join("\u0000") === "kind\u0000name\u0000planHash" &&
-		typeof value.name === "string" &&
-		value.name.length > 0 &&
-		typeof value.planHash === "string" &&
-		/^[0-9a-f]{64}$/u.test(value.planHash)
-	)
-		return { kind: "playbook", name: value.name, planHash: value.planHash };
-	if (
-		isRecord(value) &&
-		value.kind === "dependency-plan" &&
-		Object.keys(value).sort().join("\u0000") === "executionPlanHash\u0000kind" &&
-		typeof value.executionPlanHash === "string" &&
-		/^[0-9a-f]{64}$/u.test(value.executionPlanHash)
-	)
-		return { kind: "dependency-plan", executionPlanHash: value.executionPlanHash };
-	if (
-		!isRecord(value) ||
-		Object.keys(value).sort().join("\u0000") !== "executionPlanHash\u0000kind\u0000runDigest\u0000runId"
-	)
-		return undefined;
-	if (
-		value.kind !== "scout-transition" ||
-		typeof value.runId !== "string" ||
-		value.runId.length === 0 ||
-		typeof value.runDigest !== "string" ||
-		!/^[0-9a-f]{64}$/u.test(value.runDigest) ||
-		typeof value.executionPlanHash !== "string" ||
-		!/^[0-9a-f]{64}$/u.test(value.executionPlanHash)
-	)
-		return undefined;
-	return {
-		kind: "scout-transition",
-		runId: value.runId,
-		runDigest: value.runDigest,
-		executionPlanHash: value.executionPlanHash,
-	};
-}
-
-export function withResolvedDispatchPlan(
-	args: Record<string, unknown>,
-	artifact: ResolvedDispatchPlanArtifact,
-): Record<string, unknown> {
-	return { ...args, [RESOLVED_DISPATCH_PLAN_ARGUMENT]: structuredClone(artifact) };
-}
-
-/**
- * Derive the plan view for a dispatch tool call. Arguments are normalized
- * through the same prepareDispatchArguments the tool itself applies, so the
- * admission-time view and the execution-time view agree.
- */
 /** Topologies that only fan tasks out or chain them; gates (review, compete, council), detached and fleet runs are not here. */
 const READ_ONLY_PLAN_TOPOLOGIES: ReadonlySet<DispatchPlanTopology> = new Set(["parallel", "sequential", "pipeline"]);
 
@@ -1233,28 +704,25 @@ function declaresWriteScope(args: Record<string, unknown>): boolean {
 }
 
 /**
- * `hostSealed` says the resolved artifact on the arguments is the one the admission planner holds for this call,
- * not a value that arrived with the call; only then can the plan be judged read-only.
+ * Derive the plan view for a dispatch tool call from the plan admission sealed for it. Without one the view is a
+ * draft of the arguments, normalized as the tool itself normalizes them, and is never judged read-only.
  */
 export function describeDispatchPlan(
 	rawArgs: Record<string, unknown> | undefined,
-	hostSealed = false,
+	plan?: ResolvedDispatchPlanArtifact,
 	rejectedTasks: ReadonlyArray<DispatchRejectedTask> = [],
 ): DispatchPlanView {
 	const args = prepareDispatchArguments(rawArgs ?? {});
-	const preparationFailed = typeof args[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT] === "string";
-	const resolved = resolvedDispatchPlanFromArgs(args);
-	const topology = resolved?.topology ?? dispatchPlanTopology(args);
-	const tasks = resolved?.tasks ?? taskViews(args);
-	const costCeilingUsd = resolved?.costCeilingUsd;
-	const deadlineMs = resolved?.deadlineMs ?? null;
-	const confirmation = resolved?.confirmation;
-	const source = resolved?.source ?? null;
-	const maxWorkers = resolved?.maxWorkers ?? null;
-	const onFailure = resolved?.onFailure ?? null;
+	const topology = plan?.topology ?? dispatchPlanTopology(args);
+	const tasks = plan?.tasks ?? taskViews(args);
+	const costCeilingUsd = plan?.costCeilingUsd;
+	const deadlineMs = plan?.deadlineMs ?? null;
+	const confirmation = plan?.confirmation;
+	const source = plan?.source ?? null;
+	const maxWorkers = plan?.maxWorkers ?? null;
+	const onFailure = plan?.onFailure ?? null;
 	const remote = tasks.some((task) => task.host !== undefined && task.host !== "local");
 	const planScale =
-		!preparationFailed &&
 		args.list !== true &&
 		(tasks.length > 1 ||
 			source !== null ||
@@ -1285,9 +753,8 @@ export function describeDispatchPlan(
 		taskCount: Math.max(1, tasks.length),
 		planScale,
 		...(planScale &&
-		hostSealed &&
-		resolved !== null &&
-		isReadOnlyPlan(resolved, isRecord(args.apply_winner), declaresWriteScope(rawArgs ?? {}) || declaresWriteScope(args))
+		plan !== undefined &&
+		isReadOnlyPlan(plan, isRecord(args.apply_winner), declaresWriteScope(rawArgs ?? {}) || declaresWriteScope(args))
 			? { readOnlyPlan: true as const }
 			: {}),
 		tasks,

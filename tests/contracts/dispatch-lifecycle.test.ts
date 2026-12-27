@@ -99,7 +99,7 @@ import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
 import { runWriterLimitedBatch } from "../../src/tools/dispatch-modes.js";
-import { describeDispatchPlan, RESOLVED_DISPATCH_PLAN_ARGUMENT } from "../../src/tools/dispatch-plan.js";
+import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import { loadVerifiedScoutSource } from "../../src/tools/dispatch-scout-admission.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
@@ -859,7 +859,7 @@ describe("dispatch plan preview", () => {
 		];
 		const pending = registry.invoke({
 			tool: ToolNames.Dispatch,
-			args: { mode: "parallel", tasks, [RESOLVED_DISPATCH_PLAN_ARGUMENT]: { version: 1 } },
+			args: { mode: "parallel", tasks },
 		});
 		while (parks.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
 		deepStrictEqual(invocations[0]?.(), { mode: "parallel", tasks });

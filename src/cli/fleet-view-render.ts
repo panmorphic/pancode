@@ -7,9 +7,8 @@ import {
 	DEFAULT_WIDTH,
 	DETAIL_MAX_WIDTH,
 	MIN_WIDTH,
-	modelObservationText,
 	PROSE_MAX_WIDTH,
-	type RunViewModel,
+	type RunView,
 	sanitizeBounded,
 	TASK_MAX_WIDTH,
 	truncatePlain,
@@ -40,7 +39,8 @@ export function wrapViewerValue(prefix: string, value: string, columns: number):
  * returns the same strings, which is what lets the data-source test assert the
  * header and outcome without a PTY.
  */
-export function renderRunView(model: RunViewModel, width: number = DEFAULT_WIDTH): string[] {
+export function renderRunView(view: RunView, width: number = DEFAULT_WIDTH): string[] {
+	const { model } = view;
 	const columns = Math.max(MIN_WIDTH, width);
 	const rule = GLYPH.rule.repeat(columns);
 	const lines: string[] = [];
@@ -81,27 +81,11 @@ export function renderRunView(model: RunViewModel, width: number = DEFAULT_WIDTH
 	}
 	if (model.record !== undefined) {
 		const settled = model.record.settled;
-		lines.push(
-			...wrapViewerValue(
-				"model     ",
-				modelObservationText(settled, model.callModels ?? null, model.sessionModel ?? null),
-				columns,
-			),
-		);
+		lines.push(...wrapViewerValue("model     ", sanitizeBounded(view.modelWords ?? "", TASK_MAX_WIDTH * 2), columns));
 		lines.push(truncatePlain(`cost      ${model.telemetry?.row.usd.display ?? "not available"}`, columns));
 		lines.push(truncatePlain(`settled   ${sanitizeBounded(routeSettledLabel(settled), 64)}`, columns));
 	}
-	const outcome =
-		model.outcome === null
-			? model.terminal
-				? "terminal, outcome not recorded"
-				: model.phase === "orphaned"
-					? "orphaned"
-					: "running"
-			: model.outcomeDetail === null || model.outcomeDetail.length === 0
-				? model.outcome
-				: `${model.outcome} (${sanitizeBounded(model.outcomeDetail, PROSE_MAX_WIDTH)})`;
-	lines.push(...wrapViewerValue("outcome   ", outcome, columns));
+	lines.push(...wrapViewerValue("outcome   ", sanitizeBounded(view.outcomeWords, PROSE_MAX_WIDTH), columns));
 	const gate = model.gate;
 	if (gate !== undefined)
 		lines.push(

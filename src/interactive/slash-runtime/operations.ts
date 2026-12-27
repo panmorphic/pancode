@@ -21,7 +21,7 @@ import type { SessionEntry } from "../../domains/session/entries.js";
 import { writePromptExport } from "../../domains/session/transcript-export.js";
 import { filterEntriesToActivePath } from "../../domains/session/tree/active-path.js";
 import { stripTerminalSequences } from "../../engine/tui.js";
-import { withContinuityReplay } from "../../session-control/model-session-replay.js";
+import { sessionReplayOptions } from "../../session-control/model-session-replay.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { verifyRunRecordReport } from "../../session-control/view-artifacts/run-verification.js";
 import { createChatPanel } from "../chat-panel.js";
@@ -159,8 +159,7 @@ export function createSlashOperations(
 				};
 				const exportPanel = createChatPanel(exportPanelOptions);
 				const replaySession = deps.session ? { current: () => sessionMeta } : undefined;
-				const fullReplayOptions = withContinuityReplay(
-					turns,
+				const fullReplayOptions = sessionReplayOptions(
 					{
 						unboundedToolBodies: true,
 						includePreCompaction: true,
@@ -168,10 +167,6 @@ export function createSlashOperations(
 					},
 					replaySession,
 				);
-				// The export shows the same continuity the model sees, resolved from
-				// the same ledger through the same helper, so the two cannot drift.
-				// It is labelled as assistant handoff text and is never rendered as an
-				// operator turn.
 				rehydrateChatPanelFromTurns(exportPanel, turns, fullReplayOptions);
 				// Each phase below hands the loop back before it starts, so keys typed meanwhile are read between them (TUI-10).
 				await nextTurn();
@@ -206,9 +201,6 @@ export function createSlashOperations(
 								rehydrateChatPanelFromTurns(panel, sliceEntries, {
 									unboundedToolBodies: true,
 									includePreCompaction: true,
-									...(index === 0 && fullReplayOptions.continuityBlocks !== undefined
-										? { continuityBlocks: fullReplayOptions.continuityBlocks }
-										: {}),
 								});
 								renderedTurns.push({ lines: panel.render(EXPORT_RENDER_WIDTH), ...(group.at ? { at: group.at } : {}) });
 								if (index % 32 === 31) await nextTurn();

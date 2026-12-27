@@ -25,8 +25,6 @@ export interface ReportBundleIo {
 	identity: () => Promise<LocalIdentity>;
 	/** Flush the live telemetry journals first; the CLI has none of its own. */
 	flush?: () => Promise<void>;
-	/** The running process's telemetry scope, when it has one. */
-	process?: string | null;
 	now?: () => Date;
 }
 
@@ -141,7 +139,6 @@ export async function attachBundle(
 			models: request.models,
 			write: options.write,
 			...(io.flush ? { flush: io.flush } : {}),
-			...(io.process ? { process: io.process } : {}),
 			...(io.now ? { now: io.now() } : {}),
 		});
 	} catch (error) {

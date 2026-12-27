@@ -175,7 +175,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 		// A prompt-turn command asks for approvals that bind to a call on the
 		// wire, and outside a prompt there is no turn to put that call in. It is
 		// refused here with the path that works, rather than admitted and denied.
-		if (options.commands.promptTurn?.(request.command, request.argv) === true) {
+		if (options.commands.promptTurn?.(request.command) === true) {
 			throw new AcpRequestError(-32602, "this command runs as a conversation turn; send it as a prompt", {
 				code: "prompt_turn_required",
 			});

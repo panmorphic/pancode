@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { formatContextOperationResult } from "../core/context-operation.js";
 import type { WikiSnapshot } from "../domains/context/index.js";
 import { refreshOperationFacts } from "../domains/context/operation-result.js";
 import type { BootstrapGenerationState } from "../domains/context/state.js";
 import type { RunWikiGenerateResult } from "../domains/context/wiki/generate.js";
 import type { WikiMeta } from "../domains/context/wiki/meta.js";
-import { isWikiDepth, type WikiDepth } from "../domains/context/wiki/plan.js";
 import { MAX_PAGE_ATTEMPTS } from "../domains/context/wiki/plan-store.js";
 import { createContextCliOperation, createContextCliProgress } from "./context-progress.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as contextLeaves } from "./specs/context.js";
 
 const HELP = `Usage:
@@ -18,14 +19,14 @@ const HELP = `Usage:
                     [--depth quick|standard|deep] [--connection <id> [--model <id>] [--thinking <level>]]
   pancode context init --verify [--apply] [--json]
   pancode context init --accept [<proposal path or id>] [--json]
-  pancode ${leafUsage(contextLeaves, "context refresh")}
+  pancode ${leafSpec(contextLeaves, "context refresh").usage}
   pancode context wiki [--preview] [--update|--retry-pending] [--replan] [--status] [--side]
                     [--depth auto|simple|medium|detailed] [--pages <path,path>] [--max-pages <N>]
                     [--connection <id>] [--model <id>] [--thinking off|low|medium|high]
   pancode context reset [--all] [--yes|-y]
-  pancode ${leafUsage(contextLeaves, "context index")}
-  pancode ${leafUsage(contextLeaves, "context map")}
-  pancode ${leafUsage(contextLeaves, "context working-set")}
+  pancode ${leafSpec(contextLeaves, "context index").usage}
+  pancode ${leafSpec(contextLeaves, "context map").usage}
+  pancode ${leafSpec(contextLeaves, "context working-set").usage}
 
 Project context commands:
   pancode context              show project context status (PANCODE.md, preload, codemap)
@@ -148,22 +149,9 @@ async function printContextStatus(): Promise<number> {
 }
 
 async function runRefreshCommand(args: string[]): Promise<number> {
-	let updateWiki = false;
-	for (const arg of args) {
-		// The other four context verbs answer --help on stdout with status 0;
-		// refresh alone called it an unknown flag.
-		if (arg === "--help" || arg === "-h") {
-			process.stdout.write(HELP);
-			return 0;
-		}
-		if (arg === "--wiki") {
-			updateWiki = true;
-			continue;
-		}
-		process.stderr.write(`pancode context refresh: unknown flag: ${arg}\n`);
-		process.stderr.write(HELP);
-		return 2;
-	}
+	const command = readCommand(leafSpec(contextLeaves, "context refresh"), args, HELP);
+	if (typeof command === "number") return command;
+	const updateWiki = command.flags.wiki === true;
 	const progress = createContextCliProgress("refresh");
 	const operation = createContextCliOperation("context-refresh", progress.update);
 	try {
@@ -437,119 +425,30 @@ async function runWikiStatusCommand(): Promise<number> {
 	return 0;
 }
 
-type WikiCliThinking = "off" | "low" | "medium" | "high";
-
-const VALUE_FLAGS = new Set(["--connection", "--model", "--thinking", "--depth", "--pages", "--max-pages"]);
-
-function isThinkingLevel(value: unknown): value is WikiCliThinking {
-	return value === "off" || value === "low" || value === "medium" || value === "high";
-}
-
 async function runWikiCommand(args: string[]): Promise<number> {
-	let preview = false;
-	let forceUpdate = false;
-	let retryPending = false;
-	let replan = false;
-	let status = false;
-	let useSideRoute = false;
-	let depth: WikiDepth = "auto";
-	let connection: string | undefined;
-	let model: string | undefined;
-	let thinkingLevel: WikiCliThinking | undefined;
-	let onlyPages: string[] | undefined;
-	let maxPages: number | undefined;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === "--help" || arg === "-h") {
-			process.stdout.write(HELP);
-			return 0;
-		}
-		if (arg === "--preview") {
-			preview = true;
-			continue;
-		}
-		if (arg === "--side") {
-			useSideRoute = true;
-			continue;
-		}
-		if (arg === "--update") {
-			forceUpdate = true;
-			continue;
-		}
-		if (arg === "--retry-pending") {
-			retryPending = true;
-			continue;
-		}
-		if (arg === "--replan") {
-			replan = true;
-			continue;
-		}
-		if (arg === "--status") {
-			status = true;
-			continue;
-		}
-		if (VALUE_FLAGS.has(arg ?? "")) {
-			const value = args[index + 1];
-			index += 1;
-			if (arg === "--connection" || arg === "--model") {
-				if (!value || value.startsWith("--")) {
-					process.stderr.write(`pancode context wiki: ${arg} requires a value\n`);
-					return 2;
-				}
-				if (arg === "--connection") connection = value;
-				else model = value;
-				continue;
-			}
-			if (arg === "--max-pages") {
-				if (!value || !/^\d+$/u.test(value) || Number(value) < 1) {
-					process.stderr.write("pancode context wiki: --max-pages requires a positive integer\n");
-					return 2;
-				}
-				maxPages = Number(value);
-				continue;
-			}
-			if (arg === "--pages") {
-				const paths = (value ?? "")
-					.split(",")
-					.map((path) => path.trim())
-					.filter((path) => path.length > 0);
-				if (paths.length === 0 || value?.startsWith("--")) {
-					process.stderr.write("pancode context wiki: --pages requires comma-separated plan page paths\n");
-					return 2;
-				}
-				onlyPages = paths;
-				continue;
-			}
-			if (arg === "--thinking") {
-				if (!isThinkingLevel(value)) {
-					process.stderr.write("pancode context wiki: --thinking must be off, low, medium, or high\n");
-					return 2;
-				}
-				thinkingLevel = value;
-				continue;
-			}
-			if (!isWikiDepth(value)) {
-				process.stderr.write("pancode context wiki: --depth must be auto, simple, medium, or detailed\n");
-				return 2;
-			}
-			depth = value;
-			continue;
-		}
-		process.stderr.write(`pancode context wiki: unknown flag: ${arg}\n`);
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (status) return runWikiStatusCommand();
-	if (replan && retryPending) {
-		process.stderr.write("pancode context wiki: --replan cannot be combined with --retry-pending\n");
-		return 2;
-	}
+	const command = readCommand(leafSpec(contextLeaves, "context wiki"), args, HELP);
+	if (typeof command === "number") return command;
+	const {
+		preview,
+		update: forceUpdate,
+		"retry-pending": retryPending,
+		replan,
+		side: useSideRoute,
+		depth = "auto",
+		connection,
+		model,
+		thinking: thinkingLevel,
+		"max-pages": maxPages,
+	} = command.flags;
+	const onlyPages = command.flags.pages
+		?.split(",")
+		.map((path) => path.trim())
+		.filter((path) => path.length > 0);
+	if (onlyPages?.length === 0) return command.usageError("--pages takes comma-separated plan page paths");
+	if (command.flags.status) return runWikiStatusCommand();
 	const { connectionFlagProblem } = await import("./lib/connection-flag.js");
 	const problem = await connectionFlagProblem(connection);
-	if (problem !== null) {
-		process.stderr.write(`pancode context wiki: ${problem}\n`);
-		return 2;
-	}
+	if (problem !== null) return command.usageError(problem);
 	const cwd = process.cwd();
 	const route = {
 		...(connection !== undefined ? { connection } : {}),

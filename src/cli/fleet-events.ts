@@ -26,10 +26,13 @@ import { readFleetRun } from "../domains/dispatch/state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 import { DETAIL_MAX_WIDTH, PROSE_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const HELP = `pancode ${leafUsage(fleetLeaves, "fleet events")}
+const EVENTS = leafSpec(fleetLeaves, "fleet events");
+
+const HELP = `pancode ${EVENTS.usage}
 
 Print a fleet run's live event journal: fleet_started, step_dispatched,
 step_settled (the step's run record or command record path, the digest of its
@@ -113,27 +116,12 @@ function summary(line: FleetEventLine): string {
 }
 
 export async function runFleetEvents(args: ReadonlyArray<string>, io: FleetEventsIo = PROCESS_IO): Promise<number> {
-	let follow = false;
-	let json = false;
-	let all = false;
-	let rootId: string | undefined;
-	for (const arg of args) {
-		if (arg === "--help" || arg === "-h") {
-			io.out(HELP);
-			return 0;
-		}
-		if (arg === "--follow") follow = true;
-		else if (arg === "--json") json = true;
-		else if (arg === "--all") all = true;
-		else if (arg.startsWith("-") || rootId !== undefined) {
-			io.err(`pancode fleet events: unexpected argument '${sanitizeCallTargetText(arg)}'\n${HELP}`);
-			return 2;
-		} else rootId = arg;
-	}
-	if (rootId === undefined || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(rootId)) {
-		io.err(`pancode fleet events: a fleet root id is required\n${HELP}`);
-		return 2;
-	}
+	const command = readCommand(EVENTS, args, HELP);
+	if (typeof command === "number") return command;
+	const { follow = false, json = false, all = false } = command.flags;
+	let [rootId] = command.positional;
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(rootId))
+		return command.usageError(`invalid fleet root id '${rootId}'`);
 	const resolved = resolveFleetRootId(rootId, fleetInspectionScope(all));
 	if ("rootId" in resolved) rootId = resolved.rootId;
 	else if (resolved.candidates.length > 1) {

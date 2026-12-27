@@ -38,11 +38,8 @@ const WORDS: Record<TreeNodeKind, { kind: BranchRow["kind"]; word: string } | nu
 	user: { kind: "request", word: "Request" },
 	assistant: { kind: "reply", word: "Reply" },
 	compaction: { kind: "structure", word: "Compacted here" },
-	branch: { kind: "structure", word: "Returned from a branch" },
 	tool_call: null,
 	tool_result: null,
-	system: null,
-	checkpoint: null,
 };
 
 export function branchView(tree: SessionTree): BranchView {

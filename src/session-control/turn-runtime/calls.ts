@@ -120,7 +120,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			sent && request?.cursor && applied.journaled
 				? {
 						cursor: { hwm: request.cursor.hwm, leaf: request.cursor.leaf },
-						...(request.cursor.owner ? { owner: request.cursor.owner } : {}),
 						route: {
 							...(resolution.modelTier !== undefined ? { modelTier: resolution.modelTier } : {}),
 							...(resolution.promptCaching !== undefined ? { promptCaching: resolution.promptCaching } : {}),
@@ -130,7 +129,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 									?.supportsMidConvoSystemMessages === true,
 						},
 						...request.receipt,
-						...(request.cursor.continuityAtMs !== undefined ? { continuityAtMs: request.cursor.continuityAtMs } : {}),
 						records: request.cursor.records,
 						checkpoints: carriedCheckpoints(request.context),
 					}

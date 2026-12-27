@@ -16,17 +16,12 @@ import { isDeepStrictEqual } from "node:util";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { grantedRepository, repositoryOf } from "../core/guardian-scope.js";
 import { sha256Hex } from "../core/hash.js";
-import { ownerState, processIsZombie } from "../core/process-identity.js";
+import { ownerState } from "../core/process-identity.js";
 import { runRecordEnded, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import {
-	type LiveSessionRecord,
-	type LiveSessionView,
-	listLiveSessions,
-	ownerOnThisHost,
-} from "../lib/heartbeat/heartbeat.js";
+import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 
 const GUARDIAN_META_KEY = "pancode/guardian";
@@ -88,12 +83,6 @@ function runState(run: RunEnvelope, stale: boolean): Pick<GuardianRow, "state" |
 	return { state: "working", since: run.timing?.workerSpawnedAt ?? startedAt };
 }
 
-/** An owner killed but not reaped yet still answers a pid probe; its pid means something only in our own namespace. */
-function sessionOwnerGone(view: LiveSessionView): boolean {
-	const state = ownerOnThisHost(view);
-	return state === "gone" || (state === "alive" && processIsZombie(view.record.pid));
-}
-
 function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot): Map<string, GuardianRow> {
 	const repositories = new Map<string, string | null>();
 	const inRepository = (cwd: string): boolean => {
@@ -105,7 +94,7 @@ function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot):
 	const staleSessions = new Set<string>();
 	for (const view of listLiveSessions(Date.now(), join(stateDir, "live")).sessions) {
 		const { record } = view;
-		const stale = view.stale || sessionOwnerGone(view);
+		const stale = view.stale || ownerOnThisHost(view) === "gone";
 		if (stale) staleSessions.add(record.id);
 		const id = opaqueId("ses", record.id);
 		if (!inRepository(record.cwd)) {

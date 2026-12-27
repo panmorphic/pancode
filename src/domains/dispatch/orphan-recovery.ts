@@ -11,12 +11,11 @@ import { hostname } from "node:os";
 import {
 	hasVerifiedLocalBirth,
 	isProcessGroupLeader,
+	type OwnerIdentity,
 	ownerIdentity,
 	ownerInSameEnvironment,
 	ownerIsThisProcess,
 	ownerState,
-	processAlive,
-	processIdentityAlive,
 	processIsZombie,
 	processStartedAtMs,
 } from "../../core/process-identity.js";
@@ -126,30 +125,16 @@ function recoverableOpenRun(run: RunEnvelope): boolean {
 	return runStatusKnown(run.status) && !runRecordEnded(run);
 }
 
-function workerPidAlive(row: RunEnvelope, localHost: string, localPidNs: string | null): boolean {
+function workerPidAlive(row: RunEnvelope, owner: OwnerIdentity): boolean {
 	if (row.pid === null) return false;
-	if (row.owner !== undefined) {
-		const state = ownerState({ ...row.owner, pid: row.pid, birthToken: row.pidBirthToken ?? null });
-		if (state === "gone") return false;
-		if (state === "unknown") return true;
-		const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
-		if (row.pidBirthToken == null && samePidNs) {
-			const startedAtMs = processStartedAtMs(row.pid);
-			const anchorMs = Date.parse(row.heartbeatAt ?? row.startedAt);
-			if (startedAtMs !== null && Number.isFinite(anchorMs) && startedAtMs > anchorMs + 5_000) return false;
-		}
-		return true;
+	const state = ownerState({ ...owner, pid: row.pid, birthToken: row.pidBirthToken ?? null });
+	if (state !== "alive") return state === "unknown";
+	const localPidNs = ownerIdentity().pidNs;
+	if (row.pidBirthToken == null && (!owner.pidNs || localPidNs === null || owner.pidNs === localPidNs)) {
+		const startedAtMs = processStartedAtMs(row.pid);
+		const anchorMs = Date.parse(row.heartbeatAt ?? row.startedAt);
+		if (startedAtMs !== null && Number.isFinite(anchorMs) && startedAtMs > anchorMs + 5_000) return false;
 	}
-	if (row.pidBirthToken !== undefined && row.pidBirthToken !== null) {
-		return (
-			processIdentityAlive({ host: localHost, pid: row.pid, birthToken: row.pidBirthToken }) === true &&
-			!processIsZombie(row.pid)
-		);
-	}
-	if (!processAlive(row.pid) || processIsZombie(row.pid)) return false;
-	const startedAtMs = processStartedAtMs(row.pid);
-	const anchorMs = Date.parse(row.heartbeatAt ?? row.startedAt);
-	if (startedAtMs !== null && Number.isFinite(anchorMs) && startedAtMs > anchorMs + 5_000) return false;
 	return true;
 }
 
@@ -271,7 +256,6 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const unsettled: RunRecoverySummary["unsettled"] = [];
 	const remoteOrphans: RemoteOrphanTarget[] = [];
 	const localHost = hostname();
-	const localPidNs = ownerIdentity().pidNs;
 	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
 	for (const row of ledger.list({ where: (run) => recoverableOpenRun(run) && options.where?.(run) !== false })) {
 		if (reservedRunIds?.has(row.id) === true) continue;
@@ -281,16 +265,13 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 		// the ledger is visible from other hosts, where a local pid probe would
 		// adjudicate the wrong process; rows created by another host or pid
 		// namespace are left for that environment's own recovery pass.
-		if (row.owner !== undefined) {
-			const state = ownerState(row.owner);
-			if (state === "unknown") continue;
-			// Spare rows owned by a live sibling orchestrator, and any row owned by this live process that has no worker pid yet.
-			// When this process tests recovery on its own row with a dead worker pid patched in, fall through to the worker pid check.
-			if (state === "alive" && (row.pid === null || !ownerIsThisProcess(row.owner))) continue;
-		} else if (row.identity !== undefined && row.identity.host !== localHost) {
-			continue;
-		}
-		if (workerPidAlive(row, localHost, localPidNs)) continue;
+		if (row.owner === undefined) continue;
+		const state = ownerState(row.owner);
+		if (state === "unknown") continue;
+		// Spare rows owned by a live sibling orchestrator, and any row owned by this live process that has no worker pid yet.
+		// When this process tests recovery on its own row with a dead worker pid patched in, fall through to the worker pid check.
+		if (state === "alive" && (row.pid === null || !ownerIsThisProcess(row.owner))) continue;
+		if (workerPidAlive(row, row.owner)) continue;
 		if (sealRowFromSettledRun(ledger, row.id, stateDir)) {
 			sealed += 1;
 			continue;

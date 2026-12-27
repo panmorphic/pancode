@@ -106,8 +106,7 @@ function withoutReasoningFields(block: Record<string, unknown>): Record<string, 
 	return Object.fromEntries(Object.entries(block).filter(([key]) => !REASONING_FIELDS.has(key)));
 }
 
-/** Null for bookkeeping roles that never reach the model. */
-export function projectMessage(entry: MessageEntry): MessageProjection | null {
+export function projectMessage(entry: MessageEntry): MessageProjection {
 	const payload = entry.payload;
 	const record = payloadObject(payload);
 	const blocks = contentBlocks(payload);
@@ -116,12 +115,9 @@ export function projectMessage(entry: MessageEntry): MessageProjection | null {
 		(Array.isArray(record?.images) && record.images.length > 0) ||
 		(Array.isArray(record?.attachments) && record.attachments.length > 0);
 	switch (entry.role) {
-		case "checkpoint":
-			return null;
-		case "user":
-		case "system": {
+		case "user": {
 			const text = messageText(entry);
-			const exact = entry.role === "user" ? operatorMessageText(entry) : null;
+			const exact = operatorMessageText(entry);
 			const operatorText = typeof record?.operatorText === "string" ? record.operatorText : undefined;
 			return {
 				material: { text, ...(operatorText !== undefined ? { operatorText } : {}) },

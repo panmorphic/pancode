@@ -270,11 +270,9 @@ interface LeafForkPlan {
 }
 
 const DISALLOWED_LEDGER_KINDS = new Set(
-	"compactionSummary,branchSummary,contextEviction,contextRecall,bashExecution,skillActivation".split(","),
+	"compactionSummary,contextEviction,contextRecall,bashExecution,skillActivation".split(","),
 );
-const TERMINAL_ROW_KEYS = new Set(
-	"text,stopReason,terminalToolResult,toolCallId,toolName,via,continuityDeliveryId".split(","),
-);
+const TERMINAL_ROW_KEYS = new Set("text,stopReason,terminalToolResult,toolCallId,toolName,via".split(","));
 const readForkMeta = (id: string): Record<string, unknown> | null => {
 	try {
 		return readSessionMeta(id) as unknown as Record<string, unknown>;

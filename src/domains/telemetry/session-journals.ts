@@ -376,8 +376,8 @@ export function createSessionJournals(
 				if (owned.users !== 0 || owned.closing || owned.idle || entries.get(origin.id) !== owned) return;
 				owned.quietSince = performance.now();
 				if (owned.sealRequested) {
-					// The last lease drained: seal and close at once, since an idle writer still receives health samples
-					// and any later record would make the closed session live again (#434).
+					// The last lease drained: seal and close at once, since any later record would make the closed session
+					// live again (#434).
 					owned.sealRequested = false;
 					await close(origin.id, owned, true);
 					return;

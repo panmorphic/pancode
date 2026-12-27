@@ -171,8 +171,7 @@ function isReceiptResult(entry: SessionEntry): boolean {
 }
 
 /**
- * A receipt is settled once a later continuity commit folded it into the
- * durable note, or a later dispatch or monitor result carried the same run,
+ * A receipt is settled once a later dispatch or monitor result carried the same run,
  * assignment or batch ids: the newer collection is the live receipt and the
  * older text is a claim about a run the session has since re-observed.
  */
@@ -183,7 +182,6 @@ function receiptSettledBy(entryIndex: number, entries: ReadonlyArray<SessionEntr
 	for (let i = entryIndex + 1; i < entries.length; i += 1) {
 		const later = entries[i];
 		if (later === undefined) continue;
-		if (later.kind === "continuityCommit") return later.turnId;
 		if (ids.length === 0 || later.kind !== "message" || !isReceiptResult(later)) continue;
 		const { result } = toolResultPayload(later.payload);
 		const laterIds = new Set(receiptIds(later.payload));

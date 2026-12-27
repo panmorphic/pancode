@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
+import { defineCommandSpec, type FlagDeclarations } from "../lib/help.js";
+
+/** Whose memory a record is: a scope and the one flag that names its owner. */
+export const SCOPE_FLAGS = {
+	scope: { kind: "value", choices: ["repo", "global", "runtime", "agent"] },
+	repository: { kind: "value", value: "path", type: "path", needs: "--scope" },
+	"acknowledge-global": { kind: "boolean", needs: "--scope" },
+	runtime: { kind: "value", value: "id", needs: "--scope" },
+	agent: { kind: "value", value: "id", needs: "--scope" },
+} as const satisfies FlagDeclarations;
 
 export const spec = defineCommandSpec({
 	path: ["memory"],
@@ -13,119 +22,99 @@ export const leaves = [
 		path: ["memory", "approve"],
 		summary: "",
 		hidden: false,
-		usage: "memory approve <memoryId>",
+		positionals: [{ name: "memoryId" }],
 	}),
 	defineCommandSpec({
 		path: ["memory", "consolidate"],
 		summary: "",
 		hidden: false,
-		usage: "memory consolidate [--distill] [--json]",
+		flags: { distill: { kind: "boolean" }, json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["memory", "forget"],
 		summary: "",
 		hidden: false,
-		usage: 'memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [--reason <text>] [--json]',
+		positionals: [{ name: "id", variadic: true }],
+		flags: {
+			purge: { kind: "boolean", conflicts: ["--after", "--into"] },
+			after: { kind: "value", value: "duration", conflicts: ["--into"] },
+			into: { kind: "value", value: "text" },
+			reason: { kind: "value", value: "text" },
+			json: { kind: "boolean" },
+		},
 		effects: ["write-local", "destructive"],
 	}),
 	defineCommandSpec({
 		path: ["memory", "list"],
 		summary: "",
 		hidden: false,
-		usage: "memory list [--approved-by operator|guardian] [--json]",
+		flags: { "approved-by": { kind: "value", choices: ["operator", "guardian"] }, json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["memory", "log"],
 		summary: "",
 		hidden: false,
-		usage: "memory log [--json]",
+		flags: { json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["memory", "promote"],
 		summary: "",
 		hidden: false,
-		usage: "memory promote --from-handoff <path> [--entry <id>...] --scope <scope> [scope options]",
+		flags: {
+			"from-handoff": { kind: "value", value: "path", type: "path", required: true },
+			entry: { kind: "value", value: "id", repeatable: true },
+			...SCOPE_FLAGS,
+			scope: { ...SCOPE_FLAGS.scope, required: true },
+		},
 	}),
 	defineCommandSpec({
 		path: ["memory", "propose"],
 		summary: "",
 		hidden: false,
-		usage: "memory propose --from-evidence <runId> [scope options] | --from-claim <claim-id-prefix>",
+		flags: {
+			"from-evidence": { kind: "value", value: "runId", required: true, conflicts: ["--from-claim"] },
+			"from-claim": { kind: "value", value: "claim-id-prefix", required: true },
+			...SCOPE_FLAGS,
+		},
 	}),
 	defineCommandSpec({
 		path: ["memory", "reject"],
 		summary: "",
 		hidden: false,
-		usage: "memory reject <memoryId>",
+		positionals: [{ name: "memoryId" }],
 	}),
 	defineCommandSpec({
 		path: ["memory", "scratchpad", "clear"],
 		summary: "",
 		hidden: false,
-		usage: "memory scratchpad clear [--id <id> | --key <key> | --yes] [--json]",
+		flags: {
+			id: { kind: "value", value: "id", conflicts: ["--key"] },
+			key: { kind: "value", value: "key" },
+			yes: { kind: "boolean" },
+			json: { kind: "boolean" },
+		},
 		effects: ["write-local", "destructive"],
 	}),
 	defineCommandSpec({
 		path: ["memory", "scratchpad", "export"],
 		summary: "",
 		hidden: false,
-		usage: "memory scratchpad export",
+		flags: {},
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["memory", "scratchpad", "list"],
 		summary: "",
 		hidden: false,
-		usage: "memory scratchpad list [--json]",
+		flags: { json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 	defineCommandSpec({
 		path: ["memory", "undo"],
 		summary: "",
 		hidden: false,
-		usage: "memory undo <decisionId> [--json]",
+		positionals: [{ name: "decisionId" }],
+		flags: { json: { kind: "boolean" } },
 	}),
 ] as const;
-
-const SCOPE_FLAGS = [
-	{ name: "--scope", value: ["repo", "global", "runtime", "agent"] },
-	{ name: "--repository", value: "path" },
-	{ name: "--acknowledge-global", value: "boolean" },
-	{ name: "--runtime", value: "string" },
-	{ name: "--agent", value: "string" },
-] as const;
-
-export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
-	{ path: ["memory", "propose"], flags: SCOPE_FLAGS },
-	{ path: ["memory", "promote"], flags: SCOPE_FLAGS },
-	{
-		path: ["memory", "forget"],
-		flags: [
-			{ name: "--purge", value: "boolean" },
-			{ name: "--after", value: "string" },
-			{ name: "--into", value: "string" },
-			{ name: "--reason", value: "string" },
-			{ name: "--json", value: "boolean" },
-		],
-	},
-	{ path: ["memory", "undo"], flags: [{ name: "--json", value: "boolean" }] },
-	{ path: ["memory", "log"], flags: [{ name: "--json", value: "boolean" }] },
-	{
-		path: ["memory", "consolidate"],
-		flags: [
-			{ name: "--distill", value: "boolean" },
-			{ name: "--json", value: "boolean" },
-		],
-	},
-	{ path: ["memory", "scratchpad", "list"], flags: [{ name: "--json", value: "boolean" }] },
-	{
-		path: ["memory", "scratchpad", "clear"],
-		flags: [
-			{ name: "--id", value: "string", conflicts: ["--key"] },
-			{ name: "--key", value: "string", conflicts: ["--id"] },
-			{ name: "--yes", value: "boolean" },
-			{ name: "--json", value: "boolean" },
-		],
-	},
-];

@@ -6,6 +6,6 @@ export const spec = defineCommandSpec({
 	path: ["paths"],
 	summary: "print resolved config, data, state, and cache directories",
 	hidden: false,
-	usage: "paths [--json]",
+	flags: { json: { kind: "boolean" } },
 	effects: ["read"],
 });

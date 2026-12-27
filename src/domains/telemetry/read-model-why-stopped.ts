@@ -68,7 +68,7 @@ export function whyStopped(source: SessionSource, options: ReadOptions = {}): Wh
 	const id = source.sessionId;
 	let last: { at: string; record: Extract<TelemetryRecord, { k: "turn.settled" }> } | null = null;
 	// The session DTO's lifecycle, so a close the ledger recorded reads closed here too (#434 §6.1).
-	const life = lifecycle(source, options);
+	const life = lifecycle(source);
 	const budget: BudgetEntry[] = [];
 	const latestQuota = new Map<string, QuotaEntry>();
 	let autonomy: NonNullable<WhyStoppedV1["autonomy"]> | undefined;

@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
 import { formatWaitClock } from "../../core/format-time.js";
+import { ownerIsThisProcess, type SessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import type { SessionMeta } from "../../domains/session/contract.js";
-import type { PancodeSessionOwner } from "../../engine/session.js";
-import { hostOwnerState, type LiveSessionView, liveSessionView, ownerOnThisHost } from "./heartbeat.js";
+import { type LiveSessionView, liveSessionView, ownerOnThisHost, sessionOwnerRuns } from "./heartbeat.js";
 
 /**
  * The resume refusal while another process holds the session; its C17 slug rides with it to a run's exit-2 cause
@@ -18,12 +18,13 @@ export class SessionLiveError extends Error {
  * The process that holds this session's ledger open right now, or null. A ledger
  * that never ended but whose owner is gone is a crashed session and stays
  * resumable (#420). An owner on another host cannot be checked from here, so it
- * reads as live, the same call state-file-lock's ownerIsAlive makes.
+ * reads as live. One on this host that cannot be judged either, in a container
+ * not visible here, holds the session while its heartbeat is fresh; should it wake later, the new owner's record fences it.
  */
-export function liveSessionOwner(meta: Pick<SessionMeta, "endedAt" | "owner">): PancodeSessionOwner | null {
+export function liveSessionOwner(meta: Pick<SessionMeta, "id" | "endedAt" | "owner">): SessionOwner | null {
 	const owner = meta.owner;
 	if (meta.endedAt !== null || !owner || !Number.isSafeInteger(owner.pid)) return null;
-	return hostOwnerState(owner) === "gone" ? null : owner;
+	return owner.host !== hostname() || sessionOwnerRuns(meta.id, owner) ? owner : null;
 }
 
 /**
@@ -31,12 +32,10 @@ export function liveSessionOwner(meta: Pick<SessionMeta, "endedAt" | "owner">): 
  * (#439). A run that has not stamped meta.json yet is visible only here; a stale beat or a pid gone on this host
  * owns nothing.
  */
-export function registeredLiveOwner(sessionId: string, nowMs = Date.now()): PancodeSessionOwner | null {
+export function registeredLiveOwner(sessionId: string, nowMs = Date.now()): SessionOwner | null {
 	const view = liveSessionView(sessionId, nowMs);
 	if (view === null || view.stale || ownerOnThisHost(view) === "gone") return null;
-	const { host, pid, birth } = view.record;
-	if (host === hostname() && pid === process.pid) return null;
-	return { host, pid, birth };
+	return ownerIsThisProcess(view.record) ? null : view.record;
 }
 
 /** What another process holding a session is doing, or null when no other process holds it. */
@@ -48,7 +47,7 @@ export type OtherProcessSessionState = "running" | "waiting" | "idle";
  */
 export function otherProcessSessionState(
 	view: LiveSessionView | undefined,
-	meta?: Pick<SessionMeta, "endedAt" | "owner">,
+	meta?: Pick<SessionMeta, "id" | "endedAt" | "owner">,
 	self: { host: string; pid: number } = { host: hostname(), pid: process.pid },
 ): OtherProcessSessionState | null {
 	const otherView =
@@ -71,9 +70,9 @@ export function otherProcessSessionState(
 }
 
 /** Who holds the session open, from its meta.json owner or its live record; null when nobody but this process does. */
-export function sessionLiveOwner(meta: Pick<SessionMeta, "id" | "endedAt" | "owner">): PancodeSessionOwner | null {
+export function sessionLiveOwner(meta: Pick<SessionMeta, "id" | "endedAt" | "owner">): SessionOwner | null {
 	const owner = liveSessionOwner(meta);
-	if (owner && !(owner.host === hostname() && owner.pid === process.pid)) return owner;
+	if (owner && !ownerIsThisProcess(owner)) return owner;
 	return registeredLiveOwner(meta.id);
 }
 
@@ -83,9 +82,10 @@ export function sessionLiveOwner(meta: Pick<SessionMeta, "id" | "endedAt" | "own
  * points at the forced release, a fresh one at a terminate request. Plain
  * resume never steals either way.
  */
-export function liveSessionRefusal(sessionId: string, owner: PancodeSessionOwner, nowMs = Date.now()): string {
+export function liveSessionRefusal(sessionId: string, owner: SessionOwner, nowMs = Date.now()): string {
 	const where = `pid ${owner.pid} on ${owner.host}`;
-	if (owner.host === hostname()) return `session ${sessionId} is open in another process (${where}); end it there first`;
+	if (sessionOwnerState(owner) === "alive")
+		return `session ${sessionId} is open in another process (${where}); end it there first`;
 	const view = liveSessionView(sessionId, nowMs);
 	// A running owner rewrites its record every beat, so with none to read there is nothing a plain terminate could ask.
 	if (view === null)

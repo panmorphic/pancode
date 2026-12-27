@@ -26,20 +26,11 @@ function boundaryStopRank(stop: ChatCancelOptions): number {
 export function createChatLoopCancel(
 	loop: Pick<
 		ChatLoopScope,
-		| "late"
-		| "context"
-		| "continuity"
-		| "deps"
-		| "emitFooterNotice"
-		| "emitNotice"
-		| "keepalive"
-		| "queues"
-		| "recovery"
-		| "turnRuntime"
+		"late" | "context" | "deps" | "emitFooterNotice" | "emitNotice" | "keepalive" | "queues" | "recovery" | "turnRuntime"
 	>,
 	state: ChatLoopCancelState,
 ): Pick<ChatLoop, "cancel"> {
-	const { context, continuity, deps, emitFooterNotice, emitNotice, queues, recovery, turnRuntime } = loop;
+	const { context, deps, emitFooterNotice, emitNotice, queues, recovery, turnRuntime } = loop;
 	return {
 		cancel(options?: ChatCancelOptions): void {
 			if (options?.atToolBoundary === true) {
@@ -74,7 +65,6 @@ export function createChatLoopCancel(
 			state.submitOwner?.abort();
 			deps.loopGuard?.setOperatorRepeatTurn(null);
 			turnRuntime.cancelRunWatchdog();
-			continuity.cancel();
 			// The cancelled run's request is no longer the prefix anything extends. An interrupt keeps the loop's turn active
 			// while its replacement prepares, so the keepalive must stop here rather than when the last submit settles.
 			loop.keepalive.cancel();

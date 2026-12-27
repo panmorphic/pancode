@@ -17,8 +17,8 @@ import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fl
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus, TRUST_STATUS_AXES, type TrustStatusAxis } from "../domains/evidence/index.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
@@ -154,21 +154,13 @@ function verdictExitCode(state: FleetVerifyState): number {
 	return EXIT_CODES.failed;
 }
 
-const VERIFY_PATH = ["fleet", "verify"] as const;
-const VERIFY_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet verify")}`;
+const VERIFY = leafSpec(fleetLeaves, "fleet verify");
 
 export function runFleetVerify(args: ReadonlyArray<string>): number {
-	const parsed = parseCommandFlags(args, { json: { kind: "boolean" }, "exit-code": { kind: "boolean" } });
-	const json = parsed.ok ? parsed.flags.json === true : args.includes("--json");
-	if (!parsed.ok) {
-		writeCliFailure({ path: VERIFY_PATH, slug: parsed.slug, message: parsed.message, json });
-		return EXIT_CODES.notStarted;
-	}
-	const runId = parsed.positional[0];
-	if (parsed.positional.length !== 1 || runId === undefined) {
-		writeCliFailure({ path: VERIFY_PATH, slug: "usage", message: VERIFY_USAGE, json });
-		return EXIT_CODES.notStarted;
-	}
+	const command = readCommand(VERIFY, args);
+	if (typeof command === "number") return command;
+	const { json = false, "exit-code": exitCode = false } = command.flags;
+	const [runId] = command.positional;
 	const rootSeal = inspectFleetRootSeal(runId);
 	if (rootSeal !== null) {
 		const root = rootVerifySnapshot(rootSeal);
@@ -184,14 +176,14 @@ export function runFleetVerify(args: ReadonlyArray<string>): number {
 					`  step ${step.stepId}: ${step.succeeded ? "succeeded" : "failed"} run ${step.runId} ${step.state === null ? "(in the root's scope)" : step.state}${step.reason !== null ? ` (${step.reason})` : ""}\n`,
 				);
 		}
-		return parsed.flags["exit-code"] === true ? verdictExitCode(root.state) : EXIT_CODES.success;
+		return exitCode ? verdictExitCode(root.state) : EXIT_CODES.success;
 	}
 	let verified: ReturnType<typeof fleetVerifySnapshot>;
 	try {
 		verified = fleetVerifySnapshot(runId);
 	} catch (error) {
 		if (!(error instanceof FleetVerifyUnknownRunError)) throw error;
-		writeCliFailure({ path: VERIFY_PATH, slug: "not_found", message: error.message, json });
+		writeCliFailure({ path: VERIFY.path, slug: "not_found", message: error.message, json });
 		return EXIT_CODES.failed;
 	}
 	const { snapshot, detail } = verified;
@@ -203,5 +195,5 @@ export function runFleetVerify(args: ReadonlyArray<string>): number {
 		if (detail !== null) process.stdout.write(`  ${detail}\n`);
 		for (const [axis, state] of Object.entries(snapshot.axes)) process.stdout.write(`  ${axis}: ${state}\n`);
 	}
-	return parsed.flags["exit-code"] === true ? verdictExitCode(snapshot.state) : EXIT_CODES.success;
+	return exitCode ? verdictExitCode(snapshot.state) : EXIT_CODES.success;
 }

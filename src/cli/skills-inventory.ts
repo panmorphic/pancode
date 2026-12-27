@@ -17,9 +17,8 @@ import {
 	type SkillCatalogInvalidReason,
 	skillCatalogValidity,
 } from "../domains/hub/index.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested, leafUsage } from "./lib/help.js";
-import { writeCliFailure } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { formatSkillTable } from "./skills.js";
 import { leaves as hubLeaves } from "./specs/hub.js";
 
@@ -164,7 +163,7 @@ function skillsInventorySnapshot(now: () => number = Date.now, cwd: string = pro
 	};
 }
 
-const INVENTORY_HELP = `pancode ${leafUsage(hubLeaves, "hub inventory")}
+const INVENTORY_HELP = `pancode ${leafSpec(hubLeaves, "hub inventory").usage}
 
 Report skill admission for this workspace. Without --json, prints the table of
 discovered runtime skills (--all includes untrusted, manual, compatibility, and
@@ -215,36 +214,12 @@ function printHumanInventory(all: boolean): number {
 }
 
 export function runSkillsInventory(args: ReadonlyArray<string>): number {
-	if (helpRequested(args)) {
-		process.stdout.write(INVENTORY_HELP);
-		return 0;
-	}
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		all: { kind: "boolean" },
-	});
-	if (!parsed.ok) {
-		writeCliFailure({
-			path: ["hub", "inventory"],
-			slug: parsed.slug,
-			message: parsed.message,
-			json: args.includes("--json"),
-		});
-		return 2;
-	}
-	const [extra] = parsed.positional;
-	if (extra !== undefined) {
-		writeCliFailure({
-			path: ["hub", "inventory"],
-			slug: "usage",
-			message: `unexpected argument: ${extra}`,
-			json: parsed.flags.json === true,
-		});
-		return 2;
-	}
-	if (parsed.flags.json) {
+	const command = readCommand(leafSpec(hubLeaves, "hub inventory"), args, INVENTORY_HELP);
+	if (typeof command === "number") return command;
+	const { json, all } = command.flags;
+	if (json) {
 		process.stdout.write(`${JSON.stringify(skillsInventorySnapshot(), null, 2)}\n`);
 		return 0;
 	}
-	return printHumanInventory(parsed.flags.all === true);
+	return printHumanInventory(all === true);
 }

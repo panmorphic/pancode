@@ -40,7 +40,7 @@ const CONFIG_SUBDIRS = ["agents"] as const;
 const DATA_SUBDIRS = ["memory"] as const;
 const STATE_SUBDIRS = ["sessions", "interviews", "scratch"] as const;
 // State directories that are only ever PanCode's and hold transcripts, tool output or run records.
-// `memory` holds observations and history candidates drawn from transcripts.
+// `memory` holds task banks drawn from sessions, the delivery ledger and history-review.json.
 const PRIVATE_STATE_SUBDIRS = [...STATE_SUBDIRS, "telemetry", "live", "runs", "fleet-runs", "memory"] as const;
 
 interface InstallMetadata {

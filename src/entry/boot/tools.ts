@@ -367,7 +367,6 @@ export function registerBootTools(input: BootToolsInput) {
 			: {}),
 		getContextBudget: () => cells.chat.inspectLiveBudget(),
 		...(dispatch?.budgetEconomics ? { getBudgetEconomics: dispatch.budgetEconomics } : {}),
-		requestSelfCompact: (note, toolCallId, signal) => cells.chat.requestSelfCompact(note, toolCallId, signal),
 		memoryRecall,
 		...memoryOwner.noteTool(),
 		scratchpad: { cwd: memoryWorkspaceRoot, enabled: memoryEnabledNow },

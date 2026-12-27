@@ -11,27 +11,22 @@
 //    clock. The server's declared windows are 45 s to escalation and a 600 s budget
 //    (server/acp/permissions.ts PERMISSION_TIMERS); this module reads them off the wire and only
 //    falls back to those constants when a stamp does not parse.
-//  - The only two one-time answers on the wire are `allow-once` and `reject`, which is why the card
-//    eyebrow says ONE USE. `reject-and-stop` is a third answer the agent may announce per request;
-//    it is drawn only when `canStopTurn` is true, because sending it otherwise is a 409 rather than
-//    a silent plain reject. `allow-session-scope` is drawn only on an ask that names its
+//  - What each answer grants, and for how long, is the agent's list (`decision.answers`); this module
+//    only orders it. `reject-and-stop` is drawn only when `canStopTurn` is true, because sending it
+//    otherwise is a 409 rather than a silent plain reject. `allow-session-scope` is drawn only on an ask that names its
 //    `sessionScope`, and the card states that scope before anyone picks it.
 //  - No model-authored prose reaches this card. Every sentence below is either fixed copy or a
 //    value the agent already classified and bounded upstream.
 
 import {
 	actionClassWords,
-	BROWSER_ATTACH_RULE_ID,
-	BROWSER_OUTWARD_HOST_RULE_ID,
-	BROWSER_PROVISION_RULE_ID,
+	approvalAnswers,
 	decisionTierLabel,
-	MCP_SKILL_APPROVAL_RULE_ID,
+	lastingApproval,
 	OTHER_COMPUTER_RULE_ID,
 	reversibilityWords,
-	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_EFFECT_TEXT,
 	SHELL_EGRESS_RULE_ID,
-	STANDING_GRANT_RULE_IDS,
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
 	unansweredWords,
@@ -57,19 +52,19 @@ export const ESCALATION_SECONDS = 45;
 
 /** The safety posture, verbatim. It is the product's whole promise in one line. */
 export const SAFETY_POSTURE = "Nothing runs until you answer. PanCode never answers for you.";
-/** The "one use" is load-bearing: there is deliberately no allow-always on the wire. */
-export const CARD_EYEBROW = "Approval needed · one use";
 const KEYBOARD_HINT = "Alt + A allows once · Alt + R rejects";
 
 function isShellEgress(decision: PermissionDecisionFacts | undefined): boolean {
 	return decision?.axis?.kind === "safety-net" && decision.axis.ruleId === SHELL_EGRESS_RULE_ID;
 }
 
+const LIFETIME_WORDS = { once: "one use", session: "this session", kept: "kept after this session" };
+
 export const cardEyebrow = (decision: PermissionDecisionFacts | undefined): string =>
-	isShellEgress(decision) ? "Approval needed · this session" : CARD_EYEBROW;
+	`Approval needed · ${LIFETIME_WORDS[lastingApproval(decision?.answers ?? [])?.lifetime ?? "once"]}`;
 
 export const keyboardHint = (permission: Pick<Permission, "canStopTurn" | "decision" | "sessionScope">): string => {
-	const allow = approvalActions(permission).find((action) => action.variant === "primary");
+	const allow = approvalActions(permission).find((action) => action.decision === "allow-once");
 	const base = allow?.review === undefined ? KEYBOARD_HINT : `Alt + A reviews “${allow.label}” · Alt + R rejects`;
 	return permission.canStopTurn ? `${base} · Alt + X rejects and stops the turn` : base;
 };
@@ -114,7 +109,6 @@ export interface ApprovalTimings {
 	/** True once the declared escalation window has passed, or once the server said so. */
 	readonly escalated: boolean;
 	readonly waitedMs: number;
-	readonly waitedSeconds: number;
 	readonly remainingMs: number;
 	readonly remainingSeconds: number;
 	/** True when the budget has run out on this clock, whatever the server has not yet told us. */
@@ -147,7 +141,6 @@ export function deriveApprovalTimings(
 	return {
 		escalated: permission.status === "escalated" || (escalateAt !== null && nowMs >= escalateAt),
 		waitedMs,
-		waitedSeconds: seconds(waitedMs),
 		remainingMs,
 		remainingSeconds: seconds(remainingMs),
 		expired: expiresAt !== null && nowMs >= expiresAt,
@@ -386,126 +379,45 @@ export function sessionScopeRows(sessionScope: Permission["sessionScope"]): read
 export interface ApprovalAction {
 	readonly decision: PermissionDecision;
 	readonly label: string;
-	/** `primary` is the affirmative and is drawn last; the refusals are quiet and come first. */
-	readonly variant: "quiet" | "primary";
 	readonly description: string;
-	/** The declared keybinding id, or null for an answer that has no chord. */
-	readonly keybinding: "allowOnce" | "reject" | null;
 	/**
-	 * Set on an affirmative whose grant outlives this call, or whose request carries no facts to say it
-	 * does not: the consequence a review states before a separate confirmation sends the answer.
+	 * Set on an approval whose grant outlives this call, or whose request carries no facts to say it does not: the
+	 * consequence a review states before a separate confirmation sends the answer.
 	 */
 	readonly review?: string;
 }
 
-const REJECT: ApprovalAction = {
-	decision: "reject",
-	label: "Deny",
-	variant: "quiet",
-	description: "Denies this one request. The turn continues.",
-	keybinding: "reject",
-};
-const REJECT_AND_STOP: ApprovalAction = {
-	decision: "reject-and-stop",
-	label: "Deny and stop",
-	variant: "quiet",
-	description: "Denies this request and every other parked request from this turn, and cancels the turn.",
-	keybinding: null,
-};
-const ALLOW_SESSION: ApprovalAction = {
-	decision: "allow-session-scope",
-	label: "Approve for this session",
-	variant: "quiet",
-	description:
-		"Approves this call and, for the rest of this session, unchanged reruns of the same scripts outside the sandbox.",
-	keybinding: null,
-};
-const ALLOW_ONCE: ApprovalAction = {
-	decision: "allow-once",
-	label: "Approve once",
-	variant: "primary",
-	description: "Approves this one call. PanCode asks again next time.",
-	keybinding: "allowOnce",
-};
-const EGRESS_REJECT: ApprovalAction = {
-	decision: "reject",
-	label: "Deny",
-	variant: "quiet",
-	description: "Refuses this origin; this session does not ask about it again.",
-	keybinding: "reject",
-};
-const EGRESS_ALLOW: ApprovalAction = {
-	decision: "allow-once",
-	label: "Approve for this session",
-	variant: "primary",
-	description: "Lets this session's sandboxed commands reach this origin until the session ends.",
-	keybinding: "allowOnce",
-};
-
-/**
- * The primary answer on rails whose approval outlives the call (STANDING_GRANT_RULE_IDS). The wire
- * value stays `allow-once`; what it grants is the rail's, so the button says so.
- */
-const STANDING_ALLOW: Readonly<Record<string, Pick<ApprovalAction, "label" | "description">>> = {
-	[SESSION_CODE_CONSENT_RULE_ID]: {
-		label: "Approve for this session",
-		description: "Runs this test runner and, for the rest of this session, later test runners without asking.",
-	},
-	[MCP_SKILL_APPROVAL_RULE_ID]: {
-		label: "Approve this skill version",
-		description: "Records this skill version as approved and loads it. PanCode does not ask about this version again.",
-	},
-	[BROWSER_PROVISION_RULE_ID]: {
-		label: "Approve install",
-		description:
-			"Installs the browser component under PanCode's data directory, where it stays. A host or browser this request also names is granted for the rest of this session.",
-	},
-	[BROWSER_ATTACH_RULE_ID]: {
-		label: "Approve for this session",
-		description:
-			"Attaches to this browser for the rest of this session; PanCode can read and drive every page it has open.",
-	},
-	[BROWSER_OUTWARD_HOST_RULE_ID]: {
-		label: "Approve for this session",
-		description: "Lets the browser's pages reach these hosts for the rest of this session.",
-	},
-};
 const UNCLASSIFIED_REVIEW =
 	"PanCode sent no classification with this request. The answer is a one-time approval, but this card cannot confirm that nothing it allows outlives the call.";
 
-/**
- * Whether the affirmative needs a review first: its rail grants beyond this call, or the request
- * carries no rule to say it does not. A rail absent from the standing list is one call.
- */
-function standingReview(decision: PermissionDecisionFacts | undefined, allow: ApprovalAction): string | null {
-	const axis = decision?.axis;
-	if (axis === undefined) return UNCLASSIFIED_REVIEW;
-	if (axis.kind !== "safety-net" || !STANDING_GRANT_RULE_IDS.has(axis.ruleId)) return null;
-	return allow.description;
-}
+/** Destructive-safe first, affirmative last. */
+const DRAWN_ANSWERS = [
+	["reject-once", "reject"],
+	["reject-and-stop", "reject-and-stop"],
+	["allow-session-scope", "allow-session-scope"],
+	["allow-once", "allow-once"],
+] as const;
 
-/**
- * Destructive-safe first, affirmative last. The turn-ending refusal is drawn only when the agent
- * announced it: an engine with no tool registry announces nothing, and the card must still work
- * with the two answers that have always been on the wire.
- */
-export function approvalActions(
-	permission: Pick<Permission, "canStopTurn" | "sessionScope" | "decision">,
-): readonly ApprovalAction[] {
-	const axis = permission.decision?.axis;
-	const rail = axis?.kind === "safety-net" ? STANDING_ALLOW[axis.ruleId] : undefined;
-	const primary = isShellEgress(permission.decision)
-		? EGRESS_ALLOW
-		: rail === undefined
-			? ALLOW_ONCE
-			: { ...ALLOW_ONCE, ...rail };
-	const review = standingReview(permission.decision, primary);
-	const allow = review === null ? primary : { ...primary, review };
-	if (isShellEgress(permission.decision)) {
-		return permission.canStopTurn ? [EGRESS_REJECT, REJECT_AND_STOP, allow] : [EGRESS_REJECT, allow];
-	}
-	const allows = permission.sessionScope === undefined ? [allow] : [ALLOW_SESSION, allow];
-	return permission.canStopTurn ? [REJECT, REJECT_AND_STOP, ...allows] : [REJECT, ...allows];
+/** The agent's own answers; a request without its facts gets the plain ones, with the approval behind a review. */
+export function approvalActions({
+	canStopTurn,
+	sessionScope,
+	decision,
+}: Pick<Permission, "canStopTurn" | "sessionScope" | "decision">): readonly ApprovalAction[] {
+	const answers = decision?.answers ?? approvalAnswers(sessionScope === undefined ? {} : { sessionScope });
+	const review = decision === undefined ? UNCLASSIFIED_REVIEW : lastingApproval(answers)?.consequence;
+	return DRAWN_ANSWERS.flatMap(([id, sent]) => {
+		const answer = answers.find((offered) => offered.id === id);
+		if (answer === undefined || (id === "reject-and-stop" && !canStopTurn)) return [];
+		return [
+			{
+				decision: sent,
+				label: answer.label,
+				description: answer.consequence,
+				...(id === "allow-once" && review !== undefined ? { review } : {}),
+			},
+		];
+	});
 }
 
 // ---- the concrete thing being approved -------------------------------------------------------

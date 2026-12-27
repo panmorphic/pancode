@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { realFolder } from "../../core/path-canonical.js";
+import { ownerIsThisProcess, type SessionOwner } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import {
 	cwdHash,
 	formatUnreadableSessionMessage,
-	type PancodeSessionOwner,
 	readSessionFileEntries,
 	readSessionMeta,
 	readSessionMetaFile,
@@ -17,7 +18,7 @@ import {
 	sessionHeaderIssue,
 	UnreadableSessionError,
 } from "../../engine/session.js";
-import { type LiveSessionView, listLiveSessions, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
+import { type LiveSessionView, listLiveSessions, ownerOnThisHost, sameOwner } from "../../lib/heartbeat/heartbeat.js";
 import { liveSessionOwner, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
@@ -184,7 +185,7 @@ export interface WorkspaceSessionEntry {
 	cwd: string;
 	saved: SessionMeta | null;
 	live: LiveSessionView | null;
-	owner: PancodeSessionOwner | null;
+	owner: SessionOwner | null;
 	lastActivityAt: string;
 }
 
@@ -236,9 +237,7 @@ export function listWorkspaceSessions(cwd: string): WorkspaceSessionListing {
 		if (!belongsToWorkspace(meta.cwd)) continue;
 		const live = liveById.get(meta.id) ?? null;
 		const liveAlive = live !== null && ownerOnThisHost(live) !== "gone";
-		const owner: PancodeSessionOwner | null = liveAlive
-			? { host: live.record.host, pid: live.record.pid, birth: live.record.birth }
-			: sessionLiveOwner(meta);
+		const owner: SessionOwner | null = liveAlive ? live.record : sessionLiveOwner(meta);
 		const savedAt = sessionActivityAt(meta);
 		const liveAt = liveAlive ? live.record.at || live.record.startedAt : "";
 		const lastActivityAt = liveAt > savedAt ? liveAt : savedAt;
@@ -260,7 +259,7 @@ export function listWorkspaceSessions(cwd: string): WorkspaceSessionListing {
 			cwd: canonicalCwd,
 			saved: null,
 			live: view,
-			owner: { host: record.host, pid: record.pid, birth: record.birth },
+			owner: record,
 			lastActivityAt: record.at || record.startedAt,
 		});
 	}
@@ -487,10 +486,10 @@ export function validateReadableSessionForHome(
  * each meta.json, never a ledger, because the interactive boot notice runs this on
  * the event loop right after first paint.
  */
-export function liveSessionsElsewhere(cwd: string): Array<{ id: string; owner: PancodeSessionOwner }> {
+export function liveSessionsElsewhere(cwd: string): Array<{ id: string; owner: SessionOwner }> {
 	const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd));
 	if (!existsSync(dir)) return [];
-	const live: Array<{ id: string; owner: PancodeSessionOwner }> = [];
+	const live: Array<{ id: string; owner: SessionOwner }> = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
 		let meta: SessionMeta;
@@ -501,7 +500,7 @@ export function liveSessionsElsewhere(cwd: string): Array<{ id: string; owner: P
 			continue;
 		}
 		const owner = liveSessionOwner(meta);
-		if (owner && owner.pid !== process.pid && typeof meta.id === "string") live.push({ id: meta.id, owner });
+		if (owner && !ownerIsThisProcess(owner) && typeof meta.id === "string") live.push({ id: meta.id, owner });
 	}
 	return live;
 }
@@ -675,7 +674,7 @@ export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOpti
  * recorded when it started the host, and this does not check it. The end is dated by the transcript's last
  * write so history order stays truthful. Returns false for anything that is not an unended record of `cwd`.
  */
-export function endAbandonedSession(cwd: string, sessionId: string, owner: PancodeSessionOwner): boolean {
+export function endAbandonedSession(cwd: string, sessionId: string, owner: SessionOwner): boolean {
 	if (!/^[\w-]{1,128}$/.test(sessionId)) return false;
 	const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), sessionId);
 	const metaPath = join(dir, "meta.json");
@@ -691,7 +690,7 @@ export function endAbandonedSession(cwd: string, sessionId: string, owner: Panco
 		}
 		if (meta.id !== sessionId || meta.cwd !== cwd || meta.endedAt !== null) return false;
 		// A forced release names the dead owner; a session another host has reopened since is not its to end (#439).
-		if (meta.owner?.host !== owner.host || meta.owner.pid !== owner.pid || meta.owner.birth !== owner.birth) return false;
+		if (!sameOwner(meta.owner, owner)) return false;
 		let endedAt: string;
 		try {
 			endedAt = new Date(statSync(join(dir, "current.jsonl")).mtimeMs).toISOString();

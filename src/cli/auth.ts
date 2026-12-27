@@ -23,9 +23,9 @@ import { loginOAuthRuntime } from "./configure-oauth.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { readHiddenLine } from "./hidden-input.js";
 import { createInstallPresenter } from "./install-presenter.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
-import type { OAuthMethodPreference } from "./oauth-select.js";
 import {
 	CONNECTABLE_LIST_CAPTION,
 	type ConnectableProviderRow,
@@ -44,48 +44,11 @@ import { credentialWriteFailed, printPlaintextCredentialWarning } from "./shared
 import { leaves as authLeaves } from "./specs/auth.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
-const USAGE = `usage: pancode ${leafUsage(authLeaves, "auth list")}
-       pancode ${leafUsage(authLeaves, "auth status")}
-       pancode ${leafUsage(authLeaves, "auth login")}
-       pancode ${leafUsage(authLeaves, "auth logout")}
+const USAGE = `usage: pancode ${leafSpec(authLeaves, "auth list").usage}
+       pancode ${leafSpec(authLeaves, "auth status").usage}
+       pancode ${leafSpec(authLeaves, "auth login").usage}
+       pancode ${leafSpec(authLeaves, "auth logout").usage}
 `;
-
-interface ParsedAuthConnectionArgs {
-	connection?: string;
-	apiKey?: string;
-	method?: OAuthMethodPreference;
-	help: boolean;
-}
-
-function parseAuthConnectionArgs(args: ReadonlyArray<string>, verb: string): ParsedAuthConnectionArgs {
-	const parsed: ParsedAuthConnectionArgs = { help: false };
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i];
-		if (arg === undefined) continue;
-		if (arg === "--help" || arg === "-h") {
-			parsed.help = true;
-			continue;
-		}
-		if (arg === "--api-key") {
-			const value = args[i + 1];
-			if (!value) throw new Error("--api-key requires a value");
-			parsed.apiKey = value;
-			i += 1;
-			continue;
-		}
-		if (arg === "--method") {
-			const value = args[i + 1];
-			if (value !== "browser" && value !== "device") throw new Error("--method requires browser or device");
-			parsed.method = value;
-			i += 1;
-			continue;
-		}
-		if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		if (parsed.connection) throw new Error(`auth ${verb} accepts at most one connection or runtime`);
-		parsed.connection = arg;
-	}
-	return parsed;
-}
 
 /** The connectable listing plus the sentence that says what it left out. */
 function printConnectableListing(rows: ReadonlyArray<ConnectableProviderRow>): void {
@@ -334,21 +297,11 @@ function logoutChoice(choice: LogoutChoice): number {
 }
 
 async function runLogin(args: ReadonlyArray<string>): Promise<number> {
-	let parsed: ParsedAuthConnectionArgs;
-	try {
-		parsed = parseAuthConnectionArgs(args, "login");
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(USAGE);
-		return 2;
-	}
-	if (parsed.help) {
-		// Usage only, like list|status|logout. Printing the runtime inventory first
-		// made `login --help` read as though the picker had already started.
-		process.stdout.write(USAGE);
-		return 0;
-	}
-	if (!parsed.connection) {
+	const command = readCommand(leafSpec(authLeaves, "auth login"), args, USAGE);
+	if (typeof command === "number") return command;
+	const { "api-key": givenKey, method } = command.flags;
+	let [connection] = command.positional;
+	if (!connection) {
 		if (!input.isTTY || !output.isTTY) {
 			printConnectableListing(listConnectableProviderRows());
 			process.stderr.write(USAGE);
@@ -356,15 +309,11 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 		}
 		const picked = await promptForLoginConnection(listConnectableProviderRows());
 		if (!picked) return 0;
-		parsed.connection = picked;
+		connection = picked;
 	}
 
-	const resolved = resolveCliProviderReference(parsed.connection);
-	if (!resolved) {
-		printError(`unknown connection or runtime: ${parsed.connection}`);
-		process.stderr.write(USAGE);
-		return 2;
-	}
+	const resolved = resolveCliProviderReference(connection);
+	if (!resolved) return command.usageError(`unknown connection or runtime: ${connection}`);
 
 	if (resolved.runtime.id === "copilot-sdk") return loginCopilotSdk();
 	if (resolved.runtime.auth === "oauth") {
@@ -372,7 +321,7 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 		try {
 			const connected = await loginOAuthRuntime(rl, resolved.runtime, {
 				profile: resolved.authConnection.providerId,
-				...(parsed.method !== undefined ? { method: parsed.method } : {}),
+				...(method !== undefined ? { method } : {}),
 			});
 			return connected ? 0 : 1;
 		} finally {
@@ -394,8 +343,8 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 		return 1;
 	}
 
-	let apiKey = parsed.apiKey?.trim();
-	if (parsed.apiKey !== undefined && input.isTTY) {
+	let apiKey = givenKey?.trim();
+	if (givenKey !== undefined && input.isTTY) {
 		process.stderr.write(
 			'warning: --api-key leaves the key in shell history and in the process list. To keep it out of both, omit --api-key and paste it at the prompt, or pipe it: printf %s "$KEY" | pancode auth login <connection>\n',
 		);
@@ -465,31 +414,18 @@ export async function readApiKey(
 	}
 }
 
-async function runStatus(argv: ReadonlyArray<string>): Promise<number> {
-	if (argv.includes("--help") || argv.includes("-h")) {
-		process.stdout.write(USAGE);
-		return 0;
-	}
-	const json = argv.includes("--json");
-	const args = argv.filter((arg) => arg !== "--json");
+async function runStatus(args: ReadonlyArray<string>): Promise<number> {
+	const command = readCommand(leafSpec(authLeaves, "auth status"), args, USAGE);
+	if (typeof command === "number") return command;
+	const { json = false } = command.flags;
+	const [connection] = command.positional;
 	const emit = (cells: ReadonlyArray<string[]>): void => {
 		if (json) writeJson(process.stdout, jsonDocument({ credentials: cells.map(credentialJson) }));
 		else process.stdout.write(formatColumns([...cells]));
 	};
-	if (args.some((arg) => arg.startsWith("-"))) {
-		printError(`unknown flag: ${args.find((arg) => arg.startsWith("-"))}`);
-		process.stderr.write(USAGE);
-		return 2;
-	}
-	if (args.length > 1) {
-		printError("auth status accepts at most one connection or runtime");
-		process.stderr.write(USAGE);
-		return 2;
-	}
 
 	const auth = openAuthStorage();
 	warnIfCredentialsDamaged(auth);
-	const connection = args[0];
 	if (connection) {
 		const resolved = resolveCliProviderReference(connection);
 		if (!resolved) {
@@ -533,16 +469,9 @@ async function runStatus(argv: ReadonlyArray<string>): Promise<number> {
 }
 
 function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(USAGE);
-		return 0;
-	}
-	if (args.some((arg) => arg.startsWith("-"))) {
-		printError(`unknown flag: ${args.find((arg) => arg.startsWith("-"))}`);
-		process.stderr.write(USAGE);
-		return 2;
-	}
-	const connection = args[0];
+	const command = readCommand(leafSpec(authLeaves, "auth logout"), args, USAGE);
+	if (typeof command === "number") return command;
+	const [connection] = command.positional;
 	if (!connection) {
 		const choices = listLogoutChoices();
 		if (!input.isTTY || !output.isTTY) {
@@ -552,18 +481,9 @@ function runLogout(args: ReadonlyArray<string>): Promise<number> | number {
 		}
 		return promptForLogoutChoice(choices).then((picked) => (picked ? logoutChoice(picked) : 1));
 	}
-	if (args.length > 1) {
-		printError("auth logout accepts at most one connection or runtime");
-		process.stderr.write(USAGE);
-		return 2;
-	}
 
 	const resolved = resolveLogoutReference(connection);
-	if (!resolved) {
-		printError(`unknown connection or runtime: ${connection}`);
-		process.stderr.write(USAGE);
-		return 2;
-	}
+	if (!resolved) return command.usageError(`unknown connection or runtime: ${connection}`);
 	const auth = openAuthStorage();
 	warnIfCredentialsDamaged(auth);
 	const status = statusForResolvedConnection(resolved, auth);
@@ -625,19 +545,11 @@ export async function runAuthCommand(args: ReadonlyArray<string>): Promise<numbe
 	const subcommand = bareStatus ? "status" : (args[0] ?? "status");
 	const rest = bareStatus ? args : args.slice(1);
 	if (subcommand === "list") {
-		if (rest.includes("--help") || rest.includes("-h")) {
-			process.stdout.write(USAGE);
-			return 0;
-		}
-		const json = rest.includes("--json");
-		if (rest.some((arg) => arg !== "--json")) {
-			printError("auth list takes no arguments other than --json");
-			process.stderr.write(USAGE);
-			return 2;
-		}
+		const command = readCommand(leafSpec(authLeaves, "auth list"), rest, USAGE);
+		if (typeof command === "number") return command;
 		warnIfCredentialsDamaged(openAuthStorage());
 		const rows = await withOwnLogin(listConnectableProviderRows(), input.isTTY === true && output.isTTY === true);
-		if (json) writeJson(process.stdout, jsonDocument({ runtimes: connectableJson(rows) }));
+		if (command.flags.json) writeJson(process.stdout, jsonDocument({ runtimes: connectableJson(rows) }));
 		else printConnectableListing(rows);
 		return 0;
 	}

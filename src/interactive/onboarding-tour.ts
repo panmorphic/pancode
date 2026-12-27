@@ -135,7 +135,7 @@ export function launchOnboardingTour(
 			);
 			const next = isLast
 				? ""
-				: chip(width < 24 ? GLYPH.right : `Next ${GLYPH.right}`, hovered === "next" ? "active" : "primary", compact);
+				: chip(width < 24 ? GLYPH.right : `${GLYPH.right} Next`, hovered === "next" ? "active" : "primary", compact);
 			const skip = chip(width < 19 ? "Esc" : "Esc Skip", hovered === "skip" ? "active" : "default", compact);
 			const [backW, nextW, skipW] = [visibleWidth(back), isLast ? 0 : visibleWidth(next), visibleWidth(skip)];
 			if (index > 0) nextHits.push(["back", y, 2, 2 + backW]);

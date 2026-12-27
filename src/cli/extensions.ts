@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { isDirectoryReadOnly } from "../core/agent-scratch-dirs.js";
 import { type LoadResult, loadDomains } from "../core/domain-loader.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import {
 	assignExtensionModel,
@@ -21,6 +22,8 @@ import { readServedPlugins } from "../domains/plugins/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
 import { printError, printOk } from "./argv.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { leaves as extensionLeaves } from "./specs/extensions.js";
 
 const HELP = `pancode extensions <command>
@@ -32,80 +35,9 @@ ${extensionLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
 
 services shows or sets the model an extension's completions go to. --model records the endpoint the connection
 resolves to now; a call made after it changes is refused until the model is assigned again. --session-tokens
-lowers the token budget the extension declared for one session.
+lowers the token budget the extension declared for one session. run hands every argument after -- to the command as
+it is, one that starts with a dash included.
 `;
-
-interface Parsed {
-	command?: string;
-	positional: string[];
-	scope?: ExtensionScope;
-	json: boolean;
-	help: boolean;
-	model?: string;
-	sessionTokens?: number;
-	clear: boolean;
-}
-
-function parse(argv: ReadonlyArray<string>): Parsed {
-	const out: Parsed = { positional: [], json: false, help: false, clear: false };
-	let argumentsOnly = false;
-	let valueFor: "--model" | "--session-tokens" | undefined;
-	for (const arg of argv) {
-		if (valueFor === "--model") {
-			out.model = arg;
-			valueFor = undefined;
-			continue;
-		}
-		if (valueFor === "--session-tokens") {
-			const tokens = Number(arg);
-			if (!Number.isSafeInteger(tokens) || tokens < 1) throw new Error("--session-tokens takes a positive integer");
-			out.sessionTokens = tokens;
-			valueFor = undefined;
-			continue;
-		}
-		if (argumentsOnly) {
-			out.positional.push(arg);
-			continue;
-		}
-		if (arg === "--") {
-			argumentsOnly = true;
-			continue;
-		}
-		if (!out.command && !arg.startsWith("-")) {
-			out.command = arg;
-			continue;
-		}
-		switch (arg) {
-			case "--json":
-				out.json = true;
-				break;
-			case "--user":
-				if (out.scope && out.scope !== "user") throw new Error("--user and --project are mutually exclusive");
-				out.scope = "user";
-				break;
-			case "--project":
-				if (out.scope && out.scope !== "project") throw new Error("--user and --project are mutually exclusive");
-				out.scope = "project";
-				break;
-			case "--help":
-			case "-h":
-				out.help = true;
-				break;
-			case "--model":
-			case "--session-tokens":
-				valueFor = arg;
-				break;
-			case "--clear":
-				out.clear = true;
-				break;
-			default:
-				if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-				out.positional.push(arg);
-		}
-	}
-	if (valueFor) throw new Error(`${valueFor} needs a value`);
-	return out;
-}
 
 function hasErrors(diagnostics: ReadonlyArray<ExtensionDiagnostic>): boolean {
 	return diagnostics.some((diag) => diag.type === "error");
@@ -120,76 +52,54 @@ function printDiagnostics(diagnostics: ReadonlyArray<ExtensionDiagnostic>): void
 }
 
 export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Promise<number> {
-	if (argv[0] === "init" || argv[0] === "validate" || argv[0] === "test") return authoringCommand(argv);
-	let parsed: Parsed;
-	try {
-		parsed = parse(argv);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(HELP);
-		return 2;
-	}
-	if (parsed.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	// A bare `pancode extensions` is a missing required argument, which the
-	// exit-code contract puts at 2 with the usage on stderr. It used to print the
-	// same help `--help` prints and exit 0, so a CI step gated on it went on to
-	// the next line; `memory`, `evidence`, and `usage` all already answered 2
-	// here.
-	if (!parsed.command) {
-		process.stderr.write(HELP);
-		return 2;
-	}
-	switch (parsed.command) {
+	const [command, ...args] = argv;
+	switch (command) {
+		case "init":
+		case "validate":
+		case "test":
+			return authoringCommand(command, args);
 		case "run":
-			return runOperatorCommand(parsed);
+			return runOperatorCommand(args);
 		case "services":
-			return servicesCommand(parsed);
-		case "discover": {
-			const root = parsed.positional[0];
-			if (
-				!root ||
-				parsed.positional.length !== 1 ||
-				parsed.scope ||
-				parsed.model !== undefined ||
-				parsed.sessionTokens !== undefined ||
-				parsed.clear
-			) {
-				process.stderr.write("usage: pancode extensions discover <path> [--json]\n");
-				return 2;
-			}
-			const candidates = discoverExtensionPackages(resolve(root));
-			if (parsed.json) process.stdout.write(`${JSON.stringify({ candidates }, null, 2)}\n`);
-			else {
-				for (const candidate of candidates) {
-					const label = candidate.manifest ? `${candidate.manifest.id}@${candidate.manifest.version}` : candidate.path;
-					process.stdout.write(`${candidate.valid ? "ok" : "invalid"}  ${label}  ${candidate.path}\n`);
-					printDiagnostics(candidate.diagnostics);
-				}
-			}
-			return candidates.some((candidate) => !candidate.valid) ? 1 : 0;
-		}
-		default:
-			printError(`unknown extensions command: ${parsed.command}`);
-			process.stderr.write(HELP);
-			return 2;
+			return servicesCommand(args);
+		case "discover":
+			return discoverCommand(args);
 	}
+	if (helpRequested(argv)) {
+		process.stdout.write(HELP);
+		return EXIT_CODES.success;
+	}
+	// A bare group is a usage error (C2): its help goes to stderr with the exit.
+	if (command !== undefined && !command.startsWith("-")) printError(`unknown extensions command: ${command}`);
+	process.stderr.write(HELP);
+	return EXIT_CODES.notStarted;
 }
 
-async function runOperatorCommand(parsed: Parsed): Promise<number> {
-	const [id, command, ...args] = parsed.positional;
-	if (!id || !command || parsed.scope || parsed.model || parsed.sessionTokens !== undefined || parsed.clear) {
-		process.stderr.write("usage: pancode extensions run <id> <command> [--json] -- [arguments]\n");
-		return 2;
+function discoverCommand(args: ReadonlyArray<string>): number {
+	const read = readCommand(leafSpec(extensionLeaves, "extensions discover"), args, HELP);
+	if (typeof read === "number") return read;
+	const candidates = discoverExtensionPackages(resolve(read.positional[0]));
+	if (read.flags.json) process.stdout.write(`${JSON.stringify({ candidates }, null, 2)}\n`);
+	else {
+		for (const candidate of candidates) {
+			const label = candidate.manifest ? `${candidate.manifest.id}@${candidate.manifest.version}` : candidate.path;
+			process.stdout.write(`${candidate.valid ? "ok" : "invalid"}  ${label}  ${candidate.path}\n`);
+			printDiagnostics(candidate.diagnostics);
+		}
 	}
+	return candidates.some((candidate) => !candidate.valid) ? 1 : 0;
+}
+
+async function runOperatorCommand(argv: ReadonlyArray<string>): Promise<number> {
+	const read = readCommand(leafSpec(extensionLeaves, "extensions run"), argv, HELP);
+	if (typeof read === "number") return read;
+	const [id, command, ...args] = read.positional;
 	const selected = listExtensionEntries(process.cwd(), { all: true }).find((entry) => entry.id === id && entry.loadable);
 	if (!selected?.runtimeV2?.commands.some((entry) => entry.name === command)) {
 		printError(`extension ${id} has no eligible operator command '${command}'`);
 		return 1;
 	}
-	return runHeadlessCommand(id, command, args, parsed.json);
+	return runHeadlessCommand(id, command, args, read.flags.json === true);
 }
 
 /** Run one extension operator command with no session; `json` wraps the output in its provenance. */
@@ -243,7 +153,7 @@ async function runHeadlessCommand(id: string, command: string, args: string[], j
 	}
 }
 
-/** The domains a model call from a shell needs, loaded on first use: config, routes and the process journal. */
+/** The domains a model call from a shell needs, loaded on first use: config, routes and telemetry. */
 function cliServiceDomains(): { providers: () => Promise<ProvidersContract>; stop(): Promise<void> } {
 	let loaded: Promise<LoadResult> | undefined;
 	return {
@@ -282,35 +192,24 @@ function cliServiceDomains(): { providers: () => Promise<ProvidersContract>; sto
 	};
 }
 
-async function servicesCommand(parsed: Parsed): Promise<number> {
-	const [id] = parsed.positional;
-	if (
-		!id ||
-		parsed.positional.length !== 1 ||
-		(parsed.clear && parsed.model !== undefined) ||
-		(parsed.sessionTokens !== undefined && parsed.model === undefined)
-	) {
-		process.stderr.write(
-			"usage: pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project] [--json]\n",
-		);
-		return 2;
-	}
+async function servicesCommand(args: ReadonlyArray<string>): Promise<number> {
+	const read = readCommand(leafSpec(extensionLeaves, "extensions services"), args, HELP);
+	if (typeof read === "number") return read;
+	const [id] = read.positional;
+	const { model, "session-tokens": sessionTokens, clear, json, user, project } = read.flags;
+	const scope: ExtensionScope | undefined = user ? "user" : project ? "project" : undefined;
 	const cwd = process.cwd();
 	const extension = listExtensionEntries(cwd, { all: true }).find(
-		(entry) => entry.id === id && (parsed.scope ? entry.scope === parsed.scope : entry.effective),
+		(entry) => entry.id === id && (scope ? entry.scope === scope : entry.effective),
 	);
 	if (!extension || extension.scope === "dev") {
-		printError(`extension ${id} is not installed${parsed.scope ? ` in ${parsed.scope} scope` : ""}`);
+		printError(`extension ${id} is not installed${scope ? ` in ${scope} scope` : ""}`);
 		return 1;
 	}
 	const declared = extension.runtimeV2?.services?.model;
 	const location = { cwd, scope: extension.scope };
-	if (parsed.model !== undefined) {
-		const slash = parsed.model.indexOf("/");
-		if (slash <= 0 || slash === parsed.model.length - 1) {
-			printError("--model takes <connection>/<model>");
-			return 2;
-		}
+	if (model !== undefined) {
+		const slash = model.indexOf("/");
 		if (!declared) {
 			printError(`extension ${id} declares no runtime.services.model`);
 			return 1;
@@ -321,19 +220,19 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 				await domains.providers(),
 				{
 					id,
-					connection: parsed.model.slice(0, slash),
-					model: parsed.model.slice(slash + 1),
+					connection: model.slice(0, slash),
+					model: model.slice(slash + 1),
 					declared: declared.sessionTokens,
-					...(parsed.sessionTokens !== undefined ? { sessionTokens: parsed.sessionTokens } : {}),
+					...(sessionTokens !== undefined ? { sessionTokens } : {}),
 				},
 				location,
 			);
-			if (parsed.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+			if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 			else {
 				printDiagnostics(result.diagnostics);
 				if (!hasErrors(result.diagnostics))
 					printOk(
-						`${id} completions go to ${parsed.model} at ${result.endpoint}, up to ${parsed.sessionTokens ?? declared.sessionTokens} tokens a session`,
+						`${id} completions go to ${model} at ${result.endpoint}, up to ${sessionTokens ?? declared.sessionTokens} tokens a session`,
 					);
 			}
 			return hasErrors(result.diagnostics) ? 1 : 0;
@@ -344,9 +243,9 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 			await domains.stop();
 		}
 	}
-	if (parsed.clear) {
+	if (clear) {
 		const result = assignExtensionModel(id, null, location);
-		if (parsed.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+		if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 		else {
 			printDiagnostics(result.diagnostics);
 			if (!hasErrors(result.diagnostics)) printOk(`${id} has no model assigned; its completions are refused`);
@@ -355,7 +254,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 	}
 	const assigned = readExtensionInstallRecord(id, location)?.services?.model;
 	const store = extension.runtimeV2?.services?.store;
-	if (parsed.json) {
+	if (json) {
 		process.stdout.write(
 			`${JSON.stringify({ id, scope: extension.scope, model: declared ?? null, assigned: assigned ?? null, store: store ?? null }, null, 2)}\n`,
 		);
@@ -377,7 +276,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 	return 0;
 }
 
-async function authoringCommand(argv: ReadonlyArray<string>): Promise<number> {
+async function authoringCommand(command: "init" | "validate" | "test", argv: ReadonlyArray<string>): Promise<number> {
 	const { runExtensionsAuthoring } = await import("./extensions-authoring.js");
-	return runExtensionsAuthoring(argv);
+	return runExtensionsAuthoring(command, argv);
 }

@@ -18,7 +18,6 @@ const kind = Type.Union([
 	Type.Literal("context-clear"),
 	Type.Literal("context-refresh"),
 	Type.Literal("context-recall"),
-	Type.Literal("context-recover"),
 	Type.Literal("compaction"),
 ]);
 const phase = Type.Union([

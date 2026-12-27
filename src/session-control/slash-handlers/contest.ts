@@ -6,6 +6,9 @@
  */
 import type { ContestRequest } from "../../cli/contest.js";
 import { didYouMean } from "../../cli/lib/did-you-mean.js";
+import type { CommandSpec } from "../../cli/lib/help.js";
+import { spec as arena, leaves as arenaLeaves } from "../../cli/specs/arena.js";
+import { spec as climb, leaves as climbLeaves } from "../../cli/specs/climb.js";
 import { readSettings } from "../../core/config.js";
 import { parseDuration } from "../../core/duration.js";
 import { parseRouteTarget } from "../../core/routes.js";
@@ -19,45 +22,45 @@ import { usageError } from "./usage-error.js";
 type ContestForm = ContestRequest["form"];
 type ContestLimits = Pick<Extract<ContestRequest, { act: "start" }>, "maxTimeMs" | "maxCostUsd">;
 
-const LIMIT_FLAGS: ReadonlyArray<CommandFlagSpec> = [
-	{ name: "--max-time", takesValue: true, valueName: "30m" },
-	{ name: "--max-cost-usd", takesValue: true, valueName: "amount" },
-];
-const JSON_FLAG: CommandFlagSpec = { name: "--json" };
-const ID = { name: "id", required: true };
-const WITHOUT: CommandFlagSpec = { name: "--without", takesValue: true, valueName: "file#section" };
 /** The most coders a round may have, one letter each. */
 const LETTERS = "ABCD";
 /** Every resample of the pairs is taken, and past seven pairs there are too many (`pairedGain`). */
 const MAX_TRIALS = 7;
 
-function contestArgs(
-	own: ReadonlyArray<CommandFlagSpec>,
-	acts: Record<string, CommandArgsSpec>,
-	resumeFlags: ReadonlyArray<CommandFlagSpec> = [],
-): CommandArgsSpec {
+/** What a shell command declares, as the session's grammar reads it. */
+function grammarOf({ positionals = [], flags = {} }: Pick<CommandSpec, "positionals" | "flags">): CommandArgsSpec {
 	return {
 		strictFlags: true,
+		flags: Object.entries(flags).map(([word, flag]) => {
+			const name = `--${word}`;
+			if (flag.kind === "boolean") return { name };
+			if (flag.kind === "duration") return { name, takesValue: true, valueName: "duration" };
+			if (flag.kind === "count") return { name, takesValue: true, valueName: "n" };
+			return {
+				name,
+				takesValue: true,
+				...(flag.repeatable !== undefined ? { repeatable: flag.repeatable } : {}),
+				...(flag.choices !== undefined ? { values: flag.choices } : { valueName: flag.value ?? word }),
+			};
+		}),
+		positionals: positionals.map((each) => ({
+			name: each.name ?? "choice",
+			required: each.optional !== true,
+			...(each.choices !== undefined ? { values: each.choices } : {}),
+			...(each.variadic !== undefined ? { rest: each.variadic } : {}),
+		})),
+	};
+}
+
+/** A contest command's grammar, from the specs `pancode arena` and `pancode climb` have, and a session's `cancel`. */
+function contestArgs(spec: CommandSpec, leaves: ReadonlyArray<CommandSpec>): CommandArgsSpec {
+	return {
+		...grammarOf(spec),
 		parseFlagsInRest: true,
 		completeFlagsInRest: true,
-		flags: [
-			{ name: "--coder", takesValue: true, repeatable: true, valueName: "connection/model" },
-			{ name: "--rounds", takesValue: true, valueName: "n" },
-			...own,
-			{ name: "--check", takesValue: true, valueName: "id" },
-			{ name: "--metric", takesValue: true, valueName: "key" },
-			{ name: "--direction", takesValue: true, values: ["min", "max"] },
-			{ name: "--gate", takesValue: true, repeatable: true, valueName: "id" },
-			...LIMIT_FLAGS,
-			JSON_FLAG,
-		],
-		positionals: [{ name: "task", required: false, rest: true }],
 		subcommands: {
-			...acts,
-			list: { strictFlags: true, flags: [JSON_FLAG] },
-			show: { strictFlags: true, flags: [JSON_FLAG], positionals: [ID] },
-			resume: { strictFlags: true, flags: [...resumeFlags, ...LIMIT_FLAGS, JSON_FLAG], positionals: [ID] },
-			cancel: { strictFlags: true, flags: [JSON_FLAG], positionals: [ID] },
+			...Object.fromEntries(leaves.map((leaf) => [leaf.path[1], grammarOf(leaf)])),
+			cancel: grammarOf({ positionals: [{ name: "id" }], flags: { json: { kind: "boolean" } } }),
 		},
 	};
 }
@@ -309,26 +312,11 @@ export const CONTEST_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				standings: "Rank the coders by the rounds they won here",
 			},
 		},
-		contestArgs([{ name: "--pick", takesValue: true, values: ["vote", "judge", "check", "none"] }, WITHOUT], {
-			vote: {
-				strictFlags: true,
-				flags: [{ name: "--round", takesValue: true, valueName: "n" }, JSON_FLAG],
-				positionals: [ID, { name: "choice", required: true, values: [...LETTERS, "tie", "none"] }],
-			},
-			standings: { strictFlags: true, flags: [JSON_FLAG] },
-		}),
+		contestArgs(arena, arenaLeaves),
 	),
 	contestCommand(
 		"climb",
 		{ description: "Improve one measured number round by round, keeping only real gains", kinds: [], acts: {} },
-		contestArgs(
-			[
-				{ name: "--trials", takesValue: true, valueName: "5" },
-				{ name: "--min-gain", takesValue: true, valueName: "5%" },
-				{ name: "--holdout", takesValue: true, valueName: "id" },
-			],
-			{},
-			[{ name: "--hint", takesValue: true, valueName: "text" }],
-		),
+		contestArgs(climb, climbLeaves),
 	),
 ];

@@ -103,7 +103,7 @@ export function sessionPromptInputs(facts: SessionPromptFacts): SessionPromptInp
 		...(toolDiscoveryHints.length > 0 ? { toolDiscoveryHints } : {}),
 		...(capabilityMap.length > 0 ? { capabilityMap } : {}),
 		...(facts.declaredChecks.length > 0 ? { declaredChecks: facts.declaredChecks } : {}),
-		...(settings.prompts?.profile === "v2" ? { promptProfile: "v2" as const } : {}),
+		promptProfile: settings.prompts.profile,
 		...(settings.chat.replyLanguage ? { replyLanguage: settings.chat.replyLanguage } : {}),
 		...(thinkingGuidance ? { thinkingGuidance } : {}),
 		...(toolRegistry?.get(ToolNames.ConfigurePancode) ? { canConfigurePancode: true } : {}),

@@ -18,11 +18,12 @@ import {
 	describeSettingsError,
 	listOmittedRawSettingKeys,
 	PORTABLE_SETTING_LEAVES,
-	type TextSink,
 } from "./config-portable.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { jsonDocument, type TextSink, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { CONFIG_EXPORT_HELP, leaves } from "./specs/config.js";
 
 const EXPORT_PATH = ["config", "export"] as const;
 
@@ -35,21 +36,14 @@ interface ConfigExportOptions {
 export function runConfigExportCommand(args: ReadonlyArray<string>, options: ConfigExportOptions = {}): number {
 	const stdout = options.stdout ?? process.stdout;
 	const stderr = options.stderr ?? process.stderr;
-	const jsonAsked = args.includes("--json");
+	const command = readCommand(leafSpec(leaves, "config export"), args, CONFIG_EXPORT_HELP, { stdout, stderr });
+	if (typeof command === "number") return command;
+	const { flags } = command;
+	const json = flags.json === true;
 	const fail = (slug: ErrorSlug, message: string, code: number): number => {
-		writeCliFailure({ path: EXPORT_PATH, slug, message, json: jsonAsked }, { stdout, stderr });
+		writeCliFailure({ path: EXPORT_PATH, slug, message, json }, { stdout, stderr });
 		return code;
 	};
-	const parsed = parseCommandFlags(args, {
-		name: { kind: "value" },
-		description: { kind: "value", freeText: true },
-		out: { kind: "value", short: "o" },
-		json: { kind: "boolean" },
-	});
-	if (!parsed.ok) return fail(parsed.slug, parsed.message, EXIT_CODES.notStarted);
-	if (parsed.positional.length > 0) {
-		return fail("usage", `unexpected argument: ${parsed.positional[0]}`, EXIT_CODES.notStarted);
-	}
 	let settings: ReturnType<typeof readSettings>;
 	try {
 		settings = readSettings();
@@ -63,8 +57,8 @@ export function runConfigExportCommand(args: ReadonlyArray<string>, options: Con
 	let exported: ReturnType<typeof buildPortableSettingsExport>;
 	try {
 		exported = buildPortableSettingsExport(settings, {
-			name: parsed.flags.name ?? "user",
-			description: parsed.flags.description ?? "Exported portable PanCode settings.",
+			name: flags.name ?? "user",
+			description: flags.description ?? "Exported portable PanCode settings.",
 		});
 	} catch (error) {
 		return fail("usage", describeSettingsError(error), EXIT_CODES.notStarted);
@@ -79,15 +73,14 @@ export function runConfigExportCommand(args: ReadonlyArray<string>, options: Con
 	const omittedKeys = listOmittedRawSettingKeys(rawSettings, exported.settings);
 	const omittedHeader = omittedKeys.length > 0 ? `# Omitted machine-bound keys: ${omittedKeys.join(", ")}\n` : "";
 	const yaml = `${omittedHeader}${renderYamlPreservingLayout(null, exported)}`;
-	const json = parsed.flags.json === true;
 	const meta = {
 		name: exported.name,
 		description: exported.description,
 		pancodeVersion: exported.pancodeVersion,
 		...(omittedKeys.length > 0 ? { omittedKeys } : {}),
 	};
-	if (parsed.flags.out !== undefined && parsed.flags.out !== "-") {
-		const targetFile = resolve(options.cwd ?? process.cwd(), parsed.flags.out);
+	if (flags.out !== undefined && flags.out !== "-") {
+		const targetFile = resolve(options.cwd ?? process.cwd(), flags.out);
 		try {
 			safeResourceWrite(targetFile, yaml, { encoding: "utf8", mode: 0o644 });
 		} catch (error) {

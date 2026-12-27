@@ -9,6 +9,7 @@ import { narrowTurnConstraints, templateTurnConstraints } from "../../core/turn-
 import { pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
+import { rentedHostNotice } from "../../domains/dispatch/delivery-status.js";
 import { runUsageFromCallRecords } from "../../domains/dispatch/index.js";
 import { installedExtensionClaims } from "../../domains/extensions/index.js";
 import { expandSubmitReferences, submitDisplay } from "../../domains/hub/submit-expansion.js";
@@ -257,6 +258,13 @@ export async function runHeadlessSurface(
 		const unsubscribeInternalFault = bus.subscribe("turn.settled", (payload, context) => {
 			if (context?.agent.role === "main" && payload.terminal.cause === "internal") internalFault = true;
 		});
+		// A remote run's end event follows its receipt exchange; its ledger row, which the run waits on, ends before it (#41).
+		const noteFreedHost = ({ runId, agentId }: { runId: string; agentId: string }): void => {
+			const notice = rentedHostNotice(runId);
+			if (notice !== null) writeRunDiagnostic(`pancode run: ${agentId} ${runId}: ${notice}\n`);
+		};
+		bus.subscribe("run.completed", noteFreedHost);
+		bus.subscribe("run.failed", noteFreedHost);
 		const code = await runHeadlessMainAgent(chat, {
 			prompt: fileExpansion.text,
 			...(display ? { display } : {}),

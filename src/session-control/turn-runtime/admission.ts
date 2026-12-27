@@ -3,7 +3,7 @@
 
 /**
  * An agent build's stream admission: the gate each provider request passes before Pi invokes it (context fit, budget
- * and continuity admission, the session cost ceiling), the moment it is sent, and the credential it is sent with.
+ * admission, the session cost ceiling), the moment it is sent, and the credential it is sent with.
  */
 
 import { performance } from "node:perf_hooks";
@@ -274,13 +274,12 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 				context: resolved,
 			});
 		scope.preInvocationStage = "admission";
-		const admission = deps.continuity?.admission() ?? { block: false };
 		// Counted only here, once nothing else blocks: the request is about to be sent.
-		const capRefusal = admission.block ? undefined : deps.runCaps?.admitRequest();
+		const capRefusal = deps.runCaps?.admitRequest();
 		if (capRefusal !== undefined) return { block: true, reason: capRefusal };
-		scope.admittedMessages = admission.block ? [] : resolved.messages;
-		scope.admittedSystemPrompt = admission.block ? "" : (resolved.systemPrompt ?? "");
-		return admission;
+		scope.admittedMessages = resolved.messages;
+		scope.admittedSystemPrompt = resolved.systemPrompt ?? "";
+		return { block: false };
 	});
 	const onStreamInvocation = (): void => {
 		deps.onMemoryRequestSubmitted?.(scope.admittedMessages, scope.admittedSystemPrompt);

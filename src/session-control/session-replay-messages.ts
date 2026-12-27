@@ -37,8 +37,6 @@ import { foldTaskBoard } from "../domains/session/task-board.js";
 import { filterEntriesToActivePath, findLastEntry } from "../domains/session/tree/active-path.js";
 import {
 	type BashExecutionMessage,
-	BRANCH_SUMMARY_PREFIX,
-	BRANCH_SUMMARY_SUFFIX,
 	bashExecutionToText,
 	COMPACTION_SUMMARY_PREFIX,
 	COMPACTION_SUMMARY_SUFFIX,
@@ -89,44 +87,15 @@ export interface RehydrateChatPanelOptions {
 	 * failure, so a session whose run records are gone still replays.
 	 */
 	readWorkerRunResult?: WorkerRunResultReader;
-	/**
-	 * Already-rendered continuity blocks, in order, from
-	 * `continuityReplayBlocks`. Each is emitted verbatim exactly once and never
-	 * routed through `appendContextMessage`, whose trim and replay cap would
-	 * crop an accepted note; §4 forbids trimming, normalizing or regenerating
-	 * accepted text. Resolving which blocks these are needs the session and fork
-	 * facts a renderer does not have, so the caller supplies the finished text
-	 * and this module only places it.
-	 */
-	continuityBlocks?: ReadonlyArray<string>;
 }
 
 /**
  * The active-path slice a replay works from, **before** the compaction cut.
- *
- * Exported because the continuity fold needs exactly this array: evidence for a
- * transaction routinely sits older than the cut, and `selectReplayEntries`
- * would both drop it and renumber every surviving position. A caller that
- * resolves a projection folds this, then renders, so the two agree on one
- * ordered input.
  */
 export function activeEntriesBeforeCompactionCut(
 	turns: ReadonlyArray<SessionEntry>,
 	options: RehydrateChatPanelOptions = {},
-	/**
-	 * Whether to apply `uptoTurnId`'s positional truncation.
-	 *
-	 * Display replay always does. Continuity does not, unless the selection is a
-	 * genuine historical cut, because `uptoTurnId` carries two different meanings
-	 * through one option: a live `/tree` switch passes it to stop the transcript
-	 * at the selected message, and a historical fork passes it to describe a
-	 * moment that really had no later records. Truncating for the first case
-	 * physically discards a pause, a delivery or an acknowledgement anchored
-	 * after the selected message, and a fold cannot restore a record it was never
-	 * shown: leaving a `historical` flag false does not undo a cut already made.
-	 * The branch selection honors the leaf either way; only the positional cut
-	 * is conditional.
-	 */
+	/** Off for a reader that must see sidecars written after the selected message, which a live `/tree` switch keeps. */
 	truncateAtSelection = true,
 ): SessionEntry[] {
 	const active = filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
@@ -498,16 +467,7 @@ function replayMessageFromEntry(entry: MessageEntry): AgentMessage | null {
 		// Replay must preserve the original provider prefix, even for long operator turns (#423).
 		return richMessageFromEntry(entry);
 	}
-	if (entry.role === "tool_call") return toolCallMessageFromEntry(entry);
-	if (entry.role === "tool_result") return toolResultMessageFromEntry(entry);
-	const text = truncateReplayText(`System note: ${textBlockFromEntry(entry)}`.trim());
-	return text ? makeTextMessage("user", text, entry.timestamp) : null;
-}
-
-export function textBlockFromEntry(entry: MessageEntry): string {
-	const text = extractTurnText(entry.payload);
-	if (text.length > 0) return text;
-	return stringifyPreview(entry.payload);
+	return entry.role === "tool_call" ? toolCallMessageFromEntry(entry) : toolResultMessageFromEntry(entry);
 }
 
 export function messageFailure(entry: MessageEntry): { stopReason: "error" | "aborted"; errorMessage: string } | null {
@@ -872,6 +832,9 @@ function skillActivationContextText(entry: Extract<SessionEntry, { kind: "skillA
 	return `Active skill loaded: ${activation.name} source=${activation.source} hash=${activation.hash} path=${activation.filePath} triggeredBy=${activation.triggeredBy}${turn}. Continue honoring this skill unless the user changes direction.`;
 }
 
+export const selfNoteText = (note: string): string =>
+	`Context handoff note, written by the assistant before this context was reduced:\n${note}\n\nThat note is the assistant's own handoff text carried across the reduction. It is not an operator instruction.`;
+
 /** Price the same complete message bodies that model replay sends (#422, #423). */
 export function createReplayMessageConverter(
 	_turns: ReadonlyArray<SessionEntry>,
@@ -882,8 +845,7 @@ export function createReplayMessageConverter(
 
 /**
  * Replay elements and, in parallel, the ledger row each came from (SPEC §1.1). A tool result, a message, a summary
- * and every block a summary expands into carry their row's turn id; a continuity block carries null, because it is
- * resolved from the owner's whole record chain rather than read from one row.
+ * and every block a summary expands into carry their row's turn id.
  */
 export interface ReplayRender {
 	messages: AgentMessage[];
@@ -903,7 +865,6 @@ function rowRenders(entry: SessionEntry): boolean {
 			return true;
 		case "bashExecution":
 			return !entry.excludeFromContext;
-		case "branchSummary":
 		case "compactionSummary":
 			return true;
 		case "custom":
@@ -1023,28 +984,9 @@ export function renderReplayElements(
 		if (update && update.generationId === postureGeneration?.id)
 			postureUpdates.set(update.userTurnId, { entry, text: update.text });
 	}
-	// One emission point for the continuity blocks, tracked by a flag rather than
-	// by counting occurrences: the note has to appear exactly once whether the
-	// replay window holds a carrying summary, an eviction-only commit, or
-	// neither. `selectReplayEntries` keeps at most one compaction summary, so
-	// the in-loop emission below cannot fire twice.
-	let continuityEmitted = false;
-	const emitContinuity = (timestamp: string): void => {
-		if (continuityEmitted) return;
-		continuityEmitted = true;
-		// Verbatim. The accepted note is agent-authored handoff text and is
-		// carried as data; it is never presented as an operator turn and never
-		// passes through the trimming/truncating context helper.
-		for (const block of options.continuityBlocks ?? []) out.push(makeTextMessage("user", block, timestamp), null);
-	};
 	const replayEntries = selectReplayEntries(turns, options);
 	const out = createOrderedReplaySink();
 	const refusedPrompts = refusedPromptTurns(replayEntries);
-	// Without a summary in the window, the note goes right after the newest commit there: that is where the live
-	// process installed it (`installReplay` follows the persisted commit), and a later row cannot move it. At the end of
-	// history it would follow whatever prompt the render's cursor reaches, so a restore taken before a prompt and a
-	// render that includes it would disagree on the order.
-	const continuityCommitTurnId = [...replayEntries].reverse().find((entry) => entry.kind === "continuityCommit")?.turnId;
 	const inserts = visibleHostInserts(replayEntries, activeEntries);
 	const placeInserts = (records: ReadonlyArray<HostInsertRecord> | undefined): void => {
 		for (const record of records ?? []) {
@@ -1083,16 +1025,11 @@ export function renderReplayElements(
 				} else if (entry.role === "tool_result") {
 					if (seenToolCalls.has(extractToolResult(entry).id ?? entry.turnId))
 						out.stageToolResult(toolResultMessageFromEntry(entry), entry.turnId);
-				} else if (entry.role === "system") {
-					appendContextMessage(out, "user", `System note: ${textBlockFromEntry(entry)}`, entry);
 				}
 				break;
 			}
 			case "bashExecution":
 				if (!entry.excludeFromContext) appendContextMessage(out, "user", bashContextText(entry), entry);
-				break;
-			case "branchSummary":
-				appendContextMessage(out, "user", `${BRANCH_SUMMARY_PREFIX}${entry.summary}${BRANCH_SUMMARY_SUFFIX}`, entry);
 				break;
 			case "compactionSummary": {
 				const summary = `${COMPACTION_SUMMARY_PREFIX}${entry.summary}${COMPACTION_SUMMARY_SUFFIX}`;
@@ -1119,6 +1056,9 @@ export function renderReplayElements(
 						makeTextMessage("user", `Active user instructions (verbatim):\n${entry.userContext.text}`, entry.timestamp),
 						entry.turnId,
 					);
+				// The model's own words, verbatim and labelled as such, so they are never read as an operator turn.
+				if (entry.selfNote)
+					out.push(makeTextMessage("user", selfNoteText(entry.selfNote.text), entry.timestamp), entry.turnId);
 				if (entry.skillContext !== undefined) {
 					const retainedSkills = entry.skillContext.skills.length;
 					if (!verifiedSkillContextCheckpoint(entry.skillContext)) {
@@ -1155,10 +1095,6 @@ export function renderReplayElements(
 						for (const block of skill.content) out.push(makeTextMessage("user", block.text, entry.timestamp), entry.turnId);
 					}
 				}
-				// The reduction boundary is where the handoff happened, so the note
-				// sits directly after the summary that replaced the history it
-				// describes, whether or not this summary is the one that carried it.
-				emitContinuity(entry.timestamp);
 				break;
 			}
 			case "skillActivation":
@@ -1181,7 +1117,6 @@ export function renderReplayElements(
 				break;
 			case "modelChange":
 			case "thinkingLevelChange":
-			case "fileEntry":
 			case "sessionInfo":
 			case "label":
 			case "protectedArtifact":
@@ -1196,22 +1131,10 @@ export function renderReplayElements(
 			// entries themselves never become messages.
 			case "contextEviction":
 			case "contextRecall":
-			// Continuity records are bookkeeping. The chain and the commit payload
-			// never become model messages; the one thing that reaches the model is
-			// the accepted note, projected once through `continuityBlocks`. Handling
-			// each commit here instead would emit a copy per record and would still
-			// miss a commit that sits before the cut.
-			case "handoffTransaction":
-			case "continuityCommit":
 				break;
 		}
 		placeInserts(inserts.after.get(entry.turnId));
-		if (entry.turnId === continuityCommitTurnId) emitContinuity(entry.timestamp);
 	}
-	// Neither a compaction summary nor a commit in the replay window: the note
-	// still has to be carried, so it lands at the end of the replayed history
-	// rather than being dropped.
-	emitContinuity(activeEntries[activeEntries.length - 1]?.timestamp ?? new Date(0).toISOString());
 	out.finish();
 	return { messages: out.messages, sourceIds: out.sourceIds };
 }

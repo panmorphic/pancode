@@ -1,30 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { buildCustomizationGraph, CustomizationEntry } from "./config-inspect.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { CONFIG_HELP, leaves } from "./specs/config.js";
 
 type CustomizationGraph = ReturnType<typeof buildCustomizationGraph>;
-
-type ConfigLeaf = "get" | "set" | "unset";
-type ConfigHelpLeaf = ConfigLeaf | "export" | "import";
-const LEAVES: ReadonlySet<string> = new Set<ConfigLeaf>(["get", "set", "unset"]);
-
-/**
- * The help text, from the spec module that `help --json` also loads. Only
- * import() reaches ./specs/config.js, so the build keeps it one file instead of
- * a re-export stub over a shared chunk, and `help --json` loads one file for it.
- */
-async function configHelp(leaf?: ConfigHelpLeaf): Promise<string> {
-	const specs = await import("./specs/config.js");
-	if (leaf === "get") return specs.CONFIG_GET_HELP;
-	if (leaf === "set") return specs.CONFIG_SET_HELP;
-	if (leaf === "unset") return specs.CONFIG_UNSET_HELP;
-	if (leaf === "export") return specs.CONFIG_EXPORT_HELP;
-	if (leaf === "import") return specs.CONFIG_IMPORT_HELP;
-	return specs.CONFIG_HELP;
-}
 
 function renderText(cwd: string, graph: CustomizationGraph): string {
 	const out: string[] = [`Effective customization for ${cwd}`, ""];
@@ -71,82 +53,32 @@ function renderText(cwd: string, graph: CustomizationGraph): string {
 	return `${out.join("\n").trimEnd()}\n`;
 }
 
-/** Flags whose next token is their value, so it is never read as the verb. */
-const VALUE_FLAGS = new Set(["--hash", "--scope", "--name", "--description", "--out", "-o"]);
-
-function verbIndex(args: ReadonlyArray<string>): number {
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i] as string;
-		if (arg === "--") return -1;
-		if (VALUE_FLAGS.has(arg)) {
-			i += 1;
-			continue;
-		}
-		if (!arg.startsWith("-")) return i;
-	}
-	return -1;
-}
-
-/**
- * `config` reads its verb from the first positional, so a flag may sit on
- * either side of it: `config --json trust safety` and `config trust safety
- * --json` are one request (I-12). Help never loads an implementation (C1).
- */
+/** Without a verb `config` inspects. */
 export async function runConfigCommand(args: ReadonlyArray<string> = []): Promise<number> {
-	const at = verbIndex(args);
-	const sub = at === -1 ? "inspect" : (args[at] as string);
-	const rest = at === -1 ? [...args] : [...args.slice(0, at), ...args.slice(at + 1)];
-	if (sub === "trust") {
-		if (helpRequested(rest)) {
-			process.stdout.write(await configHelp());
-			return 0;
-		}
-		return (await import("./config-trust.js")).runConfigTrustCommand(rest);
+	const [verb, ...rest] = args;
+	switch (verb) {
+		case "trust":
+			return (await import("./config-trust.js")).runConfigTrustCommand(rest);
+		case "export":
+			return (await import("./config-export.js")).runConfigExportCommand(rest);
+		case "import":
+			return (await import("./config-import.js")).runConfigImportCommand(rest);
+		case "get":
+		case "set":
+		case "unset":
+			return (await import("./config-set.js")).runConfigSettingCommand(verb, rest);
 	}
-	if (sub === "export") {
-		if (helpRequested(rest)) {
-			process.stdout.write(await configHelp("export"));
-			return 0;
-		}
-		return (await import("./config-export.js")).runConfigExportCommand(rest);
-	}
-	if (sub === "import") {
-		if (helpRequested(rest)) {
-			process.stdout.write(await configHelp("import"));
-			return 0;
-		}
-		return (await import("./config-import.js")).runConfigImportCommand(rest);
-	}
-	if (LEAVES.has(sub)) {
-		if (helpRequested(rest)) {
-			process.stdout.write(await configHelp(sub as ConfigLeaf));
-			return 0;
-		}
-		return (await import("./config-set.js")).runConfigSettingCommand(sub as ConfigLeaf, rest);
-	}
-	if (helpRequested(args)) {
-		process.stdout.write(await configHelp());
-		return 0;
-	}
-	if (sub !== "inspect") {
-		writeCliFailure({ path: ["config"], slug: "unknown_command", message: `unknown subcommand: ${sub}`, json: false });
+	if (verb !== undefined && verb !== "inspect" && !verb.startsWith("-") && !helpRequested(args)) {
+		const json = args.includes("--json");
+		writeCliFailure({ path: ["config"], slug: "unknown_command", message: `unknown subcommand: ${verb}`, json });
 		return 2;
 	}
-	const parsed = parseCommandFlags(rest, { json: { kind: "boolean" } });
-	if (!parsed.ok || parsed.positional.length > 0) {
-		const message = parsed.ok ? `unexpected argument: ${parsed.positional[0]}` : parsed.message;
-		writeCliFailure({
-			path: ["config", "inspect"],
-			slug: parsed.ok ? "usage" : parsed.slug,
-			message,
-			json: rest.includes("--json"),
-		});
-		return 2;
-	}
+	const command = readCommand(leafSpec(leaves, "config inspect"), verb === "inspect" ? rest : args, CONFIG_HELP);
+	if (typeof command === "number") return command;
 	const { buildCustomizationGraph } = await import("./config-inspect.js");
 	const cwd = process.cwd();
 	const graph = buildCustomizationGraph(cwd);
-	if (parsed.flags.json === true) {
+	if (command.flags.json) {
 		process.stdout.write(`${JSON.stringify(graph, null, 2)}\n`);
 		return 0;
 	}

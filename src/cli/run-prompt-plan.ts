@@ -159,7 +159,6 @@ async function composePlan(
 			getAutonomy: () => autonomy,
 			getAgentSpecs: () => agents.listSpecs(),
 			getSkillLoaderOptions: () => skills,
-			requestSelfCompact: uncalled(),
 			memoryRecall: { ...uncalled<object>(), enabled: () => memory.enabled } as never,
 			...(memory.enabled && (memory.surfaces.lessons === "agent" || memory.surfaces.lessons === "side")
 				? { memoryNote: { enabled: () => true, write: uncalled() } }

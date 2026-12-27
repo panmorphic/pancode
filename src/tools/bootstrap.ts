@@ -48,12 +48,11 @@ import type { RegistryDeps, ToolRegistry } from "./registry/contract.js";
 import type { ReportToolDeps } from "./report.js";
 import { reportToolSurface } from "./report-surface.js";
 import { createScratchpadTool, type ScratchpadToolDeps } from "./scratchpad.js";
-import { createSelfCompactTool, type RequestSelfCompact } from "./self-compact.js";
+import { selfCompactTool } from "./self-compact.js";
 import { steerToolSurface } from "./steer-surface.js";
 import { createTerminalAdmissionHooks, terminalToolSurface } from "./terminal-surface.js";
 
 interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities"> {
-	requestSelfCompact?: RequestSelfCompact;
 	/** The session's memory stores. Only the orchestrator owns a task bank, so workers never get the tool. */
 	memoryRecall?: MemoryRecallDeps;
 	/** Present only when the session starts with `context.memory.surfaces.lessons: agent` or `side`; workers never get it. */
@@ -177,10 +176,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 		registry.register(configurePancodeBuiltin(deps, false, () => deps.session?.current()?.cwd ?? process.cwd()));
 	// The main agent's completion declaration is always attached, so the session schema set never varies (#423).
 	registry.register(builtin(finishTool, { path: "src/tools/finish.ts", scope: "core" }));
-	if (deps.requestSelfCompact)
-		registry.register(
-			builtin(createSelfCompactTool(deps.requestSelfCompact), { path: "src/tools/self-compact.ts", scope: "core" }),
-		);
+	registry.register(builtin(selfCompactTool, { path: "src/tools/self-compact.ts", scope: "core" }));
 	if (deps.memoryRecall)
 		registry.register(
 			builtin(createMemoryRecallTool(deps.memoryRecall), { path: "src/tools/memory-recall.ts", scope: "core" }),

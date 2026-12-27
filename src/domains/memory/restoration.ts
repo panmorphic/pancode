@@ -12,7 +12,7 @@ export interface MemoryRestorationInput {
 		readonly procedural: readonly Readonly<TaskMemoryEntry>[];
 	};
 	/** Already admitted current state. Only nonblank text suppresses historical status; it is never recopied. */
-	readonly currentState: { readonly kind: "handoff" | "summary"; readonly text: string } | null;
+	readonly currentState: string | null;
 	readonly maxTokens: number;
 	/** Procedural failure entry IDs superseded by a later workspace change, omitted from restoration (276). */
 	readonly staleProceduralIds?: ReadonlySet<string>;
@@ -38,7 +38,7 @@ const PREFIX = "Memory: remembered execution context (unverified; current instru
  * is deleted, marked injected, promoted, or inferred to be current.
  */
 export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRestorationRender {
-	const hasCurrentState = input.currentState !== null && input.currentState.text.trim().length > 0;
+	const hasCurrentState = input.currentState !== null && input.currentState.trim().length > 0;
 	const omitted = hasCurrentState && input.bank.status !== null ? [input.bank.status.id] : [];
 	const activeProcedural = input.bank.procedural.filter((entry) => {
 		if (!input.staleProceduralIds?.has(entry.id)) return true;
@@ -64,7 +64,7 @@ export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRe
 	}
 	const lines: string[] = [];
 	const cited: string[] = [];
-	const represented = hasCurrentState ? collapseWhitespace(input.currentState?.text ?? "") : "";
+	const represented = hasCurrentState ? collapseWhitespace(input.currentState ?? "") : "";
 	const validBudget = Number.isFinite(input.maxTokens) && input.maxTokens > 0;
 	for (const [content, group] of groups) {
 		const kinds = [...group.kinds]

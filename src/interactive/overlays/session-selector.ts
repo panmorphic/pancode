@@ -4,7 +4,6 @@ import { hostname } from "node:os";
 import { basename } from "node:path";
 import { relative } from "../../core/format-time.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
-import { processAlive } from "../../core/process-identity.js";
 import {
 	type SessionContract,
 	type SessionListing,
@@ -548,13 +547,7 @@ function createSessionOverlayBox(
 		return changed;
 	};
 	const refreshOwnersIfDue = (): void => {
-		if (
-			liveCandidates.length > 0 &&
-			(Date.now() - lastOwnerCheckAt >= OWNER_REFRESH_MS ||
-				liveCandidates.some((meta) => meta.owner !== undefined && meta.owner !== null && !processAlive(meta.owner.pid)))
-		) {
-			refreshOwners();
-		}
+		if (liveCandidates.length > 0 && Date.now() - lastOwnerCheckAt >= OWNER_REFRESH_MS) refreshOwners();
 	};
 	refreshOwners();
 	let expanded: string | undefined;

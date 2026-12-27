@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionContract } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";
-import { withContinuityReplay } from "../session-control/model-session-replay.js";
+import { sessionReplayOptions } from "../session-control/model-session-replay.js";
 import type { ChatPanel } from "./chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "./chat-renderer.js";
 import { lastTurnSummaryFromLedger } from "./session-last-turn.js";
@@ -19,7 +19,7 @@ export function hydrateResumedSessionPresentation(
 	if (!meta) return;
 	const leaf = session.leafId(meta.id);
 	const entries = readEntries(meta.id);
-	const options = withContinuityReplay(entries, leaf === null ? {} : { activeLeafTurnId: leaf }, session);
+	const options = sessionReplayOptions(leaf === null ? {} : { activeLeafTurnId: leaf }, session);
 	rehydrateChatPanelFromTurns(panel, entries, options);
 	setSummary(lastTurnSummaryFromLedger(entries, { connection: meta.connection, model: meta.model }, leaf));
 }

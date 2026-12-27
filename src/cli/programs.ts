@@ -32,10 +32,9 @@ import {
 	removeProgram,
 } from "../lib/programs/index.js";
 import { formatColumns, printError, printNote, printOk } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested, leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
-import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as programsLeaves } from "./specs/programs.js";
 
 const HELP = `pancode programs <command>
@@ -46,13 +45,13 @@ Each is pinned to an exact upstream version and checksum. A copy already on
 PATH wins over PanCode's own as long as it clears the pinned minimum.
 
 Commands:
-  pancode ${leafUsage(programsLeaves, "programs list")}           the pinned table, the components, and where each resolves
-  pancode ${leafUsage(programsLeaves, "programs status")}    one program or component in detail
+  pancode ${leafSpec(programsLeaves, "programs list").usage}           the pinned table, the components, and where each resolves
+  pancode ${leafSpec(programsLeaves, "programs status").usage}    one program or component in detail
   pancode programs install claude-sdk [--json]   provision the separate Claude SDK component
   pancode programs install copilot-sdk [--json]  provision the separate GitHub Copilot SDK component
   pancode programs install browser [--json]      provision the browser tool's playwright-core and headless shell
   pancode programs install <id> [--force|-f] [--json]  download, verify, and vendor a program
-  pancode ${leafUsage(programsLeaves, "programs remove")}  delete every vendored version of a program
+  pancode ${leafSpec(programsLeaves, "programs remove").usage}  delete every vendored version of a program
 
 Tools download only through \`pancode programs install\`.
 
@@ -98,117 +97,87 @@ function componentStatus(component: (typeof COMPONENTS)[number]) {
 	}
 }
 
-/**
- * A usage error: the C3 diagnostic on stderr and, under `--json`, the C6
- * failure document on stdout. Every caller returns exit 2, as before.
- */
-function usageFailure(command: string | undefined, slug: ErrorSlug, message: string, json: boolean): number {
-	writeCliFailure({ path: command === undefined ? ["programs"] : ["programs", command], slug, message, json });
-	return 2;
+/** Components install into a folder per pinned version, so there is nothing for `--force` to replace. */
+const COMPONENT_INSTALLS: Readonly<
+	Record<string, { readonly label: string; readonly install: (json: boolean) => Promise<string> }>
+> = {
+	"claude-sdk": { label: "Claude SDK", install: () => installClaudeAgentSdk() },
+	"copilot-sdk": { label: "Copilot SDK", install: () => installCopilotSdk() },
+	browser: {
+		label: "Browser",
+		install: async (json) =>
+			(await installBrowserComponent(json ? {} : { onProgress: (message) => process.stderr.write(`  ${message}\n`) }))
+				.prefix,
+	},
+};
+
+async function installOne(argv: ReadonlyArray<string>): Promise<number> {
+	const command = readCommand(leafSpec(programsLeaves, "programs install"), argv, HELP);
+	if (typeof command === "number") return command;
+	const [id] = command.positional;
+	const { force = false, json = false } = command.flags;
+	const component = Object.hasOwn(COMPONENT_INSTALLS, id) ? COMPONENT_INSTALLS[id] : undefined;
+	if (component === undefined) {
+		if (findPinnedProgram(id) === null) return unknownTool("install", id, json);
+		const result = await installProgram(id, {
+			force,
+			...(json ? {} : { onProgress: (message: string) => process.stderr.write(`  ${message}\n`) }),
+		});
+		return finishProgramMutation(result, json, () => {
+			for (const path of result.documents) process.stdout.write(`  license  ${path}\n`);
+		});
+	}
+	if (force) return command.usageError(`${id} takes no --force; pinned versions have separate locations`);
+	try {
+		const path = await component.install(json);
+		if (json) process.stdout.write(`${JSON.stringify({ id, path })}\n`);
+		else printOk(`${component.label} component available at ${path}`);
+		return 0;
+	} catch (error) {
+		printError(error instanceof Error ? error.message : String(error));
+		return 1;
+	}
 }
 
 export async function runProgramsCommand(argv: ReadonlyArray<string> = []): Promise<number> {
-	if (helpRequested(argv)) {
-		process.stdout.write(HELP);
-		return 0;
+	const [verb, ...rest] = argv;
+	switch (verb) {
+		case "list": {
+			const command = readCommand(leafSpec(programsLeaves, "programs list"), rest, HELP);
+			return typeof command === "number" ? command : listTools(command.flags.json === true);
+		}
+		case "status": {
+			const command = readCommand(leafSpec(programsLeaves, "programs status"), rest, HELP);
+			return typeof command === "number" ? command : statusTool(command.positional[0], command.flags.json === true);
+		}
+		case "install":
+			return installOne(rest);
+		case "remove": {
+			const command = readCommand(leafSpec(programsLeaves, "programs remove"), rest, HELP);
+			if (typeof command === "number") return command;
+			const [id] = command.positional;
+			if (id === undefined) return removeAll(command.flags.json === true);
+			if (COMPONENTS.some((row) => row.id === id)) {
+				return command.usageError(
+					`${id} is a component under <data>/components; programs remove deletes vendored programs only`,
+				);
+			}
+			return removeOne(id, command.flags.json === true);
+		}
 	}
-	const parsed = parseCommandFlags(argv, {
-		json: { kind: "boolean" },
-		force: { kind: "boolean", short: "f" },
-		all: { kind: "boolean" },
-	});
-	if (!parsed.ok) {
-		const command = argv.find((arg) => !arg.startsWith("-"));
-		return usageFailure(command, parsed.slug, parsed.message, argv.includes("--json"));
-	}
-	const [command, ...positional] = parsed.positional;
-	const json = parsed.flags.json === true;
-	const force = parsed.flags.force === true;
-	const all = parsed.flags.all === true;
-	if (command === undefined) {
-		// Bare `tools` keeps its v1 form, help on stdout and exit 2; C2's stderr
+	if (verb === undefined || helpRequested(argv)) {
+		// Bare `programs` keeps its v1 form, help on stdout and exit 2; C2's stderr
 		// placement would change stdout.
 		process.stdout.write(HELP);
-		return 2;
+		return verb === undefined ? 2 : 0;
 	}
-
-	// `--all` belongs to `remove` alone. Silently ignoring it elsewhere would let
-	// `programs install --all` read as a request that was honored.
-	if (all && command !== "remove") {
-		return usageFailure(command, "flag_conflict", "--all is only valid with `programs remove`", json);
-	}
-
-	switch (command) {
-		case "list":
-			return listTools(json);
-		case "status":
-			return statusTool(positional[0], json);
-		case "install":
-			if (positional[0] === "claude-sdk") {
-				if (force || positional.length !== 1) {
-					return usageFailure(
-						"install",
-						"usage",
-						"claude-sdk installation accepts no extra arguments or --force; pinned versions have separate locations.",
-						json,
-					);
-				}
-				try {
-					const path = await installClaudeAgentSdk();
-					if (json) process.stdout.write(`${JSON.stringify({ id: "claude-sdk", path })}\n`);
-					else printOk(`Claude SDK component available at ${path}`);
-					return 0;
-				} catch (error) {
-					printError(error instanceof Error ? error.message : String(error));
-					return 1;
-				}
-			}
-			if (positional[0] === "copilot-sdk") {
-				if (force || positional.length !== 1) {
-					return usageFailure(
-						"install",
-						"usage",
-						"copilot-sdk installation accepts no extra arguments or --force; pinned versions have separate locations.",
-						json,
-					);
-				}
-				try {
-					const path = await installCopilotSdk();
-					if (json) process.stdout.write(`${JSON.stringify({ id: "copilot-sdk", path })}\n`);
-					else printOk(`Copilot SDK component available at ${path}`);
-					return 0;
-				} catch (error) {
-					printError(error instanceof Error ? error.message : String(error));
-					return 1;
-				}
-			}
-			if (positional[0] === "browser") {
-				if (force || positional.length !== 1) {
-					return usageFailure(
-						"install",
-						"usage",
-						"browser installation accepts no extra arguments or --force; pinned versions have separate locations.",
-						json,
-					);
-				}
-				try {
-					const component = await installBrowserComponent(
-						json ? {} : { onProgress: (message) => process.stderr.write(`  ${message}\n`) },
-					);
-					if (json) process.stdout.write(`${JSON.stringify({ id: "browser", path: component.prefix })}\n`);
-					else printOk(`Browser component available at ${component.prefix}`);
-					return 0;
-				} catch (error) {
-					printError(error instanceof Error ? error.message : String(error));
-					return 1;
-				}
-			}
-			return installOne(positional[0], force, json);
-		case "remove":
-			return all ? removeAll(positional[0], json) : removeOne(positional[0], json);
-		default:
-			return usageFailure(undefined, "unknown_command", `unknown command: ${command}`, json);
-	}
+	writeCliFailure({
+		path: ["programs"],
+		slug: "unknown_command",
+		message: `unknown command: ${verb}`,
+		json: argv.includes("--json"),
+	});
+	return 2;
 }
 
 function listTools(json: boolean): number {
@@ -256,8 +225,7 @@ function unknownTool(command: string, id: string, json: boolean): number {
 	return 2;
 }
 
-function statusTool(id: string | undefined, json: boolean): number {
-	if (id === undefined) return usageFailure("status", "usage", "name a tool: programs status <id>", json);
+function statusTool(id: string, json: boolean): number {
 	const entry = findPinnedProgram(id);
 	if (entry === null) {
 		const component = COMPONENTS.find((row) => row.id === id);
@@ -322,20 +290,6 @@ function finishProgramMutation(
 	return 0;
 }
 
-async function installOne(id: string | undefined, force: boolean, json: boolean): Promise<number> {
-	if (id === undefined) return usageFailure("install", "usage", "name a tool: programs install <id>", json);
-	if (findPinnedProgram(id) === null) {
-		return unknownTool("install", id, json);
-	}
-	const result = await installProgram(id, {
-		force,
-		...(json ? {} : { onProgress: (message: string) => process.stderr.write(`  ${message}\n`) }),
-	});
-	return finishProgramMutation(result, json, () => {
-		for (const path of result.documents) process.stdout.write(`  license  ${path}\n`);
-	});
-}
-
 /**
  * Delete a tool's vendored install.
  *
@@ -344,15 +298,7 @@ async function installOne(id: string | undefined, force: boolean, json: boolean)
  * holds either way. Only an id the registry does not know is a usage error,
  * because that is the one case where nothing was inspected at all.
  */
-function removeOne(id: string | undefined, json: boolean): number {
-	if (id === undefined) return usageFailure("remove", "usage", "name a tool: programs remove <id>, or --all", json);
-	if (COMPONENTS.some((row) => row.id === id))
-		return usageFailure(
-			"remove",
-			"usage",
-			`${id} is a component under <data>/components; programs remove deletes vendored programs only`,
-			json,
-		);
+function removeOne(id: string, json: boolean): number {
 	if (findPinnedProgram(id) === null) return unknownTool("remove", id, json);
 	const result = removeProgram(id);
 	return finishProgramMutation(result, json, () => {
@@ -371,15 +317,7 @@ function removeOne(id: string | undefined, json: boolean): number {
  * on the machine this verb is for, most of the registry is usually absent, and
  * three lines of "nothing to remove" would bury the one line that matters.
  */
-function removeAll(id: string | undefined, json: boolean): number {
-	if (id !== undefined) {
-		return usageFailure(
-			"remove",
-			"flag_conflict",
-			"`programs remove --all` takes no tool id; drop the id or drop --all",
-			json,
-		);
-	}
+function removeAll(json: boolean): number {
 	const results = PINNED_PROGRAMS.map((entry) => removeProgram(entry.id));
 	if (json) {
 		process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);

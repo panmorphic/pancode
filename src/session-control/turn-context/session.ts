@@ -268,15 +268,12 @@ export function createTurnContextSession(shared: TurnContextAfterCache) {
 			shared.summaryRearm = null;
 			shared.summaryRearmSeededFor = null;
 			shared.noGainSummaryDigest = null;
-			shared.noUsefulCutBasisKey = null;
 			shared.late.contextFold.resetAutoHold();
 			shared.reconciledAnchor = null;
 			shared.rehydrationMiss = null;
 			// The last reduction /context and ACP name is the one on the path now current, not the branch left.
 			shared.lastCompactionEvent = compactionEventOnPath(shared.activeEntries());
-			// Real branch navigation. The epoch separates two visits to the same
-			// leaf id, so an advisory announced on the branch this session left is
-			// re-armed rather than treated as already said.
+			// Real branch navigation. The epoch separates two visits to the same leaf id.
 			shared.branchAnchorTurnId = incomingBranchAnchorTurnId;
 			shared.navigationEpoch += 1;
 			shared.late.bindMemoryScope();

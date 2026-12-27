@@ -149,7 +149,7 @@ interface SideShareTelemetry {
 
 /** The journaled call a memory request is, as the routing wrapper opened it. */
 interface SideShareAttempt {
-	/** The session whose journal records the call; null for a call the process journal records. */
+	/** The session whose journal records the call; null for a call the process itself owns. */
 	sessionId: string | null;
 	callId: string;
 }
@@ -237,7 +237,7 @@ function createSideShareGovernor(
 				if (budgets.size > SIDE_SHARE_BUDGETS_LIMIT) budgets.delete(budgets.keys().next().value as string);
 			}
 			return () => {
-				// Only a session journal will show the settlement: an unjournaled call, or one the process journal records,
+				// Only a session journal will show the settlement: an unjournaled call, or one the process itself owns,
 				// stops counting when it finishes.
 				if (call.callId === null || call.sessionId === null) held.delete(call);
 				else call.releasedAt = Date.now();
@@ -942,8 +942,8 @@ export function createMemoryFlowAdmission(
 }
 
 /**
- * Each memory step is a journaled call, in its session's journal or the
- * process journal (#434). Undefined when telemetry cannot journal or the
+ * Each memory step is a recorded call, in its session's journal or this
+ * process's memory (#434). Undefined when telemetry cannot journal or the
  * connection no longer resolves. With `sideShareTelemetry`, the telemetry that
  * holds the session's settled call journal, it also carries the process's
  * side-share governor.

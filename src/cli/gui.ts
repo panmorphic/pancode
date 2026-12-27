@@ -3,10 +3,14 @@
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { printError } from "./argv.js";
-import { leaves as guiLeaves } from "./specs/gui.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested } from "./lib/help.js";
+import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as guiLeaves, spec as guiSpec } from "./specs/gui.js";
 
 export interface PhoneAccessChoice {
 	label: string;
@@ -65,9 +69,7 @@ export async function offerWindowsLauncherChoice(packageRoot?: string): Promise<
 const HELP = `PanCode graphical application
 
 Usage:
-  pancode gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background]
-              [--port <0-65535>] [--listen <ip>] [--tailnet] [--idle-exit <duration>] [--log-file <file>]
-              [--token-stdin]
+  pancode ${guiSpec.usage}
 ${guiLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
 
 Open this machine's PanCode in a browser. Its projects and sessions stay on
@@ -119,9 +121,22 @@ app lists every project the terminal interface has worked in.
 `;
 
 export async function runGuiCommand(args: string[]): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
+	if (helpRequested(args)) {
 		process.stdout.write(HELP);
-		return 0;
+		return EXIT_CODES.success;
+	}
+	const [group, verb = ""] = args;
+	const named = group === "background" || group === "launcher";
+	// `gui launcher sync` is what terminal Settings runs after a window setting changes; no help names it.
+	if (group !== "launcher" || verb !== "sync") {
+		const leaf = named ? guiLeaves.find(({ path }) => path[1] === group && path[2] === verb) : guiSpec;
+		if (leaf === undefined) {
+			const message = verb === "" ? `gui ${group} needs a command` : `unknown gui ${group} command: ${verb}`;
+			writeCliFailure({ path: ["gui", group as string], slug: "unknown_command", message, json: args.includes("--json") });
+			return EXIT_CODES.notStarted;
+		}
+		const command = readCommand(leaf, named ? args.slice(2) : args, HELP);
+		if (typeof command === "number") return command;
 	}
 	try {
 		const root = resolvePackageRoot();
@@ -137,19 +152,8 @@ export async function runGuiCommand(args: string[]): Promise<number> {
 		await server.main(args);
 		return Number(process.exitCode ?? 0);
 	} catch (error) {
-		const message = error instanceof Error ? error.message : "Could not start the graphical application.";
-		printError(message);
-		if (
-			typeof error === "object" &&
-			error !== null &&
-			"code" in error &&
-			typeof error.code === "string" &&
-			error.code.startsWith("ERR_PARSE_ARGS_")
-		) {
-			process.stderr.write("see: pancode gui --help\n");
-			return 2;
-		}
-		return 1;
+		printError(error instanceof Error ? error.message : "Could not start the graphical application.");
+		return EXIT_CODES.failed;
 	}
 }
 

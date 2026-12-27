@@ -5,13 +5,14 @@
  * behind the inspect key with its window over the rows.
  */
 
+import { lastingApproval } from "../core/views/approval-words.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { targetRows } from "./island-command.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationPreview, mutationFactsLine } from "./mutation-preview.js";
 import { fitRow, windowRows } from "./overlay-frame.js";
 import { CARD_FACT_ROWS, type CardDesk, verdictRows } from "./permission-card-rows.js";
-import { actionConsequence, permissionDecisionPresentation, taskRowValue } from "./permission-overlay-model.js";
+import { permissionDecisionPresentation, taskRowValue } from "./permission-overlay-model.js";
 import type { Fact, PancodeTheme } from "./theme/index.js";
 import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 
@@ -86,11 +87,10 @@ export function permissionTermsRows(theme: PancodeTheme, view: ApprovalRequestVi
 	const wrapTerm = (text: string): string[] => wrapTextWithAnsi(theme.fg("decisionExplanation", text), width);
 	return [
 		...(view.task !== undefined ? wrapTerm(`Task: ${taskRowValue(view.task)}`) : []),
-		...wrapTerm(presentation.authorizationCopy),
+		// A lasting approval's row above already says what it grants.
+		...(lastingApproval(presentation.answers) === undefined ? wrapTerm(presentation.authorizationCopy) : []),
 		...wrapTerm(`Consequence: ${presentation.consequenceCopy}`),
 		...wrapTerm(presentation.reversibilityCopy),
-		...wrapTerm(`Deny: ${actionConsequence(presentation, "deny")}`),
-		...wrapTerm(`Stop: ${actionConsequence(presentation, "stop")}`),
 		...wrapTerm("Hard-blocked actions remain blocked."),
 	];
 }

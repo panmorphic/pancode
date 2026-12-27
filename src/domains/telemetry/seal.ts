@@ -47,7 +47,6 @@ type TelemetryScopeKind = Static<typeof ScopeKindSchema>;
 export const SEAL_EVENTS = {
 	session: "session.sealed",
 	run: "run.sealed",
-	process: "process.sealed",
 } as const satisfies Record<TelemetryScopeKind, string>;
 /** The seal a share archive's filtered scope carries in place of its own (#434). */
 export const SHARE_SEAL_EVENT = "share.sealed";
@@ -58,10 +57,7 @@ const ScopeBundleManifestSchema = Type.Object(
 	{
 		format: Type.Literal(SCOPE_BUNDLE_FORMAT),
 		version: Type.Literal(1),
-		scope: Type.Object(
-			{ kind: Type.Union([Type.Literal("session"), Type.Literal("run"), Type.Literal("process")]), id: Type.String() },
-			closed,
-		),
+		scope: Type.Object({ kind: Type.Union([Type.Literal("session"), Type.Literal("run")]), id: Type.String() }, closed),
 		sealedAt: Type.String(),
 		pancodeVersion: Type.String(),
 		host: Type.String(),
@@ -110,9 +106,8 @@ export type ScopeObjectEntry = ScopeSealed["objects"][number];
 const OBJECT_FILE = /^(obj_[0-9a-f]{64})\.json$/u;
 
 export function telemetryScopeOf(context: TelemetryContext): { kind: TelemetryScopeKind; id: string } {
-	if ("processId" in context) return { kind: "process", id: context.processId };
 	if (context.runId !== undefined) return { kind: "run", id: context.runId };
-	if (context.sessionId === null) throw new Error("telemetry scope requires a session, run or process owner");
+	if (context.sessionId === null) throw new Error("telemetry scope requires a session or run owner");
 	return { kind: "session", id: context.sessionId };
 }
 
@@ -276,8 +271,7 @@ const SEAL_KIND_LIST: readonly string[] = [...SEAL_KINDS];
 
 function sealOwner(record: TelemetryRecord, kind: TelemetryScopeKind): string | undefined {
 	const ctx = record.ctx;
-	if ("processId" in ctx) return kind === "process" ? ctx.processId : undefined;
-	return kind === "run" ? ctx.runId : kind === "session" ? (ctx.sessionId ?? undefined) : undefined;
+	return kind === "run" ? ctx.runId : (ctx.sessionId ?? undefined);
 }
 
 function sameEntries<T>(left: readonly T[], right: readonly T[]): boolean {

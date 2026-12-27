@@ -35,20 +35,3 @@ export function formatDiagnostic(path: ReadonlyArray<string>, message: string): 
 export function formatUsageError(path: ReadonlyArray<string>, message: string): string {
 	return `${formatDiagnostic(path, message)}\nsee: ${commandName(path)} --help`;
 }
-
-/**
- * A caller's mistake raised from deep inside a command. The class name ends in
- * `UsageError`, which the CLI entry's last-resort handler reads to skip the
- * crash record it writes for a real failure.
- */
-export class CliUsageError extends Error {
-	readonly path: ReadonlyArray<string>;
-	readonly slug: ErrorSlug;
-
-	constructor(path: ReadonlyArray<string>, slug: ErrorSlug, message: string) {
-		super(message);
-		this.name = "CliUsageError";
-		this.path = path;
-		this.slug = slug;
-	}
-}

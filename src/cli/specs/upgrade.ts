@@ -6,7 +6,14 @@ export const spec = defineCommandSpec({
 	path: ["upgrade"],
 	summary: "upgrade PanCode and run post-install checks",
 	hidden: false,
-	usage: "upgrade [--dry-run] [--channel=latest] [--post-install] [--rollback] [--restart] [--json]",
+	flags: {
+		"dry-run": { kind: "boolean" },
+		channel: { kind: "value", choices: ["latest"] },
+		"post-install": { kind: "boolean" },
+		rollback: { kind: "boolean", conflicts: ["--post-install", "--restart"] },
+		restart: { kind: "boolean", conflicts: ["--json", "--post-install"] },
+		json: { kind: "boolean" },
+	},
 	effects: ["read", "write-local", "network"],
 	exit: { codes: [0, 1, 2, 75] },
 });

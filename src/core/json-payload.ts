@@ -112,7 +112,8 @@ export function parseJsonObjectPayload(text: string): JsonObjectPayload {
 	return { ok: false, reason: parsedSomething ? "not-object" : "not-json" };
 }
 
-function jsonObject(text: string): Record<string, unknown> | null {
+/** Text that is one JSON object and nothing else, or null. */
+export function jsonObject(text: string): Record<string, unknown> | null {
 	try {
 		const value = JSON.parse(text) as unknown;
 		return value !== null && typeof value === "object" && !Array.isArray(value)

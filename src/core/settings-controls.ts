@@ -13,10 +13,9 @@ import {
 	type SettingsAreaId,
 	settingsAreaForPath,
 	settingsPlacementForPath,
-	settingsPlacementForRow,
 } from "./settings-areas.js";
 import { SETTINGS_COPY } from "./settings-copy.js";
-import { SettingsChangeError } from "./settings-issues.js";
+import { SettingsChangeError, SettingsValidationError } from "./settings-issues.js";
 import {
 	SETTINGS_LEAVES,
 	type SettingsLeafNode,
@@ -26,6 +25,7 @@ import {
 } from "./settings-schema.js";
 import { validateSettings } from "./settings-validate.js";
 import { dataClassWord } from "./views/data-class-words.js";
+import type { NumberRange } from "./views/number-range.js";
 
 export { DATA_CLASSES, dataClassOf, dataClassWord };
 
@@ -58,27 +58,21 @@ export function settingInactiveNote(
 	return null;
 }
 
-/**
- * The settings path a Settings Center row edits. A guided row's id is its path; a raw row is `setting.<path>`, so it
- * never collides with the guided row for the same collection.
- */
-export function settingsPathForRow(id: string): string {
-	return id.startsWith("setting.") ? id.slice("setting.".length) : id;
-}
-
 export interface SettingControl {
 	path: string;
 	label: string;
 	description: string;
 	help?: string | undefined;
 	choices?: readonly string[] | undefined;
+	/** What a number setting accepts. */
+	range?: NumberRange;
 	presets?: readonly string[];
 	valueHelp?: Readonly<Record<string, string>>;
 	labels?: Readonly<Record<string, string>>;
 	kind: "boolean" | "number" | "string" | "list" | "json";
 	optional: boolean;
 	readOnly: boolean;
-	/** Has a `/settings` row (hand-written or generated). A leaf without it lives only in the file. */
+	/** Has a `/settings` row. A leaf without it lives only in the file. */
 	menu?: true;
 }
 
@@ -90,7 +84,7 @@ function controlFor(path: SettingsLeafPath, node: SettingsLeafNode): SettingCont
 		? "json"
 		: Array.isArray(raw)
 			? "list"
-			: node.check.type === "int" || node.check.type === "num" || typeof raw === "number"
+			: node.check.type === "number"
 				? "number"
 				: typeof raw === "boolean"
 					? "boolean"
@@ -101,6 +95,7 @@ function controlFor(path: SettingsLeafPath, node: SettingsLeafNode): SettingCont
 		description: copy?.description ?? `Configure ${path}. Changes are validated against PanCode's settings schema.`,
 		help: copy?.help,
 		choices: node.check.type === "enum" ? (node.shown ?? node.check.choices) : undefined,
+		...(node.check.type === "number" ? { range: node.check.range } : {}),
 		...(node.presets ? { presets: node.presets } : {}),
 		...(copy?.values ? { valueHelp: copy.values } : {}),
 		...(node.labels ? { labels: node.labels } : {}),
@@ -125,44 +120,27 @@ export const SETTING_CONTROLS: readonly SettingControl[] = [
 
 /** One area's complete control catalog, in its group order and then catalog order, as configure and the GUI list it. */
 export function orderedAreaControls(area: SettingsAreaId): Array<{ group: string; control: SettingControl }> {
-	return orderSettingsEntries(
+	return orderAreaEntries(
 		area,
 		SETTING_CONTROLS.filter((control) => settingsAreaForPath(control.path) === area),
-		(control) => control.path,
+		(control) => control,
 	).map((control) => ({ group: settingsPlacementForPath(control.path).group, control }));
 }
 
 /**
- * Interactive counterpart of `orderSettingsEntries`: rows are ordered by their
- * area's group sequence, then by the control catalog, so guided actions and live
- * entries stay beside the controls they represent.
+ * An area's entries by its group sequence, then by the control catalog, so guided actions and live collection entries
+ * stay beside the controls they represent.
  */
 export function orderAreaEntries<T>(
 	area: SettingsAreaId,
 	entries: readonly T[],
-	rowFor: (entry: T) => { id: string; path: string },
+	rowFor: (entry: T) => { path: string },
 ): T[] {
 	const groups = SETTINGS_AREA_GROUPS[area];
 	controlIndex ??= firstIndexByPath(SETTING_CONTROLS.map((control) => control.path));
 	const catalog = controlIndex;
 	return sortByRank(entries, (entry) => {
-		const { id, path } = rowFor(entry);
-		const group = groups.indexOf(settingsPlacementForRow(id, path).group);
-		return [group < 0 ? groups.length : group, catalogRank(catalog, path, SETTING_CONTROLS.length)];
-	});
-}
-
-/** Guided actions and live collection entries, keyed by setting path, stay beside the controls they represent. */
-export function orderSettingsEntries<T>(
-	area: SettingsAreaId,
-	entries: readonly T[],
-	pathFor: (entry: T) => string,
-): T[] {
-	const groups = SETTINGS_AREA_GROUPS[area];
-	controlIndex ??= firstIndexByPath(SETTING_CONTROLS.map((control) => control.path));
-	const catalog = controlIndex;
-	return sortByRank(entries, (entry) => {
-		const path = pathFor(entry);
+		const { path } = rowFor(entry);
 		const group = path ? groups.indexOf(settingsPlacementForPath(path).group) : -1;
 		return [group < 0 ? groups.length : group, catalogRank(catalog, path, SETTING_CONTROLS.length)];
 	});
@@ -251,6 +229,18 @@ export function settingControl(path: string): SettingControl | undefined {
 	return SETTING_CONTROLS.find((control) => control.path === path);
 }
 
+/** Why a typed value was refused, in the words both settings pages show: about the value, never about a broken file. */
+export function refusedValueText(error: unknown, label: string): string {
+	if (!(error instanceof SettingsValidationError)) return error instanceof Error ? error.message : String(error);
+	return error.issues
+		.slice(0, 4)
+		.map(({ path, message, expected, got }) => {
+			const name = settingControl(path)?.label ?? label;
+			return expected ? `${name} must be ${expected}; ${got} was entered.` : `${name} was not saved: ${message}.`;
+		})
+		.join(" ");
+}
+
 export const REDACTED_PROXY_PATH = "safety.egress.upstreamProxy";
 
 /** True when a setting value carries credentials that no display or prefill may show. */
@@ -310,7 +300,7 @@ function parseControlValue(control: SettingControl, text: string): unknown {
 					.map((value) => value.trim())
 					.filter(Boolean)
 			: [];
-	return text;
+	return input;
 }
 
 /** Validate the whole proposed configuration so cross-field constraints are honored by both editors. */

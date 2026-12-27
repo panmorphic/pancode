@@ -46,7 +46,6 @@ import {
 	updateHomeDeliveryRecord,
 	verifyDeliveryClaim,
 } from "./delivery-state.js";
-import { type DeliveryStatusProjection, projectDeliveryStatus, syncDeliveryStatusSnapshot } from "./delivery-status.js";
 
 export type VerifyLocalSealedDeliveryResult =
 	| {
@@ -82,15 +81,12 @@ export interface DeliverSignedHomeReceiptInput {
 	runId: string;
 	sendReceipt: SendHomeReceiptFn;
 	claim?: DeliveryClaimHandle;
-	otherActiveJobsOnHost?: ReadonlyArray<string> | null;
 	opts?: HomeDeliveryOptions;
 }
 
 export type DeliverSignedHomeReceiptResult =
 	| {
 			ok: true;
-			delivery: HomeDeliveryRecord;
-			status: DeliveryStatusProjection;
 	  }
 	| {
 			ok: false;
@@ -298,14 +294,14 @@ function buildSignedHomeReceipt(
  *   1. Verifies local seal strictly from disk and gates on complete work staging.
  *   2. Persists `phase: "receipt-pending"` durably BEFORE sending over SSH.
  *   3. Verifies authenticated `receipt_confirmed` MAC matching `deliveryId` and `rootDigest`.
- *   4. ONLY THEN persists `phase: "confirmed"` and projects honest `safeToStop` status.
+ *   4. ONLY THEN persists `phase: "confirmed"`, without which nothing says the job is done with its host.
  *
  * Fully idempotent on crash/retry from `sealed` or `receipt-pending`.
  */
 export async function deliverSignedHomeReceipt(
 	input: DeliverSignedHomeReceiptInput,
 ): Promise<DeliverSignedHomeReceiptResult> {
-	const { stateDir, runId, sendReceipt, claim, otherActiveJobsOnHost, opts } = input;
+	const { stateDir, runId, sendReceipt, claim, opts } = input;
 	if (claim !== undefined && !verifyDeliveryClaim(claim)) {
 		return { ok: false, phase: null, reason: "delivery claim is no longer held by this process" };
 	}
@@ -332,23 +328,17 @@ export async function deliverSignedHomeReceipt(
 	const pendingDelivery = updateHomeDeliveryRecord(
 		stateDir,
 		runId,
-		(record) => {
-			const next: HomeDeliveryRecord = {
-				...record,
-				phase: "receipt-pending",
-				settlementDigest: built.verification.settlementDigest,
-				sealDigest: built.verification.sealDigest,
-				receipt: {
-					state: "pending",
-					root: built.verification.rootDigest,
-					confirmedAtMs: null,
-				},
-			};
-			const { snapshot } = syncDeliveryStatusSnapshot(next, {
-				...(otherActiveJobsOnHost !== undefined ? { otherActiveJobsOnHost } : {}),
-			});
-			return { ...next, status: snapshot };
-		},
+		(record) => ({
+			...record,
+			phase: "receipt-pending",
+			settlementDigest: built.verification.settlementDigest,
+			sealDigest: built.verification.sealDigest,
+			receipt: {
+				state: "pending",
+				root: built.verification.rootDigest,
+				confirmedAtMs: null,
+			},
+		}),
 		opts,
 		"receipt.pending",
 	);
@@ -391,35 +381,23 @@ export async function deliverSignedHomeReceipt(
 	}
 
 	const confirmedAtMs = Math.max(0, Math.floor(opts?.clock?.wallNowMs() ?? Date.now()));
-	const confirmedDelivery = updateHomeDeliveryRecord(
+	updateHomeDeliveryRecord(
 		stateDir,
 		runId,
-		(record) => {
-			const next: HomeDeliveryRecord = {
-				...record,
-				phase: "confirmed",
-				settlementDigest: built.verification.settlementDigest,
-				sealDigest: built.verification.sealDigest,
-				receipt: {
-					state: "confirmed",
-					root: built.verification.rootDigest,
-					confirmedAtMs,
-				},
-			};
-			const { snapshot } = syncDeliveryStatusSnapshot(next, {
-				...(otherActiveJobsOnHost !== undefined ? { otherActiveJobsOnHost } : {}),
-			});
-			return { ...next, status: snapshot };
-		},
+		(record) => ({
+			...record,
+			phase: "confirmed",
+			settlementDigest: built.verification.settlementDigest,
+			sealDigest: built.verification.sealDigest,
+			receipt: {
+				state: "confirmed",
+				root: built.verification.rootDigest,
+				confirmedAtMs,
+			},
+		}),
 		opts,
 		"receipt.homeSync",
 	);
 
-	return {
-		ok: true,
-		delivery: confirmedDelivery,
-		status: projectDeliveryStatus(confirmedDelivery, {
-			...(otherActiveJobsOnHost !== undefined ? { otherActiveJobsOnHost } : {}),
-		}),
-	};
+	return { ok: true };
 }

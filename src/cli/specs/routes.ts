@@ -6,7 +6,7 @@ export const spec = defineCommandSpec({
 	path: ["routes"],
 	summary: "inspect, edit, explain, and plan model-role routes across scopes",
 	hidden: false,
-	usage: "routes [--why <role>] [--json]",
+	flags: { why: { kind: "value", value: "role" }, json: { kind: "boolean" } },
 });
 
 export const leaves = [
@@ -14,25 +14,36 @@ export const leaves = [
 		path: ["routes", "clear"],
 		summary: "clear one role's route at a scope",
 		hidden: false,
-		usage: "routes clear <role> [--scope user|project|local] [--json]",
+		positionals: [{ name: "role" }],
+		flags: { scope: { kind: "value", choices: ["user", "project", "local"] }, json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["routes", "plan"],
 		summary: "compute or apply the default route table for configured connections",
 		hidden: false,
-		usage: "routes plan [--apply] [--scope user|project|local] [--json]",
+		flags: {
+			apply: { kind: "boolean" },
+			scope: { kind: "value", choices: ["user", "project", "local"] },
+			json: { kind: "boolean" },
+		},
 	}),
 	defineCommandSpec({
 		path: ["routes", "set"],
 		summary: "set one role's route targets, hosts, or order at a scope",
 		hidden: false,
-		usage:
-			"routes set <role> <target>... [--host <h>...] [--order listed|measured] [--scope user|project|local] [--json]",
+		positionals: [{ name: "role" }, { name: "target", optional: true, variadic: true }],
+		flags: {
+			host: { kind: "value", value: "host", repeatable: true },
+			order: { kind: "value", choices: ["listed", "measured"] },
+			scope: { kind: "value", choices: ["user", "project", "local"] },
+			json: { kind: "boolean" },
+		},
 	}),
 	defineCommandSpec({
 		path: ["routes", "use"],
 		summary: "activate a named route set at a scope",
 		hidden: false,
-		usage: "routes use <set> [--scope user|project|local] [--json]",
+		positionals: [{ name: "set" }],
+		flags: { scope: { kind: "value", choices: ["user", "project", "local"] }, json: { kind: "boolean" } },
 	}),
 ] as const;

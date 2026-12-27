@@ -3,14 +3,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, rm, stat } from "node:fs/promises";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { isDevVersion } from "../../core/build-info.js";
 import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isInstalledPackageName, readPancodeVersion } from "../../core/package-root.js";
-import { processAlive, processBirthToken } from "../../core/process-identity.js";
+import { type OwnerIdentity, ownerIdentity, ownerState } from "../../core/process-identity.js";
 import type { ReleaseSource } from "../../core/release-version.js";
 import { compareReleaseVersions, fetchTagVersion, parseReleaseVersion } from "../../core/release-version.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
@@ -59,9 +58,7 @@ interface UpdateCache {
 	 * passed, so a quit or killed session never leaves a phantom install.
 	 */
 	updateAttemptedAt?: number;
-	updatePid?: number;
-	updateHost?: string;
-	updateBirth?: string;
+	updateOwner?: OwnerIdentity;
 	/** Lease length for this holder; a deferred wrapper may wait for sessions before it runs. */
 	updateLeaseMs?: number;
 	/** The native attempt holding the lease; only its wrapper's result releases it. */
@@ -122,14 +119,6 @@ function updateCachePath(installation: Installation, cacheDir: string): string {
 /** Where a deferred wrapper leaves its outcome until the next launch merges it. */
 export function deferredResultPath(installation: Installation, cacheDir: string): string {
 	return join(cacheDir, `update-${updateFingerprint(installation)}.result.json`);
-}
-
-/** The lease holder still runs: same pid and, where the platform tells, the same birth token, so a reused pid does not hold it. */
-function leaseHolderAlive(pid: number, birth: string | undefined): boolean {
-	if (!processAlive(pid)) return false;
-	if (!birth) return true;
-	const current = processBirthToken(pid);
-	return current === null || current === birth;
 }
 
 interface DeferredWait {
@@ -197,9 +186,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	const autoUpdateOn = () => (options.autoUpdate?.() ?? true) && process.env.PANCODE_AUTO_UPDATE !== "0";
 	const leaseLive = (cache: UpdateCache) =>
 		recent(cache.updateAttemptedAt, cache.updateLeaseMs ?? INSTALL_LEASE_MS) &&
-		(cache.updateHost !== hostname() ||
-			typeof cache.updatePid !== "number" ||
-			leaseHolderAlive(cache.updatePid, cache.updateBirth));
+		(cache.updateOwner === undefined || ownerState(cache.updateOwner) !== "gone");
 	// The day-long back-off applies only once a run for this exact version has
 	// settled; an interrupted run leaves no record and is retried (#436).
 	const settledToday = (cache: UpdateCache, version: string) =>
@@ -248,9 +235,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				const cache = await readCache();
 				const {
 					updateAttemptedAt: _at,
-					updatePid: _pid,
-					updateHost: _host,
-					updateBirth: _birth,
+					updateOwner: _owner,
 					updateLeaseMs: _ms,
 					updateAttempt: _attempt,
 					...released
@@ -454,7 +439,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					() => {
 						const cache = readCacheSync();
 						if (cache.updateAttempt !== attempt) return;
-						const { updateAttemptedAt: _at, updateHost: _host, updateLeaseMs: _ms, updateAttempt: _a, ...rest } = cache;
+						const { updateAttemptedAt: _at, updateOwner: _owner, updateLeaseMs: _ms, updateAttempt: _a, ...rest } = cache;
 						writeCacheSync(rest);
 					},
 					{ timeoutMs: 200 },
@@ -480,8 +465,8 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					)
 						return null;
 					// A provisional lease: no pid yet, so it holds for its whole length until the wrapper's pid is recorded.
-					const { updatePid: _pid, updateBirth: _birth, ...held } = cache;
-					await writeCache({ ...held, updateAttemptedAt: now(), updateHost: hostname(), updateAttempt: attempt }, signal);
+					const { updateOwner: _owner, ...held } = cache;
+					await writeCache({ ...held, updateAttemptedAt: now(), updateAttempt: attempt }, signal);
 					return cache.available;
 				},
 				{ timeoutMs: 50, signal },
@@ -512,19 +497,10 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 			cachePath,
 			async () => {
 				const cache = await readCache();
-				const {
-					updateAttemptedAt: _at,
-					updatePid: _pid,
-					updateHost: _host,
-					updateBirth: _birth,
-					updateLeaseMs: _ms,
-					updateAttempt: _attempt,
-					...rest
-				} = cache;
+				const { updateAttemptedAt: _at, updateOwner: _owner, updateLeaseMs: _ms, updateAttempt: _attempt, ...rest } = cache;
 				if (cache.updateAttempt !== attempt) return;
 				if (pid !== undefined) {
-					const birth = processBirthToken(pid);
-					await writeCache({ ...cache, updatePid: pid, ...(birth ? { updateBirth: birth } : {}) });
+					await writeCache({ ...cache, updateOwner: ownerIdentity(pid) });
 					return;
 				}
 				const lastUpdate: LastBackgroundUpdate = {
@@ -572,17 +548,9 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 						return false;
 					const target = targetFor(to);
 					if (target === null) return false;
-					const {
-						updateAttemptedAt: _at,
-						updatePid: _pid,
-						updateHost: _host,
-						updateBirth: _birth,
-						updateLeaseMs: _ms,
-						...rest
-					} = cache;
+					const { updateAttemptedAt: _at, updateOwner: _owner, updateLeaseMs: _ms, ...rest } = cache;
 					const lease = {
 						updateAttemptedAt: now(),
-						updateHost: hostname(),
 						updateLeaseMs: DEFERRED_WAIT_MS + DEFERRED_RUN_MS + 60_000,
 					};
 					// The lease is down before the wrapper exists, so a failed write
@@ -601,8 +569,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 						return false;
 					}
 					try {
-						const birth = processBirthToken(started.pid);
-						writeCacheSync({ ...rest, ...lease, updatePid: started.pid, ...(birth ? { updateBirth: birth } : {}) });
+						writeCacheSync({ ...rest, ...lease, updateOwner: ownerIdentity(started.pid) });
 					} catch {
 						// The pid-less lease already holds until it ages out.
 					}

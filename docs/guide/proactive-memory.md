@@ -2,7 +2,7 @@
 
 The [evidence and memory contract](../architecture/evidence-and-memory.md) explains durable memory records, their review flow and their provenance.
 
-After a durable context reduction, restoration uses a commit-scoped offer: stale content jobs and buffered reminders lose authority, known usage remains attributed, and restoration is consumed only after an admitted installation. See [Context continuity and recovery](context-continuity.md) for the lifecycle and its limits.
+After a durable context reduction, restoration uses a commit-scoped offer: stale content jobs and buffered reminders lose authority, known usage remains attributed, and restoration is consumed only after an admitted installation. See [Context continuity](context-continuity.md) for the lifecycle and its limits.
 
 PanCode's proactive task memory records requirements, environment facts, failed
 attempts, and diagnoses in bounded session banks, and reminds the agent of them
@@ -212,7 +212,7 @@ or a labeled prompt section, never a tool or a permission.
 | --- | --- | --- | --- |
 | Tool-result annotation | The second identical failure in the bounded trajectory, at most once per operation per turn | One cited `Memory:` line appended to the failing tool's own result | `annotateRepeatedFailure` in `src/domains/memory/intervention.ts` |
 | Deferred or turn-end reminder | At a native tool-batch boundary while the turn runs, at turn end for the rules tier, or on the next accepted prompt for a finished background step | A `Memory:` block inside `<system-reminder>`, recorded in the session ledger | `src/session-control/turn-middleware.ts` |
-| Post-compaction restoration | After a durable continuity or summary commit is installed | Status (when no handoff note or summary already carries current state), knowledge and procedural entries, labeled unverified | `src/domains/memory/restoration.ts`, `src/session-control/turn-context/memory.ts` |
+| Post-compaction restoration | After a compaction summary is installed | Status (when no summary already carries current state), knowledge and procedural entries, labeled unverified | `src/domains/memory/restoration.ts`, `src/session-control/turn-context/memory.ts` |
 | Approved durable memory | Selected at every prepared operator turn and compiled into the system prompt, then held until a completed compaction or a session switch. A later approval or revision arrives in the turn's reminder as a `# Memory update` block, and a rejection or deletion as a withdrawn line | A `# Memory` section of at most 5 approved records within 400 estimated tokens, each naming whether an operator approved it or the evidence gate retained it. Main sessions carry only records the turn concerns | `src/domains/memory/prompt-section.ts`, selection rules in the [evidence and memory contract](../architecture/evidence-and-memory.md#prompt-injection-rules) |
 
 A background model never writes directly to the system prompt. Durable records
@@ -254,12 +254,18 @@ A command that cannot fail, such as `echo`, `printf`, `true`, `ls`, `cat`,
 proves nothing and is never evidence. Source:
 `src/domains/memory/command-evidence.ts`.
 
-Retention records its bounded progress under `<stateDir>/memory/retention/`.
-A process that finds an unsettled retention can recover the completed task from
-that session's ledger. A dead extraction owner becomes pending; saved candidates
-are revalidated before retention continues. This uses the same memory route,
-deadline and evidence gate rather than making the bank durable. Source:
-`src/domains/memory/runtime.ts`.
+A completed task waits as a due entry in `<stateDir>/memory/history-review.json`,
+the same progress file Look back uses, whether Look back is on or off. The entry
+goes once the task's lessons are in the store, and the calls it covered are
+recorded there, so Look back does not pay for them again. A headless run, or a
+session that closes early, leaves its entry behind; the next attended session in
+the same repository, linked worktrees included, rebuilds the task from that
+session's ledger and reviews it. A session still open in another process keeps
+its own task, and a lock per session lets only one process review a task. A
+review that dies mid-call counts as one of the task's two attempts. When the
+store refuses the lessons, the second attempt asks the model again. At most 256
+tasks wait per repository; the oldest fall off first. Source:
+`src/domains/memory/history-review.ts` and `src/domains/memory/runtime.ts`.
 
 Retention that extracted lessons but could bind none of them to a receipt or a
 quoted source settles as `abstained` with reason `missing-source-evidence`
@@ -289,11 +295,10 @@ Idle Look back is strictly opt-in for future closed conversations (`src/domains/
 - `pancode memory consolidate` is a separate, explicit pass over the durable store and tidies records without making a model call whether Look back is `off` or `on`.
 
 An excerpt from an eligible session counts as reviewed only after what it
-taught is durable: filed in the store, or saved as pending candidates under
-`<stateDir>/memory/history-candidates/`, which a later guardian step files
-without a model call. When neither succeeds, the excerpt stays unreviewed and
-the review parks until the guardian's next wake. At most 64 candidate files
-are kept; past that, a failing store holds the review where it is. Source:
+taught is filed in the store. While the store refuses the write, the review
+keeps the lessons in memory and files them on the guardian's next wake without
+another model call. A process that exits before that leaves the excerpt
+unreviewed, so a later process asks the model about it once more. Source:
 `src/domains/memory/guardian.ts`, `src/domains/memory/history-review.ts`,
 `src/domains/memory/lesson-feedback.ts`, and `src/domains/session/lookback.ts`.
 
@@ -430,79 +435,21 @@ what each concerns, whether the main prompt carries it (`off` while memory is
 off), its evidence and its track record. Task memory, review candidates and diagnostics occupy separate
 tabs. Opening the view does not activate memory (`src/interactive/memory-overlay.ts`).
 
-## Prepare observation notes for compaction
+## Reuse repeated tool results and search them
 
 `context.memory.surfaces.observe` defaults to `off`. Setting it to `on` while
-`context.memory.enabled` is on lets background memory prepare source-linked
-notes that the compactor can use in place of the history they cover.
-These continuity notes are separate from reusable lessons and preserve source
-references; they do not approve a durable record. Source:
-`src/domains/memory/observations.ts` and `src/domains/memory/runtime.ts`.
+`context.memory.enabled` is on does two things. Neither one calls a model or
+writes a record.
 
-Preparation is sized so a session that never nears compaction pays little:
-
-- It runs only when the next automatic fold would send history to a separate
-  summary request: a separate compaction model, or a chat route whose cached
-  prefix cannot carry the summary. It waits until live context pressure is
-  within 0.15 of the compaction trigger, measured as a share of the trigger
-  (uncalibrated), so a trigger at 0.8 of the window starts it at 0.68. It
-  never runs when automatic compaction is off. When the live budget cannot
-  say, preparation defers with the status reason
-  `pressure-unknown`; only a composition that supplies no fold planner at all
-  runs without the gate. Two committed folds in a row that decline its notes
-  for no gain stop preparation for the session.
-- The observer is called only for a source group of at least the smaller of
-  1,024 and half the source budget (and at least 256) estimated tokens, never
-  for a group whose exact user material leaves no room for smaller notes. Each
-  source revision gets at most two model attempts.
-- Between turns it waits while the intervention owes a turn-boundary step, so a
-  turn-end lesson pass runs first. A preparation call already in flight is not
-  interrupted.
-
-Observer input comes from the session's own messages through a reasoning-free
-projection. Thinking blocks and provider signature fields never reach the
-observer, and a payload shape the projection cannot carry exactly leaves its
-unit uncovered (`src/domains/session/message-projection.ts`).
-
-The observer answers with one JSON envelope of notes. A note that cites a
-source reference the host did not supply, or that the host cannot read, is
-dropped and the others stand. A `supersedes` link that resolves to no note is
-removed without dropping its note. A batch with no acceptable note is refused.
-The host repairs one missing final brace after the notes array. When the
-answer wraps the envelope in a closed reasoning block (`<think>` and similar),
-a markdown fence or surrounding prose, the host reads the first JSON object
-that carries a `notes` array and discards the rest. An answer cut off inside
-an unclosed reasoning block, or with no such object, is refused, as is any
-other malformed envelope.
-
-When prepared notes outgrow the journal budget, a reflection consolidates a run
-of adjacent batches. It asks for at most 8 notes whose `supersedes` lists
-account for every input note. A constraint, unresolved item or attempt that no
-output note represents is carried forward verbatim. The reflection is refused
-when that would exceed 16 notes or when the result is not smaller than its
-inputs, and its inputs are deleted only after the reflection is written.
-
-At compaction, memory receives the raw ledger slice the cut selected and
-offers whole prepared batches that lie inside it. Uncovered units are
-serialized from the same working-set projection the ordinary summary uses. The
-compactor uses the offer only when the whole substituted summarizer request
-fits the model's window and is smaller than the ordinary request; otherwise it
-summarizes the ordinary history. When the main route can summarize inside its
-cached request prefix more cheaply than the portable requests, and that live
-call succeeds, the offer is declined as `live-prefix-cheaper` and no
-`offer-used` event is recorded; if the live call fails, the portable request
-carries the offer (`src/domains/memory/compaction/compact.ts`).
-Lifecycle events such as `batch-ready`, `notes-rejected`, `offer-declined` and
-`offer-used`, which records `originalInputTokens` and `substitutedInputTokens`,
-are journaled as `memory.observation_recorded` records in the session's
-telemetry journal without note or message text.
-
-Each session keeps at most 64 artifacts under
-`<stateDir>/memory/observations/<sessionId>/`. When the directory is full,
-unreadable files go first, then batches prepared against another checkpoint or
-branch anchor, then batches a reflection replaced
-(`src/domains/memory/observation-store.ts`). The daily retention sweep removes
-the observations of sessions that no longer exist.
+- When compaction sends history to a separate summary request, a successful
+  `read`, `grep`, `find`, `bash` or `verify` call that repeats an earlier one
+  with the identical arguments and result is sent as a one-line stub naming
+  the first. The stubs are used only when they make the request shorter
+  (`src/domains/memory/compaction/summary-input.ts`). The session ledger keeps
+  every result in full.
+- `memory_recall` also searches the tool calls made since the last checkpoint,
+  with the room its lessons and task memory leave
+  (`src/domains/memory/observation-evidence.ts`).
 
 ## Paper mapping and PanCode constraints
 
@@ -589,7 +536,7 @@ Each memory surface has one switch under `context.memory.surfaces`. A change app
 | `context.memory.surfaces.correct` | `model` | `rules`, `model` | In-session correction after repeated failures. `rules` keeps the repeated-failure annotation and makes no model call. `model` adds a model step on two consecutive tool errors or a loop signal. |
 | `context.memory.surfaces.bank` | `model` | `rules`, `model` | Task-bank maintenance. `rules` writes procedural entries from failures and knowledge from your statements. `model` adds a model step every `context.memory.cadenceToolCalls` tools once a fold is near. |
 | `context.memory.surfaces.history` | `off` | `off`, `on` | Opt-in idle Look back (requires `context.memory.enabled: true`). Reads only future closed operator-started conversations opted in and confirmed at close via `meta.json`, skipping older, restricted, headless, and agent-launched sessions with zero transcript reads. `pancode memory consolidate` tidies the store without a model call either way. |
-| `context.memory.surfaces.observe` | `off` | `off`, `on` | Preparing observation notes for a predicted compaction. |
+| `context.memory.surfaces.observe` | `off` | `off`, `on` | Stubbing repeated tool results in a compaction request and searching session tool evidence. See [Reuse repeated tool results and search them](#reuse-repeated-tool-results-and-search-them). |
 
 ## Trigger semantics
 
@@ -728,7 +675,7 @@ the rules tier answers alone. Its default timeout is `context.memory.timeoutMs: 
 Each model step's calls are journaled under the `memory` agent role and shown
 as `memory steps` in `/usage`. `pancode usage report` reads the same journal
 records after the process exits. `/memory` folds the `memory.step_decided`
-records in the session, run and process journals: steps, tokens, model time,
+records in the session and run journals: steps, tokens, model time,
 and the proportion of steps that produced reminders.
 
 A step shares the resolved endpoint's request capacity. When known occupancy
@@ -770,8 +717,8 @@ record carries no label and reaches every later route. `pancode memory propose
 --from-evidence` refuses the same way when the run carries a label or its
 dispatching session does. Text recorded before the label can still be filed or
 gain evidence: history review stops at the label, and a retention already
-running, an interrupted one for a task finished before the label or a record
-already filed holds only what came before it. See [Information flow](information-flow.md).
+running or a record already filed holds only what came before it. A task still
+waiting for its review when the label lands is dropped. See [Information flow](information-flow.md).
 
 A runtime notice names the selected chat fallback and its reason. Routing stays
 session-local and does not edit saved settings. Each attempted call records its
@@ -1031,7 +978,7 @@ or save procedural entries; validation controls which writes are admitted.
 
 ## Post-compaction restoration
 
-When a continuity commit or compaction summary becomes durable, the memory
+When a compaction summary becomes durable, the memory
 registration records the commit and prepares one restoration offer. A step
 checkpoint under a prompt template's `turnPolicy: step` counts as a compaction
 summary here, so memory restores into that step turn's tail as well; see
@@ -1040,8 +987,8 @@ a user-role `<system-reminder>` message that opens with `Memory: remembered
 execution context (unverified; current instructions take precedence).` followed
 by one line per distinct content, each quoting the entry text and naming its IDs.
 Entries with equal whitespace-normalized content share one line. Status leads and
-is labeled `historical status`, but it is omitted when the accepted handoff note
-or compaction summary already carries current state. Knowledge and procedural
+is labeled `historical status`, but it is omitted when the compaction summary, or
+the `self_compact` note it carries, already states current state. Knowledge and procedural
 entries follow in recency order. An entry whose text the accepted checkpoint
 already states in whole words, whitespace normalized, is omitted rather than
 repeated, and entries that do not fit the budget are omitted. The budget is the smaller of the room left in the context window and

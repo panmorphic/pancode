@@ -48,6 +48,7 @@ import {
 	verifyReportDraftSnapshot,
 } from "../domains/report/index.js";
 import { detectHostReportTransport } from "../domains/report/plan.js";
+import type { HealthWindow } from "../domains/telemetry/process-records.js";
 import type { TUI } from "../engine/tui.js";
 import type { SlashReportRequest } from "../session-control/slash-command-types.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
@@ -82,8 +83,8 @@ export interface ReportHostDeps {
 	takeOffer?: () => ReportOfferPrefill | null;
 	/** Flush the live telemetry journals before a bundle reads them. */
 	flushTelemetry?: () => Promise<void>;
-	/** This process's telemetry scope, shared in a bundle as a live snapshot. */
-	telemetryProcess?: () => string | null;
+	/** This process's health windows, which a bundle carries. */
+	healthWindows?: () => readonly HealthWindow[];
 	/** Monotonic clock forwarded to the review overlay's host-opened input guard. */
 	now?: () => number;
 }
@@ -406,7 +407,6 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 			// The attach step's bundle: built by the one bundle builder with the consent the ticks grant, written only on send.
 			const bundles = new Map<string, BuiltBundle>();
 			const bundle = async (choice: ReportBundleChoice): Promise<ReportBundleView> => {
-				const scope = deps.telemetryProcess?.() ?? null;
 				const built = await buildBundle(draft, {
 					consent: { scopes: choice.dataset ? ["debug", "dataset"] : ["debug"] },
 					...(choice.transcript ? { transcript: {} } : {}),
@@ -415,7 +415,7 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 					models: choice.anonymizeModels ? "anonymize" : "keep",
 					write: false,
 					...(deps.flushTelemetry ? { flush: deps.flushTelemetry } : {}),
-					...(scope !== null ? { process: scope } : {}),
+					...(deps.healthWindows ? { health: deps.healthWindows() } : {}),
 				});
 				bundles.set(built.sha256, built);
 				return {

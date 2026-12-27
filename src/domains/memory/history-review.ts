@@ -18,7 +18,7 @@
  * admission for another session's labels.
  */
 
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { replySegment } from "../../core/answer-segments.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -41,7 +41,7 @@ import {
 import { recordObservedRead, repositoryRelativePath } from "./lesson-evidence.js";
 import { exercisesWork } from "./notes.js";
 import { observationDigest } from "./observations.js";
-import { relatedRepositoryRoots } from "./operations.js";
+import { canonicalMemoryRepositoryIdentity, relatedRepositoryRoots } from "./operations.js";
 import { entriesBeforeMemoryOff, isMemoryOffEntry } from "./recording-marker.js";
 import { shortText } from "./util.js";
 
@@ -53,7 +53,7 @@ export interface CompletedLessonSource {
 	readonly observedReads: ReadonlyMap<string, readonly string[]>;
 	/** Every exact shell command the task ran, in order, with its receipt; the host's own recipe evidence. */
 	readonly commandRuns: readonly CommandRun[];
-	/** Tool-call identities the rendered excerpt showed; history review skips them once retention settles. */
+	/** Tool-call identities the rendered excerpt showed; no review reads them again once one settled. */
 	readonly callIds?: readonly string[];
 }
 
@@ -159,21 +159,113 @@ function renderCompletedLessonSource(entries: readonly SessionEntry[], root: str
 }
 
 /**
- * Record tool calls a settled completed-task retention already reviewed, so
- * history review passes over them without another model call. A session that
- * closes right after its task is then mined once, by retention, and not again
- * by the guardian reading the same ledger as history.
+ * A finished task whose lessons nobody has extracted yet. A session has one, its newest: a closed ledger only offers the
+ * task it ends on.
  */
-export function recordReviewedHistoryCalls(stateDir: string, cwd: string, callIds: readonly string[]): void {
-	const repositoryKey = relatedRepositoryRoots(cwd)?.repository.key ?? null;
-	if (repositoryKey === null || callIds.length === 0) return;
-	updateRepositoryCursors(historyReviewCursorPath(stateDir), repositoryKey, (current) => {
-		const known = new Set(current.seenCalls);
-		return {
-			sessions: current.sessions,
-			seenCalls: [...current.seenCalls, ...callIds.filter((id) => !known.has(id))],
-		};
+export interface DueTask {
+	readonly sessionId: string;
+	/** `CompletedLessonSource.revision` of the task. */
+	readonly revision: string;
+	/** Reviews that reached a model. */
+	readonly attempts: number;
+}
+
+/** Reviews one due task gets that reach a model. */
+export const DUE_TASK_ATTEMPTS = 2;
+
+/** The repository's finished tasks waiting for their lesson review, oldest first, without another open session's. */
+export function dueTasks(stateDir: string, cwd: string, currentSessionId: string | undefined): readonly DueTask[] {
+	const key = canonicalMemoryRepositoryIdentity(cwd)?.key;
+	const due = key === undefined ? [] : readRepositoryCursors(historyReviewCursorPath(stateDir), key).due;
+	if (due.length === 0) return due;
+	const beating = sessionsBeating(stateDir);
+	return due.filter((task) => task.sessionId === currentSessionId || !beating.has(task.sessionId));
+}
+
+/** Queue a session's finished task, in place of an older one, unless some review already read its calls. */
+export function queueDueTask(stateDir: string, cwd: string, sessionId: string, source: CompletedLessonSource): void {
+	tryUpdateDue(stateDir, cwd, (current) =>
+		current.due.some((task) => isTask(task, sessionId, source)) || callsReviewed(current, source)
+			? null
+			: withDue(current, sessionId, { sessionId, revision: source.revision, attempts: 0 }),
+	);
+}
+
+/**
+ * Count one more review of a due task before its model call, so a process that dies in the call leaves the count. Null
+ * when another review finished the task or its attempts are spent. Throws when the progress file cannot be written: an uncounted review could
+ * repeat forever.
+ */
+export function claimDueTask(
+	stateDir: string,
+	cwd: string,
+	sessionId: string,
+	source: CompletedLessonSource,
+): DueTask | null {
+	const key = canonicalMemoryRepositoryIdentity(cwd)?.key;
+	let claimed: DueTask | null = null;
+	if (key === undefined) return claimed;
+	updateRepositoryCursors(historyReviewCursorPath(stateDir), key, (current) => {
+		const task = current.due.find((candidate) => isTask(candidate, sessionId, source));
+		if (task === undefined) return null;
+		const over = task.attempts >= DUE_TASK_ATTEMPTS || callsReviewed(current, source);
+		claimed = over ? null : { ...task, attempts: task.attempts + 1 };
+		return withDue(current, sessionId, claimed);
 	});
+	return claimed;
+}
+
+/**
+ * Keep a due task with the attempts it has spent, or end it (`next: null`) and record the calls its review read. False
+ * when the progress file could not be written.
+ */
+export function settleDueTask(
+	stateDir: string,
+	cwd: string,
+	task: Pick<DueTask, "sessionId" | "revision">,
+	next: DueTask | null,
+	reviewedCalls: readonly string[] = [],
+): boolean {
+	return tryUpdateDue(stateDir, cwd, (current) => ({
+		...(current.due.some((candidate) => isTask(candidate, task.sessionId, task))
+			? withDue(current, task.sessionId, next)
+			: current),
+		seenCalls: [...current.seenCalls, ...reviewedCalls],
+	}));
+}
+
+function isTask(task: DueTask, sessionId: string, source: { revision: string }): boolean {
+	return task.sessionId === sessionId && task.revision === source.revision;
+}
+
+function callsReviewed(current: RepositoryCursors, source: CompletedLessonSource): boolean {
+	const seen = new Set(current.seenCalls);
+	return (source.callIds?.length ?? 0) > 0 && source.callIds?.every((id) => seen.has(id)) === true;
+}
+
+function withDue(current: RepositoryCursors, sessionId: string, next: DueTask | null): RepositoryCursors {
+	const others = current.due.filter((task) => task.sessionId !== sessionId);
+	return { ...current, due: next === null ? others : [...others, next] };
+}
+
+function tryUpdateDue(
+	stateDir: string,
+	cwd: string,
+	mutate: (current: RepositoryCursors) => RepositoryCursors | null,
+): boolean {
+	const key = canonicalMemoryRepositoryIdentity(cwd)?.key;
+	return (
+		key !== undefined && existsSync(stateDir) && tryUpdateCursors(historyReviewCursorPath(stateDir), key, mutate) !== null
+	);
+}
+
+/** A lost write costs one repeated review, never correctness, so an exit or an idle step does not fail on it. */
+function tryUpdateCursors(...args: Parameters<typeof updateRepositoryCursors>): RepositoryCursors | null {
+	try {
+		return updateRepositoryCursors(...args);
+	} catch {
+		return null;
+	}
 }
 
 function updateRepositoryCursors(
@@ -181,25 +273,19 @@ function updateRepositoryCursors(
 	repositoryKey: string,
 	mutate: (current: RepositoryCursors) => RepositoryCursors | null,
 ): RepositoryCursors | null {
-	try {
-		return withStateFileLockSync(
-			path,
-			() => {
-				const file = readCursorFile(path) ?? { version: CURSOR_FILE_VERSION, repositories: {} };
-				const current = readRepositoryCursors(path, repositoryKey) ?? { sessions: {}, seenCalls: [] };
-				const next = mutate(current);
-				if (next === null) return null;
-				const bounded = boundCursors(next);
-				file.repositories[repositoryKey] = bounded;
-				safeResourceWrite(path, `${JSON.stringify(file)}\n`, { encoding: "utf8", mode: 0o600 });
-				return bounded;
-			},
-			{ timeoutMs: 100 },
-		);
-	} catch {
-		// Cursors are an optimization: a lost write costs one repeated review, never correctness.
-		return null;
-	}
+	return withStateFileLockSync(
+		path,
+		() => {
+			const file = readCursorFile(path);
+			const next = mutate(repositoryCursors(file.repositories[repositoryKey]));
+			if (next === null) return null;
+			const bounded = boundCursors(next);
+			file.repositories[repositoryKey] = bounded;
+			safeResourceWrite(path, `${JSON.stringify(file)}\n`, { encoding: "utf8", mode: 0o600 });
+			return bounded;
+		},
+		{ timeoutMs: 100 },
+	);
 }
 
 const CURSOR_FILE_VERSION = 1;
@@ -207,6 +293,8 @@ const CURSOR_FILE_VERSION = 1;
 const CURSOR_SESSION_LIMIT = 1_000;
 /** Reviewed tool-call ids remembered per repository for fork deduplication. */
 const SEEN_CALL_LIMIT = 4_000;
+/** Finished tasks remembered per repository until an attended process reviews them; the oldest fall off first. */
+const DUE_TASK_LIMIT = 256;
 /** Largest window one read takes from a ledger; a slice may take several. */
 const READ_WINDOW_MAX_BYTES = 4 * 1024 * 1024;
 /**
@@ -240,6 +328,8 @@ interface SessionCursor {
 interface RepositoryCursors {
 	sessions: Record<string, SessionCursor>;
 	seenCalls: string[];
+	/** Changed only under the file lock, never from a copy a history source holds. */
+	due: DueTask[];
 }
 
 interface CursorFile {
@@ -319,18 +409,13 @@ export function createHistoryReviewSource(input: {
 	/** Another process's progress is merged in, never overwritten by a stale copy. */
 	const refresh = (): RepositoryCursors => {
 		const disk = readRepositoryCursors(path, repositoryKey ?? "");
-		cursors =
-			cursors === null
-				? (disk ?? { sessions: {}, seenCalls: [] })
-				: disk === null
-					? cursors
-					: mergeCursors(disk, cursors, ledgerIdentity);
+		cursors = cursors === null ? disk : mergeCursors(disk, cursors, ledgerIdentity);
 		return cursors;
 	};
 	const persist = (): void => {
 		if (repositoryKey === null || cursors === null) return;
 		const local = cursors;
-		const merged = updateRepositoryCursors(path, repositoryKey, (disk) => mergeCursors(disk, local, ledgerIdentity));
+		const merged = tryUpdateCursors(path, repositoryKey, (disk) => mergeCursors(disk, local, ledgerIdentity));
 		if (merged !== null) cursors = merged;
 	};
 	// The bytes of the last window read, so consecutive slices of one ledger read
@@ -534,7 +619,7 @@ function mergeCursors(
 		else if (current !== other.identity) delete sessions[key];
 	}
 	const seen = new Set(disk.seenCalls);
-	return { sessions, seenCalls: [...disk.seenCalls, ...mine.seenCalls.filter((id) => !seen.has(id))] };
+	return { ...disk, sessions, seenCalls: [...disk.seenCalls, ...mine.seenCalls.filter((id) => !seen.has(id))] };
 }
 
 interface SliceRead {
@@ -1029,21 +1114,23 @@ function parseLine(text: string): Record<string, unknown> | null {
 	}
 }
 
-function readCursorFile(path: string): CursorFile | null {
+function readCursorFile(path: string): CursorFile {
 	try {
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<CursorFile>;
-		if (parsed.version !== CURSOR_FILE_VERSION || parsed.repositories === null || typeof parsed.repositories !== "object")
-			return null;
-		return parsed as CursorFile;
+		if (parsed.version === CURSOR_FILE_VERSION && parsed.repositories !== null && typeof parsed.repositories === "object")
+			return parsed as CursorFile;
 	} catch {
 		// Absent or unreadable: every session reads as unreviewed.
-		return null;
 	}
+	return { version: CURSOR_FILE_VERSION, repositories: {} };
 }
 
-function readRepositoryCursors(path: string, repositoryKey: string): RepositoryCursors | null {
-	const entry = readCursorFile(path)?.repositories[repositoryKey];
-	if (entry === undefined || entry === null || typeof entry !== "object") return null;
+function readRepositoryCursors(path: string, repositoryKey: string): RepositoryCursors {
+	return repositoryCursors(readCursorFile(path).repositories[repositoryKey]);
+}
+
+function repositoryCursors(value: unknown): RepositoryCursors {
+	const entry = record(value);
 	const sessions: Record<string, SessionCursor> = {};
 	for (const [key, value] of Object.entries(record(entry.sessions))) {
 		const cursor = record(value);
@@ -1059,7 +1146,13 @@ function readRepositoryCursors(path: string, repositoryKey: string): RepositoryC
 	const seenCalls = Array.isArray(entry.seenCalls)
 		? entry.seenCalls.filter((id): id is string => typeof id === "string")
 		: [];
-	return { sessions, seenCalls };
+	const due = (Array.isArray(entry.due) ? entry.due : []).flatMap((item): DueTask[] => {
+		const { sessionId, revision, attempts } = record(item);
+		return typeof sessionId === "string" && typeof revision === "string" && typeof attempts === "number"
+			? [{ sessionId, revision, attempts }]
+			: [];
+	});
+	return { sessions, seenCalls, due };
 }
 
 function boundCursors(cursors: RepositoryCursors): RepositoryCursors {
@@ -1068,7 +1161,11 @@ function boundCursors(cursors: RepositoryCursors): RepositoryCursors {
 		keys.length <= CURSOR_SESSION_LIMIT
 			? cursors.sessions
 			: Object.fromEntries(keys.slice(-CURSOR_SESSION_LIMIT).map((key) => [key, cursors.sessions[key] as SessionCursor]));
-	return { sessions, seenCalls: [...new Set(cursors.seenCalls)].slice(-SEEN_CALL_LIMIT) };
+	return {
+		sessions,
+		seenCalls: [...new Set(cursors.seenCalls)].slice(-SEEN_CALL_LIMIT),
+		due: cursors.due.slice(-DUE_TASK_LIMIT),
+	};
 }
 
 function record(value: unknown): Record<string, unknown> {

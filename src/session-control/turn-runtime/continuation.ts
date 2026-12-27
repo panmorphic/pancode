@@ -9,6 +9,7 @@
 
 import { performance } from "node:perf_hooks";
 import { ToolNames } from "../../core/tool-names.js";
+import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { HostInsertSource, TurnCollection } from "../../domains/session/entries.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { FINISH_DECLARATION_REMINDER, finishRoundDue } from "../../tools/finish.js";
@@ -31,7 +32,7 @@ export function createContinuation(scope: AgentBuildScope) {
 	const { deps, state, context, persistence, middleware, middlewareToolChoice } = scope.rt;
 
 	const prepareNextTurnWithContext: AgentHook<"prepareNextTurnWithContext"> = async (
-		_completed,
+		completed,
 		signal?: AbortSignal,
 	) => {
 		scope.stallSuspendDepth += 1;
@@ -41,8 +42,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		const hostMessages = deps.queueHandOver?.takeHostMessages?.() ?? [];
 		try {
 			if (!scope.currentRun() || signal?.aborted || state.activeInterruptReason !== null) return undefined;
-			if (deps.hasQueuedSteering?.() && !deps.continuity?.activeDeliveryId()) await deps.continuity?.pause();
-			const handoffChanged = (await deps.continuity?.settle(signal)) ?? false;
+			const noteCompacted = await compactOnSavedNote(completed.toolResults, signal);
 			if (!scope.currentRun() || signal?.aborted || state.activeInterruptReason !== null) return undefined;
 			const continued = await deliverInRunContinuation(signal);
 			const requirementChanged = scope.requiredToolReminder !== null;
@@ -53,7 +53,7 @@ export function createContinuation(scope: AgentBuildScope) {
 			}
 			const contextChanged =
 				(await middleware.prepareToolContinuation(scope.localRuntime, signal)) ||
-				handoffChanged ||
+				noteCompacted ||
 				continued ||
 				requirementChanged;
 			// Retracting or installing only replaces or appends messages, so the install's publications read the history the
@@ -90,12 +90,37 @@ export function createContinuation(scope: AgentBuildScope) {
 				messages: [...scope.localRuntime.agent.state.messages],
 				tools: [...scope.localRuntime.agent.state.tools],
 			};
-			const folded = update !== undefined && !handoffChanged && !continued && !requirementChanged ? { folded: true } : {};
+			const folded = update !== undefined && !noteCompacted && !continued && !requirementChanged ? { folded: true } : {};
 			if (!restored && update !== undefined) return { ...(tail ? { ...update, context: messages } : update), ...folded };
 			return contextChanged || restored || tail ? { context: messages, ...folded } : undefined;
 		} finally {
 			scope.stallSuspendDepth -= 1;
 			scope.lastActivityAt = performance.now();
+		}
+	};
+
+	/**
+	 * A saved `self_compact` note asks for the compaction `/context compact` runs. Nothing else records the request: until
+	 * a summary cuts the call, the call holds the note, so a compaction that fails or cuts nothing loses nothing.
+	 */
+	const compactOnSavedNote = async (
+		results: ReadonlyArray<Extract<AgentMessage, { role: "toolResult" }>>,
+		signal: AbortSignal | undefined,
+	): Promise<boolean> => {
+		const saved = results.some(
+			(result) =>
+				!result.isError && effectiveToolCall(result.toolName, undefined, result.details).toolName === ToolNames.SelfCompact,
+		);
+		if (!saved) return false;
+		try {
+			return await context.runAutoCompact(scope.localRuntime, true, undefined, "force", undefined, undefined, signal);
+		} catch (error) {
+			if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+			const reason = error instanceof Error ? error.message : String(error);
+			deps.emitNotice(
+				`[PanCode] self_compact could not compact: ${reason.replace(/[.\s]+$/u, "")}. The note stays in the conversation and this turn goes on.`,
+			);
+			return false;
 		}
 	};
 
@@ -156,7 +181,7 @@ export function createContinuation(scope: AgentBuildScope) {
 			deps.emitNotice(reprompt.notice, "warning", reprompt.noticeKey);
 			return { action: "continue" };
 		}
-		const terminal = await settleTerminalToolTurn(scope);
+		const terminal = settleTerminalToolTurn(scope);
 		context.flushReconciledSnapshot();
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;
