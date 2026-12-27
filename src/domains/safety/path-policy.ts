@@ -154,7 +154,15 @@ function hasBlockingAncestor(resolvedTarget: string, literalPaths: ReadonlySet<s
 	return false;
 }
 
-export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()): CompiledPathPolicy {
+/**
+ * With `start`, the compile of the session's start, a rule also holds the place it held then: moving a link gains
+ * nobody what it led to.
+ */
+export function compilePathPolicy(
+	input: PathPolicyInput,
+	root = process.cwd(),
+	start?: CompiledPathPolicy,
+): CompiledPathPolicy {
 	// The entries share most of their folders. The memo ends with this call, so a later compile reads the disk again.
 	const memo = createPathWalkMemo();
 	const resolvedRoot = canonicalizeExistingPath(path.resolve(root), memo);
@@ -178,6 +186,10 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 			const pattern = compilePathPattern(trimmed, resolvedRoot);
 			if (pattern !== null) entry.pattern = pattern;
 			entries.push(entry);
+			for (const was of start?.entries ?? []) {
+				if (was.kind !== kind || was.source !== trimmed) continue;
+				if (was.path !== entry.path || was.pattern?.source !== pattern?.source) entries.push(was);
+			}
 		}
 	}
 	const compiled: CompiledPathPolicy = {
