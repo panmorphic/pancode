@@ -64,7 +64,7 @@ pancode hub install plugin:hpc --dry-run
 ::: capture cli-hub-list-plugin
 :::
 
-Review the bundle before installing it, and add `--project` when it should belong to the workspace. Local bundles use the same review flow and can be checked with `pancode hub validate <path>`; the [plugin guide](/docs/guide/plugins.html) covers structure and lifecycle.
+Review the bundle before installing it, and add `--project` when it should belong to the workspace. Local bundles use the same review flow and can be checked with `pancode hub validate <path>`; the [PanHub guide](/docs/guide/panhub.html) covers updates, trust and your own packs.
 
 PanCode refuses to load a package if its files no longer match the installed digest. Use `pancode hub drift hpc` to check the files. To refresh the catalog, run `pancode hub refresh`; `pancode hub status` shows the last verification result.
 

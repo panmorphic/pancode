@@ -128,7 +128,7 @@
 		"title": "Packs from PanHub",
 		"group": "Working with PanHub",
 		"excerpt": "Find, install and manage skills, plugins, extensions and other packs.",
-		"description": "Find, review and install PanHub packs with pancode hub or /hub, choose user or project scope, and trust the packs a project brings.",
+		"description": "Find, review, install and update skills, plugins and extensions with pancode hub or /hub, add your own, and approve the packs a project brings.",
 		"summary": "panhub.md"
 	},
 	{
@@ -138,14 +138,6 @@
 		"group": "Extend PanCode",
 		"excerpt": "Assign focused tasks and combine workers into a workflow.",
 		"summary": "workers.md"
-	},
-	{
-		"path": "guide/plugins.md",
-		"source": "docs/guide/plugins.md",
-		"title": "Install plugins",
-		"group": "Extend PanCode",
-		"excerpt": "Add reusable resources to your PanCode installation.",
-		"summary": "plugins.md"
 	},
 	{
 		"path": "guide/harness-extensions.md",
@@ -167,9 +159,10 @@
 	{
 		"path": "guide/interop.md",
 		"source": "docs/guide/interop.md",
-		"title": "Editors and other agents",
+		"title": "Other agents, editors and MCP servers",
 		"group": "Extend PanCode",
-		"excerpt": "Use supported agent connections and editor integrations.",
+		"excerpt": "Send work to Claude Code or Codex, use PanCode inside an editor, and add tools with an MCP server.",
+		"description": "Send work to Claude Code, Codex and other coding agents, use PanCode inside an editor that speaks ACP, and add tools with an MCP server.",
 		"summary": "interoperability.md"
 	},
 	{

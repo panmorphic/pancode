@@ -41,7 +41,7 @@
 | Term | What it means |
 | --- | --- |
 | Skill | Written instructions for a procedure, in a `SKILL.md` file, that the agent loads when the task needs it. |
-| Prompt template | A saved prompt you run as a slash command, such as `/bugfix`. |
+| Prompt template | A saved prompt you run as a slash command, such as `/release-notes`. |
 | PanHub | The installable packs PanCode knows about, browsed with `pancode hub` or `/hub`. See [PanHub](/docs/guide/panhub.html). |
-| Plugin | A package of content only: skills, prompts, agents and playbooks. Installing one never runs code. See [Plugins](/docs/guide/plugins.html). |
+| Plugin | A package of skills, prompts, agents and playbooks that belong together. Installing one runs no code. See [PanHub](/docs/guide/panhub.html). |
 | Extension | A package of code that changes PanCode itself. It runs in its own process, after you review what it may do. See [Extensions](/docs/guide/harness-extensions.html). |

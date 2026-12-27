@@ -1,80 +1,87 @@
-## Find a useful skill
+## What a pack is
 
-Open `/hub` or press **Alt+L**. Use `/` to search and **Enter** to see the contents of an installed pack or the details of one you might install.
+PanHub is the catalog of things you can add to PanCode. The catalog comes with PanCode; nothing in it is installed until you choose it.
 
-`pancode hub update --all` updates eligible copies, `pancode hub package <directory>` turns a skill directory into a package, and `pancode hub validate <path>` checks what you author.
+| Kind | What it brings | Does it run code? |
+| --- | --- | --- |
+| Skill | Instructions for one procedure, such as test-driven development | No, but it can tell Panos to run its scripts |
+| Plugin | Several skills, prompts, agents and playbooks that belong together. Some add MCP servers | Its servers do, after you approve them |
+| Extension | Code that adds commands, tools or panels to PanCode | Yes, in a process of its own, after you approve what it may do |
 
-Use **Browse** to find available catalog offers by domain and **Installed** to manage your copies. Choose **User** for tools shared across projects or **Project** for resources specific to this workspace.
+## Install one
 
-`install` uses user scope unless you pass `--project`; `s` switches scope in PanHub. Project skills and plugins live under `.pancode/plugins/`; project extensions live under `.pancode/extensions/`.
-
-For example, preview and install the test-driven-development skill:
+Search, look, preview, install:
 
 ```sh
-pancode hub install skill:tdd --project --dry-run
-pancode hub install skill:tdd --project
+pancode hub search tests
+pancode hub inspect skill:tdd
+pancode hub install skill:tdd --dry-run
+pancode hub install skill:tdd
 ```
 
-Once the project copy is approved and visible to the session (a CLI install does not approve an already-untrusted project set), activate it in PanCode:
+`inspect` shows the contents, the license and where the pack comes from. `--dry-run` prints what would be written, and where. Without an option the pack serves all your projects. With `--project` it goes into this project's `.pancode/` folder, where you can commit it for others.
+
+Then use it. In a running session, type `/reload hub` first:
 
 ```text
-/skill tdd Add coverage for this parser before changing its behavior.
+/skill tdd Add a test for empty input before you change the parser.
 ```
 
-## Write your own prompts and skills
+A skill also loads by itself when your request fits its description.
 
-A file such as `.pancode/prompts/bugfix.md` runs as `/bugfix`. A `SKILL.md` with a `description` in `.pancode/skills/<name>/` loads with `/skill <name>`. Prompts and skills that Claude Code, Codex or OpenCode keep in your home folder are found without copying; copies inside a project wait until you trust them.
+## Do it in the terminal
 
-Move your prompts, skills and settings to another machine with an archive:
+`/hub` or **Alt+L** opens the same catalog. `/` searches, `b` changes between Browse and Installed, and `s` between your user and this project. Enter shows a pack. `i`, `u` and `x` prepare installing, updating or removing it; nothing is written before you confirm the review.
 
-```sh
-pancode archive export --out project.pancode-share.json --project
-pancode archive import project.pancode-share.json --dry-run
-```
-
-## Command reference
+## Keep it in order
 
 | Command | What it does |
 | --- | --- |
-| `hub search [query] [--kind <kind>] [--domain <domain>]` | Browse or search packages in the catalog |
-| `hub list [--kind <kind>] [--user\|--project] [--all]` | Show installed packages (`--all` includes shadowed copies) |
-| `hub install <ref> [--dry-run]` | Plan or install a package (`--dry-run` prints the planned step) |
-| `hub update <ref>\|--all` | Bring installed copies forward |
-| `hub enable`, `disable`, `remove <ref>` | Change one installed copy |
+| `pancode hub list` | Shows what is installed |
+| `pancode hub update --all` | Updates everything except extensions, which you review one by one |
+| `pancode hub disable <ref>`, `enable <ref>` | Turns a pack off and on without deleting it |
+| `pancode hub remove <ref>` | Deletes it |
+| `pancode hub drift` | Finds installed packs whose files were changed |
 
-Prefix each with `pancode`. A reference is `kind:name`, such as `skill:tdd`, or an unambiguous bare name. `update --all` skips extensions, which each need their own review.
+`<ref>` is the kind and the name, such as `skill:tdd`. The name alone is enough when only one pack has it. A pack whose files were changed on disk does not load until you install it again.
 
-## Review before installing
+## Packs that come with a repository
 
-In the CLI, plain-text `--dry-run` prints the planned operation, reference and scope without installing, and a normal install prints the destination and verified pin after commit. In the interactive `/hub` review, PanCode shows the destination, dependencies and pin before you approve.
-
-Valid, compatible, approved project copies take precedence over matching user copies. A disabled approved project copy also suppresses the user copy, so a project can keep a resource unavailable. An unapproved project package set stays listed without loading, and an unrelated identity change does not deactivate previously approved, unchanged packages; see [plugins](/docs/guide/plugins.html).
-
-## Verify the remote index
-
-Run `pancode hub refresh` to fetch the catalog configured in `integrations.hub.index`. PanCode checks both signatures before accepting a new index. If verification fails, it keeps the previous one. Use `pancode hub status` to check the signing keys and the reason for a refusal.
-
-## Trust project packages
-
-A project copy comes from the repository, so its digest proves integrity, not your consent. Approve project skills and plugins per workspace (use `pancode config trust extensions` for project extensions):
+A repository can carry packs in `.pancode/`. PanCode lists them and does not load them, because they were chosen by someone else. Review and approve them:
 
 ```sh
 pancode config trust plugins
 pancode config trust plugins --hash <sha256>
 ```
 
-The first is a read-only review; the second approves what you reviewed, and `--revoke` withdraws it. `/reload hub` applies plugin and skill changes to a running session; use `/reload` for extensions. A changed identity needs a new review, and an import never approves one.
+The first prints what is there and its fingerprint. The second approves exactly that. `pancode config trust extensions` does the same for extensions, and `/trust` shows everything in one place. After a pull that changes the packs, you are asked again.
 
-## Refresh a running session
+When you and the project have the same pack, the approved project copy is used.
 
-After changing skills or plugins through another process, run:
+## Your own prompts and skills
 
-```text
-/reload hub
+You need no pack for your own files:
+
+- `.pancode/prompts/release-notes.md` runs as `/release-notes`. Its text is the prompt.
+- `.pancode/skills/deploy/SKILL.md`, with a `description` at the top, loads with `/skill deploy`.
+
+The same folders in your configuration directory serve all projects. `pancode hub validate <path>` checks a skill, and `pancode hub package <folder>` makes a pack of it. You can install a folder directly: `pancode hub install ./my-plugin`.
+
+To take prompts and skills to another machine, write them into one file. It holds no passwords:
+
+```sh
+pancode archive export --out my-setup.pancode-share.json
+pancode archive import my-setup.pancode-share.json --dry-run
 ```
 
-Disabling a skill or plugin prevents subsequent discovery without stopping an in-flight tool or erasing instructions already read. Disabling or removing a running extension can stop its process and leave hooks fail-closed until `/reload`.
+## Where the catalog comes from
 
-`pancode hub disable <ref>` keeps the package files. Use `pancode hub enable <ref>` to restore the copy. `/skill off` clears an active skill without erasing earlier instructions.
+`pancode hub refresh` fetches the current catalog. It is signed; if the signature does not fit, PanCode keeps the one it has. `pancode hub status` shows the state of the signatures and packs that were withdrawn.
 
-For bundles of related resources, see [plugins](/docs/guide/plugins.html). To review resources from other coding agents, see [interoperability](/docs/guide/interop.html).
+## Limits
+
+- A listing is not a recommendation. Read what a pack contains before you install it.
+- Text can mislead a model. A skill from a stranger deserves the same care as a script from a stranger.
+- Turning a pack off keeps new uses away. What Panos has already read in this conversation stays there; `/new` starts without it.
+
+[Add skills and plugins from PanHub](/tutorials/add-skills-and-plugins-deliberately.html) shows an installation step by step. To write an extension, see [Write and install extensions](/docs/guide/harness-extensions.html).

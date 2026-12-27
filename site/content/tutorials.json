@@ -228,8 +228,7 @@
     "basis": "Documented workflow",
     "versionScope": "0.9.14",
     "guides": [
-      "guide/panhub.md",
-      "guide/plugins.md"
+      "guide/panhub.md"
     ]
   },
   {
@@ -244,7 +243,7 @@
     "basis": "Documented workflow",
     "versionScope": "0.9.14",
     "guides": [
-      "guide/plugins.md",
+      "guide/panhub.md",
       "guide/harness-extensions.md",
       "guide/sdk.md"
     ],
