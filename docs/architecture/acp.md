@@ -1,258 +1,170 @@
-# Agent Client Protocol (ACP) Server
+# Agent Client Protocol (ACP)
 
-PanCode serves the Agent Client Protocol over stdio with `pancode acp` and acts as an ACP client when delegating to an external peer. This page defines the transport, capability negotiation, session and prompt lifecycle, extension methods, permission mediation, bounds, and error taxonomy of both directions. The [coding agent interoperability guide](../guide/interop.md) covers the operator workflow for external agents. The desktop GUI is an ACP client of this server, described in the [GUI guide](../guide/gui.md).
+`pancode acp` serves PanCode to an editor or another client over the Agent Client Protocol, and PanCode is itself an ACP client when it delegates to an external agent. The server lives in `src/acp/server*.ts`, the wire names, bounds and result schemas in `src/acp/types*.ts`, the command in `src/cli/acp.ts`. How an operator sets up external agents is in the [interoperability guide](../guide/interop.md); the [web GUI](../guide/gui.md) is a client of this server.
 
-Source: `src/acp/`, `src/cli/acp.ts`, `assets/acp-registry/`.
+## Use PanCode in an ACP editor
 
-## Overview
-
-The server speaks ACP v1 (schema v1.34.1) as newline-delimited JSON-RPC 2.0 over stdin and stdout (`src/acp/transport.ts`). `initialize` always answers `protocolVersion: 1`; it does not reject a client that asks for another version. External IDEs, editors such as Zed, and orchestration engines drive PanCode sessions through it.
-
-```mermaid
-graph LR
-    client[External ACP Client] <-->|JSON-RPC 2.0 / stdio| server[PanCode ACP Server]
-    server --> mediator[Tool Mediator & Safety Net]
-    mediator --> engine[PanCode Execution Engine]
-    mediator --> session[Session Ledger v7]
-```
-
-## Server command and transport
-
-### Use PanCode in an ACP editor
-
-To use PanCode in an editor over ACP, configure the editor's ACP agent entry to launch `pancode acp`. The editor exchanges JSON-RPC over stdio with this process. Add `--cwd /absolute/project/path` to pin the workspace, or let the editor's first session request select it. Authentication and permission requests use the client capabilities described below.
+Configure the editor's agent entry to run `pancode acp`; the editor speaks newline-delimited JSON-RPC 2.0 with it over stdin and stdout. `initialize` always answers `protocolVersion: 1`, whatever version the client sent. Set the model up first with `pancode configure`, because a prompt without one fails with `prompt_not_admitted`.
 
 ```bash
-pancode acp [--cwd PATH] [--attach observe|approve|pair] [--permission-timeout <duration>] [--autonomy LEVEL] [--allow-tools NAMES] [--delegate-tools NAMES] [--deny-tools NAMES] [--read-only]
-pancode acp [--cwd PATH] auth login
+pancode acp [--cwd PATH] [options]
+pancode acp auth login [--cwd PATH]
 ```
 
-Global boot flags go before `acp`. `acp` honors `--api-key KEY`, `--no-context-files` (`-nc`), `--no-skills`, `--skill PATH`, and `--no-mcp`. An unknown option or an invalid value prints the usage text and exits 2. `--help` prints it and exits 0.
-
-- `--cwd PATH`: pins the workspace. The path is resolved and canonicalized with `fs.realpath`, so a symlinked root, a trailing slash, and a `/.` suffix all name the same workspace. PanCode enters it before reading settings, building project context, or opening a session ledger. A path that does not exist or cannot be entered exits 2 without starting the server. Every session request must then name that root.
-- `--attach observe|approve|pair`: admits local attach clients over `<stateDir>/live/<sessionId>.attach.sock` when a hosted session opens (Unix only; refused with `acp auth login`).
-- `--permission-timeout <duration>`: the server-side ceiling for one mediated permission request, a duration such as `30s`, `5m` or `10000ms` (a bare number is milliseconds), greater than zero and at most `2147483647` milliseconds. Other values are refused before the protocol server starts. It overrides `integrations.externalAgents.defaults.permissionTimeoutMs` for this server only, which defaults to `DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS = 120000` (`src/core/defaults.ts`). The same ceiling bounds one interview round and one forwarded worker ask. A client that negotiates `timeoutMs` in its [attended opt-ins](#attended-clients) replaces the configured default, never this flag. If the timer wins on a main-agent request, the approval expires, the active turn is aborted, every parked call for that turn is settled only so execution can unwind, and `session/prompt` fails with `permission_expired`. Expiry is audited as `expired`, never as a human denial, and no denial result reaches a continuing model loop. A client may enforce a shorter policy by sending `session/cancel`.
-- `--autonomy LEVEL`: the most autonomy any hosted session may run at, `default` or `yolo`. It lowers the configured level and never raises it. With `default`, every session starts at `default`, and `session/set_mode`, the `autonomy` config option and a `safety.autonomy` settings patch all answer `yolo` with `yolo_refused`; a client can still choose `default`. A spawner serving a remote surface uses it so the server does not inherit the operator's yolo. `--autonomy` placed before `acp` is refused with exit 2 and a message saying to pass it after `acp`.
-- `--allow-tools NAMES`: limits the session's tools to these comma-separated capabilities, as `pancode run` does; `none` disables all. `--delegate-tools NAMES` limits the tools the session's dispatched workers may hold. `--deny-tools NAMES` removes these capabilities from the session's tools, also from an `--allow-tools` list; denying every allowed tool is refused. In these three lists a `*` glob names every matching tool, such as `mcp_radius__*`.
-- `--read-only`: holds every session the server creates, loads or forks to the read-only ceiling. No file outside PanCode's home changes. That home is still written: sessions, telemetry, run records and caches.
-- `--autonomy`, `--allow-tools`, `--delegate-tools`, `--deny-tools` and `--read-only` are the operator's launch limits. A [client ceiling](#client-capability-ceilings) can only narrow them.
-- `acp auth login`: opens PanCode's interactive Quick Connect flow (`configure --quick`). It is the process a terminal authentication method launches; it does not serve the protocol.
-
-With or without `--cwd`, the server opens the stdio transport and answers `initialize` and `authenticate` before it loads a workspace. The answer to `initialize` is what an [attended client](#attended-clients) advertises, so the boot that follows builds its tool surface from it. Without `--cwd`, the first `session/new`, `session/load`, or `session/resume` selects its absolute existing `cwd`. A first `session/list` with a `cwd` filter selects that directory, and one without a filter selects the launch directory. Any other workspace-dependent session or `_pancode/*` method called first also selects the launch directory. The selected root is canonicalized, entered, and held for the process lifetime. Requests that arrive during boot wait for project trust, settings, context, hooks, and tools to load. A later request naming another canonical root fails with `-32602` `session_cwd_mismatch`, and the message names the bound root.
-
-To keep session binding fast, `pancode acp` defers loading the dispatch engine (`src/domains/dispatch/extension.ts`) until after the binding request is answered (`serveDeferredAcp` in `src/acp/deferred-boot.ts`). Core boot state (durable-write tracker, run ledger and startup recovery) starts immediately, the binding response writes synchronously, and the dispatch engine starts loading on `setImmediate` right after. Every request arriving after the binding one waits at the transport gate in arrival order until the engine finishes loading. A plain `session/cancel` cancels any `session/prompt` held during boot or engine load with `{stopReason: "cancelled"}` so the prompt never runs; closing the transport cancels pending engine startup and queued waiters cleanly; and a failed engine load fails closed with `-32603` `dispatch_engine_failed` (or `incomplete_installation`), logging the cause to stderr.
-
-Framing rules:
-
-- One JSON object per line. A line over 1 MiB is discarded and answered with `-32600` `input_line_too_large` (`id: null`); the transport stays open.
-- Stdout carries only JSON-RPC. The CLI redirects every other `process.stdout.write` to stderr for the life of the server. Diagnostics go to stderr prefixed `[pancode:acp]`.
-- If a peer stops reading and the queued output exceeds 1 MiB, the transport closes.
-
-## Initialize, capabilities, and authentication
-
-`initialize` must be the first request and runs once. Its `protocolVersion` must be an integer from 0 through 65535, or it fails `-32602`. `agentInfo` is `{name: "pancode", title: "PanCode", version}`. The standard capability fields are:
-
-| Field | Value |
+| Option | Effect |
 | --- | --- |
-| `loadSession` | `true` when session load is wired |
-| `promptCapabilities` | `{audio: false, embeddedContext: true, image}`; `image` is `true` when image input is wired |
-| `mcpCapabilities` | `{http: true, sse: false}` |
-| `sessionCapabilities` | `{close: {}, list: {}, delete: {}, resume: {}, fork: {}}`; `list` and `delete` only when the session store is wired, `resume` only when load is wired, `fork` only when session branching is wired |
+| `--cwd PATH` | Pins the workspace. Every session must name that directory. A path that cannot be entered exits 2. Without it, the first session request chooses the workspace. |
+| `--permission-timeout <duration>` | How long one permission request, interview or elicitation may wait for the client: `30s`, `5m`, `10000ms`, a bare number is milliseconds. Default: `integrations.externalAgents.defaults.permissionTimeoutMs`, 120000. |
+| `--autonomy default\|yolo` | The most autonomy a session may run at. It lowers the configured level and never raises it. With `default`, a client that chooses `yolo` gets `yolo_refused`. |
+| `--allow-tools`, `--deny-tools`, `--delegate-tools` | Limit the session's tools, or those of its workers, as `pancode run` does. `none` allows none; `*` is a glob, such as `mcp_radius__*`. |
+| `--read-only` | Holds every session to the [read-only ceiling](safety-model.md#read-only-runs). |
+| `--attach observe\|approve\|pair` | Admits attach clients on this machine when a session opens. Unix only. |
+| `--guardian --grant-file PATH` | Serves a [read-only observer](#watch-sessions-and-runs-with-acp---guardian) instead of an agent. |
 
-Every PanCode extension is namespaced under `agentCapabilities._meta`, so a strict generic ACP v1 client can use session discovery, modes, and configuration options without reading PanCode metadata. The shipped composition (`src/cli/acp.ts`) wires every dependency, so it advertises all of the keys below. A narrower embedded or test composition omits the key whose dependency is absent, and a flag never claims a method the composition cannot serve.
+`--api-key`, `--no-context-files`, `--no-skills`, `--skill PATH` and `--no-mcp` go before `acp`. `--autonomy` goes after it. `acp auth login` opens the same setup as `pancode configure --quick`.
 
-| Key | Payload | Present when |
-| --- | --- | --- |
-| `pancode/session` | `{close: true, label}` | always; `label` reflects the session store |
-| `pancode/settings` | `{get_safe, patch_safe}` | always |
-| `pancode/routes` | `{get, set}` | route controls are wired |
-| `pancode/connections` | `{list, probe}` | always |
-| `pancode/trust` | `{version: 1, meta, surfaces: ["settings", "hooks", "safety", "extensions", "plugins"], refresh: "_pancode/session/trust", results: ["session/new", "session/load", "session/resume"]}` | always |
-| `pancode/budget` | `{version: 1, meta: "pancode/budget", update: "agent_message_chunk", setting: "safety.limits.sessionCostUsd", replay: true}` | always; see [Session cost ceiling stops](#session-cost-ceiling-stops) |
-| `pancode/ceiling` | `{version: 1, meta: "pancode/ceiling", fields: ["allowedTools", "delegatedTools", "delegation", "readOnly"]}` | the chat can enforce client ceilings |
-| `pancode/queue` | `{version: 1, edit: "_pancode/session/queue_edit", ops: ["remove", "restore", "move", "set_kind", "send_now"], notification: "_pancode/session/queue_changed"}` | queue editing is wired |
-| `pancode/shell` | `{version: 1, run: "_pancode/session/shell", timeoutMs: 300000}` | operator shell and branch/session support are wired |
-| `pancode/commands` | `{version: 1, list, invoke, promptTurns?}` | a command host is wired; `promptTurns` only when the composition supplies it |
-| `pancode/steering` | `{version: 1, main, dispatch, modes: ["next-slot", "end-of-turn"], interrupt: true, methods: {steer, queue, clear, interrupt, dispatch}}` | always; `main` and `dispatch` report which queues are wired |
-| `pancode/agent` | `{version: 1, meta: "pancode/agent"}` | always |
-| `pancode/toolProgress` | `{version: 1, minIntervalMs: 250, maxFramesPerCall: 64, maxContentBytes: 16384}` | always |
-| `pancode/readouts` | `{version: 1, notification: "_pancode/session/readouts", minIntervalMs: 250, admission: "pancode/admission"}` | always; see [Live telemetry](#live-telemetry-usage-plan-and-workspace) |
-| `pancode/decision` | `{version: 1, meta, options: ["allow-once", "reject-once", "reject-and-stop", "allow-session-scope"]}` | a tool registry is wired |
-| `pancode/tools` | `"mediated"` | a tool registry is wired |
-| `pancode/events` | `{version: 1, notification: "_pancode/event", kinds, workspaceInstanceId}` | an event bus is wired |
-| `pancode/board` | `{version: 1, method, supersede?, proposeMemory?}` | the task board is wired; the two action methods need board actions |
-| `pancode/snapshots` | `{version: 1, list, preview, restore}` | a session host is wired; `list` is empty when snapshots are off or the task is not in a Git work tree |
-| `pancode/branches` | `{version: 1, tree, switchTurn, fork}` | session branching is wired |
-| `pancode/handoff` | `{version: 1, prepare, commit, cancel}` | the handoff service is wired |
-| `pancode/context` | `{version: 1, ledger, status, activity?, invoke?}` | the context ledger is wired; `activity: "context.activity_changed"` when an event bus is wired, `invoke` when a command host is |
-| `pancode/jobs` | `{version: 1, list: "_pancode/jobs/list", event: "job.changed"}` | the session's job controller is wired |
-| `pancode/telemetry` | `{version: 1, methods: {session, calls, cost, cache, timeline, run, runs, quota, health, whyStopped, explain}, update: "_pancode/telemetry/update"}` | a telemetry read model is wired |
-| `pancode/workspace` | `{version: 1, update: "session_info_update"}` | workspace facts are wired |
-| `pancode/artifacts` | `{version: 1, list, read, categories, perCategory: 200}` | `/views` artifacts are wired |
-| `pancode/fleet` | `{version: 1, preview, run, runResultFacts: true, resume: true}` | fleet control is wired |
-| `pancode/collectives` | `{version: 1, snapshot, deltas, follow, notification}` | collectives views are wired; see [Collectives views](#collectives-views) |
-| `pancode/extensions` | `{version: 1, list, reload}` | extension control is wired |
-| `pancode/hub` | `{version: 1, reload}` | hub reload is wired |
-| `pancode/aside` | `{version: 1, ask, draft, cancel, draftCounts: {min: 1, max: 4, default: 3}}` | side rounds are wired |
-| `pancode/interviews` | `{version: 1, request, cancel, timeoutMs?}` | echoed only when the client opted in; `timeoutMs` is the applied interview window, present only when the client asked for one |
-| `pancode/elicitation` | `{version: 1, request, cancel, timeoutMs?}` | echoed only when the client opted in; `timeoutMs` is the applied elicitation window, present only when the client asked for one |
-| `pancode/workerPermissions` | `{version: 1, withdraw, timeoutMs?}` | echoed only when the client opted in; `timeoutMs` is the applied `session/request_permission` window, present only when the client asked for one |
-| `pancode/optIns` | `{version: 1, interviews?, elicitation?, workerPermissions?}` | the client requested any of those three opt-ins; each requested one reads `{accepted: true}` or `{accepted: false, reason}` |
-The `kinds` list under `pancode/events` is the 14-kind allowlist in [Opt-in extension events](#opt-in-extension-events). Each `method`, `list`, `read`, and similar field holds the literal method name from the table in [Method surface](#method-surface). The exceptions are booleans: every field under `pancode/session`, `pancode/settings`, `pancode/routes`, and `pancode/connections`, and `main` and `dispatch` under `pancode/steering`.
+## Workspace of an ACP server and its start
 
-### Client opt-ins
+One process serves one workspace and one session at a time. The server answers `initialize` at once and loads PanCode only when the first session request names a workspace:
 
-A client opts into optional behavior under `initialize.params.clientCapabilities._meta`. A missing key, another `version`, or a malformed payload leaves the feature off. Nothing here changes what a strict client receives.
+- `session/new`, `session/load` and `session/resume` choose their `cwd`, which must be an absolute existing directory. `session/list` chooses its `cwd` when it has one. Any other `session/*` or `_pancode/*` method chooses the directory `pancode acp` was started in.
+- The directory is resolved through symlinks, entered, and kept until the process ends. A later request for another one fails with `session_cwd_mismatch`, whose message names the bound directory. It is the exact directory, not the Git root around it.
+- Requests that arrive while PanCode loads wait in order. `session/cancel` answers a waiting prompt with `cancelled`, and it never runs.
+- The answer to `initialize` decides which tools exist, so an [attended client](#attended-clients) must send its opt-ins there.
 
-| Key | Payload | Effect |
-| --- | --- | --- |
-| `pancode/events` | `{version: 1, kinds: [...]}` | Enables `_pancode/event` notifications for the recognized kinds. At most 16 kinds, each at most 64 UTF-8 bytes and free of C0 and DEL control characters. A malformed request refuses the whole opt-in; unknown kinds are ignored. |
-| `pancode/queue` | `{version: 1}` | Enables queue-change notifications containing the current entry list. |
-| `pancode/toolProgress` | `{version: 1}` | Enables non-terminal `tool_call_update` frames carrying a running tool's cumulative output. |
-| `pancode/readouts` | `{version: 1}` | Enables `_pancode/session/readouts` frames and `pancode/admission` on a held call's `tool_call_update`. |
-| `pancode/interviews` | `{version: 1, request: "_pancode/interview/request", cancel?: "_pancode/interview/cancel", timeoutMs?}` | Attended client: enables `ask_user` and PanCode's own cards, and with `timeoutMs` sets the interview window. See [Attended clients](#attended-clients). |
-| `pancode/elicitation` | `{version: 1, request: "_pancode/elicitation/request", timeoutMs?}` | Attended client: puts an MCP server's elicitation (a form or a link) to the person at the client, and with `timeoutMs` sets its window. The interviews opt-in alone does not carry it. See [Attended clients](#attended-clients). |
-| `pancode/usage` | `{version: 1}` | Sends `pancode/usage` in its full read-model form: every quantity as `{fact, display, ref}`, the session's `pricedBy`, and the `SessionTelemetryV1` DTO on `usage_update`. Without it each quantity is its display string. See [Streaming updates and stop reasons](#streaming-updates-and-stop-reasons) and [Live telemetry](#live-telemetry-usage-plan-and-workspace). |
-| `pancode/workerPermissions` | `{version: 1, withdraw: "_pancode/permission/withdraw", timeoutMs?}` | Attended client: forwards dispatched workers' permission asks, withdraws abandoned main-session asks, and with `timeoutMs` sets the window of every `session/request_permission`. |
+## Framing and size limits on stdin and stdout
 
-### Authentication
+- One JSON object per line. An input line over 1 MiB is dropped and answered with `input_line_too_large`; the connection stays open.
+- Stdout carries only JSON-RPC. Diagnostics go to stderr, prefixed `[pancode:acp]`.
+- When a client stops reading and more than 16 MiB wait for it, the server closes the connection.
+- Closing stdin ends the server: it cancels the prompt, waits up to 5 seconds for running work, and exits 0.
 
-`authMethods` is empty unless the client advertises terminal authentication, either as `clientCapabilities.auth.terminal: true` or as `clientCapabilities._meta["terminal-auth"]: true`, the form the ACP registry's validator sends. Then it holds one method, `{id: "pancode-login", name: "PanCode Connection Auth & Setup", description: "Configure models, API keys, and connection endpoints in terminal", type: "terminal", args: ["auth", "login"]}`. A client appends those args to the ACP launch command it already uses, including any `--cwd`, which opens `pancode acp auth login` in a terminal. Authentication happens in that separate process, so `authenticate` rejects every method id with `-32602`.
+## initialize: what the server announces
 
-The server advertises no `auth` capability and serves no `logout`; a `logout` request fails `-32601` `method_not_found`.
+`initialize` comes first and only once. Standard fields: `loadSession: true`, `promptCapabilities: {image: true, embeddedContext: true, audio: false}`, `mcpCapabilities: {http: true, sse: false}`, and `sessionCapabilities` with `close`, `list`, `delete`, `resume` and `fork`. PanCode never calls `fs/*` or `terminal/*` on the client.
 
-Before it admits a prompt, the server checks that the selected connection has usable credentials through the provider auth contract, without resolving or echoing a secret. A desktop service does not inherit a terminal's API keys: save one with `pancode auth login <connection>`, then reopen the session on a fresh server process, because a running server does not reread the credential store. A missing credential fails the prompt with `-32000` `prompt_not_admitted` and reason `authentication-required`.
+Everything beyond ACP stands under `agentCapabilities._meta`, one `pancode/<feature>` key per feature, each with `version` and the literal names of its methods: `session`, `settings`, `routes`, `connections`, `trust`, `budget`, `ceiling`, `commands`, `steering`, `agent`, `readouts`, `toolProgress`, `decision`, `events`, `tools`, `board`, `snapshots`, `branches`, `extensions`, `hub`, `telemetry`, `workspace`, `aside`, `context`, `jobs`, `artifacts`, `fleet`, `attach`, `control`, `collectives`, `handoff`, `shell` and `queue`. `interviews`, `elicitation`, `workerPermissions` and `optIns` appear only for a client that asked. A client should test for the key before it calls a method. The shapes are in [types-capabilities.ts](../../src/acp/types-capabilities.ts), the values in [server-handshake.ts](../../src/acp/server-handshake.ts).
 
-PanCode does not call `fs/*` or `terminal/*` on a client. Tools run inside the PanCode process, so `clientCapabilities.fs` and `clientCapabilities.terminal` are ignored.
+## Client opt-ins at initialize
 
-## Method surface
+A client turns these on under `initialize.params.clientCapabilities._meta`, each with `version: 1`. Another version leaves the feature off.
 
-Anything not listed returns `-32601` `method_not_found`. Methods answer after `initialize`; before it they fail `not_initialized`.
+| Key | Effect |
+| --- | --- |
+| `pancode/events` with `kinds: [...]`, at most 16 | Sends [`_pancode/event`](#events-a-client-can-subscribe-to) for those kinds. A malformed list turns all of them off; unknown kinds are ignored. |
+| `pancode/toolProgress` | Sends `tool_call_update` frames with a running tool's output so far. |
+| `pancode/readouts` | Sends `_pancode/session/readouts`, and marks a call the safety judge holds. |
+| `pancode/queue` | Sends `_pancode/session/queue_changed` when the steering queue changes. |
+| `pancode/usage` | Sends usage as `{fact, display, ref}` instead of display text. |
+| `pancode/interviews`, `pancode/elicitation`, `pancode/workerPermissions` | A person is there to answer. See [Attended clients](#attended-clients). |
 
-| Method | Direction | Description |
-| :--- | :--- | :--- |
-| `initialize` | client to server | Capability exchange. Once per connection. |
-| `authenticate` | client to server | Always `-32602`; terminal authentication runs in another process. |
-| `session/new` | client to server | Opens the one session this process hosts. `mcpServers` is required (may be empty). Returns `sessionId`, `modes`, `configOptions`, `_meta`. |
-| `session/load` | client to server | Restores a closed session and streams its active-branch history before returning. `mcpServers` is required (may be empty). |
-| `session/resume` | client to server | Restores a closed session and provider context without sending history. |
-| `session/list` | client to server | Lists workspace sessions newest first with cursor paging. |
-| `session/delete` | client to server | Permanently deletes a closed workspace session. |
-| `session/set_mode` | client to server | Sets autonomy to `default` or `yolo` while idle. |
-| `session/set_config_option` | client to server | Sets autonomy, connection, model, or thinking level while idle; returns the full option list. |
-| `session/fork` | client to server | Forks the hosted session at its active leaf and hosts the child in its place, without replaying the branch. Takes `{sessionId, cwd, mcpServers?, additionalDirectories?}` with `additionalDirectories` empty; the parent's client MCP servers are detached and the ones `mcpServers` names (none when it is omitted) are attached to the child. Returns `sessionId`, `modes`, `configOptions`, `_meta`; the parent ids travel in `_meta["pancode/session"]`. Idle only. |
-| `session/prompt` | client to server | Submits a user prompt. Resolves after the turn's telemetry journal is flushed. |
-| `session/cancel` | client to server | Notification that cancels the in-flight prompt, running tools, and any outstanding permission request. Sent as a request with an `id`, it fails `-32600` `notification_only`. |
-| `_pancode/session/cancel` | client to server | The request form of `session/cancel`, for a client that waits for the stop; returns `{}`. |
-| `session/close` | client to server | Cancels an active prompt, waits for its writer to settle, and closes the durable session. Idempotent. |
-| `session/request_permission` | server to client | Asks the client to approve a gated tool call. |
-| `session/update` | server to client | Notification stream. See [Streaming updates](#streaming-updates-and-stop-reasons). |
-| `_pancode/session/trust` | client to server | Refreshes the bound session's ignored-project-surface report; grants no trust. |
-| `_pancode/session/queue_edit` | client to server | Edits or sends one queued entry by id. |
-| `_pancode/session/queue_changed` | server to client | Current queue entries after a change, for opted-in clients. |
-| `_pancode/session/shell` | client to server | Executes one operator shell line while idle and records a `bashExecution`. |
-| `_pancode/session/set_model` | client to server | Sets the model while idle, as the `model` config option does; returns `{}`. |
-| `_pancode/session/label` | client to server | Sets or clears a durable session name. Legal before an opener and during a prompt. |
-| `_pancode/settings/get_safe` | client to server | Reads the closed credential-free settings projection. |
-| `_pancode/settings/patch_safe` | client to server | Atomically validates, persists, and applies a flat patch over `safety.autonomy`. Refused during a prompt. Routing edits go through `_pancode/routes/set`. |
-| `_pancode/routes/get` | client to server | Reads the jobs with the model behind each, the resolved scoped route table, active route set, available route sets, and whether the session has a session-scoped route. |
-| `_pancode/routes/set` | client to server | Writes or clears one route key (`role`, `entry`, `scope` in `session`, `team`, `thread`, `project.local`, `user`), or gives several `jobs` one model in one write, and returns the updated route table. |
-| `_pancode/connections/list` | client to server | Lists bounded, credential-free connection and model summaries without network traffic. |
-| `_pancode/connections/probe` | client to server | Probes one configured connection and returns a closed health result. |
-| `_pancode/session/steer` | client to server | Queues guidance on the running turn. |
-| `_pancode/session/queue` | client to server | Reads both steering queues. |
-| `_pancode/session/queue_clear` | client to server | Drains both queues and returns the texts, or refuses with `queue_too_large` and drains nothing. |
-| `_pancode/session/interrupt` | client to server | Cancels the running turn, or reports why it cannot. |
-| `_pancode/dispatch/steer` | client to server | Guides or aborts one running worker by `runId`. |
-| `_pancode/commands/list` | client to server | Returns the operator command catalog with the grammar a palette builds from. |
-| `_pancode/commands/invoke` | client to server | Runs one exposed command headlessly. |
-| `_pancode/session/board` | client to server | Reads tasks, plan, decisions, and task-memory status. |
-| `_pancode/decisions/supersede` | client to server | Marks a recorded decision superseded while idle. |
-| `_pancode/memory/propose` | client to server | Proposes a memory candidate for review. |
-| `_pancode/session/snapshots` | client to server | Lists the session's workspace snapshots as `/rewind` shows them. |
-| `_pancode/session/snapshot_preview` | client to server | Reads what restoring one snapshot would change. |
-| `_pancode/session/snapshot_restore` | client to server | Restores one snapshot's files, taking an undo snapshot first. |
-| `_pancode/session/tree` | client to server | Reads the session tree as the `/tree` navigator shows it. |
-| `_pancode/session/switch_turn` | client to server | Moves the append point to a turn and replays the branch. |
-| `_pancode/session/fork` | client to server | Starts a new session from a turn and replays it. |
-| `_pancode/session/handoff/prepare`, `commit`, `cancel` | client to server | The `/handoff` flow: render for review, seed a successor, or discard. |
-| `_pancode/context/ledger` | client to server | Reads the `/context` window ledger. |
-| `_pancode/context/status` | client to server | Reads the running context operation and the latest finished one. |
-| `_pancode/jobs/list` | client to server | Lists the jobs the bound session owns. |
-| `_pancode/telemetry/session`, `calls`, `cost`, `cache`, `timeline`, `run`, `runs`, `why_stopped`, `explain` | client to server | Reads the telemetry read model's DTOs for a session this server holds, every number as `{fact, display, ref}` ([Telemetry](telemetry.md#read-model)). `calls` takes an optional `filter` and returns at most 1,000 rows, 200 by default; `cost` takes `groupBy` (`role`, the default, `model` or `turn`); `timeline` takes both `from` and `to` or neither; `run` takes a `runId` the session references; `explain` takes a `ref`. |
-| `_pancode/telemetry/quota`, `health` | client to server | Reads the read model's quota fold, optionally for one `provider`, and its health. Neither takes a session. |
-| `_pancode/aside/ask`, `draft`, `cancel` | client to server | The `/btw` and `/draft` rounds beside the session. |
-| `_pancode/extensions/list`, `reload` | client to server | Lists the running session's extensions and reloads them. |
-| `_pancode/hub/reload` | client to server | Runs `/reload hub`. |
-| `_pancode/artifacts/list`, `read` | client to server | Lists and pages the `/views` artifacts. See [Artifacts](#artifacts). |
-| `_pancode/fleet/preview`, `run` | client to server | Compiles a playbook; starts it only when the fresh plan hash equals the approved hash. |
-| `_pancode/collectives/snapshot`, `deltas`, `follow` | client to server | Reads the session's collectives as an audience-scoped snapshot or ledger deltas, and starts or stops update notices. See [Collectives views](#collectives-views). |
-| `_pancode/collectives/updated` | server to client | Notification that a followed session's collectives ledger moved. |
-| `_pancode/event` | server to client | Versioned extension events, only for kinds the client opted into. |
-| `_pancode/telemetry/update` | server to client | A coalesced notice, at most 10 Hz, naming the telemetry topics that changed for a session this server holds: `{v, kind: "telemetry_update", sessionId, seq, generatedAt, topics}`, each topic one of `TELEMETRY_TOPICS` (`session`, `calls`, `cost`, `cache`, `timeline`, `runs`, `quota`, `health`, `collectives`) in `src/core/telemetry/dto-refs.ts`. It needs no opt-in. |
-| `_pancode/session/readouts` | server to client | `{version: 1, sessionId, sequence, readouts}`: the session's live readouts, sent on change to a client that opted in to `pancode/readouts`. |
-| `_pancode/interview/request` | server to client | An `ask_user` round for an attended client. |
-| `_pancode/interview/cancel` | server to client | Notification retiring a round still waiting. |
-| `_pancode/elicitation/request` | server to client | An MCP server's form or link put to an attended client that opted in to `pancode/elicitation`. |
-| `_pancode/elicitation/cancel` | server to client | Notification retiring an elicitation still waiting. |
-| `_pancode/permission/withdraw` | server to client | Notification retiring a forwarded worker ask, or a main-session ask the server abandoned. |
+## ACP authentication and missing credentials
 
-Methods that take a session carry `sessionId`. Unknown keys, and values outside the documented shape, fail `-32602` `invalid_params`.
+`authMethods` is empty unless the client sends `clientCapabilities.auth.terminal: true` or `clientCapabilities._meta["terminal-auth"]: true`. Then it holds one method of type `terminal`, `pancode-login`, with `args: ["auth", "login"]`, which the client appends to its launch command to open `pancode acp auth login` in a terminal. `authenticate` itself always fails with `invalid_params`.
 
-## Safe wire profile
+A prompt whose connection has no usable credential fails with code -32000, `prompt_not_admitted` and reason `authentication-required`. A server started by a desktop service does not see a shell's API keys; store one with `pancode auth login <connection>`.
 
-This section states what the server guarantees on the wire. It is the contract any strict client can hold PanCode to.
+## ACP methods
 
-### Error envelope
+Every method but `initialize` needs a finished `initialize`. Methods that take a session carry `sessionId`. An unknown key or a value of another shape fails with `invalid_params`. A method not listed fails with `method_not_found`.
 
-JSON-RPC layer codes follow the pinned ACP v1 schema: `-32700` parse, `-32600` invalid request, `-32601` method not found, `-32602` invalid params, `-32603` internal error, `-32002` missing resource, `-32000` authentication required, and `-32800` for an expired permission. `-32010` is PanCode's own code for `session_limit`. Every error frame carries its machine-readable detail in one place:
+Standard methods:
+
+| Method | What it does |
+| --- | --- |
+| `session/new` | Opens the one session. `cwd` and `mcpServers` (may be `[]`) are required. |
+| `session/load`, `session/resume` | Reopen a closed or crashed session. `load` streams its history first, `resume` does not. |
+| `session/list` | Lists this workspace's sessions, newest first, 50 per page. |
+| `session/delete` | Deletes a closed session for good. |
+| `session/fork` | Continues the session at its last turn as a new session, which takes the parent's place. |
+| `session/close` | Cancels a running prompt, closes the session and frees the slot. Closing twice is no error. |
+| `session/set_mode`, `session/set_config_option` | Set autonomy, connection, model or thinking level while no prompt runs. |
+| `session/prompt` | Sends a prompt or a slash command. |
+| `session/cancel` | Notification that stops the prompt. `_pancode/session/cancel` is the same as a request and answers `{}`. |
+| `$/cancel_request` | Stops the request it names: a prompt answers `cancelled`, a shell line answers with `cancelled: true`, any other request fails with `request_cancelled`. |
+| `session/request_permission` | Server to client: asks for approval of one call. |
+| `session/update` | Server to client: the stream of a turn. |
+
+PanCode methods. The result shapes are closed schemas in [types-session.ts](../../src/acp/types-session.ts), [types-settings.ts](../../src/acp/types-settings.ts), [types-views.ts](../../src/acp/types-views.ts) and [types-fleet.ts](../../src/acp/types-fleet.ts). "Idle" means the method fails with `prompt_active` while a prompt runs.
+
+| Method | What it does |
+| --- | --- |
+| `_pancode/session/label` | Names a session (`label`, at most 256 bytes; empty clears it). |
+| `_pancode/session/trust` | Lists the project files PanCode ignores until `pancode config trust <surface>` approves them. Grants nothing. |
+| `_pancode/session/set_model` | Sets the model (`modelId`), as the `model` option does. |
+| `_pancode/session/steer`, `queue`, `queue_clear`, `queue_edit`, `interrupt` | [Steer a running turn](#steer-queue-and-interrupt-a-running-turn). |
+| `_pancode/dispatch/steer` | Guides or cancels one worker: `runId`, `action: "guide"\|"cancel"`, `message`. |
+| `_pancode/session/shell` | Runs the operator's `!` line. See [Shell lines](#run-an-operator-shell-line). |
+| `_pancode/session/board` | The user's tasks, the plan, decisions and memory state. Read only; tasks change through the `tasks` command. |
+| `_pancode/decisions/supersede` | Marks a decision superseded (`interviewId`, `key`, `correction`). Idle. The answer's `correctionTurn` is text the client may send as a prompt. |
+| `_pancode/memory/propose` | Proposes a memory entry for review (`entryId`, `scope: "repo"\|"global"`; `global` needs `acknowledgeGlobal: true`). |
+| `_pancode/session/snapshots`, `snapshot_preview`, `snapshot_restore` | The `/rewind` file snapshots: list, what restoring number `n` would change, and restore. Restore needs idle and takes an undo snapshot first. |
+| `_pancode/session/tree`, `switch_turn`, `fork` | The `/tree` view, moving to another turn and forking from one (`turnId`). The last two need idle and replay the branch. |
+| `_pancode/session/handoff/prepare`, `commit`, `cancel` | `/handoff`: write the document for `goal`, seed a new session from the reviewed `document`, or drop it. `commit` answers `code: "stale"` when the conversation has moved on. |
+| `_pancode/context/ledger`, `_pancode/context/status` | The `/context` figures, and the running and the latest finished context operation. |
+| `_pancode/jobs/list` | The session's `/loop` jobs, at most 32. |
+| `_pancode/aside/ask`, `draft`, `cancel` | `/btw` and `/draft` beside a running turn. One at a time. |
+| `_pancode/artifacts/list`, `read` | What `/views` shows. See [Artifacts](#read-session-artifacts-over-acp). |
+| `_pancode/fleet/preview`, `run` | Compiles a playbook and starts it. `run` takes the `planHash` the preview returned and answers `changed` when the plan is another one now. |
+| `_pancode/collectives/snapshot`, `deltas`, `follow` | [Collectives](#read-collectives-over-acp), read only. |
+| `_pancode/commands/list`, `invoke` | [Slash commands](#slash-commands-over-acp). |
+| `_pancode/settings/get_safe`, `patch_safe` | Reads the selected connection, model, thinking level and autonomy; writes only `safety.autonomy`, for future sessions. |
+| `_pancode/routes/get`, `set` | The [route table](../guide/configuration-and-connections.md), and one write to it. `scope` is `session`, `team`, `thread`, `project.local` or `user`; `entry: null` clears. `{jobs, entry, scope}` sets several jobs at once in `session`, `project.local` or `user`. |
+| `_pancode/connections/list`, `probe` | Configured connections and their models, without network traffic or secrets; and one health check that asks the provider. At most 64 connections with 64 models each. |
+| `_pancode/models/list` | The rows of the shared model picker, with price, context window and thinking levels. `{jobs: true}` adds how well each model fits each job. |
+| `_pancode/telemetry/session`, `calls`, `cost`, `cache`, `timeline`, `run`, `runs`, `why_stopped`, `explain`, `quota`, `health` | The [telemetry read model](telemetry.md#read-model) for the hosted session. `calls` returns 200 rows, at most 1000. `quota` and `health` take no session. |
+| `_pancode/extensions/list`, `reload`, `_pancode/hub/reload` | The session's extensions, and `/reload` for extensions or hub packages. Reloads need idle. |
+| `_pancode/attach/*`, `_pancode/control/*` | [Watch or share control of a session](#watch-or-share-control-of-a-session). |
+
+The server sends these on its own: `_pancode/telemetry/update` names the telemetry topics that changed, at most ten times a second; `_pancode/interview/*`, `_pancode/elicitation/*` and `_pancode/permission/withdraw` go to [attended clients](#attended-clients); the rest are named with their feature.
+
+## Error envelope
+
+Every ACP error carries a machine-readable code at `error.data._meta["pancode/error"].code`; branch on that, not on the message. The message is one line of at most 256 characters without provider text or secrets, and the original cause goes to stderr. Some codes add `reason`, `stage`, `errorClass`, `component` or `modelSelection`, and an error about an unknown session adds `data.sessionId`.
 
 ```json
-{"code":-32603,"message":"<one line, 256 characters at most, no paths, no stack>",
- "data":{"_meta":{"pancode/error":{"version":1,"code":"<closed-set string>","reason":"<optional>"}}}}
+{"code":-32603,"message":"PanCode could not admit this prompt: orchestrator-not-configured",
+ "data":{"_meta":{"pancode/error":{"version":1,"code":"prompt_not_admitted","reason":"orchestrator-not-configured"}}}}
 ```
 
-`data` never carries a stack, an echoed frame, a filesystem path, provider text, or a secret. Every message is authored by this process. `turn_failed`, `internal_error`, and `method_not_found` use the fixed strings `the prompt turn failed`, `internal error`, and `method not found`, whatever failed and whatever the peer called, because a provider or engine failure body can quote a request URL, a settings path, or the credential itself, and a bounded copy of a secret is still the secret. The exceptions are `session_cwd_mismatch`, whose message names the bound root so a client can correct its request, and `session_format` and `session_unreadable`, whose messages state the fixed-category reason and remedy without the filesystem path. A client branches on `code`; the original message, flattened to one line, goes to stderr. The `reason` field refines a code, and an optional `supported` list is reserved for version negotiation but no current error sets it.
+| `pancode/error` code | JSON-RPC | Meaning and way out |
+| --- | --- | --- |
+| `not_initialized`, `already_initialized` | -32600 | Send `initialize` first, and once. |
+| `parse_error` | -32700 | The line was no JSON. |
+| `invalid_request`, `invalid_request_id`, `input_line_too_large`, `notification_only` | -32600 | A malformed frame, `id: null`, a line over 1 MiB, or `session/cancel` sent with an id. |
+| `method_not_found` | -32601 | Not served. |
+| `invalid_params` | -32602 | A missing, unknown or malformed parameter. `modelSelection` lists the models the connection has when the chosen one is not declared; add it to `connections[].wireModels`. `commands/invoke` puts its cause in `reason`, such as `command_unavailable`. |
+| `session_cwd_mismatch` | -32602 | The request names another workspace than the bound one. |
+| `session_limit` | -32010 | A session is already open. Close it first; the message names it. |
+| `session_open` | -32602 | The session is open here or in another process, or an open is still running. |
+| `session_unknown`, `run_unknown` | -32002 | No such session in this workspace, or no such run in the session. |
+| `session_replaced` | -32002 | A fork closed this session. The message names the child to use. |
+| `session_not_bound` | -32002 | The session is closing, or is not the one this process hosts. |
+| `session_format`, `session_unreadable` | -32602 | This version cannot read the session. The message says to upgrade PanCode or to run `pancode session remove <id>`. |
+| `session_has_children` | -32602 | Delete the forks the message names first. |
+| `prompt_active` | -32602 | Wait for the prompt or cancel it. `reason: "steer-instead"` marks a command that would send a message of its own. |
+| `shell_active`, `aside_active` | -32602 | A shell line, or a side question or draft, is running. |
+| `prompt_not_admitted` | -32603, or -32000 for `authentication-required` | The turn never started. See [Why a prompt was not admitted](#why-a-prompt-was-not-admitted). |
+| `permission_expired` | -32800 | Nobody answered a permission request in time, and the turn was stopped. |
+| `request_cancelled` | -32800 | `$/cancel_request` stopped it. |
+| `turn_failed` | -32603 | The provider or engine failed. The message says what to do: sign in again, wait for a usage limit, or choose another model. `stage` and `errorClass` say where it failed when the model was never called. `reason: "component-missing"` names in `component` what to install with `pancode programs install`. |
+| `unknown_command`, `command_unavailable` | -32602 | The prompt starts with `/` but is no command here. Start the line with `\/` to send it as text. |
+| `prompt_turn_required` | -32602 | Send the command as a prompt, not through `commands/invoke`. |
+| `yolo_refused` | -32602 | Yolo is not allowed here: `--autonomy default`, root outside a container, or an autonomy ceiling. |
+| `invalid_ceiling`, `ceiling_unsupported`, `ceiling_refused` | -32602 | A malformed [ceiling](#limit-a-session-with-a-client-ceiling), one this server cannot enforce, or a request it forbids. |
+| `turn_unknown`, `artifact_unknown` | -32602 | No such turn or artifact. |
+| `queue_too_large` | -32602 | The queue holds more than `queue_clear` can return. Remove entries one by one. |
+| `shell_failed` | -32603 | The shell line could not be run or recorded. |
+| `settings_invalid` | -32603 | The settings file cannot be read. The message names file, line and key. Run `pancode doctor`, then restart the agent. |
+| `incomplete_installation`, `dispatch_engine_failed` | -32603 | PanCode's own files are gone or could not be loaded, for example after an upgrade. Restart the agent. |
+| `transport_closed` | -32000 | The connection closed while the request waited. |
+| `internal_error` | -32603 | Anything else. The cause is on stderr. |
 
-| `data.code` | Code | When |
-| :--- | :--- | :--- |
-| `not_initialized` | -32600 | Any method before a successful `initialize`. |
-| `already_initialized` | -32600 | A second `initialize` on the connection. |
-| `invalid_ceiling`, `ceiling_unsupported`, `ceiling_refused` | -32602 | Malformed ceiling, host cannot enforce it, or a command would exceed the applied ceiling. |
-| `shell_active` | -32602 | Another shell line or context command is running. While a shell line runs, a branch switch, fork, handoff prepare or commit, extensions reload, hub reload, fleet run, decision supersede, or `context` or `compact` command is refused with it too. |
-| `invalid_params` | -32602 | A missing required value, an unknown key, an out-of-set enum value, an exceeded bound, a C0 or DEL character in peer text, or any other shape violation. A model or connection selection the connection does not declare carries `modelSelection: {code: "model_not_declared", connectionId, requestedModel, availableModels, remedy}` beside `code`, with at most 64 available models drawn from the connection's default, `wireModels`, discovered and catalog models; the remedy is to add the model to `connections[].wireModels` and restart the ACP session. `reason` refines: `connection-unknown` for an unconfigured connection, `thinking-unsupported` for a thinking level other than `off` on a model with no thinking, and for `commands/invoke` one of `argv_too_long`, `argv_invalid`, `command_unavailable`, `subcommand_not_exposed`, `not_wired`, or `invalid_params` for a non-string `command`. |
-| `session_cwd_mismatch` | -32602 | A session request names a canonical directory other than the bound root. |
-| `session_limit` | -32010 | A second opener while a session is hosted. The message names the hosted session to close first. |
-| `session_replaced` | -32002 | A request names a session a fork closed. The message names the child that now holds the process. |
-| `session_unknown` | -32002 | A session id is not hosted, or is not in this workspace's history, or a telemetry method finds no journal for it. The server does not disclose whether it exists under another workspace. |
-| `run_unknown` | -32002 | `_pancode/telemetry/run` names a run the session does not reference. |
-| `session_open` | -32602 | Load or resume targets a record whose `endedAt` is null and whose recorded owner is alive or on another host (`src/lib/heartbeat/live-owner.ts`); a record whose owner has exited crashed and reopens. A process that claims the session between the first owner check and the locked re-check also yields `session_open`, not `internal_error`. Delete targets the hosted session or any unended record. |
-| `session_format` | -32602 | Load, resume or label targets a session in a format version this build cannot read. The message is the session reader's own, less the session's path: upgrade PanCode for a newer format, or run `pancode session remove <id>` for one too old. |
-| `session_unreadable` | -32602 | Load, resume or label targets a session whose metadata or ledger this build cannot read (for example malformed metadata or an entry with retired field names). The message states the fixed-category reason and `pancode session remove <id>`, without the filesystem path. |
-| `session_has_children` | -32602 | `session/delete` targets an unreadable session that still has forked child sessions; delete those forks first. |
-| `session_not_bound` | -32002 | An artifact method names a session other than the bound one. |
-| `prompt_active` | -32602 | A second `session/prompt`, or a settings, mode, configuration, or other state-changing request, during a prompt. `reason: "steer-instead"` marks a `commands/invoke` of a command that injects a user turn. |
-| `prompt_not_admitted` | -32603, or -32000 for `authentication-required` | PanCode refused to start the turn. `reason` is from [Admission failure](#admission-failure). |
-| `permission_expired` | -32800 | The permission ceiling won. The message is the fixed string `permission approval expired`. |
-| `turn_failed` | -32603 | The provider or engine failed after admission. When the connection's runtime needs a separately installed component that is missing, `reason` is `component-missing` and `component` is the `pancode programs install` id (`copilot-sdk` or `claude-sdk`). On a pre-model route refusal, `reason` carries the typed refusal code. A failure before the model was called carries `stage` (`auth`, `admission`, `transport` or `provider`) and, when it is a fixed class word, `errorClass` ([server-prompt.ts](../../src/acp/server-prompt.ts) `preModelFailureData`). |
-| `turn_unknown` | -32602 | `switch_turn` or `fork` names a turn that is absent or not selectable. |
-| `aside_active` | -32602 | A side question or draft is already running. |
-| `queue_too_large` | -32602 | `queue_clear` would restore more than 128 entries or an entry over 16 KiB. Nothing drains. |
-| `artifact_unknown` | -32602 | An artifact id names no category, provider, or row. |
-| `unknown_command`, `command_unavailable` | -32602 | A prompt line that looks like a command is neither an admitted command nor a loaded template. |
-| `prompt_turn_required` | -32602 | `commands/invoke` named a command that must run as a conversation turn. |
-| `yolo_refused` | -32602 | `session/set_mode`, the `autonomy` config option or a `safety.autonomy` settings patch asked for `yolo` while this process refuses it: the `--autonomy default` launch limit, root outside a container, or a configured autonomy ceiling. The message names the cause. |
-| `shell_failed` | -32603 | `_pancode/session/shell` could not run or record the line. The message is the fixed string `the shell line could not be run or recorded`. |
-| `parse_error` | -32700 | A stdin line was not valid JSON (`id: null`). |
-| `invalid_request` | -32600 | A frame was not JSON-RPC `2.0`, or carried an `id` and no `method`. |
-| `invalid_request_id` | -32600 | A request arrived with `id: null`. |
-| `notification_only` | -32600 | A request with an `id` named a method ACP defines only as a notification (`session/cancel`, `$/cancel_request`). |
-| `input_line_too_large` | -32600 | One stdin line exceeded 1 MiB (`id: null`). |
-| `method_not_found` | -32601 | An unregistered or unavailable method. |
-| `incomplete_installation` | -32603 | A handler needed a module of PanCode's own build that is no longer on disk. `reason` is `build_replaced` when the build this server started from was replaced, `checkout_incomplete` for an unbuilt source checkout, or `install_incomplete`. The message is fixed host text that tells the client to restart the agent, after a rebuild or reinstall for the last two. |
-| `dispatch_engine_failed` | -32603 | The deferred dispatch engine failed to load after session binding; held and later requests fail closed and tell the client to restart the agent, while stderr records the cause. |
-| `transport_closed` | -32000 | The ACP transport closed while a gated request waited for boot or the deferred dispatch engine. |
-| `internal_error` | -32603 | A handler failed in a way it did not classify. |
+`_pancode/attach/join` adds `session_not_live`, `attach_unavailable`, `attach_limit`, `attach_timeout` and `session_already_bound`.
+
+### Why a prompt was not admitted
+
+`prompt_not_admitted` carries a `reason`: `orchestrator-not-configured` (no main connection), `model-not-configured`, `connection-unknown`, `connection-not-configured`, `connection-not-found`, `runtime-not-registered`, `chat-unsupported`, `streaming-unsupported`, `context-window-exceeded`, `handoff-skill-refused`, `skill-not-installed`, `authentication-required`, or `admission-failed` for everything else. Check a setup before the first prompt with `pancode connections --json --probe` and `pancode doctor --json`.
 
 ### One session per process
 
