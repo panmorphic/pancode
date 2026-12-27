@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
-import { mcpCommandOutput, mcpSkillApprovalOutput, mcpSkillRevokeOutput, mcpSurfaceOutput } from "../../cli/mcp.js";
+import {
+	mcpCommandOutput,
+	mcpSkillApprovalOutput,
+	mcpSkillRevokeOutput,
+	mcpSurfaceOutput,
+	mcpTrustHash,
+} from "../../cli/mcp.js";
 import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { type HubCategory, parseSkillCommand, SKILL_SURFACE_CLEAR_ARG } from "../../domains/hub/index.js";
 import type {
@@ -409,7 +415,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			const skill = typeof skillFlag === "string" ? skillFlag : undefined;
 			const surface = parsed.flags.has("--surface");
 			const hashFlag = parsed.flags.get("--hash");
-			let hash = typeof hashFlag === "string" ? hashFlag : undefined;
+			const hash = typeof hashFlag === "string" ? hashFlag : undefined;
 			const network = parsed.flags.has("--network");
 			const allows = parsed.flagValues.get("--allow") ?? [];
 			if (allows.some((host) => host.startsWith("-")))
@@ -419,18 +425,8 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				return usageError("mcp", "--skill approves a skill; it takes no launch or surface flags", action);
 			if (surface && (actionClass !== undefined || network || allows.length > 0))
 				return usageError("mcp", "--surface approves the tool surface; it takes no launch flags", action);
-			if (hash !== undefined) {
-				if (surface) {
-					if (!/^[a-f0-9]{64}$/u.test(hash))
-						return usageError("mcp", "--hash takes the 64-character lowercase hex surface digest", action);
-				} else if (skill !== undefined) {
-					hash = hash.startsWith("sha256:") ? hash : `sha256:${hash}`;
-					if (!/^sha256:[a-f0-9]{64}$/u.test(hash))
-						return usageError("mcp", "--hash takes the manifest digest, sha256:<64 lowercase hex>", action);
-				} else {
-					return usageError("mcp", "--hash applies only to --surface or --skill", action);
-				}
-			}
+			const digest = mcpTrustHash({ hash, surface, skill });
+			if (typeof digest === "string") return usageError("mcp", digest, action);
 			return {
 				kind: "mcp",
 				argv: [
@@ -441,7 +437,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					...allows.flatMap((host) => ["--allow", host]),
 					...(surface ? ["--surface"] : []),
 					...(skill !== undefined ? ["--skill", skill] : []),
-					...(hash !== undefined ? ["--hash", hash] : []),
+					...(digest.hash !== undefined ? ["--hash", digest.hash] : []),
 				],
 			};
 		},
@@ -511,7 +507,6 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			}
 			const result = mcpCommandOutput(
 				command.argv,
-				undefined,
 				undefined,
 				command.argv[0] === "list" ? ctx.mcpStatuses?.() : undefined,
 			);

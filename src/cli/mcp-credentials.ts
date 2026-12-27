@@ -31,87 +31,23 @@ import {
 	untrustMcpServer,
 } from "../domains/mcp/index.js";
 import { type McpOAuthLoginResult, mcpOAuthLogin } from "../domains/mcp/oauth-login.js";
-import { leafUsage } from "./lib/help.js";
 import type { McpCommandOutput } from "./mcp.js";
-import { leaves as mcpLeaves } from "./specs/mcp.js";
 
 type Fail = (code: number, message: string) => McpCommandOutput;
 
-/** Strip trailing `--json` from spec synopses, since `runMcpCommand` strips it before calling these helpers. */
-const ADD_USAGE = `usage: pancode ${leafUsage(mcpLeaves, "mcp add").replace(/ \[--json\]$/u, "")}`;
-const REMOVE_USAGE = `usage: pancode ${leafUsage(mcpLeaves, "mcp remove").replace(/ \[--json\]$/u, "")}`;
-
-function parseScope(value: string | undefined): McpEditScope | null {
-	return value === "user" || value === "project" ? value : null;
-}
-
-/** `add` and `remove`: edit the user or project mcp.yaml, validated before it is written. */
-export function mcpEditOutput(argv: ReadonlyArray<string>, options: McpTrustOptions, fail: Fail): McpCommandOutput {
-	const [command, id, ...rest] = argv;
-	const usage = command === "add" ? ADD_USAGE : REMOVE_USAGE;
-	if (id === undefined || id.startsWith("-")) return fail(2, usage);
-	let scope: McpEditScope | undefined;
-	let url: string | undefined;
-	const headers: Record<string, string> = {};
-	let launch: string[] | undefined;
-	for (let index = 0; index < rest.length; index += 1) {
-		const flag = rest[index] as string;
-		if (flag === "--" && command === "add" && url === undefined) {
-			launch = rest.slice(index + 1);
-			break;
-		}
-		const value = rest[index + 1];
-		index += 1;
-		if (flag === "--scope" && scope === undefined) {
-			const parsed = parseScope(value);
-			if (parsed === null) return fail(2, `--scope takes user or project; ${usage}`);
-			scope = parsed;
-		} else if (flag === "--url" && command === "add" && url === undefined && value !== undefined) {
-			url = value;
-		} else if (flag === "--header" && command === "add" && value !== undefined) {
-			const split = value.indexOf("=");
-			if (split <= 0 || split === value.length - 1) return fail(2, `--header takes <Name>=<key>; ${usage}`);
-			const name = value.slice(0, split);
-			if (Object.keys(headers).some((existing) => existing.toLowerCase() === name.toLowerCase()))
-				return fail(2, `--header ${name} is given twice`);
-			headers[name] = value.slice(split + 1);
-		} else return fail(2, usage);
-	}
-	const editOptions = {
-		cwd: options.cwd,
-		...(options.configDir ? { configDir: options.configDir } : {}),
-		scope: scope ?? "user",
-	};
-	if (command === "remove") {
-		const declared = resolveMcpServers(options).servers.find((entry) => entry.id === id);
-		const targetScope: McpEditScope = scope ?? (declared?.scope === "project" ? "project" : "user");
-		const removed = removeMcpServerDeclaration({ ...editOptions, scope: targetScope }, id);
-		if (!removed.ok) return fail(1, removed.message);
-		const untrusted =
-			targetScope === "project" ? untrustMcpServer({ ...options, id }) : revokeMcpUserTrust({ ...options, id });
-		if (!untrusted.ok) {
-			return fail(
-				1,
-				`mcp: removed ${id} from ${removed.path}, but could not remove its trust record: ${untrusted.message}`,
-			);
-		}
-		const kept =
-			declared?.url !== undefined && Object.keys(declared.headers).length > 0
-				? ` (the credentials it named stay stored for ${mcpOriginOf(declared.url)}; a server declared again with the same keys and origin uses them)`
-				: "";
-		return { code: 0, text: `mcp: removed ${id} from ${removed.path}${kept}`, data: { ok: true, path: removed.path } };
-	}
-	if ((url === undefined) === (launch === undefined)) return fail(2, ADD_USAGE);
-	if (launch !== undefined && launch.length === 0) return fail(2, ADD_USAGE);
-	if (url === undefined && Object.keys(headers).length > 0)
-		return fail(2, "--header applies only to a server added with --url");
-	const server: McpAddedServer =
-		url !== undefined ? { id, url, headers } : { id, command: launch?.[0] as string, args: (launch ?? []).slice(1) };
-	const added = addMcpServerDeclaration(editOptions, server);
+/** `add`: write one server into the user or project mcp.yaml, validated before it is written. */
+export function mcpAddOutput(
+	server: McpAddedServer,
+	scope: McpEditScope,
+	options: McpTrustOptions,
+	fail: Fail,
+): McpCommandOutput {
+	const { id } = server;
+	const added = addMcpServerDeclaration({ ...options, scope }, server);
 	if (!added.ok) return fail(1, added.message);
 	const next: string[] = [];
 	if ("url" in server && Object.keys(server.headers).length > 0) next.push(`pancode mcp login ${id}`);
-	if (editOptions.scope === "project") next.push(`pancode mcp trust ${id}`);
+	if (scope === "project") next.push(`pancode mcp trust ${id}`);
 	const lines = [
 		`mcp: added ${id} to ${added.path}`,
 		...("url" in server ? mcpCredentialRoutes(server.url, server.headers).map((route) => `  ${route}`) : []),
@@ -120,14 +56,34 @@ export function mcpEditOutput(argv: ReadonlyArray<string>, options: McpTrustOpti
 	return { code: 0, text: lines.join("\n"), data: { ok: true, path: added.path, id } };
 }
 
-/** `logout <id>`: remove each header credential the server sends, for its own origin only, and its OAuth sign-in. */
-export function mcpLogoutOutput(
-	id: string | undefined,
-	rest: ReadonlyArray<string>,
+/** `remove`: take one server and its trust out of the scope named, or out of the one that declares it. */
+export function mcpRemoveOutput(
+	id: string,
+	scope: McpEditScope | undefined,
 	options: McpTrustOptions,
 	fail: Fail,
 ): McpCommandOutput {
-	if (id === undefined || id.startsWith("-") || rest.length > 0) return fail(2, "usage: pancode mcp logout <id>");
+	const declared = resolveMcpServers(options).servers.find((entry) => entry.id === id);
+	const targetScope: McpEditScope = scope ?? (declared?.scope === "project" ? "project" : "user");
+	const removed = removeMcpServerDeclaration({ ...options, scope: targetScope }, id);
+	if (!removed.ok) return fail(1, removed.message);
+	const untrusted =
+		targetScope === "project" ? untrustMcpServer({ ...options, id }) : revokeMcpUserTrust({ ...options, id });
+	if (!untrusted.ok) {
+		return fail(
+			1,
+			`mcp: removed ${id} from ${removed.path}, but could not remove its trust record: ${untrusted.message}`,
+		);
+	}
+	const kept =
+		declared?.url !== undefined && Object.keys(declared.headers).length > 0
+			? ` (the credentials it named stay stored for ${mcpOriginOf(declared.url)}; a server declared again with the same keys and origin uses them)`
+			: "";
+	return { code: 0, text: `mcp: removed ${id} from ${removed.path}${kept}`, data: { ok: true, path: removed.path } };
+}
+
+/** `logout <id>`: remove each header credential the server sends, for its own origin only, and its OAuth sign-in. */
+export function mcpLogoutOutput(id: string, options: McpTrustOptions, fail: Fail): McpCommandOutput {
 	const server = resolveMcpServers(options).servers.find((entry) => entry.id === id);
 	if (server === undefined) return fail(1, `no declared MCP server with id '${id}'`);
 	if (server.url === undefined) return fail(1, `server '${id}' is a local server; it holds no stored credentials`);
@@ -169,12 +125,8 @@ async function stdinLines(): Promise<string[]> {
  * hidden, otherwise one line per header from stdin in header-name order, and
  * store it for the server's origin. Nothing is stored unless every value is.
  */
-export async function mcpLoginOutput(argv: ReadonlyArray<string>): Promise<McpCommandOutput> {
+export async function mcpLoginOutput(id: string, clientSecret: boolean): Promise<McpCommandOutput> {
 	const fail: Fail = (code, message) => ({ code, text: message, data: { ok: false, message } });
-	const [, id, ...rest] = argv;
-	const clientSecret = rest.length === 1 && rest[0] === "--client-secret";
-	if (id === undefined || id.startsWith("-") || (rest.length > 0 && !clientSecret))
-		return fail(2, "usage: pancode mcp login <id> [--client-secret]");
 	const server = resolveMcpServers({ cwd: process.cwd() }).servers.find((entry) => entry.id === id);
 	if (server === undefined) return fail(1, `no declared MCP server with id '${id}'`);
 	if (server.url === undefined) return fail(1, `server '${id}' is a local server; it takes no credentials`);
