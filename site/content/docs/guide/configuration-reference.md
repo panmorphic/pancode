@@ -1,54 +1,79 @@
-# Configuration essentials
+# Settings and where they live
 
-Find settings layers, save scopes, and the full configuration reference.
+Change a setting, know which file it lands in, and repair a file that does not load.
 
-## Open settings
+## Change a setting
 
-Open `/settings` in a session, choose **Settings** on the desktop, or launch the settings screen from a shell:
-
-```sh
-pancode configure --settings
-```
-
-Use **Models** to manage connections. Open `/routes` to assign jobs to models. To change a default by hand, edit `settings.yaml`. See [Connect a model](/docs/guide/configuration-and-connections.html).
-
-## Know where a change is saved
-
-| Layer | File or scope |
-| --- | --- |
-| User defaults | `settings.yaml` in PanCode's configuration directory |
-| Shared project settings | `.pancode/settings.yaml` |
-| Local project settings | `.pancode/settings.local.yaml` |
-| Active session | Choose **This session** in `/routes` to avoid changing a file |
-
-Find the resolved locations on your machine:
+Open `/settings` in a session, or `pancode configure --settings` in a shell. Both show the same areas in words, with what each choice does. From a script, or when you know the name:
 
 ```sh
-pancode paths --json
+pancode config get context.compaction.threshold
+pancode config set context.compaction.threshold 0.7
+pancode config unset context.compaction.threshold
 ```
 
-`safety.sandbox` (`auto`, `required`, `off`) controls the OS sandbox for dispatched native workers' commands and for your own session's shell commands at `default`. `safety.egress.main` (`proxied` by default) and `safety.egress.workers` (`off` by default) control shell network egress.
+`get` also says which file the value came from. Lists and maps, such as key bindings, are edited in `/settings` or in the file. `/reload` brings a hand-edited file into a running session.
 
-Objects merge by key; arrays and scalars replace the lower layer. Credential-bearing keys in project settings are ignored, and project saves require trusted project settings.
+## Where settings live
 
-## Notable user and context keys
-
-| Key | Default | Scope and effect |
+| Layer | File | For |
 | --- | --- | --- |
-| `window.restoreOnLaunch` | `false` | User layer only; reopens and resumes the previous PanCode window's saved tabs, sessions, and fleet host tabs on launch |
-| `safety.meteredCalls` | `ask` | User layer only (`ask`, `allow`, `deny`); prompts on metered calls even under `yolo` (**Allow once** covers one request or worker attempt and re-prompts next time; **Allow for this session** approves that connection for the session), and denies headless metered calls unless `allow` |
-| `context.homeMap.enabled` | `false` | Builds a bounded per-machine folder map under home and `context.homeMap.extraRoots` (skipping `context.homeMap.ignore`) for orientation, start-screen suggestions, and `/cwd` completion |
-| `context.memory.surfaces.history` | `off` | Set `on` to enable idle Look back across opted-in earlier sessions in this repository for grounded lessons |
-| `routeSets.<name>.description` | unset | Optional string shown in route set picker previews |
+| Yours | `settings.yaml` in the configuration directory | All your projects |
+| The project's | `.pancode/settings.yaml` | Everyone who works in the repository. Commit it |
+| Yours in this project | `.pancode/settings.local.yaml` | You, here. Git ignores it |
+| This session | No file | A choice made with **This session** in `/routes` or `/model` |
 
-User-layer-only keys (`window.restoreOnLaunch` and `safety.meteredCalls`) ignore project overrides so repository settings cannot reopen tabs or authorize paid API spend without your consent. Subscriptions are not metered, and local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.
+A lower row wins over a higher one. Maps are merged key by key; a list or a single value replaces the one above. `pancode paths` prints the configuration directory, and `pancode config inspect` shows the result of all layers.
 
-Saved routes seed a new session. A settings write from another process does not redirect a conversation already running; use that session's model controls.
+## Example: one project on a local model
 
-## Look up an exact key
+Your default is a subscription, but this repository must stay on your own server. In the repository, write `.pancode/settings.local.yaml`:
 
-Ask Panos to look up the key in the bundled documentation. Use `pancode config get <path>` to check its current value.
+```yaml
+version: 2
+routes:
+  main: workstation/qwen3-coder
+  agents: workstation/qwen3-coder
+  side: workstation/qwen3-coder
+```
 
-Settings validation is strict. If you have a version-1 file, move `settings.yaml` aside so the next `pancode` run writes a fresh version-2 file; for unknown keys in a version-2 file, run `pancode doctor --fix`. For connection and installation diagnostics, use [doctor](/docs/guide/doctor.html).
+`workstation` is a connection from your user settings. Start PanCode there and check who answers:
 
-A session started in a repository subdirectory reads the repository's `.pancode/` settings, agents, skills, rules, hooks, and MCP servers. PanCode writes an allow-list `.pancode/.gitignore`, so authored files can be committed while generated files stay out. A blanket `.pancode/` rule in your own `.gitignore` still hides them.
+```sh
+pancode routes
+```
+
+The other projects are unchanged.
+
+## What a project may not decide
+
+PanCode uses a project's own settings only after you have approved them with `/trust`, and asks again when they change. Some keys count only in your user settings, whatever a project says: those that spend money, widen permissions, open the sandbox or hold credentials. A project cannot turn on yolo, allow metered calls or add a login.
+
+## Settings people look for
+
+| You want | Key | Default |
+| --- | --- | --- |
+| A limit on what a session spends on priced models | `safety.limits.sessionCostUsd` | `5` |
+| No questions during a long job | `safety.autonomy` | `default` |
+| A question to wait for you | `safety.unattendedAfterMs` (`0` waits) | `300000` |
+| Less or more on the screen | `interface.outputDetail` | `standard` |
+| Light or dark by hand | `interface.theme` | `auto` |
+| Answers in your language | `chat.replyLanguage` | unset |
+| No update in the background | `interface.autoUpdate` | `true` |
+| Your tabs back after a restart of the window | `window.restoreOnLaunch` | `false` |
+| Folder names completed in `/cwd` | `context.homeMap.enabled` | `false` |
+| No credit line for PanCode in commits | `integrations.git.commitAttribution` (`false` leaves it out) | `true` |
+
+For any other, ask Panos: "Which setting controls how many workers run at once?" The full reference ships with PanCode, and Panos can read it.
+
+## When the file does not load
+
+PanCode reads settings strictly. A wrong key or value stops with the file, the line and the name of the key. `pancode doctor` shows what is wrong and what it could repair; `pancode doctor --fix` does it. To replace one bad value, use `pancode config set`. `pancode configure --edit` opens the file in your editor and checks it before it saves.
+
+To begin again, `pancode reset --settings` deletes the settings file and keeps credentials and sessions.
+
+## What to commit
+
+PanCode keeps its own generated files in `.pancode/` out of Git with a `.gitignore` there. What you write, such as settings, agents, prompts, rules and checks, can be committed. If your repository ignores all of `.pancode/`, remove that line first.
+
+To set something for one process only, such as a key in CI, see [Environment variables](/docs/guide/environment-variables.html).

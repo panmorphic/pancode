@@ -12,7 +12,7 @@ Resolve common connection, terminal, and runtime problems.
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
 | `Metered call denied: ...` in a headless run | `safety.meteredCalls` defaults to `ask` (user layer only) and denies unattended metered routes. Pick a non-metered route or set `safety.meteredCalls: allow` in user settings. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
-| `shell sandbox` is `WARN` in doctor | On Linux or WSL 2, install `bubblewrap` and check `pancode doctor --verbose` again before relying on isolation. |
+| `shell sandbox` is `WARN` in doctor | On Linux or WSL 2, install `bubblewrap` and run `pancode doctor` again. If the row stays, it prints one more command, for AppArmor. |
 | A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterMs: 0` to wait for you. |
 
 ## A connection is unavailable
@@ -30,21 +30,32 @@ For slow first responses from a local model, check the server's load state and c
 
 ## Settings fail to load
 
-PanCode uses a strict version-2 settings schema. Unknown keys and invalid values produce a diagnostic naming the path. If you still have a version-1 file, move `settings.yaml` aside so the next `pancode` run writes a fresh version-2 file.
+PanCode stops at a wrong key or value and names the file, the line and the key. Plain `pancode doctor` shows the repairs it could make, and `pancode doctor --fix` applies them. To replace the bad value yourself, use the `pancode config set` line that the message prints; it works even while the file does not load.
 
-For unknown keys or YAML 1.1 `on`/`off` booleans, plain `pancode doctor` previews repairs and `pancode doctor --fix` applies them.
+If the message says that the file belongs to another version, move it aside. The next `pancode` starts with a new one.
 
-Use [Configuration essentials](/docs/guide/configuration-reference.html) to find the settings layers and the full reference.
+Use [Settings and where they live](/docs/guide/configuration-reference.html) to find the settings layers and the full reference.
 
 ## A terminal shortcut does not arrive
 
 Open **Ctrl+G** and choose the corresponding menu action. A terminal or multiplexer may intercept Alt shortcuts. **Ctrl+J** is the portable newline; `/help` shows your effective bindings.
 
+## The answer goes wrong
+
+| You see | Do this |
+| --- | --- |
+| Panos repeats itself or works on the wrong thing | Press Esc, say what is wrong, and go on. `/tree` goes back to before the mistake |
+| It ignores a rule | Put the rule into `PANCODE.md`. A rule from the middle of a long conversation can get lost |
+| It follows a rule you never gave | Look in `/memory` for a wrong lesson and reject it |
+| The files are worse than before | `/rewind` |
+| Answers become slow or vague in a long session | `/context` shows how full it is. Use `/handoff <goal>` or `/new` |
+| It cannot change the files | Check that you did not start it read-only, and read the refusal; it names the reason |
+
 ## Work stopped or a check failed
 
-Read the recorded command and output in the desktop's **Artifacts** card or terminal `/views`. A failed test can point to a useful next task; ask PanCode to explain the failure before changing the test's acceptance criteria.
+Read the recorded command and output in the web app's **Artifacts** card or terminal `/views`. A failed test can point to a useful next task; ask PanCode to explain the failure before changing the test's acceptance criteria.
 
-For an interrupted context handoff, inspect `/context` and follow [save and resume work](/docs/guide/context-continuity.html).
+When PanCode or the terminal closed in the middle of the work, `pancode --continue` opens the session again and names what was lost. See [Save and resume work](/docs/guide/context-continuity.html).
 
 ## Report a problem to the maintainers
 
@@ -62,19 +73,14 @@ With a signed-in `gh`, PanCode searches GitHub for the same problem, then posts 
 
 ## Exit codes
 
-For a failed command, check the exit status before parsing the output:
+These hold for every `pancode` command:
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success, including `--help`, `--version`, and a `--dry-run`. |
-| `1` | Operational failure: an unreachable model, unresolved doctor findings, or a worker whose changes were withheld or who did no work. |
-| `2` | Usage error: an unknown command, flag, connection, or agent, or a global flag placed after the subcommand. |
-| `3` | A dispatched worker was stopped by its permission refusal limit (`permission_required`), or a headless yolo run ended after too many safety-judge blocks (`judge-streak`). |
-| `4` | The priced spend ceiling was reached: `safety.limits.sessionCostUsd` (5 USD by default) or `run --max-cost-usd`. A headless yolo run that reaches its autonomous tool-call, time or token cap also exits 4. |
-| `5` | `pancode run --answers <file.yaml>` met an author question the file does not script. |
-| `75` | An install or upgrade is busy, a fleet is still running or a keyed run has no result yet. |
-| `124` | `pancode run --timeout` elapsed. |
-| `141` | The reader closed the output pipe on an otherwise successful run, as in `pancode run ... \| head -1`. |
-| `129`, `130`, `143` | Stopped by SIGHUP, SIGINT, or SIGTERM. |
+| `0` | It worked. `--help`, `--version` and `--dry-run` count too |
+| `1` | It failed: an unreachable model, a doctor row marked `!!`, or a worker that did no work |
+| `2` | It was typed wrong: an unknown command, option, connection or agent, or a global option after the subcommand |
+| `75` | Try later: an install, an upgrade or a fleet is still running |
+| `141` | The program that read the output closed early, as in `pancode run ... \| head -1` |
 
-A few commands, such as `fleet events` and `telemetry verify`, give small codes their own meaning; the full guide lists them. In a headless `pancode run`, the answer or JSON stream goes to stdout, while progress and diagnostics go to stderr. [Automate with pancode run](/docs/guide/exit-codes-and-output.html) has the details.
+`pancode run` has more codes, for limits, refused permissions, timeouts and signals. They are in [Automate with pancode run](/docs/guide/exit-codes-and-output.html). A few commands, such as `fleet events` and `telemetry verify`, give small codes a meaning of their own; their `--help` says which.

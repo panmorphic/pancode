@@ -2,11 +2,19 @@
 
 Choose the declared checks a change requires and inspect verification freshness.
 
-## Require a check for specific files
+## The problem it solves
 
-Name the check a change requires. For example, require `test` when a worker edits `src/` or `tests/`. PanCode tracks whether its last result still matches those inputs.
+A model says "the tests pass". Did it run them after the last edit, all of them, from the right folder? A quality policy answers that without your attention. You name the check that certain files need, and PanCode compares every change with the last real run of that check.
 
-At a Git workspace root, create `.pancode/quality.yaml`:
+## Set it up
+
+You need a Git repository and a check the project already declares, such as a `test` script in `package.json`. Ask PanCode what it can run:
+
+```sh
+pancode verifiers discover
+```
+
+Each entry shows the check's name, the command behind it and the file that declares it. Then write `.pancode/quality.yaml` in the repository's root:
 
 ```yaml
 version: 1
@@ -18,20 +26,50 @@ rules:
     allowLimitations: false
 ```
 
-This example assumes the root `package.json` declares a `test` script. Adapt the paths, lockfile, and check IDs to your project. Include configuration, fixtures, and helper files that affect the result. PanCode does not create or modify this policy automatically.
+| Field | Meaning |
+| --- | --- |
+| `paths` | A change to one of these files makes the rule apply |
+| `inputs` | Files that can change the result. Add configuration, lockfiles, fixtures and helper scripts. Without it, the `paths` count |
+| `checks` | The names of the checks, as `verifiers discover` prints them |
+| `allowLimitations` | Whether the agent may finish by stating why the check could not run |
 
-## Run the declared checks
+Commit the file, so that everyone who works in the repository has the same rule. PanCode never writes or changes it by itself.
 
-Ask PanCode to discover verification checks, then run each required ID through `verify` without argument or working-directory overrides. For a subproject, declare a root script or a verifier-catalog entry with its working directory.
+## What happens in a session
 
-The policy names existing checks; it cannot introduce shell commands or bypass approval. A narrowed test run or an unrelated passing command cannot satisfy a required full check.
+Ask for a change under `src/`. When Panos wants to finish and `test` has not run since its last edit, PanCode tells it so, and Panos goes back to run the check. You can also ask for it yourself:
 
-## Review freshness
+> Run every check that the quality policy requires for these changes, and list its result.
 
-PanCode compares the inputs, the check definition and the policy with the copies it saw at the last run. Edits after a passing run can make the result **stale**; a later failing run supersedes an earlier pass. If a required program is missing, the check is unavailable, not a failed test. Install the missing program and rerun the check.
+| State of the check | What it means |
+| --- | --- |
+| Passed | It ran on the files as they are now |
+| Stale | It passed, and then one of its files, its definition or the policy changed. It has to run again |
+| Failed | The newest run failed. It replaces an older pass |
+| Unavailable | A program it needs is missing. Install it and run the check again |
 
-A valid policy selects high rigor by default, which requests continuation for outstanding checks when recovery is possible. Setting `PANCODE_RIGOR=normal` makes the assessment advisory. Neither mode grants additional execution authority. A turn the agent declared `partly_done` or `not_done` through `finish` settles as declared, and a declared `done` with a required check still open is assessed as partly done.
+Only the full, declared check counts. A single test file, the same command typed into a shell, or a passing check of another package does not satisfy the rule. Work that ends with an open check is shown as `declared done, assessed partly done`.
 
-Snapshots need Git and a workspace at the repository root. They cover tracked and nonignored untracked source, not external datasets, installed dependencies, or running services. Use domain-specific checks for those requirements. The full guide explains bounded snapshots and permitted limitations.
+## When your project has no ready check
 
-Try [the calibration example](/tutorials/temperature-calibration.html) to see a declared check and its actual result.
+A project without a script for it can declare a check of its own:
+
+```sh
+pancode verifiers add --id unit --description "Unit tests" --command '["pytest","-q"]'
+pancode verifiers dry-run unit
+```
+
+The second command runs it once and prints the result. Other kinds of check compare numbers with a reference file (`numeric-compare`), hold a time limit (`perf-budget`) or repeat a computation in a clean environment (`reproduce`). `pancode verifiers --help` lists them. For a check in a subfolder, add `--check-cwd <path>`.
+
+## In scripts
+
+With `pancode run --exit-code`, a run that ends with an open required check exits 1. See [Automate with pancode run](/docs/guide/exit-codes-and-output.html).
+
+## Limits
+
+- The policy names checks. It cannot bring a new command, and it approves nothing: a check asks for permission like any other command.
+- It covers files Git knows or would add. Ignored files, external data, installed packages and running services can change a result without making it stale.
+- A passing check shows that the check passed. Whether it tests the right thing is your decision.
+- `PANCODE_RIGOR=normal` turns the demand into advice.
+
+[Check a change against your repository](/tutorials/check-a-change-against-your-repository.html) goes through this step by step, and [Verify a numerical change](/tutorials/temperature-calibration.html) uses a tolerance instead of a test suite.

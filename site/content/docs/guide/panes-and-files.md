@@ -1,64 +1,85 @@
-# The PanCode window, panels, files and the Board
+# The PanCode window, panels and the Board
 
-Use the PanCode window native sidebar, Home, agent tabs and panes, mux leads, attach, files and the Board.
+Tabs, panes and panels, reading a file, the Board, and answering from a second terminal.
 
-## The PanCode window
+## Terminal, window or browser
 
-Run `pancode` in a project to work in your current terminal. To use the PanCode window, start PanCode from the app menu, Start Menu or `~/Applications/PanCode.app`. The installer includes the window on Linux x64 with glibc 2.28 or newer, WSL 2 x64, Macs with Apple silicon and Windows x64.
+PanCode is one program with three faces. They share your models, settings and sessions, so you can change between them.
 
-## Panos at home and the native sidebar
-
-Opening PanCode from your app launcher, Start Menu or the installer's choice `1` starts Panos in your home folder by default in the PanCode window (falling back to your terminal when no window can open), with no pre-boot menu or confirmation.
-
-New tabs opened with `+` start independent home sessions, and `/restart` preserves them. Plain terminals in `~` keep the pre-boot Home list (`interface.home: off` skips it). Set `window.restoreOnLaunch: true` in user settings to reopen and resume saved tabs, sessions and fleet host tabs automatically when the PanCode window starts.
-
-Press **Ctrl+Shift+B** to show or hide the sidebar. Use `+` beside a project to open it in a new tab. A badge marks tabs that need your answer.
-
-Your first interactive launch shows a once-only skippable four-step tour (`Meet Panos`, `Models and routes`, `Approvals`, `Where to go next`), or a one-line notice in screen-reader and ASCII mode, never on resume. Use **Left**/**Backspace**, **Right**, **Esc** to skip, or **Enter** to advance and send `Show me around PanCode` on step 4; replay with `/tour`.
-
-## Agent tabs, panes and multiplexers
-
-Press **Alt+I** (`Ctrl+G` then `i`) in the PanCode window to open the Panes & Tabs manager. From there you can focus, hide, show, move, rename or close visible tabs, splits, floats and hidden tabs, or toggle the quick shell (**Alt+~**) without restarting running processes.
-
-Dispatched workers show on the Agents hub (**Alt+2** or `/fleet`), where pressing `o` opens a live worker view tab. Ask Panos to open a split with the `terminal` tool. Outside the PanCode window, it can control panes in `herdr`, `tmux` or `zellij`.
-
-## The window folder hook
-
-When `install.sh` sets up the PanCode window with shell-profile edits enabled (without `--no-modify-path`), it adds a `# >>> pancode: window folder report >>>` prompt hook to qualifying `bash` and `zsh` startup files. It updates the active shell's file, plus the other shell's file only when it already exists (using an absolute `ZDOTDIR` for zsh).
-
-Active only when `PANTERM_PANE` is set, the hook emits OSC 7 at each prompt so the PanCode window tracks each pane's folder, including inside WSL. `pancode uninstall` removes the block cleanly when unchanged.
-
-## Attach to a running session
-
-On Linux, macOS and WSL (not native Windows), run `/attach observe`, `/attach approve` or `/attach pair` to open an owner-only Unix socket (`live/<id>.attach.sock`), then connect from another terminal, over SSH or in a `pancode-view` pane with `pancode session attach <id>`.
-
-| Role | What the client can do |
+| You want | Start it with |
 | --- | --- |
-| `observe` | Watch the live transcript and request `:brief` status |
-| `approve` | Answer approval cards and `ask_user` prompts, run `:ask`, receive `page_operator` alerts and send `talk` check-ins |
-| `pair` | Send operator messages, steers and `:interrupt` (also used by `skill:panvoice`) |
+| PanCode in the terminal you have, also over SSH | `pancode` |
+| A window of its own with projects, tabs and splits | The PanCode entry in your app menu |
+| PanCode in the browser | `pancode gui --open`, or `/web` in a session. See [PanCode on the web and from a phone](/docs/guide/gui.html) |
 
-## Move between panels
+The PanCode window is a terminal made for PanCode. The installer brings it to Linux x64, WSL 2, Windows x64 and Macs with Apple silicon.
 
-The Agents hub, Tasks, the Board panel and Views run inside PanCode in any terminal. On an empty composer, **Down** opens Agents, **Right** opens Tasks, and **Up** recalls earlier messages. **Alt+1** to **Alt+5** jump to Chat, Agents, Tasks, Board and Views.
+## The window
+
+It opens with Panos in your home folder. That is the place to ask which project to work on, or for things that belong to no project. The `+` beside a project opens a tab in that project; every tab is a session of its own.
 
 | Key | What it does |
 | --- | --- |
-| Up, Down | Move between items |
-| Enter, Right | Go one level in, such as a run's detail and then its live stream |
-| Left, Backspace | Go one level out |
-| Tab, Shift+Tab | Move to the next or previous section |
-| `/` | Filter in Settings and Views; it never leaves the panel |
-| Esc | Back out one level, then close the panel |
+| Ctrl+Shift+B | Show or hide the sidebar with your projects and tabs |
+| Alt+I | Manage tabs and panes: focus, move, rename, hide, close |
+| Alt+~ | A quick shell beside the conversation |
 
-## Look at a file from the composer
+A badge on a tab says that its session waits for your answer. To have your tabs and sessions back at the next start, set `window.restoreOnLaunch: true` in your user settings.
 
-Type `@` to pick a file reference. A bare `@` offers recent and changed files first. Typed letters rank an exact name first, then a name prefix, then deeper matches. A folder prefix searches only that folder.
+Panos can use the window too: "run the dev server in a split below" gives you a pane you can see and stop. In `tmux`, `zellij` and `herdr` it can do the same with their panes.
 
-With a file selected in the list, **Right** opens a read-only viewer above your draft. The viewer follows the selection as you move, **PgUp** and **PgDn** page it, and **Left** closes it. **Tab** completes the reference and **Esc** closes the list and keeps your text.
+## Panels in every terminal
 
-## Follow results on the Board
+These panels are part of PanCode itself and need no special window:
 
-**Alt+4** or `/board` opens the Board panel. It has three views: Data lists the datasets the session touched with their shape and grain, Chart shows the figures its turns produced, and Experiment compares model runs against their baselines. `/board <view>` opens one directly, and **r** runs the view again.
+| Key | Panel | Shows |
+| --- | --- | --- |
+| Alt+1 | Chat | The conversation |
+| Alt+2 | Workers | Who works for you, and what they do now |
+| Alt+3 | Tasks | The plan Panos follows. You can add, move and drop steps |
+| Alt+4 | Board | Data, charts and experiments of this session |
+| Alt+5 | Views | Every output, run record and file the session made |
 
-`/views` opens the session's artifacts as a full page: the transcript, evidence, finished runs and their sealed records, tool output and every board view.
+Arrow keys move, Enter goes one level in, Left goes back out, and `/` filters. Esc returns to the chat. On an empty input box, Down opens the workers and Right the tasks.
+
+## Example: work with a file and a result
+
+Type `@` and a few letters to find a file. With a file selected, **Right** opens it for reading above your text, PgUp and PgDn turn its pages, and **Tab** puts its name into your request:
+
+```text
+@data/runs.csv Plot the loss per epoch for each run and tell me which one overfits.
+```
+
+When the turn ends, press **Alt+4**. **Data** shows the table with its columns and rows, **Chart** the figure, and **Experiment** compares a run with its baseline. `/board chart` opens that view directly. `r` draws it again after the data has changed.
+
+## Watch or answer from a second terminal
+
+A session can let another terminal in. Say in the session how much it may do:
+
+```text
+/attach approve
+```
+
+PanCode answers with the line to type in another terminal on that machine:
+
+```sh
+pancode session attach <id> --role approver
+```
+
+| In the session | In the other terminal | It can |
+| --- | --- | --- |
+| `/attach observe` | no `--role` | Read along |
+| `/attach approve` | `--role approver` | Also answer approval cards and questions |
+| `/attach pair` | `--role pair` | Also send messages and stop the turn |
+
+The lower of the two counts. Without `--role` you can only read along, whatever the session allows. In the other terminal, `:approve` and `:deny` answer a card and `:reply <answer>` a question.
+
+This works over SSH too, for example to answer a question from a laptop: `ssh -t <host> pancode session attach <id> --role approver`. Only your own user account can connect. `/attach off` ends it. Native Windows does not have it.
+
+## Limits
+
+- The Panes & Tabs manager belongs to the PanCode window. In another terminal, use that program's own keys for tabs and splits.
+- `pancode --persist` keeps a full terminal alive after a lost connection, on Linux with `herdr`. An ordinary terminal ends with its connection.
+- The installer adds a few marked lines to your shell's startup file, so that the window knows each pane's folder. `--no-modify-path` leaves them out, and `pancode uninstall` removes them.
+
+[Use panels, files and the Board](/tutorials/panels-files-and-the-board.html) goes through this with pictures. [Share a workspace](/tutorials/share-a-folder-with-a-teammate-or-a-second-terminal.html) covers two people.

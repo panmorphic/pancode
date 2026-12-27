@@ -4,56 +4,99 @@ Run one task from a script or CI job, read its exit code, and parse its JSON out
 
 ## Run one task from a script
 
-Use `pancode run` for one task without an interactive window. A script can capture stdout for the answer and keep stderr for progress, warnings and errors.
+`pancode run` does one task and exits. The answer goes to stdout; progress, warnings and errors go to stderr.
 
 ```sh
-pancode run --timeout 15m --max-cost-usd 2 "Run the test check and fix the failing parser test."
+pancode run --timeout 15m --max-cost-usd 2 --exit-code \
+  "The parser test fails. Make the smallest fix and run that test. Do not commit."
 echo "exit $?"
 ```
 
-PanCode denies requests that would need your approval. Name the actions the job needs in the prompt, such as "commit the fix", because the safety judge decides from your words.
+Nobody can answer a question here, so what would need your approval is refused and the work goes on without it. Name the actions the job may take, such as "commit the fix, do not push": the safety judge decides from those words.
 
-Because `pancode run` is unattended, metered pay-per-token connections are denied under the default `safety.meteredCalls: ask` policy. Set `safety.meteredCalls: allow` in user settings when a script needs a metered API key, or route the run to a subscription, or to a local-native or declared free route without positive connection pricing rates.
+## See it before you pay for it
 
-Stdin is read only when you pass `-`. `pancode run -` takes the task from stdin, and `pancode run "<task>" -` appends stdin after the task.
+```sh
+pancode run --dry-run "Summarize the open TODO comments."
+```
 
-## Read the exit code
+This prints the model, the tools, the autonomy level, the sandbox and the limits of the run, and each part of the system prompt with its source. It calls no model.
 
-| Code | Meaning |
-| --- | --- |
-| `0` | The run finished. |
-| `1` | The task failed, including a run that changed nothing because its actions were refused. With `--fail-on-verify`, a failed check also exits 1, and with `--exit-code`, so does a run PanCode assessed as partly done or not done, with cause `incomplete`. |
-| `2` | Nothing started: an unknown flag, connection or agent, an empty task, a session open in another process, or a refused admission or capability request. |
-| `3` | A worker was stopped by permission refusals, the safety judge kept blocking, or `--on-permission fail` met a request nobody could approve. |
-| `4` | A limit stopped the run: a spend ceiling, `--max-requests`, `--max-tool-calls`, or a `yolo` run's autonomous tool-call, time, or token cap. |
-| `5` | A `--answers` file did not script a question only the author may answer. |
-| `75` | A repeated keyed request or `--result` has no result yet. |
-| `124` | `--timeout` ran out. |
-| `129`, `130`, `143` | A signal stopped the run (SIGHUP, SIGINT, SIGTERM). |
+## Choose the model
 
-For safe retries of a main run, combine `--idempotency-key <key>` with `--output-format json`. Repeat only the same request. `pancode run --status key:<key>` returns its status. `pancode run --result handle:<handle>` reads the result without starting a run.
+Without options the run uses your `main` route. `--model <id>` changes the model for this run, `--route main=<connection>/<model>` the connection too, and `--routes <set>` a whole saved set.
+
+A connection that bills per token is refused, because `safety.meteredCalls` is `ask` and nobody is there to ask. Use a subscription or a local model, or set `safety.meteredCalls: allow` in the user settings of the account that runs the job. A project's settings cannot allow it.
 
 ## Bound the run
 
-- `--timeout <duration>` stops the run and exits 124. It takes `90`, `90s`, `15m` or `2h`, and a bare number is seconds.
-- `--max-cost-usd <n>` caps what the run may spend on priced models, and `--require-priced` refuses routes with no price.
-- `--max-requests <n>` and `--max-tool-calls <n>` cap the main agent's model requests and tool calls.
-- `--verify "<cmd>"` runs an acceptance check after the turn, and `--fail-on-verify` turns a failed check into exit 1.
-- `--dry-run` prints what the run would do and exits 0 without calling a model.
-- `--read-only` leaves every file outside PanCode's own folders unchanged.
-- `--answers <file.yaml>` answers the questions only the author may answer, such as extension interview steps; any other question is still refused.
-- `--autonomy yolo` lets an unattended job continue without waiting. It stays contained by default, and a call that would ask you is refused back to PanCode, which continues without it.
+| Flag | What it does |
+| --- | --- |
+| `--timeout 15m` | Stops the run and exits 124. A bare number is seconds |
+| `--max-cost-usd 2` | Stops when priced spend reaches the amount. Calls already on their way still count, and models without a price are not bounded |
+| `--require-priced` | Refuses to start when a route has no price |
+| `--max-requests`, `--max-tool-calls` | Cap the main agent's model requests and tool calls |
+| `--read-only` | Refuses every write to your project |
+| `--allow-tools`, `--deny-tools` | Say which tools exist for this run |
+| `--no-delegate` | Starts no workers |
+| `--on-permission fail` | Ends the run at the first request nobody can approve, with exit 3 |
+| `--autonomy yolo` | Does not end the turn to wait for you. Still contained by default |
 
-## Read structured output
+Without a flag, your settings apply. By default a session may spend 5 USD on priced models.
 
-`--output-format json` writes one JSON document on stdout: a `run_end` result with the answer in `result.text`, the `exitCode`, the `outcome`, the `causes` that ended the run, and usage.
+## Make the result count
 
-On a main run, `answerDelivery` tells you whether the answer arrived whole (`delivered`), was cut short (`truncated`) or never arrived (`none`). Check `completion` separately. `-o <path>` also saves the final answer to a file when the run exits 0.
+A finished run is not yet a correct one. Three flags turn a doubt into a failing job:
 
-`--output-format stream-json` writes one JSON event per line: the session, the model's text and each tool call, then the same `run_end` result as the last line. Dispatch on each frame's `type` and ignore kinds you do not know, because new ones are added.
+```sh
+pancode run --exit-code --verify "npm test" --fail-on-verify --output report.md \
+  "Fix the flaky login test and describe the cause in report.md."
+```
 
-JSON output is chosen only with `--output-format json` or `--output-format stream-json`; `run --json` is refused as an unknown flag. `pancode schema run-result` prints the JSON Schema of the result, and `--output-schema <file.json>` makes the answer itself one JSON object checked against your schema.
+`--verify` runs your command after the turn, and `--fail-on-verify` makes its failure exit 1. `--exit-code` exits 1 when PanCode assesses the work as partly done or not done. `--output` names a file that must exist at the end. Without these flags such a run still exits 0.
 
-Continue an earlier session with `--resume <id>` or `--continue`. Add `--fork` to branch a new session and leave the original untouched.
+## Exit codes
 
-`pancode doctor --json`, `pancode connections --json`, `pancode models --json` and other commands print one JSON document for scripts as well.
+| Code | Meaning |
+| --- | --- |
+| `0` | The run finished |
+| `1` | It failed: no usable answer, no reachable model, refused actions and nothing changed, a failed `--verify`, or unfinished work with `--exit-code` |
+| `2` | Nothing started: an unknown flag, connection or agent, an empty task, or a session another process holds |
+| `3` | Permission: a worker or the safety judge stopped the run, or `--on-permission fail` applied |
+| `4` | A limit: spend, requests, tool calls, or the caps of an unattended yolo run |
+| `5` | An `--answers` file did not cover a question only the author may answer |
+| `75` | Try later: an upgrade is running, or a keyed run has no result yet |
+| `124` | `--timeout` ran out |
+| `129`, `130`, `143` | A signal ended it |
+
+## Read the output in a program
+
+`--output-format json` prints one document. The answer is in `result.text`; `exitCode`, `outcome` and `causes` say how it ended.
+
+```sh
+pancode run --read-only --output-format json "Which test command does this repo use?" > run.json
+jq -r '.result.text' run.json
+jq -r '.outcome, .causes[]' run.json
+```
+
+`answerDelivery` says whether the answer arrived whole (`delivered`), was cut (`truncated`) or is missing (`none`). `-o <file>` also writes the answer to a file when the run exits 0, with every output format.
+
+`--output-format stream-json` prints one event per line as it happens and the same document last. Read each line's `type` and skip the kinds you do not know, because new ones appear. `pancode schema run-result` prints the schema.
+
+To get data instead of prose, pass `--output-schema <file.json>`. The answer is then one JSON object checked against your schema, and a mismatch exits 1.
+
+## Input, sessions and retries
+
+- `pancode run -` reads the task from stdin. `pancode run "<task>" -` adds stdin after the task. A pipe without `-` is ignored.
+- `--continue` adds a turn to the last session of the folder, `--resume <id>` to a certain one. `--fork` leaves the original as it is.
+- `--idempotency-key <key>` with `--output-format json` makes a retry safe. The same key and the same request give back the first run instead of paying twice.
+- `--task-file <file>` reads the task and its options from one JSON file.
+- `--answers <file.yaml>` answers the questions only the author may answer.
+
+## Limits
+
+- A run cannot ask you anything. A task that depends on a decision belongs in a session.
+- A spending limit counts models with a known price. A local model and a subscription add nothing to it.
+- A model can state something wrong and exit 0. Add `--verify` with a check of your own.
+
+[Script PanCode in CI](/tutorials/script-pancode-in-ci.html) builds a whole job from these parts. [Run headless tasks within limits](/tutorials/run-it-unattended-within-limits.html) shows recorded runs.

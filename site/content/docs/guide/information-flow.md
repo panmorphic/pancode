@@ -2,30 +2,17 @@
 
 Keep named files away from destinations you did not choose.
 
-## Restrict a destination
+## The problem it solves
 
-Approve a project rule that names both the source and its permitted destinations. Once PanCode observes content matching that source, it checks the labels before sending bytes to a model or mediated outbound tool.
+You chat with a cloud model, but one folder must never reach it: patient data, a partner's code, an unpublished paper. A sentence in `PANCODE.md` asks a model to be careful. An information-flow rule makes PanCode check instead.
 
-This controls where observed content may go. The safety model still decides whether a read or tool call may run.
+You name the folder and the models that may see it. Once a session has read from the folder, PanCode refuses every request to any other model, before anything is sent. Without a rule PanCode checks nothing of the kind.
 
-## Declare and approve
+## Write a rule
 
-Put `informationFlow` in the project's `.pancode/safety.yaml`, with each source naming its paths or tools and its allowed recipients. Then review and approve those exact bytes:
+First set up the connection that may see the content, for example a model on your own machine; [Connect a model](/docs/guide/configuration-and-connections.html) shows how. Then write this file in your project:
 
-```sh
-pancode config trust safety
-pancode config trust safety --hash <reviewed-sha256>
-```
-
-Restart PanCode after approving. An unapproved edit can only forbid more.
-
-Recipients can be a pinned model connection, an exact endpoint, an origin, a pinned MCP server, or a named group. Follow [the tutorial](/tutorials/information-flow-rules.html) for a complete worked policy.
-
-## Example policy
-
-This policy keeps content under `secrets/` on one local model connection:
-
-```yaml
+```yaml title=.pancode/safety.yaml
 version: 1
 informationFlow:
   connections:
@@ -40,25 +27,54 @@ informationFlow:
       recipients: ["group:private-models"]
 ```
 
-After approval and restart, reading `secrets/notes.txt` labels the session. Requests to the `local` connection still go out; switching to a cloud connection refuses the next request before it sends. `recipients: []` forbids every transfer.
+- `connections` repeats the id, the runtime and the address from your settings. All three must match, so nobody can point the name `local` at another server.
+- `recipients` gives a group of allowed places a name.
+- `sources` says what is protected and who may receive it. An empty `recipients: []` means nobody.
 
-The first `config trust safety` command is read-only and prints the digest to approve. After `pancode config trust safety --revoke`, rules left in the file label content without allowing any recipient.
+## Approve it
 
-## What acquires a label
+A project file cannot grant itself anything, so you approve its exact content:
 
-Read tools such as `read`, `grep`, and `find` label matching paths, including sources below a directory they walk. Bash commands and `@file` references label the paths they name; reads hidden in scripts or variables are not reliably seen.
+```sh
+pancode config trust safety
+```
 
-Labels belong to the session and survive compaction, resume, handoffs, and worker results. Changing the policy, the model, or the autonomy mode does not clear them. Files the session writes carry no label.
+This changes nothing. It prints the file and, as its last line, the command that approves it. Read the file, run that command, and restart PanCode. After any edit you approve again; until then an edit can only forbid more.
 
-## Read a refusal and recover
+## See it work
 
-A refusal names the rule, the source path or tool, the requested destination, and any allowed recipients.
+Start a session on the `local` connection and ask Panos to read `secrets/notes.txt`. The session goes on as before. Now switch to a cloud model with `/model` and write anything. PanCode refuses the request and names the rule, the file, the place it would have gone to, and who may receive it.
 
-| Refusal | Recovery |
+The mark belongs to the whole session. It survives a restart, a summary, a handoff and the way back from a worker, and no change of model or permission level removes it. For work without it, start a new session.
+
+## Other places a rule can name
+
+| Recipient | Allows |
 | --- | --- |
-| Destination is outside the rule's recipients | Switch to an allowed destination, or start a new session |
-| Rule was unapproved when content was read | Approve the exact bytes and restart |
-| Approved rule names no recipient | Start a new session for work that must leave |
-| Runtime cannot admit its own model requests | Use a native HTTP connection, or add its pinned connection to every rule |
+| `connection:<id>` | One model connection |
+| `mcp:<server>` | One MCP server, with its command or address repeated under `informationFlow.mcp` |
+| `origin:https://example.org` | Web requests to that site |
+| `endpoint:<url>` | Web requests to that exact address |
 
-Claude Code, Codex, and other external runtimes are refused whenever a rule does not allow their pinned connection. Contained `yolo` still enforces labels. Unconfined `yolo` skips the label check for `web_fetch`, `web_read` and MCP calls, but PanCode still checks model requests.
+A source can also be a tool instead of a path. `tools: ["mcp:records"]` protects everything the MCP server `records` returns.
+
+## When a request is refused
+
+| What the refusal says | What to do |
+| --- | --- |
+| The destination is not a recipient | Switch to an allowed model, or start a new session |
+| The rule was not approved when the file was read | Approve the file and restart |
+| The rule names no recipient | Start a new session for work that must leave |
+| The program makes its own model requests | Use a worker on an ordinary connection |
+
+The last case is Claude Code, Codex and similar agents. PanCode cannot check each of their requests, so it does not start one unless every rule allows its connection.
+
+## Limits
+
+- PanCode sees a file that a tool or a command names. A read hidden inside a script or a variable is not reliably seen.
+- A file that Panos writes carries no mark. Text copied out of `secrets/` into another file is free again.
+- At `yolo` with `safety.yoloConfinement: unconfined`, web and MCP calls are not checked. Model requests always are.
+- A rule says where content may go, not who may read the file. [Sandbox and safety](/docs/guide/sandbox-and-safety.html) covers reading.
+- `pancode config trust safety --revoke` takes the approval back. The rules then still forbid, and allow nobody.
+
+[Keep named files on approved model routes](/tutorials/information-flow-rules.html) goes through one policy step by step.

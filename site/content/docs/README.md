@@ -15,14 +15,12 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 The installer verifies the release bundle's SHA-256 before unpacking it. It includes Node.js, needs no root and writes the launcher to `~/.local/bin/pancode`. Versions live under `~/.local/share/pancode-install` on Linux or `~/Library/Application Support/pancode/install` on macOS.
 
-On an interactive desktop session, the installer sets up the PanCode window (packaged for Linux x64 with glibc 2.28 or newer and Macs with Apple silicon) and attempts to set up the background service. On Linux, the background service requires a running systemd user session.
+When you run it yourself in a terminal, it also adds the launcher's directory to `PATH` in your shell's startup file. On a desktop session it sets up the PanCode window and a background service that starts at login; on Linux that service needs a systemd user session. Then it asks `Start PanCode now?`. The first choice opens the window, or `pancode` in this terminal when there is no window.
 
-Choosing `1) PanCode (default)` opens the PanCode window when available, and falls back to running `pancode` in your terminal otherwise. The Claude Agent SDK downloads only when you choose to install it.
-
-Pass options after `sh -s --`. For example, `--modify-path` adds the launcher directory to your shell profile, `--gui` attempts launcher and background-service setup without asking, and `--include-claude-sdk` installs the SDK now:
+Pass options after `sh -s --`. `--dry-run` prints the plan and changes nothing, `--no-modify-path` leaves your startup files alone, `--no-gui` skips the window and the service, and `--include-claude-sdk` adds the Claude Agent SDK now instead of when a connection first needs it:
 
 ```sh
-curl -fsSL https://pancode.dev/install.sh | sh -s -- --modify-path
+curl -fsSL https://pancode.dev/install.sh | sh -s -- --dry-run
 ```
 
 For a login node with an older glibc or no internet access, see [Install on a cluster](/docs/guide/hpc-clusters.html).
@@ -86,7 +84,7 @@ Open a new terminal and run:
 pancode --version
 ```
 
-It prints the installed version. If the shell says `pancode: command not found`, the launcher directory is not on your `PATH` yet. Add the line the installer printed to `~/.bashrc` or `~/.zshrc`, or install again with `--modify-path`:
+It prints the installed version. If the shell says `pancode: command not found`, the launcher directory is not on your `PATH` yet. A shell that was open during the install does not see the change, and an install without a terminal leaves your startup file alone. Add this line to `~/.bashrc` or `~/.zshrc`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -102,7 +100,7 @@ pancode configure
 pancode
 ```
 
-On a new install, `pancode` opens **Guided setup** and starts a skippable four-step onboarding tour (`Meet Panos`, `Models and routes`, `Approvals`, `Where to go next`). Replay it any time with `/tour`; `pancode configure` runs setup again.
+On a new install, `pancode` opens **Guided setup** by itself, so you can skip the second line. `pancode configure` runs setup again whenever you want another connection. Once a model answers, `/tour` shows the screen in four short cards.
 
 Pick a subscription, API key or server. Ordinary chat connections are tested, team setup files save on confirmation, and discovered local servers wait for approval. You need no PanCode account; your provider sets its prices.
 
@@ -126,7 +124,7 @@ The installer keeps the previous version. `pancode upgrade --rollback` makes it 
 
 If an upgrade is refused over a setting the installed version cannot repair, the installer prints the new version's own `doctor --fix` command to run.
 
-`pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the desktop app's background service, the versions the installer put on your machine, and the package of an npm global install. It previews what it will delete, asks first, and stops with exit 1 while a session is open on this state directory.
+`pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the web app's background service, the versions the installer put on your machine, and the package of an npm global install. It previews what it will delete, asks first, and stops with exit 1 while a session is open on this state directory.
 
 Add `--keep-binary` to keep the program, `--keep-config` to keep settings and credentials, or `--dry-run` to only look. Removing the program with npm or bun keeps those files. Project `.pancode/` directories are never removed.
 
@@ -142,13 +140,15 @@ Then ask for one change with a finish line, such as the test that must pass:
 
 > The test in tests/test_solver.py fails. Make the smallest fix, run the tests, show me the diff, and tell me anything you could not verify.
 
-`/views` shows the evidence for the change, `/usage` what it cost, and `/rewind` restores your files from the snapshot taken before it. For a read-only question from a script, use `pancode run`, which prints the answer and exits with a status your CI can read:
+Read the diff yourself before you commit. `/views` shows what each command printed, `/usage` what the work cost, and in a Git repository `/rewind` restores your files from the snapshot taken before the change. For a read-only question from a script, use `pancode run`, which prints the answer and exits with a status your CI can read:
 
 ```sh
 pancode run --read-only "Summarize this repository and how to run its tests."
 ```
 
-Follow the [desktop and terminal walkthrough](/tutorials/desktop-and-terminal.html), or try [a numerical change with a tolerance check](/tutorials/temperature-calibration.html).
+[Your first session](/tutorials/first-session.html) goes through the same steps with a recording. [The PanCode window, any terminal, or the web](/tutorials/desktop-and-terminal.html) helps you choose where to work.
+
+PanCode learns your project from a handbook, `PANCODE.md`. Type `/init` to have one drafted from the repository, then read and correct it. An existing `PANCODE.md` is kept.
 
 ## Keep going
 
