@@ -7,35 +7,37 @@
  * goes through it too, or a shorthand the gateway ran reads as something else.
  */
 
+import { isRecord } from "./type-guards.js";
+
+/** What a JSON text encodes; undefined when it does not parse. */
+function jsonValue(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		// The refusal of the string says where it breaks off (`src/engine/tool-argument-refusal.ts`).
+		return undefined;
+	}
+}
+
 /**
  * A string `args` as the object it encodes. A chain envelope cut one brace short
  * (the most common truncation, C-8) is read with that brace restored, only when
  * the envelope reads as a chain and the restored object carries `steps`; any
  * other string that does not parse, a call's included, is never guessed at.
  */
-import { isRecord } from "./type-guards.js";
-
 function parsedArgs(text: string, chainLike: boolean): Record<string, unknown> | null {
-	try {
-		const parsed: unknown = JSON.parse(text);
-		return isRecord(parsed) ? parsed : null;
-	} catch {
-		if (!chainLike) return null;
-		try {
-			const repaired: unknown = JSON.parse(`${text}}`);
-			return isRecord(repaired) && repaired.steps !== undefined ? repaired : null;
-		} catch {
-			return null;
-		}
-	}
+	const parsed = jsonValue(text);
+	if (parsed !== undefined || !chainLike) return isRecord(parsed) ? parsed : null;
+	const repaired = jsonValue(`${text}}`);
+	return isRecord(repaired) && repaired.steps !== undefined ? repaired : null;
 }
 
 /**
  * Accept the weak-model shapes: `args` as a JSON string, `name`/`tool` for
  * `capability`, an empty `parameters` object, and a missing `op` inferred from
  * what else was given. A chain's `steps` nested in `args` is lifted beside
- * `op`, `steps` without a capability reads as a chain (C-8), and a step's
- * JSON-string `args` is read as its object before the typed schema sees it.
+ * `op`, `steps` without a capability reads as a chain (C-8), and JSON-string
+ * `steps` or step `args` are read as their value before the typed schema sees them.
  */
 export function normalizeGatewayArguments(args: Readonly<Record<string, unknown>>): Record<string, unknown> {
 	const out: Record<string, unknown> = { ...args };
@@ -56,6 +58,7 @@ export function normalizeGatewayArguments(args: Readonly<Record<string, unknown>
 		if (Object.keys(rest).length === 0) delete out.args;
 		else out.args = rest;
 	}
+	if (chainLike && typeof out.steps === "string") out.steps = jsonValue(out.steps) ?? out.steps;
 	if (Array.isArray(out.steps))
 		out.steps = out.steps.map((step: unknown) =>
 			isRecord(step) && typeof step.args === "string"
