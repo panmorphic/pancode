@@ -1,128 +1,122 @@
-# Worker context inheritance
+# Worker context: what a worker knows at its start
 
-The [fleet dispatch guide](../guide/fleet-dispatch.md) explains worker context choices during dispatch.
+A worker starts a new conversation. It gets its own system prompt, the task, and the messages below, and nothing of your
+session's transcript unless the dispatch asks for `fork` or `splice`. Inherited context never gives tools, write access
+or autonomy.
 
-PanCode dispatch separates **what a worker inherits** from **how workers are scheduled**. This implements the isolation, fork, and splice patterns discussed in [Organizing context in a multi-agent harness](https://www.langchain.com/blog/organizing-context-in-a-multi-agent-harness), using PanCode's own agent loop and dispatch admission boundary.
+## `context` on a dispatch: isolated, fork or splice
 
-By default, each worker starts an isolated conversation. A native worker has its own PanCode loop, system prompt, admitted tools, dynamic project context, task and accounting. Context inheritance does not grant additional tools, write roots, or autonomy. Conversation isolation is not a filesystem sandbox; use dispatch worktrees when filesystem isolation is required. A sandboxed native worker in a task, compete or fleet playbook worktree reuses the source checkout's installed `node_modules` (the root's and each workspace package's) and `.venv` when their lockfile inputs match and Git ignores the directory in the worktree: PanCode creates a real ignored directory there holding links to the source's entries, minus `.tmp`, `.cache` and `.vite`, and the worker's sandbox holds the source read-only. Playbook steps that share one worktree wait for the same fill ([task-worktree-dependencies.ts](../../src/tools/task-worktree-dependencies.ts)).
-
-With project-context tier `bounded`, workers also receive up to 2,400 characters of codemap, orientation, and wiki discovery fragments even when no handbook exists. Handbook selection remains separate; when a handbook's invariants overflow the worker budget, part of the budget stays reserved for the worker's own sections and the handbook block ends by naming the sections whose rules were not selected, with the handbook's path to read them (see [Context engine](context-engine.md)). A repository with no handbook supplies its compiled handbook (see [Project context](project-context.md)) through the same selection; in a task worktree a handbook the source checkout keeps out of git still wins over the worktree's compile, and the source checkout's compiled handbook stands in when the worktree has neither. A task worktree supplies its own structural context when guidance falls back to the source checkout, and the run's project-context provenance includes the orientation message. See [Project context](project-context.md) for freshness and current status retrieval.
-
-A headless peer runtime (`claude-code`, `codex-cli`, `pi-cli`, `opencode-cli`) at tier `bounded` receives one compiled rule set in that message when the handbook has sections: the handbook's sections plus the rules in its own repository instruction files that the tree still supports. Where the runtime has a switch that leaves its other project settings in place (`codex-cli`, `pi-cli`), PanCode turns its own instruction discovery off for the run (a Pi older than 0.67.4 has no such switch, so it reads its files beside the compiled rules and the run record says `reason: switch-unsupported`); `claude-code` reads its files beside the compiled rules, and so does any runtime the operator lists in `fleet.keepPeerInstructionFiles` (`reason: setting`). When a handbook does not compile, the runtime reads its own files and gets no compiled rules. A runtime without one (`opencode-cli`) that runs in its own task worktree gets the compiled rules written over its instruction files in that worktree instead, marked skip-worktree and restored before the diff is taken, so the overlay never lands; a task that names one of those files, declares a directory covering it, or has no write boundary reads the real file instead (PanCode cannot hold OpenCode to a write root, so every OpenCode run reads its files), and the run record lists in `discarded` an overlaid file whose change the restore dropped. The run record's `projectContext.peerInstructions` names the delivery mode, the files, and the counts of stale rules and of holding rules, from the handbook or those files, that did not fit (the peer keeps every invariant a native worker gets; the peer's own rules have a reserve of up to 40% of the bound, taken from the handbook's other rules, and a harness whose holding rules still do not fit reads its files beside the compiled rules, `reason: over-bound`); see [Repository instructions on a headless peer](../guide/interop.md#repository-instructions-on-a-headless-peer).
-
-## Dispatch API
+| Mode | The worker gets | Works on |
+| --- | --- | --- |
+| `isolated` (default) | no session messages | every worker |
+| `fork` | the whole model-visible history of the session | native workers only |
+| `splice` | selected text: all your messages, tool errors, and the newest matching tool results | every worker |
 
 ```json
 {
   "agent": "researcher",
-  "task": "Investigate the parser failure and cite the relevant source lines.",
-  "intent": { "read_roots": ["src/parser"] },
+  "task": "Investigate the parser failure and cite the source lines.",
   "context": { "mode": "splice", "paths": ["src/parser"], "max_tokens": 8000 }
 }
 ```
 
-`context` is independent of the top-level scheduling `mode` (`parallel`, `sequential`, `pipeline`, and so on). A batch's `context` is the default for each task; an object task can replace it, for example with `{ "mode": "isolated" }` for a separate check. Ordinary `briefing` and pipeline predecessor outputs remain separate dynamic inputs.
+- `max_tokens` is 256 to 262144; a splice uses 8000 by default. The inherited part may not exceed 504 KiB. PanCode refuses
+  what does not fit and never trims it.
+- `paths` picks tool results by the path in their arguments; without it the intent's paths count, without those every
+  result. `refs` picks messages: `tool:<call id>` or `message:<index>`. Each holds 1 to 64 entries.
+- A splice contains the main agent's own text only through `refs`, and never its reasoning.
+- In a batch, `context` is the default and each task may replace it.
+- The history is taken when the call is admitted. A tool round that is still open and aborted replies are left out.
+  Retries reuse the same copy.
 
-| Context mode | Native HTTP worker | ACP and other runtimes | Selection |
-| --- | --- | --- | --- |
-| `isolated` | Fresh conversation | Fresh runtime conversation | No inherited session messages; existing project context and explicit briefing still apply |
-| `fork` | Existing history seeded into the worker loop | Rejected; use splice | Entire captured model-visible history, without silent trimming |
-| `splice` | Bounded historical evidence packet | Same packet through existing prompt delivery | Exact selected text, with source labels; no summarizer or extra model call |
+| Message | Do |
+| --- | --- |
+| `worker context: fork exceeds its token or byte budget` | use splice, or a larger `max_tokens` |
+| `worker context: required user context, errors and explicit refs exceed splice budget` | raise `max_tokens`, or send a briefing instead |
+| `worker context: splice cannot preserve required user images` | use fork, or a briefing |
+| `worker context: unknown refs in this snapshot` | the ref is not in the session's current history |
+| `worker context: initial request leaves insufficient context headroom` | the fork does not fit this worker's model; use a smaller splice |
 
-Fork accepts optional `max_tokens`. Splice also accepts `paths` and `refs`. The token limit is an estimate for the inherited portion, not the complete worker request. The final request must also fit the worker's system prompt, tool schemas, task, dynamic inputs, and output reserve. The allowed explicit token range is 256-262144; the default splice limit is 8000. A seed has a 512 KiB serialized cap (`WORKER_CONTEXT_MAX_BYTES`), of which 8 KiB is held back as headroom when a selection is built, and the complete native WorkerSpec must fit the existing 1 MiB stdin frame. Larger contexts fail explicitly. `paths` and `refs` each hold 1 to 64 entries of at most 4096 characters with no control characters, and duplicates are removed.
+The inherited copy is stored in `<stateDir>/context-seeds/<hash>.json`, readable only by you, for 90 days. It is as
+sensitive as the session. Source: `src/domains/context/worker/select.ts`.
 
-Splice refs address the captured messages: `tool:<call-id>` for a tool result, or `message:<zero-based-index>` for a user or assistant message. Unknown refs fail. Ref indexes are snapshot-relative, not session turn IDs. Path selection is the practical default: explicit paths override the intent's read roots, relevant paths, and write roots. Matching uses lexical paths in tool arguments relative to the parent's workspace; it does not read files, follow symlinks, or perform semantic relevance search. Without paths, recent tool observations are candidates.
+A fork on the same connection and model as the parent repeats the parent's prompt byte for byte on `anthropic-messages`,
+`openai-completions` and the two Google APIs, so the provider's cache serves it.
 
-All parent user/context text, tool errors, and explicit refs are required. If they cannot fit, dispatch refuses the splice and asks for a larger budget or an isolated task with an explicit briefing. Optional observations are selected newest first, then rendered in original order. Repeated calls with identical names and arguments use the newest optional observation; a smaller stale result cannot replace a newer result that did not fit. Assistant conclusions enter only through explicit refs and are labeled as parent claims. Private reasoning is omitted from splices. Required user images, and image results that are explicitly selected or are tool errors, require native fork; optional image observations are omitted and the packet discloses that it contains selected text only.
+## Messages a worker receives before its task
 
-## Capture, ownership, and reproducibility
+Each comes only when it applies, in this order. Source: `src/domains/dispatch/worker-dynamic-prompt.ts`.
 
-The chat loop captures its current engine messages, or its prepared model replay when no runtime is active. This is the active branch's model-visible working set: existing compaction and eviction projections stay in effect. It does not reopen the raw parent ledger or resurrect sibling branches.
+| Message | Content |
+| --- | --- |
+| inherited context | the fork notice, or the splice text |
+| project orientation | codemap, orientation and wiki notes, at most 2,400 characters; only for `projectContextTier: bounded` |
+| project context | the handbook rules for this worker's role and paths, at most 6,000 characters; a handbook without sections gives its first 1,500. Only for `bounded`. |
+| workspace | its root and top-level entries, and whose task worktree it is |
+| external read roots | the approved outside directories |
+| safety posture | permit, approval routing and sandbox |
+| read-only notice | for a read-only run |
+| turn scope | limits you set for this turn |
+| withheld | capabilities it asked for and did not get |
+| requirements | `expected_outputs` and `verification` of the intent |
+| plan contract | where `architect` must write |
+| compete stance | for a compete candidate |
+| memory | the approved memory section |
+| answer budget | how long its answer may be |
+| briefing | the dispatching agent's `briefing`, marked as untrusted data |
+| ledger board | what other workers in this workspace claimed and found, marked as untrusted data |
+| run limits | its time and tool limits |
+| predecessor handoffs | outputs of the playbook steps it depends on |
+| pipeline input | the previous step's answer, at most 12,000 bytes, head and tail kept |
 
-Capture occurs synchronously when dispatch arguments are admitted, before asynchronous routing, metadata probes, permission handling, or execution. Every inheriting member of one dispatch call uses the same capture boundary. A final incomplete assistant tool-call batch, including any results already completed within that batch, is excluded as a unit. Capture also excludes aborted and errored assistant responses, drops results belonging to their partial tool declarations, and records the excluded count. User instructions survive that filtering. An orphaned result, duplicate tool-call ID, or incomplete older batch causes explicit refusal rather than constructing invalid provider history.
+A rule bound to a path that did not fit is offered when the worker first reads or edits a matching file. A CLI peer
+(Claude Code, Codex, Pi, OpenCode) gets the rules in another way, see
+[Repository instructions on a headless peer](../guide/interop.md#repository-instructions-on-a-headless-peer). A worker
+gets no extension tools and no pinned context blocks.
 
-The snapshot is deeply copied. Admission freezes selected requests, and retries and detached execution carry the selected seed rather than rereading the parent. Pipeline steps receive their upstream result separately; later parent turns do not become part of the already admitted seed. Separate dispatch calls have separate capture boundaries. Automatically constructed reviewers and judges retain their own fresh requests; do not use inherited author conclusions when an independent check is the purpose of a separately dispatched worker.
+## `worker_context_exhausted`: when a worker's context fills
 
-Native forks enter `initialState.messages`. They are not replayed as new events, credited as worker token usage, or counted as reads and tests executed by the worker. Worker citation grounding (`recordObservedRead` in [worker-grounding.ts](../../src/engine/worker-grounding.ts)) records observed line spans from the worker's own single-file and multi-file (`paths`) reads ([read-fan-out.ts](../../src/tools/read-fan-out.ts)), clamped to lines actually shown (anchoring clipped tail reads at their unclipped start line and leaving unread lines, unshown images, and refused or unstarted paths ungrounded). The `pi-ai` adapters convert messages for each provider. A splice enters once through dynamic prompt messages. The worker's own assignment comes after inherited context and dynamic inputs.
+A native worker checks the size before every request, with `context.compaction.threshold` of its model's window and room
+for the answer as limits. Over it, PanCode replaces older read results with short markers, down to
+`context.workingSet.target`. Your messages, errors, edits and the last two rounds stay as long as anything else can go.
+The worker can fetch a replaced result again with `context(scope="recall")`. The originals are in
+`<stateDir>/context-observations/<runId>/` for 90 days after the run.
 
-The parent session writer is never forked or closed. Human `/tree`, `/fork`, and resume retain their existing semantics. Workers do not append their raw conversations to the parent; dispatch continues to return the normal sealed worker result.
+The run ends with `worker_context_exhausted` when that is not enough, when the first request is already too large, or
+when `context.compaction.auto` or `context.workingSet.enabled` is off. PanCode retries it once on a route with a larger
+window. Otherwise split the task or choose a model with a larger window. A server that reports no window is not checked;
+its own overflow error is retried once with a smaller request. Usually a worker reports before this point, see
+[Handback and answer budgets](../guide/fleet-dispatch.md#handback-and-answer-budgets).
 
-## Prefix sharing and cache-preserving forks
+## A worker's settings and output token limit
 
-Two wire-layout rules preserve prompt-cache prefixes for forked and parallel sibling workers:
-
-- **Sibling fork prefix ordering:** In `src/engine/worker-run/finish.ts` (`promptMessagesForWorker`), a forked worker closes the inherited conversation with the fork boundary, places shared dynamic context messages next, and places its own per-worker assignment last. `sharedPrefixSignature` in `src/domains/dispatch/worker-dynamic-prompt.ts` hashes the system prompt, the contiguous shared dynamic prefix before the per-member agent board, and any fork seed hash (with a stagger floor of `1,024` estimated tokens, `WORKER_PREFIX_STAGGER_FLOOR_TOKENS`) so parallel sibling batches warm the shared prefix on the first member before followers fire.
-- **Cache-preserving subagent fork:** When a native `fork` dispatch runs on a content-addressed wire-controlled HTTP API (`anthropic-messages`, `openai-completions`, `google-generative-ai`, `google-vertex`) and the worker's resolved route matches the parent's `modelApi`, `wireModelId`, and `connectionId` (when present) with tool support enabled, `resolveCachePreservingForkPrefix` in `src/engine/worker-run/spec.ts` (mirrored in `src/domains/dispatch/attempt-spawn.ts`) admits parent-prefix replay. The parent prefix is captured in `src/session-control/chat-loop/session-commands.ts` and attached during seed selection in `src/domains/context/worker/select.ts`. Session-routed OpenAI `prompt_cache_key` APIs (`openai-responses`, `openai-codex-responses`) and `copilot-sdk` are excluded because empirical measurement showed Turn 1 cache misses or prefill regressions on those routes. When active, the worker replays the parent's `systemPrompt`, `pinnedPrefix`, `tools`, and `inheritedMessages` byte-identically, carries a concise worker role delta and its assignment in the trailing user message (`src/engine/worker-run/finish.ts`), and strictly enforces the worker's own admitted tool registry and refusal guard in `src/engine/worker-run/round.ts` (binding unadmitted parent tool declarations to error-returning refusal stubs) and `src/engine/worker-run/result.ts`.
-
-## Context pressure and recovery
-
-Every native worker checks context headroom before each provider request. The estimate includes actual system and tool surfaces and the result-contract reminders the request carries. A request fits when its count is at or under the trigger, the window times `context.compaction.threshold` (lowered when `context.compaction.maxTokens` or the model's higher-priced input tier sits below it), and when that count plus the output reserve at that size fits the window. The reserve comes from `requestOutputReserve` ([output-budget.ts](../../src/engine/apis/output-budget.ts)), the function main-loop admission uses, so a worker on the parent's model and window reserves what the parent's fit check assumed. It is resolved at the request's own size, because a wire-clamped transport reserves less as input grows. The guard, admission and the output clamp size a request on one count: the figure the guard's fit check passed is pinned on the request (`pancodeInputTokens`), the output clamp (`remainingContextMaxTokens`) reads it instead of recounting, and the provider-bound copy is re-anchored at it (`anchorContextAtInputTokens`) so `pi-ai`'s output clamp reads the same figure. A request the guard fitted is therefore never refused for a different count. When a request has no assistant answer to re-anchor on, the fit check uses the transport's own count if that is higher. Automatic eviction runs only when both `context.compaction.auto` and `context.workingSet.enabled` are true; otherwise a request over the ceiling ends the run with `worker_context_exhausted`. An unreported serving window admits the request, and a real overflow then fails with the server's own error. Parent usage is never a sizing anchor for a child; after the worker's first completion, its own provider usage calibrates subsequent estimates.
-
-The first request is never automatically reduced: an oversized fork must be explicitly replaced by a smaller splice. During later requests, the guard preserves the two most recent assistant rounds and all user context, tool errors, mutations, and unknown tools. It may remove older private reasoning when visible assistant content remains, and replace older successful observations of at least 1000 characters from the known read tools (`read`, `grep`, `find`, `ls`, `code_nav`, `web_read`, `web_fetch`, including the same calls made through the gateway) with stable markers. Over the ceiling, one batch evicts down to `context.workingSet.target` of the window, and the rearm band (`context.workingSet.rearmFraction`) holds the next batch until the request has grown by that share of the window since the last one, so a worker at the threshold does not evict again on every round. If the request is short of output room, or still over after the batch, because a worker read several large files in parallel, the guard evicts older reads first, then the protected reads the model has already answered, largest first, with a marker telling it to read a narrower range, and only then the reads it has not answered yet, largest first, as `unseen_overflow` with a recall pointer only; this fit row bypasses the band. When the server rejects a request as too large, the worker earns one retry whose request is projected down to 70 percent of the failed estimate; if eviction cannot reach that target, the run fails with the server's error. Each checkpoint commits at most one eviction record and journals its decision as a `context.fold` event under the run, whose committed stage names `unseen_overflow` or `step_overflow` when the record took such a read, forwarded to the parent on the run's telemetry frame. The original engine history is not rewritten.
-
-Evicted observations are durably stored before replacement under `<stateDir>/context-observations/<runId>/<digest>.json` (`<stateDir>` is PanCode's state directory, `$XDG_STATE_HOME/pancode` on Linux; a worker without a run id writes directly under `context-observations/`), with mode 0600. The daily telemetry retention sweep removes a run's archives once the run ended more than 90 days ago, the run journals' retention; a run that has not ended keeps them, and an archive whose run the ledger no longer names goes once the file itself is that old. Evicted results render the session's working-set marker under a run-local `r<N>` alias, with the archive file as its `offload` pointer. The worker numbers its aliases above the parent's: the seed's provenance carries `recallAliasFloor`, the parent's alias mark across every branch of its file, and `inheritedMarkers`, the parent markers the seed still renders. A seed without those fields takes the largest alias in its marker text as the floor. Native `context(scope="recall")` discovers only this run's evicted observations. Passing an alias retrieves the exact persisted result through the existing bounded observation envelope. The run-local allowlist rejects another worker's refs and arbitrary paths; an alias at or under the floor returns `not_in_stream`, naming parent history the run cannot recall. Stored bytes are digest-checked on recall. Recall does not count as rereading or validating the current source. Workers without an admitted context tool can use the marker's file through their admitted read tool.
-
-A worker dispatched with a role hands back before this point: at its role's share of the usable window (70 percent, 85 percent for a builder) its tools lock and its next round writes the result from what it holds ([Handback and answer budgets](../guide/fleet-dispatch.md#handback-and-answer-budgets)). If protected context still cannot fit, the worker ends with `worker_context_exhausted`. Dispatch classifies that as deterministic and never retries it unchanged; like a provider context overflow it earns one retry onto an eligible route whose window is strictly larger, and a retry that exhausts again is final. Backend token counts can differ from structural estimates; the guard is conservative headroom management, not a promise that every provider tokenizer or oversized individual tool response will fit.
+A worker reads the settings files for its own working directory. A change you made for this session only does not reach
+it, and an untrusted project's settings are ignored. `chat.maxOutputTokens` therefore comes from
+`.pancode/settings.local.yaml`, then `.pancode/settings.yaml`, then your `settings.yaml`. At `0`, the default, the model
+profile's recommendation applies, then the model's own limit, then 32768; the recommendation takes at most half of the
+served window. The result is cut to the model's limit and the room left in the window. Workers on Claude Code, other
+CLIs and ACP agents ignore the setting.
 
 ## Council briefings
 
-A council seat or judge receives its briefing as typed parts: framing (what the seat is for), the original briefing as the task, and one evidence part per peer answer or failure. The whole briefing is capped at 8 KiB (`COUNCIL_BRIEFING_MAX_BYTES` in [dispatch-council.ts](../../src/tools/dispatch-council.ts)), the cap applies from round 1, and it is in bytes, never derived from the recipient's token window. When the parts overflow, `buildBriefing` ([briefing.ts](../../src/domains/context/fold/briefing.ts)) fills them in a fixed order: framing in full, then each evidence part's label or failure status and an excerpt of at least 512 bytes, then the task, which yields to the unsent evidence down to half of what is left, then the rest shared fairly across the evidence bodies, then any remainder to the task. A peer is never dropped. A shortened body keeps its head and its tail around the notice `[pancode: <omitted> of <total> bytes omitted from this excerpt]`, which also names the peer's result object (`read output.text in <path> for the whole answer`) when it exists. The judge's task travels in its own task field, so only the seats' answers count against its cap. Each briefing the cap shortened is journaled as a `context.briefing_clipped` event naming the run, its role (`member` or `synthesis`), the council group, the round, the cap, the bytes sent and each shortened part.
-
-## Evidence and compatibility
-
-Non-isolated requests record context mode, parent session/leaf/workspace, snapshot digest, selected-content digest, estimated tokens, bytes, selected refs, omitted messages, the excluded unfinished tail, and excluded interrupted responses. The resolved plan displays the selection's digest and size; the run envelope and the run's result carry the provenance under `workerContext`. The run's `run.settled` record keeps its hash and the context-provenance verdict, so the run's seal covers them, and context provenance remains separate from independent validation evidence.
-
-The host persists the selected seed at `<stateDir>/context-seeds/<contentHash>.json`, using mode 0600 and durable writes. These are exact historical artifacts with the same sensitivity as session history; the daily telemetry retention sweep removes a seed once it is older than 90 days and no ledger run that has not ended, or ended within those 90 days, names it. Native seeds are self-contained over the wire, including for remote workers. Their metadata and contents are validated before model use and are covered by the existing whole-spec attestation.
-
-The native worker reads spec version **12** (`WORKER_SPEC_VERSION` in [spec-contract.ts](../../src/lib/worker-wire/spec-contract.ts)). Any other version is refused; the worker exits `2` before model use. ACP and other runtime adapters receive bounded splice text but do not implement native history forking or PanCode's native pressure/recall loop.
-
-A dispatched worker starts no extension runtime of its own. It never receives an extension's runtime tools, promoted ones included, so a hook's `require_tool` naming one is dropped for a worker's call ([extension-runtime-hooks.ts](../../src/entry/extension-runtime-hooks.ts)). Pinned context blocks are the main session's alone ([pinned-context.ts](../../src/domains/extensions/pinned-context.ts)): a worker's request never carries one, and a `pin_context` effect from a hook on a worker's call is not applied, with one session notice per extension.
-
-No extra LLM request is needed for capture or selection. Optional splice budgeting uses additive size estimates and one final serialization, rather than serializing the growing packet for every candidate. Stable projections help repeated requests retain an unchanged prefix. Cache reuse depends on the worker system prompt, tool surface, model, and provider cache policy.
-
-## A worker's output token limit
-
-A worker is a separate process. It does not inherit the parent session's live
-settings; it reads layered settings from disk for its own working directory
-(`startWorkerRun`, [worker-runtime.ts](../../src/engine/worker-runtime.ts)). An unsaved `/settings` or
-`/model` override in the parent session therefore does not reach it. Those
-resolved settings also govern the worker's observation caps, guardrails, and working-set
-eviction, not just its output cap. The dispatcher also carries the operator's configured
-model ids and a settings fingerprint on the spec, so the worker protects the same resident
-models and the orchestrator can refuse a peer admitted under other settings. External vendor runtimes, such as Claude CLI
-or Antigravity delegation, return before this native path and are not governed by
-the native request adapter at all.
-
-Precedence for `chat.maxOutputTokens`, highest first: `.pancode/settings.local.yaml`,
-`.pancode/settings.yaml`, the user `settings.yaml`, then the compiled default.
-**The compiled default is `0`** ([defaults.ts](../../src/core/defaults.ts)), which is not a token
-count. `0` means no configured budget. The requested output then comes from the model
-profile's recommended output tokens, bounded to half of the served window, then from the
-resolved model's advertised output limit, and finally from the product floor of 32768 tokens
-when the model advertises neither.
-
-Both project layers are gated on workspace trust ([workspace-trust.ts](../../src/core/workspace-trust.ts)).
-An untrusted project, a project whose configuration changed after trust was
-recorded, or a malformed settings file all drop the project layers and fall back
-to user settings or the compiled default. This is why a worker can legitimately
-run with a different cap than the project file appears to ask for.
-
-Whatever the resolved number is, it is a request, not a promise. `remainingContextMaxTokens`
-([output-budget.ts](../../src/engine/apis/output-budget.ts)) clamps it to the model's advertised output
-limit and to the remaining context window, and each provider then maps the budget
-onto its own wire contract. On the OpenAI-compatible LiteLLM path,
-`reasoning_effort` is forwarded under `allowed_openai_params` when the model and runtime
-resolve a controlled thinking effort ([openai-completions.ts](../../src/engine/apis/openai-completions.ts)); that is a LiteLLM
-compatibility allowance and not a universal provider contract. A per-response cap
-also caps one response, not a task: it does not bound total task tokens or
-guarantee the task finishes.
+Each council member and judge gets at most 8 KiB of briefing. When the peers' answers do not fit, each is shortened,
+never dropped, and says `[pancode: <omitted> of <total> bytes omitted from this excerpt]`. Source:
+`src/tools/dispatch-council.ts`.
 
 ## Sister repositories
 
-A run's rules come from the repository that owns its files, never from the directory the session started in. The owning repository is the nearest ancestor of the run's `cwd` with a `.git` entry ([project-root.ts](../../src/core/project-root.ts)); a linked worktree is the same repository as its main checkout. A run is in another repository when that root differs from the root owning the session's working directory, which every session uses as its process directory. A clone or submodule nested inside the session's repository counts as another, and so does a task worktree made from it. Outside the session's tree, the one run admitted is the read-only Scout on an [external checkout](dispatch-typed-intent.md#67-external-scout-read); mutating work there is not admitted, and when it is, it takes the same path. Any worker whose `cwd` stays in the session's tree may also name absolute `read_roots` outside it: each directory goes through operator approval, the worker reads it and never writes it, and its `cwd` does not move ([scout-workspace.ts](../../src/domains/dispatch/scout-workspace.ts)).
+A worker follows the rules of the repository that owns its files, which is the nearest parent directory with a `.git`
+entry. Linked worktrees count as the same repository; nested clones and submodules are separate ones.
 
-- **One repository per task.** Dispatch collects the task's `cwd` and its relative `read_roots`, `write_roots`, `relevant_paths` and `expected_outputs`. A task whose paths fall in two repositories, such as a nested checkout and its parent, is refused with `task_spans_repositories: Use one repository per task; all declared paths must stay inside it.`, naming both roots and telling the coordinator to dispatch one task per repository with that repository as `cwd` ([scout-workspace.ts](../../src/domains/dispatch/scout-workspace.ts)).
-- **That repository's rules only.** An external Scout gets that checkout's handbook as bounded project context, though Scout's own tier is `none`, because orientation in an unfamiliar repository is where its rules help most. Nothing of the session's handbook, project rules or path-scoped rules crosses over, and the run's project customization is operator-only whether or not that repository is trusted: its `.pancode/rules` and project `profile.yaml` never enter. A worker in the session's own repository loads `.pancode/rules` from its `cwd` as usual. The user profile in the config directory still applies, since it is about the person, not the project.
-- **Trust.** Another repository's handbook is prompt text from a project the operator did not open. When its `handbook` surface is approved in that repository (`pancode config trust handbook`, run there; see [Safety model](safety-model.md)), the worker gets the handbook as in its own session. Until then it gets only the rules that repository's tree verifies (cited paths and scripts exist, checker ids resolve, no tree fact contradicts them), under their own headings, plus the rules its checkers declare. The uncheckable rest is left out and counted, and a run that can write raises a `sister_handbook_untrusted` scope notice, once per turn and repository, naming the count and the trust command. A repository with no handbook contributes nothing yet ([sister-repository.ts](../../src/domains/context/sister-repository.ts)).
-- **The main agent.** When the session's `read`, `write`, `edit`, `ls`, `find` or `grep` call names a path in another repository, the tool result gains one reminder, `Rules of <name>, compiled from <files>`, holding that repository's invariants under the same trust filter. It is at most 1,500 characters, whole rules only, with the rest named by file. It comes once per repository in each session, and again in that session only when the compile changes. Before the first compile lands the tool result carries none. It rides on the tool result rather than the system prompt, so the session's own handbook and cached prompt prefix stay as they are ([sister-repository-reminder.ts](../../src/domains/middleware/sister-repository-reminder.ts)).
-- **State.** The compile and its verification ledger live under the state root in `handbooks/<key>/`, keyed by the repository's real path. For an untrusted handbook, dispatch and the tool-result reminder only read that cache; a trusted handbook is read as approved, with no refresh. A refresh runs in the background: it asks Git for the commit and lists the tree asynchronously, under deadlines, and verifies the rules on a worker thread, at most two repositories at a time. It recompiles only when that repository's commit, handbook bytes or trust change. Every directory of the repository shares one compile. Stopping the session kills the refresh's Git calls and its worker, leaving the last compile. Until the refresh lands, the last compile is served. A run that finds no compile at all gets none of that repository's handbook rules, and one that can write raises a `sister_handbook_pending` scope notice; later runs receive the compile. PanCode writes nothing into a repository the operator did not start it in.
+- **One repository per task.** Paths in two repositories refuse the task with `task_spans_repositories`. Dispatch one task
+  per repository with that repository as `cwd`.
+- **Only that repository's handbook.** Nothing of the session's handbook or project rules crosses over, and the other
+  repository's `.pancode/rules` and `profile.yaml` stay out. Your user profile still applies.
+- **Trust.** Until you run `pancode config trust handbook` in that repository, the worker gets only the rules its tree
+  confirms, such as those whose cited paths and scripts exist. The notice `sister_handbook_untrusted` counts the rest;
+  `sister_handbook_pending` means the check has not finished, so this run gets none.
+- **The main agent.** Its first file call in another repository adds a reminder of at most 1,500 characters with that
+  repository's invariants to the result.
+
+PanCode writes nothing into the other repository. Its compiled rules are in `<stateDir>/handbooks/`. Source:
+`src/domains/context/sister-repository.ts`.
