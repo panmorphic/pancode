@@ -75,7 +75,7 @@ export function createChatLoopContinuity(
 				note: accepted.note,
 				handoffId: "pending",
 				commitId: "pending",
-				originSessionId: view.sessionId ?? "",
+				originSessionId: deps.session?.current()?.id ?? "",
 				phase: "prepared",
 				authority: "execution",
 			});

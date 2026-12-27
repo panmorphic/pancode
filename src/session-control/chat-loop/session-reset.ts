@@ -116,9 +116,6 @@ export function createChatLoopSessionReset(
 			state.replayedContextMessages = replayMessages ? [...replayMessages] : [];
 			state.continuityAtMs = continuityRenderTime(replayMessages) ?? null;
 			if (state.runtime) replaceEngineMessages(state.runtime.agent, [...state.replayedContextMessages]);
-			// The incoming leaf is the advisory branch identity for the new session.
-			// Ordinary appends advance `state.lastTurnId` from here without re-arming
-			// an advisory; arriving here at all is the navigation that does.
 			context.resetForSession(leafTurnId);
 			state.nextRequestNavigation += 1;
 			state.nextRequestPrepared =

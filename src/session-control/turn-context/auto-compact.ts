@@ -825,7 +825,6 @@ export function createTurnContextAutoCompact(
 		bindProviderCompaction,
 		classifyCall,
 		deps,
-		liveBudgetInput,
 		liveContextEstimate,
 		observeHistory,
 		routeCompaction,
@@ -1174,10 +1173,6 @@ export function createTurnContextAutoCompact(
 		const rememberEmptyAutomaticAttempt = (): void => {
 			if (force || preSummaryStageActed || !attemptKey) return;
 			shared.emptyAutoCompactContextKey = attemptKey;
-			// The reducer was actually asked and found nothing. Record the request
-			// it was asked about, so the pressure policy can suppress a repeat
-			// advisory for that exact request and no other.
-			shared.noUsefulCutBasisKey = liveBudgetInput(pendingUserText).reductionBasisKey;
 		};
 
 		ensureOperationOpen();
