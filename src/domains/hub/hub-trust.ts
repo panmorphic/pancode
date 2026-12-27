@@ -430,6 +430,7 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			const parsed = parseYaml(Buffer.from(indexBytes).toString("utf8")) as unknown;
 			const validated = validateHubCatalog(parsed, HUB_INDEX_ASSET, {
 				mode: "remote",
+				dropBadRows: true,
 				bytes: indexBytes,
 				...(floor
 					? {
@@ -650,14 +651,13 @@ export function remoteIndexRows(
 			parsedIndex = { sha256: state.indexSha256, value: parseYaml(bytes.toString("utf8")) };
 		const validated = validateHubCatalog(parsedIndex.value, file, {
 			mode: "remote",
+			dropBadRows: true,
 			packsRoot: options.packsRoot,
 			bytes,
 			baseline: { revoked: state.revoked, label: `verified sequence ${state.indexSequence}` },
 		});
-		if (!validated.ok) {
-			diagnostics.push(...validated.diagnostics);
-			return { rows: [], status: "damaged", state };
-		}
+		diagnostics.push(...validated.diagnostics);
+		if (!validated.ok) return { rows: [], status: "damaged", state };
 		return { rows: validated.entries, status: "current", state };
 	} catch (err) {
 		diagnostics.push(`The hub remote index unreadable: ${err instanceof Error ? err.message : String(err)}`);
