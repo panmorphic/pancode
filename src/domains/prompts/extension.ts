@@ -503,10 +503,8 @@ export function createPromptsBundle(
 			const omittedScopedRules = sources.rules.filter(
 				(rule) => rule.enabled && rule.paths !== undefined && rule.paths.length > 0 && !activeRuleSet.has(rule.id),
 			);
-			const profile = config()?.get().prompts?.profile;
 			const compiled = compileWorker(table, {
 				...workerInputs,
-				...(profile === "v2" && workerInputs.promptProfile === undefined ? { promptProfile: "v2" as const } : {}),
 				additionalFragments: [...pancodeRepoAwarenessFragments(cwd), ...customization.fragments],
 			});
 			return {

@@ -598,11 +598,11 @@ Inside a container, bubblewrap must be installed in the image, and the container
 
 ### Prompts
 
-`prompts.profile` selects the main agent's system prompt text: `v1` is the current text, `v2` an experimental leaner text. Workers follow it for their operating contract.
+`prompts.profile` selects the main agent's system prompt text: `v2` is the default, leaner text and `v1` the longer text before it. Workers follow it for their operating contract.
 
 | Key | Default | When it applies |
 | --- | --- | --- |
-| `prompts.profile` | `v1` | next turn |
+| `prompts.profile` | `v2` | next turn |
 
 ### Model tiers
 
