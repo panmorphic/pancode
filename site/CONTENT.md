@@ -47,22 +47,25 @@ Docs and Tutorials hold what shipped, opt-in and beta features included. If a
 reader can turn it on at the stated version and it does what the page says, it
 belongs there, and the page states what turns it on and its limits.
 
-Research is the builder's door. It holds
-five subsystem pages, registered first in `content/research.json` in this
-order: Drivers, Memory, Scheduling, Protection, Accounting. The overview's
+Research is the builder's door. It has five topics, one per subsystem: Drivers,
+Memory, Scheduling, Protection, Accounting. Each topic has one subsystem page,
+and `content/research.json` holds the order in which the front lists all
+articles. The overview's
 chapters name the same five in task words (Route, Remember, Delegate,
 Contain, Verify); the subsystem names belong to Research. A subsystem page
 opens with the design and a source map: each mechanism, the `src/` files that
 hold it, whether it is on by default, and the setting that turns it off. Name
 only mechanisms confirmed in source, state the tree or release they were read
-from, and list the limits the source shows. Open-question pages follow the
-subsystem pages, and each one's `category` names the subsystem it belongs to.
+from, and list the limits the source shows. The `category` of every article
+names its topic.
 
 The research index opens with the thesis: the harness is a systems problem, and
-PanCode is systems software for coding agents. Each subsystem row shows that
-subsystem's question, from `question` in `content/research.json`. The
-last section holds two ways to take part, extending PanCode and sharing a study
-or a replication, and the address to ask at. It invites no partnership.
+PanCode is systems software for coding agents. An article's title is its
+question, and its entry in `content/research.json` adds the `finding` shown
+below it and the `state`: works, planned or open. A planned study also names
+what changes and what is counted. The last section holds two ways to take part,
+extending PanCode and sharing a study or a replication, and the address to ask
+at. It invites no partnership.
 
 Pages live in `content/research/` and `content/research.json` has the same
 shape as `content/tutorials.json`. Every research page is an invitation to

@@ -63,7 +63,7 @@ gh attestation verify pancode-<version>-linux-x64.tar.gz --repo panmorphic/panco
 ```
 
 A few files download on first use, such as the readers of the `data` tool for HDF5, NetCDF-4 and Parquet. How to put them
-in place offline is under first-use downloads in [Installation and lifecycle](installation-and-lifecycle.md).
+in place offline is under [First-use downloads](installation-and-lifecycle.md#first-use-downloads-and-air-gapped-hosts).
 
 ## Proxy: https_proxy and NO_PROXY
 

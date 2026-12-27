@@ -481,7 +481,7 @@ These shape the work. Most may also be set per task, where they override the bat
 | --- | --- |
 | `agent` | Recipe id or ACP peer id. When it is left out, the [job table](fleet-dispatch.md#job-table-and-the-reviewer-recipe) picks one. |
 | `route`, `host` | A target or a fallback list. Routes are `connection[/model][:thinking]`, `acp:<peerId>`, `main` or `off`. This is how a one-off model request runs, without changing settings. |
-| `intent` | `{read_roots, write_roots, relevant_paths, expected_outputs, verification}`, at most 32 paths each. `verification` is up to 8 `{check, timeout_ms}` with ids [`verify`](#verify-run-declared-verification-checks) can run; an unknown id or a shell command is refused. Parallel tasks need separate `write_roots`. See [typed dispatch intent](../architecture/dispatch-typed-intent.md), also for reading outside the workspace. |
+| `intent` | `{read_roots, write_roots, relevant_paths, expected_outputs, verification}`, at most 32 paths each. `verification` is up to 8 `{check, timeout_ms}` with ids [`verify`](#verify-run-declared-verification-checks) can run; an unknown id or a shell command is refused. Parallel tasks need separate `write_roots`. See [typed dispatch intent](../architecture/dispatch-typed-intent.md) and [granted read roots](../architecture/dispatch-typed-intent.md#granted-read-roots), also for reading outside the workspace. |
 | `gate` | One check id, short for `intent.verification`. Not both. |
 | `briefing` | Background for the worker, not instructions; at most 12,000 bytes. |
 | `context` | Parent history: `isolated` (default), `fork` (all) or `splice` (chosen `paths` or `refs`). |
