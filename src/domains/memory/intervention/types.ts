@@ -11,7 +11,6 @@ import type {
 	MemoryRestorationOffer,
 	SuccessfulMemoryContextCommit,
 } from "../commit-state.js";
-import type { MemoryObservationCommands } from "../contract.js";
 import type { KeptLesson } from "../lesson-projection.js";
 import type { TaskMemoryTelemetrySink, TaskMemoryTelemetryTrigger } from "../memory-events.js";
 import type { MemoryNoteArgs, MemoryNoteEvidence } from "../notes.js";
@@ -240,7 +239,6 @@ export interface MemoryPromptedStepResult extends TaskMemoryPolicyResult {
 }
 
 export interface MemoryInterventionRegistration extends MiddlewareHookRegistration {
-	readonly observations?: MemoryObservationCommands;
 	captureMemoryAuthority(): { scope: MemoryCommitScope; stamp: MemoryContentStamp } | null;
 	bindCommitScope(scope: MemoryCommitScope): void;
 	notifyContextCommitted(input: SuccessfulMemoryContextCommit): MemoryCommitVerdict | undefined;

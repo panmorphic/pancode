@@ -430,79 +430,21 @@ what each concerns, whether the main prompt carries it (`off` while memory is
 off), its evidence and its track record. Task memory, review candidates and diagnostics occupy separate
 tabs. Opening the view does not activate memory (`src/interactive/memory-overlay.ts`).
 
-## Prepare observation notes for compaction
+## Reuse repeated tool results and search them
 
 `context.memory.surfaces.observe` defaults to `off`. Setting it to `on` while
-`context.memory.enabled` is on lets background memory prepare source-linked
-notes that the compactor can use in place of the history they cover.
-These continuity notes are separate from reusable lessons and preserve source
-references; they do not approve a durable record. Source:
-`src/domains/memory/observations.ts` and `src/domains/memory/runtime.ts`.
+`context.memory.enabled` is on does two things. Neither one calls a model or
+writes a record.
 
-Preparation is sized so a session that never nears compaction pays little:
-
-- It runs only when the next automatic fold would send history to a separate
-  summary request: a separate compaction model, or a chat route whose cached
-  prefix cannot carry the summary. It waits until live context pressure is
-  within 0.15 of the compaction trigger, measured as a share of the trigger
-  (uncalibrated), so a trigger at 0.8 of the window starts it at 0.68. It
-  never runs when automatic compaction is off. When the live budget cannot
-  say, preparation defers with the status reason
-  `pressure-unknown`; only a composition that supplies no fold planner at all
-  runs without the gate. Two committed folds in a row that decline its notes
-  for no gain stop preparation for the session.
-- The observer is called only for a source group of at least the smaller of
-  1,024 and half the source budget (and at least 256) estimated tokens, never
-  for a group whose exact user material leaves no room for smaller notes. Each
-  source revision gets at most two model attempts.
-- Between turns it waits while the intervention owes a turn-boundary step, so a
-  turn-end lesson pass runs first. A preparation call already in flight is not
-  interrupted.
-
-Observer input comes from the session's own messages through a reasoning-free
-projection. Thinking blocks and provider signature fields never reach the
-observer, and a payload shape the projection cannot carry exactly leaves its
-unit uncovered (`src/domains/session/message-projection.ts`).
-
-The observer answers with one JSON envelope of notes. A note that cites a
-source reference the host did not supply, or that the host cannot read, is
-dropped and the others stand. A `supersedes` link that resolves to no note is
-removed without dropping its note. A batch with no acceptable note is refused.
-The host repairs one missing final brace after the notes array. When the
-answer wraps the envelope in a closed reasoning block (`<think>` and similar),
-a markdown fence or surrounding prose, the host reads the first JSON object
-that carries a `notes` array and discards the rest. An answer cut off inside
-an unclosed reasoning block, or with no such object, is refused, as is any
-other malformed envelope.
-
-When prepared notes outgrow the journal budget, a reflection consolidates a run
-of adjacent batches. It asks for at most 8 notes whose `supersedes` lists
-account for every input note. A constraint, unresolved item or attempt that no
-output note represents is carried forward verbatim. The reflection is refused
-when that would exceed 16 notes or when the result is not smaller than its
-inputs, and its inputs are deleted only after the reflection is written.
-
-At compaction, memory receives the raw ledger slice the cut selected and
-offers whole prepared batches that lie inside it. Uncovered units are
-serialized from the same working-set projection the ordinary summary uses. The
-compactor uses the offer only when the whole substituted summarizer request
-fits the model's window and is smaller than the ordinary request; otherwise it
-summarizes the ordinary history. When the main route can summarize inside its
-cached request prefix more cheaply than the portable requests, and that live
-call succeeds, the offer is declined as `live-prefix-cheaper` and no
-`offer-used` event is recorded; if the live call fails, the portable request
-carries the offer (`src/domains/memory/compaction/compact.ts`).
-Lifecycle events such as `batch-ready`, `notes-rejected`, `offer-declined` and
-`offer-used`, which records `originalInputTokens` and `substitutedInputTokens`,
-are journaled as `memory.observation_recorded` records in the session's
-telemetry journal without note or message text.
-
-Each session keeps at most 64 artifacts under
-`<stateDir>/memory/observations/<sessionId>/`. When the directory is full,
-unreadable files go first, then batches prepared against another checkpoint or
-branch anchor, then batches a reflection replaced
-(`src/domains/memory/observation-store.ts`). The daily retention sweep removes
-the observations of sessions that no longer exist.
+- When compaction sends history to a separate summary request, a successful
+  `read`, `grep`, `find`, `bash` or `verify` call that repeats an earlier one
+  with the identical arguments and result is sent as a one-line stub naming
+  the first. The stubs are used only when they make the request shorter
+  (`src/domains/memory/compaction/summary-input.ts`). The session ledger keeps
+  every result in full.
+- `memory_recall` also searches the tool calls made since the last checkpoint,
+  with the room its lessons and task memory leave
+  (`src/domains/memory/observation-evidence.ts`).
 
 ## Paper mapping and PanCode constraints
 
@@ -589,7 +531,7 @@ Each memory surface has one switch under `context.memory.surfaces`. A change app
 | `context.memory.surfaces.correct` | `model` | `rules`, `model` | In-session correction after repeated failures. `rules` keeps the repeated-failure annotation and makes no model call. `model` adds a model step on two consecutive tool errors or a loop signal. |
 | `context.memory.surfaces.bank` | `model` | `rules`, `model` | Task-bank maintenance. `rules` writes procedural entries from failures and knowledge from your statements. `model` adds a model step every `context.memory.cadenceToolCalls` tools once a fold is near. |
 | `context.memory.surfaces.history` | `off` | `off`, `on` | Opt-in idle Look back (requires `context.memory.enabled: true`). Reads only future closed operator-started conversations opted in and confirmed at close via `meta.json`, skipping older, restricted, headless, and agent-launched sessions with zero transcript reads. `pancode memory consolidate` tidies the store without a model call either way. |
-| `context.memory.surfaces.observe` | `off` | `off`, `on` | Preparing observation notes for a predicted compaction. |
+| `context.memory.surfaces.observe` | `off` | `off`, `on` | Stubbing repeated tool results in a compaction request and searching session tool evidence. See [Reuse repeated tool results and search them](#reuse-repeated-tool-results-and-search-them). |
 
 ## Trigger semantics
 
