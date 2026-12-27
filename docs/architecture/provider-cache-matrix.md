@@ -1,4 +1,4 @@
-# Prompt cache: what PanCode sends, retention, keepalive and prewarm
+# Prompt cache: retention, keepalive and prewarm
 
 PanCode keeps the start of each request the same from turn to turn so that the server can reuse it. Prices, minimum lengths
 and lifetimes are the provider's: see [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
@@ -18,7 +18,7 @@ The first of these that is set decides how long a provider is asked to keep the 
 
 `none` also turns the keepalive and prewarm off. Source: `effectiveCacheRetention` in `src/engine/provider-diagnostics.ts`.
 
-## What PanCode sends to each API for the prompt cache
+## What each API gets for the prompt cache
 
 The compiled prompt begins with a part that is the same in every project. Where the API allows, PanCode marks its end, so a
 changed handbook or memory still reuses the first part and the tools.

@@ -1,4 +1,4 @@
-# Pi libraries: what PanCode uses, where, and how to upgrade them
+# Pi libraries: which files use them and how to upgrade
 
 PanCode uses two Pi libraries: `@earendil-works/pi-ai` for the provider adapters and the model catalog, and
 `@earendil-works/pi-tui` for terminal rendering. The agent loop, sessions, compaction, tools, permissions and the fleet are
@@ -30,7 +30,7 @@ Only files under `src/engine/`, for types as well. All other code uses what the 
 - The Claude Agent SDK and the Copilot SDK are not in the package; PanCode installs them on request.
 - `docs/pi-surface.json` records the declarations of the Pi exports PanCode uses, for comparison on an upgrade.
 
-## What does Pi do, and what does PanCode do?
+## What Pi does and what the harness does
 
 | Topic | Pi | PanCode |
 | --- | --- | --- |
