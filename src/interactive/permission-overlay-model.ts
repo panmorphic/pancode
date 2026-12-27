@@ -5,24 +5,22 @@
  */
 
 import {
-	BROWSER_ATTACH_RULE_ID,
-	BROWSER_OUTWARD_HOST_RULE_ID,
-	BROWSER_PROVISION_RULE_ID,
-	SESSION_CODE_CONSENT_RULE_ID,
-	SHELL_EGRESS_RULE_ID,
-	STANDING_GRANT_RULE_IDS,
+	type ApprovalAnswer,
+	lastingApproval,
+	TERMINAL_SURFACE_RULE_ID,
 	workerAuthorityWords,
 } from "../core/views/approval-words.js";
+import { credentialedCallKind } from "../domains/safety/call-consequence.js";
 import {
 	classifyDecisionPresentation,
 	type DecisionPresentation,
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
 import { ESCAPE_SCOPE_OPTION_PREFIX } from "../domains/safety/escape-scope.js";
+import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
-import { approvalRisk, approvalRiskInputs } from "../session-control/permission-history.js";
 import type { IslandRisk } from "./decision-island.js";
-import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
+import { approvedWorkers } from "./dispatch-plan-summary.js";
 import {
 	PERMISSION_STOP_KEY,
 	permissionKeyLabel,
@@ -48,7 +46,22 @@ export function isWorkerWindow(countdown: CardCountdown): countdown is WorkerWin
 
 /** Three-step risk scale: error (escape/destructive/outward/credentials), info (read/sandboxed/previewable workspace write), warning otherwise. */
 export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
-	return approvalRisk(approvalRiskInputs(view));
+	const { actionClass } = view;
+	const ruleId = view.axis.kind === "net" ? view.axis.ruleId : null;
+	if (
+		!["read", "write", "execute", "dispatch"].includes(actionClass) ||
+		view.escapeReason !== undefined ||
+		ruleId === SANDBOX_ESCAPE_RULE_ID ||
+		view.exposure === "outward" ||
+		credentialedCallKind(view.consequence) !== null
+	)
+		return "error";
+	const contained =
+		// A read-class terminal ask still acts on a surface another session or the operator owns.
+		(actionClass === "read" && ruleId !== TERMINAL_SURFACE_RULE_ID) ||
+		(actionClass === "execute" && view.sandboxed === true) ||
+		(actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined);
+	return contained ? "info" : "warning";
 }
 
 export function workerGrantAuthority(view: ApprovalRequestView): string | null {
@@ -58,24 +71,7 @@ export function workerGrantAuthority(view: ApprovalRequestView): string | null {
 }
 
 export function permissionDecisionPresentation(view: ApprovalRequestView): DecisionPresentation {
-	return classifyDecisionPresentation(
-		decisionFactsForPermission({
-			tool: view.tool,
-			actionClass: view.actionClass,
-			axis:
-				view.axis.kind === "net"
-					? { kind: "safety-net", ruleId: view.axis.ruleId }
-					: { kind: "autonomy", level: view.axis.level },
-			origin: view.origin,
-			...(view.exposure !== undefined ? { exposure: view.exposure } : {}),
-			...(view.sandboxed === true ? { sandboxed: true as const } : {}),
-			...(view.reach !== undefined ? { reach: view.reach } : {}),
-			...(view.egressOriginCount !== undefined && view.egressOriginCount > 1
-				? { egressOriginCount: view.egressOriginCount }
-				: {}),
-			workers: approvedWorkers(view),
-		}),
-	);
+	return classifyDecisionPresentation(decisionFactsForPermission({ ...view, workers: approvedWorkers(view) }));
 }
 
 /** Mutating file tools; a card for one without a preview owes the operator a reason. */
@@ -85,28 +81,6 @@ export function isFileMutationTool(tool: string): boolean {
 
 export const STOP_VERB = "deny and end turn";
 
-export function actionConsequence(presentation: DecisionPresentation, id: "deny" | "stop"): string {
-	return presentation.requiredActions.find((action) => action.id === id)?.consequence ?? "";
-}
-
-type PermissionChoiceList = Parameters<typeof choiceRows>[1];
-
-function choiceList(
-	allow: string,
-	deny: string,
-	stop: string | null = "ends the turn",
-	extra: PermissionChoiceList = [],
-): PermissionChoiceList {
-	return [
-		{ key: "Enter", verb: "allow", consequence: allow },
-		...extra,
-		{ key: "Esc", verb: "deny", consequence: deny },
-		...(stop === null
-			? []
-			: [{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stop, tone: "error" as const }]),
-	];
-}
-
 /** Strips the session-option prefix from an escape scope label so the scope words read directly on the card. */
 export function escapeScopeWords(label: string): string {
 	return label.startsWith(ESCAPE_SCOPE_OPTION_PREFIX)
@@ -114,142 +88,32 @@ export function escapeScopeWords(label: string): string {
 		: label;
 }
 
+/** The key and verb each answer has on this card, in the order the rows are drawn. */
+const ANSWER_KEYS: ReadonlyArray<readonly [ApprovalAnswer["id"], key: () => string, verb: string]> = [
+	["allow-once", () => "Enter", "allow"],
+	["allow-session-scope", permissionSessionMenuLabel, "allow for this session"],
+	["reject-once", () => "Esc", "deny"],
+	["reject-and-stop", () => permissionKeyLabel(PERMISSION_STOP_KEY), STOP_VERB],
+];
+
 /**
- * Whether allowing this card keeps authority past the call (keys spec row A): a standing-grant rail or an MCP skill
- * version recorded as approved. Enter then opens a review of that consequence and only `y` there commits. A worker's
- * approval is never remembered (F8), so its card answers in one press.
+ * The card's answers; on a lasting approval Enter reviews and the consequence moves behind the review's `y` (keys spec
+ * row A). With no main turn to end, a worker card's stop would only deny, so it has no row.
  */
-export function reviewsStandingGrant(view: ApprovalRequestView): boolean {
-	if (view.origin.kind === "worker") return false;
-	return (
-		view.artifact?.kind === "mcp-skill" || (view.axis.kind === "net" && STANDING_GRANT_RULE_IDS.has(view.axis.ruleId))
-	);
-}
-
-/** What allowing a reviewed card keeps, in the card's own words, or null when Enter answers this call only. */
-export function standingGrantWords(view: ApprovalRequestView, presentation: DecisionPresentation): string | null {
-	if (!reviewsStandingGrant(view)) return null;
-	return answerChoices(view, presentation).find((choice) => choice.key === "Enter")?.consequence ?? null;
-}
-
-/** The card's answers; on a standing-grant card Enter reviews and the consequence moves behind the review's `y`. */
 export function permissionChoices(
-	view: ApprovalRequestView,
-	presentation: DecisionPresentation,
+	{ answers, tier }: DecisionPresentation,
 	mainTurn?: boolean,
-): PermissionChoiceList {
-	const choices = answerChoices(view, presentation, mainTurn);
-	if (!reviewsStandingGrant(view)) return choices;
-	return choices.map((choice) =>
-		choice.key === "Enter"
-			? { ...choice, verb: "review", consequence: `then ${REVIEW_CONFIRM_KEY}: ${choice.consequence}` }
-			: choice,
-	);
-}
-
-function answerChoices(
-	view: ApprovalRequestView,
-	presentation: DecisionPresentation,
-	mainTurn?: boolean,
-): PermissionChoiceList {
-	// Approving leaves the sandbox as it is: a write outside its roots fails all the same.
-	const runs =
-		view.sandboxed === true ? "runs this one call in the sandbox; outside writes still fail" : "runs this one call";
-	if (presentation.tier === "worker") {
-		// An approval is never remembered, only a denial (F8); stop reaches the worker only when the main turn waits on it.
-		const endsWithTurn = mainTurn !== false && view.origin.kind === "worker" && view.origin.endsWithTurn === true;
-		const stop =
-			mainTurn === false
-				? null
-				: endsWithTurn
-					? "denies it and ends the main turn, which also stops this worker"
-					: mainTurn === undefined
-						? "denies it and ends any main turn; this worker keeps running"
-						: "denies it and ends the main turn; this worker keeps running";
-		return choiceList(
-			`${runs}; an identical call asks again`,
-			"skips it; an identical call in this run is refused without asking",
-			stop,
-		);
-	}
-	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
-		const count = view.egressOriginCount ?? 1;
-		const target = count > 1 ? `these ${count} origins` : "it";
-		return choiceList(
-			`lets sandboxed commands reach ${target} until this session ends or restarts`,
-			`refuses ${target} until this session ends or restarts`,
-		);
-	}
-	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {
-		return choiceList("runs it, and later test runners this session", "skips it; the next test runner asks again");
-	}
-	if (
-		view.axis.kind === "net" &&
-		(view.axis.ruleId === BROWSER_PROVISION_RULE_ID ||
-			view.axis.ruleId === BROWSER_ATTACH_RULE_ID ||
-			view.axis.ruleId === BROWSER_OUTWARD_HOST_RULE_ID)
-	) {
-		return choiceList(
-			"runs it; an install stays, and an attachment or hosts named above last until this session ends",
-			"skips it; nothing is installed, attached or granted",
-		);
-	}
-	if (view.artifact?.kind === "mcp-skill") {
-		return choiceList(
-			"records this skill version as approved and loads it",
-			"skips it; the skill stays listed and unloaded",
-		);
-	}
-	if (view.artifact?.kind === "settings-change") {
-		return choiceList("saves this change to your settings", "skips it; nothing is saved");
-	}
-	if (view.artifact !== undefined) {
-		const plan = view.artifact.kind === "dispatch-plan" ? readDispatchPlan(view.artifact.text) : null;
-		if (plan?.winnerConfirmation !== undefined) {
-			const c = plan.winnerConfirmation;
-			return choiceList(
-				`lands ${c.branch} onto ${c.destination ?? "the current branch"} (${c.mergeMode ?? "merge"})`,
-				`keeps ${c.branch} unmerged`,
-				"denies this land and ends the turn",
-			);
-		}
-		const count = plan?.members.length ?? 0;
-		const firstAgent = plan?.members[0]?.agent;
-		const serial = plan?.topology === "pipeline" || plan?.topology === "sequential";
-		const workers =
-			plan?.topology === "pipeline" && count > 1
-				? firstAgent
-					? `the pipeline (${firstAgent} first)`
-					: "the pipeline"
-				: plan?.topology === "sequential" && count > 1
-					? firstAgent
-						? `the ${count} workers in sequence (${firstAgent} first)`
-						: `the ${count} workers in sequence`
-					: count === 1
-						? "the worker"
-						: count === 2
-							? "both workers"
-							: count > 2
-								? `all ${count} workers`
-								: "every worker in the plan";
-		return choiceList(
-			`starts ${workers}${serial ? "" : " now"}`,
-			"PanCode continues without this dispatch",
-			"denies this call and ends the turn",
-		);
-	}
-	// A sandbox escape's session option names the scope it grants in full (M-7).
-	const sessionGrant: PermissionChoiceList =
-		view.escapeScope === undefined
-			? []
-			: [
-					{
-						key: permissionSessionMenuLabel(),
-						verb: "allow for this session",
-						consequence: `${escapeScopeWords(view.escapeScope.label)}; reruns of these unchanged files run without asking`,
-					},
-				];
-	return choiceList(runs, "skips it", "ends the turn", sessionGrant);
+): Parameters<typeof choiceRows>[1] {
+	const lasting = lastingApproval(answers);
+	return ANSWER_KEYS.flatMap(([id, key, verb]) => {
+		const answer = answers.find((offered) => offered.id === id);
+		const stop = id === "reject-and-stop";
+		if (answer === undefined || (stop && tier === "worker" && mainTurn === false)) return [];
+		const { consequence } = answer;
+		return answer === lasting
+			? [{ key: key(), verb: "review", consequence: `then ${REVIEW_CONFIRM_KEY}: ${consequence}` }]
+			: [{ key: key(), verb, consequence, ...(stop ? { tone: "error" as const } : {}) }];
+	});
 }
 
 /** The task row's value: the operator's words are theirs; a dispatch read-root ask names the dispatched task (CLI-P35). */

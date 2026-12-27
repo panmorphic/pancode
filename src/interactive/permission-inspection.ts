@@ -11,7 +11,7 @@ import { targetRows } from "./island-command.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationPreview, mutationFactsLine } from "./mutation-preview.js";
 import { fitRow, windowRows } from "./overlay-frame.js";
 import { CARD_FACT_ROWS, type CardDesk, verdictRows } from "./permission-card-rows.js";
-import { actionConsequence, permissionDecisionPresentation, taskRowValue } from "./permission-overlay-model.js";
+import { permissionDecisionPresentation, taskRowValue } from "./permission-overlay-model.js";
 import type { Fact, PancodeTheme } from "./theme/index.js";
 import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 
@@ -89,8 +89,6 @@ export function permissionTermsRows(theme: PancodeTheme, view: ApprovalRequestVi
 		...wrapTerm(presentation.authorizationCopy),
 		...wrapTerm(`Consequence: ${presentation.consequenceCopy}`),
 		...wrapTerm(presentation.reversibilityCopy),
-		...wrapTerm(`Deny: ${actionConsequence(presentation, "deny")}`),
-		...wrapTerm(`Stop: ${actionConsequence(presentation, "stop")}`),
 		...wrapTerm("Hard-blocked actions remain blocked."),
 	];
 }
