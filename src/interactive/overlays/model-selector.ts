@@ -755,11 +755,11 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		() => deps.onClose(),
 		{
 			selected: async (connectionId) => {
-				await deps.providers.probeConnection(connectionId);
+				await deps.providers.probeConnection(connectionId, { rereadProfiles: true });
 				return build();
 			},
 			all: async () => {
-				await deps.providers.probeAllLive();
+				await deps.providers.probeAllLive({ rereadProfiles: true });
 				return build();
 			},
 			requestRender: () => tui.requestRender(),
