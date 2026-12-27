@@ -17,7 +17,7 @@ You never call these tools yourself. Ask in plain words, and the agent picks the
 | Read and search the workspace | [`read`](#read-page-through-a-file-with-offset-limit-and-tail), [`grep`](#grep-search-file-contents-with-ripgrep), [`find`](#find-locate-files-and-directories-by-glob-pattern), [`ls`](#ls-list-one-directory), [`count`](#count-words-lines-and-bytes-of-one-file), [`code_nav`](#codenav-navigate-the-codemap) |
 | Change the workspace | [`edit`](#edit-exact-text-replacements-in-one-file), [`write`](#write-create-or-overwrite-a-whole-file), [`bash`](#bash-run-a-shell-command), [`run_script`](#runscript-stream-a-scientific-processing-step-to-disk), [`store`](#store-keep-results-and-datasets-outside-the-working-tree) |
 | Prove something works | [`verify`](#verify-run-declared-verification-checks), [`evidence`](#evidence-inspect-canonical-evidence-and-trust-status), [`limitation`](#limitation-record-what-a-turn-could-not-verify), [`finish`](#finish-declare-how-the-turn-ended) |
-| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`job`](#bounded-main-runner-jobs), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
+| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`job`](#job-and-loop-repeat-a-prompt-poll-a-command-or-wait-for-an-event), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
 | Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memorynote-keep-a-note-for-later-sessions), [`memory_recall`](#memoryrecall-search-task-lesson-and-note-memory), [`scratchpad`](#scratchpad-panoss-per-repository-working-scratchpad) |
 | Look things up | [`gateway`](#gateway-discover-and-call-secondary-capabilities), [`pancode_docs`](#pancodedocs-retrieve-bundled-documentation-through-the-gateway), [`pancode_hub`](#pancodehub-inspect-the-component-catalog-through-the-gateway), [`context`](#context-workspace-skill-activation-and-recall), [`git`](#git-typed-inspection-staging-and-commits), [`data`](#data-inspect-structured-files-through-the-gateway) |
 | Reach outside the machine | [`web_read` and `web_fetch`](#webread-and-webfetch-read-web-pages-or-make-full-http-requests), [`browser`](#browser-drive-a-headless-browser-session), [`credential_present`](#credentialpresent-check-environment-or-file-for-a-credential-key), [`fleet_transfer`](#fleettransfer-copy-files-between-fleet-hosts) |
@@ -220,7 +220,7 @@ PanCode adds a note when an agent keeps reading without acting. A workspace chan
 
 A reread of lines already shown in the turn is allowed and carries `These lines were already shown in this turn; reuse them unless the file changed.`
 
-## Repeated calls: the loop guard and superseded results
+## The loop guard: repeated identical calls are blocked
 
 The loop guard blocks the third identical call: the same tool with the same arguments, within 30 seconds or the last 48 calls of a turn. A write or edit in between starts a new count, so rerunning a check after a change is fine. A gateway call counts as the capability it runs. An extension tool counts only when its manifest declares it `readOnly` or `idempotent`. Sources: [loop-detector.ts](../../src/domains/safety/loop-detector.ts), [loop-guard.ts](../../src/engine/loop-guard.ts).
 
@@ -312,7 +312,7 @@ The result says how the command was confined: `sandboxed: <backend>`, `unconfine
 ### bash timeouts, exit 141 and stopped commands
 
 - **Timeout.** `bash: this command ran past its own <limit> timeout and was stopped.` A headless `--timeout` or worker deadline that ends sooner wins. A test command also says `Validation did not finish.`
-- **Idle.** `safety.limits.bashIdleTimeoutMs` (default 0, off) stops a main-session command that prints nothing and uses under 1% of a CPU core for that long. A loop that only sleeps counts as idle; use [`job`](#bounded-main-runner-jobs) for such waits.
+- **Idle.** `safety.limits.bashIdleTimeoutMs` (default 0, off) stops a main-session command that prints nothing and uses under 1% of a CPU core for that long. A loop that only sleeps counts as idle; use [`job`](#job-and-loop-repeat-a-prompt-poll-a-command-or-wait-for-an-event) for such waits.
 - **Exit 141.** A pipe whose reader closed early, such as `seq 1 100000 | head -1`, returns its output with a SIGPIPE note, not as a failure. It never counts as a passed check.
 - **Steering.** A steer you queue is read after the call ends; `Esc` cancels the call. An urgent message from the session's direct creator stops it with `bash: stopped for urgent creator/operator mail; ...`.
 - **Moved to the background.** On a route with a prompt cache of up to 5 minutes, a long foreground command is moved to the background after 80% of that time and returns `backgroundId`. It keeps its full `timeout_ms`; collect it with `monitor`.
@@ -644,15 +644,15 @@ checks:
 | `tags` | At most 16, `[a-z0-9][a-z0-9._-]*`, 32 bytes each. |
 | `runs` | `command` and `numeric-compare`: a directory whose subdirectories are runs of a sweep. Call `verify(check="<id>/<run>")`; the run's path is appended to the command. Not usable in dispatch verification. |
 | `inputs`, `seed` | `numeric-compare` and `reproduce`: input files, and `{env, value}` set for every run. A changed input fails the check. |
-| `provenance` | `numeric-compare` and `reproduce`: up to 8 commands whose output is recorded, such as a version query. They never fail the check. |
-| `repeat` | `numeric-compare` and `reproduce`: 1 to 5 runs, all judged. `compare: twice` needs at least 2. |
+| `provenance` | `numeric-compare` and `reproduce`: up to 8 commands whose output is recorded, such as a version query, in the result's `report.provenance`. They never fail the check. |
+| `repeat` | `numeric-compare` and `reproduce`: 1 to 5 runs, all judged; the result's `report.repeat` has the failed runs and the spread. `compare: twice` needs at least 2. |
 | `proof` | `command` only: declares a proof's `status`, `goals` and `inputs` ([proof.ts](../../src/tools/verify/proof.ts)). |
 
 A result never proves scientific validity; it says so in `scientificValidity`.
 
 ### Guided catalog authoring
 
-`pancode verifiers` writes the catalog. `author` proposes checks from the build files it finds; `add`, `edit`, `rename` and `remove` change one. Each prints a preview and writes only with `--yes`. `pancode verifiers --help` lists all fields.
+`pancode verifiers` writes the catalog. `author` proposes checks from the build files it finds; `add`, `edit`, `rename` and `remove` change one. Each prints a preview and writes only with `--yes`.
 
 ```text
 pancode verifiers discover
@@ -660,10 +660,16 @@ pancode verifiers author --yes
 pancode verifiers validate
 pancode verifiers dry-run rust-workspace
 pancode verifiers baseline solver-time
+pancode verifiers inspect --json
 pancode verifiers add --id validate-grid --description "Validate the grid" --command '["python","tools/check_grid.py"]' --kind numeric-compare --reference tests/grid.json --tolerance '{"relative":1e-6}' --yes
+pancode verifiers edit validate-grid --timeout 2m --tags grid,numeric --yes
+pancode verifiers rename validate-grid grid-check --yes
+pancode verifiers remove grid-check --yes
 ```
 
-`dry-run` runs the check through `verify`, in its sandbox unless `safety.sandbox` is `off`.
+`dry-run` runs the check through `verify`, in its sandbox unless `safety.sandbox` is `off`. `inspect --json` prints the catalog for a program without argv, paths or diagnostics.
+
+The flags name the catalog fields: `--check-cwd` is `cwd`, `--timeout` takes `30s` or `2m` (default 120s), `--input <path>[=<sha256>]` pins the current file when no hash is given, `--seed NAME=value`, `--budget` with `--budget-relative`, or `--baseline`, `--compare twice`, `--environment worktree|copy`, and `--units` and `--shapes` as JSON. `pancode verifiers --help` lists them all.
 
 ## git: typed inspection, staging and commits
 
@@ -820,7 +826,7 @@ monitor(mode="collect", batch_id="sh-2")
 - `timeout_ms` is at most 600000. A timeout returns `timedOut: true` and leaves the work running.
 - `wait` and `collect` return early with `permissionPending: true` when a worker needs the main agent's decision; answer with [`steer`](#steer-guide-cancel-or-approve-a-running-worker).
 - On a route with a prompt cache of up to 5 minutes, a long wait returns after 80% of that time with `waitSliced: true`; call it again.
-- `scope: "jobs"` with `job_id` reads [jobs](#bounded-main-runner-jobs) instead of runs.
+- `scope: "jobs"` with `job_id` reads [jobs](#job-and-loop-repeat-a-prompt-poll-a-command-or-wait-for-an-event) instead of runs.
 - Runs of another project, and batches of another session, are refused.
 
 ## steer: guide, cancel, or approve a running worker
@@ -1093,7 +1099,7 @@ Asks the model of `routes.vision` a `question` about a PNG, JPEG, GIF or WebP fi
 
 Asks the model of `routes.decide` for a quick judgment; experimental. `filter` scores files, output, capabilities or your own items against one criterion. `questions` asks up to four typed questions over evidence you supply. The answer is advice: check what a filter returns, and use `grep` for behavior inside files. `answered: false` means to go on without it. The opt-in and its limits are in the [System One guide](system-one.md).
 
-## Bounded main-runner jobs
+## job and /loop: repeat a prompt, poll a command or wait for an event
 
 The `job` capability repeats a prompt, polls a command or waits for an MCP event while the session is open. Reach it with `gateway(op="call", capability="job", args=...)`. Source: [job.ts](../../src/tools/job.ts).
 
@@ -1119,12 +1125,13 @@ The `job` capability repeats a prompt, polls a command or waits for an MCP event
 
 ### Repeat a task with /loop and the job tool
 
-`/loop <every> <task>` repeats a task in the terminal. `/loop` lists loops; `/loop status`, `pause`, `resume` and `cancel` control them, and `cancel --now` also stops the current run.
+`/loop <every> <task>` repeats a task in the terminal, as in `/loop 2m --for 1h check the build`; the `job` tool does the same for the agent. `/loop` lists loops; `/loop status`, `pause`, `resume` and `cancel` control them, and `cancel --now` also stops the current run.
 
-- **How often.** Five starts unless `count` or `for_ms` (`--for`) says otherwise. `until_stopped: true` or `--until-stopped` runs until you cancel, a condition matches or the session ends; `chat.loopsUntilStopped: true` makes that the default.
+- **How often.** Five starts unless `count` or `for_ms` (`--for`) says otherwise. `until_stopped: true` or `--until-stopped` runs until you cancel or a condition matches; `chat.loopsUntilStopped: true` makes that the default.
 - **Conditions.** `until` ends a command job on a match. `also` adds up to 7 more `{argv, until}`; all must hold in the same poll. PanCode does not check that every condition you mentioned is in the job.
 - **On a match.** `on_match: "main_turn"` with `follow_up` wakes the main turn; `"notice"` posts a notice.
 - **Time.** A main job's start and a follow-up get one hour each, a command poll 60 seconds, unless `timeout_ms` is set.
+- **After a restart.** Jobs survive a restart, a crash and a switch to another session, but paused. Resume the same session in the same directory, then enter `/loop resume <id>`; missed starts are not made up. `job: owner is not current: <reason>` means the job's session is not the active one.
 - **Failures.** Below `yolo` three infrastructure failures in a row pause the job; at `yolo`, or with `until_stopped`, it waits longer between runs. The session's cost ceiling, the loop guard and permission refusals apply always.
 
 ### Wait on an MCP event
