@@ -63,9 +63,7 @@ interface EngineStreamRequest {
 	context: Parameters<StreamFn>[1];
 	options: Parameters<StreamFn>[2];
 }
-type EngineStreamAdmission =
-	| { block: true; reason: string; modelRouteRefusal?: ModelRouteRefusal }
-	| { block: false; correlationId?: string };
+type EngineStreamAdmission = { block: true; reason: string; modelRouteRefusal?: ModelRouteRefusal } | { block: false };
 
 export type EngineAgentOptions = Omit<AgentOptions, "streamFn"> & {
 	/** Custom request view. Explicit overrides also replace the native hook in tests. */
@@ -102,8 +100,6 @@ export type EngineAgentOptions = Omit<AgentOptions, "streamFn"> & {
 export interface EngineAgentHandle {
 	agent: EngineAgent;
 	state(): AgentState;
-	/** Exact emitted assistant object only. In-memory attribution, never proof of success or durability. */
-	requestCorrelationId(message: AgentMessage): string | undefined;
 }
 
 function batchAwareBeforeToolCall(
@@ -276,8 +272,6 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 	const api = options.initialState?.model?.api;
 	if (deferClientLoad) setTimeout(loadApiClient, API_CLIENT_DELAY_MS, api).unref();
 	else setImmediate(loadApiClient, api).unref();
-	const correlations = new WeakMap<AgentMessage, string>();
-	let activeCorrelationId: string | undefined;
 	const invoke: StreamFn = async (model, context, streamOptions) => {
 		onStreamInvocation?.();
 		streamOptions = {
@@ -344,12 +338,10 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 	};
 	const admit: StreamFn = (model, context, streamOptions) => {
 		if (!beforeStreamRequest) return invoke(model, context, streamOptions);
-		activeCorrelationId = undefined;
 		const request: EngineStreamRequest = { model, context, options: streamOptions };
 		const complete = (admission: EngineStreamAdmission): ReturnType<StreamFn> => {
 			if (streamOptions?.signal?.aborted) return refusedStream(request, "Request aborted before invocation", true);
 			if (admission.block) return refusedStream(request, admission.reason, false, admission.modelRouteRefusal);
-			activeCorrelationId = admission.correlationId;
 			return invoke(model, context, streamOptions);
 		};
 		try {
@@ -404,16 +396,6 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			await settleEngineTerminalTurn(agent.sessionId, normalized);
 		}
 	});
-	if (beforeStreamRequest) {
-		agent.subscribe((event) => {
-			if (event.type === "message_end" && event.message.role === "assistant" && activeCorrelationId !== undefined) {
-				correlations.set(event.message, activeCorrelationId);
-			}
-			if (event.type === "agent_start" || event.type === "turn_end" || event.type === "agent_end") {
-				activeCorrelationId = undefined;
-			}
-		});
-	}
 	// Pi correctly drops aborted assistants at the provider boundary: partial
 	// reasoning and tool calls are not valid provider history. Preserve the
 	// lifecycle fact and visible text as a host record instead, including on
@@ -424,7 +406,6 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 	return {
 		agent,
 		state: () => agent.state,
-		requestCorrelationId: (message) => correlations.get(message),
 	};
 }
 

@@ -112,8 +112,7 @@ function currentOwner(): PancodeSessionOwner {
 
 /**
  * The one ledger format this build writes and reads. A ledger records the
- * working-set kinds (`contextEviction`, `contextRecall`), the durable
- * continuity kinds (`handoffTransaction`, `continuityCommit`) and the
+ * working-set kinds (`contextEviction`, `contextRecall`) and the
  * `pancode.host-insert` and `pancode.step-chain` custom records that carry
  * what the host put into the model's history itself. A build reading another
  * build's format would replay the session as if the state those records hold

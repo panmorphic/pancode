@@ -116,12 +116,6 @@ function isValidCutPoint(entry: SessionEntry): boolean {
 		case "workerRun":
 		case "contextEviction":
 		case "contextRecall":
-		// Transaction bookkeeping is not a place the conversation can be sliced.
-		// A cut landing on a handoff record would put the summary boundary in the
-		// middle of a durable transaction, and the records carry no conversation
-		// text for the retained suffix to be about.
-		case "handoffTransaction":
-		case "continuityCommit":
 			return false;
 	}
 }
@@ -191,7 +185,7 @@ function findToolBatchStart(
 /**
  * Scan backwards from `cutIndex` to fold bookkeeping entries into the suffix
  * rather than summarizing them, stopping before conversational, custom, skill,
- * branch, prior checkpoint, and continuity transaction entries.
+ * branch, and prior checkpoint entries.
  */
 export function widenCutForBookkeeping(
 	entries: ReadonlyArray<SessionEntry>,
@@ -207,20 +201,7 @@ export function widenCutForBookkeeping(
 			prev.kind === "bashExecution" ||
 			prev.kind === "custom" ||
 			prev.kind === "skillActivation" ||
-			prev.kind === "branchSummary" ||
-			// Stop before a continuity record rather than widening onto it. The
-			// widening exists so bookkeeping rides with the retained suffix, but
-			// the cut index also names `firstKeptTurnId`, which becomes the new
-			// summary's structural parent. Parking that on a transaction record
-			// would anchor the summary to a non-message, and `entryBelongsToPath`
-			// resolves a summary through its anchor: on a branched session the
-			// summary would then be filtered off its own active path. Continuity
-			// records ahead of the cut lose nothing by being on the summarized
-			// side, because `serializeConversation` never projects them into the
-			// prompt and the fold reads the full pre-cut ledger rather than the
-			// replay slice.
-			prev.kind === "handoffTransaction" ||
-			prev.kind === "continuityCommit"
+			prev.kind === "branchSummary"
 		) {
 			break;
 		}

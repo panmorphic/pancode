@@ -143,6 +143,7 @@ function estimateSummary(entry: BranchSummaryEntry | CompactionSummaryEntry): nu
 			: ceilChars(entry.summary.length);
 	if (entry.kind !== "compactionSummary") return tokens;
 	if (entry.userContext) tokens += ceilChars(entry.userContext.text.length + 40) + 4;
+	if (entry.selfNote) tokens += ceilChars(entry.selfNote.text.length + 180) + 4;
 	for (const skill of entry.skillContext?.skills ?? []) {
 		if (skill.requestText !== undefined) tokens += ceilChars(skill.requestText.length + 40) + 4;
 		tokens += ceilChars(JSON.stringify(skill.activation).length + 32) + 4;
@@ -183,14 +184,6 @@ export function estimateTokens(entry: SessionEntry): number {
 		// projection accounts for marker cost on the projected messages.
 		case "contextEviction":
 		case "contextRecall":
-		// Continuity bookkeeping. The transaction chain and the commit payload
-		// are never model text, and a carried payload is a copy of facts the
-		// projection already holds: charging every copy would price one accepted
-		// note three times over three summary cycles. The single rendered note
-		// the projection does emit is priced once, by the caller that resolved
-		// it, through `continuityNoteTokens` on `calculateContextTokens`.
-		case "handoffTransaction":
-		case "continuityCommit":
 			return 0;
 	}
 }
@@ -243,27 +236,8 @@ function findLastAssistantUsageIndex(entries: ReadonlyArray<SessionEntry>): numb
  * accurate for sessions whose most recent assistant turn carried real
  * provider usage data.
  */
-/**
- * The continuity note a replay projects, for callers pricing a whole prompt.
- *
- * `tokens` comes from `continuityProjectionTokens`, and `anchorTurnId` is the
- * ledger record that introduced the transaction. Selecting which note gets
- * projected needs session and fork facts a token estimator does not have, so
- * the caller resolves it; a second selection rule here would be free to drift
- * from the fold's.
- */
-export interface ContinuityNoteCost {
-	tokens: number;
-	anchorTurnId: string | null;
-}
-
-export function calculateContextTokens(
-	entries: ReadonlyArray<SessionEntry>,
-	lastUsage?: Usage,
-	continuityNote?: ContinuityNoteCost,
-): number {
+export function calculateContextTokens(entries: ReadonlyArray<SessionEntry>, lastUsage?: Usage): number {
 	const usage = lastUsage ?? getLastAssistantUsage(entries);
-	const noteTokens = continuityNote?.tokens ?? 0;
 	if (usage) {
 		const anchorTokens = usageTotalTokens(usage);
 		const anchorIndex = findLastAssistantUsageIndex(entries);
@@ -272,21 +246,9 @@ export function calculateContextTokens(
 			const entry = entries[i];
 			if (entry) trailing += estimateTokens(entry);
 		}
-		// The anchor is a real provider prompt count. Once a continuation has run
-		// with the note in front of it, that measurement already contains the note,
-		// and adding it again would inflate `tokensBefore` a little more on every
-		// compaction cycle. Only a note introduced *after* the anchored call is new
-		// material. An unlocatable anchor record is treated as new, which
-		// over-counts by one note rather than hiding it.
-		const introducedAt =
-			continuityNote?.anchorTurnId == null
-				? -1
-				: entries.findIndex((entry) => entry.turnId === continuityNote.anchorTurnId);
-		const alreadyMeasured = introducedAt >= 0 && introducedAt <= anchorIndex;
-		return anchorTokens + trailing + (alreadyMeasured ? 0 : noteTokens);
+		return anchorTokens + trailing;
 	}
-	// With no anchor everything is estimated, so the note is always new material.
-	let total = noteTokens;
+	let total = 0;
 	for (const entry of entries) total += estimateTokens(entry);
 	return total;
 }

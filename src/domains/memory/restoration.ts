@@ -12,7 +12,7 @@ export interface MemoryRestorationInput {
 		readonly procedural: readonly Readonly<TaskMemoryEntry>[];
 	};
 	/** Already admitted current state. Only nonblank text suppresses historical status; it is never recopied. */
-	readonly currentState: { readonly kind: "handoff" | "summary"; readonly text: string } | null;
+	readonly currentState: { readonly kind: "summary"; readonly text: string } | null;
 	readonly maxTokens: number;
 	/** Procedural failure entry IDs superseded by a later workspace change, omitted from restoration (276). */
 	readonly staleProceduralIds?: ReadonlySet<string>;

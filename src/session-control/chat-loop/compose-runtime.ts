@@ -6,10 +6,8 @@ import { cacheKeepalivePromptTokens } from "../../engine/cache-keepalive.js";
 import type { MainRequestRecord } from "../../engine/in-prefix-summary.js";
 import type { AgentEvent } from "../../engine/types.js";
 import { requestCursorOf } from "../attempt-receipt.js";
-import type { ContinuityController } from "../continuity-controller.js";
 import type { HostInserts } from "../host-inserts.js";
 import type { createMessagePath } from "../message-path.js";
-import { continuityContextFromSession } from "../model-session-replay.js";
 import type { TurnContext } from "../turn-context.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
 import type { TurnOutcomeCollector } from "../turn-outcome-collector.js";
@@ -26,7 +24,6 @@ export function createChatLoopTurnRuntime(
 	state: ChatLoopCompositionState,
 	modules: {
 		hostInserts: HostInserts;
-		continuity: ContinuityController;
 		queues: ReturnType<typeof createTurnQueues>;
 		persistence: TurnPersistence;
 		context: TurnContext;
@@ -47,17 +44,8 @@ export function createChatLoopTurnRuntime(
 		retrySettings,
 		toolStartTimes,
 	} = loop;
-	const {
-		hostInserts,
-		continuity,
-		queues,
-		persistence,
-		context,
-		middleware,
-		messagePath,
-		outcomeCollector,
-		emitRuntimeEvent,
-	} = modules;
+	const { hostInserts, queues, persistence, context, middleware, messagePath, outcomeCollector, emitRuntimeEvent } =
+		modules;
 	/** `run --max-requests`/`--max-tool-calls`: one count for the life of this loop, which is one headless run. */
 	const runCapCounter = createRunCapCounter();
 	return createTurnRuntime({
@@ -95,7 +83,6 @@ export function createChatLoopTurnRuntime(
 				},
 			);
 		},
-		continuity,
 		hasQueuedSteering: () => queues.hasPendingSteer(),
 		stopAtToolBoundary: (options) => {
 			const stop = state.boundaryStop;
@@ -132,11 +119,7 @@ export function createChatLoopTurnRuntime(
 			outcomeCollector.requestSent(call?.callId ?? null, middleware.requestCarried());
 		},
 		onModelCallSettled: (facts) => messagePath.callSettled(facts),
-		requestCursor: () =>
-			requestCursorOf(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? null, {
-				...continuityContextFromSession(deps.session),
-				...(state.continuityAtMs !== null ? { nowMs: state.continuityAtMs } : {}),
-			}),
+		requestCursor: () => requestCursorOf(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? null),
 		...(deps.admitFlow !== undefined ? { admitFlow: deps.admitFlow } : {}),
 		emit: emitRuntimeEvent,
 		emitNotice,

@@ -6,13 +6,13 @@ import { formatCount } from "../../core/format-time.js";
 import type { ContextActivityPayload, ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
 import { compactionCut } from "../../domains/context/working-set/visible.js";
-import { checkpointContinuityCarry, hostCheckpoint } from "../../domains/memory/compaction/ledger-extract.js";
+import { cutSelfNote, hostCheckpoint } from "../../domains/memory/compaction/ledger-extract.js";
 import { checkpointSkillContext } from "../../domains/memory/compaction/skill-context.js";
 import { type CompactionSummaryEntry, mainSkillContextState } from "../../domains/session/entries.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../compaction-lines.js";
 import { createContextFold, ledgerHoldsCheckpoint } from "../context-fold.js";
-import { buildModelReplayAgentMessagesFromTurns, continuityContextFromSession } from "../model-session-replay.js";
+import { buildModelReplayAgentMessagesFromTurns } from "../model-session-replay.js";
 import type { TurnContext } from "../turn-context.js";
 import {
 	type CompactionLifecycle,
@@ -166,10 +166,7 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 	);
 
 	const runAutoCompact: TurnContext["runAutoCompact"] = (...args) => {
-		if (compaction.reductionInFlight) {
-			if (args[7]) return Promise.reject(new Error("Another context reduction is already in progress."));
-			return compaction.reductionInFlight;
-		}
+		if (compaction.reductionInFlight) return compaction.reductionInFlight;
 		const controller = new AbortController();
 		shared.compactionController = controller;
 		const operationArgs: Parameters<TurnContext["runAutoCompact"]> = [...args];
@@ -246,8 +243,7 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 	 * write it does what a native checkpoint does: the on_compaction hook and
 	 * the compaction lifecycle carry trigger `step`, the entry carries the
 	 * verified skill context, the previous checkpoint's preserved request and
-	 * the continuity payload, which replay puts
-	 * right after the summary, and the memory bridge learns of the commit, so
+	 * the model's own `self_compact` note, and the memory bridge learns of the commit, so
 	 * its restoration rides this turn's tail.
 	 */
 	const runStepCheckpoint: TurnContext["runStepCheckpoint"] = async (agentRuntime, lead, pendingSkillPolicy) => {
@@ -267,8 +263,7 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		);
 		// A native checkpoint keeps a skill turn it cannot carry as raw messages; this one keeps none, so it does not cut.
 		if (skills.protectedStart !== null) return false;
-		const continuity = continuityContextFromSession(deps.session);
-		const continuityCarry = checkpointContinuityCarry({ entries: active, ...continuity });
+		const selfNote = cutSelfNote(active, "");
 		const stepStarted = performance.now();
 		deps.bus?.emit("compaction.started", { trigger: "step", at: Date.now() });
 		const threshold = deps.getSettings().context.compaction?.threshold ?? null;
@@ -281,7 +276,7 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 			parentTurnId: cutCursor,
 			...hostCheckpoint(active, lead, process.cwd()),
 			...(skills.skillContext ? { skillContext: skills.skillContext } : {}),
-			...(continuityCarry === null ? {} : { continuity: continuityCarry }),
+			...(selfNote ? { selfNote } : {}),
 			tokensBefore,
 			firstKeptTurnId: "",
 			messagesSummarized,
@@ -293,7 +288,6 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 			undefined,
 			buildModelReplayAgentMessagesFromTurns([...active, { ...entry, timestamp: new Date().toISOString() }], {
 				activeLeafTurnId: cutCursor,
-				continuity,
 			}),
 		).tokens;
 		const decision = contextFold.beginDecision({ checkpoint: "step", agentRuntime, sessionId });

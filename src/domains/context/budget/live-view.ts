@@ -72,24 +72,6 @@ export interface LiveBudgetReductionProjection {
 	trigger: string;
 }
 
-/**
- * Optional continuity projections. Packet 02 owns the durable records these
- * describe; the producer only carries whatever an injected reader hands it, so
- * this slice implements no persistence and requires no packet 02 record shape.
- */
-export interface LiveBudgetHandoffProjection {
-	id: string;
-	preparedAt: string | null;
-	/** The live revision the note was prepared against, when one was recorded. */
-	sourceRevision: string | null;
-}
-
-export interface LiveBudgetOutcomeProjection {
-	outcome: string;
-	at: string | null;
-	detail: string | null;
-}
-
 export interface LiveBudgetView {
 	/** Opaque and monotonic. Compare for equality; never parse. */
 	revision: string;
@@ -144,8 +126,6 @@ export interface LiveBudgetView {
 	policyRejection: PolicyRejection | null;
 	reduction: ReductionAvailability;
 	lastReduction: LiveBudgetReductionProjection | null;
-	pendingHandoff: LiveBudgetHandoffProjection | null;
-	lastOutcome: LiveBudgetOutcomeProjection | null;
 }
 
 /**
@@ -193,8 +173,6 @@ export interface LiveBudgetInput {
 	/** Incremented by real branch navigation only, never by an ordinary append. */
 	navigationEpoch: number;
 	lastReduction: LiveBudgetReductionProjection | null;
-	pendingHandoff: LiveBudgetHandoffProjection | null;
-	lastOutcome: LiveBudgetOutcomeProjection | null;
 }
 
 export interface LiveBudgetProducer {
@@ -251,9 +229,7 @@ export function resolveLiveBudgetPolicy(
 }
 
 /**
- * Everything whose change makes this a different published view, the optional
- * projections included: a consumer quoting a revision must not find different
- * continuity values under it later. Deliberately excludes `capturedSnapshotId`
+ * Everything whose change makes this a different published view. Deliberately excludes `capturedSnapshotId`
  * (a diagnostic id that moves on every capture) and the advancing ledger leaf,
  * so the revision tracks the request rather than the bookkeeping around it.
  */
@@ -289,8 +265,6 @@ function materialFingerprint(input: LiveBudgetInput): string {
 			input.promptFingerprint,
 			input.toolSignature,
 			input.lastReduction,
-			input.pendingHandoff,
-			input.lastOutcome,
 		]),
 	);
 }
@@ -398,8 +372,6 @@ export function createLiveBudgetProducer(): LiveBudgetProducer {
 				// object it returns and may reuse or mutate it; a published view is
 				// the thing a revision names, and it does not change underneath one.
 				lastReduction: frozenCopy(input.lastReduction),
-				pendingHandoff: frozenCopy(input.pendingHandoff),
-				lastOutcome: frozenCopy(input.lastOutcome),
 			});
 			return view;
 		},

@@ -4,7 +4,7 @@ import { providerCheckpointFromMessage } from "../core/provider-checkpoint-handl
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import type { ContextFoldPayload } from "../core/telemetry/live-events.js";
 import type { CallSettled } from "../core/telemetry/schemas.js";
-import type { FoldCursor, FoldOwner } from "../domains/context/index.js";
+import type { FoldCursor } from "../domains/context/index.js";
 import type { SessionEntry } from "../domains/session/entries.js";
 import { activePath } from "../domains/session/tree/active-path.js";
 import { providerHistory } from "../engine/agent.js";
@@ -12,7 +12,7 @@ import { withLockedSynthesisDirective } from "../engine/loop-guard-synthesis.js"
 import { createRequestStructures } from "../engine/request-structure.js";
 import type { EngineModel } from "../engine/types.js";
 import { LLM_MESSAGE_ROLES } from "../engine/types.js";
-import { type ContinuityReplayContext, renderModelReplay, throughHwm } from "./model-session-replay.js";
+import { renderModelReplay, throughHwm } from "./model-session-replay.js";
 
 /**
  * Attempt receipts and their verifier (ContextFold CF-9, F14). The live send path takes a receipt beside the
@@ -22,11 +22,8 @@ import { type ContinuityReplayContext, renderModelReplay, throughHwm } from "./m
 
 export type AttemptReceipt = NonNullable<CallSettled["cache"]["receipt"]>;
 
-/** What admission read off the ledger for one request: its cursor, owner, and the fold records it renders. */
+/** What admission read off the ledger for one request: its cursor and the fold records it renders. */
 export interface RequestCursor extends FoldCursor {
-	owner?: FoldOwner;
-	/** The clock the request's continuity was rendered at, when a ledger render installed its history. */
-	continuityAtMs?: number;
 	records: string[];
 }
 
@@ -48,19 +45,11 @@ function pathRecords(entries: ReadonlyArray<SessionEntry>, leaf: string | null):
 		.map((entry) => entry.turnId);
 }
 
-/** The request cursor as admission reads it: the ledger's last row, the live leaf, and the owner. */
-export function requestCursorOf(
-	entries: ReadonlyArray<SessionEntry>,
-	leaf: string | null,
-	owner: ContinuityReplayContext,
-): RequestCursor {
+/** The request cursor as admission reads it: the ledger's last row, and the live leaf. */
+export function requestCursorOf(entries: ReadonlyArray<SessionEntry>, leaf: string | null): RequestCursor {
 	const cursor: FoldCursor = { hwm: entries.at(-1)?.turnId ?? null, leaf };
 	return {
 		...cursor,
-		...(owner.sessionId !== undefined
-			? { owner: { sessionId: owner.sessionId, ...(owner.fork ? { fork: owner.fork } : {}) } }
-			: {}),
-		...(owner.nowMs !== undefined ? { continuityAtMs: owner.nowMs } : {}),
 		// The cursor ends at the ledger's last row, so the live snapshot, whose path is kept between requests, is the view.
 		records: pathRecords(entries, leaf),
 	};
@@ -136,18 +125,7 @@ function renderedElements(
 	entries: ReadonlyArray<SessionEntry>,
 	receipt: AttemptReceipt,
 ): { elements: string[]; checkpoints: string[] } {
-	const render = renderModelReplay(entries, {
-		cursor: receipt.cursor,
-		// A note's expiry reads the clock: render at the time live rendered it, not at the time of the verify.
-		...(receipt.owner || receipt.continuityAtMs !== undefined
-			? {
-					continuity: {
-						...receipt.owner,
-						...(receipt.continuityAtMs !== undefined ? { nowMs: receipt.continuityAtMs } : {}),
-					},
-				}
-			: {}),
-	});
+	const render = renderModelReplay(entries, { cursor: receipt.cursor });
 	const converted = render.messages.filter((message) => LLM_MESSAGE_ROLES.has(message.role)) as Message[];
 	const history = providerHistory(converted, receipt.route.images);
 	// The declarations are not on the ledger; a placeholder head keeps the transcript where the send path put it.

@@ -109,7 +109,6 @@ export interface TurnPersistence {
 	appendAssistantTurn(
 		message: AgentMessage,
 		timing?: AssistantCallTiming | null,
-		deliveryId?: string,
 		interruptClosure?: { operatorCancel: boolean },
 		onCommitted?: () => void,
 	): string | undefined;
@@ -129,10 +128,7 @@ export interface TurnPersistence {
 		},
 	): void;
 	/** Synthesized terminal row for a turn ended by a terminating tool result. */
-	appendTerminalToolAssistantTurn(
-		terminal: { toolCallId: string; toolName: string },
-		deliveryId?: string,
-	): string | undefined;
+	appendTerminalToolAssistantTurn(terminal: { toolCallId: string; toolName: string }): string | undefined;
 	/**
 	 * Persist the user turn. `text` is the composed prompt the model receives
 	 * (reminder block, skill preamble, handoff, then the operator's words);
@@ -245,7 +241,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 	const appendAssistantTurn = (
 		message: AgentMessage,
 		timing?: AssistantCallTiming | null,
-		deliveryId?: string,
 		interruptClosure?: { operatorCancel: boolean },
 		onCommitted?: () => void,
 	): string | undefined => {
@@ -302,10 +297,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			payload.apiMs = timing.apiMs;
 		} else if (messageUsageForAccounting(message)?.callInvoked === false || payload.callInvoked === false) {
 			payload.apiMs = 0;
-		}
-		if (deliveryId) {
-			payload.continuityDeliveryId = deliveryId;
-			payload.stopReason = message.stopReason;
 		}
 		if (isLengthStopAssistantMessage(message) && state.runtime) {
 			const contextExhaustion = asRecord(payload.contextExhaustion);
@@ -502,7 +493,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 					: null;
 		},
 
-		appendTerminalToolAssistantTurn(terminal, deliveryId): string | undefined {
+		appendTerminalToolAssistantTurn(terminal): string | undefined {
 			if (!deps.session) return undefined;
 			// The synthesized row names the capability that ended the turn. It is
 			// no provider message, so the wire name `gateway` has nothing to replay.
@@ -523,7 +514,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 					terminalToolResult: true,
 					toolCallId: terminal.toolCallId,
 					...named,
-					...(deliveryId ? { continuityDeliveryId: deliveryId } : {}),
 				},
 			});
 			state.lastTurnId = turn.id;

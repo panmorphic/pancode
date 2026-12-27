@@ -7,11 +7,9 @@ import type { SideCallAuth } from "../../../core/oauth-retry.js";
 import type { CallMessageObserver } from "../../../core/telemetry/producer.js";
 import type { streamSimple } from "../../../engine/ai.js";
 import type { EngineModel, ProviderCheckpointHandle, ProviderCompactionResult } from "../../../engine/types.js";
-import type { ContinuityCheckpointPayload } from "../../session/continuity/contract.js";
 import type { CompactionSummaryEntry } from "../../session/entries.js";
 import type {
 	CompactionUsage,
-	ContinuityNoteCost,
 	PreservedUserContext,
 	SessionEntry,
 	SkillContextCheckpoint,
@@ -76,9 +74,6 @@ export interface CompactInput extends SideCallAuth {
 		/** The output reserve a request of `tokensAfter` input is fitted with. */
 		fitReserveTokens?: number;
 	};
-	checkpointForSummary?:
-		| ((summaryRef: string, tokensBefore: number, tokensAfter: number) => ContinuityCheckpointPayload)
-		| undefined;
 	/** Ordered active-path session entries to compact; returned cut indexes address this same array. */
 	entries: ReadonlyArray<SessionEntry>;
 	/** Session working directory; the exact-facts block measures the files it names against it. */
@@ -154,15 +149,6 @@ export interface CompactInput extends SideCallAuth {
 	/** Accounting observer; called once per invoked stream, including failures. */
 	onCall?: (call: CompactionCallObservation) => void;
 	/**
-	 * The continuity note replay projects, from `continuityProjectionTokens` and
-	 * the projection's `noteAnchorTurnId`. The note survives the reduction, so it
-	 * is on both sides of the before/after comparison; counting it needs the
-	 * session and fork facts the caller has and this module does not, and the
-	 * anchor id is what keeps it from being counted twice once a provider usage
-	 * anchor already includes it.
-	 */
-	continuityNote?: ContinuityNoteCost;
-	/**
 	 * `summaryDigest` of the last automatic attempt whose checkpoint would not
 	 * reduce context. A request that hashes to it again is not sent: the same
 	 * input cannot produce a different verdict, and each repeat is paid (#422).
@@ -218,7 +204,6 @@ export interface BackgroundCompactionCommitOptions {
 	leafTurnId?: string;
 	pendingOperatorTurn?: boolean;
 	checkpointTokenFigures?: CompactInput["checkpointTokenFigures"];
-	checkpointForSummary?: CompactInput["checkpointForSummary"];
 }
 
 /** Deferred commit/discard handle returned on `CompactResult` when `runCompactionFlow` ran in background mode. */

@@ -62,6 +62,7 @@ import {
 	payloadObject,
 	richMessageFromEntry,
 	selectReplayEntries,
+	selfNoteText,
 	stringifyPreview,
 	textBlockFromEntry,
 	timestampMillis,
@@ -413,7 +414,7 @@ function replayResultSummary(result: ReplayToolResult): Record<string, unknown> 
 	return { ...summary, offloadFileMissing: !existsSync(offloadPath) };
 }
 
-/** A replayed system line (`[checkpoint]`, `[continuity]`, `system:`) as the info notice it is. */
+/** A replayed system line (`[checkpoint]`, `system:`) as the info notice it is. */
 function appendReplayNotice(chatPanel: ChatPanel, text: string): void {
 	chatPanel.appendReplayBlock((width, _detail, unbounded) =>
 		renderTranscriptNotice(truncateReplayText(text), "info", width, undefined, unbounded === true),
@@ -1062,8 +1063,12 @@ function replayEntries(
 				}
 				break;
 			// The summary is the model's checkpoint; the context operation entry beside it redraws the card the live
-			// session showed, so a resume reads the same rows.
+			// session showed, so a resume reads the same rows. A transcript that opens at the cut lost the call that holds
+			// the model's own note, so the note shows here under its label.
 			case "compactionSummary":
+				if (entry.selfNote && !options.includePreCompaction)
+					for (const line of selfNoteText(entry.selfNote.text).split("\n"))
+						chatPanel.appendReplayBlock((width) => wrapTextWithAnsi(truncateReplayText(line), width));
 				break;
 			case "sessionInfo":
 				if (entry.name || entry.label) chatPanel.appendReplayBlock((width) => renderSessionInfoEntry(entry, width));
@@ -1076,21 +1081,6 @@ function replayEntries(
 				chatPanel.applyWorkerState(state);
 				break;
 			}
-			// One bounded provenance line each. The transcript says a handoff
-			// happened and where it stands; the note itself is rendered once,
-			// below, under its own label, rather than once per record.
-			case "handoffTransaction":
-				appendReplayNotice(
-					chatPanel,
-					`[continuity] ${entry.event.phase} handoff=${entry.identity.handoffId} seq=${entry.transition.sequence} attempt=${entry.transition.attempt}`,
-				);
-				break;
-			case "continuityCommit":
-				appendReplayNotice(
-					chatPanel,
-					`[continuity] commit handoff=${entry.continuity.identity.handoffId} outcome=${entry.continuity.commit.outcome} tokens=${entry.continuity.commit.tokensBefore}->${entry.continuity.commit.tokensAfter}`,
-				);
-				break;
 			case "label":
 			case "taskLedger":
 			case "decisionLedger":
@@ -1100,18 +1090,6 @@ function replayEntries(
 		}
 	}
 	settleReplayedRun();
-	// The transcript shows the note as what it is: assistant-authored handoff
-	// text, labelled, never rendered as an operator turn.
-	//
-	// This is a presentation view, not the durable text. The panel wraps to its
-	// width and strips terminal control sequences, so a rendered line is not
-	// byte-identical to the note; §12 permits an export transformation exactly
-	// when it is labelled, and the exact bytes stay in the ledger and in the
-	// model replay the same blocks feed.
-	for (const block of options.continuityBlocks ?? []) {
-		for (const line of block.split("\n"))
-			chatPanel.appendReplayBlock((width) => wrapTextWithAnsi(truncateReplayText(line), width));
-	}
 	// A rehydrated transcript starts from the transcript detail policy alone:
 	// whatever the operator had opened or folded before the switch belonged to
 	// the transcript they left. /export reaches the same policy with a verbose

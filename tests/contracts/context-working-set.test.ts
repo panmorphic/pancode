@@ -60,12 +60,6 @@ import {
 	reconcileSnapshot,
 	snapshotInputTokens,
 } from "../../src/domains/session/context-accounting.js";
-import type {
-	ContinuityCheckpointPayload,
-	HandoffEvent,
-	HandoffIdentity,
-} from "../../src/domains/session/continuity/contract.js";
-import { resolveContinuityProjection } from "../../src/domains/session/continuity/projection.js";
 import type { SessionContract, SessionEntryInput } from "../../src/domains/session/contract.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
@@ -124,7 +118,6 @@ import {
 	tapEngineApi,
 	wireElements,
 } from "../harness/context-capture.js";
-import { admit, handoffPolicy } from "../harness/continuity-fixture.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -1723,76 +1716,7 @@ describe("context fold pins through the adapter capture", () => {
 		});
 	});
 
-	const PREPARED_AT = Date.parse(AT);
-
-	const NOTE = admit("A: finish the parser rewrite; the failing case is a nested fence");
-
-	/** A ready handoff on the parent, anchored on m2, whose resume is still due: the parent may still execute it. */
-	function readyHandoff(sessionId: string): SessionEntryInput[] {
-		const identity: HandoffIdentity = {
-			handoffId: "a-h",
-			preparedEntryId: "a-prep",
-			commitId: "a-commit",
-			commitEntryId: "a-commit-entry",
-			originSessionId: sessionId,
-			branchAnchorTurnId: "m2",
-			initiatingTurnId: "m1",
-			toolCallId: "a-tc",
-			sourceRevision: "lb-1-00000000000000ff",
-		};
-		const tx = (entryId: string, prev: string | null, sequence: number, attempt: number, event: HandoffEvent) =>
-			({
-				kind: "handoffTransaction",
-				turnId: entryId,
-				parentTurnId: "m2",
-				timestamp: AT,
-				schemaVersion: 1,
-				identity,
-				transition: { entryId, prevEntryId: prev, sequence, attempt },
-				event,
-			}) as unknown as SessionEntryInput;
-		const transition = { entryId: "a-commit-entry", prevEntryId: "a-reduce", sequence: 2, attempt: 1 };
-		const payload = {
-			schemaVersion: 1,
-			identity,
-			accepted: NOTE,
-			policy: handoffPolicy(PREPARED_AT, { automaticDeadlineAtMs: PREPARED_AT + 600_000_000_000 }),
-			commit: {
-				outcome: "summarized",
-				entry: { turnId: "a-commit-entry", parentTurnId: "m2", timestamp: AT },
-				transition,
-				summaryRef: "a-summary",
-				tokensBefore: 30_000,
-				tokensAfter: 9_000,
-			},
-			state: { transition, event: { phase: "ready" }, activeResume: null, delivery: null },
-		} as unknown as ContinuityCheckpointPayload;
-		return [
-			tx("a-prep", null, 0, 0, {
-				phase: "prepared",
-				accepted: NOTE,
-				policy: handoffPolicy(PREPARED_AT, { automaticDeadlineAtMs: PREPARED_AT + 600_000_000_000 }),
-			}),
-			tx("a-reduce", "a-prep", 1, 1, { phase: "reducing" }),
-			{
-				kind: "compactionSummary",
-				turnId: "a-summary",
-				parentTurnId: "m2",
-				timestamp: AT,
-				summary: "earlier work summarized",
-				tokensBefore: 30_000,
-				firstKeptTurnId: "m2",
-				continuity: payload,
-			} as unknown as SessionEntryInput,
-			{
-				kind: "continuityCommit",
-				turnId: "a-commit-entry",
-				parentTurnId: "m2",
-				timestamp: AT,
-				continuity: payload,
-			} as unknown as SessionEntryInput,
-		];
-	}
+	const NOTE = "A: finish the parser rewrite; the failing case is a nested fence";
 
 	describe("P2 and P4 through the capture: a handoff and a fork", () => {
 		async function parentWithHandoff(server: CaptureServer) {
@@ -1800,13 +1724,22 @@ describe("context fold pins through the adapter capture", () => {
 			const meta = parent.session.create({ cwd: process.cwd() });
 			parent.session.append({ id: "m1", parentId: null, at: AT, kind: "user", payload: { text: "first" } });
 			parent.session.append({ id: "m2", parentId: "m1", at: AT, kind: "assistant", payload: { text: "second" } });
-			for (const entry of readyHandoff(meta.id)) parent.session.appendEntry(entry);
+			parent.session.appendEntry({
+				kind: "compactionSummary",
+				turnId: "a-summary",
+				parentTurnId: "m2",
+				timestamp: AT,
+				summary: "earlier work summarized",
+				tokensBefore: 30_000,
+				firstKeptTurnId: "m2",
+				selfNote: { turnId: "m2", text: NOTE },
+			} as unknown as SessionEntryInput);
 			parent.session.append({ id: "m3", parentId: "m2", at: AT, kind: "user", payload: { text: "third" } });
 			parent.session.append({ id: "m4", parentId: "m3", at: AT, kind: "assistant", payload: { text: "fourth" } });
 			return { parent, parentId: meta.id };
 		}
 
-		it("P2: a fork at the tip holds the note once, as recall only, and cannot execute the parent's transaction", {
+		it("P2: a fork at the tip holds the note once", {
 			timeout: 20_000,
 		}, async (t) => {
 			const server = await startCaptureServer(() => ({ text: "answered" }));
@@ -1820,19 +1753,6 @@ describe("context fold pins through the adapter capture", () => {
 			} finally {
 				await parent.close();
 			}
-			const projection = resolveContinuityProjection({
-				entries: openSession(childId).turns() as SessionEntry[],
-				sessionId: childId,
-				fork: { parentSessionId: parentId, parentTurnId: "m4" },
-				nowMs: PREPARED_AT + 10_000,
-			});
-			strictEqual(projection.note, null, "the child projects no executable note");
-			strictEqual(projection.current?.phase ?? "absent", "absent", "the child owns no transaction");
-			strictEqual(projection.current?.authority ?? "none", "none");
-			deepStrictEqual(projection.current?.action ?? { kind: "none" }, { kind: "none" }, "and has nothing to execute");
-			strictEqual(projection.inherited.length, 1);
-			strictEqual(projection.inherited[0]?.provenance, "inherited");
-
 			const reopened = chatHarness({ server });
 			try {
 				reopened.reopen(childId);
@@ -1843,17 +1763,16 @@ describe("context fold pins through the adapter capture", () => {
 			const request = server.requests.at(-1);
 			ok(request);
 			const sent = wireElements(request).join("\n");
-			strictEqual(count(sent, NOTE.note), 1, "the note reaches the child's request exactly once");
-			ok(/recall only/u.test(sent), "labelled recall only");
+			strictEqual(count(sent, NOTE), 1, "the note reaches the child's request exactly once");
 		});
 
-		it("P4: a fork before the handoff sidecars sends none of them", { timeout: 20_000 }, async (t) => {
+		it("P4: a fork before the summary that carries the note sends neither", { timeout: 20_000 }, async (t) => {
 			const server = await startCaptureServer(() => ({ text: "answered" }));
 			t.after(() => server.close());
 			const { parent } = await parentWithHandoff(server);
 			let childId: string;
 			try {
-				childId = parent.session.fork("m2").id;
+				childId = parent.session.fork("m1").id;
 			} finally {
 				await parent.close();
 			}
@@ -1867,7 +1786,7 @@ describe("context fold pins through the adapter capture", () => {
 			const request = server.requests.at(-1);
 			ok(request);
 			const sent = JSON.stringify(request.body);
-			ok(!sent.includes(NOTE.note), "no continuity note crosses a fork made before it");
+			ok(!sent.includes(NOTE), "no note crosses a fork made before it");
 			ok(!sent.includes("earlier work summarized"), "nor the summary that carried it");
 		});
 	});

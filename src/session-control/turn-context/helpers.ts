@@ -67,17 +67,6 @@ export const capturedBreakdown = (snapshot: ContextSnapshot, pendingTokens: numb
 	toolSchemaTokens: snapshot.categories.tools,
 });
 
-export const optionalProjection = <T>(read: (() => T | null) | undefined): T | null => {
-	if (!read) return null;
-	try {
-		return read();
-	} catch {
-		// A continuity projection is supplemental. Losing it must not stop the
-		// budget from being published.
-		return null;
-	}
-};
-
 /**
  * A working-set projection removes tokens from messages the attestation
  * covered; it does not make the attestation wrong about the rest. Subtract

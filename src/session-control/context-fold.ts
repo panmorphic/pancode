@@ -36,13 +36,7 @@ import type { CompactionTrigger, EvictionAnchor, EvictionTrigger, SessionEntry }
 import { activePath } from "../domains/session/tree/active-path.js";
 import { replaceEngineMessages } from "../engine/agent.js";
 import { renderEvictionSkipLine } from "./compaction-lines.js";
-import type { ContinuityReductionHooks } from "./continuity-controller.js";
-import {
-	buildModelReplayAgentMessagesFromTurns,
-	continuityContextFromSession,
-	continuityRenderTime,
-	renderModelReplay,
-} from "./model-session-replay.js";
+import { buildModelReplayAgentMessagesFromTurns, renderModelReplay } from "./model-session-replay.js";
 import { resolveFitOutputReserve } from "./output-reserve.js";
 import { createReplayMessageConverter } from "./session-replay-messages.js";
 import type { ExpectedColdReason, LiveContextEstimate, TurnContext, TurnContextDeps } from "./turn-context.js";
@@ -163,7 +157,6 @@ export interface FoldStageInput {
 	trigger: CompactionTrigger;
 	originSession: string | undefined;
 	pendingUserText: string | undefined;
-	handoff: ContinuityReductionHooks | undefined;
 	/** The loop guard's call identity and read test, for S0. */
 	classify: ClassifyCall;
 }
@@ -382,13 +375,8 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		const refreshedEntries = deps.readSessionEntries?.() ?? [];
 		const messages = buildModelReplayAgentMessagesFromTurns(refreshedEntries, {
 			...(state.lastTurnId ? { activeLeafTurnId: state.lastTurnId } : {}),
-			// The post-compaction rebuild is where an accepted note has to
-			// survive: wiring continuity only into /fork would lose it on the
-			// very refresh the reduction triggers.
-			continuity: continuityContextFromSession(deps.session),
 		});
 		replaceEngineMessages(agentRuntime.agent, messages);
-		state.continuityAtMs = continuityRenderTime(messages) ?? null;
 		state.replayedContextMessages = [];
 		return refreshedEntries;
 	};
@@ -403,7 +391,6 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 	): SupersededCandidate[] => {
 		const { sourceIds } = renderModelReplay(entries, {
 			...(state.lastTurnId ? { activeLeafTurnId: state.lastTurnId } : {}),
-			continuity: continuityContextFromSession(deps.session),
 		});
 		return selectSuperseded({ entries, sourceIds, view, classify });
 	};
@@ -447,7 +434,6 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		trigger: CompactionTrigger;
 		originSession: string | undefined;
 		pendingUserText: string | undefined;
-		handoff: ContinuityReductionHooks | undefined;
 		notice: string;
 	}
 
@@ -478,7 +464,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			port.resetSummaryRearm();
 			if (session.flushAppends) {
 				session.flushAppends();
-				if (!input.handoff) port.notifyMemoryCommit(evictionEntry.turnId, "summary", "evicted");
+				port.notifyMemoryCommit(evictionEntry.turnId, "summary", "evicted");
 			}
 			port.resetCacheCallBaseline();
 			port.noteColdReason(superseded ? "observation_aging" : "working_set_evict");
@@ -690,7 +676,6 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			trigger,
 			originSession,
 			pendingUserText,
-			handoff: input.handoff,
 			notice: alone
 				? `[context engine] superseded: ${s0Items} ${s0Items === 1 ? "result" : "results"} a later identical call covers evicted; ~${planned.tokensBefore} -> ~${planned.tokensAfter} tokens, recall by ref with context(scope="recall")`
 				: `[context engine] working set: ${planned.items.length} ${planned.items.length === 1 ? "item" : "items"} evicted by ${planned.policyId}; ~${planned.tokensBefore} -> ~${planned.tokensAfter} tokens, recall by ref with context(scope="recall")`,

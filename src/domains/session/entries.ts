@@ -16,12 +16,6 @@ import type { MemoryConsumptionReceipt } from "../memory/contract.js";
  *     (interactive/editor-bash.ts).
  *   - fileEntry is consumed by the renderer, compaction, handoff, and
  *     evidence builders but has no in-tree producer.
- *   - handoffTransaction and continuityCommit are durable continuity records
- *     (CONTRACTS §3), validated by src/domains/session/continuity/validate.ts.
- *
- * The continuity import is a value import in one direction only: this module
- * calls those validators, and the continuity modules reach back for
- * `BaseSessionEntry` as an erased `import type`, so there is no runtime cycle.
  */
 
 import { sha256Hex } from "../../core/hash.js";
@@ -35,17 +29,6 @@ import type { PancodeTurnRecord } from "../../engine/session.js";
 import type { AgentMessage, ProviderCheckpointHandle } from "../../engine/types.js";
 import { AUTONOMY_EXPOSURES, type AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import { HOST_INSERT_CUSTOM_TYPE } from "../../lib/turn-control/render.js";
-import type {
-	ContinuityCheckpointPayload,
-	ContinuityCommitEntry,
-	HandoffTransactionEntry,
-} from "./continuity/contract.js";
-import { HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE, isHandoffRecoveryRequestData } from "./continuity/operator-request.js";
-import {
-	isContinuityCheckpointPayload,
-	isContinuityCommitEntry,
-	isHandoffTransactionEntry,
-} from "./continuity/validate.js";
 
 interface SessionHeader {
 	type: "session";
@@ -532,6 +515,8 @@ export interface CompactionSummaryEntry extends BaseSessionEntry {
 	kind: "compactionSummary";
 	skillContext?: SkillContextCheckpoint;
 	userContext?: PreservedUserContext;
+	/** The model's newest `self_compact` note, verbatim, once a cut removed the call (`turnId`) that holds it. */
+	selfNote?: PreservedUserContext;
 	summary: string;
 	tokensBefore: number;
 	firstKeptTurnId: string;
@@ -545,15 +530,6 @@ export interface CompactionSummaryEntry extends BaseSessionEntry {
 	messagesSummarized?: number;
 	/** True when the cut split a turn (caller may want to render a banner). */
 	isSplitTurn?: boolean;
-	/**
-	 * The latest validated continuity fold this summary carries (CONTRACTS §3).
-	 *
-	 * Optional because an ordinary compaction with no agent handoff behind it
-	 * has none. A present payload is fully validated by `isSessionEntry`: a
-	 * summary carrying a malformed checkpoint is a malformed summary, not a
-	 * summary with a field to ignore.
-	 */
-	continuity?: ContinuityCheckpointPayload;
 }
 
 export interface SessionInfoEntry extends BaseSessionEntry {
@@ -914,9 +890,7 @@ export type SessionEntry =
 	| DecisionLedgerEntry
 	| WorkerRunEntry
 	| ContextEvictionEntry
-	| ContextRecallEntry
-	| HandoffTransactionEntry
-	| ContinuityCommitEntry;
+	| ContextRecallEntry;
 
 /**
  * Canonical list of entry kinds. Exposed so consumers that switch on
@@ -942,12 +916,6 @@ export const SESSION_ENTRY_KINDS = [
 	"workerRun",
 	"contextEviction",
 	"contextRecall",
-	// Durable continuity (CONTRACTS §3). Both are bookkeeping sidecars: they
-	// never become model messages by themselves, never move the message leaf,
-	// and never become a cut point. The accepted note reaches the model exactly
-	// once, through the continuity replay projection.
-	"handoffTransaction",
-	"continuityCommit",
 ] as const;
 
 /**
@@ -1174,9 +1142,6 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isString(v.customType) &&
 				isOptionalBoolean(v.display) &&
 				(v.customType !== SKILL_CONTEXT_STATE || isSkillContextState(v.data)) &&
-				// A reserved control subtype is strictly validated, because opaque
-				// custom data must never become resume authority by claiming the name.
-				(v.customType !== HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE || isHandoffRecoveryRequestData(v.data)) &&
 				// Rendered host text: a record that only claims the name never reaches a request.
 				(v.customType !== HOST_INSERT_CUSTOM_TYPE || isHostInsertData(v.data)) &&
 				(v.customType !== STEP_CHAIN_CUSTOM_TYPE || isStepChainData(v.data))
@@ -1208,8 +1173,8 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isOptionalBoolean(v.isSplitTurn) &&
 				(v.skillContext === undefined || isSkillContextCheckpoint(v.skillContext)) &&
 				(v.userContext === undefined || isPreservedUserContext(v.userContext)) &&
-				(v.memoryReceipt === undefined || isMemoryConsumptionReceipt(v.memoryReceipt)) &&
-				(v.continuity === undefined || isContinuityCheckpointPayload(v.continuity))
+				(v.selfNote === undefined || isPreservedUserContext(v.selfNote)) &&
+				(v.memoryReceipt === undefined || isMemoryConsumptionReceipt(v.memoryReceipt))
 			);
 		case "sessionInfo":
 			return isOptionalString(v.name) && isOptionalString(v.targetTurnId) && isOptionalString(v.label);
@@ -1288,14 +1253,6 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isNumber(v.tokensReadmitted) &&
 				isOptionalString(v.toolCallId)
 			);
-		// The continuity guards check payload structure and the identity/link
-		// equalities the chain depends on, not just the kind string. A record
-		// that says `continuityCommit` and carries nothing usable is rejected
-		// here rather than surfacing later as an empty-but-present commit.
-		case "handoffTransaction":
-			return isHandoffTransactionEntry(v);
-		case "continuityCommit":
-			return isContinuityCommitEntry(v);
 	}
 	return false;
 }

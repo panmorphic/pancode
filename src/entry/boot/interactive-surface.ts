@@ -445,7 +445,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 							);
 						}
 					},
-					onRecoverHandoff: (handoffId, action) => chat.recoverHandoff(handoffId, action),
 					onCompact: async (instructions) => {
 						await chat.compact(instructions);
 					},

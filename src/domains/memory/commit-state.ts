@@ -11,9 +11,9 @@ export interface MemoryCommitScope {
 /** The host must verify successful durability/current scope before calling the notifier. */
 export interface SuccessfulMemoryContextCommit extends MemoryCommitScope {
 	readonly memoryReceipt?: MemoryConsumptionReceipt;
-	readonly kind: "continuity" | "summary";
+	readonly kind: "summary";
 	readonly commitId: string;
-	readonly outcome: "summarized" | "evicted" | "continuity_only";
+	readonly outcome: "summarized" | "evicted";
 }
 
 export interface MemoryContentStamp {
@@ -76,7 +76,7 @@ export class MemoryCommitState {
 		if (this.#commitEpoch === Number.MAX_SAFE_INTEGER) throw new Error("memory commit epoch exhausted");
 		this.#seen.set(input.commitId, identity);
 		this.#commitEpoch += 1;
-		if (input.kind !== "summary" || input.outcome !== "evicted") this.#pending = input.commitId;
+		if (input.outcome !== "evicted") this.#pending = input.commitId;
 		this.#issued = null;
 		return "accepted";
 	}

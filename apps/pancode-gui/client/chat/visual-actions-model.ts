@@ -44,7 +44,6 @@ const COMMAND_TITLES: Readonly<Record<string, string>> = {
 	"context compact": "Compact session context",
 	// Reset clears the project's context files (it can delete PanCode.md), not this conversation.
 	"context reset": "Reset project context",
-	"context recover": "Resume a paused handoff",
 	"context recall": "Bring back an evicted result",
 	"context init": "Set up project context",
 	"context refresh": "Refresh project context",

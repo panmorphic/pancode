@@ -34,7 +34,7 @@ import type { ChatLoop } from "../session-control/chat-loop.js";
 import { replayCurrentSession, restoreSession } from "../session-control/index.js";
 import {
 	buildModelReplayAgentMessagesFromTurns,
-	withContinuityReplay,
+	sessionReplayOptions,
 } from "../session-control/model-session-replay.js";
 import { outOfTurnRouteLabel } from "../session-control/side-question.js";
 import type { SlashCommandContext } from "../session-control/slash-command-types.js";
@@ -433,12 +433,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					if (!sessionId) throw new Error("no current session after turn switch");
 					const turns = deps.readStructuredEntries(sessionId);
 					deps.resetTranscript();
-					// `uptoTurnId` truncates the display at the selected turn. It is
-					// deliberately not a continuity `historical` flag: a live /tree
-					// selection is still this session's own branch, and treating every
-					// display truncation as a historical fork would surrender ownership
-					// of its own transactions for good.
-					const replayOptions = withContinuityReplay(turns, { uptoTurnId: turnId }, session);
+					const replayOptions = sessionReplayOptions({ uptoTurnId: turnId }, session);
 					rehydrateChatPanelFromTurns(deps.chatPanel, turns, replayOptions);
 					const replayMessages = buildModelReplayAgentMessagesFromTurns(turns, replayOptions);
 					deps.chat.resetForSession(turnId, replayMessages, { preserveIdleConversations: true });
@@ -716,7 +711,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		try {
 			const turns = deps.readStructuredEntries(toSessionId);
 			deps.resetTranscript();
-			const replayOptions = withContinuityReplay(turns, {}, session);
+			const replayOptions = sessionReplayOptions({}, session);
 			rehydrateChatPanelFromTurns(deps.chatPanel, turns, replayOptions);
 			deps.chat.resetForSession(null, buildModelReplayAgentMessagesFromTurns(turns, replayOptions));
 			rescopeToBranch(session, turns, null);

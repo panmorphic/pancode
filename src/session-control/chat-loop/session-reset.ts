@@ -7,7 +7,6 @@ import { replaceEngineMessages } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { ensureDetailToolForSession } from "../../tools/extension-runtime-tools.js";
 import type { ChatLoop, CreateChatLoopDeps } from "../chat-loop.js";
-import { continuityRenderTime } from "../model-session-replay.js";
 import type { ChatLoopSessionResetState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
 
@@ -22,7 +21,6 @@ export function createChatLoopSessionReset(
 	const {
 		cancelTriage,
 		context,
-		continuity,
 		deps,
 		eggs,
 		middleware,
@@ -82,8 +80,6 @@ export function createChatLoopSessionReset(
 			state.lastHistoricalImageNoticeKey = null;
 			state.pendingVisionSidecar?.abort();
 			state.pendingCompactionPaint?.abort();
-			continuity.cancel();
-			void continuity.pause();
 			state.currentTurnConstraints = state.sessionToolLimits;
 			// The leaf being left is still `state.lastTurnId`; a navigation clears the chain there.
 			stepStarts.reset({ sessionId: deps.session?.current()?.id ?? null, leafTurnId: state.lastTurnId }, leafTurnId);
@@ -114,7 +110,6 @@ export function createChatLoopSessionReset(
 			state.lastRunSnapshot = null;
 			// In place before the context resets, so it republishes on the history of the leaf arrived at.
 			state.replayedContextMessages = replayMessages ? [...replayMessages] : [];
-			state.continuityAtMs = continuityRenderTime(replayMessages) ?? null;
 			if (state.runtime) replaceEngineMessages(state.runtime.agent, [...state.replayedContextMessages]);
 			// The incoming leaf is the advisory branch identity for the new session.
 			// Ordinary appends advance `state.lastTurnId` from here without re-arming

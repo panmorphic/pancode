@@ -137,7 +137,6 @@ type SlashCommandVariant =
 	| { kind: "context-wiki"; query?: string; action?: ContextWikiAction }
 	/** `ref` is the turnId an `[evicted ...]` marker names. */
 	| { kind: "context-recall"; ref: string }
-	| { kind: "context-recover"; handoffId: string; action: "reduce" | "deliver" }
 	| {
 			kind: "resources";
 			family?: "extensions";
@@ -742,7 +741,6 @@ interface SessionCommandContext {
 	 * appends a compactionSummary entry. No-op when no session is open, so the
 	 * handler prints an actionable stderr line instead.
 	 */
-	runHandoffRecovery?: (handoffId: string, action: "reduce" | "deliver") => void;
 	runCompact: (instructions: string | undefined) => void;
 	/**
 	 * Escape hatch for the `view verify` entry: verify a run's sealed run scope

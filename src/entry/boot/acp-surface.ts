@@ -183,7 +183,6 @@ export async function runAcpSurface(
 	const {
 		bindBoardActions,
 		buildModelReplayAgentMessagesFromTurns,
-		continuityContextFromSession,
 		createHostToolEvents,
 		createStdioServerTransport,
 		followWorkerRuns,
@@ -306,7 +305,6 @@ export async function runAcpSurface(
 									: scope === "upto"
 										? { uptoTurnId: leafTurnId }
 										: { activeLeafTurnId: leafTurnId }),
-								continuity: continuityContextFromSession(session),
 							}),
 					}
 				: {}),

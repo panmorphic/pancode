@@ -652,8 +652,6 @@ export function checkSurfaceTotals(file: string, source: string, used?: Set<stri
 const COMPOSITION_ROOT_FORBIDDEN_MODULES: ReadonlyArray<string> = [
 	"src/domains/memory/compaction/compact.ts",
 	"src/domains/session/compaction/branch-summary.ts",
-	"src/domains/session/continuity/projection.ts",
-	"src/domains/session/continuity/carry.ts",
 	"src/domains/memory/background-budget.ts",
 	"src/domains/memory/task-memory-policy.ts",
 	"src/domains/memory/observations.ts",
@@ -672,8 +670,6 @@ const COMPOSITION_ROOT_FORBIDDEN_NAMES: ReadonlySet<string> = new Set([
 	"completeEngineText",
 	"streamSimple",
 	"decideBackgroundStep",
-	"resolveContinuityProjection",
-	"continuityPayloadFromFold",
 	"serializeConversation",
 	"callSettlementFromMessage",
 	"observedQuota",

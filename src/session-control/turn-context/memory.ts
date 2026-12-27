@@ -44,12 +44,7 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 	const notifyMemoryCommit: TurnContext["notifyMemoryCommit"] = (commitId, kind, outcome) => {
 		const scope = bindMemoryScope();
 		if (scope) {
-			const entries = activeEntries();
-			const summary = entries.find(
-				(entry) =>
-					entry.kind === "compactionSummary" &&
-					(entry.turnId === commitId || (kind === "continuity" && entry.continuity?.commit?.entry.turnId === commitId)),
-			);
+			const summary = activeEntries().find((entry) => entry.kind === "compactionSummary" && entry.turnId === commitId);
 			deps.memoryCommitBridge?.notifyContextCommitted({
 				...scope,
 				commitId,
@@ -89,17 +84,11 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 			)
 				inserts.retract(prior, runtime);
 		}
-		const entries = activeEntries();
-		const latest = findLastEntry(
-			entries,
-			(entry) => entry.kind === "continuityCommit" || entry.kind === "compactionSummary",
-		);
+		const latest = findLastEntry(activeEntries(), (entry) => entry.kind === "compactionSummary");
 		const currentState =
-			latest?.kind === "continuityCommit"
-				? { kind: "handoff" as const, text: latest.continuity.accepted.note }
-				: latest?.kind === "compactionSummary"
-					? { kind: "summary" as const, text: latest.summary }
-					: null;
+			latest?.kind === "compactionSummary"
+				? { kind: "summary" as const, text: [latest.summary, latest.selfNote?.text ?? ""].join("\n").trim() }
+				: null;
 		const view = refreshLiveBudget(pendingText);
 		// An unknown window sets no limit here; the memory setting still caps the text.
 		const available = Math.max(
@@ -178,16 +167,9 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 			const scope = bindMemoryScope();
 			const observations = deps.memoryCommitBridge?.observations;
 			if (scope && observations) {
-				const entries = activeEntries();
 				// Only committed receipts matter here; the source units are memory's to build when it needs them.
-				const commits = entries.flatMap((entry) =>
-					entry.kind === "compactionSummary" &&
-					entry.memoryReceipt &&
-					(entry.continuity?.commit?.summaryRef !== entry.turnId ||
-						entries.some(
-							(candidate) =>
-								candidate.kind === "continuityCommit" && candidate.turnId === entry.continuity?.commit?.entry.turnId,
-						))
+				const commits = activeEntries().flatMap((entry) =>
+					entry.kind === "compactionSummary" && entry.memoryReceipt
 						? [{ commitId: entry.turnId, receipt: entry.memoryReceipt }]
 						: [],
 				);

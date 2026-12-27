@@ -201,7 +201,7 @@ export async function settleSubmittedTurn(
 				if (state.activeInterruptAbortReason !== null) {
 					Object.assign(closing, { pancodeAbortReason: state.activeInterruptAbortReason });
 				}
-				persistence.appendAssistantTurn(closing, interrupted?.timing, undefined, {
+				persistence.appendAssistantTurn(closing, interrupted?.timing, {
 					operatorCancel: byOperator,
 				});
 				emit({

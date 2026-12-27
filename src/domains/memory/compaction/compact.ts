@@ -160,7 +160,7 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	const usageStart = prevCompactionIndex >= 0 ? prevCompactionIndex : 0;
 	const usageEntries = entries.slice(usageStart);
 	const lastUsage = getLastAssistantUsage(usageEntries);
-	const tokensBefore = calculateContextTokens(usageEntries, lastUsage, input.continuityNote);
+	const tokensBefore = calculateContextTokens(usageEntries, lastUsage);
 	const rawCut = findCutPoint(entries, keepRecentTokens, { startIndex: boundaryStart });
 	const initialCut =
 		protectedStart !== null && rawCut.firstKeptEntryIndex > protectedStart

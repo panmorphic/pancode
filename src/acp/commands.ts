@@ -175,7 +175,6 @@ const CONTEXT_REQUIREMENTS: Record<string, keyof AcpCommandHost> = {
 	init: "runInit",
 	refresh: "runContextRefresh",
 	reset: "runContextClear",
-	recover: "runHandoffRecovery",
 	wiki: "runContextWiki",
 };
 function availableRules(host?: AcpCommandHost): ReadonlyArray<AcpCommandRule> {
@@ -376,8 +375,6 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 		exportTranscript?: AcpHostOperation<Parameters<SlashCommandContext["exportTranscript"]>>;
 		/** Reset generated project context; the options carry the operator's confirmation. */
 		runContextClear?: AcpHostOperation<Parameters<SlashCommandContext["runContextClear"]>>;
-		/** Resume a paused handoff; the reply waits for the turn it continues. */
-		runHandoffRecovery?: AcpHostOperation<[handoffId: string, action: "reduce" | "deliver"]>;
 		runInit?: AcpHostOperation<Parameters<SlashCommandContext["runInit"]>>;
 		/** `/reload`: the reply is the reload report. */
 		reloadClasses?: AcpHostOperation<[target: ReloadTarget]>;
@@ -912,14 +909,6 @@ function sessionCommandContext(
 			}
 			awaited("context reset", () => runContextClear(options), true);
 		},
-		...(host.runHandoffRecovery
-			? {
-					runHandoffRecovery: (handoffId: string, action: "reduce" | "deliver") => {
-						const recover = host.runHandoffRecovery;
-						if (recover) awaited("context recover", () => recover(handoffId, action), true);
-					},
-				}
-			: {}),
 		runCompact: (instructions) => {
 			const runCompact = host.runCompact;
 			if (!runCompact) {

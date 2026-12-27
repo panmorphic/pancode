@@ -312,35 +312,19 @@ function renderWorkingSetLines(
 	];
 }
 
-/**
- * The live budget's next-request facts, when the chat loop can inspect them. A pending handoff is a next action, so it
- * shows at every tier; the budget figures are evidence and start at standard.
- */
+/** The live budget's next-request facts, when the chat loop can inspect them. They are evidence and start at standard. */
 function nextRequestLines(inspection: BudgetInspection | undefined, width: number): string[] {
-	if (inspection?.status !== "available") return [];
+	const sections = tierPolicy().usageSections;
+	if (inspection?.status !== "available" || sections === "totals") return [];
 	const theme = pancodeTheme();
 	const view = inspection.view;
-	const sections = tierPolicy().usageSections;
-	if (sections === "totals") {
-		if (!view.pendingHandoff) return [];
-		return [
-			`${theme.fg("fieldName", "handoff")} ${theme.fg("warning", view.lastOutcome?.outcome ?? "pending")} ${theme.fg("annotation", view.pendingHandoff.id)}`,
-			theme.fg("annotation", `/context recover ${view.pendingHandoff.id} reduce|deliver`),
-		];
-	}
 	const figure = sections === "provenance" ? formatTokens : formatCount;
 	const count = (value: number | null) => (value === null ? "unknown" : figure(value));
 	// Before the first measurement nothing is known: `normal` beside three `unknown`s read as a request that fits.
-	if (
-		view.inputTokens === null &&
-		view.outputReserveTokens === null &&
-		view.headroomTokens === null &&
-		!view.pendingHandoff &&
-		!view.lastOutcome
-	)
+	if (view.inputTokens === null && view.outputReserveTokens === null && view.headroomTokens === null)
 		return [sectionRule(theme, width, "Next request"), theme.fg("annotation", "no estimate yet")];
 	const phaseLabel = view.phase === "normal" && view.headroomTokens === null ? "unknown" : view.phase;
-	const lines = [
+	return [
 		sectionRule(theme, width, "Next request", { meta: phaseLabel }),
 		// Whole facts, wrapped between them when the body is narrow: every figure stays and no row ends in `· …` (2.9).
 		...chipRows(
@@ -354,15 +338,6 @@ function nextRequestLines(inspection: BudgetInspection | undefined, width: numbe
 			width,
 		),
 	];
-	if (view.pendingHandoff) {
-		lines.push(
-			`${theme.fg("fieldName", "handoff")} ${theme.fg("warning", view.lastOutcome?.outcome ?? "pending")} ${theme.fg("annotation", view.pendingHandoff.id)}`,
-			theme.fg("annotation", `/context recover ${view.pendingHandoff.id} reduce|deliver`),
-		);
-	} else if (view.lastOutcome) {
-		lines.push(`${theme.fg("fieldName", "last handoff")} ${theme.fg("fieldValue", view.lastOutcome.outcome)}`);
-	}
-	return lines;
 }
 
 function renderContextLedgerLines(

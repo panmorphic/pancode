@@ -9,7 +9,6 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
 	refresh: "Refresh source index",
 	compact: "Compact session history",
 	recall: "Recall a result",
-	recover: "Recover a handoff",
 	reset: "Reset generated context",
 };
 

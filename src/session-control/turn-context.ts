@@ -7,7 +7,6 @@ import type { MemoryInterventionRegistration } from "../domains/memory/intervent
 import { callRepeatsAsRead } from "../engine/loop-guard.js";
 import { effectiveCallIdentity } from "../engine/loop-guard-repeat.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import type { ContinuityReductionHooks } from "./continuity-controller.js";
 import type { MessageListDigests } from "./message-list-digest.js";
 import { createMessageListFold } from "./message-list-digest.js";
 import { livePostureInputs } from "./posture-policy.js";
@@ -30,12 +29,7 @@ import type { ToolName } from "../core/tool-names.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { BudgetInspection } from "../domains/context/budget/inspection.js";
-import {
-	createLiveBudgetProducer,
-	type LiveBudgetHandoffProjection,
-	type LiveBudgetOutcomeProjection,
-	type LiveBudgetView,
-} from "../domains/context/budget/live-view.js";
+import { createLiveBudgetProducer, type LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { planEviction } from "../domains/context/working-set/engine.js";
 import type { ClassifyCall } from "../domains/context/working-set/superseded.js";
 import { type PinnedContextBlock, pinnedContextDelta } from "../domains/extensions/pinned-context.js";
@@ -137,7 +131,6 @@ export interface TurnContextDeps {
 					| "signal"
 					| "beforeSummaryCall"
 					| "onSummaryOutput"
-					| "checkpointForSummary"
 					| "checkpointTokenFigures"
 					| "skipSummaryDigest"
 				> & {
@@ -163,14 +156,6 @@ export interface TurnContextDeps {
 	runLimits?: ((agentRuntime: AgentRuntime) => string) | undefined;
 	/** Live source of each active route for the attended prompt; absent for headless runs. */
 	getRouteSources?: (() => Readonly<Record<string, string>>) | undefined;
-	/**
-	 * Optional continuity projections carried into the live budget view. They
-	 * are injected interfaces: this module never reads, writes, or validates the
-	 * durable records behind them, and a throwing reader degrades to null rather
-	 * than failing a budget publication.
-	 */
-	getPendingHandoff?: (() => LiveBudgetHandoffProjection | null) | undefined;
-	getLastOutcome?: (() => LiveBudgetOutcomeProjection | null) | undefined;
 	middleware: TurnMiddleware;
 	/** `key` names the notice's kind; a context engine status line carries `CONTEXT_STATUS_NOTICE_KEY`. */
 	emitNotice: (text: string, level?: NotificationLevel, key?: string) => void;
@@ -327,7 +312,6 @@ export interface TurnContext {
 		pendingUserText?: string,
 		pendingSkillPolicy?: PendingSkillToolPolicy,
 		signal?: AbortSignal,
-		handoff?: ContinuityReductionHooks,
 		pendingUserIsOperator?: boolean,
 		providerFallbackReason?: string,
 		/** The id the pending prompt's user turn is reserved under, so this compaction is charged to that turn. */

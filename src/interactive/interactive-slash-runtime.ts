@@ -148,7 +148,6 @@ export interface InteractiveSlashRuntimeDeps {
 		source?: ConfigChangeSource,
 	) => void;
 	onCompact?: (instructions: string | undefined) => Promise<void>;
-	onRecoverHandoff?: (handoffId: string, action: "reduce" | "deliver") => Promise<void>;
 	onInit?: (options: InitCommandOptions, io?: RunIo) => Promise<unknown>;
 	onContextClear?: (options: ContextClearCommandOptions, io?: RunIo) => Promise<void>;
 	onContextRefresh?: (io?: RunIo) => Promise<void>;

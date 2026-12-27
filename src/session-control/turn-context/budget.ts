@@ -16,7 +16,7 @@ import type { MessageListDigests } from "../message-list-digest.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
-import { capturedBreakdown, optionalProjection, snapshotWindowSource } from "./helpers.js";
+import { capturedBreakdown, snapshotWindowSource } from "./helpers.js";
 import type { TurnContextAfterFit } from "./scope.js";
 import { sha256Json } from "./scope.js";
 
@@ -290,8 +290,6 @@ export function createTurnContextBudget(shared: TurnContextAfterFit) {
 			toolSignature,
 			navigationEpoch: shared.navigationEpoch,
 			lastReduction: shared.lastCompactionEvent ? { ...shared.lastCompactionEvent } : null,
-			pendingHandoff: optionalProjection(shared.deps.getPendingHandoff),
-			lastOutcome: optionalProjection(shared.deps.getLastOutcome),
 		};
 	};
 
