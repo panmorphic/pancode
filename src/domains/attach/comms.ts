@@ -46,7 +46,7 @@ const STEER_RULES = [
 ];
 
 const NO_STEER_RULES = [
-	"This caller cannot steer the session or start new work. When they ask for work, changes, or anything only the repository or a tool can answer, decline plainly and say they can only check status or handle approvals and questions unless attached as pair. Never promise to do the work, never say you are on it, and never say work is done that the context does not show.",
+	"This call does not have control of the session, so it cannot start or change work. When the operator asks for work, or for anything only the repository or a tool can answer, decline plainly and say that this call can only talk about the session until they attach it as pair and hand control to it, which the attach handover command does in the terminal that has control. Never promise to do the work, never say you are on it, and never say work is done that the context does not show.",
 	"An open approval card or question round is the operator's to decide. You may say that it is open and what it asks; you never approve, deny or answer it, and you never offer to pass an answer along.",
 ];
 
@@ -270,6 +270,8 @@ export interface CommsManagerDeps {
 	tasks?(): AttachTasks | null;
 	/** What memory holds about the operator's words, or null. */
 	recall?(words: string): string | null;
+	/** Whether `by` holds input control now, so that `steer` can succeed. */
+	holdsControl(by: AttachActor): boolean;
 	/** Hand an instruction to the main loop as a pair `say` from `by`, in the channel's register. */
 	steer(instruction: string, by: AttachActor, channel: AttachTalkChannel): AttachSayOutcome | Promise<AttachSayOutcome>;
 }
@@ -299,6 +301,8 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 	let warming: AbortController | null = null;
 	let call: string[] = [];
 	let talked = false;
+	/** Whether the last talk of this call could steer. */
+	let couldSteer = false;
 
 	const snapshot = (): { text: string; blocks: number } => {
 		const blocks = deps.blocks();
@@ -332,6 +336,15 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 		async talk(request, by, signal, delta) {
 			talked = true;
 			const memory = call;
+			const canSteer = by.role === "pair" && deps.holdsControl(by);
+			// Without this the model repeats what it said it could or could not do before control moved.
+			if (memory.length > 0 && canSteer !== couldSteer)
+				memory.push(
+					canSteer
+						? "Control of the session was handed to this call: work the operator asks for now goes to steer."
+						: "Control of the session left this call: it cannot start work now.",
+				);
+			couldSteer = canSteer;
 			pack ??= snapshot();
 			const emitted: string[] = [];
 			const say = (clause: string): void => {
@@ -380,7 +393,6 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 				clauses.finish(text);
 				if (emitted.length === 0) say("On it.");
 			};
-			const canSteer = by.role === "pair";
 			let outcome: CommsRoundOutcome;
 			try {
 				outcome = await deps.round({
@@ -429,7 +441,7 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 			}
 			const text = emitted.join(" ");
 			memory.push(`Operator: ${flat(request.text, 300)}\nYou: ${flat(text, 400)}${handoverNote}`);
-			if (memory.length > CALL_MEMORY) memory.shift();
+			while (memory.length > CALL_MEMORY) memory.shift();
 			return turnId !== undefined ? { text, action: "steered", turnId } : { text, action: "answered" };
 		},
 

@@ -4,13 +4,17 @@ PanVoice connects with `pancode session attach <session-id> --role pair`, attach
 
 ## Commands PanVoice sends
 
-- `talk` with `id`, `text` and `channel` (`voice` for a call, `text` for a typed reply). Panos's communications manager answers check-ins itself and steers the main loop for real work.
+- `talk` with `id`, `text` and `channel` (`voice` for a call, `text` for a typed reply). Panos's communications manager answers check-ins itself and steers the main loop for real work, which needs the control grant below.
 - `talk.cancel` with the same `id` when the operator speaks over the reply.
 - `approve` and `deny` for a card, only after the voice rule below or a tap.
 - `reply` for an open question round.
 - `interrupt` for "stop".
 - `page.ack` once a page has been pushed or heard on a call.
 - `say`, `ask` and `brief` on builds whose manifest has no `talk`.
+
+## The control grant
+
+`say`, `interrupt`, `approve`, `deny` and `reply` must carry the current `grantId`; the host refuses them otherwise. A `talk` without it is still answered, but cannot hand work to the session. The host's `control` event names the holder and gives the holder its `yourGrantId`. A line gets the grant when the holder hands it over, in a terminal with `/attach handover <link-id>`, and passes it back with `control.handover` before it leaves.
 
 ## The talk rule
 
@@ -20,4 +24,4 @@ Send the next `talk` only after the previous one's `talk.done`. A `talk` sent wh
 
 ## The voice approval rule
 
-A spoken yes may answer a card only when its action class is `read`, `write`, `execute` or `dispatch`. Every other class, `unknown` included, needs a tap on a screen. The check is on the class in the card, never on the transcript.
+A spoken yes may answer a card only when its tool and action class are `write` or `edit` with class `write`, or `dispatch` with class `dispatch`. A file card must also show its whole path, and the path must not be sensitive. Every other card, `execute` and `read` included, needs a tap on a screen, and an `operatorOnly` card needs the terminal. The check is on the card, never on the transcript.
