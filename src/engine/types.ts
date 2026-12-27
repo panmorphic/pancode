@@ -83,6 +83,8 @@ export interface AgentTool<TParameters extends object = object, TDetails = any> 
 	refuse?: (toolCallId: string, fault: string) => string;
 	/** Overrides the agent's execution mode for this tool. */
 	executionMode?: ToolExecutionMode;
+	/** Whether the named tool, this one or one it calls such as a gateway capability, is declared read-only. */
+	declaredReadOnly?: (tool: string) => boolean;
 }
 
 /** A tool as the loop holds it, whatever its schema. */

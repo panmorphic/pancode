@@ -152,7 +152,7 @@ A tool in `runtime.tools` is served by the running extension. The model calls it
 | `name` | `a-z`, `0-9` and single `_`, at most 40 characters. |
 | `description`, `inputSchema` | At most 1000 characters; a schema of type `object`. |
 | `actionClass` | `execute` (default) is judged like any command. `read` runs without an ask and is refused with `exec`, `binaries` or a workspace write root. `write` is admitted as a workspace write; it needs a workspace write root and no `exec` or `binaries`. |
-| `readOnly`, `idempotent` | For the loop guard only: such a tool counts toward repeated identical calls. Default true and false for a `read` tool, else false. |
+| `readOnly`, `idempotent` | Such a tool counts toward repeated identical calls. After a failed change, PanCode holds the later changes of the same response: a `readOnly` tool is never held, and its own failure holds nothing. Default true and false for a `read` tool, else false. |
 | `timeoutMs` | 100 to 300000, default 30000. |
 
 The handler returns `text` (at most 200 KiB) and optionally `data`, `isError`, `card`, `interview`, `summary` and `pipelineDone`. A tool that returns an `interview` waits for the operator, and the answers become its result. `pipelineDone: true` ends a [step pipeline](extensions-and-sharing.md#one-step-per-turn).

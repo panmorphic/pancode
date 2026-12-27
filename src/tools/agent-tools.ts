@@ -684,6 +684,7 @@ function toAgentTool(
 		description: spec.description,
 		parameters: wireParameterSchema(spec.modelParameters ?? spec.parameters),
 		label: spec.metadata?.uiLabel ?? spec.name,
+		declaredReadOnly: (name) => registry.get(name as ToolName)?.metadata?.readOnly === true,
 		async execute(
 			toolCallId: string,
 			params: unknown,
