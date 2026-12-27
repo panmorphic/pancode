@@ -36,7 +36,11 @@ export function buildSettingItems(
 		"integrations.externalAgents.entries": {
 			label: "Available agents",
 			description: "Other coding agents you can call through /run.",
-			...delegationAgentsAffordance(settings.integrations.externalAgents.entries, options?.getInteropProposals?.() ?? []),
+			...delegationAgentsAffordance(
+				settings.integrations.externalAgents.entries,
+				options?.getInteropProposals?.() ?? [],
+				options?.settingOrigin,
+			),
 		},
 	};
 	return [

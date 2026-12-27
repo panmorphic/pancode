@@ -12,6 +12,7 @@ import type { InteropProposal } from "../../domains/interop/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../../domains/scheduling/cluster.js";
 import type { SettingItem } from "../../engine/tui.js";
+import type { SettingValueOrigin } from "./settings-presentation.js";
 
 export const SECTION_LANE_WIDTH = 24;
 /**
@@ -169,6 +170,7 @@ export interface BuildSettingItemsOptions {
 	) => void;
 	/** Detected agents not yet wired; absent or empty hides the add action on the delegation.agents row. */
 	getInteropProposals?: () => ReadonlyArray<InteropProposal>;
+	settingOrigin?: (path: string) => SettingValueOrigin;
 }
 
 export function scopeForPath(path: string): SettingScope {

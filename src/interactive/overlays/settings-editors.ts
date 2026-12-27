@@ -38,16 +38,19 @@ export const DELEGATION_REMOVE_PREFIX = "remove ";
 export function delegationAgentsAffordance(
 	agents: ReadonlyArray<{ id: string }>,
 	proposals: ReadonlyArray<InteropProposal>,
+	settingOrigin: BuildSettingItemsOptions["settingOrigin"],
 ): Partial<SettingsCenterItem> {
+	const fromProject = (index: number) =>
+		settingOrigin?.(`integrations.externalAgents.entries.${index}`).startsWith("project") ? " (set by this project)" : "";
 	const choices = [
 		...proposals.map((proposal) => ({
 			value: `${DELEGATION_ADD_PREFIX}${proposal.kind}`,
 			label: `Add detected agent ${proposal.entry.id} (${[proposal.entry.command, ...proposal.entry.args].join(" ")})`,
 			presentationKind: "action" as const,
 		})),
-		...agents.map((agent) => ({
+		...agents.map((agent, index) => ({
 			value: `${DELEGATION_REMOVE_PREFIX}${agent.id}`,
-			label: `Remove ${agent.id}; /run ${agent.id} stops resolving`,
+			label: `Remove ${agent.id}${fromProject(index)}; /run ${agent.id} stops resolving`,
 			presentationKind: "destructive-action" as const,
 		})),
 	];
