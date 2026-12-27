@@ -142,12 +142,6 @@ export function turnActivity(turn: ChatTurn, compactions: number): TurnActivity 
 	return { tools, timed, toolMs, slowest, compactions, notApplied };
 }
 
-export function toolCount(turn: ChatTurn): number {
-	let total = 0;
-	for (const item of turn.items) if (item.kind === "tool") total += 1;
-	return total;
-}
-
 /** Every response text in the turn, joined, which is what Copy response hands to the clipboard. */
 export function responseText(turn: ChatTurn): string {
 	const parts: string[] = [];
