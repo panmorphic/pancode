@@ -49,6 +49,7 @@ import {
 	type TaskWorktreeState,
 } from "./task-worktree.js";
 import {
+	enclosingTaskWorktree,
 	gitAt,
 	listPreservedTaskWorktrees,
 	loadKeptTaskWorktree,
@@ -819,6 +820,9 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 		const runId = branch.slice("pancode/task/".length);
 		// A live run's claim is not listed as kept; its branch is not landable either.
 		if (!SAFE_TASK_RUN_ID.test(runId) || loadKeptTaskWorktree(top, runId, allowedParents)?.kind === "running") continue;
+		const path = foreignWorktreeForBranches(top, [branch])?.[1];
+		// A run of another checkout holds the branch; that checkout lists it.
+		if (path !== undefined && enclosingTaskWorktree(path) !== null) continue;
 		const base = configuredBranchBase(top, branch) ?? run(top, ["merge-base", "HEAD", branch]).stdout.trim();
 		out.push({
 			runId,
@@ -827,7 +831,7 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 			commits: base.length > 0 ? count(base, branch) : null,
 			uncommitted: null,
 			ignored: [],
-			worktreePresent: false,
+			worktreePresent: path !== undefined && existsSync(path),
 			reason: "its claim was released and the branch kept",
 		});
 	}

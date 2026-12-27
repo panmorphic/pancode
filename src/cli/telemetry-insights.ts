@@ -130,7 +130,6 @@ function readProjectInsights(stateDir: string, bucket: string): ProjectInsights 
 	});
 	const rows: SessionInsight[] = [];
 	for (const source of sessions) {
-		if (source.processId !== undefined) continue;
 		const signals = sessionSignals(
 			source.journal.records,
 			[...source.runs.values()].map((run) => run.records),

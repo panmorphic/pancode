@@ -239,7 +239,7 @@ async function focusExisting(request: ThreadTabRequest, tag: string, open: OpenT
 				return opened.ok ? { ok: true, tab: "opened" } : opened;
 			}
 		}
-		if (owner === "alive" || (owner === "foreign" && !live.stale))
+		if (owner === "alive" || (owner === "unknown" && !live.stale))
 			return {
 				ok: false,
 				error: "This session is open in another terminal; switch to it there or stop it before resuming.",

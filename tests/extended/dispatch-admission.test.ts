@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -32,7 +34,7 @@ import { admissionWriteBoundaries } from "../../src/domains/dispatch/admission-s
 import { routeValidationProjection } from "../../src/domains/dispatch/attempt-admit.js";
 import { failAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import { assessCapabilityMismatch } from "../../src/domains/dispatch/capability-match.js";
-import type { CapacityLease, LeaseOwnerProbe } from "../../src/domains/dispatch/capacity-lease.js";
+import type { CapacityLease } from "../../src/domains/dispatch/capacity-lease.js";
 import {
 	acquireCapacityLeaseUnsafe,
 	capacityLeaseUsage,
@@ -42,6 +44,7 @@ import {
 	readCapacityStateUnsafe,
 	releaseMainCacheLanes,
 	withAdmissionLockSync,
+	writeCapacityStateUnsafe,
 } from "../../src/domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { type AgentRoleFacts, agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
@@ -106,7 +109,7 @@ import {
 import { createDispatchAdmissionController } from "../../src/tools/dispatch-admission.js";
 import { dispatchRequestsFromArgs, taskForbidsWritesRefusal } from "../../src/tools/dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "../../src/tools/dispatch-normalize.js";
-import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT, describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
+import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import type { DispatchPlaybookPort } from "../../src/tools/dispatch-playbook.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -174,6 +177,10 @@ const admissionCtrl = (bundle: ReturnType<typeof makeDispatchBundle>, ctx: Domai
 		getAgentSpecs: () => ctx.getContract("agents")?.listSpecs() ?? [],
 		...(autonomy !== undefined ? { getAutonomy: () => autonomy } : {}),
 	} as DispatchToolDeps);
+const refusalOf = ({ state }: ReturnType<typeof admissionCtrl>, args: Record<string, unknown>): string | undefined => {
+	const snapshot = state.trustedExecutionSnapshots.get(args);
+	return snapshot?.kind === "refused" ? snapshot.message : undefined;
+};
 const fgBlock = (endpointKey: string, limit: number, leases: number, reservations: number, foregroundStreams: number) =>
 	foregroundEndpointBlock({
 		endpointKey,
@@ -495,41 +502,48 @@ describe("dispatch admission boundary", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
-	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async () => {
-		const peer = { pid: 999_001, token: "peer-birth" };
-		let peerAlive = true;
-		const probe: LeaseOwnerProbe = {
-			birthToken: (pid) => (pid === peer.pid ? (peerAlive ? peer.token : null) : processBirthToken(pid)),
-			tokenProvesDeath: true,
-		};
+	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async (t) => {
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+		t.after(() => child.kill("SIGKILL"));
+		const token = processBirthToken(child.pid);
+		ok(child.pid !== undefined && token !== null);
+		const peer = { ownerPid: child.pid, processBirthToken: token };
+		const handToPeer = (record: "leases" | "cacheLanes") =>
+			withAdmissionLockSync(() => {
+				const state = readCapacityStateUnsafe();
+				Object.assign(state[record]?.at(-1) ?? {}, peer);
+				writeCapacityStateUnsafe(state);
+			});
 		const limits = localLimits(4);
-		const asPeer = { ownerPid: peer.pid, processBirthToken: peer.token, probe };
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "peer-session", ...asPeer }), 0);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1, "a held lane is kept");
-		strictEqual(claimMainCacheLane({ key: "other head", conversation: "elsewhere", probe }), 0);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "peer-session" }), 0);
+		handToPeer("cacheLanes");
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours" }), 1);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours" }), 1, "a held lane is kept");
+		strictEqual(claimMainCacheLane({ key: "other head", conversation: "elsewhere" }), 0);
 		const peerLease = withAdmissionLockSync(() =>
-			acquireCapacityLeaseUnsafe({ assignmentId: "peer-worker", hostId: "local", limits, ...asPeer }),
+			acquireCapacityLeaseUnsafe({ assignmentId: "peer-worker", hostId: "local", limits }),
 		);
+		handToPeer("leases");
 		const ownLease = withAdmissionLockSync(() =>
-			acquireCapacityLeaseUnsafe({ assignmentId: "own-worker", hostId: "local", limits, probe }),
+			acquireCapacityLeaseUnsafe({ assignmentId: "own-worker", hostId: "local", limits }),
 		);
-		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
-		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
+		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head"), 0);
+		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head"), 1);
 		deepStrictEqual(readCapacityStateUnsafe().leases.find((l) => l.leaseId === ownLease.leaseId)?.cacheLane, {
 			key: "worker head",
 			lane: 1,
 		});
-		strictEqual(capacityLeaseUsage({ probe }).global, 2);
-		peerAlive = false;
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "next", probe }), 0);
+		strictEqual(capacityLeaseUsage().global, 2);
+		child.kill("SIGKILL");
+		await once(child, "exit");
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "next" }), 0);
 		const later = withAdmissionLockSync(() =>
-			acquireCapacityLeaseUnsafe({ assignmentId: "later-worker", hostId: "local", limits, probe }),
+			acquireCapacityLeaseUnsafe({ assignmentId: "later-worker", hostId: "local", limits }),
 		);
-		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
+		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head"), 0);
 		releaseMainCacheLanes(undefined);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);
-		strictEqual(claimMainCacheLane({ key: "head", conversation: "fresh", probe }), 0);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours" }), 1);
+		strictEqual(claimMainCacheLane({ key: "head", conversation: "fresh" }), 0);
 	});
 
 	it("refuses a pinned route only on a fresh, explicit provider quota denial, naming window, reset and evidence age (R3)", async () => {
@@ -670,7 +684,7 @@ describe("dispatch admission boundary", () => {
 						...extra,
 					});
 					ok(prepared);
-					strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined);
+					ok(tool.describeHookLanding?.(prepared));
 					const text = tool.describeDispatchPlan?.(prepared).text ?? "";
 					tool.disposeAdmissionArguments?.(prepared);
 					return text;
@@ -756,7 +770,6 @@ describe("dispatch admission boundary", () => {
 				tasks: [1, 2, 3, 4, 5, 6].map((n) => ({ task: `Inspect module ${n} of the fixture.` })),
 			});
 			ok(prepared);
-			strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined, JSON.stringify(prepared));
 			const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
 			const notices = snapshot?.kind === "dispatch" ? (snapshot.notices ?? []) : [];
 			match(notices.join("\n"), /^dispatch waves: the 6 tasks run as 2 waves of at most 4,/mu, JSON.stringify(notices));
@@ -773,9 +786,8 @@ describe("dispatch admission boundary", () => {
 				{ id: "docs", task: "Read the parser docs.", depends_on: ["map"] },
 			];
 			const prepared = admission.prepareAdmissionArguments({ agent: "scout", tasks });
-			strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined, JSON.stringify(prepared));
 			deepStrictEqual(admission.state.trustedExecutionPlans.get(prepared)?.waves, [["map"], ["tests", "docs"]]);
-			const plan = describeDispatchPlan(prepared, true);
+			const plan = admission.describeDispatchPlan(prepared);
 			deepStrictEqual([plan.topology, plan.taskCount, plan.planScale, plan.readOnlyPlan], ["fleet", 3, true, undefined]);
 			match(plan.text, /^source: dependency-plan execution-plan=[0-9a-f]{64} /mu);
 			admission.disposeAdmissionArguments(prepared);
@@ -796,7 +808,7 @@ describe("dispatch admission boundary", () => {
 			for (const [extra, planTasks, pattern] of refusals) {
 				const refused = admission.prepareAdmissionArguments({ agent: "scout", tasks: planTasks, ...extra });
 				admission.disposeAdmissionArguments(refused);
-				match(String(refused[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]), pattern);
+				match(refusalOf(admission, refused) ?? "", pattern);
 			}
 		});
 	});
@@ -815,10 +827,7 @@ describe("dispatch admission boundary", () => {
 				tasks,
 				envelope: { runs: 2 },
 			});
-			match(
-				String(refused[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]),
-				/envelope\.runs \(2\) must be at least the task count \(3\)/u,
-			);
+			match(refusalOf(admission, refused) ?? "", /envelope\.runs \(2\) must be at least the task count \(3\)/u);
 			admission.disposeAdmissionArguments(refused);
 			const exact = admission.prepareAdmissionArguments({
 				agent: "scout",
@@ -826,7 +835,7 @@ describe("dispatch admission boundary", () => {
 				tasks,
 				envelope: { runs: 3 },
 			});
-			strictEqual(exact[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined, JSON.stringify(exact));
+			strictEqual(refusalOf(admission, exact), undefined);
 			admission.disposeAdmissionArguments(exact);
 		});
 	});
@@ -868,7 +877,6 @@ describe("dispatch admission boundary", () => {
 					],
 				});
 				ok(prepared);
-				strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined, JSON.stringify(prepared));
 				const result = await tool.run(prepared);
 				strictEqual(result.kind, "ok", JSON.stringify(result));
 				strictEqual(started[0], "map");
@@ -1111,12 +1119,12 @@ describe("dispatch admission boundary", () => {
 					throw new Error("preparation must not spawn a worker");
 				},
 			},
-			(bundle, ctx) => {
+			async (bundle, ctx) => {
 				const tool = dispatchTool(bundle, ctx);
 				ok(tool.prepareAdmissionArguments);
 				for (const workspace of ["/tmp/source-repository.", "C:\\work\\source-repository."]) {
 					for (const count of [1, 2]) {
-						const prepared = tool.prepareAdmissionArguments({
+						const prepared: Record<string, unknown> = tool.prepareAdmissionArguments({
 							agent: "coder",
 							mode: "pipeline",
 							briefing: `The inspected workspace is ${workspace}`,
@@ -1125,7 +1133,6 @@ describe("dispatch admission boundary", () => {
 								task: "Explain smart_truncate from the declared source; do not edit files.",
 							})),
 						});
-						strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined);
 						const plan = tool.describeDispatchPlan?.(prepared);
 						ok(plan);
 						deepStrictEqual([plan.topology, plan.taskCount], ["pipeline", count]);
@@ -1141,20 +1148,20 @@ describe("dispatch admission boundary", () => {
 					briefing: "Workspace /tmp/source-repository.",
 					agent: "coder",
 				});
-				match(String(intentless[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]), /scope_path_absolute/u);
+				match(JSON.stringify(await tool.run(intentless)), /scope_path_absolute/u);
 				const home = tool.prepareAdmissionArguments({
 					task: "Explain the source",
 					briefing: "My notes are in ~/notes/plan.md.",
 					agent: "coder",
 				});
-				strictEqual(home[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined);
+				ok(tool.describeHookLanding?.(home));
 				tool.disposeAdmissionArguments?.(home);
 				const invalid = tool.prepareAdmissionArguments({
 					task: "Explain the source",
 					agent: "coder",
 					intent: { read_roots: ["../outside"] },
 				});
-				ok(typeof invalid[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT] === "string");
+				strictEqual(tool.describeHookLanding?.(invalid), null);
 				strictEqual(bundle.contract.listRuns().length, 0);
 			},
 		);
@@ -2649,7 +2656,7 @@ describe("dispatch admission boundary", () => {
 				task: "Review the last commit",
 				intent: { read_roots: ["README.md"], expected_outputs: [] },
 			});
-			strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined);
+			ok(tool.describeHookLanding?.(prepared));
 			await tool.run(prepared, {});
 			tool.disposeAdmissionArguments?.(prepared);
 		});
@@ -2722,7 +2729,7 @@ describe("dispatch admission boundary", () => {
 			for (const args of calls) {
 				// Production admission seals the resolved plan before the run; the plan pins its route onto the request.
 				const prepared = tool.prepareAdmissionArguments(args);
-				strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined);
+				ok(tool.describeHookLanding?.(prepared));
 				await tool.run(prepared, {});
 				tool.disposeAdmissionArguments?.(prepared);
 			}

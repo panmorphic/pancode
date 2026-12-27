@@ -584,15 +584,6 @@ function summarizeUnlistedField(tool: string, field: string, value: unknown): st
 	return summarizeUnlistedTargetValue(value);
 }
 
-/** Harness-injected argument keys (`__pancode_resolved_dispatch_plan`) carry no operator decision and stay off display text. */
-const HARNESS_ARG_PREFIX = "__pancode_";
-
-/** A call's arguments as the operator inspects them: every key the model sent, none the harness injected. */
-export function operatorCallArgs(args: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-	if (args === undefined) return undefined;
-	return Object.fromEntries(Object.entries(args).filter(([field]) => !field.startsWith(HARNESS_ARG_PREFIX)));
-}
-
 /**
  * A gateway call's own arguments read through the capability they reach, so
  * `args=<object 3 fields>` names the pattern and path a direct call would. Null
@@ -676,7 +667,7 @@ export function describeCallTarget(
 		}
 	}
 	for (const [field, value] of Object.entries(args)) {
-		if (allowed.has(field) || field.startsWith(HARNESS_ARG_PREFIX)) continue;
+		if (allowed.has(field)) continue;
 		if (tool === ToolNames.Store && field === STORE_REPLACES_ARG) continue;
 		// An edit's replacements are the call itself, and the mutation row counts them too; `<array 1 item>` said neither.
 		if (tool === "edit" && field === "edits" && Array.isArray(value)) {

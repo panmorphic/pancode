@@ -83,7 +83,6 @@ export function createTurnContextProvider(shared: TurnContextAfterBudget) {
 					pendingUserText,
 					undefined,
 					signal,
-					undefined,
 					pendingIsOperator,
 					reason,
 				);

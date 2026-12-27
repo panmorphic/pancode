@@ -9,7 +9,7 @@ import type { SteerMode } from "../../contracts/steering.js";
 import { DEFAULT_STEER_MODE, type Draft } from "./composer-model.js";
 import { DRAFT_INDEX, DRAFT_KEY, MAX_DRAFT_STORES, storedDraftIds, stores } from "./draft-registry.js";
 
-export { discardDraftStore, MAX_DRAFT_STORES, resetDraftStores } from "./draft-registry.js";
+export { discardDraftStore, MAX_DRAFT_STORES } from "./draft-registry.js";
 
 interface SavedDraft {
 	readonly draft: Draft;

@@ -169,6 +169,17 @@ export const ACP_TURN_META_KEY = "pancode/turn";
  * the frames it saw before.
  */
 export const ACP_TOOL_TIMING_META_KEY = "pancode/toolTiming";
+/**
+ * `rawOutput.notRun` on a terminal `tool_call_update`, live and on replay: the call never ran, because a person denied
+ * it, a policy refused it, the output limit cut it off, or `verify` found no check declared.
+ */
+export const AcpNotRun = Type.Union([
+	Type.Literal("denied"),
+	Type.Literal("refused"),
+	Type.Literal("output_limit"),
+	Type.Literal("no_checks"),
+]);
+export type AcpNotRun = Static<typeof AcpNotRun>;
 export const ACP_TRUNCATED_META_KEY = "pancode/truncated";
 export const ACP_TOOLS_META_KEY = "pancode/tools";
 export const ACP_RUN_RESULT_META_KEY = "pancode/runResult";

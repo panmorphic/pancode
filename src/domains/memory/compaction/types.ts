@@ -7,18 +7,15 @@ import type { SideCallAuth } from "../../../core/oauth-retry.js";
 import type { CallMessageObserver } from "../../../core/telemetry/producer.js";
 import type { streamSimple } from "../../../engine/ai.js";
 import type { EngineModel, ProviderCheckpointHandle, ProviderCompactionResult } from "../../../engine/types.js";
-import type { ContinuityCheckpointPayload } from "../../session/continuity/contract.js";
 import type { CompactionSummaryEntry } from "../../session/entries.js";
 import type {
 	CompactionUsage,
-	ContinuityNoteCost,
 	PreservedUserContext,
 	SessionEntry,
 	SkillContextCheckpoint,
 	SkillContextState,
 } from "../../session/index.js";
 import type { AdmissionHold, CallJournalOptions } from "../../telemetry/call-scope.js";
-import type { MemoryCompactionOffer, MemoryConsumptionReceipt } from "../contract.js";
 
 /** One invoked summary stream, including failed calls that produce no checkpoint. */
 export interface CompactionCallObservation {
@@ -41,19 +38,8 @@ export interface CompactInput extends SideCallAuth {
 	providerFallbackReason?: string;
 	/** The destination must restore original history instead of replaying the existing native handle (#422). */
 	providerReplayFallback?: boolean;
-	/**
-	 * Memory's substitute for one history slice. `slice` holds the raw ledger
-	 * entries the slice covers, which is what observation batches were prepared
-	 * from and are keyed on; `serializeRefs` renders the entries with those turn
-	 * ids from the same positions after the working-set projection (evicted
-	 * results as stubs) and under the body caps the ordinary text was serialized
-	 * with, so an uncovered unit costs and carries what the ordinary text does.
-	 */
-	offerMemory?: (
-		slice: readonly SessionEntry[],
-		ordinary: string,
-		serializeRefs: (refs: readonly string[]) => string,
-	) => MemoryCompactionOffer | null;
+	/** Send a repeat of an identical successful tool exchange as a one-line stub (`context.memory.surfaces.observe`). */
+	stubRepeats?: boolean;
 	/**
 	 * Admission after exact request-fit, before each provider call. Its time is the call's admission stage; it sets
 	 * `hold.waitedOn` when a ceiling held the call (#434).
@@ -76,9 +62,6 @@ export interface CompactInput extends SideCallAuth {
 		/** The output reserve a request of `tokensAfter` input is fitted with. */
 		fitReserveTokens?: number;
 	};
-	checkpointForSummary?:
-		| ((summaryRef: string, tokensBefore: number, tokensAfter: number) => ContinuityCheckpointPayload)
-		| undefined;
 	/** Ordered active-path session entries to compact; returned cut indexes address this same array. */
 	entries: ReadonlyArray<SessionEntry>;
 	/** Session working directory; the exact-facts block measures the files it names against it. */
@@ -154,15 +137,6 @@ export interface CompactInput extends SideCallAuth {
 	/** Accounting observer; called once per invoked stream, including failures. */
 	onCall?: (call: CompactionCallObservation) => void;
 	/**
-	 * The continuity note replay projects, from `continuityProjectionTokens` and
-	 * the projection's `noteAnchorTurnId`. The note survives the reduction, so it
-	 * is on both sides of the before/after comparison; counting it needs the
-	 * session and fork facts the caller has and this module does not, and the
-	 * anchor id is what keeps it from being counted twice once a provider usage
-	 * anchor already includes it.
-	 */
-	continuityNote?: ContinuityNoteCost;
-	/**
 	 * `summaryDigest` of the last automatic attempt whose checkpoint would not
 	 * reduce context. A request that hashes to it again is not sent: the same
 	 * input cannot produce a different verdict, and each repeat is paid (#422).
@@ -218,7 +192,6 @@ export interface BackgroundCompactionCommitOptions {
 	leafTurnId?: string;
 	pendingOperatorTurn?: boolean;
 	checkpointTokenFigures?: CompactInput["checkpointTokenFigures"];
-	checkpointForSummary?: CompactInput["checkpointForSummary"];
 }
 
 /** Deferred commit/discard handle returned on `CompactResult` when `runCompactionFlow` ran in background mode. */
@@ -251,7 +224,6 @@ export interface CompactResult {
 	checkpointParentTurnId?: string;
 	/** Turn id of the checkpoint entry the flow confirmed in the ledger; publication keys on it. */
 	checkpointId?: string;
-	memoryReceipt?: MemoryConsumptionReceipt;
 	/** The paid checkpoint was discarded because it would not reduce context. */
 	noGain?: boolean;
 	/** Digest of the summarizer request(s) this pass sent, or matched against `skipSummaryDigest`. */
@@ -296,15 +268,9 @@ export interface SummaryStallWindow {
 	firstTokenMs: number | null;
 }
 
-/** One fold's state shared by compactWithCalls and its native, offer and summary modules. */
+/** One fold's state shared by compactWithCalls and its native and summary modules. */
 export interface FoldScope {
 	nativeUsage: CompactionUsage | undefined;
 	fallbackReason: string | undefined;
-	memoryOffer: MemoryCompactionOffer | null;
-	// Recorded only once a portable request carrying the offer is sent, so a
-	// request skipped as a repeat or replaced by a cheaper live prefix leaves no
-	// offer-used event behind.
-	commitMemoryOffer: (() => void) | undefined;
-	declineMemoryOffer: ((reason: string) => void) | undefined;
 	usage: CompactionUsage | undefined;
 }

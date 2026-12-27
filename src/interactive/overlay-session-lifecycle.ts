@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { hostname } from "node:os";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
 import { folderMoveEntry } from "../core/folder-move.js";
+import { ownerIsThisProcess } from "../core/process-identity.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { resolveSessionCwd } from "../domains/session/cwd-fallback.js";
@@ -34,7 +36,7 @@ import type { ChatLoop } from "../session-control/chat-loop.js";
 import { replayCurrentSession, restoreSession } from "../session-control/index.js";
 import {
 	buildModelReplayAgentMessagesFromTurns,
-	withContinuityReplay,
+	sessionReplayOptions,
 } from "../session-control/model-session-replay.js";
 import { outOfTurnRouteLabel } from "../session-control/side-question.js";
 import type { SlashCommandContext } from "../session-control/slash-command-types.js";
@@ -151,7 +153,7 @@ function restorePriorSessionOrReopen(
  */
 function liveOwnerNotice(meta: SessionMeta): string | null {
 	const owner = liveSessionOwner(meta);
-	if (!owner || owner.pid === process.pid) return null;
+	if (!owner || ownerIsThisProcess(owner)) return null;
 	return `session ${meta.id.slice(0, 13)} is open in another terminal (pid ${owner.pid}${owner.host === hostname() ? "" : ` on ${owner.host}`}); end it there first`;
 }
 
@@ -419,12 +421,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					if (!sessionId) throw new Error("no current session after turn switch");
 					const turns = deps.readStructuredEntries(sessionId);
 					deps.resetTranscript();
-					// `uptoTurnId` truncates the display at the selected turn. It is
-					// deliberately not a continuity `historical` flag: a live /tree
-					// selection is still this session's own branch, and treating every
-					// display truncation as a historical fork would surrender ownership
-					// of its own transactions for good.
-					const replayOptions = withContinuityReplay(turns, { uptoTurnId: turnId }, session);
+					const replayOptions = sessionReplayOptions({ uptoTurnId: turnId }, session);
 					rehydrateChatPanelFromTurns(deps.chatPanel, turns, replayOptions);
 					const replayMessages = buildModelReplayAgentMessagesFromTurns(turns, replayOptions);
 					deps.chat.resetForSession(turnId, replayMessages, { preserveIdleConversations: true });
@@ -434,9 +431,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					rescopeToBranch(session, turns, turnId);
 					// The transcript just shrank to the chosen turn; say why, and that nothing was lost.
 					const later = turns.some(
-						(entry) =>
-							entry.parentTurnId === turnId &&
-							(entry.kind === "message" || entry.kind === "compactionSummary" || entry.kind === "branchSummary"),
+						(entry) => entry.parentTurnId === turnId && (entry.kind === "message" || entry.kind === "compactionSummary"),
 					);
 					deps.notify(
 						"info",
@@ -701,7 +696,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		try {
 			const turns = deps.readStructuredEntries(toSessionId);
 			deps.resetTranscript();
-			const replayOptions = withContinuityReplay(turns, {}, session);
+			const replayOptions = sessionReplayOptions({}, session);
 			rehydrateChatPanelFromTurns(deps.chatPanel, turns, replayOptions);
 			deps.chat.resetForSession(null, buildModelReplayAgentMessagesFromTurns(turns, replayOptions));
 			rescopeToBranch(session, turns, null);

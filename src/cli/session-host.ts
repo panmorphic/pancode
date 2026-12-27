@@ -18,7 +18,13 @@ import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { sha256Hex } from "../core/hash.js";
 import { readJsonFile } from "../core/json-file.js";
 import { resolvePackageRoot } from "../core/package-root.js";
-import { processAlive, processBirthToken } from "../core/process-identity.js";
+import {
+	type OwnerState,
+	processAlive,
+	processBirthToken,
+	type SessionOwner,
+	sessionOwnerState,
+} from "../core/process-identity.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { assertSafeId } from "../core/safe-id.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -29,7 +35,6 @@ import { workspaceConcern } from "../core/workspace-concern.js";
 import { attachSocketReady } from "../domains/attach/socket.js";
 import { canonicalDirOrResolve, listSessionListing } from "../domains/session/history.js";
 import {
-	hostOwnerState,
 	type LiveSessionView,
 	listLiveSessions,
 	liveSessionsDir,
@@ -54,7 +59,7 @@ interface HostSessionControl {
 	readonly surface: "tui" | "run" | "acp" | "process";
 	readonly host: string;
 	readonly pid: number;
-	readonly owner: "alive" | "gone" | "foreign";
+	readonly owner: OwnerState;
 }
 
 interface HostSessionStartRecord {
@@ -540,10 +545,7 @@ export async function startHostSession(options: {
 	);
 }
 
-export function liveOwnerControl(
-	live: LiveSessionView | null,
-	owner: { host: string; pid: number; birth: string | null } | null,
-): HostSessionControl | null {
+export function liveOwnerControl(live: LiveSessionView | null, owner: SessionOwner | null): HostSessionControl | null {
 	if (live !== null) {
 		return {
 			surface: live.record.surface,
@@ -557,7 +559,7 @@ export function liveOwnerControl(
 			surface: "process",
 			host: owner.host,
 			pid: owner.pid,
-			owner: hostOwnerState(owner),
+			owner: sessionOwnerState(owner),
 		};
 	}
 	return null;

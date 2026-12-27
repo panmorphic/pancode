@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { OwnerIdentity } from "../../core/process-identity.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
 
 /**
@@ -24,16 +25,8 @@ export interface JournalSource {
 	/** The process that last owned the journal, from its last segment header (#434 §6.1). */
 	writer?: ClockOrigin;
 }
-/** The process a ledger names; `birthToken` is null where the platform gives none. */
-export interface ProcessIdentity {
-	host: string;
-	pid: number;
-	birthToken: string | null;
-}
 export interface SessionSource {
 	sessionId: string;
-	/** Process sources contribute calls and spend without counting as sessions (#434). */
-	processId?: string;
 	journal: JournalSource;
 	/** Run journals this session's own records reference, keyed by run id. */
 	runs: ReadonlyMap<string, JournalSource>;
@@ -48,10 +41,10 @@ export interface SessionSource {
 	 * The ledger's own lifecycle: `endedAt` is set by a clean close and cleared by a reopen. A session ends only here
 	 * until the journal records its own close (#434 §6.1).
 	 */
-	ledger?: { endedAt: string | null; owner: ProcessIdentity | null };
+	ledger?: { endedAt: string | null; owner: OwnerIdentity | null };
 	/**
-	 * The quota readings this host's process journals recorded while the session ran. A quota window belongs to the
-	 * account, so the process journal keeps it, and a session reads the account's state from there (#434).
+	 * The quota readings this machine recorded while the session ran. A quota window belongs to the account, so the
+	 * machine's file keeps it, and a session reads the account's state from there (#434).
 	 */
 	accountQuota?: readonly TelemetryRecord[];
 }
@@ -101,8 +94,6 @@ export function parseRepoOwner(owner: string): { cwdHash: string | null; days: n
 
 export interface ReadOptions {
 	now?: Date;
-	/** Whether a recorded process still runs; null when it cannot be probed. Defaults to {@link processIdentityAlive}. */
-	alive?: (identity: ProcessIdentity) => boolean | null;
 }
 
 /** A journal read as the read model holds it; a run's journal keeps only records its run owns (#434). */

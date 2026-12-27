@@ -31,9 +31,9 @@ it; content captured before that stays in the sessions that recorded it. --list
 shows every consent.
 
 prune lists the telemetry it would remove: journals and their objects past
---days (90) or over --max-gib (1) in total (process journals first, then runs
-no kept session references, sessions last, oldest first within each), objects
-no record cites, and research content past --research-days (30) or over
+--days (90) or over --max-gib (1) in total (runs no kept
+session references first, sessions last, oldest first within each), objects no
+record cites, and research content past --research-days (30) or over
 --research-max-gib (4). It never touches a live or locked session or run, a
 fork parent a kept child reads, or a run a kept journal references, and a
 session it cannot fully read keeps its objects. Research content expires
@@ -42,8 +42,8 @@ The run ledger is not a telemetry journal and stays. Nothing
 is deleted without --apply, which re-checks each owner first and prints every
 file it removed.
 
-verify checks a sealed scope directory (a session, run or process directory under
-the telemetry root) with nothing but its own files: every segment and object
+verify checks a sealed scope directory (a session or run directory under the
+telemetry root) with nothing but its own files: every segment and object
 bundle.json lists against its size and sha256, the journal hash chain from the
 first segment header, and the seal record's head, line count and file lists. It
 prints verified, unsealed (live or never sealed) or failed with the first
@@ -53,7 +53,7 @@ archive, it verifies the archive's manifest and every bundle in it the same way.
 doctor shows the effective capture mode for the current directory against what
 settings request, the research content consent that covers it, the newest
 session journal's health through the read model (records, skipped and damaged
-lines, gaps, duplicates), and the seal state of every session, run and process
+lines, gaps, duplicates), and the seal state of every session and run
 scope: a scope with bundle.json is verified as verify does, any other counts as
 unsealed. It exits 1 when a seal fails, the consent store is unreadable or the
 newest journal has damaged lines.

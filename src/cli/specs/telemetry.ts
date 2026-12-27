@@ -112,7 +112,6 @@ export const leaves = [
 	defineLeaf(["telemetry", "share"], [], {
 		session: ids,
 		run: ids,
-		process: ids,
 		repo: { kind: "value", value: "path", type: "path" },
 		since: iso,
 		until: iso,

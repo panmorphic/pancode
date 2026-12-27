@@ -7,6 +7,7 @@
  */
 
 import { parseJsonObjectPayload, parseVerifierPayload } from "../../core/json-payload.js";
+import { passedReportKind } from "./report-words.js";
 
 /** The fields of a sealed result the readers below need: a receipt's, or a settled record's with its result object. */
 interface SealedResultFields {
@@ -51,7 +52,7 @@ export function sealedReport(result: SealedResultFields): { kind: string; data: 
 	if (output?.state !== "final" || output.truncated) return null;
 	const fact = result.quality?.resultContract ?? null;
 	// Verifier and debugger reports seal typed JSON without the helper envelope.
-	const kind = output.structured?.kind ?? (fact?.conformance === "pass" ? fact.sourceId.split(":")[1] : undefined);
+	const kind = output.structured?.kind ?? passedReportKind(fact);
 	if (kind === undefined) return null;
 	const parsed = output.structured
 		? { ok: true as const, value: output.structured.data }

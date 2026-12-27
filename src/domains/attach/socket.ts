@@ -16,8 +16,9 @@ import { chmodSync, lstatSync, rmSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { type SessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import { assertSafeId } from "../../core/safe-id.js";
-import { hostOwnerState, liveSessionsDir, liveSessionView, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
+import { liveSessionsDir, liveSessionView, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
 import type { AttachChannel, AttachConnection, AttachTransport } from "./host.js";
 import { ATTACH_CLIENT_LINE_MAX_BYTES } from "./protocol.js";
 
@@ -35,14 +36,14 @@ export function attachSocketPath(sessionId: string): string {
 }
 
 /** Removes a leftover attach socket only when its host owner process is proven gone on this host. */
-export function pruneStaleAttachSocket(sessionId: string, knownOwner?: AttachOwnerIdentity | null): boolean {
+export function pruneStaleAttachSocket(sessionId: string, knownOwner?: SessionOwner | null): boolean {
 	if (process.platform === "win32") return false;
 	try {
 		const path = attachSocketPath(sessionId);
 		if (lstatSync(path, { throwIfNoEntry: false })?.isSocket() !== true) return false;
 		const live = liveSessionView(sessionId);
 		const ownerGone =
-			live !== null ? ownerOnThisHost(live) === "gone" : knownOwner != null && hostOwnerState(knownOwner) === "gone";
+			live !== null ? ownerOnThisHost(live) === "gone" : knownOwner != null && sessionOwnerState(knownOwner) === "gone";
 		if (!ownerGone) return false;
 		rmSync(path, { force: true });
 		return true;
@@ -247,31 +248,25 @@ export function createUnixSocketTransport(sessionId: string): AttachTransport {
 	};
 }
 
-export interface AttachOwnerIdentity {
-	host: string;
-	pid: number;
-	birth: string | null;
-}
-
 /**
- * Whether `sessionId`'s owner is proven alive, proven stopped, running on another host, or unknown.
+ * Whether `sessionId`'s owner is proven alive, proven stopped, out of reach of a local check (`foreign`, as on another host), or unknown.
  * Never lets a missing or stale heartbeat or a dropped socket link alone prove the owner stopped:
  * only a confirmed dead/recycled local PID or an explicit termination request proves stop.
  */
 export function attachOwnerState(
 	sessionId: string,
-	knownOwner?: AttachOwnerIdentity | null,
+	knownOwner?: SessionOwner | null,
 ): "live" | "stopped" | "foreign" | "unknown" {
 	const live = liveSessionView(sessionId);
 	if (live !== null) {
 		const hostState = ownerOnThisHost(live);
 		if (hostState === "gone" || live.terminateRequested) return "stopped";
-		return hostState === "foreign" ? "foreign" : "live";
+		return hostState === "unknown" ? "foreign" : "live";
 	}
 	if (knownOwner != null) {
-		const knownState = hostOwnerState(knownOwner);
+		const knownState = sessionOwnerState(knownOwner);
 		if (knownState === "gone") return "stopped";
-		if (knownState === "foreign") return "foreign";
+		if (knownState === "unknown") return "foreign";
 	}
 	return "unknown";
 }

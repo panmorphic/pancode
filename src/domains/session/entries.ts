@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { MemoryConsumptionReceipt } from "../memory/contract.js";
 
 /**
  * Rich session entry union.
@@ -11,21 +10,11 @@ import type { MemoryConsumptionReceipt } from "../memory/contract.js";
  *
  * Non-message kinds and where they come from:
  *   - compactionSummary is produced by memory/compaction/compact.ts.
- *   - branchSummary is produced by the fork path.
  *   - bashExecution is produced by the editor bash path
  *     (interactive/editor-bash.ts).
- *   - fileEntry is consumed by the renderer, compaction, handoff, and
- *     evidence builders but has no in-tree producer.
- *   - handoffTransaction and continuityCommit are durable continuity records
- *     (CONTRACTS §3), validated by src/domains/session/continuity/validate.ts.
- *
- * The continuity import is a value import in one direction only: this module
- * calls those validators, and the continuity modules reach back for
- * `BaseSessionEntry` as an erased `import type`, so there is no runtime cycle.
  */
 
 import { sha256Hex } from "../../core/hash.js";
-import { isMemoryConsumptionReceipt } from "../../core/memory-receipt.js";
 import { isProviderCheckpointHandle } from "../../core/provider-checkpoint-handle.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
 import { isSkillActivation, type PendingSkillToolPolicy, type SkillActivation } from "../../core/skill-activation.js";
@@ -35,17 +24,6 @@ import type { PancodeTurnRecord } from "../../engine/session.js";
 import type { AgentMessage, ProviderCheckpointHandle } from "../../engine/types.js";
 import { AUTONOMY_EXPOSURES, type AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import { HOST_INSERT_CUSTOM_TYPE } from "../../lib/turn-control/render.js";
-import type {
-	ContinuityCheckpointPayload,
-	ContinuityCommitEntry,
-	HandoffTransactionEntry,
-} from "./continuity/contract.js";
-import { HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE, isHandoffRecoveryRequestData } from "./continuity/operator-request.js";
-import {
-	isContinuityCheckpointPayload,
-	isContinuityCommitEntry,
-	isHandoffTransactionEntry,
-} from "./continuity/validate.js";
 
 interface SessionHeader {
 	type: "session";
@@ -315,20 +293,6 @@ export interface ThinkingLevelChangeEntry extends BaseSessionEntry {
 	requestedThinkingLevel?: string;
 }
 
-export interface FileEntryEntry extends BaseSessionEntry {
-	kind: "fileEntry";
-	path: string;
-	operation: "read" | "write" | "edit" | "create" | "delete";
-	bytes?: number;
-	hash?: string;
-}
-
-export interface BranchSummaryEntry extends BaseSessionEntry {
-	kind: "branchSummary";
-	fromTurnId: string;
-	summary: string;
-}
-
 /**
  * Why a compaction run fired. Persisted on CompactionSummaryEntry so post-mortem
  * tools can distinguish a threshold-driven shrink from a user-issued `/context compact`
@@ -528,10 +492,11 @@ export interface CompactionSummaryEntry extends BaseSessionEntry {
 	callIds?: string[];
 	providerCheckpoint?: ProviderCheckpointHandle;
 	providerFallbackReason?: string;
-	memoryReceipt?: MemoryConsumptionReceipt;
 	kind: "compactionSummary";
 	skillContext?: SkillContextCheckpoint;
 	userContext?: PreservedUserContext;
+	/** The model's newest `self_compact` note, verbatim, once a cut removed the call (`turnId`) that holds it. */
+	selfNote?: PreservedUserContext;
 	summary: string;
 	tokensBefore: number;
 	firstKeptTurnId: string;
@@ -545,31 +510,15 @@ export interface CompactionSummaryEntry extends BaseSessionEntry {
 	messagesSummarized?: number;
 	/** True when the cut split a turn (caller may want to render a banner). */
 	isSplitTurn?: boolean;
-	/**
-	 * The latest validated continuity fold this summary carries (CONTRACTS §3).
-	 *
-	 * Optional because an ordinary compaction with no agent handoff behind it
-	 * has none. A present payload is fully validated by `isSessionEntry`: a
-	 * summary carrying a malformed checkpoint is a malformed summary, not a
-	 * summary with a field to ignore.
-	 */
-	continuity?: ContinuityCheckpointPayload;
 }
 
 export interface SessionInfoEntry extends BaseSessionEntry {
 	kind: "sessionInfo";
 	/** Optional human-readable session name. */
 	name?: string;
-	/**
-	 * When present, this entry labels an earlier turn. Readers scan
-	 * `sessionInfo` entries whose `targetTurnId` matches a turn id; the
-	 * last-wins `label` becomes that turn's display label in /tree.
-	 * Empty string clears the label.
-	 */
-	targetTurnId?: string;
-	label?: string;
 }
 
+/** The last label of a turn is its display label in /tree; an empty one clears it. */
 export interface LabelEntry extends BaseSessionEntry {
 	kind: "label";
 	targetTurnId: string;
@@ -903,8 +852,6 @@ export type SessionEntry =
 	| CustomEntry
 	| ModelChangeEntry
 	| ThinkingLevelChangeEntry
-	| FileEntryEntry
-	| BranchSummaryEntry
 	| CompactionSummaryEntry
 	| SessionInfoEntry
 	| LabelEntry
@@ -914,9 +861,7 @@ export type SessionEntry =
 	| DecisionLedgerEntry
 	| WorkerRunEntry
 	| ContextEvictionEntry
-	| ContextRecallEntry
-	| HandoffTransactionEntry
-	| ContinuityCommitEntry;
+	| ContextRecallEntry;
 
 /**
  * Canonical list of entry kinds. Exposed so consumers that switch on
@@ -930,8 +875,6 @@ export const SESSION_ENTRY_KINDS = [
 	"custom",
 	"modelChange",
 	"thinkingLevelChange",
-	"fileEntry",
-	"branchSummary",
 	"compactionSummary",
 	"sessionInfo",
 	"label",
@@ -942,12 +885,6 @@ export const SESSION_ENTRY_KINDS = [
 	"workerRun",
 	"contextEviction",
 	"contextRecall",
-	// Durable continuity (CONTRACTS §3). Both are bookkeeping sidecars: they
-	// never become model messages by themselves, never move the message leaf,
-	// and never become a cut point. The accepted note reaches the model exactly
-	// once, through the continuity replay projection.
-	"handoffTransaction",
-	"continuityCommit",
 ] as const;
 
 /**
@@ -993,8 +930,7 @@ function hasBaseSessionEntryFields(v: Record<string, unknown>): boolean {
 	return isString(v.turnId) && isNullableString(v.parentTurnId) && isString(v.timestamp);
 }
 
-const MESSAGE_ROLES = ["user", "assistant", "tool_call", "tool_result", "system", "checkpoint"] as const;
-const FILE_OPERATIONS = ["read", "write", "edit", "create", "delete"] as const;
+const MESSAGE_ROLES = ["user", "assistant", "tool_call", "tool_result"] as const;
 const COMPACTION_TRIGGERS: readonly CompactionTrigger[] = ["auto", "force", "overflow", "step"];
 const TASK_LEDGER_STATUSES: readonly TaskLedgerStatus[] = ["pending", "active", "completed", "blocked", "cancelled"];
 const TASK_LEDGER_EVIDENCE_STATUSES: readonly TaskLedgerEvidenceStatus[] = [
@@ -1174,9 +1110,6 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isString(v.customType) &&
 				isOptionalBoolean(v.display) &&
 				(v.customType !== SKILL_CONTEXT_STATE || isSkillContextState(v.data)) &&
-				// A reserved control subtype is strictly validated, because opaque
-				// custom data must never become resume authority by claiming the name.
-				(v.customType !== HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE || isHandoffRecoveryRequestData(v.data)) &&
 				// Rendered host text: a record that only claims the name never reaches a request.
 				(v.customType !== HOST_INSERT_CUSTOM_TYPE || isHostInsertData(v.data)) &&
 				(v.customType !== STEP_CHAIN_CUSTOM_TYPE || isStepChainData(v.data))
@@ -1187,12 +1120,6 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 			return (
 				isString(v.thinkingLevel) && isOptionalBoolean(v.configurationInitial) && isOptionalString(v.requestedThinkingLevel)
 			);
-		case "fileEntry":
-			return (
-				isString(v.path) && isOneOf(v.operation, FILE_OPERATIONS) && isOptionalNumber(v.bytes) && isOptionalString(v.hash)
-			);
-		case "branchSummary":
-			return isString(v.fromTurnId) && isString(v.summary);
 		case "compactionSummary":
 			return (
 				(v.callIds === undefined || isStringArray(v.callIds)) &&
@@ -1208,11 +1135,10 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isOptionalBoolean(v.isSplitTurn) &&
 				(v.skillContext === undefined || isSkillContextCheckpoint(v.skillContext)) &&
 				(v.userContext === undefined || isPreservedUserContext(v.userContext)) &&
-				(v.memoryReceipt === undefined || isMemoryConsumptionReceipt(v.memoryReceipt)) &&
-				(v.continuity === undefined || isContinuityCheckpointPayload(v.continuity))
+				(v.selfNote === undefined || isPreservedUserContext(v.selfNote))
 			);
 		case "sessionInfo":
-			return isOptionalString(v.name) && isOptionalString(v.targetTurnId) && isOptionalString(v.label);
+			return isOptionalString(v.name);
 		case "label":
 			return isString(v.targetTurnId) && isOptionalString(v.label);
 		case "protectedArtifact":
@@ -1288,14 +1214,6 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isNumber(v.tokensReadmitted) &&
 				isOptionalString(v.toolCallId)
 			);
-		// The continuity guards check payload structure and the identity/link
-		// equalities the chain depends on, not just the kind string. A record
-		// that says `continuityCommit` and carries nothing usable is rejected
-		// here rather than surfacing later as an empty-but-present commit.
-		case "handoffTransaction":
-			return isHandoffTransactionEntry(v);
-		case "continuityCommit":
-			return isContinuityCommitEntry(v);
 	}
 	return false;
 }

@@ -14,6 +14,7 @@ import { join, parse } from "node:path";
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
 import { noRepository } from "../core/internal-git-run.js";
+import { ownerIdentity, ownerState } from "../core/process-identity.js";
 import { parseRouteTarget } from "../core/routes.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { telemetryContext } from "../core/telemetry/context.js";
@@ -40,7 +41,6 @@ import { resolveDispatchIntent } from "./dispatch-admission.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
 import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
-import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
 import { pathsNamedByCheck } from "./verify/catalog.js";
 import { measureCommitsInTurn, pathsPresentInCommit, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
 import {
@@ -109,7 +109,7 @@ async function holdContest(
 
 /** Refuse what only the process running a contest may do. */
 function refuseWhileRunning({ id, stop, settings: { owner } }: ContestView, hint = ""): void {
-	if (stop === undefined && ownerIsAlive(owner))
+	if (stop === undefined && ownerState(owner) !== "gone")
 		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}${hint}`);
 }
 
@@ -213,7 +213,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		...(unit !== undefined ? { without: unit.without } : {}),
 		...at,
 		checks,
-		owner: currentProcessLease(),
+		owner: ownerIdentity(),
 	};
 	const id = input.id ?? newGateGroupId(settings.form);
 	return holdContest(id, root, async (ledger, found) => {
@@ -245,7 +245,7 @@ export async function resumeContest(
 		if (contest.stop?.reason === "finished" || contest.stop?.reason === "noisy-measure")
 			throw new Error(`contest ${id} is over; start a new one`);
 		refuseWhileRunning(contest);
-		const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: currentProcessLease() };
+		const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: ownerIdentity() };
 		const { checks, ...resolved } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);

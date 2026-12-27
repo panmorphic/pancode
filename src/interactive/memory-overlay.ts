@@ -451,7 +451,6 @@ class MemoryOverlayView implements Component, GrowableBody {
 			group: "Background operation",
 			detail: typeof detail === "function" ? detail : () => detail,
 		});
-		const observations = status.observations;
 		const retention = status.retention;
 		let cachedSpend: TaskMemoryOperatorStatus["spend"];
 		let spendLoaded = false;
@@ -498,24 +497,6 @@ class MemoryOverlayView implements Component, GrowableBody {
 								`Retained entries: ${retention.retained.length}`,
 								`Extraction attempts: ${retention.attempts}`,
 								...retention.retained.map((record) => `- [${record.id}] ${record.text}`),
-							],
-						),
-					]
-				: []),
-			...(observations
-				? [
-						row(
-							"observations",
-							`Notes for compaction: ${observations.enabled ? "on" : "off"}${observations.lastReason ? ` ${GLYPH.sep} ${observations.lastReason}` : ""}`,
-							[
-								"## Continuity preparation",
-								"Deterministic observations help the existing compactor. They are separate from reusable lessons.",
-								`Offered batches: ${observations.offered}`,
-								`Consumed batches: ${observations.consumed}`,
-								`Source tokens: ${observations.sourceTokens}`,
-								`Note tokens: ${observations.noteTokens}`,
-								`Last reason: ${observations.lastReason ?? "none"}`,
-								`Last committed checkpoint: ${observations.lastCommit ?? "none"}`,
 							],
 						),
 					]

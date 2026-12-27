@@ -41,23 +41,9 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 		deps.memoryCommitBridge?.bindCommitScope(scope);
 		return scope;
 	};
-	const notifyMemoryCommit: TurnContext["notifyMemoryCommit"] = (commitId, kind, outcome) => {
+	const notifyMemoryCommit: TurnContext["notifyMemoryCommit"] = (commitId, outcome) => {
 		const scope = bindMemoryScope();
-		if (scope) {
-			const entries = activeEntries();
-			const summary = entries.find(
-				(entry) =>
-					entry.kind === "compactionSummary" &&
-					(entry.turnId === commitId || (kind === "continuity" && entry.continuity?.commit?.entry.turnId === commitId)),
-			);
-			deps.memoryCommitBridge?.notifyContextCommitted({
-				...scope,
-				commitId,
-				kind,
-				outcome,
-				...(summary?.kind === "compactionSummary" && summary.memoryReceipt ? { memoryReceipt: summary.memoryReceipt } : {}),
-			});
-		}
+		if (scope) deps.memoryCommitBridge?.notifyContextCommitted({ ...scope, commitId, outcome });
 	};
 	/**
 	 * The restoration protocol (SPEC §1.3). The install is a durable host insert,
@@ -89,17 +75,9 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 			)
 				inserts.retract(prior, runtime);
 		}
-		const entries = activeEntries();
-		const latest = findLastEntry(
-			entries,
-			(entry) => entry.kind === "continuityCommit" || entry.kind === "compactionSummary",
-		);
+		const latest = findLastEntry(activeEntries(), (entry) => entry.kind === "compactionSummary");
 		const currentState =
-			latest?.kind === "continuityCommit"
-				? { kind: "handoff" as const, text: latest.continuity.accepted.note }
-				: latest?.kind === "compactionSummary"
-					? { kind: "summary" as const, text: latest.summary }
-					: null;
+			latest?.kind === "compactionSummary" ? [latest.summary, latest.selfNote?.text ?? ""].join("\n").trim() : null;
 		const view = refreshLiveBudget(pendingText);
 		// An unknown window sets no limit here; the memory setting still caps the text.
 		const available = Math.max(
@@ -175,24 +153,7 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 	};
 	const memoryTurnMethods: Required<Pick<TurnContext, "prepareMemoryTurn" | "commitMemoryTurn">> = {
 		prepareMemoryTurn(runtime, input): void {
-			const scope = bindMemoryScope();
-			const observations = deps.memoryCommitBridge?.observations;
-			if (scope && observations) {
-				const entries = activeEntries();
-				// Only committed receipts matter here; the source units are memory's to build when it needs them.
-				const commits = entries.flatMap((entry) =>
-					entry.kind === "compactionSummary" &&
-					entry.memoryReceipt &&
-					(entry.continuity?.commit?.summaryRef !== entry.turnId ||
-						entries.some(
-							(candidate) =>
-								candidate.kind === "continuityCommit" && candidate.turnId === entry.continuity?.commit?.entry.turnId,
-						))
-						? [{ commitId: entry.turnId, receipt: entry.memoryReceipt }]
-						: [],
-				);
-				if (commits.length > 0) observations.recoverConsumption(scope, commits);
-			}
+			bindMemoryScope();
 			shared.pendingUserImages = [...(input.images ?? [])];
 			if (input.continuation && shared.memoryTurn !== null) return;
 			// A prewarm has not chosen the first operator turn's memory. Freeze

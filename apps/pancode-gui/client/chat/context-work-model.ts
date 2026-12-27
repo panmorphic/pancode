@@ -66,7 +66,6 @@ const TITLES: Readonly<Record<ContextOperation["kind"], string>> = {
 	"context-clear": "Context reset",
 	"context-refresh": "Context refresh",
 	"context-recall": "Context recall",
-	"context-recover": "Context recovery",
 	compaction: "Context compaction",
 };
 const OUTCOMES: Readonly<Record<NonNullable<ContextOperation["outcome"]>, { label: string; tone: StatusTone }>> = {

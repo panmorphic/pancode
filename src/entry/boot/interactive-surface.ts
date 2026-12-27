@@ -316,7 +316,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				),
 				stepInFlight: memoryIntervention.stepInFlight(),
 				guardian: guardianState.current(),
-				observations: memoryOwner.contract.observationStatus(),
 				retention: memoryOwner.contract.retentionStatus(),
 				promptSelection: memoryOwner.contract.promptSelection(),
 				// Fold retained memory decisions and call facts across the telemetry journals (#434).
@@ -437,7 +436,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 							);
 						}
 					},
-					onRecoverHandoff: (handoffId, action) => chat.recoverHandoff(handoffId, action),
 					onCompact: async (instructions) => {
 						await chat.compact(instructions);
 					},

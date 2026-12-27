@@ -11,7 +11,7 @@ import { resolvePackageRoot } from "../core/package-root.js";
 import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core/route-layers.js";
 import { getAtPath } from "../core/session-routing.js";
 import { SHARED_SETTINGS_AREAS, type SharedSettingsAreaId, settingsPlacementForPath } from "../core/settings-areas.js";
-import { formatControlValue, orderSettingsEntries, type SettingControl } from "../core/settings-controls.js";
+import { formatControlValue, orderAreaEntries, type SettingControl } from "../core/settings-controls.js";
 import type { SettingsLeafPath } from "../core/settings-schema.js";
 import { settingsLeaf } from "../core/settings-schema.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
@@ -875,7 +875,7 @@ export const SECTIONS: ReadonlyArray<SectionSpec> = SHARED_SETTINGS_AREAS.map((a
 		title: area.label,
 		summary: area.description,
 		fields: content.fields,
-		actions: orderSettingsEntries(
+		actions: orderAreaEntries(
 			area.id,
 			[
 				...content.actions.map((action) => {
@@ -892,7 +892,7 @@ export const SECTIONS: ReadonlyArray<SectionSpec> = SHARED_SETTINGS_AREAS.map((a
 					.filter(({ control }) => !GUIDED_CONTROL_PATHS.has(control.path))
 					.map(({ group, control }) => ({ ...settingControlAction(group, control), controlPath: control.path })),
 			],
-			(action) => action.controlPath ?? action.place ?? "",
+			(action) => ({ path: action.controlPath ?? action.place ?? "" }),
 		),
 	};
 });

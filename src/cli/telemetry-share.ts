@@ -38,9 +38,8 @@ uploaded. Pick sessions, runs, a repository's sessions or a seal-time range; a
 session brings the runs it references and a fleet root its step runs, and a
 scope that is live or fails verification is skipped and named. --live shares a
 named scope that is still live as a snapshot of what is on disk, without
-sealing or touching it; a process scope (boot, health, domain loads, exit) is
-reachable by --process, and the running process's own only with --live. In a
-terminal with no scope flags it asks which scopes and which profile. Profiles:
+sealing or touching it. In a terminal with no scope flags it asks which scopes
+and which profile. Profiles:
   content-free  ${SHARE_PROFILES["content-free"].summary} (default)
   report        ${SHARE_PROFILES.report.summary}
   structural    ${SHARE_PROFILES.structural.summary}
@@ -151,7 +150,6 @@ function shareSelection(flags: CommandFlags<typeof SHARE>): ShareSelection | str
 		sessions: flags.session ?? [],
 		// A fleet root brings the step runs it settled, as a session brings the runs it references.
 		runs: (flags.run ?? []).flatMap((run) => [run, ...(fleetRootStepRunIds(run) ?? [])]),
-		processes: flags.process ?? [],
 		repo: flags.repo === undefined ? null : resolve(flags.repo),
 		since: since ?? null,
 		until: until ?? null,
@@ -163,7 +161,6 @@ function selectsNothing(selection: ShareSelection): boolean {
 	return (
 		selection.sessions.length === 0 &&
 		selection.runs.length === 0 &&
-		(selection.processes ?? []).length === 0 &&
 		selection.repo === null &&
 		selection.since === null &&
 		selection.until === null
@@ -210,8 +207,7 @@ export async function runTelemetryShare(argv: ReadonlyArray<string>, deps: Telem
 	const stateDir = io.stateDir;
 	const interactive = deps.interactive ?? canSelect();
 	if (selectsNothing(selection)) {
-		if (!interactive)
-			return read.usageError("name a --session, --run, --process, --repo, --since or --until outside a terminal");
+		if (!interactive) return read.usageError("name a --session, --run, --repo, --since or --until outside a terminal");
 		const candidates = listShareCandidates(stateDir);
 		if (candidates.length === 0) {
 			io.fail("no sealed session or run scope to share");

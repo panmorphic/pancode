@@ -4,7 +4,7 @@ import type { SessionContract } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { ChatLoop } from "./chat-loop.js";
-import { buildModelReplayAgentMessagesFromTurns, withContinuityReplay } from "./model-session-replay.js";
+import { buildModelReplayAgentMessagesFromTurns, sessionReplayOptions } from "./model-session-replay.js";
 
 interface SessionReplayPorts {
 	session: Pick<SessionContract, "current" | "leafId">;
@@ -30,8 +30,7 @@ export function replayCurrentSession(
 	try {
 		if (selectedLeaf === undefined) leafTurnId = ports.session.leafId(id) ?? fallbackLeaf;
 		const entries = ports.readEntries(id);
-		const replayOptions = withContinuityReplay(
-			entries,
+		const replayOptions = sessionReplayOptions(
 			leafTurnId === null ? {} : scope === "upto" ? { uptoTurnId: leafTurnId } : { activeLeafTurnId: leafTurnId },
 			ports.session,
 		);

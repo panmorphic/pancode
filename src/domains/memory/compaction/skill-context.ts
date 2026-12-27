@@ -62,7 +62,6 @@ function findTurnStartForProtection(
 	for (let i = entryIndex; i >= startIndex; i--) {
 		const entry = entries[i];
 		if (!entry) continue;
-		if (entry.kind === "branchSummary") return i;
 		if (entry.kind === "bashExecution") return i;
 		if (entry.kind === "message" && entry.role === "user") return i;
 	}

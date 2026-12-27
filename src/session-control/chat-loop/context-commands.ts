@@ -1,133 +1,29 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../core/context-operation.js";
 import { formatCount } from "../../core/format-time.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { runOverrides } from "../../core/run-overrides.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
-import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
 import type { ChatLoop, ChatNoticeEvent } from "../chat-loop.js";
-import type { ChatLoopContextCommandsState } from "../turn-state.js";
-import { type AgentRuntime, clearActiveInterrupt } from "../turn-state.js";
+import type { AgentRuntime, ChatLoopContextCommandsState } from "../turn-state.js";
 import { notConfiguredNotice } from "./messages.js";
 import type { ChatLoopScope } from "./scope.js";
 import { compactionFailureReason } from "./submit-fit.js";
 
 /**
- * The operator's context commands between turns: recovering a stored handoff and `/context compact`. A
- * compaction already running refuses the next one.
+ * The operator's `/context compact` between turns. A compaction already running refuses the next one.
  */
 export function createChatLoopContextCommands(
 	loop: Pick<
 		ChatLoopScope,
-		| "context"
-		| "continuity"
-		| "deps"
-		| "emit"
-		| "emitNotice"
-		| "holdPrompt"
-		| "moveTurn"
-		| "prepareCompactionPaint"
-		| "queues"
-		| "trackSubmit"
-		| "turnRuntime"
+		"context" | "deps" | "emit" | "holdPrompt" | "moveTurn" | "prepareCompactionPaint" | "turnRuntime"
 	>,
 	state: ChatLoopContextCommandsState,
-): Pick<ChatLoop, "recoverHandoff" | "compact"> {
-	const {
-		context,
-		continuity,
-		deps,
-		emit,
-		emitNotice,
-		holdPrompt,
-		moveTurn,
-		prepareCompactionPaint,
-		queues,
-		trackSubmit,
-		turnRuntime,
-	} = loop;
+): Pick<ChatLoop, "compact"> {
+	const { context, deps, emit, holdPrompt, moveTurn, prepareCompactionPaint, turnRuntime } = loop;
 	/** An operator `/context compact` is between its start and its settled card. */
 	let operatorCompactionRunning = false;
 	return {
-		async recoverHandoff(handoffId, action) {
-			if (state.phase.kind !== "idle") throw new Error("Wait for the current turn to settle before recovery.");
-			const runtime = turnRuntime.ensureRuntime();
-			if (!runtime) throw new Error("No native runtime is configured.");
-			clearActiveInterrupt(state);
-			if (!state.activeUserTurnId) {
-				const operator = findLastEntry(
-					activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined),
-					(entry) => entry.kind === "message" && entry.role === "user",
-				);
-				state.activeUserTurnId = operator?.turnId ?? null;
-			}
-			const operationSession = deps.session?.current()?.id ?? null;
-			const operationCwd = process.cwd();
-			const operation = createContextOperation(
-				{
-					kind: "context-recover",
-					sessionId: operationSession,
-					cwd: operationCwd,
-					origin: "operator",
-					reason: `handoff ${action}`,
-				},
-				(event) => {
-					if (operationSession !== (deps.session?.current()?.id ?? null) || operationCwd !== process.cwd()) return;
-					deps.bus?.emit("context.activity_changed", event);
-					if (event.operation?.outcome && operationSession)
-						deps.session?.appendEntry({
-							kind: "custom",
-							customType: CONTEXT_OPERATION_CUSTOM_TYPE,
-							parentTurnId: state.lastTurnId,
-							data: event.operation,
-						});
-				},
-			);
-			const generation = state.submitGeneration;
-			const owner = state.submitOwner;
-			// A reset during the recovery already ended its run, and a prompt that took over since owns the next one.
-			const ownsLiveState = (): boolean => state.submitGeneration === generation && state.submitOwner === owner;
-			// The recovery is a submit like any other: an interrupt and a session switch wait for it.
-			await trackSubmit(async () => {
-				moveTurn("run_started");
-				operation.start("state", "Recovering paused handoff");
-				try {
-					await new Promise<void>((resolve) => setImmediate(resolve));
-					if (
-						state.activeInterruptReason ||
-						operationSession !== (deps.session?.current()?.id ?? null) ||
-						operationCwd !== process.cwd()
-					)
-						throw new DOMException("Handoff recovery cancelled", "AbortError");
-					await continuity.recover(handoffId, action);
-					await runtime.agent.continue();
-					operation.finish(state.activeInterruptReason ? "cancelled" : "completed", "Handoff recovery settled");
-				} catch (error) {
-					operation.finish(
-						error instanceof Error && error.name === "AbortError" ? "cancelled" : "failed",
-						error instanceof Error ? error.message : String(error),
-					);
-					throw error;
-				} finally {
-					if (ownsLiveState()) {
-						moveTurn("run_ended");
-						clearActiveInterrupt(state);
-						state.activeUserTurnId = null;
-					}
-					await continuity.pause();
-					// What was queued behind it goes out however it ended, as a turn of its own: that submit opens before this one
-					// closes, and neither its length nor its failure reaches whoever asked for the recovery.
-					if (ownsLiveState())
-						void queues
-							.resubmitStranded()
-							.then((submitted) => {
-								if (!submitted) queues.settleSubmit(true);
-							})
-							.catch((error: unknown) => emitNotice(error instanceof Error ? error.message : String(error), "error"));
-				}
-			});
-		},
 		async compact(instructions?: string): Promise<void> {
 			const reply = (text: string, level: ChatNoticeEvent["level"] = "info"): void =>
 				emit({ type: "notice", level, surface: "transcript", text, commandReply: true });

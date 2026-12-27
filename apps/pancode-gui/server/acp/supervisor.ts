@@ -1305,13 +1305,12 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This PanCode build exposes no operator commands.");
 		const catalog = await this.commands(id);
 		const command = catalog.commands.find((row) => row.name === body.command);
-		// A command, or one of its subcommands, whose work belongs to a conversation turn is sent as one.
+		// A command whose work belongs to a conversation turn is sent as one.
 		const subcommand = body.argv?.[0];
 		if (
 			// `/loop` submits nothing now: its turns come later through `job.changed`, and stopping one must work mid-turn.
 			(command?.injectsUserTurn && body.command !== "loop" && (body.command !== "tasks" || subcommand === "hand")) ||
-			command?.promptTurn ||
-			(subcommand !== undefined && command?.promptTurnSubcommands?.includes(subcommand))
+			command?.promptTurn
 		) {
 			if (entry.client.capabilities.commands.promptTurns !== true)
 				throw new AppProblem(

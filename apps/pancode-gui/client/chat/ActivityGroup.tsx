@@ -225,11 +225,7 @@ export const ActivityGroup = memo(function ActivityGroup({
 	const solo = soloActivity(items, rows, settled, workspaceRoot);
 	const open = solo || activityOpen(userOpen, settled, summary);
 	const detail =
-		summary.waiting > 0
-			? null
-			: running !== null
-				? describeTool(running, workspaceRoot)
-				: activityDigest(items, decisions);
+		summary.waiting > 0 ? null : running !== null ? describeTool(running, workspaceRoot) : activityDigest(items);
 	return (
 		<details
 			className={`activity activity--${summary.tone}${solo ? " activity--solo" : ""}`}

@@ -137,7 +137,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		uiLabel: "Compact",
 		resultSizePolicy: { kind: "exact", maxBytes: 2048 },
 		promptHint:
-			'Use self_compact alone at a safe boundary. Preserve decisions, evidence, paths, and next actions in note_to_self. Inspect context(scope="budget") for current pressure; recovery belongs to the operator.',
+			'Use self_compact alone at a safe boundary. Preserve decisions, evidence, paths, and next actions in note_to_self. Inspect context(scope="budget") for current pressure.',
 	},
 	[ToolNames.Context]: {
 		objective: "Return workspace, effective configuration, skill, or recall context.",

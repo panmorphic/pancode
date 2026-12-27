@@ -225,10 +225,8 @@ async function observeRoutes(
 		nowMs,
 	});
 	// A journal that cannot be read leaves the allowance to the shared poll, or unknown.
-	const journaled = await loadHostQuotaRecordsAsync(pancodeStatePath(), nowMs - DEFAULT_QUOTA_CACHE_TTL_MS).catch(
-		() => [],
-	);
-	const streamed = journaled.flatMap((record) => (record.k === "quota.read" ? [record.data] : []));
+	const journaled = await loadHostQuotaRecordsAsync(pancodeStatePath()).catch(() => []);
+	const streamed = journaled.map((record) => record.data);
 
 	const agents = agentsRoute(settings).resolution;
 	// Agents with no route of their own are checked on main's; an agents route that is off sends nothing anywhere.

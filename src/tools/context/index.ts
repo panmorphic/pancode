@@ -1098,9 +1098,8 @@ async function runBudgetScope(
 		inspection.status === "available"
 			? {
 					...inspection,
-					mode: "enforced",
 					admissionNote:
-						"Submission and continuation enforce input plus reserved output against the effective window. Counts are estimates unless provider-attested; pressure advice remains advisory.",
+						"Submission and continuation enforce input plus reserved output against the effective window. Counts are estimates unless provider-attested.",
 					economics,
 				}
 			: { ...inspection, economics };

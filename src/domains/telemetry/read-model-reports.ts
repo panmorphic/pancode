@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { processIdentityAlive } from "../../core/process-identity.js";
+import { ownerState } from "../../core/process-identity.js";
 import type { CallFilter, CallRowV1, CallsReportV1, RunRowV1, SessionTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { FactMetric, ParsedFactRef } from "../../core/telemetry/dto-refs.js";
 import { callEconomicsOf } from "../../core/telemetry/economy.js";
@@ -163,7 +163,7 @@ export function sessionTelemetry(source: SessionSource, options: ReadOptions = {
 		projected.inputs.every((input, index) => input === inputs[index])
 	) {
 		const { dto } = projected;
-		const lifetime = { ...dto.lifetime, ...lifecycle(source, options, analysis.growth.lifecycle) };
+		const lifetime = { ...dto.lifetime, ...lifecycle(source, analysis.growth.lifecycle) };
 		return { ...dto, ...header(options), lifetime };
 	}
 	const dto = projectSession(source, analysis, options);
@@ -191,7 +191,7 @@ function projectSession(source: SessionSource, analysis: Analysis, options: Read
 		lifetime: {
 			firstRecordAt: first?.t ?? null,
 			lastRecordAt: last?.t ?? null,
-			...lifecycle(source, options, analysis.growth.lifecycle),
+			...lifecycle(source, analysis.growth.lifecycle),
 		},
 		lineage: source.parent
 			? {
@@ -276,7 +276,6 @@ function projectSession(source: SessionSource, analysis: Analysis, options: Read
  */
 export function lifecycle(
 	source: SessionSource,
-	options: ReadOptions,
 	latest: LifecycleRecord | null = latestLifecycleRecord(source.journal.records),
 ): Pick<SessionTelemetryV1["lifetime"], "state" | "closed"> {
 	if (latest?.k === "session.closed") return { state: "closed", closed: { at: latest.t, reason: latest.data.reason } };
@@ -289,8 +288,8 @@ export function lifecycle(
 	// The ledger restamps its owner on every reopen, before a new writer may have written anything.
 	const writer = ledger?.owner ?? source.journal.writer ?? null;
 	if (!writer) return { state: "unknown", closed: null };
-	const alive = (options.alive ?? processIdentityAlive)(writer);
-	return { state: alive === null ? "unverifiable" : alive ? "open" : "ended-abnormally", closed: null };
+	const state = ownerState(writer);
+	return { state: state === "unknown" ? "unverifiable" : state === "alive" ? "open" : "ended-abnormally", closed: null };
 }
 
 export function callRow(view: View, scope: "own" | "lineage" | "run", owner: string, attempt: Attempt): CallRowV1 {

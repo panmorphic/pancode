@@ -2,12 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { outputClampMargin } from "../../../engine/ai.js";
 import type { codeReadSkeletons, SerializeConversationOptions, SessionEntry } from "../../session/index.js";
-import { estimateAgentContextTokens, serializeConversation, TOOL_RESULT_MAX_CHARS } from "../../session/index.js";
+import {
+	estimateAgentContextTokens,
+	observationSourceUnits,
+	serializeConversation,
+	TOOL_RESULT_MAX_CHARS,
+} from "../../session/index.js";
 import { buildTurnPrefixUserText, buildUserText } from "../compaction-prompts.js";
-import type { MemoryCompactionOffer, MemoryOfferOutcome } from "../contract.js";
-import { observationEvent, observationTracing, traceObservation } from "../observation-events.js";
+import type { ObservationSourceUnit } from "../contract.js";
+import { exchangeEvidence } from "../observation-evidence.js";
 import { buildUserMessage } from "./summary-stream.js";
-import type { CompactInput, FoldScope } from "./types.js";
+import type { CompactInput } from "./types.js";
 
 /** Floor for the per-message cap applied when a span only fits with user and assistant text clipped. */
 export const MESSAGE_MIN_CHARS = 2000;
@@ -90,8 +95,65 @@ export function serializeSummarySlice(
 	};
 }
 
-/** Memory's offers for one fold, and the summary texts they substitute into: issuing, choosing, declining, settling. */
-export function createFoldOffers(
+/**
+ * `ordinary` with every repeat of an identical successful tool exchange cut to a one-line stub that names the first,
+ * or null when nothing repeats or the stubs would not be shorter.
+ */
+function stubRepeatedExchanges(
+	units: readonly ObservationSourceUnit[],
+	ordinary: string,
+	serialize: (refs: readonly string[]) => string,
+): string | null {
+	// Exchanges that ran the same and read the same here: one evicted from the working set renders as its own stub.
+	const groups = new Map<string, { text: string; positions: number[] }>();
+	for (const [position, unit] of units.entries()) {
+		const evidence = exchangeEvidence(unit);
+		if (!evidence?.succeeded) continue;
+		const text = serialize(unit.refs);
+		const key = `${evidence.key}\n${text}`;
+		const group = groups.get(key);
+		if (group) group.positions.push(position);
+		else groups.set(key, { text, positions: [position] });
+	}
+	const swaps = new Map<number, { text: string; shown: string }>();
+	for (const { text, positions } of groups.values()) {
+		const [first = 0, ...repeats] = positions;
+		const shown = [
+			`[Exchange ${first + 1}]\n${text}`,
+			...repeats.map((at) => `[Exchange ${at + 1}: repeated exchange ${first + 1}, identical call and result.]`),
+		];
+		if (shown.join("").length >= text.length * positions.length) continue;
+		for (const [i, at] of positions.entries()) swaps.set(at, { text, shown: shown[i] ?? text });
+	}
+	if (swaps.size === 0) return null;
+	const original: string[] = [];
+	const stubbed: string[] = [];
+	let run: string[] = [];
+	const flush = () => {
+		const text = run.length > 0 ? serialize(run) : "";
+		if (text) {
+			original.push(text);
+			stubbed.push(text);
+		}
+		run = [];
+	};
+	for (const [position, unit] of units.entries()) {
+		const swap = swaps.get(position);
+		if (!swap) {
+			run.push(...unit.refs);
+			continue;
+		}
+		flush();
+		original.push(swap.text);
+		stubbed.push(swap.shown);
+	}
+	flush();
+	// Splitting can change assistant-call deduplication or clipping annotations. Never substitute across that boundary.
+	return original.join("\n\n") === ordinary ? stubbed.join("\n\n") : null;
+}
+
+/** The summary request text for one history slice, under the caps that fit it to the summarizer's window. */
+export function representSummarySlice(
 	{
 		input,
 		entries,
@@ -102,7 +164,6 @@ export function createFoldOffers(
 		historyRoom,
 		prefixRoom,
 		activeRequest,
-		firstKept,
 	}: {
 		input: CompactInput;
 		entries: readonly SessionEntry[];
@@ -113,37 +174,16 @@ export function createFoldOffers(
 		historyRoom: number | undefined;
 		prefixRoom: number | undefined;
 		activeRequest: string | undefined;
-		firstKept: SessionEntry | null;
 	},
-	fold: FoldScope,
-): {
-	represent: (
-		slice: readonly SessionEntry[],
-		rawSlice: readonly SessionEntry[],
-		previousEntries: readonly SessionEntry[],
-		split: boolean,
-	) => string;
-	offersFailed: () => void;
-} {
-	// Every offer memory issued for this fold, chosen or declined: a fold that fails tells each of them, so a decline
-	// from a failed attempt never settles at a later commit.
-	const issuedOffers: MemoryCompactionOffer[] = [];
-	// The hook is memory's bookkeeping. A throw from it must never stop the raw fallback or replace the summary's own
-	// error, so it is swallowed here and its result ignored.
-	const tellOffer = (offer: MemoryCompactionOffer, outcome: MemoryOfferOutcome): void => {
-		try {
-			offer.onOutcome?.(outcome);
-		} catch {
-			// Ignored: see above.
-		}
-	};
-	// Once per fold: both concurrent split summaries fail when one does.
-	let offersSettledFailed = false;
-	const offersFailed = (): void => {
-		if (offersSettledFailed) return;
-		offersSettledFailed = true;
-		for (const offer of issuedOffers) tellOffer(offer, { kind: "failed" });
-	};
+	slice: readonly SessionEntry[],
+	rawSlice: readonly SessionEntry[],
+	previousEntries: readonly SessionEntry[],
+	split: boolean,
+): string {
+	const buildWith = (text: string, previous: string) =>
+		split
+			? buildTurnPrefixUserText(text, input.instructions, previous, prefixRoom)
+			: buildUserText(text, input.instructions, previous, activeRequest, historyRoom);
 	// A summary request sees whole tool results when they fit the summarizer's
 	// window beside its output room, else the largest per-result cap that fits,
 	// never below TOOL_RESULT_MAX_CHARS. The fixed 2000-char cap kept only a long
@@ -156,16 +196,12 @@ export function createFoldOffers(
 	const priceUserText = (userText: string): number =>
 		estimateAgentContextTokens({ systemPrompt, messages: [buildUserMessage(userText)] });
 	const summaryInputBudget = computeSummaryInputBudget(input.model, maxTokens, summaryRoom, input.summaryOutputCap);
-	const serializeWithinBudget = (
-		slice: readonly SessionEntry[],
-		previousEntries: readonly SessionEntry[],
-		build: (text: string, previous: string) => string,
-	): Serialized => {
+	const serializeWithinBudget = (): Serialized => {
 		const render = (toolResultMaxChars?: number, messageMaxChars?: number): Serialized =>
 			serializeSummarySlice(entries, slice, previousEntries, skeletons, toolResultMaxChars, messageMaxChars);
 		const capped = render();
 		if (summaryInputBudget <= 0) return capped;
-		const price = (serialized: Serialized) => priceUserText(build(serialized.text, serialized.previous));
+		const price = (serialized: Serialized) => priceUserText(buildWith(serialized.text, serialized.previous));
 		const whole = render(Number.POSITIVE_INFINITY);
 		if (price(whole) <= summaryInputBudget) return whole;
 		if ((whole.text === capped.text && whole.previous === capped.previous) || price(capped) >= summaryInputBudget) {
@@ -190,82 +226,17 @@ export function createFoldOffers(
 		}
 		return render(fits);
 	};
-	const represent = (
-		slice: readonly SessionEntry[],
-		rawSlice: readonly SessionEntry[],
-		previousEntries: readonly SessionEntry[],
-		split: boolean,
-	): string => {
-		const buildWith = (text: string, previous: string) =>
-			split
-				? buildTurnPrefixUserText(text, input.instructions, previous, prefixRoom)
-				: buildUserText(text, input.instructions, previous, activeRequest, historyRoom);
-		const serialized = serializeWithinBudget(slice, previousEntries, buildWith);
-		const ordinary = serialized.text;
-		const build = (text: string) => buildWith(text, serialized.previous);
-		const raw = build(ordinary);
-		if (fold.memoryOffer !== null || input.offerMemory === undefined) return raw;
-		let positions: Map<string, number> | undefined;
-		let lastAssistant = -1;
-		const offer = input.offerMemory(rawSlice, ordinary, (refs) => {
-			if (!positions) {
-				positions = new Map();
-				for (const [i, entry] of slice.entries()) {
-					positions.set(entry.turnId, i);
-					if (entry.kind === "message" && entry.role === "assistant") lastAssistant = i;
-				}
-			}
-			const part: SessionEntry[] = [];
-			let last = -1;
-			for (const ref of refs) {
-				const i = positions.get(ref);
-				if (i === undefined) continue;
-				const entry = slice[i];
-				if (entry) {
-					part.push(entry);
-					if (i > last) last = i;
-				}
-			}
-			return serializeConversation(part, {
-				...serialized.options,
-				assistantFollows: serialized.options.assistantFollows === true || last < lastAssistant,
-			});
-		});
-		if (offer) issuedOffers.push(offer);
-		const declined = (reason: string, facts: Record<string, unknown> = {}) => {
-			if (offer) tellOffer(offer, { kind: "declined", reason });
-			observationEvent("offer-declined", { reason, split, entries: slice.length, ...facts }, input.telemetry?.origin?.id);
-			if (observationTracing()) traceObservation("offer-declined", { reason, split, entries: slice.length, ...facts });
-			return raw;
-		};
-		if (!offer) return declined("no-offer");
-		if (!offer.isCurrent()) return declined("not-current");
-		const proposed = build(offer.text);
-		const proposedTokens = priceUserText(proposed);
-		const window = input.model.contextWindow;
-		// An unknown window refuses nothing: the longer raw text would go out on the same route.
-		const fits =
-			!(window > 0) ||
-			(proposedTokens <= summaryHardInputLimit(window, maxTokens) &&
-				proposedTokens + summaryOutputReserveRoom(window, maxTokens, summaryRoom) + 64 <= window);
-		if (!fits) return declined("no-fit", { proposed: proposedTokens, window: input.model.contextWindow });
-		const use = { originalInputTokens: priceUserText(raw), substitutedInputTokens: proposedTokens };
-		if (use.substitutedInputTokens >= use.originalInputTokens)
-			return declined("no-gain", { proposed: use.substitutedInputTokens, raw: use.originalInputTokens });
-		fold.memoryOffer = offer;
-		fold.declineMemoryOffer = (reason) => {
-			declined(reason, { proposed: use.substitutedInputTokens, raw: use.originalInputTokens });
-		};
-		fold.commitMemoryOffer = () => {
-			offer.onUse?.(use);
-			if (observationTracing())
-				traceObservation("offer-chosen", {
-					receipt: offer.receipt,
-					...use,
-					retainedBoundary: firstKept?.turnId ?? null,
-				});
-		};
-		return proposed;
-	};
-	return { represent, offersFailed };
+	const { text, previous, options } = serializeWithinBudget();
+	if (input.stubRepeats !== true) return buildWith(text, previous);
+	const positions = new Map(slice.map((entry, i) => [entry.turnId, i]));
+	const lastAssistant = slice.map((entry) => entry.kind === "message" && entry.role).lastIndexOf("assistant");
+	// Units come from the raw ledger; each is rendered from the projected slice under the ordinary text's caps.
+	const stubbed = stubRepeatedExchanges(observationSourceUnits(rawSlice), text, (refs) => {
+		const at = refs.flatMap((ref) => positions.get(ref) ?? []);
+		return serializeConversation(
+			at.flatMap((i) => slice[i] ?? []),
+			{ ...options, assistantFollows: options.assistantFollows === true || (at.at(-1) ?? -1) < lastAssistant },
+		);
+	});
+	return buildWith(stubbed ?? text, previous);
 }

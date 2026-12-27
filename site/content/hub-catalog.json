@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "2f3085e2014f977730b5fb7a16ce922f592085ff87218ed9d31abd0ed2727461",
+		"sha256": "191649cb93000849ae10c2c45c755934a3d919a936301358e93d3635f0ed3ddc",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -711,7 +711,7 @@
 			"kind": "skill",
 			"name": "context-handoff",
 			"publisher": "pancode",
-			"version": "0.6.1",
+			"version": "0.6.2",
 			"description": "Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime.",
 			"domain": "planning-and-teamwork",
 			"lineage": {
@@ -730,7 +730,7 @@
 					"name": "context-handoff"
 				}
 			],
-			"sha256": "0145d1e468ec1105e6154bc1c015a32f3f14e02ec29864227164d147d86fb3d8",
+			"sha256": "47a0daefb5a7406c4e9ec76ea184cb1664bc0ca6f5cdc303286a7b65935867da",
 			"install": "pancode hub install skill:context-handoff"
 		},
 		{

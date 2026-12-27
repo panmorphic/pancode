@@ -59,20 +59,167 @@ export const BROWSER_PROVISION_RULE_ID = "browser-provision";
 export const BROWSER_OUTWARD_HOST_RULE_ID = "browser-outward-host";
 export const BROWSER_ATTACH_RULE_ID = "browser-attach-endpoint";
 
+/** How long an approval keeps answering for later calls: not at all, until the session ends, or from now on. */
+type ApprovalLifetime = "once" | "session" | "kept";
+
+/** One answer an approval request offers, in the words every surface draws. */
+export interface ApprovalAnswer {
+	/** The ACP option id it is sent as. */
+	id: "allow-once" | "reject-once" | "reject-and-stop" | "allow-session-scope";
+	label: string;
+	consequence: string;
+	/** Set on an approval. A denial grants nothing. */
+	lifetime?: ApprovalLifetime;
+}
+
+/** The host facts the answers depend on. */
+export interface ApprovalAnswerFacts {
+	origin?: { kind: "main" } | { kind: "worker"; endsWithTurn?: boolean };
+	axis?: { kind: string; ruleId?: string };
+	artifact?: string;
+	/** How many workers a dispatch plan starts; 0 when it lands a finished branch instead. */
+	workers?: number;
+	/** How many origins a shell-egress preset bundle ask grants together. */
+	egressOriginCount?: number;
+	/** The approved call still runs inside an OS sandbox, which the approval does not widen. */
+	sandboxed?: true;
+	/** What the session option of a sandbox escape does, when the request offers one. */
+	sessionScope?: string;
+}
+
+type LastingGrant = Required<Omit<ApprovalAnswer, "id">> & { deny: string };
+
+const DENIES = "Denies only this call.";
+
+/** What allowing a request on a rail grants, where that outlives the call; null where it is this call only. */
+function railGrant(ruleId: string | undefined, egressOriginCount = 1): LastingGrant | null {
+	const forSession = { label: "Approve for this session", lifetime: "session" } as const;
+	const browserDeny = `${DENIES} Nothing is installed, attached or granted.`;
+	switch (ruleId) {
+		case SHELL_EGRESS_RULE_ID: {
+			const target = egressOriginCount > 1 ? `these ${egressOriginCount} origins` : "this origin";
+			return {
+				...forSession,
+				consequence: `Lets this session's sandboxed commands reach ${target} until the session ends or restarts.`,
+				deny: `Refuses ${target} until the session ends or restarts, without asking again.`,
+			};
+		}
+		case SESSION_CODE_CONSENT_RULE_ID:
+			return {
+				label: "Approve test runners for this session",
+				consequence: "Runs this test runner and, for the rest of this session, later test runners without asking.",
+				lifetime: "session",
+				deny: `${DENIES} The next test runner asks again.`,
+			};
+		case MCP_SKILL_APPROVAL_RULE_ID:
+			return {
+				label: "Approve this skill version",
+				consequence: "Records this skill version as approved and loads it. PanCode does not ask about this version again.",
+				lifetime: "kept",
+				deny: `${DENIES} The skill stays listed and unloaded.`,
+			};
+		case BROWSER_PROVISION_RULE_ID:
+			return {
+				label: "Approve install",
+				consequence:
+					"Installs the browser component under PanCode's data directory, where it stays. A host or browser this request also names is granted for the rest of this session.",
+				lifetime: "kept",
+				deny: browserDeny,
+			};
+		case BROWSER_ATTACH_RULE_ID:
+			return {
+				...forSession,
+				consequence:
+					"Attaches to this browser for the rest of this session; PanCode can read and drive every page it has open.",
+				deny: browserDeny,
+			};
+		case BROWSER_OUTWARD_HOST_RULE_ID:
+			return {
+				...forSession,
+				consequence: "Lets the browser's pages reach these hosts for the rest of this session.",
+				deny: browserDeny,
+			};
+		default:
+			return null;
+	}
+}
+
+/** What one call does beyond running, where its request carries an artifact that says so. */
+function artifactEffect({ artifact, workers }: ApprovalAnswerFacts): { does: string; denied: string } | null {
+	const denied = "PanCode continues without it.";
+	if (artifact === "settings-change") return { does: "saves this change to your settings", denied: "Nothing is saved." };
+	if (artifact === "fleet-run") return { does: "starts the playbook", denied };
+	if (artifact !== "dispatch-plan") return null;
+	return {
+		does: actionClassWords("dispatch", workers),
+		denied: workers === 0 ? "The branch stays unmerged." : denied,
+	};
+}
+
+/** Labels that name the tier, for a client that shows an option's name and nothing else of the classification. */
+const ONCE_LABELS: Readonly<Record<string, string>> = {
+	system: "Approve system change once",
+	outward: "Approve this outward call once",
+	worker: "Approve this worker call once",
+};
+
 /**
- * Rails whose approval outlives the call that asked: an origin or host allowed for the session, session code consent,
- * an MCP skill version recorded as approved, a browser installed, attached or granted hosts for the session. An
- * affirmative answer on one of these is reviewed before it commits, on every surface. A rail absent here is not proof
- * of one-call scope: a settings change is classified by its effect.
+ * What each answer to an approval request grants, and for how long. This is the only place that decides it: the
+ * terminal card, the ACP option names and the GUI card draw this list. A worker's approval is never remembered, only
+ * its denial (F8), so its rail changes nothing.
  */
-export const STANDING_GRANT_RULE_IDS: ReadonlySet<string> = new Set([
-	SHELL_EGRESS_RULE_ID,
-	SESSION_CODE_CONSENT_RULE_ID,
-	MCP_SKILL_APPROVAL_RULE_ID,
-	BROWSER_PROVISION_RULE_ID,
-	BROWSER_OUTWARD_HOST_RULE_ID,
-	BROWSER_ATTACH_RULE_ID,
-]);
+export function approvalAnswers(facts: ApprovalAnswerFacts, tier = ""): ApprovalAnswer[] {
+	const worker = facts.origin?.kind === "worker" ? facts.origin : null;
+	const grant = worker === null ? railGrant(facts.axis?.ruleId, facts.egressOriginCount) : null;
+	const effect = artifactEffect(facts);
+	const runs = `Runs this one call${facts.sandboxed === true ? " in the sandbox, so writes outside it still fail" : ""}${effect === null ? "" : `, which ${effect.does}`}.`;
+	return [
+		{
+			id: "allow-once",
+			label: grant?.label ?? ONCE_LABELS[tier] ?? "Approve once",
+			consequence:
+				grant?.consequence ?? (worker === null ? runs : `${runs} An identical call in this worker run asks again.`),
+			lifetime: grant?.lifetime ?? "once",
+		},
+		{
+			id: "reject-once",
+			label: "Deny",
+			consequence:
+				grant?.deny ??
+				(worker === null
+					? `${DENIES} ${effect?.denied ?? "PanCode continues without it."}`
+					: "Denies this call. An identical call in this worker run is refused without asking."),
+		},
+		{
+			id: "reject-and-stop",
+			label: "Deny and stop",
+			consequence:
+				worker === null
+					? "Denies every request waiting in this turn and ends the turn."
+					: worker.endsWithTurn === true
+						? "Denies this worker request and ends the main-agent turn, which also stops this worker because the turn is waiting on it. Other worker requests still wait for you."
+						: "Denies this worker request and ends any active main-agent turn. This worker keeps running without the call, and other worker requests still wait for you.",
+		},
+		...(facts.sessionScope === undefined
+			? []
+			: [
+					{
+						id: "allow-session-scope" as const,
+						label: "Approve for this session",
+						consequence: facts.sessionScope,
+						lifetime: "session" as const,
+					},
+				]),
+	];
+}
+
+/**
+ * The one-press approval when what it grants outlives the call. The press is the same one that allows a single call,
+ * so every surface reviews this consequence before it commits. A session option beside it names its own scope.
+ */
+export function lastingApproval(answers: ReadonlyArray<ApprovalAnswer>): ApprovalAnswer | undefined {
+	return answers.find((answer) => answer.id === "allow-once" && answer.lifetime !== "once");
+}
 
 /** What a shell-egress ask does, where a card names the effect of a call; its synthetic `web_read` reads no file. */
 export const SHELL_EGRESS_EFFECT_TEXT = "connects to the network";
@@ -98,8 +245,9 @@ const ACTION_CLASS_WORDS: Readonly<Record<string, string>> = {
 	unknown: "has no known effect",
 };
 
-/** `workers` is how many runs one approval starts, so a dispatch plan of several reads `starts 2 workers`. */
+/** `workers` is how many runs one approval starts: several read `starts 2 workers`, none lands a compete winner. */
 export function actionClassWords(actionClass: string, workers = 1): string {
+	if (actionClass === "dispatch" && workers === 0) return "lands the winning branch";
 	if (actionClass === "dispatch" && workers > 1) return `starts ${workers} workers`;
 	return ACTION_CLASS_WORDS[actionClass] ?? actionClass.replaceAll("_", " ");
 }

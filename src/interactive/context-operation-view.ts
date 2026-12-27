@@ -16,7 +16,6 @@ export const CONTEXT_KIND_TITLES: Record<ContextActivityKind, string> = {
 	"context-clear": "Context reset",
 	"context-refresh": "Context refresh",
 	"context-recall": "Context recall",
-	"context-recover": "Context recover",
 	compaction: "Context compact",
 };
 

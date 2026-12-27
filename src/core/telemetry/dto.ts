@@ -98,7 +98,7 @@ export const SealMismatchSchema = Type.Union([
 	),
 	Type.Object({ kind: Type.Literal("seal"), detail: Type.String() }, closed),
 ]);
-export const TelemetryScopeKind = vocabulary(["session", "run", "process"]);
+export const TelemetryScopeKind = vocabulary(["session", "run"]);
 /** A scope's seal verdict, from the scope's own files (`seal.ts`, #434). */
 export const SealVerdictSchema = Type.Union([
 	Type.Object(

@@ -5,6 +5,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { canonicalJson } from "../core/canonical-json.js";
 import type { PancodeSettings } from "../core/config.js";
+import { writeDiagnostic } from "../core/diagnostics.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
@@ -589,7 +590,10 @@ async function executeRunCommand(
 						const { buildRunPlan, planRunSettings, writeRunPlan } = await import("./run-plan.js");
 						const { planSystemPrompt } = await import("./run-prompt-plan.js");
 						// The same layered stack the real run boots from, so a trusted project's main route is the one previewed.
-						const saved = borrowed?.settings ?? (startupLayered ?? readStrictLayeredSettings(process.cwd())).settings;
+						const layered = startupLayered ?? readStrictLayeredSettings(process.cwd());
+						// Said by the config domain when the run boots; a dry run never gets there.
+						for (const { text, level } of settingsLayerLines(layered)) writeDiagnostic(text, level);
+						const saved = borrowed?.settings ?? layered.settings;
 						// A run its own start would refuse is refused here too, not previewed.
 						const planned = await planRunSettings(parsed, saved, callFlags);
 						if ("refusal" in planned) {
@@ -890,9 +894,8 @@ async function runDispatch(
 		...(options.noMcp ? { noMcp: true } : {}),
 	});
 	const { loaded, dispatch, settings: baseSettings, workerHooks } = host;
-	// The process journal records the status this command returns, which no shutdown coordinator sets here (#434).
 	const stopDomains = async (code: number): Promise<number> => {
-		await host.stop({ exitCode: code });
+		await host.stop();
 		return code;
 	};
 	const resolvedSettings = applyCallRoutes(baseSettings, {

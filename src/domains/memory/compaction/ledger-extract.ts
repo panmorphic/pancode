@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { expandChainMessages } from "../../../core/tool-surface.js";
+import { ToolNames } from "../../../core/tool-names.js";
+import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
 import { asRecord } from "../../../core/type-guards.js";
 import { pancodeDataDir } from "../../../core/xdg.js";
 import { foldWorkingSet, recallableRefs } from "../../context/index.js";
-import type { ContinuityCheckpointPayload } from "../../session/continuity/contract.js";
 import {
-	type ContinuityProjectionInput,
-	continuityPayloadFromFold,
 	DEFAULT_RESERVE_TOKENS,
 	estimateTokens,
 	type FileOperations,
@@ -18,7 +16,6 @@ import {
 	operatorMessageText,
 	type PreservedUserContext,
 	recordPriorFileOperations,
-	resolveContinuityProjection,
 	type SessionEntry,
 	standingOperatorNotes,
 	stripEchoedExactFacts,
@@ -54,10 +51,7 @@ export function findLatestCompactionIndex(entries: ReadonlyArray<SessionEntry>):
  */
 export function hasConversation(slice: ReadonlyArray<SessionEntry>): boolean {
 	return slice.some(
-		(entry) =>
-			(entry.kind === "message" && entry.role !== "checkpoint") ||
-			(entry.kind === "bashExecution" && entry.excludeFromContext !== true) ||
-			entry.kind === "branchSummary",
+		(entry) => entry.kind === "message" || (entry.kind === "bashExecution" && entry.excludeFromContext !== true),
 	);
 }
 
@@ -94,9 +88,8 @@ export function nativeSkipReason(input: CompactInput): "nothing-to-summarize" | 
 export function conversationMessages(slice: ReadonlyArray<SessionEntry>): number {
 	return slice.filter(
 		(entry) =>
-			(entry.kind === "message" && entry.role !== "checkpoint" && entry.role !== "tool_call") ||
-			(entry.kind === "bashExecution" && entry.excludeFromContext !== true) ||
-			entry.kind === "branchSummary",
+			(entry.kind === "message" && entry.role !== "tool_call") ||
+			(entry.kind === "bashExecution" && entry.excludeFromContext !== true),
 	).length;
 }
 
@@ -283,10 +276,6 @@ export function extractFileOps(entries: ReadonlyArray<SessionEntry>): FileOperat
 	const fileOps = createFileOps();
 	// Chained read, write and edit steps touch files the summary must name.
 	for (const entry of expandChainMessages(entries)) {
-		if (entry.kind === "fileEntry") {
-			recordFileOperation(fileOps, entry.operation, entry.path);
-			continue;
-		}
 		if (entry.kind === "compactionSummary") {
 			recordPriorFileOperations(entry.summary, (operation, filePath) => recordFileOperation(fileOps, operation, filePath));
 			continue;
@@ -297,14 +286,27 @@ export function extractFileOps(entries: ReadonlyArray<SessionEntry>): FileOperat
 }
 
 /**
- * The continuity payload a checkpoint written now carries: the latest validated
- * fold over the full active path before the cut. A suppressed projection carries
- * nothing, and `continuityPayloadFromFold` refuses an unvalidated fold. The
- * summary flow and the step checkpoint both carry this.
+ * The newest `self_compact` note on the path, once the cut removes the call that holds it; a kept call shows its own.
+ * The ledger keeps every call, so each later checkpoint finds the note again. The summary flow and the step checkpoint
+ * both carry this.
  */
-export function checkpointContinuityCarry(input: ContinuityProjectionInput): ContinuityCheckpointPayload | null {
-	const fold = resolveContinuityProjection(input).current;
-	return fold === null ? null : continuityPayloadFromFold(fold);
+export function cutSelfNote(
+	entries: ReadonlyArray<SessionEntry>,
+	firstKeptTurnId: string,
+): PreservedUserContext | undefined {
+	const answered = new Set<unknown>();
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = entries[index];
+		if (entry?.kind !== "message") continue;
+		const payload = asRecord(entry.payload);
+		if (entry.role === "tool_result" && payload?.isError === false) answered.add(payload.toolCallId);
+		if (entry.role !== "tool_call" || !answered.has(payload?.toolCallId)) continue;
+		const call = effectiveToolCall(String(payload?.name), payload?.args);
+		if (call.toolName !== ToolNames.SelfCompact) continue;
+		const kept = entries.findIndex((candidate) => candidate.turnId === firstKeptTurnId);
+		return kept >= 0 && kept <= index ? undefined : { turnId: entry.turnId, text: String(call.args?.note_to_self) };
+	}
+	return undefined;
 }
 
 /**

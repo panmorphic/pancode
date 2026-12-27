@@ -7,7 +7,6 @@ import type { LiveTelemetryModel } from "../domains/telemetry/telemetry-live.js"
 import { createLiveTelemetryModel } from "../domains/telemetry/telemetry-live.js";
 import {
 	loadHostQuotaRecordsAsync,
-	loadProcessTelemetrySourceAsync,
 	loadRunScopeFiles,
 	loadRunScopeFilesAsync,
 	loadRunTelemetrySourceAsync,
@@ -56,7 +55,6 @@ function snapshotModel(stateDir: string): { model: LiveTelemetryModel; hostQuota
 		loader: async () => ({
 			loadSessionTelemetrySourceAsync,
 			loadRunTelemetrySourceAsync,
-			loadProcessTelemetrySourceAsync,
 			loadRunScopeFiles,
 			loadRunScopeFilesAsync,
 			loadHostQuotaRecordsAsync: (directory: string) => {

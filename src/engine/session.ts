@@ -44,7 +44,6 @@ import {
 	writeSync,
 } from "node:fs";
 import { open as fsOpen } from "node:fs/promises";
-import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type BuildStamp, readBuildStamp } from "../core/build-info.js";
@@ -52,7 +51,7 @@ import { cwdHash } from "../core/cwd-hash.js";
 import { makeDirectory, makeDirectorySync } from "../core/make-directory.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { folderAsOnDisk, realpathOrNull } from "../core/path-canonical.js";
-import { processBirthToken } from "../core/process-identity.js";
+import { type SessionOwner, sessionOwner } from "../core/process-identity.js";
 import { assertSafeId, isSafeId } from "../core/safe-id.js";
 import {
 	fsyncDirectory,
@@ -96,24 +95,12 @@ export interface PancodeSessionMeta {
 	 * another terminal from one whose process crashed (#420). Metadata without
 	 * an owner reads as not live.
 	 */
-	owner?: PancodeSessionOwner;
-}
-
-export interface PancodeSessionOwner {
-	pid: number;
-	host: string;
-	/** `processBirthToken` of the owner, so a reused pid does not read as the owner. */
-	birth: string | null;
-}
-
-function currentOwner(): PancodeSessionOwner {
-	return { pid: process.pid, host: hostname(), birth: processBirthToken() };
+	owner?: SessionOwner;
 }
 
 /**
  * The one ledger format this build writes and reads. A ledger records the
- * working-set kinds (`contextEviction`, `contextRecall`), the durable
- * continuity kinds (`handoffTransaction`, `continuityCommit`) and the
+ * working-set kinds (`contextEviction`, `contextRecall`) and the
  * `pancode.host-insert` and `pancode.step-chain` custom records that carry
  * what the host put into the model's history itself. A build reading another
  * build's format would replay the session as if the state those records hold
@@ -135,7 +122,7 @@ export interface PancodeTurnRecord {
 	id: string;
 	parentId: string | null;
 	at: string;
-	kind: "user" | "assistant" | "tool_call" | "tool_result" | "system" | "checkpoint";
+	kind: "user" | "assistant" | "tool_call" | "tool_result";
 	payload: unknown;
 }
 
@@ -635,7 +622,7 @@ function buildMeta(input: { cwd: string; model?: string | null; connection?: str
 		platform: process.platform,
 		nodeVersion: process.version,
 		sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
-		owner: currentOwner(),
+		owner: sessionOwner(),
 	};
 }
 
@@ -738,14 +725,7 @@ function readMetaFile(path: string): PancodeSessionMeta {
 	return result.meta;
 }
 
-const TURN_KINDS: readonly PancodeTurnRecord["kind"][] = [
-	"user",
-	"assistant",
-	"tool_call",
-	"tool_result",
-	"system",
-	"checkpoint",
-];
+const TURN_KINDS: readonly PancodeTurnRecord["kind"][] = ["user", "assistant", "tool_call", "tool_result"];
 
 function treeFromFileEntries(fileEntries: ReadonlyArray<unknown>): SessionTreeNode[] {
 	const nodes: SessionTreeNode[] = [];
@@ -1333,7 +1313,7 @@ export function resumeSession(
 	// Reopening and the owner stamp are one atomic publication. The owner moves
 	// on every resume, including a crashed session that never ended, so
 	// liveness names this process (#420).
-	const owner = currentOwner();
+	const owner = sessionOwner();
 	const reopened = { ...meta, ...folderBehind(meta.cwd), endedAt: null, owner };
 	safeResourceWrite(metaPath, JSON.stringify(reopened, null, 2), { mode: SESSION_FILE_MODE });
 	Object.assign(meta, reopened);

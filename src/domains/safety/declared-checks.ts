@@ -105,7 +105,6 @@ const SHELL_STATE_WORDS = new Set([
 	"command",
 	"declare",
 	"enable",
-	"eval",
 	"exec",
 	"exit",
 	"export",

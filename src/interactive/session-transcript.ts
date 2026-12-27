@@ -6,10 +6,7 @@ import { collectSessionEntries } from "../domains/session/compaction/session-ent
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
 import { openSession, sessionPaths } from "../engine/session.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
-import {
-	buildModelReplayAgentMessagesFromTurns,
-	continuityContextFromSession,
-} from "../session-control/model-session-replay.js";
+import { buildModelReplayAgentMessagesFromTurns } from "../session-control/model-session-replay.js";
 
 type SessionOwner = Pick<SessionContract, "create" | "current" | "readEntries">;
 type SessionChat = Pick<ChatLoop, "resetForSession">;
@@ -253,7 +250,6 @@ export function createSessionTranscript(deps: SessionTranscriptDeps): SessionTra
 			leafTurnId,
 			buildModelReplayAgentMessagesFromTurns(turns, {
 				...(leafTurnId ? { activeLeafTurnId: leafTurnId } : {}),
-				continuity: continuityContextFromSession(deps.session),
 			}),
 		);
 		deps.refreshStatus();

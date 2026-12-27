@@ -108,7 +108,9 @@ function containedBodies(
 	}
 	for (const step of stepsOf(reading.bodyless)) {
 		const name = step.index === null ? "" : (step.argv[step.index] ?? "");
-		if (/[$`*?{]|\[.+\]/u.test(name) || name === "eval") return false;
+		if (/[$`*?{]|\[.+\]/u.test(name)) return false;
+		// The words of `eval` run once more after they are filled in.
+		if (name === "eval" && step.args.some((word) => /[$`]/u.test(word))) return false;
 		if (outwardShellReason(command.slice(step.tokens[0]?.start, step.tokens.at(-1)?.end)) !== null) return false;
 		if (name === "trap") {
 			const body = step.args[step.args[0] === "--" ? 1 : 0];

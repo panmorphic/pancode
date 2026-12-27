@@ -15,7 +15,7 @@ import { activePath } from "../../domains/session/tree/active-path.js";
 import { engineInitialSystemPrompt } from "../../engine/agent.js";
 import type { AgentMessage, Usage } from "../../engine/types.js";
 import type { MessageListDigests } from "../message-list-digest.js";
-import { continuityContextFromSession, renderModelReplay } from "../model-session-replay.js";
+import { renderModelReplay } from "../model-session-replay.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { anchorModelKey, carriedTokens, sameRoute } from "./helpers.js";
@@ -40,7 +40,6 @@ export function createTurnContextAnchor(shared: TurnContextAfterRoute) {
 		if (!record || !sameRoute(agentRuntime, record.anchor.route)) return false;
 		const render = renderModelReplay(stream, {
 			...(shared.state.lastTurnId ? { activeLeafTurnId: shared.state.lastTurnId } : {}),
-			continuity: continuityContextFromSession(shared.deps.session),
 		});
 		const rendered: AgentMessage[] = [];
 		const sources: Array<string | null> = [];
@@ -58,7 +57,7 @@ export function createTurnContextAnchor(shared: TurnContextAfterRoute) {
 				position.set(entry.data.id, index);
 		});
 		const recordIndex = path.indexOf(record);
-		// An element with no row of its own, such as a continuity block, is priced on top: the figure may not cover it.
+		// An element with no row of its own, such as an unrecorded tool result, is priced on top: the figure may not cover it.
 		const written = sources.map((source) => (source === null ? Number.POSITIVE_INFINITY : (position.get(source) ?? -1)));
 		let covered = written.length - 1;
 		while (covered >= 0 && (written[covered] ?? 0) > recordIndex) covered -= 1;

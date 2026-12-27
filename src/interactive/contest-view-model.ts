@@ -305,6 +305,7 @@ export function contestDetail(
 			[
 				{ label: "rounds", value: played ?? `${playing?.round} of ${roundsPlanned} is running` },
 				{ label: "decided by", value: pick },
+				...(facts.answer?.verdict !== undefined ? [{ label: "result", value: facts.answer.verdict }] : []),
 				...(gates.length > 0 ? [{ label: "gates", value: gates.join(", ") }] : []),
 				{ label: "budget", value: limitsText(facts) },
 			],

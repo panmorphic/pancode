@@ -121,14 +121,8 @@ function fallbackPreview(node: TreeSnapshotNode): string {
 			return "(unknown tool)";
 		case "tool_result":
 			return "(no result)";
-		case "system":
-			return "(system)";
-		case "checkpoint":
-			return "(checkpoint)";
 		case "compaction":
 			return "(history compacted)";
-		case "branch":
-			return "(branch returned)";
 		default:
 			return `(${node.kind})`;
 	}
@@ -155,13 +149,12 @@ function isLeaf(node: TreeSnapshotNode): boolean {
 
 /**
  * `switchTurn` validates against message-tree nodes derived from `current.jsonl`, so a
- * structural row that /tree draws on top of it (a compaction marker or a
- * fork's returned-from-branch summary) throws "turn not found" if Enter is
+ * structural row that /tree draws on top of it (a compaction marker) throws "turn not found" if Enter is
  * pressed on it. Before issue #94 the row rendered exactly like a switchable
  * one and gave no sign it would fail.
  */
 function isSwitchable(node: TreeSnapshotNode): boolean {
-	return node.kind !== "compaction" && node.kind !== "branch";
+	return node.kind !== "compaction";
 }
 
 function flattenTreeSnapshot(snapshot: TreeSnapshot): TreeRow[] {

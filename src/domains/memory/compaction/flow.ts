@@ -45,23 +45,18 @@ import type { MeteredTarget } from "../../scheduling/index.js";
 import type { SessionContract, SessionMeta } from "../../session/contract.js";
 import type { CompactionSummaryEntry, CompactionTrigger, SessionEntry } from "../../session/entries.js";
 import {
-	continuityProjectionTokens,
 	estimateAgentContextBreakdown,
 	filterEntriesToActivePath,
 	firstTokenStallLimitMs,
 	isOperatorMessage,
-	observationCheckpoint,
-	observationSourceUnits,
 	readCompactionSystemPrompt,
-	resolveContinuityProjection,
 	withProviderCheckpointMeasurements,
 } from "../../session/index.js";
 import type { AdmissionHold } from "../../telemetry/call-scope.js";
 import type { TelemetryContract } from "../../telemetry/index.js";
-import type { MemoryRuntime } from "../runtime.js";
 import { compactionFailureOf, isProviderOverflowFailure, tagCompactionFailure } from "./checkpoint-validation.js";
 import { compact } from "./compact.js";
-import { checkpointContinuityCarry } from "./ledger-extract.js";
+import { cutSelfNote } from "./ledger-extract.js";
 import type {
 	BackgroundCompactionBudget,
 	BackgroundCompactionCommitOptions,
@@ -88,7 +83,6 @@ export type CompactionFlowBudget = Pick<
 	| "signal"
 	| "beforeSummaryCall"
 	| "onSummaryOutput"
-	| "checkpointForSummary"
 	| "checkpointTokenFigures"
 	| "skipSummaryDigest"
 > & {
@@ -100,7 +94,7 @@ export type CompactionFlowBudget = Pick<
 	background?: BackgroundCompactionBudget;
 };
 
-/** How the summarizer request is admitted and what memory it may offer. */
+/** How the summarizer request is admitted. */
 export interface CompactionFlowAdmission {
 	scheduling?: SchedulingContract;
 	headless?: boolean;
@@ -109,7 +103,6 @@ export interface CompactionFlowAdmission {
 	getCeilingUsd?: () => number;
 	/** Information-flow admission of the summarizer request; the block reason or null. */
 	admitFlow?: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
-	memory?: MemoryRuntime;
 }
 
 /** Replays a branch of the session as the model would see it; session-control owns the replay rules. */
@@ -348,26 +341,6 @@ export async function runCompactionFlow(
 		);
 	};
 	try {
-		// Folded over the full applicable ledger before this compaction cuts it, so
-		// the carry written below reflects every durable transition, including ones
-		// older than the cut. Resolved once and used for three things: the payload
-		// the summary carries, the note's one-time price on both sides of the
-		// before/after comparison, and nothing else. Inspection never executes the
-		// action it proposes.
-		const continuity = resolveContinuityProjection({
-			entries,
-			sessionId: meta.id,
-			...(meta.parentSessionId && meta.parentTurnId
-				? { fork: { parentSessionId: meta.parentSessionId, parentTurnId: meta.parentTurnId } }
-				: {}),
-		});
-		// Only this session's own validated fold is carried forward. An inherited
-		// note is recall: writing it into this session's summary would republish
-		// another branch's transaction under this one's compaction.
-		const continuityNote = {
-			tokens: continuityProjectionTokens(continuity),
-			anchorTurnId: continuity.noteAnchorTurnId,
-		};
 		budget?.signal?.throwIfAborted();
 		const systemPrompt = await readCompactionSystemPrompt(settings.context.compaction.systemPrompt, meta.cwd);
 		budget?.signal?.throwIfAborted();
@@ -478,22 +451,7 @@ export async function runCompactionFlow(
 						: {}),
 					entries,
 					cwd: meta.cwd,
-					offerMemory: (slice, ordinary, serializeRefs) => {
-						const scope = effectiveAdmission?.memory?.observationStatus().scope;
-						if (!scope) return null;
-						// Units come from the raw ledger slice, the material the batches were
-						// prepared from; an uncovered unit is serialized from the projected
-						// entries under the ordinary text's caps, so it costs and carries what
-						// the ordinary summary would have.
-						return (
-							effectiveAdmission?.memory?.offerCompaction({
-								source: { ...scope, checkpoint: observationCheckpoint(entries), units: observationSourceUnits(slice) },
-								ordinary,
-								serialize: serializeRefs,
-							}) ?? null
-						);
-					},
-					continuityNote,
+					stubRepeats: settings.context.memory.enabled && settings.context.memory.surfaces.observe === "on",
 					// MD10: a split fold's second summary runs beside the first only on a route nothing bounds and with no cost
 					// ceiling. A bounded route stays serial: the turn's own slot, background holds, other models on the gateway
 					// and other processes' worker leases all compete for it, and this hook cannot count them exactly.
@@ -714,12 +672,14 @@ function replayEntryTokens(
 function buildCompactionSummaryEntry(input: {
 	result: CompactResult;
 	callIds: ReadonlySet<string>;
+	/** The active path this checkpoint is written over. */
+	entries: ReadonlyArray<SessionEntry>;
 	parentTurnId: string | null;
 	firstKeptTurnId: string;
 	userContext: CompactResult["userContext"];
-	continuityCarry: ReturnType<typeof checkpointContinuityCarry>;
 }): Omit<CompactionSummaryEntry, "timestamp"> {
-	const { result, callIds, parentTurnId, firstKeptTurnId, userContext, continuityCarry } = input;
+	const { result, callIds, entries, parentTurnId, firstKeptTurnId, userContext } = input;
+	const selfNote = cutSelfNote(entries, firstKeptTurnId);
 	return {
 		kind: "compactionSummary",
 		...(callIds.size > 0 ? { callIds: [...callIds] } : result.callIds === undefined ? {} : { callIds: result.callIds }),
@@ -733,19 +693,11 @@ function buildCompactionSummaryEntry(input: {
 		...(result.providerFallbackReason ? { providerFallbackReason: result.providerFallbackReason } : {}),
 		...(result.skillContext ? { skillContext: result.skillContext } : {}),
 		...(userContext ? { userContext } : {}),
-		...(result.memoryReceipt ? { memoryReceipt: result.memoryReceipt } : {}),
+		...(selfNote ? { selfNote } : {}),
 		tokensBefore: result.tokensBefore,
 		firstKeptTurnId,
 		messagesSummarized: result.messagesSummarized,
 		isSplitTurn: result.isSplitTurn,
-		// The latest validated fold, carried so the transaction survives the cut
-		// that is about to remove its earlier records from replay. It preserves
-		// the immutable identity, accepted note, original policy and commit; it
-		// never manufactures a commit and never turns an eviction-only outcome
-		// into a summarized one. A later ordinary compaction with no handoff of
-		// its own still carries the newest validated payload forward, which is
-		// what keeps an eviction-only commit's state alive across summary cycles.
-		...(continuityCarry === null ? {} : { continuity: continuityCarry }),
 		// The summarization call is a real model call. Persisting its provider
 		// usage on the entry is what puts it in front of `/usage` and `pancode usage
 		// report`, which folded the ledger and so counted every call but this one.
@@ -765,7 +717,6 @@ function priceAndFinalizeCheckpoint(input: {
 	trigger: CompactionTrigger | undefined;
 	providerReplayFallback: boolean | undefined;
 	checkpointTokenFigures: CompactionFlowBudget["checkpointTokenFigures"];
-	checkpointForSummary: CompactionFlowBudget["checkpointForSummary"];
 	closure: EventPayload<"compaction.settled">;
 }): { ok: false; result: CompactResult } | { ok: true; figures: CheckpointTokenFigures | undefined } {
 	const {
@@ -778,7 +729,6 @@ function priceAndFinalizeCheckpoint(input: {
 		trigger,
 		providerReplayFallback,
 		checkpointTokenFigures,
-		checkpointForSummary,
 		closure,
 	} = input;
 	// Raw rows include already summarized or evicted bodies. Price both live
@@ -815,9 +765,6 @@ function priceAndFinalizeCheckpoint(input: {
 		}
 		entry.tokensBefore = figures.tokensBefore;
 		entry.tokensAfter = figures.tokensAfter;
-	}
-	if (checkpointForSummary) {
-		entry.continuity = checkpointForSummary(entry.turnId, entry.tokensBefore, entry.tokensAfter ?? 0);
 	}
 	if (trigger !== undefined) entry.trigger = trigger;
 	return { ok: true, figures };
@@ -891,21 +838,6 @@ async function commitForegroundCheckpoint(input: {
 		budget,
 		onProviderCheckpointFallback,
 	} = input;
-	// Refold before publishing the carry. The projection above was resolved
-	// before prompt loading, route resolution and the summary stream, and a
-	// transition appended during any of those awaits leaves the message leaf
-	// untouched, so the origin check just above passes while the carry in hand
-	// still says `ready`. §3 requires the summary to embed the *current*
-	// validated fold, so the ledger is re-read and refolded here. Only the carry
-	// is re-derived: `result` indexes the entry array the cut was computed
-	// against, which must not move under it.
-	const continuityCarry = checkpointContinuityCarry({
-		entries: filterEntriesToActivePath(session.readEntries(), activeLeafTurnId),
-		sessionId: meta.id,
-		...(meta.parentSessionId && meta.parentTurnId
-			? { fork: { parentSessionId: meta.parentSessionId, parentTurnId: meta.parentTurnId } }
-			: {}),
-	});
 	const parentTurnId =
 		result.checkpointParentTurnId ??
 		[...entries].reverse().find((candidate) => candidate.kind === "message")?.turnId ??
@@ -913,10 +845,10 @@ async function commitForegroundCheckpoint(input: {
 	const entry = buildCompactionSummaryEntry({
 		result,
 		callIds,
+		entries,
 		parentTurnId,
 		firstKeptTurnId: result.firstKeptTurnId ?? "",
 		userContext: result.userContext,
-		continuityCarry,
 	});
 	const priced = priceAndFinalizeCheckpoint({
 		replay,
@@ -928,7 +860,6 @@ async function commitForegroundCheckpoint(input: {
 		trigger,
 		providerReplayFallback: budget?.providerReplayFallback,
 		checkpointTokenFigures: budget?.checkpointTokenFigures,
-		checkpointForSummary: budget?.checkpointForSummary,
 		closure,
 	});
 	if (!priced.ok) return priced.result;
@@ -1024,23 +955,16 @@ function createPreparedBackgroundCompaction(input: {
 					? result.firstKeptTurnId
 					: (addedSinceSnapshot.find((candidate) => candidate.kind === "message")?.turnId ?? "");
 			const parentTurnId = [...currentActive].reverse().find((candidate) => candidate.kind === "message")?.turnId ?? null;
-			const continuityCarry = checkpointContinuityCarry({
-				entries: currentActive,
-				sessionId: meta.id,
-				...(meta.parentSessionId && meta.parentTurnId
-					? { fork: { parentSessionId: meta.parentSessionId, parentTurnId: meta.parentTurnId } }
-					: {}),
-			});
 			const omitUserContext =
 				options?.pendingOperatorTurn === true || addedSinceSnapshot.some((candidate) => isOperatorMessage(candidate));
 			const rebasedUserContext = omitUserContext ? undefined : result.userContext;
 			const entry = buildCompactionSummaryEntry({
 				result,
 				callIds,
+				entries: currentActive,
 				parentTurnId,
 				firstKeptTurnId: rebasedFirstKeptTurnId,
 				userContext: rebasedUserContext,
-				continuityCarry,
 			});
 			const commitClosure: EventPayload<"compaction.settled"> = { ...baseClosure };
 			const priced = priceAndFinalizeCheckpoint({
@@ -1053,7 +977,6 @@ function createPreparedBackgroundCompaction(input: {
 				trigger,
 				providerReplayFallback,
 				checkpointTokenFigures: options?.checkpointTokenFigures,
-				checkpointForSummary: options?.checkpointForSummary,
 				closure: commitClosure,
 			});
 			if (!priced.ok) {

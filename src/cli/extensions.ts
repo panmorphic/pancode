@@ -153,7 +153,7 @@ async function runHeadlessCommand(id: string, command: string, args: string[], j
 	}
 }
 
-/** The domains a model call from a shell needs, loaded on first use: config, routes and the process journal. */
+/** The domains a model call from a shell needs, loaded on first use: config, routes and telemetry. */
 function cliServiceDomains(): { providers: () => Promise<ProvidersContract>; stop(): Promise<void> } {
 	let loaded: Promise<LoadResult> | undefined;
 	return {

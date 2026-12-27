@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { randomUUID } from "node:crypto";
-import { isMemoryConsumptionReceipt, isMemoryId, OBSERVATION_MAX_BATCHES } from "../../core/memory-receipt.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { successfulShellReceipt, verifyRunPassed } from "./command-evidence.js";
-import type { MemoryCompactionOffer, MemoryOfferInput, ObservationSource, ObservationSourceUnit } from "./contract.js";
+import type { ObservationSource, ObservationSourceUnit } from "./contract.js";
 import { observationDigest } from "./observations.js";
 import { memoryTerms } from "./relevance.js";
 import { shortText } from "./util.js";
@@ -26,7 +24,11 @@ const indexedTools = new Set<string>([
 	ToolNames.Bash,
 	ToolNames.Verify,
 ]);
-const CACHE_LIMIT = 512;
+const RECALL_UNIT_LIMIT = 512;
+
+function isMemoryId(value: unknown): value is string {
+	return typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/u.test(value);
+}
 
 function excerpt(text: string, limit: number): string {
 	// Redact before clipping. A very large result supplies its tool and subject, not a potentially partial secret.
@@ -50,10 +52,11 @@ function resultText(result: unknown): string {
 }
 
 /** Only a closed, single exchange. Prose, parallel calls, chain receipts and unsupported material stay raw. */
-function extract(unit: ObservationSourceUnit): Evidence | null {
+export function exchangeEvidence(unit: ObservationSourceUnit): Evidence | null {
 	const callId = unit.toolCallIds[0];
 	const rows = unit.messages;
-	if (!callId || rows.length !== unit.refs.length) return null;
+	if (!unit.complete || !callId || unit.toolCallIds.length !== 1 || rows.length !== unit.refs.length) return null;
+	if (!unit.refs.every(isMemoryId)) return null;
 	let call: { name: string; args: unknown } | null = null;
 	for (const [i, row] of rows.entries()) {
 		const m = row.material;
@@ -63,7 +66,7 @@ function extract(unit: ObservationSourceUnit): Evidence | null {
 				!call ||
 				i !== rows.length - 1 ||
 				m.toolCallId !== callId ||
-				!isMemoryId(ref) ||
+				ref === undefined ||
 				(m.toolName !== undefined && m.toolName !== call.name)
 			)
 				return null;
@@ -133,43 +136,11 @@ function extract(unit: ObservationSourceUnit): Evidence | null {
 	return null;
 }
 
-/** The active ledger supplies membership on each read. Cached values hold no result bodies or raw arguments. */
-export class ObservationIndex {
-	#scope = "";
-	#entries = new Map<string, Evidence | null>();
-
-	clear(): void {
-		this.#scope = "";
-		this.#entries.clear();
-	}
-
-	bind(source: ObservationSource): void {
-		const key = observationDigest([source.sessionId, source.branchAnchorTurnId, source.checkpoint]);
-		if (this.#scope !== key) {
-			this.clear();
-			this.#scope = key;
-		}
-	}
-
-	read(unit: ObservationSourceUnit): Evidence | null {
-		if (!unit.complete || !unit.messages.length || unit.toolCallIds.length !== 1 || !unit.refs.every(isMemoryId))
-			return null;
-		const key = unit.digest;
-		const cached = this.#entries.get(key);
-		if (cached !== undefined) return cached;
-		const value = extract(unit);
-		if (this.#entries.size >= CACHE_LIMIT) this.#entries.delete(this.#entries.keys().next().value ?? "");
-		this.#entries.set(key, value);
-		return value;
-	}
-}
-
 /** Bounded session evidence, never a lesson. A caller supplies only the capacity its primary results left unused. */
 export function recallObservationEvidence(
 	source: ObservationSource,
 	query: string,
 	remaining: { entries: number; tokens: number },
-	index = new ObservationIndex(),
 ) {
 	const terms = memoryTerms(query.slice(0, 4096)).slice(0, 64);
 	if (
@@ -180,11 +151,10 @@ export function recallObservationEvidence(
 		remaining.tokens <= 0
 	)
 		return [];
-	index.bind(source);
 	const candidates = [];
 	const seen = new Set<string>();
-	for (const unit of source.units.slice(-CACHE_LIMIT).reverse()) {
-		const evidence = index.read(unit);
+	for (const unit of source.units.slice(-RECALL_UNIT_LIMIT).reverse()) {
+		const evidence = exchangeEvidence(unit);
 		if (!evidence || seen.has(evidence.text)) continue;
 		seen.add(evidence.text);
 		const words = new Set(memoryTerms(evidence.text));
@@ -203,122 +173,4 @@ export function recallObservationEvidence(
 		if (hits.length >= remaining.entries) break;
 	}
 	return hits;
-}
-
-/** Substitute only byte-identical presentations of the same successful exchange within this actual fold. */
-export function buildObservationOffer(
-	input: MemoryOfferInput,
-	current: ObservationSource,
-	index: ObservationIndex,
-	isCurrent: () => boolean,
-): MemoryCompactionOffer | null {
-	const { source } = input;
-	if (
-		source.sessionId !== current.sessionId ||
-		source.branchAnchorTurnId !== current.branchAnchorTurnId ||
-		source.checkpoint?.id !== current.checkpoint?.id ||
-		source.checkpoint?.digest !== current.checkpoint?.digest
-	)
-		return null;
-	index.bind(current);
-	const active = new Map(current.units.map((unit) => [unit.digest, unit]));
-	const first = new Map<string, number>();
-	const groups = new Map<number, number[]>();
-	for (const [position, unit] of source.units.entries()) {
-		const live = active.get(unit.digest);
-		if (
-			!live?.complete ||
-			!unit.complete ||
-			!live.successfulResultRefs.length ||
-			unit.refs.length !== live.refs.length ||
-			!unit.refs.every((ref, i) => ref === live.refs[i])
-		)
-			continue;
-		const evidence = index.read(live);
-		if (!evidence?.succeeded) continue;
-		const anchor = first.get(evidence.key);
-		if (anchor === undefined) first.set(evidence.key, position);
-		else {
-			let list = groups.get(anchor);
-			if (!list) {
-				list = [];
-				groups.set(anchor, list);
-			}
-			list.push(position);
-		}
-	}
-	if (!groups.size) return null;
-	// Keep only anchor groups whose byte-identical repeats save more characters than the anchor label costs.
-	const serialized = new Map<number, string>();
-	const keptAnchors = new Set<number>();
-	const keptRepeats = new Map<number, { anchor: number; stub: string }>();
-	for (const [anchor, positions] of groups) {
-		if (keptRepeats.size >= OBSERVATION_MAX_BATCHES) break;
-		const anchorUnit = source.units[anchor];
-		if (!anchorUnit) continue;
-		const anchorText = input.serialize(anchorUnit.refs);
-		if (!anchorText) continue;
-		const matches: { position: number; stub: string; saved: number }[] = [];
-		for (const position of positions) {
-			if (keptRepeats.size + matches.length >= OBSERVATION_MAX_BATCHES) break;
-			const repeatUnit = source.units[position];
-			if (!repeatUnit) continue;
-			const repeatText = input.serialize(repeatUnit.refs);
-			if (repeatText !== anchorText) continue;
-			const stub = `[Exchange ${position + 1}: repeated exchange ${anchor + 1}, identical call and result.]`;
-			if (stub.length < repeatText.length) matches.push({ position, stub, saved: repeatText.length - stub.length });
-		}
-		const headerCost = `[Exchange ${anchor + 1}]\n`.length;
-		if (matches.reduce((sum, match) => sum + match.saved, 0) <= headerCost) continue;
-		keptAnchors.add(anchor);
-		serialized.set(anchor, anchorText);
-		for (const match of matches) {
-			keptRepeats.set(match.position, { anchor, stub: match.stub });
-			serialized.set(match.position, anchorText);
-		}
-	}
-	if (!keptRepeats.size) return null;
-	const original: string[] = [];
-	const proposed: string[] = [];
-	const batches: { id: string; digest: string }[] = [];
-	let pending: string[] = [];
-	const flush = () => {
-		if (!pending.length) return;
-		const text = input.serialize(pending);
-		if (text) {
-			original.push(text);
-			proposed.push(text);
-		}
-		pending = [];
-	};
-	for (const [i, unit] of source.units.entries()) {
-		const repeat = keptRepeats.get(i);
-		if (!repeat && !keptAnchors.has(i)) {
-			pending.push(...unit.refs);
-			continue;
-		}
-		flush();
-		const text = serialized.get(i);
-		if (!text) continue;
-		original.push(text);
-		if (!repeat) {
-			proposed.push(`[Exchange ${i + 1}]\n${text}`);
-		} else {
-			proposed.push(repeat.stub);
-			batches.push({ id: unit.digest, digest: observationDigest([source.units[repeat.anchor]?.digest, unit.digest]) });
-		}
-	}
-	flush();
-	const text = proposed.join("\n\n");
-	// Splitting can change assistant-call deduplication or clipping annotations. Never substitute across that boundary.
-	if (!batches.length || original.join("\n\n") !== input.ordinary || text.length >= input.ordinary.length) return null;
-	const receipt = {
-		version: 1,
-		scope: { sessionId: source.sessionId, branchAnchorTurnId: source.branchAnchorTurnId },
-		offerId: randomUUID(),
-		batches,
-		coverageDigest: observationDigest(batches),
-		checkpoint: source.checkpoint,
-	};
-	return isMemoryConsumptionReceipt(receipt) ? { text, isCurrent, receipt } : null;
 }

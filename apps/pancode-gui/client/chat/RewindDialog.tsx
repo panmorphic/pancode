@@ -4,7 +4,7 @@
 // `?download=html|markdown`), so the task menu, the command palette and the `/rewind` alias share one path.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import type { SnapshotOutcome, SnapshotPlan, TranscriptFormat } from "../../contracts/rewind.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
@@ -14,8 +14,10 @@ import { notify } from "../design/notifications.js";
 import { Dialog } from "../interaction/Dialog.js";
 import { pendingPermission } from "./approval-gate.js";
 import {
+	OUTSIDE_NOTE,
 	planChangesNothing,
 	planCounts,
+	planPaths,
 	pressRestore,
 	REWIND_MATCHES,
 	REWIND_NOTES,
@@ -215,8 +217,13 @@ function RewindDialog({
 					<p className="panel-note" role="status">
 						Reading snapshots…
 					</p>
-				) : rewindEmpty(rows) !== null ? (
-					<p className="panel-note">{rewindEmpty(rows)}</p>
+				) : rewindEmpty(list.data) !== null ? (
+					<p className="panel-note">
+						{rewindEmpty(list.data)}{" "}
+						{list.data.original !== undefined ? (
+							<Link to={`/sessions/${list.data.original}?rewind=1`}>Open the original session</Link>
+						) : null}
+					</p>
 				) : (
 					<div className="rewind__layout">
 						<ul className="rewind__list" aria-label="Snapshots, newest first">
@@ -302,23 +309,7 @@ function RewindDialog({
 	);
 }
 
-function PathList({ title, paths }: { title: string; paths: readonly string[] }) {
-	if (paths.length === 0) return null;
-	return (
-		<details className="rewind__paths" open={paths.length <= 12}>
-			<summary>{title}</summary>
-			<ul>
-				{paths.map((path) => (
-					<li key={path}>
-						<code>{path}</code>
-					</li>
-				))}
-			</ul>
-		</details>
-	);
-}
-
-function KeptList({ title, rows }: { title: string; rows: readonly { path: string; why: string }[] }) {
+function PathList({ title, rows }: { title: string; rows: readonly { path: string; why: string | null }[] }) {
 	if (rows.length === 0) return null;
 	return (
 		<details className="rewind__paths" open={rows.length <= 12}>
@@ -361,14 +352,17 @@ function PlanLists({ plan }: { plan: Extract<SnapshotPlan, { kind: "plan" }> }) 
 	const counts = planCounts(plan);
 	return (
 		<>
-			<PathList title={counts.restore} paths={plan.restore} />
-			<PathList title={counts.remove} paths={plan.remove} />
-			<KeptList title={counts.kept} rows={plan.kept} />
+			{plan.outside !== undefined ? <p>{OUTSIDE_NOTE}</p> : null}
+			<PathList title={counts.restore} rows={planPaths(plan, "restore")} />
+			<PathList title={counts.remove} rows={planPaths(plan, "remove")} />
+			<PathList title={counts.kept} rows={plan.kept} />
 			<RefList refs={plan.refs} />
 			{plan.truncated ? <p className="rewind__quiet">Each list shows its first 500 paths.</p> : null}
 		</>
 	);
 }
+
+const bare = (paths: readonly string[]) => paths.map((path) => ({ path, why: null }));
 
 function RewindOutcome({ outcome }: { outcome: SnapshotOutcome }) {
 	if (outcome.kind === "unavailable")
@@ -387,10 +381,10 @@ function RewindOutcome({ outcome }: { outcome: SnapshotOutcome }) {
 	return (
 		<div role="status">
 			<p>Restored snapshot #{outcome.n}.</p>
-			<PathList title={`Restored (${outcome.restored.length})`} paths={outcome.restored} />
-			<PathList title={`Removed (${outcome.removed.length})`} paths={outcome.removed} />
-			<KeptList title={`Kept (${outcome.kept.length})`} rows={outcome.kept} />
-			<KeptList title={`Failed (${outcome.failed.length})`} rows={outcome.failed} />
+			<PathList title={`Restored (${outcome.restored.length})`} rows={bare(outcome.restored)} />
+			<PathList title={`Removed (${outcome.removed.length})`} rows={bare(outcome.removed)} />
+			<PathList title={`Kept (${outcome.kept.length})`} rows={outcome.kept} />
+			<PathList title={`Failed (${outcome.failed.length})`} rows={outcome.failed} />
 			<RefList refs={outcome.refs} />
 			{outcome.truncated ? <p className="rewind__quiet">Each list shows its first 500 paths.</p> : null}
 			<p>{undoPoint(outcome.undo)}</p>

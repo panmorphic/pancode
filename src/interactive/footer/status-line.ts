@@ -26,10 +26,10 @@ import { continuousMotionAllowed, MOTION_FLOW_MS } from "../motion.js";
 import { routeWeeklyQuota } from "../quota-view.js";
 import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
-import { GLYPH, pancodeTheme } from "../theme/index.js";
+import { GLYPH } from "../theme/index.js";
 import { modelNames } from "../theme/labels.js";
 import { drawOpenStone, LEAST_OPEN_ROWS, type OpenStoneFacts } from "../theme/open-stone.js";
-import { drawStone, type StoneAsk, type StoneColours, type StoneFacts } from "../theme/stone.js";
+import { cut, drawStone, type StoneAsk, type StoneColours, type StoneFacts } from "../theme/stone.js";
 import { approvalWaitWords, dockedWorkerApprovalRun } from "../worker-activity.js";
 import type { ContextOccupancyFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -41,6 +41,8 @@ const WINDOW_ENDING_MS = 5 * 60_000;
 /** The header, the input box and the least of the chat above the opened footer, and the width its words need. */
 const ROWS_ABOVE = 9;
 const LEAST_OPEN_COLS = 60;
+/** The first of several statuses, cut so that 80 columns still say how many more there are. */
+const SHORT_STATUS = 20;
 
 const cleanCache = new Map<string, string>();
 const clean = (value: string): string => {
@@ -139,6 +141,19 @@ function scrolledWords(): readonly string[] {
 	return key === null ? ["scrolled up"] : [`scrolled up, ${key} returns`, `${key} returns`, `${GLYPH.down} ${key}`];
 }
 
+/** Every extension's status, then fewer and how many more there are; a long first one is cut to leave room for that. */
+function statusForms({ extensionFacts = [] }: FooterDashboardRenderState): string[] {
+	const lines = extensionFacts.map(extensionFactLine).filter(Boolean);
+	const [first = "", ...others] = lines;
+	if (others.length === 0) return lines;
+	const row = (...parts: string[]): string => parts.join(` ${GLYPH.sep} `);
+	return [
+		row(...lines),
+		...others.map((_, at) => row(...lines.slice(0, others.length - at), `+${at + 1} more`)),
+		row(cut(first, SHORT_STATUS), `+${others.length} more`),
+	];
+}
+
 /**
  * The one thing said at the left end, the most urgent first; null leaves it to the tasks. The opened footer has the
  * tasks and the week elsewhere and the loops there, which only a warning, an error or what is under way displaces.
@@ -171,12 +186,7 @@ function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened
 		say(operation && operation.completedAtMs === null ? contextActivityWords(operation) : null);
 	// A waiting update and an extension's own line stand there for good, so the tasks come before them.
 	if (passing !== null || hasTasks || opened) return passing;
-	const [fact] = state.extensionFacts ?? [];
-	return (
-		say(state.updateHint) ??
-		say(state.workspaceLine) ??
-		say(fact ? extensionFactLine(pancodeTheme(), fact, Number.POSITIVE_INFINITY) : null)
-	);
+	return say(state.updateHint) ?? say(state.workspaceLine) ?? say(statusForms(state));
 }
 
 /** The yolo cap that is nearly used up or that the window has paused, and what yolo runs without. */

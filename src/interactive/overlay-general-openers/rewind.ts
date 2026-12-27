@@ -5,17 +5,15 @@ import { isDeepStrictEqual } from "node:util";
 import { GLYPH } from "../../core/glyphs.js";
 import { repositoryRoot } from "../../core/project-root.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
-import { readFleetRootRecord } from "../../domains/dispatch/fleet-root-record.js";
-import { sessionAncestorIds } from "../../domains/dispatch/ownership.js";
-import { listFleetRuns, readLedgerSnapshot } from "../../domains/dispatch/state.js";
-import { forkParentSessionId } from "../../domains/session/fork-journal.js";
-import {
-	createWorkspaceSnapshots,
-	type RewindPlan,
-	type WorkspaceSnapshots,
-	type WriteSpan,
-} from "../../domains/workspace-snapshots/index.js";
+import type { RewindPlan, WorkspaceSnapshots } from "../../domains/workspace-snapshots/index.js";
 import type { OverlayHandle } from "../../engine/tui.js";
+import { loopLabel } from "../../session-control/loop-command.js";
+import {
+	type RewindSession,
+	ranBesideTheTurns,
+	rewindOriginal,
+	rewindSnapshots,
+} from "../../session-control/rewind-session.js";
 import { backgroundShellLabel } from "../../tools/background-work.js";
 import {
 	formatRewindOutcome,
@@ -58,33 +56,13 @@ export function createRewindOpener(
 				.snapshot()
 				.running.filter((run) => run.writesIn !== undefined && here(run.writesIn))
 				.map((run) => `worker ${run.agentId} (${run.runId})`),
-		];
-	};
-
-	const ancestorsOf = (sessionId: string): string[] =>
-		sessionAncestorIds(sessionId, deps.getSessionMeta()?.parentSessionId, (id) => forkParentSessionId(deps.stateDir, id));
-
-	/** When the runs, playbooks and loop commands of the session, or of one it was forked from, may have written files. */
-	const ranBesideTheTurns = (sessionId: string): WriteSpan[] => {
-		const own = new Set<string | null | undefined>([sessionId, ...ancestorsOf(sessionId)]);
-		type Time = string | number | null | undefined;
-		const span = (from: Time, to: Time): WriteSpan => ({
-			from: new Date(from ?? 0).getTime(),
-			to: to == null ? Number.POSITIVE_INFINITY : new Date(to).getTime(),
-		});
-		const runs = readLedgerSnapshot(null, deps.stateDir).runs.filter((run) => own.has(run.sessionId));
-		const playbooks = listFleetRuns().flatMap(({ id }) => readFleetRootRecord(id) ?? []);
-		const loops = (deps.jobs?.list() ?? []).filter(
-			(job) => own.has(job.owner.sessionId) && job.spec.runner.kind === "command",
-		);
-		return [
-			...runs.map((run) => span(run.startedAt, run.endedAt)),
-			...playbooks.filter((root) => own.has(root.session)).map((root) => span(root.startedAt, root.sealedAt)),
-			...loops.flatMap(({ createdAt, settled, history, active }) => [
-				// A loop keeps its last runs only; before those it may have written at any time.
-				...(settled > history.length ? [span(createdAt, history[0]?.startedAt)] : []),
-				...[...history, ...(active ? [active] : [])].map((once) => span(once.startedAt ?? once.scheduledAt, once.endedAt)),
-			]),
+			// The list holds this session's jobs in this folder only.
+			...(deps.jobs?.list() ?? []).flatMap((job) => {
+				const { runner } = job.spec;
+				if (runner.kind !== "command" || job.active === null) return [];
+				const onlyReads = [runner, ...(runner.also ?? [])].every(({ argv }) => shellCommandOnlyReads(argv.join(" ")));
+				return onlyReads ? [] : [`/loop ${loopLabel(job)} (${job.id})`];
+			}),
 		];
 	};
 
@@ -95,6 +73,14 @@ export function createRewindOpener(
 		deps.notify("warning", rewindRefusal(inFlight), "rewind:turn");
 		return true;
 	};
+
+	const rewindSession = (sessionId: string): RewindSession => ({
+		stateDir: deps.stateDir,
+		sessionId,
+		parentSessionId: deps.getSessionMeta()?.parentSessionId,
+		cwd: process.cwd(),
+		jobs: deps.jobs?.list() ?? [],
+	});
 
 	const restoreFiles = (snapshots: WorkspaceSnapshots, n: number): void => {
 		deps.closeOverlay();
@@ -134,7 +120,7 @@ export function createRewindOpener(
 		if (record === undefined || rewindPreviewing) return;
 		rewindPreviewing = true;
 		void snapshots
-			.preview(n, ranBesideTheTurns(snapshots.sessionId))
+			.preview(n, ranBesideTheTurns(rewindSession(snapshots.sessionId)))
 			.then(
 				(preview) => {
 					if (deps.transitions.handle !== from) return;
@@ -184,13 +170,10 @@ export function createRewindOpener(
 		// A refusal from an earlier attempt would sit on the footer of the very list it said could not open.
 		deps.dismissNotification?.("rewind:no-session");
 		deps.dismissNotification?.("rewind:turn");
-		const snapshotsOf = (id: string): WorkspaceSnapshots =>
-			createWorkspaceSnapshots({ stateDir: deps.stateDir, sessionId: id, cwd: process.cwd() });
-		const snapshots = snapshotsOf(sessionId);
+		const session = rewindSession(sessionId);
+		const snapshots = rewindSnapshots(session);
 		const records = snapshots.list();
-		// A fork starts with no snapshots of its own; the nearest ancestor that has some can still rewind to them.
-		const original =
-			records.length > 0 ? undefined : ancestorsOf(sessionId).find((id) => snapshotsOf(id).list().length > 0);
+		const original = records.length > 0 ? undefined : rewindOriginal(session);
 		deps.transitions.state = "rewind";
 		const list = openRewindListOverlay(deps.tui, {
 			records,

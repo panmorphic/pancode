@@ -216,7 +216,6 @@ export interface AcpCommandDescriptor {
 	streams?: "dispatch";
 	injectsUserTurn?: true;
 	promptTurn?: true;
-	promptTurnSubcommands?: string[];
 }
 
 /** The marks a prompt template's row carries, as the terminal's palette shows them. */
@@ -634,8 +633,6 @@ const wireSteeringCommandDescriptor = Type.Object(
 		injectsUserTurn: Type.Optional(Type.Literal(true)),
 		/** The command's calls and approvals belong to a conversation turn, so it is sent as one. */
 		promptTurn: Type.Optional(Type.Literal(true)),
-		/** Subcommands sent as a conversation turn, as promptTurn does for a whole command. */
-		promptTurnSubcommands: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 16 })),
 	},
 	closed,
 );

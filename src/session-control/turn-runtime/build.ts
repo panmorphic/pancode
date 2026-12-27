@@ -294,7 +294,7 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 	handle.agent.prepareNextTurnWithContext = continuation.prepareNextTurnWithContext;
 	handle.agent.finishTurn = continuation.finishTurn;
 
-	const onAgentEvent = createAgentEventHandler(scope, calls, watchdog, handle);
+	const onAgentEvent = createAgentEventHandler(scope, calls, watchdog);
 	handle.agent.subscribe((event) => {
 		const settled = onAgentEvent(event);
 		// Pi awaits this promise and fails the prompt on a rejection, which the

@@ -13,7 +13,6 @@ import { liveSessionView } from "../../../lib/heartbeat/heartbeat.js";
 import { inheritBoardFacts } from "../../board-facts/index.js";
 import { seedForkCallJournal } from "../../telemetry/call-journal.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
-import { HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE } from "../continuity/operator-request.js";
 import type { SessionMeta } from "../contract.js";
 import {
 	type CompactionSummaryEntry,
@@ -132,16 +131,6 @@ function treeFromLinearPath(path: ReadonlyArray<LinkedRecord>): SessionTreeNode[
  * history and rides along. Live `/tree`-switch replay does not need this extra
  * gate (see the comment on the shared function for why), which is the one
  * place fork and live replay still deliberately disagree.
- *
- * Continuity records need the same gate and for a stronger reason. They anchor
- * to a turn on the path, so the shared verdict would carry a pause, a delivery,
- * an acknowledgement or an operator recovery request written *after* the fork
- * point into a branch that stands before it. That is not just stale display: a
- * fork inheriting a later `resumed` record, or the control request behind it,
- * would inherit the evidence for a state it never reached. §8 requires ancestry
- * **and** file position for both new kinds; the reserved operator control
- * subtype is named explicitly because §3.1 puts it under the same cutoff, and
- * because it is the one `custom` record that is authority rather than display.
  */
 function sessionEntryBelongsToPath(
 	entry: SessionEntry,
@@ -151,14 +140,12 @@ function sessionEntryBelongsToPath(
 ): boolean {
 	if (atOrBeforeForkPoint) return entryBelongsToPath(entry, pathIds, atOrBeforeForkPoint);
 	if (entry.kind === "compactionSummary") return carriedCompaction(entry);
-	if (entry.kind === "handoffTransaction" || entry.kind === "continuityCommit") return false;
-	if (entry.kind === "custom" && entry.customType === HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE) return false;
 	return entryBelongsToPath(entry, pathIds, atOrBeforeForkPoint);
 }
 
 /**
- * Records that change only what the model is shown. They are not authority, so
- * the boundary above leaves them alone; the projection cursor below places them.
+ * Records that change only what the model is shown. The boundary above leaves them
+ * alone; the projection cursor below places them.
  */
 function isDisplayRecord(entry: SessionEntry): boolean {
 	return (
@@ -235,7 +222,7 @@ function branchEntriesFromParent(
 	// A local compaction written on top of the fork message, before the path moved past it, summarizes exactly the
 	// history the fork holds, so the fork carries it: dropping it showed its card over a window back at the
 	// pre-compaction size, and the next turn re-ran it (memory-audit 9). A native checkpoint keeps the current-leaf
-	// rule above, and a summary carrying a continuity fold stays behind with the transaction it belongs to.
+	// rule above.
 	// A cut can widen to bookkeeping before the first retained message. Check the
 	// rows the child actually inherits, not just the message ancestry.
 	const retainedIds = new Set<string>();
@@ -243,7 +230,6 @@ function branchEntriesFromParent(
 		entry.parentTurnId === leafTurnId &&
 		(successorIndex < 0 || index < successorIndex) &&
 		entry.providerCheckpoint === undefined &&
-		entry.continuity === undefined &&
 		(entry.firstKeptTurnId.length === 0 || retainedIds.has(entry.firstKeptTurnId));
 	const entries = parsed.filter((entry, index) => {
 		if (entry === nativeAtLeaf) return true;

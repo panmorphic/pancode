@@ -25,12 +25,7 @@ import { type DispatchIntent, normalizeDispatchIntent } from "../domains/dispatc
 import { requestedWriteNone } from "../domains/dispatch/obligation.js";
 import type { ToolCallDispatchLanding, ToolCallDispatchTask } from "../domains/middleware/types.js";
 import type { DependencyPlanAdmission } from "./dispatch-dependency-plan.js";
-import {
-	type DispatchPlanView,
-	describeDispatchPlan,
-	type ResolvedDispatchPlanArtifact,
-	withResolvedDispatchPlan,
-} from "./dispatch-plan.js";
+import { type DispatchPlanView, describeDispatchPlan, type ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import { fleetEndAnswer } from "./monitor-fleet.js";
 import type { ToolResult } from "./tool-spec.js";
 
@@ -201,7 +196,7 @@ const CLI_START = (name: string) => `pancode fleet run ${name} "<task>"`;
  * read-only.
  */
 export function admitPlaybookCall(
-	admission: Pick<DependencyPlanAdmission, "deps" | "costCeilingUsd" | "markPrepared" | "trustExecution" | "fail">,
+	admission: Pick<DependencyPlanAdmission, "deps" | "costCeilingUsd" | "sealPlan" | "trustExecution" | "fail">,
 	args: Record<string, unknown>,
 ): Record<string, unknown> | null {
 	const parsed = playbookRefFromArgs(args);
@@ -222,17 +217,15 @@ export function admitPlaybookCall(
 		const refusal = ref.detach && port.detachable ? playbookDetachRefusal(preview) : null;
 		if (refusal !== null) return admission.fail(args, refusal);
 		if (ref.preview) {
-			const marked = admission.markPrepared(args);
-			return admission.trustExecution(marked, {
+			return admission.trustExecution(args, {
 				kind: "playbook",
 				ref,
 				preview,
 				text,
-				planView: describeDispatchPlan(marked),
+				planView: describeDispatchPlan(args),
 			});
 		}
 		const artifact: ResolvedDispatchPlanArtifact = {
-			version: 3,
 			topology: "fleet",
 			source: { kind: "playbook", name: preview.name, planHash: preview.planHash },
 			maxWorkers: preview.plan.maxWorkers,
@@ -241,15 +234,13 @@ export function admitPlaybookCall(
 			costCeilingUsd: admission.costCeilingUsd(),
 			deadlineMs: null,
 		};
-		const marked = admission.markPrepared(withResolvedDispatchPlan(args, artifact));
-		const sealed = describeDispatchPlan(marked, true);
-		if (!sealed.planScale) throw new Error(`dispatch: playbook ${preview.name} plan could not be sealed`);
-		return admission.trustExecution(marked, {
+		admission.sealPlan(args, artifact);
+		return admission.trustExecution(args, {
 			kind: "playbook",
 			ref,
 			preview,
 			text,
-			planView: { ...sealed, text, fleetRun: card },
+			planView: { ...describeDispatchPlan(args, artifact), text, fleetRun: card },
 		});
 	} catch (error) {
 		return admission.fail(args, error);

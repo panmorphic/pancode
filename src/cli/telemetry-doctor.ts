@@ -8,7 +8,6 @@ import {
 	TELEMETRY_BUNDLE_FILE,
 	TELEMETRY_SEAL_MARKER_FILE,
 	telemetryJournalFiles,
-	telemetryProcessesDirectory,
 	telemetryRunsDirectory,
 	telemetrySessionsDirectory,
 } from "../core/telemetry/paths.js";
@@ -22,7 +21,7 @@ import { readCommand } from "./lib/flags.js";
 import { leafSpec } from "./lib/help.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 
-type ScopeKind = "session" | "run" | "process";
+type ScopeKind = "session" | "run";
 
 interface ScopeSeal {
 	kind: ScopeKind;
@@ -113,7 +112,6 @@ async function telemetryDoctorReport(stateDir: string, cwd: string): Promise<Tel
 	const roots: Array<[ScopeKind, string]> = [
 		["session", telemetrySessionsDirectory(stateDir)],
 		["run", telemetryRunsDirectory(stateDir)],
-		["process", telemetryProcessesDirectory(stateDir)],
 	];
 	const listed: Array<{ kind: ScopeKind; id: string; path: string }> = [];
 	for (const [kind, root] of roots)
@@ -129,7 +127,7 @@ async function telemetryDoctorReport(stateDir: string, cwd: string): Promise<Tel
 	await Promise.all(Array.from({ length: Math.min(SCOPES_IN_FLIGHT, listed.length) }, next));
 	// Folded in listing order, so the failures' order and which session is latest on a tie are as a serial walk's.
 	const seals: ScopeSeal[] = [];
-	const scopes: Record<ScopeKind, number> = { session: 0, run: 0, process: 0 };
+	const scopes: Record<ScopeKind, number> = { session: 0, run: 0 };
 	let latest: { id: string; at: number } | null = null;
 	for (const [index, { kind, id }] of listed.entries()) {
 		const { seal, newest } = inspected[index] as (typeof inspected)[number];
@@ -175,7 +173,7 @@ function renderReport(report: TelemetryDoctorReport): string {
 	const lines = [
 		`mode      ${report.mode.effective}${report.mode.requested !== report.mode.effective ? ` (settings request ${report.mode.requested})` : ""} · capture ${flags.length > 0 ? flags.join(", ") : "none beyond standard"}`,
 		`consent   ${consent}`,
-		`journals  ${scopes.session} sessions · ${scopes.run} runs · ${scopes.process} processes`,
+		`journals  ${scopes.session} sessions · ${scopes.run} runs`,
 		`health    ${health}`,
 		`seals     ${report.seals.verified} verified · ${report.seals.unsealed} unsealed (live, never sealed or no journal) · ${report.seals.failed} failed`,
 		...report.failures.map((entry) => `          failed ${entry.kind} ${entry.id}: ${entry.detail ?? "unknown"}`),

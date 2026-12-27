@@ -11,11 +11,28 @@ import { effectiveToolCall } from "../../core/tool-surface.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
 import { missingOutputRefusal } from "../../domains/session/output-obligations.js";
 import { finishSiblingRefusal } from "../../tools/finish.js";
-import { selfCompactSiblingRefusal } from "../continuity-controller.js";
 import type { AgentBuildScope } from "./scope.js";
 import type { TurnRuntimeDeps } from "./types.js";
 
 type AgentHooks = Required<NonNullable<Parameters<TurnRuntimeDeps["createAgent"]>[0]>>;
+
+/**
+ * self_compact writes its note before the results of the calls beside it arrive, so it runs alone. Its siblings are
+ * not held back for it: only the self_compact call is refused, and the model calls it again by itself once it has
+ * used their results. A whole-batch refusal cost the siblings a round (bt-47 drv-f1).
+ */
+function selfCompactSiblingRefusal(
+	toolCall: { name: string; arguments: unknown },
+	assistantMessage: { content: ReadonlyArray<{ type: string }> },
+): { block: true; reason: string } | undefined {
+	if (effectiveToolCall(toolCall.name, toolCall.arguments).toolName !== ToolNames.SelfCompact) return undefined;
+	if (assistantMessage.content.filter((block) => block.type === "toolCall").length === 1) return undefined;
+	return {
+		block: true,
+		reason:
+			"self_compact must be called alone: it did not run, and the other calls in this batch did. Call self_compact by itself once you have used their results.",
+	};
+}
 
 export function createToolGates(scope: AgentBuildScope) {
 	const { deps, state } = scope.rt;

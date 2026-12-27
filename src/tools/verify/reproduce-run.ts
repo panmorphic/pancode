@@ -10,12 +10,12 @@ import { gitExecFile } from "../../core/internal-git-run.js";
 import { jsToolchainUnavailable, notOnPath, withNodeFallback } from "../../core/js-toolchain.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { readPancodeVersion } from "../../core/package-root.js";
+import { isSessionOwner, type SessionOwner, sessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import { resolveSafeCwd, runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { type MainSandboxPolicy, mainSandboxWriteHint } from "../../core/sandbox/main-session.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { errorText } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { currentProcessLease, ownerIsAlive, type ProcessLease, validProcessLease } from "../process-lease.js";
 import { extractNumericPayloadText, type NumericReferenceProvenance, payloadSpread } from "./numeric.js";
 import { runProvenanceProbes, sha256File } from "./provenance.js";
 import {
@@ -264,7 +264,7 @@ async function verifyInputs(
 }
 
 interface EnvironmentOwner {
-	owner: ProcessLease;
+	owner: SessionOwner;
 	/** Toplevel of the repository a `worktree` environment is registered in; null for `copy`. */
 	repository: string | null;
 }
@@ -272,7 +272,7 @@ interface EnvironmentOwner {
 async function readEnvironmentOwner(base: string): Promise<EnvironmentOwner | null> {
 	try {
 		const value = JSON.parse(await readFile(path.join(base, ENVIRONMENT_OWNER_FILE), "utf8")) as Record<string, unknown>;
-		if (!validProcessLease(value.owner)) return null;
+		if (!isSessionOwner(value.owner)) return null;
 		if (value.repository !== null && typeof value.repository !== "string") return null;
 		return { owner: value.owner, repository: value.repository };
 	} catch {
@@ -312,7 +312,7 @@ async function sweepAbandonedEnvironments(scratchRoot: string): Promise<void> {
 		const tree = path.join(base, "tree");
 		const owner = await readEnvironmentOwner(base);
 		if (owner !== null) {
-			if (ownerIsAlive(owner.owner)) continue;
+			if (sessionOwnerState(owner.owner) !== "gone") continue;
 		} else {
 			const modified = await stat(base).then(
 				(info) => info.mtimeMs,
@@ -357,7 +357,7 @@ async function createCleanEnvironment(input: {
 	try {
 		await makeDirectory(base);
 		const owner: EnvironmentOwner = {
-			owner: currentProcessLease(),
+			owner: sessionOwner(),
 			repository: reproduceEnvironment(input.spec) === "worktree" ? (input.repository?.toplevel ?? null) : null,
 		};
 		await writeFile(path.join(base, ENVIRONMENT_OWNER_FILE), JSON.stringify(owner), { mode: 0o600 });

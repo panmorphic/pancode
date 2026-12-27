@@ -21,10 +21,10 @@ import { modelsForConnection } from "./model-selector-model.js";
 import type {
 	BuildSettingItemsOptions,
 	SettingSubmenuBuilder,
+	SettingsCenterItem,
 	SettingsPresentationKind,
 } from "./settings-center-model.js";
 import { type ChoiceItem, ChoiceList, SubmenuWrapper } from "./settings-submenus.js";
-import { chooseOrCustomize } from "./settings-value-picker.js";
 
 export const DELEGATION_ADD_PREFIX = "add ";
 export const DELEGATION_REMOVE_PREFIX = "remove ";
@@ -38,7 +38,7 @@ export const DELEGATION_REMOVE_PREFIX = "remove ";
 export function delegationAgentsAffordance(
 	agents: ReadonlyArray<{ id: string }>,
 	proposals: ReadonlyArray<InteropProposal>,
-): { affordance: string; readOnly?: boolean; submenu?: SettingSubmenuBuilder } {
+): Partial<SettingsCenterItem> {
 	const choices = [
 		...proposals.map((proposal) => ({
 			value: `${DELEGATION_ADD_PREFIX}${proposal.kind}`,
@@ -51,9 +51,9 @@ export function delegationAgentsAffordance(
 			presentationKind: "destructive-action" as const,
 		})),
 	];
-	if (choices.length === 0) return { affordance: "No external agents detected", readOnly: true };
+	if (choices.length === 0)
+		return { affordance: "No external agents detected", readOnly: true, presentationKind: "read-only-fact" };
 	return {
-		affordance: "opens picker",
 		submenu: selectListSubmenu(
 			"Delegation agents",
 			choices,
@@ -122,37 +122,6 @@ function textEditor(
 		done(val);
 	};
 	return new SubmenuWrapper(title, input, DRAFT_EDITOR_KEYS("confirm"), joinNotes(replace ? undefined : restored, note));
-}
-
-export function editTextSubmenu(
-	title: string,
-	note?: string,
-	defaultLabel = "Use default",
-	suggestions: readonly string[] = [],
-): SettingSubmenuBuilder {
-	return (current, done) => {
-		const theme = pancodeTheme();
-		const suggestionSet = new Set(suggestions);
-		const isCustomCurrent = current !== "" && !suggestionSet.has(current);
-		const values = new Set(["", ...suggestions, ...(current ? [current] : [])]);
-		const choices: ChoiceItem[] = [...values].map((value) => {
-			const meta = value === "" ? "Default" : value === current && isCustomCurrent ? "Your value" : undefined;
-			return {
-				value,
-				label: value || defaultLabel,
-				...(meta ? { meta } : {}),
-				...(value === current ? { mark: theme.fg("selectedOption", GLYPH.ok) } : {}),
-			};
-		});
-		return chooseOrCustomize(
-			title,
-			note ?? "Choose a value, or enter your own.",
-			choices,
-			current,
-			done,
-			(finish, replace) => textEditor(title, current, finish, note, replace),
-		);
-	};
 }
 
 export function selectListSubmenu(

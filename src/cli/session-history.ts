@@ -44,6 +44,7 @@ import type { OutputStyle } from "../core/defaults.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { stampLocal } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
+import type { SessionOwner } from "../core/process-identity.js";
 import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -69,7 +70,7 @@ import {
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { forkSessionAtRest } from "../domains/session/tree/fork.js";
 import { readTreeBundle } from "../domains/session/tree/manager.js";
-import { formatUnreadableSessionMessage, type PancodeSessionOwner } from "../engine/session.js";
+import { formatUnreadableSessionMessage } from "../engine/session.js";
 import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import { liveSessionRefusal, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { formatColumns } from "./argv.js";
@@ -117,7 +118,7 @@ class Failure {
 
 const usage = (message: string): Failure => new Failure("usage", message, EXIT_CODES.notStarted);
 
-function ownerText(owner: PancodeSessionOwner): string {
+function ownerText(owner: SessionOwner): string {
 	return `pid ${owner.pid} on ${owner.host}`;
 }
 

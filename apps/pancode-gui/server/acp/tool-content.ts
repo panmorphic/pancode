@@ -2,9 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Value } from "typebox/value";
 import { boundedText } from "../../contracts/session-projection.js";
 import type { TimelineItem } from "../../contracts/sessions.js";
-import { ACP_ADMISSION_META_KEY, ACP_SHELL_META_KEY, ACP_TOOL_TIMING_META_KEY } from "../../contracts/wire.js";
+import {
+	ACP_ADMISSION_META_KEY,
+	ACP_SHELL_META_KEY,
+	ACP_TOOL_TIMING_META_KEY,
+	AcpNotRun,
+} from "../../contracts/wire.js";
 import { record } from "./client.js";
 
 /**
@@ -441,6 +447,8 @@ export function projectToolCall(
 	const settled = item.status === "completed" || item.status === "failed";
 	const timing = record(meta[ACP_TOOL_TIMING_META_KEY]).durationMs;
 	if (settled && typeof timing === "number" && Number.isSafeInteger(timing) && timing >= 0) item.durationMs = timing;
+	const notRun = record(update.rawOutput).notRun;
+	if (settled && Value.Check(AcpNotRun, notRun)) item.notRun = notRun;
 	// The engine puts the judge's hold on the update's own `_meta`; the frame's `_meta` is read too, so either works.
 	const admission = record(record(update._meta)[ACP_ADMISSION_META_KEY] ?? meta[ACP_ADMISSION_META_KEY]);
 	if (settled || admission.state === "admitted") delete item.admission;

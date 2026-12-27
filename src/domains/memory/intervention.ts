@@ -3,7 +3,7 @@
 
 import { MIDDLEWARE_HOOKS } from "../../core/telemetry/session-vocabulary.js";
 import { noteEvidence } from "./intervention/evidence.js";
-import { evaluateAsync, owesBoundaryStep, pendingWork, runIdleStep, signalLoop } from "./intervention/launch.js";
+import { evaluateAsync, pendingWork, runIdleStep, signalLoop } from "./intervention/launch.js";
 import { offerLessonsForTask } from "./intervention/lessons.js";
 import {
 	acknowledgeRestoration,
@@ -55,7 +55,6 @@ export function createMemoryInterventionRegistration(deps: MemoryInterventionDep
 		evaluateAsync: (input, context) => evaluateAsync(scope, input, context),
 		runPromptedStep: (input) => runPromptedStep(scope, input),
 		pendingWork: () => pendingWork(scope),
-		owesBoundaryStep: () => owesBoundaryStep(scope),
 		runIdleStep: () => runIdleStep(scope),
 		signalLoop: () => signalLoop(scope),
 		lastDecision: () => scope.lastDecision,

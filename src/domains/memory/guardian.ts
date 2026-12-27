@@ -14,12 +14,11 @@
  * next attended process.
  *
  * Priorities, in order:
- *   1. Pending maintenance work (`maintenance`), such as replaying saved history candidates.
- *   2. Boundary steps a turn already owes (`live`): triggers that yielded to occupancy.
- *   3. Upkeep (`upkeep`): the lesson step over a completed task an evidence arm
+ *   1. Boundary steps a turn already owes (`live`): triggers that yielded to occupancy.
+ *   2. Upkeep (`upkeep`): the lesson step over a completed task an evidence arm
  *      armed, the current session's then a closed one's; store hygiene, model
  *      free; then distillation proposals, a few calls per idle period.
- *   4. Repository history (`history`, `history-miner.ts`): strictly when idle
+ *   3. Repository history (`history`, `history-miner.ts`): strictly when idle
  *      (`!foreground`), sharing the runtime's routed client, budget and
  *      single-slot preemption so it never contends with active turns or
  *      interactive side roles (`memory.classify`, safety judge, triage).
@@ -36,14 +35,6 @@ const CAPACITY_RETRY_MIN_MS = 2_000;
 const CAPACITY_RETRY_MAX_MS = 30_000;
 
 export interface MemoryGuardianDeps {
-	/**
-	 * Same wake/admission loop, before task maintenance and historical mining.
-	 * `foreground` asks only for work that may run beside a streaming turn.
-	 */
-	maintenance?: {
-		pendingWork(foreground: boolean): boolean;
-		runIdleStep(foreground: boolean): Promise<MemoryStepLaunchOutcome>;
-	};
 	/**
 	 * The lesson step and store upkeep (hygiene, then distillation), after live work and before history. `foreground`
 	 * asks only for a closed session's lesson step, the one kind that may run beside a streaming turn.
@@ -193,12 +184,6 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 			// The boundary step's settlement wakes the guardian again.
 			setState("reviewing");
 			return null;
-		}
-		if (deps.maintenance?.pendingWork(foreground)) {
-			setState("reviewing");
-			const outcome = await deps.maintenance.runIdleStep(foreground);
-			if (stepGeneration !== generation) return null;
-			return afterOutcome(outcome);
 		}
 		// Live review waits for the turn to settle; upkeep decides per work kind what may run beside a streaming turn.
 		if (!foreground && deps.live.pendingWork()) {

@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { tierRevision } from "../core/presentation-tier.js";
-import { DISPATCH_READ_ROOTS_RULE_ID } from "../core/views/approval-words.js";
+import { DISPATCH_READ_ROOTS_RULE_ID, lastingApproval } from "../core/views/approval-words.js";
 import { type Component, stripTerminalSequences, wrapTextWithAnsi } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
@@ -33,7 +33,7 @@ import {
 } from "./permission-hint.js";
 import { permissionInspectionLines, permissionTermsRows, windowReadingRows } from "./permission-inspection.js";
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
-import { isWorkerWindow, permissionDecisionPresentation, standingGrantWords } from "./permission-overlay-model.js";
+import { isWorkerWindow, permissionDecisionPresentation } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
 import { GLYPH, pancodeTheme, sectionRule } from "./theme/index.js";
 import type { StoneAsk } from "./theme/stone.js";
@@ -141,7 +141,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	) {
 		this.rootsShown = view.axis.kind !== "net" || view.axis.ruleId !== DISPATCH_READ_ROOTS_RULE_ID;
 		this.commandToCopy = extractApprovalCommand(view, invocation);
-		this.standing = standingGrantWords(view, permissionDecisionPresentation(view));
+		this.standing = lastingApproval(permissionDecisionPresentation(view).answers)?.consequence ?? null;
 	}
 
 	reviewsStandingGrant(): boolean {
@@ -431,7 +431,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const content = Math.max(8, Math.floor(width));
 		const target = islandCallRows(theme, this.view, content, this.invocation);
 		const rule = sectionRule(theme, content, "Review");
-		const keeps = wrapTextWithAnsi(theme.fg("warning", `Allowing ${standing}.`), content);
+		const keeps = wrapTextWithAnsi(theme.fg("warning", standing), content);
 		const confirm = islandButtons(
 			theme,
 			[

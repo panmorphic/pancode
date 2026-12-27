@@ -3,7 +3,6 @@
 
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import type { LiveBudgetBreakdown } from "../../domains/context/budget/live-view.js";
-import type { ContextWindowSource } from "../../domains/providers/index.js";
 import type { ContextSnapshot } from "../../domains/session/context-accounting.js";
 import type { EvictionAnchor } from "../../domains/session/entries.js";
 import type { AgentMessage } from "../../engine/types.js";
@@ -30,20 +29,6 @@ export const TIER_INDEPENDENT_COLD_REASONS: ReadonlySet<ExpectedColdReason> = ne
 	"step_checkpoint",
 ]);
 
-const CONTEXT_WINDOW_SOURCES: ReadonlySet<string> = new Set<ContextWindowSource>([
-	"catalog",
-	"probe",
-	"loaded",
-	"connection-override",
-	"unknown",
-]);
-
-/** The snapshot stores its source as a plain string; only a known label is worth repeating. */
-export const snapshotWindowSource = (snapshot: ContextSnapshot): ContextWindowSource | null =>
-	CONTEXT_WINDOW_SOURCES.has(snapshot.contextWindowSource)
-		? (snapshot.contextWindowSource as ContextWindowSource)
-		: null;
-
 export const anchorModelKey = (agentRuntime: AgentRuntime): string => {
 	const model = agentRuntime.agent.state.model;
 	return JSON.stringify([model?.id, model?.provider, model?.api, model?.baseUrl]);
@@ -66,17 +51,6 @@ export const capturedBreakdown = (snapshot: ContextSnapshot, pendingTokens: numb
 	pendingUserTokens: pendingTokens,
 	toolSchemaTokens: snapshot.categories.tools,
 });
-
-export const optionalProjection = <T>(read: (() => T | null) | undefined): T | null => {
-	if (!read) return null;
-	try {
-		return read();
-	} catch {
-		// A continuity projection is supplemental. Losing it must not stop the
-		// budget from being published.
-		return null;
-	}
-};
 
 /**
  * A working-set projection removes tokens from messages the attestation

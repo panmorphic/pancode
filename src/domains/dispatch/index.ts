@@ -29,9 +29,8 @@ export { createLiveRouteOrderer, createMeasuredRouteOrderer, createRouteQuotaDen
 export { runUsageFromCallRecords } from "./run-call-usage.js";
 export type {
 	FleetRunContext,
-	RunFold,
 	RunFoldCache,
-	StreamRow,
+	RunStory,
 } from "./run-feed-fold.js";
 export {
 	cleanStreamText,

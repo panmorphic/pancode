@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ModelTier } from "../../../core/model-tier.js";
 
-/** ContextFold vocabulary (CF-1): the cursor, owner, checkpoint and route facts a fold reads. */
+/** ContextFold vocabulary (CF-1): the cursor, checkpoint and route facts a fold reads. */
 
 /**
  * Where a fold reads the ledger: `hwm` is the turn id of the last ledger row when
@@ -11,15 +11,6 @@ import type { ModelTier } from "../../../core/model-tier.js";
 export interface FoldCursor {
 	hwm: string | null;
 	leaf: string | null;
-}
-
-/**
- * Whose ledger a fold reads: the session, and the fork binding when it is one, as
- * `continuityContextFromSession` derives both from the session meta.
- */
-export interface FoldOwner {
-	sessionId: string;
-	fork?: { parentSessionId: string; parentTurnId: string };
 }
 
 /** Where a fold runs: submit, between tool batches, overflow recovery, an operator command, a step start. */

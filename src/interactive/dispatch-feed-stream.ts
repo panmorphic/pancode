@@ -9,24 +9,33 @@
 
 import { formatElapsed } from "../core/format-time.js";
 import {
+	noticeWords,
+	type RunStorySegment,
+	type WorkerNoticeLevel,
+	type WorkerToolSegment,
+} from "../core/views/worker-view-model.js";
+import {
 	cleanStreamText,
 	createRunFoldCache,
 	type FleetRunContext,
 	formatStreamCallText,
 	formatStreamOffset,
-	type RunFold,
 	type RunFoldCache,
+	type RunStory,
 	readFleetRunContext,
-	type StreamRow,
 	successorRunFromLedger,
 } from "../domains/dispatch/index.js";
+import { feedProseWords } from "../domains/dispatch/report-words.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import type { DispatchBoardRow, RunEvidencePresentation } from "./dispatch-row-model.js";
 import { dispatchStatusPresentation, isTerminalStatus, SEP } from "./dispatch-row-model.js";
 import { dispatchCardBody } from "./dispatch-worker-card.js";
-import type { PancodeTheme } from "./theme/index.js";
+import type { PancodeTheme, PancodeToken } from "./theme/index.js";
 import { animationStep, GLYPH } from "./theme/index.js";
 import { sectionRule } from "./theme/primitives.js";
+
+/** Characters one prose block shows of a long answer; the newest text wins. */
+const PROSE_MAX_CHARS = 8000;
 
 /** State for an active single-run takeover inside the Agents panel. */
 export interface DispatchTakeoverState {
@@ -80,16 +89,6 @@ function scrollDispatchTakeover(view: DispatchTakeoverState, action: DispatchTak
 	view.scrollTop = next >= maxTop && view.live ? null : next;
 }
 
-/** Compact fingerprint so memoized Agents renders repaint whenever `feed.jsonl` advances. */
-function feedFoldVersion(fold: RunFold): string {
-	const last = fold.rows[fold.rows.length - 1];
-	const tail =
-		last === undefined
-			? ""
-			: `${last.kind}:${last.pending === true ? "p" : ""}:${last.outcome ?? ""}:${last.text.length}:${last.durationMs ?? ""}`;
-	return `${fold.present ? 1 : 0}|${fold.truncated ? 1 : 0}|${fold.droppedRows}|${fold.phase}|${fold.rows.length}|${tail}|${fold.terminal?.outcome ?? ""}`;
-}
-
 function cut(text: string, width: number): string {
 	if (width <= 0) return "";
 	return truncateToWidth(text, width, GLYPH.ellipsis, false);
@@ -106,37 +105,52 @@ function wrapPrefixed(prefix: string, text: string, width: number, indent: numbe
 	return lines.map((line, index) => `${index === 0 ? prefix : " ".repeat(indent)}${line}`);
 }
 
-function outcomeMark(theme: PancodeTheme, row: StreamRow): string {
-	const took = row.durationMs === undefined ? "" : ` ${formatElapsed(row.durationMs)}`;
-	if (row.pending) return theme.fg("info", ` ${GLYPH.ellipsis}`);
-	if (row.outcome === "error") return theme.fg("error", ` ${GLYPH.error} failed${took}`);
-	if (row.outcome === "blocked") return theme.fg("warning", ` ${GLYPH.cancelled} blocked${took}`);
-	if (row.outcome === "ok") return `${theme.fg("success", ` ${GLYPH.ok}`)}${theme.fg("toolMetadata", took)}`;
+function outcomeMark(theme: PancodeTheme, call: WorkerToolSegment, live: boolean): string {
+	const took = call.durationMs === undefined ? "" : ` ${formatElapsed(call.durationMs)}`;
+	if (call.finish === undefined)
+		return live ? theme.fg("info", ` ${GLYPH.ellipsis}`) : theme.fg("warning", ` ${GLYPH.warn} unresolved`);
+	if (call.outcome === "error") return theme.fg("error", ` ${GLYPH.error} failed${took}`);
+	if (call.outcome === "blocked") return theme.fg("warning", ` ${GLYPH.cancelled} blocked${took}`);
+	if (call.outcome === "ok") return `${theme.fg("success", ` ${GLYPH.ok}`)}${theme.fg("toolMetadata", took)}`;
 	return theme.fg("toolMetadata", took);
 }
 
-function renderStreamRow(theme: PancodeTheme, row: StreamRow, startedAtMs: number, width: number): string[] {
-	const at = Date.parse(row.at);
+const NOTICE_MARKS: Readonly<Record<WorkerNoticeLevel, readonly [string, PancodeToken]>> = {
+	info: [GLYPH.dot, "toolMetadata"],
+	success: [GLYPH.ok, "success"],
+	warning: [GLYPH.warn, "warning"],
+	error: [GLYPH.error, "error"],
+	retry: [GLYPH.dot, "warning"],
+};
+
+function renderSegment(
+	theme: PancodeTheme,
+	segment: RunStorySegment,
+	startedAtMs: number,
+	width: number,
+	options: StreamOptions,
+): string[] {
+	const at = Date.parse(segment.at);
 	const offset = theme.fg("toolMetadata", formatStreamOffset(Number.isFinite(at) ? at - startedAtMs : 0).padStart(6));
 	const prefixWidth = 9;
 	const room = Math.max(1, width - prefixWidth);
 	const lead = (glyph: string): string => `${offset} ${glyph} `;
-	switch (row.kind) {
+	switch (segment.kind) {
 		case "tool": {
-			const mark = outcomeMark(theme, row);
-			const call = cut(formatStreamCallText(row), Math.max(1, room - visibleWidth(mark)));
-			const lines = [
-				`${lead(theme.fg("toolMetadata", GLYPH.phaseTool))}${theme.fg(row.pending ? "info" : "toolTarget", call)}${mark}`,
-			];
-			if (row.reason !== undefined && row.outcome !== "ok") {
-				const why = wrapPrefixed(" ".repeat(prefixWidth), cleanStreamText(row.reason), width, prefixWidth);
+			const mark = outcomeMark(theme, segment, options.live);
+			const call = cut(formatStreamCallText(segment), Math.max(1, room - visibleWidth(mark)));
+			const token = segment.finish === undefined && options.live ? "info" : "toolTarget";
+			const lines = [`${lead(theme.fg("toolMetadata", GLYPH.phaseTool))}${theme.fg(token, call)}${mark}`];
+			if (segment.reason !== undefined && segment.outcome !== "ok") {
+				const why = wrapPrefixed(" ".repeat(prefixWidth), cleanStreamText(segment.reason), width, prefixWidth);
 				if (why.length > 2) why[1] = cut(`${why[1]}${GLYPH.ellipsis}`, width);
 				lines.push(...why.slice(0, 2).map((line) => theme.fg("warning", line)));
 			}
 			return lines;
 		}
-		case "text": {
-			const prose = row.text
+		case "prose": {
+			const prose = feedProseWords(segment.text, options.reportKind)
+				.slice(-PROSE_MAX_CHARS)
 				.split("\n")
 				.map((line) => cleanStreamText(line))
 				.join("\n");
@@ -146,54 +160,27 @@ function renderStreamRow(theme: PancodeTheme, row: StreamRow, startedAtMs: numbe
 		}
 		case "thinking":
 			return [`${lead(theme.fg("toolMetadata", GLYPH.phaseThinking))}${theme.fg("annotation", "thinking")}`];
-		case "approval": {
-			const what = [row.tool, row.text].filter((part) => part !== undefined && part.length > 0).join(" ");
-			return wrapPrefixed(
-				lead(theme.fg("warning", GLYPH.phaseBlocked)),
-				theme.fg("warning", `approval asked ${GLYPH.sep} ${cleanStreamText(what)}`),
-				width,
-				prefixWidth,
-			);
+		case "notice": {
+			const [glyph, token] = NOTICE_MARKS[segment.level];
+			const words = theme.fg(token, cleanStreamText(noticeWords(segment)));
+			return wrapPrefixed(lead(theme.fg(token, glyph)), words, width, prefixWidth);
 		}
-		case "decision": {
-			const approved = row.outcome === "ok";
-			const words =
-				`${approved ? "approved" : cleanStreamText(row.text || "denied")} ${cleanStreamText(row.tool ?? "")}`.trim();
-			const reason = row.reason === undefined ? "" : `: ${cleanStreamText(row.reason)}`;
-			const token = approved ? "success" : "warning";
-			return wrapPrefixed(
-				lead(theme.fg(token, approved ? GLYPH.ok : GLYPH.cancelled)),
-				theme.fg(token, `${words}${reason}`),
-				width,
-				prefixWidth,
-			);
-		}
-		case "error": {
-			const reason = row.reason === undefined ? "" : `: ${cleanStreamText(row.reason)}`;
-			return wrapPrefixed(
-				lead(theme.fg("error", GLYPH.error)),
-				theme.fg("error", `${cleanStreamText(row.text)}${reason}`),
-				width,
-				prefixWidth,
-			);
-		}
-		default:
-			return wrapPrefixed(
-				lead(theme.fg("toolMetadata", GLYPH.dot)),
-				theme.fg("toolMetadata", cleanStreamText(row.text)),
-				width,
-				prefixWidth,
-			);
 	}
+}
+
+interface StreamOptions {
+	live: boolean;
+	/** The report kind the run's result contract passed, which its prose can be the JSON of. */
+	reportKind: string | undefined;
 }
 
 /** Chronological `feed.jsonl` stream rows, formatted for the Agents panel. */
 function renderFeedStreamLines(
 	theme: PancodeTheme,
-	fold: RunFold,
+	fold: RunStory,
 	startedAtMs: number,
 	width: number,
-	options: { live: boolean } = { live: true },
+	options: StreamOptions,
 ): string[] {
 	const lines: string[] = [];
 	if (!fold.present) {
@@ -202,13 +189,13 @@ function renderFeedStreamLines(
 		);
 		return lines;
 	}
-	if (fold.droppedRows > 0 || fold.truncated) {
+	if (fold.headDropped) {
 		lines.push(cut(theme.fg("toolMetadata", `   ${GLYPH.ellipsis} earlier events are not shown`), width));
 	}
-	for (const row of fold.rows) {
-		lines.push(...renderStreamRow(theme, row, startedAtMs, width));
+	for (const segment of fold.segments) {
+		lines.push(...renderSegment(theme, segment, startedAtMs, width, options));
 	}
-	if (fold.rows.length === 0) {
+	if (fold.segments.length === 0) {
 		lines.push(
 			cut(` ${theme.fg("annotation", options.live ? "started; no events yet" : "no events recorded in feed")}`, width),
 		);
@@ -219,7 +206,7 @@ function renderFeedStreamLines(
 export interface RenderDispatchTakeoverInput {
 	theme: PancodeTheme;
 	row: DispatchBoardRow | null;
-	fold: RunFold;
+	fold: RunStory;
 	fleet: FleetRunContext | null;
 	evidence: RunEvidencePresentation | undefined;
 	view: DispatchTakeoverState;
@@ -286,8 +273,9 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 
 	bodyLines.push(sectionRule(theme, columns, "stream", { token: "annotation" }));
 	const streamStart = bodyLines.length;
+	const reportKind = row.resultContract?.conformance === "pass" ? row.resultContract.kind : undefined;
 	const startedAtMs = row.startedAtMs ?? Math.max(0, nowMs - row.elapsedMs);
-	bodyLines.push(...renderFeedStreamLines(theme, fold, startedAtMs, columns, { live }));
+	bodyLines.push(...renderFeedStreamLines(theme, fold, startedAtMs, columns, { live, reportKind }));
 	const streamEnd = bodyLines.length;
 
 	if (!live && fleet?.running === true && view.followSuccessor) {
@@ -334,7 +322,7 @@ export interface DispatchTakeoverControllerOptions {
 
 export interface DispatchTakeoverSnapshot {
 	view: DispatchTakeoverState;
-	fold: RunFold;
+	fold: RunStory;
 	fleet: FleetRunContext | null;
 }
 
@@ -389,7 +377,7 @@ export function createDispatchTakeoverController(
 			current = createDispatchTakeoverState(row.runId, live, live);
 			const folded = ensureCache().fold(row.runId);
 			cachedFleet = loadFleetContext(row);
-			lastVersion = `${feedFoldVersion(folded)}#${fleetVersion(cachedFleet)}`;
+			lastVersion = `${folded.revision}#${fleetVersion(cachedFleet)}`;
 			return true;
 		},
 		close(): string | null {
@@ -422,11 +410,11 @@ export function createDispatchTakeoverController(
 			const folded = ensureCache().fold(current.runId);
 			const row = rows.find((entry) => entry.runId === current?.runId) ?? null;
 			cachedFleet = loadFleetContext(row);
-			const nextVersion = `${feedFoldVersion(folded)}#${fleetVersion(cachedFleet)}`;
+			const nextVersion = `${folded.revision}#${fleetVersion(cachedFleet)}`;
 			const changed = nextVersion !== lastVersion;
 			lastVersion = nextVersion;
 
-			const finished = row !== null ? isTerminalStatus(row.status) : folded.phase === "settled";
+			const finished = row !== null ? isTerminalStatus(row.status) : folded.terminal !== null;
 			if (finished && current.followSuccessor) {
 				const successor = findSuccessor(current.runId);
 				if (successor !== null && successor !== current.runId) {
@@ -435,7 +423,7 @@ export function createDispatchTakeoverController(
 					current = createDispatchTakeoverState(successor, nextLive, true);
 					const nextFold = ensureCache().fold(successor);
 					cachedFleet = loadFleetContext(nextRow);
-					lastVersion = `${feedFoldVersion(nextFold)}#${fleetVersion(cachedFleet)}`;
+					lastVersion = `${nextFold.revision}#${fleetVersion(cachedFleet)}`;
 					return { changed: true, followedRunId: successor };
 				}
 			}

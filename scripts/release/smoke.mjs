@@ -41,11 +41,20 @@ const macos = process.platform === "darwin";
 const linux = process.platform === "linux";
 const TAR = windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 
-function step(label, action) {
+// A signal ends the run before its next step, through the cleanup at the end, or the service link outlives the smoke.
+let interrupted = null;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+	process.on(signal, () => {
+		interrupted = signal;
+	});
+
+async function step(label, action) {
+	// One turn of the event loop: every child blocks it, so a signal is heard only here.
+	await new Promise(setImmediate);
+	if (interrupted) throw new Error(`stopped by ${interrupted} before: ${label}`);
 	const started = Date.now();
-	const value = action();
+	action();
 	console.log(`ok ${label} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
-	return value;
 }
 
 function runWithOutput(command, args, env) {
@@ -498,7 +507,7 @@ const installGuiBackground = () => {
 let activeGuiUnit = null;
 let failed = false;
 try {
-	step(`install ${version} (${target})`, () => {
+	await step(`install ${version} (${target})`, () => {
 		const output = installBundle(true);
 		assertBrandClean(output, "install");
 		expectVersion(version);
@@ -510,18 +519,18 @@ try {
 			if (!text.includes(expected)) throw new Error(`${rcFile} missing marked PATH block:\n${text}`);
 		}
 	});
-	step("pancode store answers", () => {
+	await step("pancode store answers", () => {
 		if (!run(command("pancode"), ["store", "--help"], env).trim())
 			throw new Error("pancode store --help printed nothing");
 	});
-	step("doctor reads an installer install", () => {
+	await step("doctor reads an installer install", () => {
 		const result = spawnSync(command("pancode"), ["doctor", "--json"], { env, encoding: "utf8", cwd: home });
 		const method = JSON.parse(result.stdout).findings.find((finding) => finding.name === "install method");
 		if (!method?.detail.startsWith("installer ")) throw new Error(`doctor reports install method: ${method?.detail}`);
 	});
-	if (guiSupported) step("gui background install", installGuiBackground);
+	if (guiSupported) await step("gui background install", installGuiBackground);
 	else console.log("skip gui background lifecycle (no systemd user session in this environment)");
-	step(`upgrade to ${next}`, () => {
+	await step(`upgrade to ${next}`, () => {
 		writeFileSync(join(mirror, "channel", "latest"), `${next}\n`);
 		const output = runWithOutput(command("pancode"), ["upgrade"], guiEnv);
 		assertBrandClean(output, "upgrade");
@@ -529,13 +538,13 @@ try {
 		verifyEmbeddedTerminalInstalled();
 		if (guiSupported && activeGuiUnit) verifyGuiArtifacts(activeGuiUnit);
 	});
-	step(`rollback to ${version}`, () => {
+	await step(`rollback to ${version}`, () => {
 		const output = runWithOutput(command("pancode"), ["upgrade", "--rollback"], guiEnv);
 		assertBrandClean(output, "rollback");
 		expectVersion(version);
 		verifyEmbeddedTerminalInstalled();
 	});
-	step("uninstall", () => {
+	await step("uninstall", () => {
 		const output = runWithOutput(command("pancode"), ["uninstall", "--yes"], guiEnv);
 		assertBrandClean(output, "uninstall");
 		waitRemoved();
@@ -551,7 +560,7 @@ try {
 		}
 	});
 	if (guiSupported) {
-		step("reinstall after uninstall", () => {
+		await step("reinstall after uninstall", () => {
 			writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
 			const output = installBundle(false);
 			assertBrandClean(output, "reinstall");
@@ -559,7 +568,7 @@ try {
 			verifyEmbeddedTerminalInstalled();
 			installGuiBackground();
 		});
-		step("final uninstall after reinstall", () => {
+		await step("final uninstall after reinstall", () => {
 			const output = runWithOutput(command("pancode"), ["uninstall", "--yes"], guiEnv);
 			assertBrandClean(output, "final uninstall");
 			waitRemoved();
@@ -573,6 +582,10 @@ try {
 	failed = true;
 	console.error(`smoke: ${error.message}`);
 } finally {
+	// An install stopped halfway never reports its unit, but wrote the unit file before it linked it.
+	if (existsSync(bgDir))
+		activeGuiUnit ??=
+			/^(?:pancode-gui-|dev\.pancode\.gui\.)[a-f0-9]{12}(?:\.service)?/mu.exec(readdirSync(bgDir).join("\n"))?.[0] ?? null;
 	if (activeGuiUnit) {
 		if (existsSync(command("pancode")))
 			spawnSync(command("pancode"), ["gui", "background", "uninstall"], { env: guiEnv, stdio: "ignore" });

@@ -7,12 +7,7 @@ import { resolvePackageRoot } from "../../core/package-root.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
-import {
-	telemetryBundlePath,
-	telemetryProcessDirectory,
-	telemetryRunDirectory,
-	telemetrySessionDirectory,
-} from "../../core/telemetry/paths.js";
+import { telemetryBundlePath, telemetryRunDirectory, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
 import { openCallJournal, ownedCallJournal, readCallJournal } from "./call-journal.js";
 import { SEAL_EVENTS } from "./seal.js";
 
@@ -26,12 +21,12 @@ export async function publishGateDecision(
 	context: TelemetryContext,
 	data: EventPayload<"gate.decided">,
 ): Promise<void> {
+	// No session or run owns a contest started outside a turn; its artifact alone keeps the decision (#434).
+	if ("processId" in context) return;
 	const directory =
-		"processId" in context
-			? telemetryProcessDirectory(stateDir, context.processId)
-			: context.runId !== undefined
-				? telemetryRunDirectory(stateDir, context.runId)
-				: telemetrySessionDirectory(stateDir, context.sessionId);
+		context.runId !== undefined
+			? telemetryRunDirectory(stateDir, context.runId)
+			: telemetrySessionDirectory(stateDir, context.sessionId);
 	const prior = publications.get(directory);
 	const publication = (async () => {
 		await prior?.catch(() => {}); // A failed publication leaves its WAL for another attempt (#434).
