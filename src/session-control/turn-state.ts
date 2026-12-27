@@ -696,7 +696,7 @@ export type ChatLoopCompositionState = TurnStateView<
 
 /** chat-loop/bus: the safety bus locks the synthesis and tool budget turns. */
 export type ChatLoopBusState = TurnStateView<
-	never,
+	"activeUserTurnId" | "lastTurnId",
 	"loopGuardFailure" | "stepPolicyStop" | "synthesisToolLock" | "toolBudgetLock"
 >;
 

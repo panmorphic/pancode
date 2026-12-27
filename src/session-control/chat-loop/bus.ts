@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { refillObservationPool } from "../../tools/observation.js";
 import { createStepPipeline, createStepStartTracker, sessionStepChainStore } from "../step-start.js";
 import type { ChatLoopBusState } from "../turn-state.js";
 import type { ChatLoopAfterComposition } from "./scope.js";
@@ -60,6 +61,12 @@ export function createChatLoopBus(loop: ChatLoopAfterComposition, state: ChatLoo
 	const unsubscribeCompactionPhase = [
 		deps.bus?.subscribe("compaction.started", () => loop.moveTurn("compaction_started")),
 		deps.bus?.subscribe("compaction.ended", () => loop.moveTurn("compaction_ended")),
+		// A committed clearing or summary must not leave a long job stopped on what it read before.
+		deps.bus?.subscribe("context.pruned", () => {
+			const sessionId = deps.session?.current()?.id;
+			const turnId = state.activeUserTurnId ?? state.lastTurnId;
+			if (sessionId && turnId) refillObservationPool({ sessionId, turnId });
+		}),
 	];
 	return {
 		stepPipeline,

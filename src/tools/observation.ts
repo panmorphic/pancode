@@ -190,7 +190,7 @@ export interface ObservationReservation {
 	call?: object;
 	/** Bytes of the pool this call may not draw on: the source reserve, for any call that is not a source read. */
 	heldBackBytes: number;
-	/** True in a headless run, whose spent pool refills at the next batch (CLI-P42), so its notes say so. */
+	/** True where a spent pool refills without the operator (CLI-P42, XR-6), so its notes say so. */
 	rolls?: true;
 }
 
@@ -361,6 +361,12 @@ export function createHeadlessObservationPool(): HeadlessObservationPool {
 	};
 }
 
+/** Room was made in the context, which is all the allowance guards: the turn reads on with a fresh one. */
+export function refillObservationPool(turn: Pick<ToolInvokeOptions, "sessionId" | "turnId">): void {
+	const key = budgetKey(turn);
+	if (key !== null) turnBudgets.delete(key);
+}
+
 function pruneBudgetMap(): void {
 	while (turnBudgets.size > BUDGET_TRACK_LIMIT) {
 		let oldestKey: string | null = null;
@@ -420,9 +426,9 @@ export function reserveObservation(
 		};
 	}
 	const heldBackBytes = scope?.source === true ? 0 : sourceReserveBytes(limitBytes);
-	// Only a headless pool refills at the next batch whether or not a call was refused; an XR-6 turn rolls only when a
-	// refused call fires its roll, so its limited notes keep the follow-up wording.
-	const rolling = poolEvent !== undefined ? { rolls: true as const } : {};
+	// A headless pool refills at the next batch and an XR-6 turn rolls at its next refused call: neither waits for a
+	// follow-up turn, and a note that named one ended long jobs early.
+	const rolling = poolEvent !== undefined || options?.turnBudgetContinues === true ? { rolls: true as const } : {};
 	const state = turnBudgets.get(key) ?? {
 		usedBytes: 0,
 		reservedBytes: 0,
