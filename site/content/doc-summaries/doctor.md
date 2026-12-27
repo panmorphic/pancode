@@ -15,7 +15,7 @@ Fix `!!` rows first; a `WARN` still lets PanCode work. Add `--verbose` to see he
 | `--verbose` | Print every row, including the checks that passed |
 | `--json` | Emit findings as JSON on stdout |
 | `--deep` | Add the live tool probe and validation dry run |
-| `--tools-timeout <seconds>` | Bound each tool probe; default 120, needs `--deep` |
+| `--tools-timeout <duration>` | Bound each tool probe, such as `90s` or `3m`; 120 seconds by default, needs `--deep` |
 
 Doctor exits 0 when no row is an error, 1 when one is, and 2 on a usage error.
 
@@ -59,7 +59,7 @@ For a live tool-use probe and validation-contract dry run:
 pancode doctor --deep
 ```
 
-Deep checks send model requests and may consume tokens. Allow more time for a cold local model with `--tools-timeout <seconds>`. Use `--json` for structured findings.
+Deep checks send model requests and may consume tokens. Allow more time for a cold local model with `--tools-timeout 5m`. Use `--json` for structured findings.
 
 A `tools <connection>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the connection did not answer. A `validator <n>` row says whether each validator command would run without asking for approval; nothing is executed. In a session, use `/doctor --deep`.
 

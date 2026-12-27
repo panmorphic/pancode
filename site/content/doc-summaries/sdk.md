@@ -43,13 +43,13 @@ const echo = defineTool({
 await serveStdio(defineServer({ id: "notes", version: "1.0.0", tools: [echo] }));
 ```
 
-`actionClass` is `read`, `execute` or `destructive`; a tool that writes files names its write paths in `pathArguments`. A wrong definition throws when the server starts. Log through `context.log`, because stdout carries only protocol frames.
+`actionClass` is `read`, `execute` or `destructive`. PanCode believes `read` in an ordinary session and treats it as unknown in a read-only one. A tool that writes files names its write paths in `pathArguments`. A wrong definition throws when the server starts. Log through `context.log`, because stdout carries only protocol frames.
 
-To use the server from PanCode, declare it in `<config>/mcp.yaml` with its classes, since PanCode does not take them from the server, then review it with `pancode mcp trust notes --surface`.
+To use the server from PanCode, add it with `pancode mcp add notes -- node <path>/server.mjs`, list its tools with `pancode mcp test notes`, and approve them with `pancode mcp trust notes --surface`. See [MCP servers](/docs/guide/interop.html).
 
 ## Limits
 
 - A scaffolded package resolves only `pancode/sdk/extension` and `pancode/sdk/testing` without `node_modules`.
 - The scaffold's tsconfig names the installed PanCode by its absolute path, so moving PanCode leaves it pointing at the old place.
 - `pancode/sdk/mcp-server` serves tools only, over stdio only, and refuses an inbound line over 4 MiB.
-- A server's declared classes are a hint; PanCode applies the classes its operator declares or a plugin's `mcp.json` sets.
+- The class you declare for a server, or the one in a plugin's `mcp.json`, wins over what the server says about itself.

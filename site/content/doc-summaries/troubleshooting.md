@@ -26,15 +26,26 @@ For slow first responses from a local model, check the server's load state and c
 
 ## Settings fail to load
 
-PanCode uses a strict version-2 settings schema. Unknown keys and invalid values produce a diagnostic naming the path. If you still have a version-1 file, move `settings.yaml` aside so the next `pancode` run writes a fresh version-2 file.
+PanCode stops at a wrong key or value and names the file, the line and the key. Plain `pancode doctor` shows the repairs it could make, and `pancode doctor --fix` applies them. To replace the bad value yourself, use the `pancode config set` line that the message prints; it works even while the file does not load.
 
-For unknown keys or YAML 1.1 `on`/`off` booleans, plain `pancode doctor` previews repairs and `pancode doctor --fix` applies them.
+If the message says that the file belongs to another version, move it aside. The next `pancode` starts with a new one.
 
 Use [Configuration essentials](/docs/guide/configuration-reference.html) to find the settings layers and the full reference.
 
 ## A terminal shortcut does not arrive
 
 Open **Ctrl+G** and choose the corresponding menu action. A terminal or multiplexer may intercept Alt shortcuts. **Ctrl+J** is the portable newline; `/help` shows your effective bindings.
+
+## The answer goes wrong
+
+| You see | Do this |
+| --- | --- |
+| Panos repeats itself or works on the wrong thing | Press Esc, say what is wrong, and go on. `/tree` goes back to before the mistake |
+| It ignores a rule | Put the rule into `PANCODE.md`. A rule from the middle of a long conversation can get lost |
+| It follows a rule you never gave | Look in `/memory` for a wrong lesson and reject it |
+| The files are worse than before | `/rewind` |
+| Answers become slow or vague in a long session | `/context` shows how full it is. Use `/handoff <goal>` or `/new` |
+| It cannot change the files | Check that you did not start it read-only, and read the refusal; it names the reason |
 
 ## Work stopped or a check failed
 
