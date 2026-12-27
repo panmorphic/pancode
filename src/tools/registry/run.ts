@@ -423,6 +423,11 @@ export function createRegistryRun(reg: RegistryScope) {
 			}
 			if (snapshot.note !== null) beforeEffects = [...beforeEffects, snapshot.note];
 			let bodyResult: ToolResult | undefined;
+			// What this result or the error of a body that threw will carry,
+			// decided from the path or tool name before the body runs, so a link
+			// swapped in afterwards cannot unlabel it and so the label exists
+			// before any screening.
+			const ruleRestrictions = deps.safety.policy?.flowRestrictionsFor?.(call) ?? null;
 			try {
 				if (gone !== null) throw new Error(`${spec.name}: ${gone}`);
 				const preparedArgs = prepareToolArgs(spec, call.args ?? {});
@@ -445,10 +450,6 @@ export function createRegistryRun(reg: RegistryScope) {
 					spec.name === ToolNames.Artifact
 						? (deps.safety.policy?.artifactTargetViolation ?? deps.safety.policy?.writeTargetViolation)
 						: deps.safety.policy?.writeTargetViolation;
-				// What this result will carry, decided from the path or tool name
-				// before the body runs, so a link swapped in afterwards cannot
-				// unlabel it and so the label exists before any screening.
-				const ruleRestrictions = deps.safety.policy?.flowRestrictionsFor?.(call) ?? null;
 				if (landing === undefined && deps.middleware?.hasAwaitedHook?.("after_tool", spec.name))
 					landing = hookLanding(spec, call);
 				const executionOptions: ToolInvokeOptions = {
@@ -599,10 +600,9 @@ export function createRegistryRun(reg: RegistryScope) {
 				const message = err instanceof Error ? err.message : String(err);
 				// A body that threw may have read the source before failing, so
 				// its message carries the same label as a result would.
-				const thrownRestrictions = deps.safety.policy?.flowRestrictionsFor?.(call) ?? null;
-				const errorWithheld = withheld(thrownRestrictions, "error");
+				const errorWithheld = withheld(ruleRestrictions, "error");
 				if (errorWithheld !== null) return errorWithheld;
-				const result: ToolResult = withFlowRestrictions({ kind: "error", message }, thrownRestrictions);
+				const result: ToolResult = withFlowRestrictions({ kind: "error", message }, ruleRestrictions);
 				const errorSizing = resolveResultSizing(spec, options);
 				const after = afterEffects(result, toolResultDigestFor(spec, result, resultDisposition, options, errorSizing));
 				const errorShapingSizing =

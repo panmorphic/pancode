@@ -54,7 +54,7 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
-import { compilePathPolicy, evaluatePathPolicy } from "./path-policy.js";
+import { compilePathPolicy, evaluatePathPolicy, linksMoved } from "./path-policy.js";
 
 export type FlowDestination =
 	| {
@@ -156,11 +156,14 @@ export function workerFlowPolicyInput(policy: InformationFlowPolicy): WorkerFlow
 		trusted: policy.trusted,
 		...(policy.approvedRuleIds !== undefined ? { approvedRuleIds: policy.approvedRuleIds } : {}),
 		refusal: policy.refusal,
-		rules: policy.rules.map((rule) => ({
-			...rule,
-			paths:
-				rule.paths === null ? null : { root: rule.paths.root, sources: rule.paths.entries.map((entry) => entry.source) },
-		})),
+		rules: policy.rules.map((rule) => {
+			const paths = rule.paths?.() ?? null;
+			return {
+				...rule,
+				paths:
+					paths === null ? null : { root: paths.root, sources: [...new Set(paths.entries.map((entry) => entry.source))] },
+			};
+		}),
 	});
 }
 
@@ -174,15 +177,29 @@ export function compileWorkerFlowPolicy(
 		trusted: input.trusted,
 		...(input.approvedRuleIds !== undefined ? { approvedRuleIds: input.approvedRuleIds } : {}),
 		refusal: input.refusal,
-		rules: input.rules.map((rule) => {
-			const paths =
-				rule.paths === null ? null : compilePathPolicy({ zeroAccessPaths: rule.paths.sources }, rule.paths.root);
-			if (paths !== null && rule.paths !== null && taskWorktreeRoot !== undefined) {
-				const worktreePaths = compilePathPolicy({ zeroAccessPaths: rule.paths.sources }, taskWorktreeRoot);
-				return { ...rule, paths: { ...paths, entries: [...paths.entries, ...worktreePaths.entries] } };
-			}
-			return { ...rule, paths };
-		}),
+		rules: input.rules.map((rule) => ({
+			...rule,
+			paths: rule.paths === null ? null : sourcePaths(rule.paths.sources, rule.paths.root, taskWorktreeRoot),
+		})),
+	};
+}
+
+/**
+ * The paths a rule labels, looked up in the policy's root and in a worker's own worktree. Every judgement asks anew,
+ * because a link on the way to one may have been made, moved or taken away since the last.
+ */
+function sourcePaths(sources: ReadonlyArray<string>, root: string, worktree?: string): () => CompiledPathPolicy {
+	const compile = (start?: CompiledPathPolicy): CompiledPathPolicy => {
+		const paths = compilePathPolicy({ zeroAccessPaths: sources }, root, start);
+		if (worktree === undefined) return paths;
+		const own = compilePathPolicy({ zeroAccessPaths: sources }, worktree, start);
+		return { ...paths, entries: [...paths.entries, ...own.entries], ways: new Map([...paths.ways, ...own.ways]) };
+	};
+	const start = compile();
+	let compiled = start;
+	return () => {
+		if (linksMoved(compiled, true)) compiled = compile(start);
+		return compiled;
 	};
 }
 
@@ -202,7 +219,7 @@ interface CompiledSourceRule {
 	readonly id: string;
 	/** The policy bytes this rule was compiled from: the approved snapshot's or the live text's. */
 	readonly policyHash: string;
-	readonly paths: CompiledPathPolicy | null;
+	readonly paths: (() => CompiledPathPolicy) | null;
 	readonly tools: ReadonlyArray<string>;
 	/** Flattened, exact recipient identities; groups and connection bindings are expanded here. */
 	readonly recipients: ReadonlyArray<string>;
@@ -424,7 +441,7 @@ function expandRecipients(
 }
 
 /**
- * Compile the policy once. Paths reuse the path-policy compiler so a source
+ * Compile the policy. Paths reuse the path-policy compiler so a source
  * rule matches exactly what a `zeroAccessPaths` entry would. An untrusted
  * policy keeps its sources and loses every recipient: it can still label a
  * restricted read, and nothing it says approves a destination. A policy
@@ -453,7 +470,7 @@ export function compileInformationFlowPolicy(
 			return {
 				id: rule.id,
 				policyHash: hash,
-				paths: rule.paths.length === 0 ? null : compilePathPolicy({ zeroAccessPaths: rule.paths }, policyRoot),
+				paths: rule.paths.length === 0 ? null : sourcePaths(rule.paths, policyRoot),
 				tools: rule.tools,
 				recipients: expanded.recipients,
 				dangling: expanded.dangling,
@@ -587,17 +604,17 @@ export function flowRestrictionsForCall(
 		return { operand, physical: resolve(operand), walked: base === operand ? null : resolve(base) };
 	});
 	for (const rule of policy.rules) {
+		const paths = rule.paths?.() ?? null;
 		let evidence: string | null = null;
-		if (target !== null && physical !== null && rule.paths !== null) {
-			const decision = evaluatePathPolicy(rule.paths, "read", target, call.cwd, memo);
+		if (target !== null && physical !== null && paths !== null) {
+			const decision = evaluatePathPolicy(paths, "read", target, call.cwd, memo);
 			if (decision.kind === "block") evidence = physical;
-			else if (WALK_TOOLS.has(call.tool)) evidence = walkEvidence(rule.paths, physical);
+			else if (WALK_TOOLS.has(call.tool)) evidence = walkEvidence(paths, physical);
 		}
-		if (evidence === null && rule.paths !== null) {
+		if (evidence === null && paths !== null) {
 			for (const shell of operands) {
-				if (evaluatePathPolicy(rule.paths, "read", shell.operand, call.cwd, memo).kind === "block")
-					evidence = shell.physical;
-				else evidence = walkEvidence(rule.paths, shell.walked ?? shell.physical);
+				if (evaluatePathPolicy(paths, "read", shell.operand, call.cwd, memo).kind === "block") evidence = shell.physical;
+				else evidence = walkEvidence(paths, shell.walked ?? shell.physical);
 				if (evidence !== null) break;
 			}
 		}

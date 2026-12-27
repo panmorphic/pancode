@@ -700,7 +700,7 @@ export function extractCommandCdScopedTargets(command: string): Array<{ operatio
 			const executable = basenameToken(argv[commandIndex]);
 			const args = pathArgs(argv, commandIndex);
 			const found =
-				executable === "rm"
+				executable === "rm" || executable === "unlink"
 					? args
 					: executable === "mv" && args.length >= 2
 						? args.slice(0, -1)
@@ -725,7 +725,7 @@ export function extractCommandDeleteTargets(command: string): string[] {
 		const commandIndex = commandTokenIndex(segment);
 		if (commandIndex === null) continue;
 		const executable = basenameToken(segment[commandIndex]);
-		if (executable === "rm") {
+		if (executable === "rm" || executable === "unlink") {
 			for (const arg of pathArgs(segment, commandIndex)) targets.push(arg);
 			continue;
 		}

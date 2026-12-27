@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "d8683c174873c241f3d677529031ab11818b179b82163ba31442e39e58fe33ea",
+		"sha256": "978ebf64a94923950d66ffc2604663d2f9456a80a77852c53f6fc814c54cf7f7",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -335,17 +335,17 @@
 			"kind": "plugin",
 			"name": "panclip",
 			"publisher": "panmorphic",
-			"version": "2.0.2",
+			"version": "2.0.3",
 			"description": "A clipboard MCP server for you and your coding agent: save, tag and find snippets across sessions.",
 			"domain": "developer-tools",
 			"lineage": {
 				"kind": "native"
 			},
 			"tier": "verified",
-			"licence": "Apache-2.0",
+			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panclip",
-				"commit": "f4f47c840a500c6af4b4c5297205dfcd17a7760b",
+				"commit": "093fd6adc4db3d4f180043f0d67b7cbe230991b8",
 				"path": "pancode"
 			},
 			"provides": [
@@ -354,8 +354,8 @@
 					"name": "panclip"
 				}
 			],
-			"mcpDigest": "80ed6b2ae1789bee7b60a87556a5e69e3bcda03f32b6306d8522f0d5515f34ce",
-			"sha256": "bf89266e6c4f5333418a77a361f33db8e5b678b3089f3a9c9f83f622530a9c0d",
+			"mcpDigest": "5d08d3b30001233d03a0137e62ddedbfadaaed04f8c640cac785060378afbd4d",
+			"sha256": "6f0ac84a71a08b0a20771cc7b37e17f126274afa5f7135f4373a72789c0efc3f",
 			"install": "pancode hub install plugin:panclip"
 		},
 		{
@@ -1189,17 +1189,17 @@
 			"kind": "plugin",
 			"name": "keepindex",
 			"publisher": "panmorphic",
-			"version": "1.4.1",
+			"version": "1.4.2",
 			"description": "Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves.",
 			"domain": "documents-and-knowledge",
 			"lineage": {
 				"kind": "native"
 			},
 			"tier": "verified",
-			"licence": "Apache-2.0",
+			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/keepindex",
-				"commit": "8a642433a25d4d50dcea1b90fe025006b5b99503",
+				"commit": "8301beec0ada76ee3c7dfaebc235bc85f4f478a7",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1212,8 +1212,8 @@
 					"name": "keepindex-grounded-search"
 				}
 			],
-			"mcpDigest": "186f2a219087e235c04b3cba9479298c7def61e3835458d0117c93090f0c6b48",
-			"sha256": "b9980e22c4ef0b910ba2754d583f8e74a2bb5e245754683193a493e1cb2ddb4b",
+			"mcpDigest": "1e34bafef87bf4360cb825274bdb76e88451fb6d7c57b9b4d3c3c1b50618c25b",
+			"sha256": "47997a5ff7594dc83b09c6871e2a6bdbfd3bdf45a23cee60f689359e0210a17c",
 			"install": "pancode hub install plugin:keepindex"
 		},
 		{
@@ -1221,17 +1221,17 @@
 			"kind": "plugin",
 			"name": "pantldr",
 			"publisher": "panmorphic",
-			"version": "0.5.0",
+			"version": "0.5.2",
 			"description": "PanTLDR turns a file, folder, archive or documentation URL into a short brief whose claims link back to their evidence.",
 			"domain": "documents-and-knowledge",
 			"lineage": {
 				"kind": "native"
 			},
 			"tier": "verified",
-			"licence": "Apache-2.0",
+			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/pantldr",
-				"commit": "23461fbf605511920863e46730421eda1e19ef8f",
+				"commit": "e81f520079c08f756a06803b2f5ce953ea1d735b",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1244,8 +1244,8 @@
 					"name": "pantldr"
 				}
 			],
-			"mcpDigest": "3626cea656f253cb70f1c639dc921af16b7269d3d6f6194b21bd866f75578408",
-			"sha256": "fbb7222378681c9f416d8ce04095b48e5ee8cd34bac047ed191ae1d047423492",
+			"mcpDigest": "77c5c011ee0b248482be9148e9cc81a6deebc17ec8510b0acc736ba026191ca9",
+			"sha256": "591c90ccd42eae718df1cc2815eba7fa1f379053abe5f56d30132b8e87163a00",
 			"install": "pancode hub install plugin:pantldr"
 		},
 		{
@@ -1329,7 +1329,7 @@
 					"name": "hypothesis-workflow"
 				}
 			],
-			"sha256": "6e30dcc0c4fad3c2c232642c219914099a6107bafa961f02246287065cf6e6c5",
+			"sha256": "942bb9bfe7450116d46251b925f2695f5b38e1d28b983b3d5d3676ea7b3206f0",
 			"install": "pancode hub install plugin:literature"
 		},
 		{
@@ -1337,17 +1337,17 @@
 			"kind": "plugin",
 			"name": "pancite",
 			"publisher": "panmorphic",
-			"version": "0.5.1",
+			"version": "0.5.2",
 			"description": "PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
 			"domain": "papers-and-writing",
 			"lineage": {
 				"kind": "native"
 			},
 			"tier": "verified",
-			"licence": "Apache-2.0",
+			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/pancite",
-				"commit": "1a86a3149ba17d403b8174b93a02b2d3c338d10f",
+				"commit": "b57de8dd8b4389da61533b2fdfd6bde4923bd2c2",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1356,8 +1356,8 @@
 					"name": "pancite"
 				}
 			],
-			"mcpDigest": "7ba56f3c9921c235f3c8f950213aba2b6b33402a4f6c159c87d495f1e91ef238",
-			"sha256": "4608b828f1fdb879f3729153bbe44646a23f18c8845090eeba91cc7a35d3f0fc",
+			"mcpDigest": "22c43ce2adb0d22cccc4da6996eff59f9efe61460c6223c19ee5b68012ec1870",
+			"sha256": "452037311446b82e40518ef2e76018445c4ae4d2f0fbb962f025283244de8a6c",
 			"install": "pancode hub install plugin:pancite"
 		},
 		{
@@ -1365,17 +1365,17 @@
 			"kind": "plugin",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.4.2",
+			"version": "1.4.3",
 			"description": "Portable, evidence-grounded academic research and writing workflows.",
 			"domain": "papers-and-writing",
 			"lineage": {
 				"kind": "native"
 			},
 			"tier": "verified",
-			"licence": "Apache-2.0",
+			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "b4cd76d2484e247b2d4c4c475e9c7aa26f241a34",
+				"commit": "45921123bf2a3a84b63357912dd50ac47ea9b800",
 				"path": "pancode/plugin"
 			},
 			"paired": "extension:panwrite",
@@ -1613,8 +1613,8 @@
 					"name": "panwrite-write-section"
 				}
 			],
-			"mcpDigest": "9c7dbab5244eb191f04e5e87914b08e542a81605889ba906ab4a99bc619393ae",
-			"sha256": "2672d461ea6a33d02b60ecd1d831227a0798eb288c25f3624bbdd25eed11d647",
+			"mcpDigest": "4d8d6ba201ef48a7716a59fe25124e1ff065d9bbd64fd94d0ef7437a5244ab28",
+			"sha256": "52b35762b9d5a440e861c0128edfc82327e56c7f0cc566e47cd00d72f8457136",
 			"install": "pancode hub install plugin:panwrite"
 		},
 		{
@@ -1622,17 +1622,17 @@
 			"kind": "extension",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.4.2",
+			"version": "1.4.3",
 			"description": "The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.",
 			"domain": "papers-and-writing",
 			"lineage": {
 				"kind": "native"
 			},
 			"tier": "verified",
-			"licence": "Apache-2.0",
+			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "b4cd76d2484e247b2d4c4c475e9c7aa26f241a34",
+				"commit": "45921123bf2a3a84b63357912dd50ac47ea9b800",
 				"path": "pancode/extension"
 			},
 			"paired": "plugin:panwrite",
@@ -1643,7 +1643,7 @@
 				}
 			],
 			"envelopeDigest": "5d06c768d38243c5c8405a9150cc431ec023a5862f573dc1ebdb1164452fced2",
-			"sha256": "6c32ee56c330899428ff12b31ef9ecb1b4993bce183feb7859c5d895e77819d4",
+			"sha256": "8f94c33e9a746ef8330842f14caee090a96c293a7a8b463ef2273d9b5486bcc4",
 			"install": "pancode hub install extension:panwrite"
 		},
 		{
