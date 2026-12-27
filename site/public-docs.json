@@ -171,7 +171,7 @@
 		"source": "docs/guide/doctor.md",
 		"title": "Check your installation",
 		"group": "Reference",
-		"excerpt": "Diagnose installation and connection problems with doctor.",
+		"excerpt": "Find out why PanCode does not start, connect or contain commands.",
 		"description": "Diagnose installation and connection problems with pancode doctor: read each finding, apply the suggested repair, or run a deeper check.",
 		"summary": "doctor.md"
 	},
@@ -232,7 +232,8 @@
 		"source": "docs/guide/system-one.md",
 		"title": "System One decision models",
 		"group": "Reference",
-		"excerpt": "Bring a decision model, name a route, and read its limits.",
+		"excerpt": "Let a second model narrow a long list for Panos, and know what it cannot do.",
+		"description": "Give Panos the consult tool: a second model answers small typed questions or narrows a long list. How to turn it on, what it sends and its limits.",
 		"summary": "system-one.md"
 	},
 	{

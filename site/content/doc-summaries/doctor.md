@@ -1,66 +1,69 @@
-## Start with the standard check
+## Run it first
 
-From the repository where the problem occurs, run:
+When something does not work, run this in the folder where it happens:
 
 ```sh
 pancode doctor
 ```
 
-The default check reads your installation, connections, model lists, local worker capacity and tools. It sends no model generation request. Use `/doctor` to see the findings inside a session.
+It checks the installation, your connections, the models you chose, the sandbox and the programs PanCode uses. It changes nothing and sends nothing to a model. Inside a session, `/doctor` gives the short form.
 
-Fix `!!` rows first; a `WARN` still lets PanCode work. Add `--verbose` to see healthy rows too. Read `chat` for the active route, `connection <id>` for credentials and reachability, and `shell sandbox` for command containment.
+The first row, `chat`, answers the main question: can you talk to a model now? If not, it says what to run.
 
-| Flag | Effect |
+## Read a row
+
+```text
+!!   chat                   connection 'gpu', model 'qwen3-coder'; gpu at http://127.0.0.1:8000 did not answer. Start the server, or change the address. Run: pancode configure
+OK   PanCode version        0.9.18
+```
+
+| Mark | Meaning |
 | --- | --- |
-| `--verbose` | Print every row, including the checks that passed |
-| `--json` | Emit findings as JSON on stdout |
-| `--deep` | Add the live tool probe and validation dry run |
-| `--tools-timeout <duration>` | Bound each tool probe, such as `90s` or `3m`; 120 seconds by default, needs `--deep` |
+| `!!` | Broken. Start here, from the top |
+| `WARN` | PanCode works, but something is worth a look |
+| `INFO` | A fact, such as a compiler you do not have |
+| `OK` | Fine |
 
-Doctor exits 0 when no row is an error, 1 when one is, and 2 on a usage error.
+You see only the rows that need attention, and a count of the rest. `--verbose` prints them all.
 
-## Read the findings
+One broken connection can cause many rows, because every job that uses it is listed. In the example, starting the server clears them together.
 
-| Badge | Meaning |
-| --- | --- |
-| OK | The check passed |
-| INFO | A fact that usually needs no action, such as an HPC compiler that is not on `PATH` |
-| WARN | Worth attention; PanCode can still work |
-| !! | A broken requirement; doctor exits with an error |
+## Repair
 
-Check whether the model list came from the live endpoint, the cache or a catalog. A reachable endpoint does not prove that a model can use tools. Run `pancode doctor --deep` to test a tool call or `pancode fleet capacity` to check whether a job fits.
-
-## Common rows and their fix
-
-The first row, `chat`, says whether chat can run and what to run when it cannot.
-
-| Row | Usual cause | Fix |
+| Row | Usual cause | What to do |
 | --- | --- | --- |
-| `node version` | Unsupported or refused Node.js | Use Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused), or set `PANCODE_NODE` |
-| `settings.yaml` | Invalid keys, named in the row | Edit those keys |
-| `credentials` | `credentials.yaml` is missing or not `0600` | `pancode doctor --fix` |
-| `connection <id>` | Missing credential or no endpoint answer | Check the connection and sign-in |
-| `model <id>` | The role model is missing from a live list | Pick a listed model |
-| `external tool <id>` | A pinned helper is missing | `pancode programs install <id>` |
+| `connection <id>` | The server is down, or no key was found | Start the server, or run `pancode auth login <id>` |
+| `model <id>` | The server does not offer the model you chose | Pick another with `/model` |
+| `route <job>` | No model can do this job | `pancode routes plan` shows a proposal, `--apply` saves it |
+| `settings.yaml` | A wrong key or value, named in the row | `pancode config set`, or edit the file |
+| `credentials` | The file is unreadable or open to other users | `pancode doctor --fix` |
+| `node version` | An npm install found an unsupported Node.js | Use 24.7.0 to <26, or 26.15.1+, or set `PANCODE_NODE` |
+| `shell sandbox` | Commands are not contained on this machine | On Linux, install `bubblewrap` |
+| `external tool <id>` | An optional helper is missing | `pancode programs install <id>` |
 
-## HPC toolchain rows
+`pancode doctor --fix` does the safe repairs itself: missing folders, file permissions, old records of plugins it cannot read. It asks before it changes a model name or an unknown setting. It cannot sign in for you.
 
-`toolchain <name>` rows cover compilers, MPI, `nvcc`, build tools, `python3`, and `sbatch`. An absent tool is `INFO`. It is `WARN` when your validation contract's validators need it, or when a tool's `--version` fails, as with an unconfigured Slurm client.
+## Ask whether the model can use tools
 
-## Repair or investigate further
-
-`pancode doctor --fix` creates missing directories and template files, makes `settings.yaml` and `credentials.yaml` owner-only, rewrites YAML 1.1 `on` and `off` booleans while keeping your comments, and records fleet preflight results. Plain `doctor` previews the settings rewrite.
-
-The `shell sandbox` row says whether this host contains your commands and where they may write.
-
-For a live tool-use probe and validation-contract dry run:
+A server that answers is not yet a model that can work. This check asks each connection to call one tool:
 
 ```sh
 pancode doctor --deep
 ```
 
-Deep checks send model requests and may consume tokens. Allow more time for a cold local model with `--tools-timeout 5m`. Use `--json` for structured findings.
+A `tools <connection>` row is `OK` when the call came back valid. It sends real requests, so it may cost something, and a local model may have to load first. Give a slow one more time with `--tools-timeout 5m`.
 
-A `tools <connection>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the connection did not answer. A `validator <n>` row says whether each validator command would run without asking for approval; nothing is executed. In a session, use `/doctor --deep`.
+If your project declares validators, `--deep` also says whether each one could run without asking you. It runs none of them.
 
-If a connection remains unavailable, follow [troubleshooting](/docs/guide/troubleshooting.html).
+## Use it in a script
+
+`pancode doctor --json` prints every row. The exit code is 0 when nothing is broken, 1 when a row is `!!`, and 2 for a wrong option. A `WARN` does not fail the script.
+
+## Limits
+
+- A row says what was true when you ran it. A server can stop a minute later.
+- For some providers doctor can only see that a key exists. Whether it is valid shows at the first request.
+- A model found in a catalog is not proof that your account may use it.
+- Doctor does not test whether a model is good at your work. [Connect a model](/docs/guide/configuration-and-connections.html) helps you choose.
+
+If a row does not explain your problem, go on with [Troubleshooting](/docs/guide/troubleshooting.html). To send a report, `pancode report bug --last` drafts one without your private names.
