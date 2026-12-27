@@ -58,7 +58,7 @@ export interface FooterDashboardDeps {
 	/** Shared harness facts source; when supplied, all harness facts read from it. */
 	facts?: HarnessFactsSource;
 	getQuotaSnapshots?: () => QuotaProviders;
-	/** Live extension status facts for row 2 and the Alt+U deck. */
+	/** Live extension status facts for the closed footer. */
 	getExtensionFacts?: () => ReadonlyArray<ExtensionFact>;
 	/** The active extension workspace's footer line, with how to leave it. */
 	getWorkspaceLine?: (width: number) => string | null;
@@ -112,7 +112,7 @@ export interface FooterDashboardDeps {
 export interface FooterDashboardRenderState {
 	/** Session-wide presentation tier; absent uses the default tier. */
 	outputStyle?: OutputStyle;
-	/** Live extension status facts: idle Row 2 right slot (ahead of the onboarding whisper) and the deck's Extensions island. */
+	/** Live extension status facts, said at the left end while nothing more urgent is. */
 	extensionFacts?: ReadonlyArray<ExtensionFact>;
 	/** Active extension workspace leave chord, slotted into the bottom bar without adding an extra row. */
 	workspaceLine?: string | null;
