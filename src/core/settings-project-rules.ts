@@ -100,15 +100,16 @@ export function applyProjectRules(
 	return (keepMap(SETTINGS_SCHEMA, "", blob) ?? {}) as Record<string, unknown>;
 }
 
-/** One list entry without the fields only the user sets, such as `trustedUnmediated` on a connection. */
+/** One list entry without what only the user sets, such as `trustedUnmediated` on a connection. */
 const entryWithout =
-	(keys: readonly string[], path: string, refuse: Refuse) =>
+	(keys: NonNullable<SettingsLeafNode["userKeys"]>, path: string, refuse: Refuse) =>
 	(entry: unknown, index: number): unknown => {
 		if (!isRecord(entry)) return entry;
 		const own = { ...entry };
-		for (const key of keys) {
-			if (!Object.hasOwn(own, key)) continue;
-			refuse(`${path}[${index}].${key}`, `${key} is set only in user settings`);
+		for (const userKey of keys) {
+			const [key, value] = typeof userKey === "string" ? [userKey] : userKey;
+			if (!Object.hasOwn(own, key) || (value !== undefined && own[key] !== value)) continue;
+			refuse(`${path}[${index}].${key}`, `${value ?? key} is set only in user settings`);
 			delete own[key];
 		}
 		return own;

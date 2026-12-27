@@ -191,8 +191,8 @@ export interface SettingsLeafNode extends NodeFacts {
 	readonly strictness?: ReadonlyArray<string | boolean | readonly string[]> | "more" | "fewer";
 	/** The value of a number setting that means no limit, which a project never sets. */
 	readonly limitless?: 0 | null;
-	/** Fields of each list entry that only user settings set. */
-	readonly userKeys?: readonly string[];
+	/** Fields of each list entry that only user settings set; a pair is a field and its one value that only they set. */
+	readonly userKeys?: readonly (string | readonly [key: string, value: string])[];
 }
 
 export interface SettingsMapNode extends NodeFacts {
@@ -1719,7 +1719,7 @@ export const SETTINGS_SCHEMA = {
 					order: ["defaults", "entries"],
 					fields: {
 						entries: {
-							userKeys: ["trustedUnmediated"],
+							userKeys: ["trustedUnmediated", ["toolGovernance", "agent-managed"]],
 							check: custom("externalAgents"),
 							default: [],
 							place: at("workspace", "External agents"),
@@ -1762,6 +1762,8 @@ export const SETTINGS_SCHEMA = {
 									presets: ["30000", "60000", "120000", "300000", "600000"],
 								},
 								toolGovernance: {
+									project: "stricter",
+									strictness: ["deny-all", "pancode-policy", "agent-managed"],
 									check: oneOf(TOOL_GOVERNANCE),
 									default: "pancode-policy",
 									place: at("safety", "Worker approvals"),
