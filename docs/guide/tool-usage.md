@@ -843,22 +843,7 @@ Below `yolo` an `approve` goes on to the operator, and a headless run denies it.
 
 ## tasks: the session task board
 
-Tracks the agent's own work plan. Source: [tasks.ts](../../src/tools/tasks.ts); read class, sequential.
-
-| Argument | Contract |
-| --- | --- |
-| `scope` | Optional: `board` (default) for the session task board, or `thread` for this session's bound goal thread (`action="list"` reads the goal, and `action="done"` with `note` proposes settling it, persisted only on operator confirmation). |
-| `action` | Required: `plan`, `add`, `pick`, `start`, `done`, `block`, `drop`, `list`. (`scope="thread"` accepts only `list` and `done`.) |
-| `title` | Required for plan. |
-| `tasks` | Task-title array for plan/add. |
-| `initialStatus` | Plan/add only: `pending` or `blocked`; proposal-mode work starts blocked with a note. |
-| `id` | Required for pick/start/done/block/drop; task IDs (`tN`) or operator task ID (`uN`) for pick. |
-| `ids` | `done`, `block` and `drop` only: a list of task IDs in place of `id`, such as `ids=["t1","t2"]`. The action applies to each in order and stops at the first failure. Sending both `id` and `ids` is refused. |
-| `note` | Required for done (completion claim and validation outcome) and block (reason); optional drop reason. |
-
-Plan replaces the prior board and assigns pending IDs `t1..tN`. Start marks one task active; other active tasks stay active until they are done, blocked or dropped, so concurrent work reads as active. Done records the agent's completion claim on the session ledger; its note does not certify validation. Verification receipts record observed checks separately. Block requires a reason and suppresses the open-task nudge; drop cancels without reusing the ID. Pick links an operator inbox task; a self-authored plan is not operator authorization. Every action returns the whole board.
-
-The tool coerces weak-model shapes before validation: a numeric id becomes `tN` (`uN` for `pick`), a JSON-string `tasks` array is parsed, and `{title}` objects collapse to their titles. Mutations persist full-snapshot `taskLedger` entries, replayable after resume/fork and available to the footer and `/tasks` overlay. At turn end, pending/active tasks trigger one nudge; record the resulting terminal state. Live fleet runs link to the board through `activeRunIds`; this process-live link clears after resume/fork. Claude TODO calls map to the same board.
+Tracks the agent's own plan; every action returns the whole board, which `/tasks` also shows. Source: [tasks.ts](../../src/tools/tasks.ts).
 
 ```text
 tasks(action="plan", title="Fix scheduler test", tasks=["reproduce", "fix and verify"])
@@ -866,87 +851,33 @@ tasks(action="start", id="t1")
 tasks(action="done", id="t1", note="reproduced and fixed; targeted test passes")
 ```
 
+- `plan` replaces the board and numbers tasks `t1` to `tN`; `add` appends.
+- `start`, `done`, `block` and `drop` change tasks. Several tasks may be active. `done`, `block` and `drop` take `ids` for more than one, and stop at the first failure.
+- `done` needs a `note`. It records a claim, not a check. `block` needs a reason.
+- `pick` takes a task (`uN`) from the operator's inbox.
+- `scope: "thread"` reads the session's goal with `list` and proposes to settle it with `done`; the operator confirms.
+
+Open tasks at the end of a turn cause one reminder. The board survives resume and fork.
+
 ## ledger: coordinate peer workers through typed entries
 
-Reads or posts to the agent ledger shared by concurrent workers in one
-dispatch. Source: [ledger.ts](../../src/tools/ledger.ts). Read class; sequential. The tool
-is also available through `gateway` to the main agent when dispatch is available,
-without adding a schema or capability-map entry to the startup prompt. The main agent
-selects an owned run with `runId`, or omits it when exactly one board is active.
-Workers read only their assigned board. Native workers and the main
-agent participate live. Workers on non-HTTP runtimes (Claude SDK, CLI peers and
-ACP) have no live ledger tool. When such a run settles, the host posts one
-bounded final-report preview of at most 1000 bytes with its outcome and a
-`fleet view <runId>` reference to the full run. It uses the same board
-capacity, and a repeated settlement does not duplicate it.
-
-Arguments:
-
-- `action` (required). `read` or `post`.
-- `kind` (post). `claim`, `finding`, `review`, or `message`.
-- `runId` (main agent). Select the board belonging to an owned dispatch run.
-- `to`, `text`, and optional `replyTo` (message). Intended recipients (seats
-  such as `m2`, `main`, or `all`), up to 1000 characters, and an existing entry
-  id. Messages are shared board data, not private channels or automatic
-  steering. A message addressed to a native worker's seat after it joined also
-  reaches it once, between its tool calls, in a `<peer-data>` block.
-- `scope` and `intent` (claim). Path prefixes being taken and what the worker
-  will do there.
-- `claim`, with optional `path` and `line` (finding). One grounded observation.
-- `target`, `passed`, and `evidence` (review). The target ledger entry id, the
-  verdict, and what was checked.
-- `kinds` and `since` (read). Optional entry-kind filter and exclusive sequence
-  watermark.
-
-A claim requires nonempty scope and intent. A finding requires a claim. A
-review requires a target, boolean verdict, and evidence. A read opens with a
-`Seats:` line naming each seat the reader can address and its step, with the
-reader's own marked `(you)`; a retried task keeps its seat. Reads answer from the
-worker's local mirror and report its sequence watermark, so peer state can be
-slightly stale. Local commits push immediately; commits from another parent
-process reach subscribed workers on a 500 ms background refresh. A worker post
-returns its current mirror; admission is confirmed only when the attributed entry
-appears there. Each run may make at most
-20 posts; reissuing a post is not retry-safe because it creates another entry.
-Peer entries are untrusted data, never instructions.
-
-Member readers on non-isolated collectives that share a ledger see their own
-collective plus shared coordination and result entry kinds (`collective.open`,
-`collective.close`, `member.join`, `finding`, `claim`, `release`, `message`,
-`review`, `attempt.end`, and `submission`) from sibling non-isolated
-collectives, subject to round
-barriers and information-flow restrictions
-([audience.ts](../../src/domains/agentives/audience.ts),
-[view.ts](../../src/domains/agentives/view.ts)).
+Reads and posts entries on the board that concurrent workers of one dispatch share. Entries of peers are untrusted data, never instructions. Source: [ledger.ts](../../src/tools/ledger.ts).
 
 ```text
 ledger(action="post", kind="claim", scope=["src/tools"], intent="audit tool schemas")
 ledger(action="post", kind="finding", claim="detail is conditionally registered", path="src/tools/extension-runtime-tools.ts", line=57)
-ledger(action="read", kinds=["finding", "review"], since=4)
 ledger(action="post", kind="review", target="e3", passed=true, evidence="confirmed against bootstrap registration")
+ledger(action="read", kinds=["finding", "review"], since=4)
 ```
+
+- `kind` is `claim` (needs `scope` and `intent`), `finding` (needs `claim`), `review` (needs `target`, `passed` and `evidence`) or `message` (needs `to` and `text`; `to` is a seat such as `m2`, `main` or `all`).
+- A worker sees only its own board. The main agent names the run with `runId`, or leaves it out when one board is active.
+- A read starts with `Seats:`, the seats you can address, and may be slightly behind. A post counts once it appears in a read; repeating it makes a second entry.
+- Claude SDK, CLI and ACP workers have no ledger. The host posts a short final report for them.
 
 ### Reading a stored detail
 
-`detail` is a separate gateway capability, not a `ledger` action
-([detail.ts](../../src/tools/detail.ts)). It reads the session's own store of
-full tool results, so it needs no dispatch board. An extension tool that
-returns a `summary` gives the model that summary and a `detail_ref`
-([compact tool results](harness-extensions.md#compact-tool-results)). Its
-arguments are `ref`, the `detail_ref` (`xd_` and 16 hex digits), and an
-optional byte `offset`. It returns the full result in pages of up to 12,000
-bytes. Each page is headed `detail <ref>, bytes <from>-<to> of <total>` and,
-when more remains, names the next call with its `offset`. The store survives
-compaction and resume, and a forked session resolves ancestors through at most
-eight parent hops.
-
-The main session registers `detail` behind the gateway only when it is needed:
-when an extension runtime tool is published, and when a session switch or
-resume brings in a session whose detail store holds entries, so a saved ref
-stays readable after its extension is removed
-([extension-runtime-tools.ts](../../src/tools/extension-runtime-tools.ts)).
-Registering it adds no schema and no startup prompt entry, so the session's
-attached tool set does not change. Workers never receive it.
+`detail` returns the full result behind a `detail_ref`, which an extension tool gives when it returns only a summary ([compact tool results](harness-extensions.md#compact-tool-results)). It pages by 12,000 bytes and names the next `offset`. The stored results survive compaction, resume and fork. Source: [detail.ts](../../src/tools/detail.ts).
 
 ```text
 gateway(op="call", capability="detail", args={ref: "xd_0123456789abcdef", offset: 12000})
@@ -954,76 +885,60 @@ gateway(op="call", capability="detail", args={ref: "xd_0123456789abcdef", offset
 
 ## terminal: manage window tabs and panes by name
 
-Manages tabs, split panes, and floating panes by name when PanCode runs directly in the PanCode window. Source: [terminal-surface.ts](../../src/tools/terminal-surface.ts), [terminal-arrange.ts](../../src/tools/terminal-arrange.ts), [terminal-rows.ts](../../src/tools/terminal-rows.ts), [terminal-host.ts](../../src/session-control/terminal-host.ts), and [terminal-host-arrange.ts](../../src/session-control/terminal-host-arrange.ts). Orchestrate plane, read base class (commands and typed keys project to unsandboxed bash), sequential. Attached directly in an interactive TUI coordinator; headless `run` and ACP keep it behind the gateway where every action reports unavailable, and workers never receive it.
+Opens and arranges tabs, splits and floating panes when PanCode runs in the PanCode window. In a headless run or an ACP session every action answers that it is unavailable. Source: [terminal-surface.ts](../../src/tools/terminal-surface.ts).
 
-| Argument | Contract |
+| `action` | What it does |
 | --- | --- |
-| `action` | Required: `list`, `open`, `move`, `focus`, `show`, `hide`, `title`, `resize`, `close`, `send`, `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `stack`, `zoom`, `swap`, `layout`, or `next-waiting`. Unknown arguments are refused verbatim (`terminal takes no <keys>; its arguments are <known keys>`). |
-| `name` | For `open`: name for the new surface (defaults from `kind`). For `layout`: a tab, or a pane for its tab. For other actions: surface name from `list` (`self` is this pane, `ext-<n>` are foreign surfaces; `close` accepts `all` for every surface this session opened; `next-waiting` takes no `name`). |
-| `kind` | `open` only: `panos` (a PanCode session in `cwd`, whose creator and initial `task` arrive by staged mail via `PANCODE_MAIL_LAUNCH`), `worker-view` (a dispatched `run`), `dashboard` (without `run`, this session's task board, defaulting to a float unless `where` says otherwise; with `run`, a fleet board in a tab or split), `pancode-view` (watch a live `session`), or `command` (an unsandboxed shell `command` run as the operator). |
-| `where`, `near`, `ratio`, `rect` | `open` and `move` placement: `tab`, `hidden`, split `right`/`down` of `near` (default `self`) with optional share `ratio` (`0.1` to `0.9`; also used by `resize`, which answers the share the window set), or `float` over `near`'s tab with optional `rect` (`{x, y, width, height}` integer thousandths within `0..1000`, default `667,0,333,500`). `near` is also the reference tab for `reorder` (`before`/`after`) and the second pane for `swap`. |
-| `cwd`, `task`, `run`, `session`, `command`, `unsandboxed_reason`, `destination`, `hidden` | Kind-specific launch parameters for `open`. `hidden: true` opens a command or view as a parked tab with no place in the strip; PanCode sessions never open hidden and are never hidden. |
-| `text` | For `title`: tab title on a tab (empty restores automatic title), or pane label on a pane (empty clears it). For `send`: literal keys typed into the surface (`\r` for Enter). |
-| `position`, `index` | For `reorder`: `position` (`first`, `last`, `before`, `after`) or zero-based strip `index`. For `stack`: `position` (`front`, `back`, `up`, `down`) or `index` (`1..N`, where `1` is the back) among floats of the pane's tab. |
-| `group`, `on`, `color`, `status` | `group`: key to join/start, `auto` (opener's group), or `none` (stand alone). `on`: boolean for `fold`, `pin`, `zoom` (default `true`; `false` undoes, and `fold` with `false` returns the group to automatic folding). `color`: `default` (clears), `red`, `orange`, `yellow`, `green`, `blue`, `purple`. `status`: `idle` (clears), `working`, `waiting`, `done`, `failed` for `mark`. |
-| `layout` | For `layout`: omit to read a tab's split tree, floats, and zoomed pane; pass a `{tiles, floats?, zoomed?}` object read earlier (using surface names and `0.1..0.9` split ratios) to rebuild that tab's arrangement atomically over the same panes. |
+| `list` | Every surface with its name and state. `self` is this pane; `ext-<n>` are surfaces the session did not open. |
+| `open` | Opens a `kind`: `panos` (another PanCode session with a `task`), `worker-view` (a `run`), `dashboard`, `pancode-view` (a live `session`) or `command` (a shell command, unsandboxed). `where` is `tab`, `hidden`, `right`, `down` or `float`. |
+| `send` | Types `text` into a surface; `\r` is Enter. |
+| `move`, `resize`, `swap`, `stack`, `zoom`, `layout` | Change panes. `layout` reads or rebuilds a tab's arrangement. |
+| `focus`, `show`, `hide`, `title`, `close`, `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `next-waiting` | Change tabs. |
 
-Every surface row returned by `list` and every mutating action shares one shape (`name`, `kind`, `title`, `label`, `folder`, `place`, `order`, `launch`, `owned`, `self`, `openedBy`, `tab`, `sameTab`, `side`, `focused`, `hidden`, `runs`, `state`, `status`, `mark`, `exitCode`, `rect`, `float`, `z`, `share`, `zoomed`, `color`, `pinned`, `group`, `grouping`, `folded`, `fold`; keys that do not apply or that an older 21-field window omits are absent). Every mutation waits for the window's watch stream to confirm the change before answering with the changed rows (`details.changed`, `details.removed`), so no follow-up `list` is needed (`list`, `layout` read, `send`, and `close` with `name="all"` omit `changed`). `details.window.extended` reports whether `watch-window-2` is active; when an older window does not support a new verb, the tool refuses with `this window does not support <action>; a newer PanCode window does`.
-
-All actions are free on surfaces this session opened (up to the owned-surface cap of 8). Acting on a surface or group that includes surfaces this session did not open asks the operator under `terminal-surface`; `next-waiting` asks when any waiting surface is not owned. On `self`, `focus`, `resize`, `zoom` (when its tab holds no foreign panes) and `layout` read are free; `reorder`, `group`, `fold`, `pin`, `color`, `layout` apply and `zoom` with foreign panes ask the operator; `hide`, `close`, `title`, `move`, `send`, `mark`, `swap` and `stack` are refused. `open kind=command` asks like unsandboxed `bash`, and `send` runs freely only on views opened by this process. When a launched child exits non-zero immediately, `open` returns an error with its exit code while leaving its output open in the window, and `send` refuses input to an exited pane. Never use `send` to type work into another PanCode session; send it a task or message with [`agents`](#agents-one-hop-cross-session-agent-mail).
+- A session may own 8 surfaces. Acting on a surface it did not open asks the operator. `open` with `kind: "command"` asks like unsandboxed `bash`.
+- On `self`, `hide`, `close`, `title`, `move`, `send`, `mark`, `swap` and `stack` are refused.
+- A change answers with the changed rows, so no `list` is needed after it.
+- `open` returns an error with the exit code when the program ends at once with a failure. `send` refuses an exited pane.
+- To give another PanCode session work, use [`agents`](#agents-one-hop-cross-session-agent-mail), never `send`.
 
 ## agents: one-hop cross-session agent mail
 
-Exchanges structured messages and tasks with other sessions on this machine and on registered fleet hosts: your direct creator (boss), the direct child sessions you created, the running workers you dispatched, and live peer sessions sharing the same canonical workspace. Task control (`assign`, task receipts, `close`, remote status watching, and foreground command interruption) stays strictly one hop between a direct creator and its direct children. Source: [agents-surface.ts](../../src/tools/agents-surface.ts), [agents.ts](../../src/tools/agents.ts), [mail-reach.ts](../../src/domains/agentives/mail-reach.ts), [mail-host.ts](../../src/domains/agentives/mail-host.ts), [mail-remote.ts](../../src/domains/agentives/mail-remote.ts), and [mail-tool-activity.ts](../../src/domains/agentives/mail-tool-activity.ts). Reached through the gateway; orchestrate plane, dispatch class, sequential.
-
-| Argument | Contract |
-| --- | --- |
-| `action` | Required: `list`, `send`, `assign`, `status`, `reply`, `inbox`, or `withdraw`. |
-| `to` | Recipient or selector: `session:<id>`, a session id prefix or name from `list`, `creator`, `worker:<runId>[/<seat>]` (`send` only), `session:<id>@<hostId>` for a session on a registered fleet host, or `@<hostId>` for `list` remote discovery. `@local` and qualified worker addresses (`worker:...@<hostId>`) are refused. |
-| `text`, `urgent` | For `send` / `reply`: message text (up to 4,000 characters). `urgent: true` delivers at the recipient's next steering slot instead of the next turn boundary, and stops an active foreground `bash` or `run_script` command on the recipient only when sent by its direct creator or the operator (never a workspace peer). |
-| `inReplyTo` | For `reply`: the mail id of a delivered message. |
-| `mailId` | For `withdraw`: the mail id an earlier `send` or `reply` of this session returned. |
-| `replaces` | For `send` / `reply` to a session: the mail id of an earlier `send` or `reply` of this session that the new mail supersedes. The older mail is withdrawn first, then the new one is sent. |
-| `taskId`, `title`, `note`, `acceptance`, `role`, `dependsOn`, `timeoutSeconds`, `deadlineAt`, `reportTo`, `notifyOn` | For `assign` (direct child sessions only; workers cannot be assignees): `title` (up to 200 chars, becomes the mail subject and feeds session titling on a fresh machine turn), `note` (defaults to `title`), optional dependency task ids (`dependsOn`), either `timeoutSeconds` (1 s to 24 h) or ISO `deadlineAt` (not both), `reportTo` (must be this session), and `notifyOn` (`claimed`, `blocked`, `done`, `failed`, `timeout`). For remote `status` watching (`action="status"`, `to="session:<id>@<hostId>"`, no `state`), `timeoutSeconds` is `0` (one-shot snapshot, default) or `1` to `60` seconds for live watching. |
-| `state`, `assigner` | For `status`: omit both `state` and `to` to list assigned and held tasks plus active local child tool progress; pass `taskId` and `state` (`claimed`, `blocked`, `done`, `failed`) without `to` to report a task this session holds; pass `to="session:<id>@<hostId>"` without `state` to watch a remote direct child. |
-
-Workspace-peer messaging and one-hop task control are enforced symmetrically by both the sender and receiver hosts ([mail-reach.ts](../../src/domains/agentives/mail-reach.ts)):
-
-- **Direct creator and direct children (one hop):** A boss may message, reply to, assign tasks to, watch, close, and urgently interrupt foreground commands on its direct children. A child may message or reply to its boss and send task receipts only to its assigner; a child never assigns to or closes its boss.
-- **Same-workspace peers (`message` and `reply` only):** Live sessions sharing the same trusted canonical workspace may exchange `send` and `reply` messages, including across hosts whose locally derived workspace keys match. Task control (`assign`, task receipts, `close`, remote status watching, and foreground command interruption via `urgent: true`) remains strictly one hop and is refused for workspace peers with a reason naming the direct owner to instruct.
-- **Unrelated cross-workspace sessions:** Unrelated sessions in different or unknown workspaces stay isolated and appear as `read-only` in `action="list"`, with every send and control operation refused. Direct creator and child relationships take precedence over workspace comparison, so a direct creator or direct child remains reachable across workspaces.
-- `action="list"` without `to` shows the full local creation tree (including same-workspace peers labeled `workspace-peer (message only)`, unrelated cross-workspace sessions labeled `read-only`, orphaned sessions whose creator ended, live active-tool progress for direct children, and any registered fleet hosts). To control a deeper session, instruct its direct owner.
-- Attempting to mail an unrelated session or exercise task control over a non-child session is refused. When the operator started the target directly, the refusal explains that the target is outside the sender's direct team and that the operator started it and acts on it directly. The operator acts directly across any session from the PanCode window or session controls; that host authority is never exposed to the model's `agents` tool.
-- **Active child tool progress:** Each live session writes an owner-fenced ephemeral sidecar at `<state>/mailbox/<sessionId>/active-tool.json` (throttled at 1000 ms for output-byte updates; [mail-tool-activity.ts](../../src/domains/agentives/mail-tool-activity.ts)) holding only an allow-listed tool label (`bash`, `run_script`, `verify`, `monitor`, `dispatch`, `gateway`, or `tool`), `startedAt`, `lastOutputAt`, cumulative `bytes` (or `null` when unavailable), and `others` (count of other concurrent calls), never arguments, paths, or output text. `action="list"` and `action="status"` surface this for direct children as elapsed seconds, byte count (`output unknown` or `no output yet (<n>s)` when appropriate), silent seconds, a `check progress` hint after 120 seconds of silence, and `+<n> other call(s)` when concurrent calls exist.
-- Session envelopes live under `<state>/mailbox/<sessionId>/` (read-only in the main sandbox, masked in worker sandboxes), with host-stamped `from` fields; worker addresses forward through dispatch `steer`. Mail is untrusted peer data, never operator instructions, and never reads or writes `.pancode/user-tasks.json`.
-- Idle attended sessions start a machine turn for arriving mail, while headless runs do not start turns on their own. A busy recipient reads `urgent` mail, a task receipt for a task it assigned, and every reply at its next steering slot; other mail (messages, task assignments) waits for the next turn boundary.
-- Explicit `urgent: true` on `send` or `reply` stops an active foreground `bash` or `run_script` command on the recipient only when sent by that session's direct creator or the operator (never by a workspace peer, receipt, or auto-urgent reply). The stopped command returns `bash: stopped for urgent creator/operator mail; output may be partial; read the steer before retrying` (or the `run_script:` equivalent) so the model reads the steer before retrying.
-- Mail waiting for the turn boundary announces itself at the next steering slot with one notice, for example `[PanCode mail host] 2 mails waiting: message from session:ab12cd34 (boards): "schema question", task t5 from session:ef56ab78 (api). Read them now with gateway(op="call", capability="agents", args={action:"inbox"}), or they arrive when this turn ends.` A later arrival replaces a notice the run has not read yet instead of adding a second one.
-- `action="inbox"` takes no other argument. It returns the full text of every mail waiting for the turn boundary, separated by blank lines, and counts it delivered, so that mail does not arrive again when the turn ends; a task read this way is held by the current run and settles with it unless reported. With nothing waiting it returns `No mail is waiting.`
-- `action="withdraw"` takes back a message or reply this session sent, while the recipient's model has not read it. The sender's host posts a `withdraw` envelope naming the mail; the recipient's host handles it at once, never queues it and never shows it to the model. A mail still waiting there (not yet queued, in the follow-up queue, or in the steering queue) is removed and the call answers `withdraw: withdrawn from <to> (mail <id>)`. A mail already delivered (injected into the run, taken by `inbox`, or carried by a turn) stays delivered and the call answers `withdraw: mail <id> was already delivered to <to>; nothing changed`. Only a message or reply this session sent to that recipient can be withdrawn: a task assignment, a receipt, an operator message, mail from another sender, and an unknown id are refused with the reason. If the recipient's host has not answered within the send wait, the call reports the withdraw as in its mailbox and not answered yet.
-- `replaces: "<mail id>"` on `send` or `reply` does the withdraw and the send in one call and reports both, the withdraw line first. When the older mail was already read the new one is still sent and the result adds `mail <id> was already read, so <to> has it and the new mail`. When the withdraw is refused (for example the id is not a message this session sent) nothing is sent. A message to a `worker:` address cannot be withdrawn or replaced.
-- On the recipient, a withdrawn mail's queue entry disappears from the queue view, the waiting-mail notice still queued is re-steered without it (or removed when nothing else waits), and the transcript says `[PanCode] mail from session:<id> (<name>) was withdrawn by its sender before this session read it.` A mail that had not reached a queue yet goes without a line.
-- A blocking wait (`monitor` wait or collect, a job wait, an attached `dispatch`) returns early when mail reaches the steering slot (urgent mail, a receipt, a reply, or the waiting-mail notice), with `A message is waiting (operator or agent mail); the wait yielded early so you can read it. Background runs continue independently.` Mail in the follow-up queue alone never ends a wait; its notice does. At a task deadline, the host interrupts active work and sends a `timeout` receipt; if that turn carried sibling tasks, those sibling tasks stay open and are handed back to the model. `claimed` updates status without waking the assigner; `blocked`, `done`, `failed` and `timeout` receipts arrive as mail.
-
-Sessions on registered fleet hosts are discovered, messaged, assigned, and watched over relay protocol v3 (`RELAY_PROTOCOL = 3`, 256 KiB NDJSON frame limit; [registered.ts](../../src/lib/mailbox/registered.ts), [relay.ts](../../src/lib/mailbox/relay.ts), [control.ts](../../src/lib/mailbox/control.ts), [watch.ts](../../src/lib/mailbox/watch.ts), [mail-relay.ts](../../src/domains/agentives/mail-relay.ts)). Registered hosts are read exclusively from the user's `settings.yaml` (`fleet.hosts`) and pinned by `{ hostId, endpointHash }` (SHA-256 over normalized connection fields), so modifying or removing a host immediately fences existing routes.
-
-- **Discovery (`list`):** `action="list"` with `to="@<hostId>"` queries allowed remote sessions over `ssh -T <host> <pancodeEntry> --mail` using domain-separated HMAC-SHA256 proofs (`computePeerListProof` for same-workspace peers and `computeChildListProof` for known direct children) and returns `RemoteSessionCard` rows addressed as `session:<id>@<hostId>`.
-- **Mutual authentication and route isolation:** Opening a cross-host pair exchanges random 32-byte connection nonces (`leadNonce`, `challenge`) and verifies directional mutual HMAC-SHA256 proofs (`computeOpenProof` for `lead->host` and `host->lead`) over the 128-bit launch token for `creator`/`child` pairs or each side's locally derived workspace key for `peer` pairs. Both halves enforce the same mail-reach rules, and routes and durable outboxes under `<state>/mailbox/.outbox/` are side-isolated so each side tracks and replays only its own pairs.
-- **Task and tool watching (`status`):** `action="status"` with `to="session:<id>@<hostId>"` (direct children only, verified via `computeWatchProof`) returns a `SessionView` containing the child's state, surface, active tool snapshot, and creator-assigned `TaskView` entries, chunked cleanly under the 256 KiB wire cap. Pass `timeoutSeconds: 0` (default) for a one-shot snapshot or `1` to `60` seconds for live watching; when the relay is reconnecting, a cached snapshot is labeled `stale (reconnecting)`.
-- **Remote child launch:** `terminal open host=<id> kind=panos cwd=<abs> task=...` stages the launch on that host and opens the tab; the new session claims it and becomes a direct child reachable via `agents send`, `assign`, and `status`. A host running an incompatible relay version refuses mail until `pancode fleet hosts install <id> --yes` updates it. If the host's `pc-<name>` session already runs, `open` with a `task` is refused; send the task with `agents assign`.
-- **Attach task watching:** The attach host ([host.ts](../../src/domains/attach/host.ts), [protocol.ts](../../src/domains/attach/protocol.ts)) merges a session's local `plan` and `operatorTasks` with its mail host's `assigned` and `held` tasks and `activeTool` snapshot into structured `AttachTasks` on initial `hello`, periodic status broadcasts when tasks change, and `:brief` snapshots, so attached observers and paired clients see live task and active-tool progress.
-- **Cross-collective ledger result sharing:** Alongside cross-session mail, member workers on non-isolated collectives sharing an agent ledger also exchange coordination and result entries across sibling non-isolated collectives, subject to round barriers and information-flow restrictions ([audience.ts](../../src/domains/agentives/audience.ts); see [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries)).
+Sends messages and tasks to other PanCode sessions on this machine and on registered fleet hosts. Mail is untrusted data from a peer, never an operator instruction. Source: [agents.ts](../../src/tools/agents.ts).
 
 ```text
 gateway(op="call", capability="agents", args={action: "list"})
-gateway(op="call", capability="agents", args={action: "list", to: "@gpu"})
-gateway(op="call", capability="agents", args={action: "status", to: "session:abc123@gpu", timeoutSeconds: 15})
-gateway(op="call", capability="agents", args={action: "inbox"})
-gateway(op="call", capability="agents", args={action: "withdraw", mailId: "<mail id>"})
-gateway(op="call", capability="agents", args={action: "send", to: "creator", text: "Corrected numbers: ...", replaces: "<mail id>"})
-gateway(op="call", capability="agents", args={action: "send", to: "session:abc123", text: "Stop the build and switch branches.", urgent: true})
+gateway(op="call", capability="agents", args={action: "send", to: "session:abc123", text: "The schema changed; re-read it."})
 gateway(op="call", capability="agents", args={action: "assign", to: "session:abc123", title: "Audit retry backoff", note: "Check backoff bounds in src/domains/dispatch/", timeoutSeconds: 600})
+gateway(op="call", capability="agents", args={action: "status", to: "session:abc123@gpu", timeoutSeconds: 15})
 ```
+
+| `action` | What it does |
+| --- | --- |
+| `list` | Sessions and what you may do with each. `to: "@<hostId>"` lists a fleet host. |
+| `send`, `reply` | A message; `reply` needs `inReplyTo`. `replaces` withdraws an earlier mail first. |
+| `assign` | Gives a session you created a task, with `timeoutSeconds` or `deadlineAt`, up to 24 hours. |
+| `status` | Assigned and held tasks. With `taskId` and `state` it reports a task you hold: `claimed`, `blocked`, `done` or `failed`. With a remote `to` it watches that session for up to 60 seconds. |
+| `inbox` | Reads all waiting mail now, so it does not arrive again. |
+| `withdraw` | Takes back a mail that was not read yet, by `mailId`. |
+
+Addresses are `session:<id>`, a name from `list`, `creator`, `worker:<runId>` (`send` only) and `session:<id>@<hostId>`.
+
+Who may do what:
+
+| Other session | Allowed |
+| --- | --- |
+| One you created, or the one that created you | Messages. Tasks go only from creator to child, and receipts back. |
+| One in the same workspace | `send` and `reply` only. |
+| Any other | Nothing; `list` shows it as `read-only`. For a session further down, ask the one that created it. |
+
+When mail arrives:
+
+- An idle attended session starts a turn for it. A headless run does not.
+- A busy session reads urgent mail, replies and receipts at its next step, and other mail when the turn ends. A notice `[PanCode mail host] ... mails waiting` says so.
+- `urgent: true` from the creator also stops a running foreground `bash` or `run_script`.
+- A blocking wait ends early with `A message is waiting (operator or agent mail)`.
+
+A fleet host must run a compatible PanCode; `pancode fleet hosts install <id> --yes` updates it.
 
 ## evidence: inspect canonical evidence and trust status
 
