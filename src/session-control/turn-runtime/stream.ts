@@ -9,7 +9,12 @@
 import { performance } from "node:perf_hooks";
 
 import { trackCallFetch } from "../../core/call-failure.js";
+import {
+	gitCommitAttributionEnabled,
+	withManagedGitCommitAttributionEnvironment,
+} from "../../core/git-commit-attribution.js";
 import { applyModelAdmission, type ModelAdmissionEvent } from "../../core/model-admission.js";
+import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { telemetryCaptures } from "../../core/telemetry/producer.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
@@ -32,7 +37,7 @@ import {
 } from "../../engine/provider-payload.js";
 import { isStreamProgressEvent } from "../../engine/stream-idle.js";
 import type { AgentMessage } from "../../engine/types.js";
-import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
+import { terminalFailureFromAssistantMessage, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import { prefixBlocksOf, prefixSince } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
 import type { CallTelemetry } from "./calls.js";
@@ -90,6 +95,18 @@ export function finalizeAttempt(
 
 /** The send takes a few milliseconds and several turns of the event loop; no model answers sooner than this. */
 const PREFIX_CAPTURE_DELAY_MS = 25;
+
+let commandReady = false;
+
+/** The first command of a process stands still for what git says of the repository; it is asked while the model thinks. */
+function readyForCommand(): void {
+	try {
+		const enabled = gitCommitAttributionEnabled(process.env);
+		withManagedGitCommitAttributionEnvironment(buildSafeToolEnv(), { enabled });
+	} catch {
+		// The command asks for itself.
+	}
+}
 
 type TranscriptStreamFn = NonNullable<NonNullable<Parameters<TurnRuntimeDeps["createAgent"]>[0]>["transcriptStreamFn"]>;
 
@@ -221,6 +238,10 @@ export function createTranscriptStream(
 					},
 				};
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
+				if (!commandReady && toolNamesFromAgentState(scope.localRuntime.agent.state.tools).includes(ToolNames.Bash)) {
+					commandReady = true;
+					setTimeout(readyForCommand, PREFIX_CAPTURE_DELAY_MS).unref();
+				}
 				if (attempt) {
 					const generation = context.cacheGeneration?.() ?? 0;
 					// Settlement owns baseline invalidation; send only needs to exclude reasons from the old generation.
