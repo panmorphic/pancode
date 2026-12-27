@@ -527,11 +527,18 @@ export function mcpCommandOutput(
 		}
 		if (verb === "trust") {
 			const read = readCommand(leafSpec(mcpLeaves, "mcp trust"), args, HELP, streams);
-			return typeof read === "number" ? refused(read) : mcpTrustOutput(read.positional[0], read.flags, options);
+			if (typeof read === "number") return refused(read);
+			// A surface or a skill has an approval of its own, so its words never approve the launch.
+			const { surface, skill, hash } = read.flags;
+			if (surface || skill !== undefined || hash !== undefined)
+				return failed(2, "mcp trust: --surface, --skill and --hash do not approve the launch");
+			return mcpTrustOutput(read.positional[0], read.flags, options);
 		}
 		if (verb === "untrust") {
 			const read = readCommand(leafSpec(mcpLeaves, "mcp untrust"), args, HELP, streams);
-			return typeof read === "number" ? refused(read) : mcpUntrustOutput(read.positional[0], options);
+			if (typeof read === "number") return refused(read);
+			if (read.flags.skill !== undefined) return failed(2, "mcp untrust: --skill does not withdraw the launch");
+			return mcpUntrustOutput(read.positional[0], options);
 		}
 		const read = readCommand(leafSpec(mcpLeaves, "mcp list"), args, HELP, streams);
 		return typeof read === "number" ? refused(read) : mcpListOutput(options, new Map(), live);
