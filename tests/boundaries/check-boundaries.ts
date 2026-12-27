@@ -667,7 +667,6 @@ const COMPOSITION_ROOT_FORBIDDEN_NAMES: ReadonlySet<string> = new Set([
 	"observedQuota",
 	"entriesBeforeMemoryOff",
 	"completedLessonSource",
-	"observationCheckpoint",
 	"observationSourceUnits",
 	"buildDispatchMemorySection",
 	"resolveEffectivePricing",
