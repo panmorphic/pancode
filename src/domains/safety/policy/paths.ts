@@ -15,7 +15,7 @@ import {
 	OPERATOR_PATH_POLICY,
 } from "../default-path-policy.js";
 import type { CompiledPathPolicy, PathPolicyInput } from "../path-policy.js";
-import { compilePathPolicy } from "../path-policy.js";
+import { compilePathPolicy, linksMoved } from "../path-policy.js";
 import { pancodeSkillsRootPaths } from "../policy-bash-paths.js";
 import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
 import { workspaceTrustDirectory } from "../workspace-trust.js";
@@ -26,17 +26,13 @@ export interface EnginePathPolicies {
 	operatorDeletePolicy(): CompiledPathPolicy;
 	operatorPolicy(): CompiledPathPolicy;
 	operatorZeroAccessPolicy(): CompiledPathPolicy;
-	refreshConfigSecrets(): void;
+	refresh(listed?: boolean): void;
 }
 
 // Bash-read scanning tests argument tokens against zero-access entries only:
 // read-only paths stay readable from bash by design, secrets do not.
 function zeroAccessOf(policy: CompiledPathPolicy): CompiledPathPolicy {
-	return {
-		root: policy.root,
-		entries: policy.entries.filter((entry) => entry.kind === "zeroAccessPaths"),
-		diagnostics: [],
-	};
+	return { ...policy, entries: policy.entries.filter((entry) => entry.kind === "zeroAccessPaths"), diagnostics: [] };
 }
 
 export function createEnginePathPolicies(
@@ -91,16 +87,20 @@ export function createEnginePathPolicies(
 	};
 	let zeroAccessPolicy = zeroAccessOf(pathPolicy);
 	/**
-	 * settings.yaml, mcp.yaml and the build-tool settings turn secret when the operator adds a header target, a server
-	 * token or a repository password mid-session, so a call that can read checks them again. A write or edit skips it: its fs calls are pinned (admission-fs-ops).
+	 * Every judgement starts here, because two things change under the compiled rules mid-session: a link on the way to
+	 * an entry is moved, and settings.yaml, mcp.yaml or a build-tool settings file turns secret when the operator adds a
+	 * header target, a server token or a repository password. A name `listed` by a call is judged after that call, once
+	 * for each name, so it asks only about the links already known.
 	 */
-	const refreshConfigSecrets = (): void => {
+	const refresh = (listed = false): void => {
 		const next = conditionalSecretPaths();
-		if (next === configSecrets) return;
+		if (next === configSecrets && !linksMoved(pathPolicy, !listed)) return;
 		configSecrets = next;
 		pathPolicy = compileEnginePathPolicy(DEFAULT_DAMAGE_CONTROL_PATH_POLICY);
 		zeroAccessPolicy = zeroAccessOf(pathPolicy);
 		operatorDeletePathPolicy = null;
+		operatorPathPolicy = null;
+		operatorZeroAccess = null;
 	};
 	/**
 	 * Operator-authored path rules (#407): the entries of a trusted
@@ -141,6 +141,6 @@ export function createEnginePathPolicies(
 		operatorDeletePolicy,
 		operatorPolicy,
 		operatorZeroAccessPolicy,
-		refreshConfigSecrets,
+		refresh,
 	};
 }
