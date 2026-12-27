@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
-import {
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	utimesSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it, type TestContext } from "node:test";
@@ -24,7 +15,7 @@ import type { BackgroundStepDecision, BackgroundStepFacts } from "../../src/doma
 import { decideBackgroundStep } from "../../src/domains/memory/background-budget.js";
 import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
-import { retainCompletedTask, retentionPath } from "../../src/domains/memory/completion-retention.js";
+import { retainCompletedTask } from "../../src/domains/memory/completion-retention.js";
 import { foldRecallUseRecords, type RecallUseEntry } from "../../src/domains/memory/delivery-ledger.js";
 import { distillCluster, nextDistillCluster } from "../../src/domains/memory/distill.js";
 import {
@@ -49,7 +40,12 @@ import {
 } from "../../src/domains/memory/guardian-gate.js";
 import { createHistoryMiner } from "../../src/domains/memory/history-miner.js";
 import type { HistoryReviewSlice } from "../../src/domains/memory/history-review.js";
-import { completedLessonSource, createHistoryReviewSource } from "../../src/domains/memory/history-review.js";
+import {
+	completedLessonSource,
+	createHistoryReviewSource,
+	dueTasks,
+	queueDueTask,
+} from "../../src/domains/memory/history-review.js";
 import { createMemoryInterventionRegistration } from "../../src/domains/memory/intervention.js";
 import { MemoryLessonFeedback } from "../../src/domains/memory/lesson-feedback.js";
 import { writeAgentNote } from "../../src/domains/memory/notes.js";
@@ -813,7 +809,7 @@ describe("memory guardian gate", () => {
 });
 
 describe("memory observations", () => {
-	it("admits a smaller compaction offer only when it fits the summarizer", () => {
+	it("names the fold path and journals nothing for an empty settlement", () => {
 		const memory = (raw: unknown) => {
 			const result = validateSettings({ version: 2, context: { memory: raw } });
 			deepStrictEqual(result.issues, []);
@@ -2674,7 +2670,6 @@ describe("memory forget primitive (M1)", () => {
 
 		mkdirSync(join(repo, "src"));
 		writeFileSync(join(repo, "src/config.ts"), "export const x = loadLayeredSettings(cwd);\n");
-		const scope = { sessionId: "s1", branchAnchorTurnId: null };
 		const source = {
 			revision: "r1",
 			refs: [],
@@ -2683,39 +2678,19 @@ describe("memory forget primitive (M1)", () => {
 			observedReads: new Map([["src/config.ts", ["loadLayeredSettings(cwd)"]]]),
 			commandRuns: [],
 		};
-		const at = "2026-12-10T00:00:00.000Z";
-		const candidate = {
-			id: "tm-k-1",
-			kind: "knowledge",
-			durable: true,
-			content: lesson,
-			createdAt: at,
-			lastTouchedAt: at,
-			injectionCount: 0,
-			evidenceSource: { path: "src/config.ts", quote: "loadLayeredSettings(cwd)" },
-		};
-		mkdirSync(join(stateDir, "memory", "retention"), { recursive: true });
-		writeFileSync(
-			retentionPath(stateDir, scope, source),
-			JSON.stringify({
-				version: 1,
-				phase: "pending",
-				reason: "store-error",
-				extracted: 1,
-				retained: [],
-				attempts: 2,
-				revision: "r1",
-				candidates: [candidate],
-			}),
-		);
+		queueDueTask(stateDir, repo, "s1", source);
 		const settled = await retainCompletedTask({
 			stateDir,
 			dataDir,
 			cwd: repo,
-			scope,
+			sessionId: "s1",
 			source,
 			bank: new TaskMemoryBank(),
-			client: { complete: async () => ({ text: "<operations>[]</operations>\n<no_intervention/>" }) },
+			client: {
+				complete: async () => ({
+					text: `<operations>${JSON.stringify([{ op: "save_lesson", content: lesson, source: "src/config.ts", quote: "loadLayeredSettings(cwd)" }])}</operations>\n<no_intervention/>`,
+				}),
+			},
 			maxTokens: 300,
 			timeoutMs: 5000,
 			signal: new AbortController().signal,
@@ -2832,8 +2807,7 @@ describe("memory tiers (M3)", () => {
 		strictEqual(regA.sideArmCount(), 1);
 		runtimeA.dispose();
 		strictEqual(callsA, 0, "dispose queues the task without a model call");
-		const markers = readdirSync(join(stateDir, "memory", "retention")).filter((name) => name.endsWith(".json"));
-		strictEqual(markers.length, 1);
+		strictEqual(dueTasks(stateDir, repo, undefined).length, 1);
 
 		const purposes: string[] = [];
 		const clientB = {
@@ -2861,7 +2835,7 @@ describe("memory tiers (M3)", () => {
 			currentSession: () => ({ id: "s-attended", cwd: repo }),
 			source: () => null,
 			lessonSource: () => null,
-			closedLessonSource: (sessionId) => (sessionId === "s-headless" ? { scope, source } : null),
+			closedLessonSource: (sessionId) => (sessionId === "s-headless" ? { source, root: repo } : null),
 			settings: () => runtimeSettings,
 			client: clientB,
 		});
