@@ -1207,6 +1207,7 @@ describe("safety gate boundary", () => {
 		const reason = (command: string) => protectedArtifactMutationBlockReason(artifacts, ToolNames.Bash, { command });
 		for (const command of [
 			`cat > src/probe.ts <<'EOF'\n${body}EOF`,
+			`cat > src/probe.ts <<EOF\n${body}EOF`,
 			`cat >> tests/probe.test.ts <<'EOF'\n${body}EOF\nnode --version`,
 			`tee src/probe.ts > /dev/null <<'EOF'\n${body}EOF`,
 			"git add -A && git commit -q -F - <<'EOF'\nfix: map a > [5]) to b\nEOF",
@@ -1219,7 +1220,6 @@ describe("safety gate boundary", () => {
 		const gone = `rm -rf ${[".plan", "ning"].join("")}`;
 		for (const command of [
 			`cat > ${[".plan", "ning"].join("")}/interactions/x <<'EOF'\nhello\nEOF`,
-			`cat > src/probe.ts <<EOF\n${body}EOF`,
 			`cat > run.sh <<'EOF'\n${gone}\nEOF\nbash run.sh`,
 			`cat > a.txt <<'EOF'\n${gone}\nEOF\nbash a.t*`,
 			`cat > a.txt <<'EOF'\n${gone}\nEOF\nnpm test`,
