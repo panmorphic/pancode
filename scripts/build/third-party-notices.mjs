@@ -29,7 +29,11 @@ const OUTPUT = "THIRD-PARTY-NOTICES.md";
 const GUI = join(root, "apps/pancode-gui");
 
 /** Packages that ship no license file of their own; the text PanCode keeps for them. */
-const LICENSE_FALLBACKS = new Map([["@earendil-works/pi-tui", "src/engine/notices/pi-tui-LICENSE"]]);
+const LICENSE_FALLBACKS = new Map(
+	["pi-tui", "pi-ai", "pi-schema"].map((name) => [`@earendil-works/${name}`, "src/engine/notices/pi-tui-LICENSE"]),
+);
+/** A directory some packages keep the licenses of code they copied in. */
+const COPIED_CODE_NOTICES = "THIRD_PARTY_NOTICES";
 
 /** Font files the GUI client serves from apps/pancode-gui/client/public/fonts, with the license each one carries. */
 const VENDORED_FONTS = [
@@ -135,9 +139,10 @@ function bundledPackageDirs(base, metafile) {
 }
 
 async function nodeBundlePackages() {
-	const { default: config } = await tsImport(
-		pathToFileURL(join(root, "scripts", "build", "tsup.config.ts")).href,
-		import.meta.url,
+	const [{ default: config }, { piAiBundlePlugin }] = await Promise.all(
+		["tsup.config.ts", "pi-ai-bundle.ts"].map((name) =>
+			tsImport(pathToFileURL(join(root, "scripts", "build", name)).href, import.meta.url),
+		),
 	);
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	const external = [
@@ -161,7 +166,7 @@ async function nodeBundlePackages() {
 		write: false,
 		metafile: true,
 		logLevel: "silent",
-		plugins: [externalsPlugin(external, config.noExternal ?? [])],
+		plugins: [externalsPlugin(external, config.noExternal ?? []), piAiBundlePlugin()],
 	});
 	return bundledPackageDirs(root, result.metafile);
 }
@@ -264,6 +269,12 @@ function describePackage(dir, surface) {
 		const readme = readdirSync(dir).find((name) => /^readme(?:\.md)?$/iu.test(name));
 		const section = readme ? readmeLicenseSection(readText(join(dir, readme))) : undefined;
 		if (section) documents.push({ name: `${readme} (License section)`, text: section });
+	}
+	const copied = join(dir, COPIED_CODE_NOTICES);
+	if (existsSync(copied) && statSync(copied).isDirectory()) {
+		for (const name of readdirSync(copied).sort()) {
+			documents.push({ name: `${COPIED_CODE_NOTICES}/${name}`, text: readText(join(copied, name)) });
+		}
 	}
 	return {
 		key: `${pkg.name}@${pkg.version}`,

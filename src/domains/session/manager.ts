@@ -217,7 +217,8 @@ export function appendTurn(state: SessionManagerState, input: TurnInput, onAppen
 	};
 	state.writer.appendEntry(entry, {
 		onAppend: (observation) => {
-			state.entriesIndex?.noteAppend(observation, entry);
+			const kept = state.entriesIndex?.noteAppend(observation, entry);
+			if (kept?.kind === "message") record.payload = kept.payload;
 			onAppend?.();
 		},
 	});

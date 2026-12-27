@@ -9,7 +9,7 @@ import { missingRuntimeComponent, type RuntimeComponentId, runtimeComponentInsta
  * Every surface that tells a user what to do next (first launch, `run`, `doctor`, the terminal's model
  * banner, a failed prompt and the desktop app's setup screen) reads this value and prints the fix through
  * `describeMissing`, so one condition has one sentence everywhere. Pure: callers gather the facts (settings,
- * credential presence, environment names, probe results) and pass them in, so it does no I/O and runs in
+ * credential presence, environment names, what the home recorded) and pass them in, so it does no I/O and runs in
  * the desktop app's worker too.
  */
 
@@ -18,7 +18,6 @@ interface RouteFact {
 	connection: string;
 	runtime: string;
 	model?: string;
-	url?: string;
 }
 
 export type Missing =
@@ -80,7 +79,6 @@ type SetupStatus<ConnectionDraft = unknown> =
 export interface SetupConnectionFacts {
 	id: string;
 	runtime: string;
-	url?: string;
 	defaultModel?: string;
 	/** False when the runtime is unknown or cannot drive the main agent. */
 	drivesChat: boolean;
@@ -99,8 +97,6 @@ export interface SetupConnectionFacts {
 		projectUrl?: string;
 		redeclared?: string;
 	};
-	/** The last reachability check, when one ran. */
-	probe?: { ok: true } | { ok: false; detail: string };
 	/** False when a check showed the endpoint does not offer the chat model. */
 	modelOffered?: boolean;
 	/** False when the route is known to have never answered a request. Absent means unknown, which is not a gap. */
@@ -117,7 +113,7 @@ export interface SetupFacts<ConnectionDraft = unknown> {
 /**
  * A route is chosen when the settings name a chat connection (S-42's rule); the home's existence means nothing.
  * Missing items come in the order a user has to fix them: a route that cannot drive chat, then the model,
- * the credential, the address and finally the first answer.
+ * the credential and finally the first answer.
  */
 export function setupStatus<ConnectionDraft = unknown>(
 	facts: SetupFacts<ConnectionDraft>,
@@ -132,7 +128,6 @@ export function setupStatus<ConnectionDraft = unknown>(
 		connection: connection.id,
 		runtime: connection.runtime,
 		...(model !== undefined ? { model } : {}),
-		...(connection.url !== undefined ? { url: connection.url } : {}),
 	};
 	const missing: Missing[] = [];
 	if (!connection.drivesChat) {
@@ -170,14 +165,6 @@ export function setupStatus<ConnectionDraft = unknown>(
 							? { kind: "env", connection: connection.id, variable: credential.envVariable }
 							: { kind: "credential", connection: connection.id, provider: credential.provider },
 			);
-		}
-		if (connection.probe !== undefined && !connection.probe.ok && connection.url !== undefined) {
-			missing.push({
-				kind: "unreachable",
-				connection: connection.id,
-				url: connection.url,
-				detail: connection.probe.detail,
-			});
 		}
 		if (connection.modelOffered === false && model !== undefined) {
 			missing.push({ kind: "model", connection: connection.id, model });

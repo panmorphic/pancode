@@ -77,7 +77,6 @@ function setupFactsFor(
 	const facts: SetupConnectionFacts = {
 		id: connection.id,
 		runtime: connection.runtime,
-		...(connection.url !== undefined ? { url: connection.url } : {}),
 		...(connection.defaultModel !== undefined ? { defaultModel: connection.defaultModel } : {}),
 		drivesChat: runtime?.kind === "http",
 	};
