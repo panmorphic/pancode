@@ -238,14 +238,15 @@ running as you.
 The main agent's terminal frame records safety refusals under
 safety.blockedAttempts, tool guard blocks under safety.guardBlockedAttempts,
 the asks the safety judge allowed under safety.judgeAllowedAttempts (each
-reasonCode safety-judge:allow:<rule>), and a noop flag. A run is a no-op when a block remains unresolved and no write
-succeeded, or when it ran tools and none succeeded; a run that called no tool
-is not. The main agent's own write-class calls count as writes, and so does a
-dispatch whose task worktree merged; an artifact report, bash, and other
-dispatch work do not. A later successful read or
+reasonCode safety-judge:allow:<rule>), and a noop flag. A run is a no-op when a block remains unresolved and nothing
+changed, or when it ran tools and none succeeded; a run that called no tool
+is not. A change is any successful call that may change something: a write, a
+bash command that is more than a read or a check, an extension tool not declared
+readOnly, or dispatched work that landed here; an artifact report is none. An
+extension tool's own error is a failed call, not a block. A later successful read or
 command can recover a block of the same action class. Native observation does
 not certify that a blocked execution or write requirement was fulfilled.
-Bookkeeping and reports cannot recover blocks. An unresolved blocked run with no successful write exits 1 with outcome
+Bookkeeping and reports cannot recover blocks. An unresolved blocked run that changed nothing exits 1 with outcome
 "failed" and outcomeDetail "noop".
 A successful limitation call also fails, with outcomeDetail "limitation".
 --fail-on-noop additionally fails runs whose tools all failed without a block.

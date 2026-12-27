@@ -29,6 +29,7 @@ import { workerEconomicsView } from "../../domains/dispatch/economics-view.js";
 import { resolveClaudeLaunchCredential } from "../../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../../domains/providers/catalog.js";
 import { resolveModelRuntimeCapabilitiesForModel } from "../../domains/providers/model-runtime-capabilities.js";
+import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
 import { mainGrantsUnavailable } from "../../domains/safety/worker-permit.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
@@ -37,7 +38,7 @@ import type { AgentLedgerPort } from "../../lib/worker-wire/protocol.js";
 import { WORKER_EXIT_PERMISSION_REQUIRED, type WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
 import { toolCallFacts } from "../../tools/agent-tools.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
-import { isMutatingToolCall, MUTATION_HOLD_MESSAGE, MutationHoldTracker } from "../mutation-hold.js";
+import { MUTATION_HOLD_MESSAGE, MutationHoldTracker } from "../mutation-hold.js";
 import type { AgentEvent, AgentMessage } from "../types.js";
 import {
 	WORKER_REFUSAL_REPORT_BLOCK,

@@ -19,13 +19,14 @@ import {
 import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
-import { effectiveToolCall, gatewayChainReceipts, isRefusedToolError } from "../../core/tool-surface.js";
+import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
 import { resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
 import type { SafetyBlockedAttempt, ToolCallStat } from "../../domains/dispatch/types.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
 import { CITATION_CHECK_PREFIX } from "../../domains/safety/citation-grounding.js";
+import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
 import { type RunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { formatStatedWait } from "../../domains/session/retry.js";
@@ -317,18 +318,25 @@ export function retryStatusLine(status: Extract<ChatLoopEvent, { type: "retry_st
 	return `${what}, retrying (${attempt}) at ${stampLocal(Date.now() + delayMs)}`;
 }
 
-export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopEvent): void {
+export function recordToolEnd(
+	stats: HeadlessMainAgentRunStats,
+	event: ChatLoopEvent,
+	declaredReadOnly?: (tool: string) => boolean,
+): void {
 	if (event.type === "tool_execution_start") {
 		const call = effectiveToolCall(event.toolName, event.args);
-		stats.pendingCapabilities.set(event.toolCallId, call.toolName);
-		if (callRepeatsAsRead(event.toolName, event.args, () => undefined)) stats.readingCalls.add(event.toolCallId);
+		stats.pendingCalls.set(event.toolCallId, {
+			tool: call.toolName,
+			reads: callRepeatsAsRead(event.toolName, event.args, () => undefined),
+			mayChange: isMutatingToolCall(event.toolName, event.args, declaredReadOnly),
+		});
 		if (call.toolName === ToolNames.Verify) stats.pendingVerifyCalls.set(event.toolCallId, verifyCallStart(call.args));
 		return;
 	}
 	if (event.type !== "tool_execution_end") return;
-	const tool = stats.pendingCapabilities.get(event.toolCallId) ?? event.toolName ?? "tool";
-	stats.pendingCapabilities.delete(event.toolCallId);
-	const reads = stats.readingCalls.delete(event.toolCallId);
+	const pending = stats.pendingCalls.get(event.toolCallId);
+	stats.pendingCalls.delete(event.toolCallId);
+	const tool = pending?.tool ?? event.toolName ?? "tool";
 	// A call the output limit cut off never ran: its run's one notice states it, and it is no tool error (bt-39 a).
 	if ((event as { notRun?: unknown }).notRun !== undefined) {
 		stats.pendingVerifyCalls.delete(event.toolCallId);
@@ -339,8 +347,11 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 	const children = gatewayChainReceipts(event.toolName, event.result);
 	for (const child of children) {
 		const toolCallId = `${event.toolCallId}:${child.id}`;
-		if (child.capability === ToolNames.Verify) stats.pendingVerifyCalls.set(toolCallId, verifyCallStart(child.args));
-		if (callRepeatsAsRead(child.capability, child.args, () => undefined)) stats.readingCalls.add(toolCallId);
+		recordToolEnd(
+			stats,
+			{ type: "tool_execution_start", toolCallId, toolName: child.capability, args: child.args },
+			declaredReadOnly,
+		);
 		recordToolEnd(stats, {
 			type: "tool_execution_end",
 			toolCallId,
@@ -365,22 +376,12 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		const rawDetails = (event.result as { details?: unknown } | null | undefined)?.details;
 		const withheld =
 			resultNotExecuted(event.result) === "observation_budget" || (isRecord(rawDetails) && rawDetails.unresolved === true);
-		const refusedError =
-			(outcome === "error" || (outcome === undefined && event.isError)) &&
-			isRefusedToolError({
-				toolName: tool,
-				owner: (event as { owner?: unknown }).owner,
-				details: isRecord(rawDetails) ? rawDetails : null,
-			});
-		if (outcome === "blocked" || refusedError) stat.blocked += 1;
-		else if (outcome === "error") stat.errors += 1;
-		else if ((outcome === "ok" || (outcome === undefined && !event.isError)) && withheld)
-			stat.withheld = (stat.withheld ?? 0) + 1;
-		else if (outcome === "ok") stat.ok += 1;
-		else if (outcome === undefined) {
-			if (event.isError) stat.errors += 1;
-			else stat.ok += 1;
-		}
+		const failed = outcome === "error" || (outcome === undefined && event.isError);
+		// PanCode's own gates refuse a `finish`; any other tool's error, an extension's included, is a failed call.
+		if (outcome === "blocked" || (failed && tool === ToolNames.Finish)) stat.blocked += 1;
+		else if (failed) stat.errors += 1;
+		else if (withheld) stat.withheld = (stat.withheld ?? 0) + 1;
+		else stat.ok += 1;
 		stats.toolStats.set(tool, stat);
 		if (tool === ToolNames.Limitation && stat.ok > okBefore && recordedLimitationReason(event.result) !== "no-runner")
 			stats.incompleteLimitations += 1;
@@ -493,12 +494,12 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 	// answer, not a change, so a write or command the model tried is no unmet
 	// part of the task. The refusal stays in the run's blocked attempts.
 	const readOnlyCeiling = detail.reasonCode === "task:read_only" || detail.denial?.code === "task:read_only";
-	const effectiveAction = reads ? "read" : action;
+	const effectiveAction = pending?.reads === true ? "read" : action;
 	if (outcome === "blocked" || decision === "blocked") {
 		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(effectiveAction);
 	} else if (outcome === "ok" || (outcome === undefined && !event.isError)) {
-		// A read-only command reads, a check is the validation itself, and an artifact writes a report/plan/review rather than a workspace change.
-		if (!terminating && !isArtifact && !reads && tool !== ToolNames.Verify && MAIN_MUTATING_CLASSES.has(action))
+		// An artifact writes a report/plan/review rather than a workspace change.
+		if (!terminating && !isArtifact && pending?.mayChange === true && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
 		const plane =
 			typeof capability === "string" && Object.hasOwn(BUILTIN_TOOLS, capability)

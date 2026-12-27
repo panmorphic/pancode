@@ -104,6 +104,8 @@ export interface HeadlessMainAgentOptions {
 	scratchRoots?: ReadonlyArray<string>;
 	/** Told the run's one git helper answer and the workspace it was read at, so the host's finish contract reuses it. */
 	onRunGitHelpers?: (workspaceRoot: string, gitHelpers: boolean) => void;
+	/** Whether the named tool is declared read-only, so its success is no change. */
+	declaredReadOnly?: (tool: string) => boolean;
 	/**
 	 * The dispatch ledger. When present, the run waits for the workers it
 	 * dispatched before sealing and fails when one did not deliver (D3, D6b).
@@ -211,9 +213,11 @@ export interface HeadlessMainAgentResult {
 export interface HeadlessMainAgentRunStats {
 	toolRounds: ToolRoundRecord[];
 	toolStats: Map<string, ToolCallStat>;
-	pendingCapabilities: Map<string, string>;
-	/** In-flight calls the loop guard reads as reads (`callRepeatsAsRead`), such as a read-only shell command (C-37). */
-	readingCalls: Set<string>;
+	/**
+	 * In-flight calls: the tool each runs, whether the loop guard reads it as a read (`callRepeatsAsRead`), such as a
+	 * read-only shell command (C-37), and whether it may change something (`isMutatingToolCall`).
+	 */
+	pendingCalls: Map<string, { tool: string; reads: boolean; mayChange: boolean }>;
 	pendingVerifyCalls: Map<string, VerifyCallStart>;
 	verifyCalls: VerifyCallOutcome[];
 	/** The run's workspace mutations, so a check is judged against the tree it ran on (bt-27c). */
@@ -246,7 +250,7 @@ export interface HeadlessMainAgentRunStats {
 	mergedTaskWorktrees: number;
 	/** Paths dispatched runs placed in this checkout were observed to change, whatever each run's outcome. */
 	delegatedChangedPaths: Set<string>;
-	/** A call of a state-changing class succeeded, the main run's side of a worker's tool activity (C-37). */
+	/** A call that may change something succeeded, the main run's side of a worker's tool activity (C-37). */
 	mutatingSucceeded: boolean;
 	/** The run's `--read-only` scope: it can change nothing, so it owes no validation for a change (C-37). */
 	readOnly: boolean;

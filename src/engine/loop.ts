@@ -28,9 +28,10 @@ import {
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import { resolvePancodeDirs } from "../core/xdg.js";
+import { isMutatingToolCall } from "../domains/safety/mutating-call.js";
 import { pancodeClientIdentity } from "./client-identity.js";
 import { toolDeclaration, toolStateChanges } from "./live-declarations.js";
-import { isMutatingToolCall, MutationHoldTracker } from "./mutation-hold.js";
+import { MutationHoldTracker } from "./mutation-hold.js";
 import { explainStringArgument } from "./tool-argument-refusal.js";
 import type {
 	AgentContext,

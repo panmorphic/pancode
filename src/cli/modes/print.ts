@@ -141,8 +141,7 @@ function createInitialHeadlessStats(options: HeadlessMainAgentOptions): Headless
 	return {
 		toolRounds: [],
 		toolStats: new Map<string, ToolCallStat>(),
-		pendingCapabilities: new Map(),
-		readingCalls: new Set(),
+		pendingCalls: new Map(),
 		pendingVerifyCalls: new Map(),
 		verifyCalls: [],
 		runEffects: headlessRunEffects(options),
@@ -375,7 +374,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			unreportedUsage = event.text;
 		recordRunEffect(runStats.runEffects, event);
 		const asksBefore = runStats.decisions.permissionRequested;
-		recordToolEnd(runStats, event);
+		recordToolEnd(runStats, event, options.declaredReadOnly);
 		// `--on-permission fail`: the first refused ask stops the turn once that call settles (SPEC 6.4).
 		if (
 			options.onPermission === "fail" &&
