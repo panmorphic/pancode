@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
-import {
-	chmodSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	utimesSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it, type TestContext } from "node:test";
@@ -25,8 +15,7 @@ import type { BackgroundStepDecision, BackgroundStepFacts } from "../../src/doma
 import { decideBackgroundStep } from "../../src/domains/memory/background-budget.js";
 import { createBackgroundMemoryRouting } from "../../src/domains/memory/background-route.js";
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
-import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
-import { retainCompletedTask, retentionPath } from "../../src/domains/memory/completion-retention.js";
+import { retainCompletedTask } from "../../src/domains/memory/completion-retention.js";
 import { foldRecallUseRecords, type RecallUseEntry } from "../../src/domains/memory/delivery-ledger.js";
 import { distillCluster, nextDistillCluster } from "../../src/domains/memory/distill.js";
 import {
@@ -51,11 +40,15 @@ import {
 } from "../../src/domains/memory/guardian-gate.js";
 import { createHistoryMiner } from "../../src/domains/memory/history-miner.js";
 import type { HistoryReviewSlice } from "../../src/domains/memory/history-review.js";
-import { completedLessonSource, createHistoryReviewSource } from "../../src/domains/memory/history-review.js";
+import {
+	completedLessonSource,
+	createHistoryReviewSource,
+	dueTasks,
+	queueDueTask,
+} from "../../src/domains/memory/history-review.js";
 import { createMemoryInterventionRegistration } from "../../src/domains/memory/intervention.js";
 import { MemoryLessonFeedback } from "../../src/domains/memory/lesson-feedback.js";
 import { writeAgentNote } from "../../src/domains/memory/notes.js";
-import { pruneOrphanedObservations } from "../../src/domains/memory/observation-store.js";
 import {
 	approveMemoryRecord,
 	canonicalMemoryRepositoryIdentity,
@@ -126,10 +119,6 @@ import { createBackgroundCallTracker } from "../../src/interactive/background-ca
 import { memoryRouteJson, redactForMemoryRoute } from "../../src/lib/secrets/memory-route.js";
 import { createRedactionTally, headForRedaction, redactSecretsText } from "../../src/lib/secrets/redact.js";
 import { RedactedStringProjection } from "../../src/lib/secrets/redaction.js";
-import {
-	DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT,
-	RESOLVED_DISPATCH_PLAN_ARGUMENT,
-} from "../../src/tools/dispatch-plan.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 function messageEntry(turnId: string, role: string, payload: unknown): SessionEntry {
@@ -820,7 +809,7 @@ describe("memory guardian gate", () => {
 });
 
 describe("memory observations", () => {
-	it("admits a smaller compaction offer only when it fits the summarizer", () => {
+	it("names the fold path and journals nothing for an empty settlement", () => {
 		const memory = (raw: unknown) => {
 			const result = validateSettings({ version: 2, context: { memory: raw } });
 			deepStrictEqual(result.issues, []);
@@ -874,39 +863,7 @@ describe("memory observations", () => {
 
 		const runtime = new MemoryRuntime();
 		const registration = runtime.createIntervention({});
-		const fitDeclines: Array<[unknown, string | null | undefined]> = [];
-		const stopObs = telemetryHub().subscribe("memory.observation_recorded", (p, ctx) => {
-			if (p.event === "offer-declined" && ctx?.sessionId === "sess-offer")
-				fitDeclines.push([p.facts.reason, ctx.sessionId]);
-		});
 		try {
-			const fitSlice = [messageEntry("f1", "assistant", { text: "detail ".repeat(8000), stopReason: "stop" })];
-			const runFit = (text: string) => {
-				const f = { memoryOffer: null as unknown, usage: null as unknown };
-				const input = {
-					entries: fitSlice,
-					model: { contextWindow: 100_000, api: "copilot-sdk" },
-					telemetry: { origin: { id: "sess-offer" } },
-					offerMemory: () => ({ text, isCurrent: () => true, receipt: {} }),
-				};
-				const out = createFoldOffers(
-					{
-						input,
-						entries: fitSlice,
-						systemPrompt: "s",
-						skeletons: new Map(),
-						maxTokens: 128_000,
-						summaryRoom: 6764,
-						firstKept: null,
-					} as never,
-					f as never,
-				).represent(fitSlice, fitSlice, [], false);
-				return [f.memoryOffer !== null, out] as const;
-			};
-			const [accepted, out] = runFit("compact note");
-			ok(accepted && out.includes("compact note"));
-			strictEqual(runFit("oversized ".repeat(22_000))[0], false);
-			deepStrictEqual(fitDeclines, [["no-fit", "sess-offer"]]);
 			// C-32: a final settlement with nothing decided journals no reminder-outcomes row.
 			const recorded: string[] = [];
 			const stop = telemetryHub().subscribe("memory.observation_recorded", (payload) => {
@@ -919,42 +876,7 @@ describe("memory observations", () => {
 				[],
 			);
 		} finally {
-			stopObs();
 			runtime.dispose();
-		}
-	});
-
-	it("the daily sweep removes the observations of deleted sessions only, and nothing when sessions cannot be listed (C-35)", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "memory-observation-orphans-"));
-		try {
-			const observations = join(dir, "memory", "observations");
-			mkdirSync(join(dir, "sessions", "project", "kept"), { recursive: true });
-			for (const id of ["kept", "gone"]) {
-				mkdirSync(join(observations, id), { recursive: true });
-				writeFileSync(join(observations, id, "batch.json"), "{}");
-			}
-			// A sweep stopped while it lists the sessions has no full index, so nothing goes.
-			let looks = 0;
-			strictEqual(await pruneOrphanedObservations(dir, () => ++looks > 1), 0);
-			deepStrictEqual(readdirSync(observations).sort(), ["gone", "kept"]);
-			// A workspace that cannot be listed may hold any candidate's session: nothing goes.
-			const locked = join(dir, "sessions", "locked");
-			mkdirSync(join(locked, "hidden"), { recursive: true });
-			mkdirSync(join(observations, "hidden"), { recursive: true });
-			chmodSync(locked, 0o000);
-			try {
-				strictEqual(await pruneOrphanedObservations(dir), 0);
-			} finally {
-				chmodSync(locked, 0o700);
-			}
-			deepStrictEqual(readdirSync(observations).sort(), ["gone", "hidden", "kept"]);
-			strictEqual(await pruneOrphanedObservations(dir), 1);
-			deepStrictEqual(readdirSync(observations).sort(), ["hidden", "kept"], "a recorded session keeps its observations");
-			rmSync(join(dir, "sessions"), { recursive: true });
-			strictEqual(await pruneOrphanedObservations(dir), 0);
-			deepStrictEqual(readdirSync(observations).sort(), ["hidden", "kept"]);
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });
@@ -1558,7 +1480,7 @@ describe("memory session isolation", () => {
 		const failure = {
 			hook: "after_tool" as const,
 			toolName: "dispatch",
-			toolArgs: { action: "run", [DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]: "dispatch verify id is undeclared" },
+			toolArgs: { action: "run" },
 			metadata: { resultKind: "error", errorMessage: "dispatch verify id is undeclared" },
 		};
 		try {
@@ -1567,7 +1489,6 @@ describe("memory session isolation", () => {
 			assert.ok(first);
 			assert.match(first.content, /^dispatch \{"action":"run"\} failed 1 time; first observed at step 1:/u);
 			assert.ok(first.content.includes("dispatch verify id is undeclared"));
-			assert.ok(!first.content.includes(DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT));
 			registration.evaluate(failure);
 			const repeated = bank.snapshot().procedural;
 			assert.equal(repeated.length, 1);
@@ -1575,21 +1496,12 @@ describe("memory session isolation", () => {
 			assert.match(repeated[0]?.content ?? "", /failed 2 times; first observed at step 1/u);
 			registration.evaluate({
 				...failure,
-				toolArgs: { ...failure.toolArgs, [DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]: "different failure" },
-			});
-			assert.equal(bank.snapshot().procedural.length, 2, "readable descriptions must not merge distinct call identities");
-			registration.evaluate({
-				...failure,
-				toolArgs: {
-					action: "run",
-					task: "verify p-limit",
-					[RESOLVED_DISPATCH_PLAN_ARGUMENT]: { privatePlan: "host artifact" },
-				},
+				toolArgs: { action: "run", task: "verify p-limit" },
 				metadata: { resultKind: "ok" },
 			});
 			registration.evaluate({
 				...failure,
-				toolArgs: { [DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]: "dispatch verify id is undeclared" },
+				toolArgs: {},
 			});
 			assert.match(bank.snapshot().procedural.at(-1)?.content ?? "", /^dispatch plan preparation failed/u);
 			registration.signalLoop();
@@ -2758,7 +2670,6 @@ describe("memory forget primitive (M1)", () => {
 
 		mkdirSync(join(repo, "src"));
 		writeFileSync(join(repo, "src/config.ts"), "export const x = loadLayeredSettings(cwd);\n");
-		const scope = { sessionId: "s1", branchAnchorTurnId: null };
 		const source = {
 			revision: "r1",
 			refs: [],
@@ -2767,39 +2678,19 @@ describe("memory forget primitive (M1)", () => {
 			observedReads: new Map([["src/config.ts", ["loadLayeredSettings(cwd)"]]]),
 			commandRuns: [],
 		};
-		const at = "2026-12-10T00:00:00.000Z";
-		const candidate = {
-			id: "tm-k-1",
-			kind: "knowledge",
-			durable: true,
-			content: lesson,
-			createdAt: at,
-			lastTouchedAt: at,
-			injectionCount: 0,
-			evidenceSource: { path: "src/config.ts", quote: "loadLayeredSettings(cwd)" },
-		};
-		mkdirSync(join(stateDir, "memory", "retention"), { recursive: true });
-		writeFileSync(
-			retentionPath(stateDir, scope, source),
-			JSON.stringify({
-				version: 1,
-				phase: "pending",
-				reason: "store-error",
-				extracted: 1,
-				retained: [],
-				attempts: 2,
-				revision: "r1",
-				candidates: [candidate],
-			}),
-		);
+		queueDueTask(stateDir, repo, "s1", source);
 		const settled = await retainCompletedTask({
 			stateDir,
 			dataDir,
 			cwd: repo,
-			scope,
+			sessionId: "s1",
 			source,
 			bank: new TaskMemoryBank(),
-			client: { complete: async () => ({ text: "<operations>[]</operations>\n<no_intervention/>" }) },
+			client: {
+				complete: async () => ({
+					text: `<operations>${JSON.stringify([{ op: "save_lesson", content: lesson, source: "src/config.ts", quote: "loadLayeredSettings(cwd)" }])}</operations>\n<no_intervention/>`,
+				}),
+			},
 			maxTokens: 300,
 			timeoutMs: 5000,
 			signal: new AbortController().signal,
@@ -2916,8 +2807,7 @@ describe("memory tiers (M3)", () => {
 		strictEqual(regA.sideArmCount(), 1);
 		runtimeA.dispose();
 		strictEqual(callsA, 0, "dispose queues the task without a model call");
-		const markers = readdirSync(join(stateDir, "memory", "retention")).filter((name) => name.endsWith(".json"));
-		strictEqual(markers.length, 1);
+		strictEqual(dueTasks(stateDir, repo, undefined).length, 1);
 
 		const purposes: string[] = [];
 		const clientB = {
@@ -2945,7 +2835,7 @@ describe("memory tiers (M3)", () => {
 			currentSession: () => ({ id: "s-attended", cwd: repo }),
 			source: () => null,
 			lessonSource: () => null,
-			closedLessonSource: (sessionId) => (sessionId === "s-headless" ? { scope, source } : null),
+			closedLessonSource: (sessionId) => (sessionId === "s-headless" ? { source, root: repo } : null),
 			settings: () => runtimeSettings,
 			client: clientB,
 		});

@@ -9,7 +9,7 @@ import { Permission } from "./permissions.js";
 import { ACP_MAX_JOBS } from "./runtime.js";
 import { SessionConfig } from "./session-config.js";
 import { SessionTelemetry } from "./session-telemetry.js";
-import { AcpJob, AcpTurnMetaSchema, AcpUsageMetaSchema } from "./wire.js";
+import { AcpJob, AcpNotRun, AcpTurnMetaSchema, AcpUsageMetaSchema } from "./wire.js";
 
 const closed = { additionalProperties: false };
 const string = Type.String();
@@ -242,6 +242,8 @@ export const TimelineItem = Type.Object(
 		partialOutput: Type.Optional(Type.String({ maxLength: 32768 })),
 		/** The engine's span for a settled call (`pancode/toolTiming`), live or recorded; absent when it reported none. */
 		durationMs: Type.Optional(Type.Integer({ minimum: 0 })),
+		/** Why a settled call never ran, as the engine stamped it; absent on a call that ran. */
+		notRun: Type.Optional(AcpNotRun),
 		/** The engine's words while the safety judge holds this open call (`pancode/admission`); gone once admitted. */
 		admission: Type.Optional(Type.String({ maxLength: 128 })),
 		/**

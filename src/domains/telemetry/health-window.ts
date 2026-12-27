@@ -21,7 +21,7 @@ const ms = (nanoseconds: number) => Math.round(nanoseconds / 1e3) / 1e3;
 export function createHealthWindows(input: {
 	/** Whether a session writer is open; the first window that finds none stops the sampler. */
 	active: () => boolean;
-	/** Every journal writer this process holds open, the process journal's own included. */
+	/** Every journal writer this process holds open. */
 	writers: () => ReadonlyArray<JournalHealth>;
 	record: (data: EventPayload<"health.sampled">) => void;
 	windowMs?: number;

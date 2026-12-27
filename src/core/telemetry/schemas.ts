@@ -371,7 +371,7 @@ export const CallSettledSchema = Type.Object(
 				),
 				/**
 				 * What a main attempt sent, taken at send, so `context working-set --verify` can render the session at its
-				 * cursor and owner and compare (ContextFold CF-9, F14). Its element digests are `structure`'s, chained
+				 * cursor and compare (ContextFold CF-9, F14). Its element digests are `structure`'s, chained
 				 * through `structure.baseAttempt`. Opaque provider bytes stay out.
 				 */
 				receipt: Type.Optional(
@@ -381,6 +381,7 @@ export const CallSettledSchema = Type.Object(
 								{ hwm: Type.Union([ExistingId, Type.Null()]), leaf: Type.Union([ExistingId, Type.Null()]) },
 								closed,
 							),
+							// Nothing writes `owner` or `continuityAtMs` now; without them here, a stored call that carries one is dropped whole.
 							owner: Type.Optional(
 								Type.Object(
 									{
@@ -404,7 +405,6 @@ export const CallSettledSchema = Type.Object(
 							tail: vocabulary(["none", "synthesis_directive"]),
 							/** The adapter's reason for replaying a native checkpoint portably. */
 							fallback: Type.Optional(text),
-							/** The clock the sent history's continuity was rendered at; the verifier renders at it, not at its own. */
 							continuityAtMs: Type.Optional(count),
 							/** The fold records (evictions, recalls, checkpoints) on the path the cursor renders. */
 							records: Type.Array(ExistingId, { maxItems: 65536 }),
@@ -495,7 +495,7 @@ export const QuotaReadSchema = Type.Object(
 		/**
 		 * The local pseudonym of the provider's stable billing identity that keys a funding pool: a keyed hash under a
 		 * per-install key, never a raw account or selection id nor a rotating credential digest. Opaque here; who
-		 * derives it and how is the quota domain's. `account` above separates logins within one process journal.
+		 * derives it and how is the quota domain's. `account` above separates logins on one connection.
 		 */
 		accountPseudonym: Type.Optional(OpaqueIdSchema),
 		/**

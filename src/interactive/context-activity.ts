@@ -54,8 +54,7 @@ const MAX_TRACKED_RUNS = 8;
 function phasesFor(activity: ContextActivitySnapshot): ReadonlyArray<ContextActivityPhase> {
 	if (activity.stages?.length) return activity.stages.filter((phase) => phase !== "done");
 	if (activity.kind === "compaction") return ["compact", "summarize", "state"];
-	if (activity.kind === "context-clear" || activity.kind === "context-recall" || activity.kind === "context-recover")
-		return ["state"];
+	if (activity.kind === "context-clear" || activity.kind === "context-recall") return ["state"];
 	if (activity.kind === "context-refresh") return ["codewiki", "state"];
 	return PHASES.slice(0, -1);
 }

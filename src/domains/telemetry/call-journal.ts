@@ -28,11 +28,7 @@ import {
 	telemetrySessionDirectory,
 } from "../../core/telemetry/paths.js";
 import type { PendingTelemetry, TelemetrySink } from "../../core/telemetry/producer.js";
-import {
-	registerProcessJournalSink,
-	registerRunTelemetrySink,
-	registerTelemetrySink,
-} from "../../core/telemetry/producer.js";
+import { registerRunTelemetrySink, registerTelemetrySink } from "../../core/telemetry/producer.js";
 import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import type { SegmentScan } from "../../core/telemetry/segment.js";
 import {
@@ -560,9 +556,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 					return finish(true);
 				},
 			};
-			// The lazy process owner handles unscoped emits; explicit contexts also route during recovery (#434).
-			if ("processId" in options.context) unregister = registerProcessJournalSink(options.context.processId, journal);
-			else if (options.context.runId !== undefined) unregister = registerRunTelemetrySink(options.context.runId, journal);
+			if (options.context.runId !== undefined) unregister = registerRunTelemetrySink(options.context.runId, journal);
 			else if (options.context.sessionId !== null) unregister = registerTelemetrySink(options.context.sessionId, journal);
 			else throw new Error("telemetry journal requires a session or run owner");
 			openJournalHealth.set(hubOwner, health);

@@ -117,7 +117,6 @@ export function createTurnContextUsage(shared: TurnContextAfterMemory) {
 				revision: view.revision,
 				inputSource: view.inputSource,
 				historical: view.historical,
-				breakdownSource: view.breakdownSource,
 			};
 		},
 		contextLedger(): ContextLedger {
@@ -184,7 +183,7 @@ export function createTurnContextUsage(shared: TurnContextAfterMemory) {
 			const liveToolCount = shared.state.runtime?.agent.state.tools.length ?? 0;
 			const measured = view.historical
 				? shared.currentContextSnapshot?.sources.total === "reconciled"
-				: view.anchoredInputTokens !== null;
+				: view.inputSource === "anchored-plus-estimated-tail";
 
 			if (!shared.currentContextSnapshot) {
 				return buildContextLedger({

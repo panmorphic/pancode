@@ -11,9 +11,8 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join } from "node:path";
-import { processAlive } from "../core/process-identity.js";
+import { ownerState } from "../core/process-identity.js";
 import type { RunToolBudgetEnvelope } from "../core/run-budget-envelope.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
@@ -218,11 +217,14 @@ async function emptySnapshot(all: boolean, nowMs: number): Promise<StatusSnapsho
 function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
 	if (row.status === "stale") return "stale";
 	if (row.status === "dead") return "dead";
-	// Another host's pid cannot be probed from here; trust its recorded running status.
-	if (row.identity !== undefined && row.identity.host !== hostname()) {
-		return row.status === "running" ? "alive" : "dead";
-	}
-	return row.pid !== null && processAlive(row.pid) ? "alive" : "dead";
+	if (row.pid === null) return "dead";
+	const state =
+		row.owner === undefined
+			? "unknown"
+			: ownerState({ ...row.owner, pid: row.pid, birthToken: row.pidBirthToken ?? null });
+	// A pid that cannot be judged from here, as another host's: trust its recorded running status.
+	if (state === "unknown") return row.status === "running" ? "alive" : "dead";
+	return state === "alive" ? "alive" : "dead";
 }
 
 /**

@@ -123,7 +123,7 @@ function LiveChip({ status, working }: { status: LiveStatus; working: boolean })
 	);
 }
 
-/** The composer's Stop ends the turn that runs, so a message waiting behind a job's turn carries its own. */
+/** The composer's Cancel ends the turn that runs, so a message waiting behind a job's turn carries its own. */
 function TakeBack({ session, turnId }: { session: SessionSnapshot; turnId: string }) {
 	const { controls } = useSessionCommands();
 	const target = { id: session.id, workspaceId: session.workspaceId, title: taskTitle(session), currentTurnId: turnId };
@@ -245,9 +245,7 @@ export const ChatTurnView = memo(function ChatTurnView({
 				)}
 				<div className="chat-response__body">
 					{longRun ? (
-						<p className="chat-response__long">
-							This is a long run. PanCode is still working. Use Stop to request that the current turn ends.
-						</p>
+						<p className="chat-response__long">This is a long run. PanCode is still working. Cancel ends the current turn.</p>
 					) : null}
 					{turn.segments.length === 0 && live ? (
 						<p className="chat-response__placeholder">

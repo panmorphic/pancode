@@ -53,7 +53,6 @@ const SUBCOMMAND_KINDS: Readonly<Record<string, ContextOperation["kind"]>> = {
 	reset: "context-clear",
 	refresh: "context-refresh",
 	recall: "context-recall",
-	recover: "context-recover",
 	compact: "compaction",
 };
 

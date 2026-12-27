@@ -573,7 +573,7 @@ export function islandParts(
 	];
 	const body = [...callRows, ...(callRows.length && details.length ? [""] : []), ...details];
 	// Enter does nothing for a moment after the island opens.
-	const choices = permissionChoices(view, presentation, mainTurn).map((choice) =>
+	const choices = permissionChoices(presentation, mainTurn).map((choice) =>
 		settling && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
 	);
 	const verdict = verdictRows(theme, view, inner, desk);
@@ -652,7 +652,7 @@ export function islandBackRows(
 	const authority = workerGrantAuthority(view);
 	if (authority !== null) facts.push({ label: "authority", value: authority });
 	// The first Esc closes these terms. Only the next Esc reaches the call.
-	const choices = permissionChoices(view, presentation, mainTurn).map((choice) =>
+	const choices = permissionChoices(presentation, mainTurn).map((choice) =>
 		choice.key === "Esc" ? { ...choice, key: "Esc twice" } : choice,
 	);
 	return [

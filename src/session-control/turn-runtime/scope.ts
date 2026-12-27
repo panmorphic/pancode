@@ -182,15 +182,13 @@ export interface AgentBuildScope {
 	readonly localRuntime: AgentRuntime;
 }
 
-/** Consume any pending terminal-tool result, record its synthetic assistant turn, and acknowledge an active delivery. */
-export async function settleTerminalToolTurn(
+/** Consume any pending terminal-tool result and record its synthetic assistant turn. */
+export function settleTerminalToolTurn(
 	scope: Pick<AgentBuildScope, "rt" | "pendingTerminalToolResult">,
-): Promise<{ toolCallId: string; toolName: string } | null> {
+): { toolCallId: string; toolName: string } | null {
 	const terminal = scope.pendingTerminalToolResult;
 	scope.pendingTerminalToolResult = null;
 	if (!terminal) return null;
-	const deliveryId = scope.rt.deps.continuity?.activeDeliveryId();
-	const terminalTurnId = scope.rt.persistence.appendTerminalToolAssistantTurn(terminal, deliveryId);
-	await scope.rt.deps.continuity?.response(terminalTurnId, deliveryId);
+	scope.rt.persistence.appendTerminalToolAssistantTurn(terminal);
 	return terminal;
 }

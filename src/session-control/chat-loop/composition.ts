@@ -29,7 +29,6 @@ import { createTurnRecovery, type MovedRoute, type RetryForecast, rewriteStallAb
 import type { AssistantDeltaEvent } from "../turn-runtime/types.js";
 import type { AgentRuntime, ChatLoopCompositionState, ChatLoopConnection } from "../turn-state.js";
 import { createChatLoopTurnContext } from "./compose-context.js";
-import { createChatLoopContinuity } from "./compose-continuity.js";
 import { createChatLoopTurnRuntime } from "./compose-runtime.js";
 import {
 	explainInterruptedAssistant,
@@ -234,8 +233,6 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		getTitleSnapshot: readTitleSnapshot,
 	});
 	const context = createChatLoopTurnContext(loop, state, { hostInserts, operatorMemory, middleware });
-
-	const continuity = createChatLoopContinuity(loop, state, context);
 
 	const persistence = createTurnPersistence({
 		hostInserts,
@@ -484,7 +481,6 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 	};
 	const turnRuntime = createChatLoopTurnRuntime(loop, state, {
 		hostInserts,
-		continuity,
 		queues,
 		persistence,
 		context,
@@ -501,7 +497,6 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 	void turnRuntime.ensureLiveCapabilitiesForSelectedModel().catch(() => {});
 	return {
 		context,
-		continuity,
 		currentTurnFailure,
 		detachBoundaryReminders,
 		detachOutcomeLedger,

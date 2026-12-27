@@ -38,7 +38,7 @@ export {
 	type BuiltBriefing,
 	buildBriefing,
 } from "./fold/briefing.js";
-export type { FoldCursor, FoldOwner } from "./fold/contract.js";
+export type { FoldCursor } from "./fold/contract.js";
 export { type FoldPlannerView, foldProjection } from "./fold/pressure.js";
 export { describeHandbookFreshness } from "./handbook-ledger.js";
 export {

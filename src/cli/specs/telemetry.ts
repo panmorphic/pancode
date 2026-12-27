@@ -104,7 +104,7 @@ export const leaves = [
 		summary: "",
 		hidden: false,
 		usage:
-			"telemetry share [--session <id>]... [--run <id>]... [--process <id>]... [--repo <path>] [--since <iso>] [--until <iso>] [--live] [--profile content-free|report|structural|research] [--out <file>] [--dry-run]",
+			"telemetry share [--session <id>]... [--run <id>]... [--repo <path>] [--since <iso>] [--until <iso>] [--live] [--profile content-free|report|structural|research] [--out <file>] [--dry-run]",
 	}),
 	defineCommandSpec({
 		path: ["telemetry", "timeline"],

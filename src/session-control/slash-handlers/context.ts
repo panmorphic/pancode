@@ -57,8 +57,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "init", args: "init" }],
 		acp: {
-			subcommands: ["compact", "recall", "init", "refresh", "reset", "recover", "wiki"],
-			promptTurnSubcommands: ["recover"],
+			subcommands: ["compact", "recall", "init", "refresh", "reset", "wiki"],
 			reads: ["wiki"],
 			// Reset deletes project context files, so a ceiling refuses it.
 			sessionOnly: ["compact", "recall"],
@@ -69,7 +68,6 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			"context-view",
 			"context-board",
 			"compact",
-			"context-recover",
 			"context-recall",
 			"init",
 			"context-clear",
@@ -79,7 +77,6 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		subcommandDescriptions: {
 			board: "Show or hide the context board beside the fullscreen transcript",
 			compact: "Shrink the session context to free room",
-			recover: "Resume a paused handoff by reducing or delivering it",
 			recall: "Bring back a result evicted from context",
 			init: "Initialize project context",
 			refresh: "Refresh project context",
@@ -90,12 +87,6 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			subcommands: {
 				board: {},
 				compact: { positionals: [...COMPACT_POSITIONALS] },
-				recover: {
-					positionals: [
-						{ name: "handoffId", required: true },
-						{ name: "action", required: true, values: ["reduce", "deliver"] },
-					],
-				},
 				recall: { positionals: [...RECALL_POSITIONALS] },
 				init: {
 					flags: [
@@ -126,12 +117,6 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					return { kind: "context-board" };
 				case "compact":
 					return { kind: "compact", instructions: parsed.rest };
-				case "recover": {
-					const [handoffId, action] = parsed.positionals;
-					return handoffId && (action === "reduce" || action === "deliver")
-						? { kind: "context-recover", handoffId, action }
-						: { kind: "usage-error", command: "context", reason: "Use /context recover <handoffId> <reduce|deliver>" };
-				}
 				case "recall":
 					return { kind: "context-recall", ref: parsed.positionals[0] ?? "" };
 				case "init": {
@@ -276,10 +261,6 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				}
 				case "compact":
 					ctx.runCompact(command.instructions);
-					return;
-				case "context-recover":
-					if (ctx.runHandoffRecovery) ctx.runHandoffRecovery(command.handoffId, command.action);
-					else ctx.notice("error", "native handoff recovery is unavailable");
 					return;
 				case "context-recall":
 					if (ctx.runContextRecall) {

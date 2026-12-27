@@ -53,7 +53,6 @@ import {
 import { assessToolProseLoop, runtimeNarratesToolCalls, shouldAssessToolProse } from "../tool-prose-loop.js";
 import type { CallTelemetry } from "./calls.js";
 import { type AgentBuildScope, type SettledToolOutcome, settleTerminalToolTurn } from "./scope.js";
-import type { TurnRuntimeDeps } from "./types.js";
 import type { StallWatchdog } from "./watchdog.js";
 
 function isCollectedBatchResult(toolName: string, result: unknown): boolean {
@@ -178,12 +177,7 @@ function createCallPreparation({ rt: { deps, state } }: AgentBuildScope) {
 	};
 }
 
-export function createAgentEventHandler(
-	scope: AgentBuildScope,
-	calls: CallTelemetry,
-	watchdog: StallWatchdog,
-	handle: ReturnType<TurnRuntimeDeps["createAgent"]>,
-) {
+export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelemetry, watchdog: StallWatchdog) {
 	const { deps, state, context, persistence, middleware, middlewareToolChoice } = scope.rt;
 	const { stampCallFailure, settleModelCall, abandonModelCall, openModelCall } = calls;
 	const { clearStallTimer, armStallTimer, noteFirstOutput, firstOutputMs } = watchdog;
@@ -565,11 +559,9 @@ export function createAgentEventHandler(
 							apiMs: Math.round(Math.max(0, eventClock - scope.apiCallStartedAt)),
 						}
 					: null;
-			const correlationId = handle.requestCorrelationId(enrichedEvent.message);
 			let committed = false;
-			let persistedId: string | undefined;
 			try {
-				persistedId = persistence.appendAssistantTurn(enrichedEvent.message, timing, correlationId, undefined, () => {
+				persistence.appendAssistantTurn(enrichedEvent.message, timing, undefined, () => {
 					committed = true;
 				});
 			} finally {
@@ -583,7 +575,6 @@ export function createAgentEventHandler(
 					commitEngineConversation(deps.sessionId?.(), m.usage, ok);
 				}
 			}
-			await deps.continuity?.response(persistedId, correlationId);
 			if (!scope.currentRun()) return;
 			if (isAssistant) {
 				scope.apiCallStartedAt = null;
@@ -644,13 +635,8 @@ export function createAgentEventHandler(
 		}
 		if (enrichedEvent.type === "agent_end") {
 			clearStallTimer();
-			let terminal: { toolCallId: string; toolName: string } | null = null;
-			try {
-				if (scope.currentRun()) terminal = await settleTerminalToolTurn(scope);
-			} finally {
-				await deps.continuity?.pause();
-			}
 			if (!scope.currentRun()) return;
+			const terminal = settleTerminalToolTurn(scope);
 			context.flushReconciledSnapshot();
 			const finalAssistant = [...enrichedEvent.messages].reverse().find((message) => message.role === "assistant");
 			if (terminal !== null || finalAssistant === undefined || finalAssistant !== scope.turnEndFiredFor)

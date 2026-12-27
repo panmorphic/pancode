@@ -8,8 +8,9 @@
 import { countNoun } from "../../../../src/core/views/count-words.js";
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { STATUS_GLYPHS } from "../design/status-model.js";
+import { NOT_RUN_WORD } from "./diff-model.js";
 import { readGateway, toolNameOf } from "./gateway-model.js";
-import { notApproved, readWire, stoppedRun } from "./tool-presentation.js";
+import { readWire, stoppedRun } from "./tool-presentation.js";
 
 export type ActivityTone = "neutral" | "info" | "action" | "success" | "warning" | "error";
 
@@ -29,10 +30,8 @@ export interface ActivitySummary {
 	readonly failed: number;
 	readonly unknown: number;
 	readonly canceled: number;
-	/** Calls settled at their approval gate; they did not break, so they are not failures. */
+	/** Calls that never ran: denied, refused, or cut off. They did not break, so they are not failures. */
 	readonly declined: number;
-	/** Of `declined`, the calls the operator rejected; the rest were refused without asking. */
-	readonly rejected: number;
 	/** True when something in the group needs the operator's eyes right now. */
 	readonly attention: boolean;
 }
@@ -47,17 +46,23 @@ export function summarizeActivity(items: readonly TimelineItem[], decisions?: Ca
 	let running = 0,
 		waiting = 0,
 		queued = 0,
-		rejected = 0,
 		completed = 0,
 		failed = 0,
 		unknown = 0,
 		canceled = 0,
 		declined = 0,
 		onlyTools = true;
+	const unrun = new Map<string, number>();
 	for (const item of items) {
 		// Reasoning inside a group is context for the calls, not a step with an outcome of its own.
 		if (item.kind === "thought") continue;
 		if (item.kind !== "tool") onlyTools = false;
+		if (item.notRun !== undefined) {
+			const word = NOT_RUN_WORD[item.notRun];
+			unrun.set(word, (unrun.get(word) ?? 0) + 1);
+			declined += 1;
+			continue;
+		}
 		switch (item.status) {
 			case "in_progress": {
 				// The engine opens a call as in progress before its approval gate, so a held call is waiting, not running.
@@ -75,16 +80,11 @@ export function summarizeActivity(items: readonly TimelineItem[], decisions?: Ca
 			case "escalated":
 				waiting += 1;
 				break;
-			case "failed": {
-				// A refusal and a stopped run settle as failed calls, but neither broke.
-				const wire = readWire(item);
-				if (item.kind === "tool" && notApproved(item, wire)) {
-					declined += 1;
-					if (decisionFor(item, decisions) === "rejected") rejected += 1;
-				} else if (item.kind === "tool" && stoppedRun(item, wire)) canceled += 1;
+			case "failed":
+				// A stopped run settles as a failed call, but it did not break.
+				if (item.kind === "tool" && stoppedRun(item, readWire(item))) canceled += 1;
 				else failed += 1;
 				break;
-			}
 			case "cancelled":
 			case "rejected":
 			case "expired":
@@ -117,19 +117,14 @@ export function summarizeActivity(items: readonly TimelineItem[], decisions?: Ca
 		label = `${countNoun(unknown, noun)} with no reported outcome${completed > 0 ? ` · ${completed} completed` : ""}`;
 		tone = "warning";
 	} else {
-		const endings = (
-			[
-				[rejected, "denied"],
-				[declined - rejected, "refused"],
-				[canceled, "canceled"],
-			] as const
-		).filter(([count]) => count > 0);
+		const endings: Array<readonly [string, number]> = [...unrun];
+		if (canceled > 0) endings.push(["canceled", canceled]);
 		if (completed === 0 && endings.length > 0) {
 			// The first count carries the noun: "1 tool refused · 1 canceled".
-			label = endings.map(([count, word], index) => `${index === 0 ? countNoun(count, noun) : count} ${word}`).join(" · ");
+			label = endings.map(([word, count], index) => `${index === 0 ? countNoun(count, noun) : count} ${word}`).join(" · ");
 			tone = "neutral";
 		} else {
-			label = [`${countNoun(completed, noun)} completed`, ...endings.map(([count, word]) => `${count} ${word}`)].join(
+			label = [`${countNoun(completed, noun)} completed`, ...endings.map(([word, count]) => `${count} ${word}`)].join(
 				" · ",
 			);
 			tone = "success";
@@ -147,7 +142,6 @@ export function summarizeActivity(items: readonly TimelineItem[], decisions?: Ca
 		unknown,
 		canceled,
 		declined,
-		rejected,
 		attention: waiting > 0 || running > 0 || queued > 0 || failed > 0 || unknown > 0,
 	};
 }
@@ -186,12 +180,12 @@ export function activityGlyph(summary: ActivitySummary): string {
 /**
  * The disclosure policy. The group the turn is still working in stays open, one line per call, so the
  * operator can follow it without it opening and closing between calls; once prose follows, it folds
- * to its summary. Failures, waiting approvals and changes that were rejected or refused stay open. Once the
+ * to its summary. Failures, waiting approvals and calls that never ran stay open. Once the
  * operator has toggled a group, their choice wins forever, so `userOpen` is never reset.
  */
 export function activityOpen(userOpen: boolean | null, settled: boolean, summary: ActivitySummary): boolean {
 	if (userOpen !== null) return userOpen;
-	// A rejected or refused change keeps its proposal on screen, so its group stays open too.
+	// A change that never ran keeps its proposal on screen, so its group stays open too.
 	return !settled || summary.failed > 0 || summary.waiting > 0 || summary.declined > 0 || summary.unknown > 0;
 }
 
@@ -211,11 +205,6 @@ const DIGEST_PHRASES: Readonly<Record<string, Phrase>> = {
 	dispatch: counted("delegated", "task"),
 	finish: (count) => (count === 1 ? "declared completion" : `declared completion ${count} times`),
 	"change:done": counted("changed", "file"),
-	"change:rejected": (count) => `${countNoun(count, "change")} denied`,
-	"change:refused": (count) => `${countNoun(count, "change")} refused`,
-	"change:failed": (count) => `${countNoun(count, "change")} failed`,
-	"change:canceled": (count) => `${countNoun(count, "change")} canceled`,
-	"change:open": (count) => `${countNoun(count, "change")} in progress`,
 	unknown: (count) => `${countNoun(count, "tool")} with no reported outcome`,
 };
 /** Tools that share one phrase share one tally, so a grep and a find read "ran 2 searches", not the phrase twice. */
@@ -227,35 +216,22 @@ const DIGEST_KINDS: Readonly<Record<string, string>> = {
 	code_nav: "search",
 };
 const CHANGES = new Set(["edit", "write", "artifact"]);
-/** Kinds whose phrase counts distinct paths rather than calls, so rereading one file reads as one file. */
-const BY_PATH = new Set([
-	"read",
-	"change:done",
-	"change:rejected",
-	"change:refused",
-	"change:failed",
-	"change:canceled",
-	"change:open",
-]);
 
 /**
  * "changed 1 file" is a claim about the disk, so only a change call that completed without an error
  * earns it. Anything else says what became of the change, in the runtime's own terms. Edits and writes
  * share one phrase, so a turn that edits one file and writes another reads "changed 2 files".
  */
-function changeKey(item: TimelineItem, decisions: CallDecisions | undefined): string {
-	const wire = readWire(item);
-	if (item.status === "completed" && !wire.isError) return "change:done";
-	if (notApproved(item, wire)) return decisionFor(item, decisions) === "rejected" ? "change:rejected" : "change:refused";
-	if (item.status === "failed" || wire.isError) return "change:failed";
-	if (item.status === "cancelled") return "change:canceled";
-	return "change:open";
+function changeKey(item: TimelineItem): string {
+	const { isError } = readWire(item);
+	if (item.status === "completed" && !isError) return "change:done";
+	if (item.status === "failed" || isError) return "change:failed";
+	return item.status === "cancelled" ? "change:canceled" : "change:in progress";
 }
 
-/** A change call its approval gate settled, rejected or refused, so nothing reached the file. */
+/** A change call that never ran, so nothing reached the file. */
 export function unappliedChange(item: TimelineItem): boolean {
-	if (item.kind !== "tool" || !CHANGES.has(readGateway(item).name ?? toolNameOf(item) ?? "")) return false;
-	return notApproved(item, readWire(item));
+	return item.notRun !== undefined && CHANGES.has(readGateway(item).name ?? toolNameOf(item) ?? "");
 }
 
 /**
@@ -264,7 +240,7 @@ export function unappliedChange(item: TimelineItem): boolean {
  * that is not the call count names the calls too ("read 3 files in 1 call"), so the phrases always add up to
  * the group's tool count (gui-verify 7).
  */
-export function activityDigest(items: readonly TimelineItem[], decisions?: CallDecisions): string {
+export function activityDigest(items: readonly TimelineItem[]): string {
 	const order: string[] = [];
 	const tallies = new Map<string, { calls: number; paths: Set<string> }>();
 	for (const item of items) {
@@ -278,11 +254,13 @@ export function activityDigest(items: readonly TimelineItem[], decisions?: CallD
 				? "unknown"
 				: item.kind === "notice"
 					? "notice"
-					: CHANGES.has(title)
-						? changeKey(item, decisions)
-						: DIGEST_PHRASES[kind] === undefined
-							? "other"
-							: kind;
+					: item.notRun !== undefined
+						? `${CHANGES.has(title) ? "change" : "call"}:${NOT_RUN_WORD[item.notRun]}`
+						: CHANGES.has(title)
+							? changeKey(item)
+							: DIGEST_PHRASES[kind] === undefined
+								? "other"
+								: kind;
 		let tally = tallies.get(key);
 		if (tally === undefined) {
 			tally = { calls: 0, paths: new Set() };
@@ -299,9 +277,11 @@ export function activityDigest(items: readonly TimelineItem[], decisions?: CallD
 			if (tally === undefined) return "";
 			if (key === "notice") return `${tally.calls} ${tally.calls === 1 ? "approval step" : "approval steps"}`;
 			if (key === "other") return `used ${tally.calls} ${tally.calls === 1 ? "other tool" : "other tools"}`;
-			const count = BY_PATH.has(key) && tally.paths.size > 0 ? tally.paths.size : tally.calls;
-			const phrase = DIGEST_PHRASES[key]?.(count) ?? "";
-			return phrase.length > 0 && count !== tally.calls ? `${phrase} in ${countNoun(tally.calls, "call")}` : phrase;
+			const [noun = "", ending] = key.split(":");
+			// Reads and changes count distinct paths rather than calls, so rereading one file reads as one file.
+			const count = (noun === "read" || noun === "change") && tally.paths.size > 0 ? tally.paths.size : tally.calls;
+			const phrase = DIGEST_PHRASES[key]?.(count) ?? `${countNoun(count, noun)} ${ending}`;
+			return count !== tally.calls ? `${phrase} in ${countNoun(tally.calls, "call")}` : phrase;
 		})
 		.filter((phrase) => phrase.length > 0)
 		.join(", ");

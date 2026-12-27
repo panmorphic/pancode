@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
-import { hostname } from "node:os";
 import path from "node:path";
 import { antigravityCertificateEnv, antigravityProfile } from "../core/antigravity-profile.js";
 import type { DelegationAgentConfig } from "../core/defaults.js";
 import { makeDirectorySync } from "../core/make-directory.js";
-import { processAlive, processBirthToken, processIdentityAlive } from "../core/process-identity.js";
+import { isOwnerIdentity, type OwnerIdentity, ownerIdentity, ownerState } from "../core/process-identity.js";
 import { GENERATED_TOOL_ENV_KEYS } from "../core/tool-env-controls.js";
 import { pancodeCacheDir } from "../core/xdg.js";
 
@@ -24,12 +23,8 @@ const FORCED: Readonly<Record<string, string>> = {
 	AGY_ACP_FORCE_FILE_STORAGE: "1",
 	PYTHONUNBUFFERED: "1",
 };
-interface OwnerMarker {
+interface OwnerMarker extends OwnerIdentity {
 	version: 1;
-	host: string;
-	namespace: string;
-	pid: number;
-	birthToken: string | null;
 	childPid?: number;
 }
 
@@ -44,15 +39,6 @@ interface AntigravityLaunch {
 	discard(): void;
 	/** Waits for the orphan sweep, then removes this launch's dir. Call after the child exited. */
 	cleanup(): Promise<void>;
-}
-
-/** Inode of this process's pid namespace on Linux; null where it cannot be read, which disables the sweep. */
-function pidNamespace(): string | null {
-	try {
-		return /\[(\d+)\]/u.exec(readlinkSync("/proc/self/ns/pid"))?.[1] ?? null;
-	} catch {
-		return null;
-	}
 }
 
 /** Default launch root under PanCode's cache directory: disposable, per-user, and short for Unix sockets. */
@@ -79,17 +65,14 @@ function ownedRoot(root: string): string {
 
 function parseMarker(text: string): OwnerMarker | null {
 	try {
-		const value = JSON.parse(text) as Partial<OwnerMarker>;
+		const value = JSON.parse(text) as OwnerMarker;
 		if (
 			value.version !== 1 ||
-			typeof value.host !== "string" ||
-			typeof value.namespace !== "string" ||
-			!Number.isInteger(value.pid) ||
-			!(typeof value.birthToken === "string" || value.birthToken === null) ||
+			!isOwnerIdentity(value) ||
 			!(value.childPid === undefined || Number.isInteger(value.childPid))
 		)
 			return null;
-		return value as OwnerMarker;
+		return value;
 	} catch {
 		return null;
 	}
@@ -97,12 +80,10 @@ function parseMarker(text: string): OwnerMarker | null {
 
 /**
  * Remove launch dirs left by crashed runs (agy unpacks about 1 GB into each). A `run-*` dir goes only when its marker
- * parses, names this host and pid namespace, records the agy child, and both the PanCode owner (pid and birth token) and
- * that child are gone. Anything else, including a marker written before the child pid was recorded (a crash between
+ * parses, records the agy child, and both the PanCode owner and that child are gone. Anything else, including a marker written before the child pid was recorded (a crash between
  * spawn and recordChild could leave agy running), is left alone: a leak, never a deletion of a live dir.
  */
-async function sweepOrphans(root: string, namespace: string | null): Promise<void> {
-	if (namespace === null) return;
+async function sweepOrphans(root: string): Promise<void> {
 	let names: string[];
 	try {
 		names = await readdir(root);
@@ -116,9 +97,8 @@ async function sweepOrphans(root: string, namespace: string | null): Promise<voi
 			try {
 				if (!(await lstat(dir)).isDirectory()) return;
 				const marker = parseMarker(await readFile(path.join(dir, MARKER), "utf8"));
-				if (marker === null || marker.host !== hostname() || marker.namespace !== namespace) return;
-				if (marker.childPid === undefined || processAlive(marker.childPid)) return;
-				if (processIdentityAlive({ host: marker.host, pid: marker.pid, birthToken: marker.birthToken }) !== false) return;
+				if (marker?.childPid === undefined || ownerState(marker) !== "gone") return;
+				if (ownerState({ ...marker, pid: marker.childPid, birthToken: null }) !== "gone") return;
 				await rm(dir, { recursive: true, force: true });
 			} catch {
 				// Unreadable or vanished: leave it.
@@ -150,16 +130,9 @@ export function prepareAntigravityLaunch(
 	const { args, profileDir } = antigravityProfile(agent, env.HOME, cwd);
 	// An entry TMPDIR relocates the PanCode-owned root; the entry's directory itself is never scanned.
 	const root = ownedRoot(env.TMPDIR ? relocatedRoot(env.TMPDIR) : defaultRoot());
-	const namespace = pidNamespace();
-	const sweep = sweepOrphans(root, namespace);
+	const sweep = sweepOrphans(root);
 	const dir = mkdtempSync(path.join(root, RUN_PREFIX));
-	const marker: OwnerMarker = {
-		version: 1,
-		host: hostname(),
-		namespace: namespace ?? "unknown",
-		pid: process.pid,
-		birthToken: processBirthToken(),
-	};
+	const marker: OwnerMarker = { ...ownerIdentity(), version: 1 };
 	const writeMarker = (): void => writeFileSync(path.join(dir, MARKER), `${JSON.stringify(marker)}\n`, { mode: 0o600 });
 	const childTemp = path.join(dir, "tmp");
 	try {

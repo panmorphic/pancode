@@ -3,7 +3,7 @@
 
 import type { CacheCallBaseline } from "../../core/cache-telemetry.js";
 import { sha256Hex } from "../../core/hash.js";
-import type { LiveBudgetProducer, LiveBudgetView } from "../../domains/context/budget/live-view.js";
+import type { createLiveBudgetProducer, LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ClassifyCall } from "../../domains/context/working-set/superseded.js";
 import type { CompactResult } from "../../domains/memory/compaction/types.js";
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";
@@ -66,7 +66,7 @@ export interface TurnContextBaseScope {
 	readonly sessionWorkingContextPaths: Set<string>;
 	readonly memoryOrigin: (runtime: AgentRuntime) => string;
 	readonly classifyCall: ClassifyCall;
-	readonly budgetProducer: LiveBudgetProducer;
+	readonly budgetProducer: ReturnType<typeof createLiveBudgetProducer>;
 	readonly pendingColdReasons: Set<ExpectedColdReason>;
 	readonly pendingPolicyText: () => string | null;
 	readonly overflowPinArmed: () => boolean;
@@ -83,7 +83,6 @@ export interface TurnContextBaseScope {
 	lastUnsuccessfulBackgroundKey: string | null;
 	disposed: boolean;
 	currentContextSnapshot: ContextSnapshot | null;
-	promptDigest: { prompt: string | null; digest: string } | null;
 	// Armed by an overflow fold that fit; the next main request pins the A4 count.
 	overflowInputPin: { sessionId: string | undefined } | null;
 	reconciledAnchor: {
@@ -204,12 +203,6 @@ export interface TurnContextBaseScope {
 	noGainSummaryDigest: string | null;
 	branchAnchorTurnId: string | null;
 	navigationEpoch: number;
-	// Reduction-basis key of the last automatic attempt that produced nothing.
-	// It is the post-accounting identity, so a recalibrated anchor or a
-	// different resolved output cap clears the refusal even when the
-	// conversation, the route, and the configuration are byte-identical. The
-	// pressure policy reuses a refusal only for this exact key.
-	noUsefulCutBasisKey: string | null;
 	/** Set by `resetForSession`: the re-entered session and its last persisted measurement, until the journal reads it. */
 	resumedBudget: { sessionId: string; priorTokens: number | null } | null;
 	runExpectedColdReasons: ExpectedColdReason[];

@@ -19,7 +19,6 @@
  */
 
 import { ToolNames } from "../core/tool-names.js";
-import type { MemoryCommitScope } from "../domains/memory/commit-state.js";
 import type { CompletedLessonSource } from "../domains/memory/history-review.js";
 import { completedLessonSource } from "../domains/memory/index.js";
 import type {
@@ -101,18 +100,15 @@ function flowRestrictionsFromEntries(entries: ReadonlyArray<unknown>): FlowRestr
 export function closedSessionLessonSource(
 	ledgerText: string,
 	ledgerPath: string,
-	sessionId: string,
 	root: string,
-): { scope: MemoryCommitScope; source: CompletedLessonSource } | null {
+): CompletedLessonSource | null {
 	const read = parseSessionEntries(ledgerText, ledgerPath);
 	if (
 		read.errors.length > 0 ||
 		read.entries.some((entry) => entry.kind === "custom" && entry.customType === FLOW_RESTRICTION_ENTRY_TYPE)
 	)
 		return null;
-	const active = filterEntriesToActivePath(read.entries, undefined);
-	const source = completedLessonSource(active, root);
-	return source ? { scope: { sessionId, branchAnchorTurnId: active.at(-1)?.turnId ?? null }, source } : null;
+	return completedLessonSource(filterEntriesToActivePath(read.entries, undefined), root);
 }
 
 export function createFlowLedger(deps: {

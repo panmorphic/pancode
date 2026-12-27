@@ -127,8 +127,6 @@ interface AcpCommandRule {
 	 * an approval with no visible call to bind to is refused.
 	 */
 	promptTurn?: true;
-	/** Subcommands whose work runs as a conversation turn, as {@link promptTurn} does for a whole command. */
-	promptTurnSubcommands?: ReadonlyArray<string>;
 	/** First arguments that only read, with `""` for the bare form; the rest are refused under a ceiling. */
 	reads?: ReadonlyArray<string>;
 	/** First arguments that only stop, pause or reshape the session's own context; a ceiling admits them as reads. */
@@ -175,7 +173,6 @@ const CONTEXT_REQUIREMENTS: Record<string, keyof AcpCommandHost> = {
 	init: "runInit",
 	refresh: "runContextRefresh",
 	reset: "runContextClear",
-	recover: "runHandoffRecovery",
 	wiki: "runContextWiki",
 };
 function availableRules(host?: AcpCommandHost): ReadonlyArray<AcpCommandRule> {
@@ -295,11 +292,6 @@ function acpCommandCatalog(host?: AcpCommandHost): AcpCommandCatalog {
 			...(rule.streams !== undefined ? { streams: rule.streams } : {}),
 			...(rule.injectsUserTurn === true ? { injectsUserTurn: true as const } : {}),
 			...(rule.promptTurn === true ? { promptTurn: true as const } : {}),
-			...(rule.promptTurnSubcommands?.some((name) => rule.subcommands?.includes(name) ?? true)
-				? {
-						promptTurnSubcommands: rule.promptTurnSubcommands.filter((name) => rule.subcommands?.includes(name) ?? true),
-					}
-				: {}),
 		});
 	}
 	return { version: 1, commands };
@@ -376,8 +368,6 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 		exportTranscript?: AcpHostOperation<Parameters<SlashCommandContext["exportTranscript"]>>;
 		/** Reset generated project context; the options carry the operator's confirmation. */
 		runContextClear?: AcpHostOperation<Parameters<SlashCommandContext["runContextClear"]>>;
-		/** Resume a paused handoff; the reply waits for the turn it continues. */
-		runHandoffRecovery?: AcpHostOperation<[handoffId: string, action: "reduce" | "deliver"]>;
 		runInit?: AcpHostOperation<Parameters<SlashCommandContext["runInit"]>>;
 		/** `/reload`: the reply is the reload report. */
 		reloadClasses?: AcpHostOperation<[target: ReloadTarget]>;
@@ -912,14 +902,6 @@ function sessionCommandContext(
 			}
 			awaited("context reset", () => runContextClear(options), true);
 		},
-		...(host.runHandoffRecovery
-			? {
-					runHandoffRecovery: (handoffId: string, action: "reduce" | "deliver") => {
-						const recover = host.runHandoffRecovery;
-						if (recover) awaited("context recover", () => recover(handoffId, action), true);
-					},
-				}
-			: {}),
 		runCompact: (instructions) => {
 			const runCompact = host.runCompact;
 			if (!runCompact) {
@@ -986,8 +968,8 @@ export interface AcpCommandControl {
 	}): AcpCommandResult | Promise<AcpCommandResult>;
 	/** True when this command name submits a user turn, which a live prompt owns. */
 	injectsUserTurn(command: unknown, argv?: unknown): boolean;
-	/** True when this command, or its subcommand in `argv[0]`, must run inside a `session/prompt` turn; absent reads as false. */
-	promptTurn?(command: unknown, argv?: unknown): boolean;
+	/** True when this command must run inside a `session/prompt` turn; absent reads as false. */
+	promptTurn?(command: unknown): boolean;
 	/**
 	 * Why `limits`, a binding client or operator ceiling, refuses this command,
 	 * or null when it admits it. The ceiling bounds tool calls, so only a
@@ -1164,13 +1146,7 @@ export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
 				return null;
 			return `${label} acts outside the ceiling's tool limits; under a ceiling only reads, session controls and commands that submit a turn run`;
 		},
-		promptTurn: (command, argv) => {
-			if (typeof command !== "string") return false;
-			const rule = RULE_BY_NAME.get(command);
-			if (rule?.promptTurn === true) return true;
-			const subcommand = Array.isArray(argv) ? argv[0] : undefined;
-			return typeof subcommand === "string" && rule?.promptTurnSubcommands?.includes(subcommand) === true;
-		},
+		promptTurn: (command) => typeof command === "string" && RULE_BY_NAME.get(command)?.promptTurn === true,
 		capability: { ...ACP_COMMANDS_CAPABILITY, count: availableRules(host).length },
 		screenPrompt: (text) => screenAcpPromptLine(text, host),
 		get jobs() {

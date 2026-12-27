@@ -80,6 +80,7 @@ import {
 	ACP_SELF_SENT_META_KEY,
 	ACP_TOOL_TIMING_META_KEY,
 	type AcpAdmissionReason,
+	type AcpNotRun,
 } from "./types.js";
 import { utf8Bytes } from "./wire-text.js";
 
@@ -783,17 +784,18 @@ export function outputText(value: unknown): string {
 	}
 }
 
-function toolStatus(event: AcpEventRecord): string {
-	return toolFailed(event) ? "failed" : "completed";
-}
-
-/** The output limit cut the call off before it ran: no error, and the client is told it never ran (bt-39 a). */
-function toolNotRun(event: AcpEventRecord): string | undefined {
-	return typeof event.notRun === "string" ? event.notRun : undefined;
-}
-
-function toolFailed(event: AcpEventRecord): boolean {
-	return event.isError === true && toolNotRun(event) === undefined;
+/**
+ * Why a settled call never ran, from the facts its end event and its ledger row share; undefined for a call that ran.
+ * An `operator_approval` refusal with no `unapproved` note is one a person gave (`src/domains/safety/denial.ts`).
+ */
+export function toolNotRun(call: AcpEventRecord): AcpNotRun | undefined {
+	if (call.notRun === "output_limit") return "output_limit";
+	if (call.outcome === "blocked") {
+		const denial = isRecord(call.denial) ? call.denial : null;
+		return denial?.layer === "operator_approval" && denial.unapproved === undefined ? "denied" : "refused";
+	}
+	const details = isRecord(call.result) ? call.result.details : undefined;
+	return isRecord(details) && details.noChecksDeclared === true ? "no_checks" : undefined;
 }
 
 function eventString(event: AcpEventRecord, ...keys: string[]): string | undefined {
@@ -1314,6 +1316,9 @@ export function handleChatEvent(
 		const output = boundString(redactUrlCredentials(outputText(event.result)), ACP_MAX_CHUNK_BYTES);
 		const content = toolResultContent(output, event.result);
 		const started = active.toolCallSnapshots.get(toolCallId);
+		const notRun = toolNotRun(event);
+		// A call the output limit cut off is no error (bt-39 a).
+		const failed = event.isError === true && notRun !== "output_limit";
 		sendUpdate(
 			transport,
 			sessionId,
@@ -1323,12 +1328,12 @@ export function handleChatEvent(
 				toolCallId,
 				title: started?.title ?? boundString(redactUrlCredentials(toolName ?? "tool"), ACP_MAX_TOOL_TITLE_BYTES),
 				kind: started?.kind ?? toolKind(toolName, toolName !== undefined ? resolveActionClass?.(toolName) : undefined),
-				status: toolStatus(event),
+				status: failed ? "failed" : "completed",
 				...(content.length > 0 ? { content } : {}),
 				rawOutput: boundRawOutput({
 					result: withoutImageData(event.result),
-					isError: toolFailed(event),
-					...(toolNotRun(event) !== undefined ? { notRun: toolNotRun(event) } : {}),
+					isError: failed,
+					...(notRun !== undefined ? { notRun } : {}),
 				}),
 			},
 			withToolTiming(toolCallUpdateMeta(active.toolCallSnapshots.get(toolCallId)), event.durationMs),

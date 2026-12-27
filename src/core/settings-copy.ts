@@ -9,7 +9,7 @@
 import type { SettingsLeafPath } from "./settings-schema.js";
 
 /** Settings Center rows that are not a settings path but still carry copy. */
-export type SettingsCopyRowId = "safetyNet" | "connections[].data";
+export type SettingsCopyRowId = "connections[].data";
 
 export interface SettingCopy {
 	label: string;
@@ -18,8 +18,6 @@ export interface SettingCopy {
 	help?: string;
 	/** Per-value meaning, surfaced for the current value of a choice. */
 	values?: Readonly<Record<string, string>>;
-	/** What the guided /settings row says where it fronts a raw collection with copy of its own. */
-	row?: { label: string; description: string };
 }
 
 export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsCopyRowId, SettingCopy>>> = {
@@ -1120,7 +1118,6 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Custom agent definitions",
 		description:
 			"Add an external coding agent with its launch command and options as JSON. The command runs when you connect, so choose agents you trust. Use Available agents for guided setup.",
-		row: { label: "Available agents", description: "Other coding agents you can call through /run." },
 	},
 	"integrations.externalAgents.defaults.connectTimeoutMs": {
 		label: "Time for agent to connect",
@@ -1204,8 +1201,8 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		help:
 			"Role trailers are added only when PanCode has trusted evidence for that role. Disabling leaves subsequent commit messages entirely unchanged.",
 		values: {
-			enabled: "add only the PanCode role trailers justified by trusted evidence",
-			disabled: "leave every subsequent commit message byte-for-byte unchanged",
+			true: "add only the PanCode role trailers justified by trusted evidence",
+			false: "leave every subsequent commit message byte-for-byte unchanged",
 		},
 	},
 	"integrations.git.commitAuthor": {
@@ -1332,7 +1329,6 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			false: "keep saved tabs inactive until you choose to resume them",
 		},
 	},
-	safetyNet: { label: "Safety net", description: "Always-on rails; tuned in .pancode/safety.yaml." },
 	"connections[].data": {
 		label: "Connection data class",
 		description:

@@ -39,7 +39,6 @@ import {
 	TOOL_RESULT_MAX_CHARS,
 } from "../../session/index.js";
 import { buildLivePrefixUserText, COMPACTION_SYSTEM_PROMPT } from "../compaction-prompts.js";
-import type { MemoryCompactionOffer } from "../contract.js";
 import { observationTracing, traceObservation } from "../observation-events.js";
 import { selectBoundedPrefixCut } from "./bounded-prefix.js";
 import { checkedHistorySummary, tagCompactionFailure } from "./checkpoint-validation.js";
@@ -56,9 +55,9 @@ import {
 	priorCompactionContextEntries,
 } from "./ledger-extract.js";
 import { compactNatively } from "./native.js";
-import { createFoldOffers } from "./offers.js";
 import { checkpointSkillContext } from "./skill-context.js";
 import { summarizePortable } from "./summaries.js";
+import { representSummarySlice } from "./summary-input.js";
 import {
 	addCompactionUsage,
 	buildUserMessage,
@@ -103,9 +102,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	const fold: FoldScope = {
 		nativeUsage: undefined,
 		fallbackReason: input.providerFallbackReason,
-		memoryOffer: null,
-		commitMemoryOffer: undefined,
-		declineMemoryOffer: undefined,
 		usage: undefined,
 	};
 	const providerCompaction = input.providerCompaction;
@@ -160,7 +156,7 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	const usageStart = prevCompactionIndex >= 0 ? prevCompactionIndex : 0;
 	const usageEntries = entries.slice(usageStart);
 	const lastUsage = getLastAssistantUsage(usageEntries);
-	const tokensBefore = calculateContextTokens(usageEntries, lastUsage, input.continuityNote);
+	const tokensBefore = calculateContextTokens(usageEntries, lastUsage);
 	const rawCut = findCutPoint(entries, keepRecentTokens, { startIndex: boundaryStart });
 	const initialCut =
 		protectedStart !== null && rawCut.firstKeptEntryIndex > protectedStart
@@ -231,21 +227,20 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		[...previousContextEntries, ...slices.pre, ...slices.turnPrefix],
 		input.entries,
 	);
-	let { represent, offersFailed } = createFoldOffers(
-		{
-			input,
-			entries,
-			systemPrompt,
-			skeletons,
-			maxTokens: presentation.maxTokens,
-			summaryRoom: presentation.summaryRoom,
-			historyRoom: presentation.historyRoom,
-			prefixRoom: presentation.prefixRoom,
-			activeRequest: slices.activeRequest,
-			firstKept: slices.firstKept,
-		},
-		fold,
-	);
+	// Reads the cut in force, so a bounded cut re-represents under its own rooms.
+	const represent = (
+		slice: readonly SessionEntry[],
+		rawSlice: readonly SessionEntry[],
+		previousEntries: readonly SessionEntry[],
+		split: boolean,
+	) =>
+		representSummarySlice(
+			{ input, entries, systemPrompt, skeletons, ...presentation, activeRequest: slices.activeRequest },
+			slice,
+			rawSlice,
+			previousEntries,
+			split,
+		);
 	let historyText =
 		slices.pre.length > 0 || slices.summarizePriorSuffix
 			? represent(
@@ -283,10 +278,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		prefixText,
 	});
 	if (boundedCut !== null) {
-		offersFailed();
-		fold.memoryOffer = null;
-		fold.commitMemoryOffer = undefined;
-		fold.declineMemoryOffer = undefined;
 		slices = buildCutSlices({
 			input,
 			entries,
@@ -306,21 +297,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			reserveTokens,
 			slices,
 		});
-		({ represent, offersFailed } = createFoldOffers(
-			{
-				input,
-				entries,
-				systemPrompt,
-				skeletons,
-				maxTokens: presentation.maxTokens,
-				summaryRoom: presentation.summaryRoom,
-				historyRoom: presentation.historyRoom,
-				prefixRoom: presentation.prefixRoom,
-				activeRequest: slices.activeRequest,
-				firstKept: slices.firstKept,
-			},
-			fold,
-		));
 		if (boundedCut.isSplitTurn && slices.turnPrefix.length > 0) {
 			historyText = undefined;
 			prefixText = represent(slices.turnPrefix, slices.rawTurnPrefix, previousContextEntries, true);
@@ -395,18 +371,11 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			prefixText: prefixText ?? null,
 		}),
 	);
-	if (input.skipSummaryDigest === summaryDigest) {
-		// No checkpoint comes of this fold, so its offers settle nothing.
-		offersFailed();
-		return { ...emptyResult("repeat-no-gain"), summaryDigest };
-	}
+	if (input.skipSummaryDigest === summaryDigest) return { ...emptyResult("repeat-no-gain"), summaryDigest };
 	const summaryParts: string[] = [];
 	// T4: on the live main route the summary can be asked inside the cached request prefix, as one call that also
-	// covers a split turn. It is priced against the portable texts with memory's substitute already in them.
-	const live = await chooseLivePrefix().catch((error: unknown) => {
-		offersFailed();
-		throw error;
-	});
+	// covers a split turn. It is priced against the portable texts with repeated exchanges already stubbed.
+	const live = await chooseLivePrefix();
 	let liveCovered = false;
 	if (live) {
 		try {
@@ -424,7 +393,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			summaryParts.push(checkedHistorySummary(liveSummary.text));
 			liveCovered = true;
 		} catch (error) {
-			if (input.signal?.aborted) offersFailed();
 			input.signal?.throwIfAborted();
 			// A stalled live call means the route is wedged: the portable request goes to the same route and would only
 			// spend a second stall window before failing the same way (f-r-summary-stall).
@@ -433,10 +401,8 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			if (
 				error instanceof SummaryStallError ||
 				(live.port.strictHostDelta === true && !(error instanceof LivePrefixPreSendRefusalError))
-			) {
-				offersFailed();
+			)
 				throw error;
-			}
 			// The failed call reported its own usage; the portable requests below still produce the checkpoint.
 			if (observationTracing())
 				traceObservation("compaction-live-prefix-fallback", {
@@ -444,14 +410,9 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 				});
 		}
 	}
-	if (liveCovered) {
-		fold.declineMemoryOffer?.("live-prefix-cheaper");
-		fold.memoryOffer = null;
-	} else fold.commitMemoryOffer?.();
 	await summarizePortable({
 		input,
 		fold,
-		offersFailed,
 		systemPrompt,
 		maxTokens,
 		liveCovered,
@@ -459,11 +420,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		prefixText,
 		summaryParts,
 	});
-
-	if (fold.memoryOffer !== null && !(fold.memoryOffer as MemoryCompactionOffer).isCurrent()) {
-		offersFailed();
-		throw new Error("memory offer became stale during compaction");
-	}
 
 	// A generated split summary is not a reliable copy of the active request.
 	// Keep it in the canonical checkpoint so live replay and resume agree.
@@ -503,7 +459,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		summaryDigest,
 		...(written.maxTokens !== undefined ? { summaryMaxTokens: written.maxTokens } : {}),
 		...(written.checkpointRoom !== undefined ? { summaryRoomTokens: written.checkpointRoom } : {}),
-		...(fold.memoryOffer !== null ? { memoryReceipt: (fold.memoryOffer as MemoryCompactionOffer).receipt } : {}),
 		...(fold.usage !== undefined ? { usage: fold.usage } : {}),
 		...(skillContext !== undefined ? { skillContext } : {}),
 		...(userContext !== undefined ? { userContext } : {}),

@@ -75,6 +75,16 @@ function formatPositiveLimit(value: number): string {
 	return `$${text}`;
 }
 
+/** What a setting with no value does, where that has a better name than "Automatic". */
+const UNSET_VALUE_WORDS: Readonly<Record<string, string>> = {
+	"chat.replyLanguage": "Match my language",
+	"context.compaction.systemPrompt": "Built in",
+	"integrations.hub.catalog": "Default location",
+	"integrations.hub.confirmedRemote": "Not confirmed",
+	"integrations.hub.remote": "Local only",
+	"safety.review.cadenceToolCalls": "At turn end",
+};
+
 export function settingValueWords(
 	path: string,
 	value: string,
@@ -84,18 +94,16 @@ export function settingValueWords(
 		labels?: Readonly<Record<string, string>> | undefined;
 	},
 ): string {
+	const unset = value === "" || value === "(automatic)" ? UNSET_VALUE_WORDS[path] : undefined;
+	if (unset !== undefined) return unset;
 	if (path === "chat.replyLanguage") {
-		if (value === "" || value === "(automatic)") return "Match my language";
 		const language = replyLanguageName(value);
 		if (language !== undefined) return language;
 	}
-	if (path === "safety.review.cadenceToolCalls" && (value === "" || value === "(automatic)")) return "At turn end";
 	const named = control?.labels && Object.hasOwn(control.labels, value) ? control.labels[value] : undefined;
 	if (named) return named;
 	if (control?.kind === "boolean" && value === "true") return "On";
 	if (control?.kind === "boolean" && value === "false") return "Off";
-	if (path === "integrations.git.commitAttribution" && value === "enabled") return "On";
-	if (path === "integrations.git.commitAttribution" && value === "disabled") return "Off";
 	if (path.endsWith("thinkingLevel") && value && value !== "(unset)" && value !== "(automatic)")
 		return value === "xhigh" ? "Extra high" : `${value[0]?.toUpperCase()}${value.slice(1)}`;
 	if (
@@ -107,17 +115,9 @@ export function settingValueWords(
 		return "Automatic";
 	if (path === "fleet.worktrees.root" && value === "disk") return "Disk";
 	if (path === "fleet.worktrees.root" && value === "tmpfs") return "Memory";
-	if (value === "(empty)" || value === "(none)") return "None";
+	if (value === "(none)") return "None";
 	if (value === "(unset)") return "Not set";
 	if (value === "(connection default)") return "Connection default";
-	if (value === "(session connection)") return "Chat connection";
-	if (value === "(orchestrator connection)") return "Chat model";
-	if (value === "(config directory)") return "Default location";
-	if (value === "(local only)") return "Local only";
-	if (value === "(unconfirmed)") return "Not confirmed";
-	if (value === "(built-in)") return "Built in";
-	if (value === "(defaults)") return "Default keys";
-	if (value === "(turn end only)") return "At turn end";
 	if (value === "0") {
 		const zero = ZERO_VALUE_WORDS[path];
 		if (zero !== undefined) return zero;
@@ -195,7 +195,7 @@ export function settingValueMeaning(
 ): string | undefined {
 	if (!valueHelp) return undefined;
 	if (value !== "*" && Object.hasOwn(valueHelp, value)) return valueHelp[value];
-	if ((value === "(automatic)" || value === "(turn end only)") && Object.hasOwn(valueHelp, "")) return valueHelp[""];
+	if (value === "(automatic)" && Object.hasOwn(valueHelp, "")) return valueHelp[""];
 	const trimmed = value.trim();
 	if (trimmed === "") return undefined;
 	if (control?.kind === "number" || path === "fleet.concurrency") {

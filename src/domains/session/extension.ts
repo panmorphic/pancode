@@ -175,15 +175,6 @@ function structuralTreeNodes(
 			const summarized = entry.messagesSummarized === undefined ? "history" : `${entry.messagesSummarized} entries`;
 			const after = entry.tokensAfter === undefined ? "" : ` -> ~${entry.tokensAfter}`;
 			previews.set(entry.turnId, `${summarized} summarized, ~${entry.tokensBefore}${after} tokens`);
-			continue;
-		}
-		if (entry.kind === "branchSummary") {
-			nodes.push({ id: entry.turnId, parentId: entry.parentTurnId, at: entry.timestamp, kind: "branch" });
-			const text = entry.summary.split("\n", 1)[0] ?? "";
-			previews.set(
-				entry.turnId,
-				text.length > 0 ? `returned from ${entry.fromTurnId}: ${text}` : `returned from ${entry.fromTurnId}`,
-			);
 		}
 	}
 	return nodes;

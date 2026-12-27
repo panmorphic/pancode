@@ -20,5 +20,5 @@ function uuidV7(): string {
 export const newCallId = (): CallId => `cal_${uuidV7()}` as CallId;
 export const newAttemptId = (): AttemptId => `att_${uuidV7()}` as AttemptId;
 export const newRecordId = (): RecordId => `rec_${uuidV7()}` as RecordId;
-/** Minted once per process; names the process journal (#434). */
+/** Minted once per process; owns the records no session or run does (#434). */
 export const newProcessId = (): string => `prc_${uuidV7()}`;

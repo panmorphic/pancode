@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { processAlive, processBirthToken } from "../../../core/process-identity.js";
+import { ownerState } from "../../../core/process-identity.js";
+import { registeredLiveOwner } from "../../../lib/heartbeat/live-owner.js";
 import {
 	JOB_HISTORY_LIMIT,
 	jobEvidence,
@@ -60,12 +61,9 @@ export function recover(
 		if (cached && owned(cached)) continue;
 		records.set(stored.id, stored);
 		if (stored.process.instanceId === instanceId || jobIsComplete(stored)) continue;
-		const alive =
-			processAlive(stored.process.pid) &&
-			(stored.process.birthToken === null ||
-				processBirthToken(stored.process.pid) === null ||
-				stored.process.birthToken === processBirthToken(stored.process.pid));
-		if (alive) continue;
+		const state = ownerState({ host: "", ...stored.process });
+		// A process that cannot be judged from here keeps its job while another process holds the session.
+		if (state === "alive" || (state === "unknown" && registeredLiveOwner(owner.sessionId) !== null)) continue;
 		commit(stored, (draft) => {
 			draft.process = { ...processOwner };
 			draft.generation += 1;

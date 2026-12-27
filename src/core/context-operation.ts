@@ -103,7 +103,6 @@ const CONTEXT_OPERATION_KINDS: Record<ContextActivityKind, true> = {
 	"context-clear": true,
 	"context-refresh": true,
 	"context-recall": true,
-	"context-recover": true,
 	compaction: true,
 };
 

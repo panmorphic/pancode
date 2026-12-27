@@ -137,8 +137,6 @@ export interface InteropDetectInput {
 	probeVersion?: boolean;
 	/** Skill sources already loaded by the resources domain. Interop counts them and never walks a root. */
 	skillSources?: ReadonlyArray<SkillSource>;
-	/** Foreign artifact providers already scanned by the context domain. */
-	artifactProviders?: ReadonlyArray<AdoptionProvider>;
 }
 
 export type InteropResourceKind =

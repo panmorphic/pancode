@@ -45,8 +45,6 @@ export interface TelemetrySink {
 	enqueue(record: PendingTelemetry): boolean;
 	/** Whether the owner's current mode captures this kind. A sink without it captures standard kinds only (#434). */
 	admits?(kind: JournalEventName): boolean;
-	/** Fold overflow before process ownership into the process journal's opening gap (#434). */
-	recordOpeningDrops?(count: number): void;
 }
 
 /**
@@ -64,7 +62,6 @@ const earlyProcessRecords: Array<{
 	preimage: unknown;
 	timing: JournalEmissionTiming;
 }> = [];
-let earlyProcessDrops = 0;
 let reopener: TelemetryReopener | null = null;
 const liveAttempts = new Map<string, TelemetryCall>();
 let unownedRecords = 0;
@@ -78,26 +75,10 @@ export function registerRunTelemetrySink(runId: string, sink: TelemetrySink): ()
 	return registerSink(`run:${runId}`, sink);
 }
 
-/** Explicit process contexts, including recovery, reach the process journal's sole writer (#434). */
-export function registerProcessJournalSink(processId: string, sink: TelemetrySink): () => void {
-	return registerSink(`process:${processId}`, sink);
-}
-
 export function registerProcessTelemetrySink(context: TelemetryContext, sink: TelemetrySink): () => void {
 	if (processOwner) throw new Error("telemetry already has a process owner");
 	const owner = { context, sink };
 	processOwner = owner;
-	if (earlyProcessDrops > 0) {
-		if (sink.recordOpeningDrops) sink.recordOpeningDrops(earlyProcessDrops);
-		else
-			enqueueTelemetry(
-				"journal.gap",
-				{ sink: "journal.jsonl", reason: "writer-drop", count: earlyProcessDrops },
-				undefined,
-				context,
-			);
-		earlyProcessDrops = 0;
-	}
 	for (const record of earlyProcessRecords.splice(0))
 		enqueueTelemetry(record.name, record.data, record.preimage, context, record.timing);
 	return () => {
@@ -105,7 +86,7 @@ export function registerProcessTelemetrySink(context: TelemetryContext, sink: Te
 	};
 }
 
-/** The process scope's context, so a call made with no session or run is still a call of this process (#434). */
+/** This process's context, so a call made with no session or run is still a call of this process (#434). */
 export function processTelemetryContext(): TelemetryContext | undefined {
 	return processOwner?.context;
 }
@@ -126,7 +107,7 @@ export function unboundTelemetrySession(): string | undefined {
 
 /**
  * File a record held before its owner existed under `ctx`, keeping when it was emitted. Without a session to file it
- * under it goes where it would have gone unheld: the process journal, or nowhere for a session-only fact (CLI-P47).
+ * under it goes where it would have gone unheld: the process, or nowhere for a session-only fact (CLI-P47).
  */
 export function enqueueHeldTelemetry(record: PendingTelemetry, ctx: TelemetryContext | undefined): boolean {
 	const owner = ctx ?? (journalDefinition(record.kind).scope === "session" ? undefined : processOwner?.context);
@@ -138,10 +119,7 @@ export function enqueueHeldTelemetry(record: PendingTelemetry, ctx: TelemetryCon
 	return enqueueInto(sink, { ...record, ctx: owner } as PendingTelemetry);
 }
 
-/**
- * This process's own context reaches its lazy owner; any other context resolves through its registered sink, a dead
- * process's too while recovery holds its journal open.
- */
+/** This process's own context reaches its owner; any other context resolves through its registered sink. */
 function sinkFor(ctx: TelemetryContext): TelemetrySink | undefined {
 	const own = processOwner;
 	if (own && "processId" in ctx && "processId" in own.context && own.context.processId === ctx.processId)
@@ -178,7 +156,7 @@ function sinkAdmits(sink: TelemetrySink, kind: JournalEventName): boolean {
  * the mode drops (#434). It answers for this moment only: the record itself is still filtered when it is enqueued.
  */
 export function telemetryCaptures(kind: JournalEventName, ctx = telemetryContext()): boolean {
-	// A process fact is captured under the process journal's mode whatever context asks (#434).
+	// A process fact goes to the process whatever context asks (#434).
 	const sink = ctx && journalDefinition(kind).scope !== "process" ? sinkFor(ctx) : processOwner?.sink;
 	if (!sink) return false;
 	try {
@@ -213,7 +191,7 @@ function enqueueTelemetry(
 	if (definition.scope === "process") {
 		given = processOwner?.context;
 		if (!given) {
-			// Domains may load before telemetry; preserve their process facts and count every overflow (#434).
+			// Domains may load before telemetry; their process facts wait for it, up to a bound (#434).
 			if (earlyProcessRecords.length < EARLY_JOURNAL_LIMIT)
 				earlyProcessRecords.push({
 					name,
@@ -221,7 +199,7 @@ function enqueueTelemetry(
 					preimage,
 					timing: timing ?? { wallMs: Date.now(), mono: performance.now() },
 				});
-			else earlyProcessDrops += 1;
+			else unownedRecords += 1;
 			return false;
 		}
 	}
@@ -273,9 +251,7 @@ attachJournalRoute({
 	journal: (name, data, preimage, ctx, timing) =>
 		enqueueTelemetry(name, data, preimage, ctx ?? telemetryContext(), timing),
 	dropped(name, count) {
-		if (!isJournalEvent(name)) return;
-		if (journalDefinition(name).scope === "process") earlyProcessDrops += count;
-		else unownedRecords += count;
+		if (isJournalEvent(name)) unownedRecords += count;
 	},
 });
 
@@ -394,7 +370,7 @@ export function liveAttemptConnectionId(attemptId: string | undefined): string |
 
 /**
  * A call made with no session or run context is the process's own call: it carries the process context with its call
- * and attempt ids, so the process journal holds it whole instead of refusing it as an invalid record (#434).
+ * and attempt ids, so the process holds it whole instead of refusing it as an invalid record (#434).
  */
 export function beginCall(
 	input: Omit<CallStarted, "callId" | "attemptId" | "attempt">,

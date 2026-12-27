@@ -93,8 +93,8 @@ Project settings, hooks, and `safety.yaml` require SHA-256 approval of their exa
 - **`no readable project <surface> files to approve`** (exit `1`): File missing/unreadable or no project package installed yet.
 - **`hub list` shows `untrusted`, `invalid`, or `requires trust`**: In-session diagnostics report `project extensions are not trusted for this workspace and are not loaded; review with pancode config trust extensions` ([listing.ts](../../src/domains/extensions/listing.ts)) or `project plugins are not trusted for this workspace and are not loaded; review them with /trust in a session, or pancode config trust plugins in a shell and then /reload hub` ([state.ts](../../src/domains/plugins/state.ts)). Approve `.pancode/extensions/state.json` or `.pancode/plugins/state.json` with `/trust` in a session (**Trust all and restart**), or with `pancode config trust extensions|plugins` in a shell and then reload. Packages installed by `hub import`, `interop adopt`, `archive import`, `/archive import`, or skill install offers never auto-trust the workspace; hand-created `git worktree` directories never inherit trust.
 - **`usage: pancode config trust ...`** (exit `2`): Supply a valid surface and, for `--hash`, the full 64-hex SHA-256 digest.
-- **`credentials are not allowed in project settings; key ignored`**: Move secrets to `pancode auth` or user settings.
-- **`project autonomy may only tighten the level in user settings; project value ignored`** / **`autonomy is set only in user settings or by the operator; project value ignored`** / **`trustedUnmediated is set only in user settings; project value ignored`**: Configure looser `safety.autonomy` or `trustedUnmediated` in user `settings.yaml` (or pass `--autonomy` / session toggle).
+- **`credentials are not allowed in project settings; project value ignored`**: Move secrets to `pancode auth` or user settings.
+- **`a project may only tighten your own setting, which is <value>; project value ignored`** / **`a project may not turn a limit off; project value ignored`** / **`<setting> is set only in user settings; project value ignored`**: The project's file asks for less care than your own settings, or for something only you decide, such as `trustedUnmediated`. Change it in user `settings.yaml` if you want it (or pass `--autonomy` / session toggle for `safety.autonomy`), and take the line out of the project's file.
 
 ## Policy, approval, and sandbox refusals
 
@@ -119,7 +119,7 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 - **`Tracked spending` `$<amount> per session; unpriced usage is not covered`**: `safety.limits.sessionCostUsd` tracks priced spend only; unpriced calls never trip the ceiling.
 - **`no session ceiling` / `Session cost limit: none` / `ceiling none`**: `safety.limits.sessionCostUsd` is `0` (disables cap enforcement while still tracking usage).
 - **`budget_ceiling: session priced spend $<spent> reached the $<ceiling> ceiling; raise safety.limits.sessionCostUsd`** (`run` exits `4`): Raise `safety.limits.sessionCostUsd` or set `0` for uncapped.
-- **`settings.yaml failed validation:` `safety.limits.sessionCostUsd: expected a number >= 0, got <val>` / `budget: ceiling must be >= 0`** ([budget.ts](../../src/domains/scheduling/budget.ts)): Set a non-negative number in `settings.yaml`.
+- **`settings.yaml failed validation:` `safety.limits.sessionCostUsd: expected a number of at least 0, got <val>` / `budget: ceiling must be >= 0`** ([budget.ts](../../src/domains/scheduling/budget.ts)): Set a non-negative number in `settings.yaml`.
 
 ## Headless runs and dispatched workers
 

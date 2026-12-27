@@ -6,7 +6,13 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { runningBuildId } from "./build-info.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { isInstalledPackageName, readPancodeVersion, resolvePackageRoot } from "./package-root.js";
-import { processAlive, processBirthToken, processStartedAtMs } from "./process-identity.js";
+import {
+	processBirthToken,
+	processStartedAtMs,
+	type SessionOwner,
+	sessionOwner,
+	sessionOwnerState,
+} from "./process-identity.js";
 import { safeResourceWriteAsync } from "./safe-resource-write.js";
 import { isRecord } from "./type-guards.js";
 import { resolvePancodeDirs, xdgBaseDir } from "./xdg.js";
@@ -151,10 +157,7 @@ export function missingBuildFiles(root = resolvePackageRoot()): string[] {
 	return build.files.filter((file) => !existsSync(join(root, "dist", file))).map((file) => `dist/${file}`);
 }
 
-interface RunningBuild {
-	pid: number;
-	birth: string | null;
-	host: string;
+interface RunningBuild extends SessionOwner {
 	root: string;
 	build: string;
 	surface: string;
@@ -206,9 +209,7 @@ export function registerRunningBuild(surface: "gui" | "tui" | "acp" | "run"): vo
 	try {
 		makeDirectorySync(directory, 0o700);
 		const record: RunningBuild = {
-			pid: process.pid,
-			birth: processBirthToken(),
-			host: hostname(),
+			...sessionOwner(),
 			root: resolvePackageRoot(),
 			build: runningBuildId,
 			surface,
@@ -262,10 +263,7 @@ export function staleRunningBuilds(state = resolvePancodeDirs().state): RunningB
 		try {
 			const value = JSON.parse(readFileSync(join(directory, name), "utf8")) as RunningBuild;
 			if (
-				value.host !== hostname() ||
-				!Number.isInteger(value.pid) ||
-				!processAlive(value.pid) ||
-				value.birth !== processBirthToken(value.pid) ||
+				sessionOwnerState(value) !== "alive" ||
 				typeof value.root !== "string" ||
 				!isAbsolute(value.root) ||
 				typeof value.build !== "string"

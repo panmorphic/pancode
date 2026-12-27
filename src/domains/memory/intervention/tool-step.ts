@@ -5,10 +5,6 @@ import { sha256Hex } from "../../../core/hash.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import {
-	DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT,
-	RESOLVED_DISPATCH_PLAN_ARGUMENT,
-} from "../../../tools/dispatch-plan.js";
-import {
 	sanitizeToolResultDigest,
 	type ToolResultDigest,
 	textToolResultDigest,
@@ -39,21 +35,14 @@ export const WORKSPACE_CHANGING_CLASSES: ReadonlySet<string> = new Set([
 export function prepareToolStep(input: MiddlewareHookInput): PendingToolStep | null {
 	const toolName = input.toolName?.trim();
 	if (!toolName) return null;
-	const canonical = hashToolCall(toolName, input.toolArgs ?? {});
-	// Host preparation artifacts belong to exact identity, not descriptive
-	// context. Keep public arguments so memory can explain what was attempted.
-	const publicArgs = Object.fromEntries(
-		Object.entries(input.toolArgs ?? {}).filter(
-			([key]) => key !== RESOLVED_DISPATCH_PLAN_ARGUMENT && key !== DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT,
-		),
-	);
+	const args = input.toolArgs ?? {};
 	return {
 		toolName,
-		operationFingerprint: sha256Hex(canonical).slice(0, 16),
+		operationFingerprint: sha256Hex(hashToolCall(toolName, args)).slice(0, 16),
 		callDescription: shortText(
 			redactForMemoryRoute(
-				Object.keys(publicArgs).length > 0
-					? `${toolName} ${hashToolCall("", publicArgs)}`
+				Object.keys(args).length > 0
+					? `${toolName} ${hashToolCall("", args)}`
 					: toolName === "dispatch"
 						? "dispatch plan preparation"
 						: toolName,

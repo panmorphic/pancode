@@ -39,6 +39,7 @@ export function keepUnsentText(editor: PancodeEditor, session: SessionContract, 
 
 	const save = (now: boolean): void => {
 		clearTimeout(timer);
+		editor.keptDraft = "";
 		if (file === null || stateRootRemoved()) return;
 		const text = editor.unsentDraft();
 		// A write still under way finds itself overtaken and leaves the file alone.
@@ -50,8 +51,10 @@ export function keepUnsentText(editor: PancodeEditor, session: SessionContract, 
 			}
 			makeDirectorySync(dirname(file), 0o700);
 			const kept = JSON.stringify({ text, shell: parseEditorBashCommand(editor.getTextForSubmit()) !== null });
-			if (now) safeResourceWrite(file, kept, { mode: 0o600 });
-			else
+			if (now) {
+				safeResourceWrite(file, kept, { mode: 0o600 });
+				editor.keptDraft = text;
+			} else
 				void safeResourceWriteAsync(file, kept, {
 					mode: 0o600,
 					withRename: (commit) => {

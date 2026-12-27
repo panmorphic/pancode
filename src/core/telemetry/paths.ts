@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { assertSafeId } from "../safe-id.js";
 
 /**
  * The one module that knows where telemetry lives (#434). Every telemetry file is under `<stateDir>/telemetry/`:
  *
- *   process/<processId>/journal.jsonl    one journal per process, opened on its first process-scoped record
+ *   machine-<host>.jsonl                 this machine's quota readings and host states, from every process, size-bound
  *   sessions/<sessionId>/journal.jsonl   plus objects/
  *   runs/<runId>/journal.jsonl           plus objects/ when a run stores one
  *   <scope>/bundle.json                  only while the scope is sealed
@@ -32,12 +33,9 @@ export function telemetryRoot(stateDir: string): string {
 	return join(stateDir, "telemetry");
 }
 
-export function telemetryProcessesDirectory(stateDir: string): string {
-	return join(telemetryRoot(stateDir), "process");
-}
-
-export function telemetryProcessDirectory(stateDir: string, processId: string): string {
-	return join(telemetryProcessesDirectory(stateDir), scopeId(processId, "process"));
+/** One file per machine, so hosts sharing a state directory never append to one file. */
+export function telemetryMachinePath(stateDir: string): string {
+	return join(telemetryRoot(stateDir), `machine-${encodeURIComponent(hostname())}.jsonl`);
 }
 
 export function telemetrySessionsDirectory(stateDir: string): string {

@@ -29,7 +29,6 @@ import { parseEgressAllowEntry, upstreamProxyProblem } from "./sandbox/egress/po
 import { homeReadRootProblem } from "./sandbox/home-read-roots.js";
 import { EGRESS_MODES, EGRESS_PRESET_NAMES, HOME_READ_MODES, HOME_READ_TOOLCHAINS } from "./sandbox/types.js";
 import {
-	describe,
 	expectBoolean,
 	expectEnum,
 	expectMap,
@@ -331,7 +330,7 @@ export function validateKeybindings(issues: Issues, path: string, value: unknown
 			const parsed = expectStringArray(issues, `${path}.${id}`, rawValue);
 			// An explicit empty list disables the binding rather than reverting to default.
 			if (parsed !== undefined && (parsed.length > 0 || rawValue.length === 0)) next[id] = parsed;
-		} else issues.add(`${path}.${id}`, `expected a string or list of strings, got ${describe(rawValue)}`);
+		} else issues.expected(`${path}.${id}`, "a string or list of strings", rawValue);
 	}
 	return next;
 }
@@ -565,7 +564,7 @@ export function validateRouteSets(
 	knownAgents?: ReadonlySet<string>,
 ): void {
 	if (!isRecord(rawValue)) {
-		issues.add("routeSets", `expected a map, got ${describe(rawValue)}`);
+		issues.expected("routeSets", "a map", rawValue);
 		return;
 	}
 	const out: RouteSetsRaw = {};
@@ -581,7 +580,7 @@ export function validateRouteSets(
 		}
 		const path = `routeSets.${name}`;
 		if (!isRecord(rawBody)) {
-			issues.add(path, `expected a map, got ${describe(rawBody)}`);
+			issues.expected(path, "a map", rawBody);
 			continue;
 		}
 		out[name] = validateRouteEntries(issues, path, rawBody, settings, false, knownAgents).entries;
@@ -597,7 +596,7 @@ export function validateRoutes(
 	knownAgents?: ReadonlySet<string>,
 ): void {
 	if (!isRecord(rawValue)) {
-		issues.add("routes", `expected a map, got ${describe(rawValue)}`);
+		issues.expected("routes", "a map", rawValue);
 		return;
 	}
 	const { entries, use } = validateRouteEntries(issues, "routes", rawValue, settings, true, knownAgents);
@@ -665,7 +664,7 @@ function validateStoreS3(issues: Issues, rawValue: unknown): StoreS3Setting | nu
 	let prefix: string | undefined = "";
 	if ("prefix" in raw) {
 		if (typeof raw.prefix !== "string") {
-			issues.add("store.s3.prefix", `expected a string, got ${describe(raw.prefix)}`);
+			issues.expected("store.s3.prefix", "a string", raw.prefix);
 			prefix = undefined;
 		} else {
 			const problem = validateS3Prefix(raw.prefix);
@@ -694,7 +693,7 @@ function validateStoreShared(issues: Issues, rawValue: unknown): StoreSharedSett
 	const root = expectString(issues, "store.shared.root", raw.root);
 	if (root === undefined) return null;
 	if (!isAbsolute(root)) {
-		issues.add("store.shared.root", `expected an absolute path, got ${root}`);
+		issues.expected("store.shared.root", "an absolute path", root);
 		return null;
 	}
 	return { root };
@@ -730,7 +729,7 @@ export function validateStore(issues: Issues, rawValue: unknown, settings: Panco
 	let rootsValid = true;
 	if ("roots" in raw) {
 		if (!Array.isArray(raw.roots)) {
-			issues.add("store.roots", `expected a list, got ${describe(raw.roots)}`);
+			issues.expected("store.roots", "a list", raw.roots);
 			rootsValid = false;
 		} else {
 			const roots: PancodeSettings["store"]["roots"] = [];

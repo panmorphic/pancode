@@ -265,7 +265,7 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 				cwd: canonicalDirOrResolve(record.cwd),
 				saved: null,
 				live: view,
-				owner: { host: record.host, pid: record.pid, birth: record.birth },
+				owner: record,
 				lastActivityAt: record.at || record.startedAt,
 			});
 		}
@@ -373,11 +373,7 @@ function runList(args: ReadonlyArray<string>): number {
 					state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
 					attachAvailable: attachSocketReady(view.record.id),
 					persistent: persistent(view, persistentLookup),
-					control: liveOwnerControl(view, {
-						host: view.record.host,
-						pid: view.record.pid,
-						birth: view.record.birth,
-					}),
+					control: liveOwnerControl(view, null),
 				})),
 				malformed: listed.malformed,
 				clockOffsetMs,
@@ -729,7 +725,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 				2,
 			);
 		}
-		if (owner === "foreign" && !view.stale) {
+		if (owner === "unknown" && !view.stale) {
 			return emit(
 				{
 					...base,
@@ -740,7 +736,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 				2,
 			);
 		}
-		if (owner === "foreign" && view.ageMs !== null) {
+		if (owner === "unknown" && view.ageMs !== null) {
 			const offsetMs = stateDirClockOffsetMs();
 			if (offsetMs === null || Math.abs(offsetMs) > HEARTBEAT_SKEW_MS) {
 				return emit(

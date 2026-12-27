@@ -239,7 +239,6 @@ export type ContextActivityKind =
 	| "context-clear"
 	| "context-refresh"
 	| "context-recall"
-	| "context-recover"
 	| "compaction";
 export type ContextActivityPhase =
 	| "scan"

@@ -60,8 +60,10 @@ export interface DependencyPlanAdmission {
 		wave?: DispatchPreviewWave,
 	): ResolvedPlanTask;
 	costCeilingUsd(): number;
-	markReservedPlan(args: Record<string, unknown>, artifact: ResolvedDispatchPlanArtifact): Record<string, unknown>;
-	markPrepared(args: Record<string, unknown>): Record<string, unknown>;
+	/** Holds the plan admission built as this call's frozen, trusted plan; the arguments never carry it. */
+	sealPlan(args: Record<string, unknown>, plan: ResolvedDispatchPlanArtifact): void;
+	/** `sealPlan`, with the plan's worker slots reserved. */
+	sealReservedPlan(args: Record<string, unknown>, plan: ResolvedDispatchPlanArtifact): void;
 	trustExecution(args: Record<string, unknown>, snapshot: DispatchExecutionSnapshot): Record<string, unknown>;
 	dispatchExecutionSnapshot(args: Record<string, unknown>, fields: DispatchSnapshotFields): DispatchExecutionSnapshot;
 	fail(args: Record<string, unknown>, error: unknown): Record<string, unknown>;
@@ -301,7 +303,6 @@ export function admitDependencyPlan(
 		const basis = yolo ? "yolo-policy" : "operator-plan-approval";
 		const prepared: PreparedDependencyPlan = {
 			artifact: {
-				version: 3,
 				topology: "fleet",
 				source: { kind: "dependency-plan", executionPlanHash: executionPlan.hash },
 				maxWorkers: executionPlan.maxWorkers,
@@ -346,17 +347,16 @@ export function sealDependencyPlan(
 		if (resolution === undefined) throw new Error("dispatch: dependency plan route resolution is incomplete");
 		admission.state.taskResolutions.set(task, resolution);
 	}
-	const marked = admission.markReservedPlan(args, prepared.artifact);
-	admission.trustExecution(
-		marked,
-		admission.dispatchExecutionSnapshot(marked, {
+	admission.sealReservedPlan(args, prepared.artifact);
+	admission.state.trustedExecutionPlans.set(args, deepFreeze(structuredClone(prepared.executionPlan)));
+	return admission.trustExecution(
+		args,
+		admission.dispatchExecutionSnapshot(args, {
 			requests: prepared.requests,
 			...fields,
 			mode: "parallel",
 		}),
 	);
-	admission.state.trustedExecutionPlans.set(marked, deepFreeze(structuredClone(prepared.executionPlan)));
-	return marked;
 }
 
 function collectiveAdditionTaskRefs(
@@ -425,7 +425,6 @@ export function admitCollectiveAddition(
 		);
 		const basis = yolo ? "yolo-policy" : "operator-plan-approval";
 		const artifact: ResolvedDispatchPlanArtifact = {
-			version: 3,
 			topology: "fleet",
 			source: null,
 			maxWorkers: resolved.length,
@@ -447,8 +446,8 @@ export function admitCollectiveAddition(
 			const resolution = resolved[index]?.resolution;
 			if (resolution !== undefined) admission.state.taskResolutions.set(task, resolution);
 		}
-		const marked = admission.markReservedPlan(args, artifact);
-		const baseSnapshot = admission.dispatchExecutionSnapshot(marked, {
+		admission.sealReservedPlan(args, artifact);
+		const baseSnapshot = admission.dispatchExecutionSnapshot(args, {
 			requests: parsed.requests,
 			positions: parsed.positions,
 			...(notices.length > 0 ? { notices } : {}),
@@ -457,7 +456,7 @@ export function admitCollectiveAddition(
 		if (baseSnapshot.kind !== "dispatch") {
 			return admission.fail(args, "dispatch: failed to build plan view for collective addition");
 		}
-		return admission.trustExecution(marked, {
+		return admission.trustExecution(args, {
 			kind: "collective-add",
 			collective,
 			planView: baseSnapshot.planView,

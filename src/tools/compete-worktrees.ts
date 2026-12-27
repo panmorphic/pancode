@@ -37,19 +37,22 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import {
+	hasVerifiedLocalBirth,
+	isSessionOwner,
+	type OwnerIdentity,
+	ownerState,
+	processBirthToken,
+	type SessionOwner,
+	sessionOwner,
+	sessionOwnerState,
+} from "../core/process-identity.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { errorText } from "../core/type-guards.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/dispatch/contract.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "./dispatch-admission/settings.js";
-import {
-	currentProcessLease,
-	ownerIsAlive,
-	type ProcessLease,
-	processSnapshot,
-	validProcessLease,
-} from "./process-lease.js";
 import { removeWorktreeFolder } from "./task-worktree-claims.js";
 import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";
@@ -100,7 +103,7 @@ interface CompeteGroupManifest {
 	updatedAt: string;
 	winnerIndex?: number;
 	winnerMember?: number;
-	owner: ProcessLease;
+	owner: SessionOwner;
 	runs: CompeteRunLease[];
 }
 
@@ -138,69 +141,64 @@ function validRunLease(value: unknown): value is CompeteRunLease {
 	);
 }
 
-interface LeasedProcessExit {
-	pid: number;
-	birthToken: string;
-}
+const processGone = (process: OwnerIdentity): boolean => ownerState(process) === "gone";
 
-function leasedProcessGone({ pid, birthToken }: LeasedProcessExit): boolean {
-	const snapshot = processSnapshot(pid);
-	return !snapshot.alive || snapshot.birthToken !== birthToken;
-}
-
-function waitForProcessExit(exit: LeasedProcessExit): boolean {
+function waitForProcessExit(exit: OwnerIdentity): boolean {
 	const deadline = Date.now() + PROCESS_EXIT_GRACE_MS;
 	const sleeper = new Int32Array(new SharedArrayBuffer(4));
 	while (Date.now() < deadline) {
-		if (leasedProcessGone(exit)) return true;
+		if (processGone(exit)) return true;
 		Atomics.wait(sleeper, 0, 0, PROCESS_POLL_MS);
 	}
-	return leasedProcessGone(exit);
+	return processGone(exit);
 }
 
 /** The same grace as waitForProcessExit, polled without holding the event loop. */
-async function waitForProcessExitAsync(exit: LeasedProcessExit): Promise<boolean> {
+async function waitForProcessExitAsync(exit: OwnerIdentity): Promise<boolean> {
 	const deadline = Date.now() + PROCESS_EXIT_GRACE_MS;
 	while (Date.now() < deadline) {
-		if (leasedProcessGone(exit)) return true;
+		if (processGone(exit)) return true;
 		await sleep(PROCESS_POLL_MS);
 	}
-	return leasedProcessGone(exit);
+	return processGone(exit);
 }
 
 /**
  * Terminate only the exact process identity durably leased to this group:
- * SIGTERM, then SIGKILL. After each signal the step yields the process for its
+ * SIGTERM, then SIGKILL. The group's owner spawned it, so it shares the owner's
+ * host and pid space. After each signal the step yields the process for its
  * driver to wait on and resumes with whether it exited.
  */
-function* terminateRunLeaseSteps(lease: CompeteRunLease): Generator<LeasedProcessExit, boolean, boolean> {
-	if (lease.pid === null) return true;
-	const snapshot = processSnapshot(lease.pid);
-	if (!snapshot.alive) return true;
-	if (lease.birthToken === null || snapshot.birthToken === null) return false;
-	if (lease.birthToken !== snapshot.birthToken) return true;
+function* terminateRunLeaseSteps(
+	owner: SessionOwner,
+	{ pid, birthToken, processGroup }: CompeteRunLease,
+): Generator<OwnerIdentity, boolean, boolean> {
+	if (pid === null) return true;
+	const run: OwnerIdentity = { ...owner, pid, birthToken };
+	if (processGone(run)) return true;
+	if (ownerState(run) === "unknown" || !hasVerifiedLocalBirth({ host: run.host, pid, birth: birthToken })) return false;
 
-	const target = lease.processGroup && process.platform !== "win32" ? -lease.pid : lease.pid;
+	const target = processGroup && process.platform !== "win32" ? -pid : pid;
 	for (const signal of ["SIGTERM", "SIGKILL"] as const) {
 		try {
 			process.kill(target, signal);
 		} catch (err) {
 			return (err as NodeJS.ErrnoException).code === "ESRCH";
 		}
-		if (yield { pid: lease.pid, birthToken: lease.birthToken }) return true;
+		if (yield run) return true;
 	}
 	return false;
 }
 
-function terminateRunLease(lease: CompeteRunLease): boolean {
-	const steps = terminateRunLeaseSteps(lease);
+function terminateRunLease(owner: SessionOwner, lease: CompeteRunLease): boolean {
+	const steps = terminateRunLeaseSteps(owner, lease);
 	let step = steps.next();
 	while (!step.done) step = steps.next(waitForProcessExit(step.value));
 	return step.value;
 }
 
-async function terminateRunLeaseAsync(lease: CompeteRunLease): Promise<boolean> {
-	const steps = terminateRunLeaseSteps(lease);
+async function terminateRunLeaseAsync(owner: SessionOwner, lease: CompeteRunLease): Promise<boolean> {
+	const steps = terminateRunLeaseSteps(owner, lease);
 	let step = steps.next();
 	while (!step.done) step = steps.next(await waitForProcessExitAsync(step.value));
 	return step.value;
@@ -264,7 +262,7 @@ function manifestFromUnknown(value: unknown): CompeteGroupManifest | null {
 		return null;
 	}
 	if (
-		!validProcessLease(manifest.owner) ||
+		!isSessionOwner(manifest.owner) ||
 		!Array.isArray(manifest.runs) ||
 		!manifest.runs.every(validRunLease) ||
 		new Set(manifest.runs.map((run) => run.runId)).size !== manifest.runs.length
@@ -398,7 +396,7 @@ export function claimCompeteGroup(root: string, group: string): CompeteGroupOwne
 		state: "active",
 		createdAt: now,
 		updatedAt: now,
-		owner: currentProcessLease(),
+		owner: sessionOwner(),
 		runs: [],
 	};
 	try {
@@ -444,7 +442,7 @@ export function registerCompeteGroupRun(ownership: CompeteGroupOwnership, admiss
 	const lease: CompeteRunLease = {
 		runId: admission.runId,
 		pid: admission.pid,
-		birthToken: admission.pid === null ? null : processSnapshot(admission.pid).birthToken,
+		birthToken: admission.pid === null ? null : processBirthToken(admission.pid),
 		processGroup: admission.runtimeKind === "acp-delegation" && process.platform !== "win32",
 	};
 	const next: CompeteGroupManifest = {
@@ -829,7 +827,7 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 	const ownership = loadCompeteGroup(root, group);
 	if (ownership === null) return null;
 	const manifest = assertOwnership(ownership);
-	if (manifest.state === "active" && ownerIsAlive(manifest.owner)) {
+	if (manifest.state === "active" && sessionOwnerState(manifest.owner) !== "gone") {
 		throw new Error(`compete group ${group} still has a live coordinator; wait for it to finish before discarding`);
 	}
 	const branches = exactGroupBranches(ownership.root, group);
@@ -925,10 +923,10 @@ export async function settleRecoveredCompeteDecision(
 		throw new Error(`compete group ${group} was already preserved with a different winner`);
 	}
 	const manifest = assertOwnership(ownership);
-	if (ownerIsAlive(manifest.owner)) {
+	if (sessionOwnerState(manifest.owner) !== "gone") {
 		throw new Error(`compete group ${group} still has a live coordinator; refusing restart settlement`);
 	}
-	const unterminated = manifest.runs.filter((run) => !terminateRunLease(run));
+	const unterminated = manifest.runs.filter((run) => !terminateRunLease(manifest.owner, run));
 	if (unterminated.length > 0) {
 		throw new Error(`could not safely terminate ${unterminated.length} leased compete worker(s) for ${group}`);
 	}
@@ -1023,9 +1021,9 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 		if (ownership === null || manifest === null) continue;
 		if (ownership.state === "winner-preserved") continue;
 		if (ownership.state === "active") {
-			if (ownerIsAlive(manifest.owner)) continue;
+			if (sessionOwnerState(manifest.owner) !== "gone") continue;
 			const unterminated: CompeteRunLease[] = [];
-			for (const run of manifest.runs) if (!(await terminateRunLeaseAsync(run))) unterminated.push(run);
+			for (const run of manifest.runs) if (!(await terminateRunLeaseAsync(manifest.owner, run))) unterminated.push(run);
 			if (unterminated.length > 0) {
 				failed.push({
 					group: entry.name,

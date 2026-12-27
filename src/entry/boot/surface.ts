@@ -59,10 +59,7 @@ import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import type { answerExtensionLine, resolvePermission } from "../../session-control/index.js";
 import type { subscribeLoopGuardStop } from "../../session-control/loop-guard-interrupt.js";
-import type {
-	buildModelReplayAgentMessagesFromTurns,
-	continuityContextFromSession,
-} from "../../session-control/model-session-replay.js";
+import type { buildModelReplayAgentMessagesFromTurns } from "../../session-control/model-session-replay.js";
 import type { ReloadClassesController } from "../../session-control/reload-report.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { parseSlashCommand } from "../../session-control/slash-commands.js";
@@ -228,7 +225,6 @@ export interface BootSurfaceSeams {
 	answerExtensionLine: typeof answerExtensionLine;
 	bindBoardActions: typeof bindBoardActions;
 	buildModelReplayAgentMessagesFromTurns: typeof buildModelReplayAgentMessagesFromTurns;
-	continuityContextFromSession: typeof continuityContextFromSession;
 	createHostToolEvents: typeof createHostToolEvents;
 	createStdioServerTransport: typeof createStdioServerTransport;
 	followWorkerRuns: typeof followWorkerRuns;

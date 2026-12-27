@@ -14,6 +14,7 @@
 
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
+import type { SessionOwner } from "../core/process-identity.js";
 import {
 	applyAttachEvent,
 	attachInputCommand,
@@ -27,7 +28,6 @@ import {
 	parseAttachEvent,
 } from "../domains/attach/protocol.js";
 import {
-	type AttachOwnerIdentity,
 	attachClientLineReader,
 	attachOwnerState,
 	attachSocketPath,
@@ -44,9 +44,9 @@ import { leaves as sessionLeaves } from "./specs/session.js";
 /** Bounded backoff schedule for transient link drops while the session owner stays alive. */
 const RECONNECT_DELAYS_MS = [200, 400, 800, 1_200, 1_600, 2_000] as const;
 
-function currentOwnerIdentity(sessionId: string): AttachOwnerIdentity | null {
+function currentOwnerIdentity(sessionId: string): SessionOwner | null {
 	const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
-	return live === undefined ? null : { host: live.record.host, pid: live.record.pid, birth: live.record.birth };
+	return live?.record ?? null;
 }
 
 const USAGE = `usage: pancode ${leafUsage(sessionLeaves, "session attach")}

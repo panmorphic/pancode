@@ -135,9 +135,16 @@ export const CONTEST_TASK_MAX_BYTES = 6000;
 export const CONTEST_HINT_MAX_CHARS = 1000;
 const CONTEST_STOPS = ["finished", "canceled", "deadline", "cost-cap", "noisy-measure", "failed"] as const;
 
-/** The process that runs a contest; `birthToken` tells it from a later process with the same pid. */
+/** The process that runs a contest, as `ownerIdentity` in `src/core/process-identity.ts` names it. */
 const ContestOwner = Type.Object(
-	{ host: Text(256), pid: Count(1), birthToken: Type.Union([Text(200), Type.Null()]) },
+	{
+		host: Text(256),
+		env: Type.Optional(Text(32)),
+		pid: Count(1),
+		birthToken: Type.Union([Text(200), Type.Null()]),
+		pidNs: Type.Optional(Type.Union([Text(64), Type.Null()])),
+		bootId: Type.Optional(Type.Union([Text(64), Type.Null()])),
+	},
 	Strict,
 );
 const ContestLimits = {

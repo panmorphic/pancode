@@ -6,9 +6,8 @@
  * blinding (judges and reviewers never receive a ledger binding or candidate entries), and records D15 isolation
  * honestly (`unenforced` whenever the OS sandbox is off or unproved, never "sealed").
  */
-import { hostname } from "node:os";
 import { sha256Hex } from "../../core/hash.js";
-import { processAlive } from "../../core/process-identity.js";
+import { ownerState } from "../../core/process-identity.js";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
@@ -620,8 +619,7 @@ export function blindRounds(view: ContestView): CollectiveView[] {
 	const { owner } = view.settings;
 	const blind = view.collectives.filter((each) => each.blind);
 	const held =
-		blind.length > 0 &&
-		(view.rounds.some((round) => awaitsVote(view, round)) || owner.host !== hostname() || processAlive(owner.pid));
+		blind.length > 0 && (view.rounds.some((round) => awaitsVote(view, round)) || ownerState(owner) !== "gone");
 	return held ? blind : [];
 }
 

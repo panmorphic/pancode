@@ -9,7 +9,6 @@ export interface ContextCommandHandlers {
 	onInit?: (options: InitCommandOptions, io?: RunIo) => Promise<unknown>;
 	onContextClear?: (options: ContextClearCommandOptions, io?: RunIo) => Promise<unknown>;
 	onContextRefresh?: (io?: RunIo) => Promise<unknown>;
-	onRecoverHandoff?: (handoffId: string, action: "reduce" | "deliver") => Promise<unknown>;
 }
 
 /**
@@ -41,11 +40,10 @@ async function reportedByOperation(
  * The interactive host hands `/context init`, `reset` and `refresh` no output
  * channel. Their operation facts and warnings reach the transcript as one
  * result card, and a second stream of stdout or stderr lines would repeat or
- * contradict it. A recover failure the operation already reported is likewise
- * not repeated as an error notice.
+ * contradict it.
  */
 export function presentContextCommands<D extends ContextCommandHandlers>(deps: D): D {
-	const { bus, onInit, onContextClear, onContextRefresh, onRecoverHandoff } = deps;
+	const { bus, onInit, onContextClear, onContextRefresh } = deps;
 	return {
 		...deps,
 		...(onInit
@@ -59,13 +57,6 @@ export function presentContextCommands<D extends ContextCommandHandlers>(deps: D
 			: {}),
 		...(onContextRefresh
 			? { onContextRefresh: () => reportedByOperation(bus, "context-refresh", () => onContextRefresh()) }
-			: {}),
-		// A refusal before the operation begins ("wait for the turn to settle") never reports, so it still surfaces.
-		...(onRecoverHandoff
-			? {
-					onRecoverHandoff: (handoffId: string, action: "reduce" | "deliver") =>
-						reportedByOperation(bus, "context-recover", () => onRecoverHandoff(handoffId, action)),
-				}
 			: {}),
 	};
 }

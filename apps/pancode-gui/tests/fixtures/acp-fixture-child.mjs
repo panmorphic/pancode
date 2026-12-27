@@ -235,6 +235,7 @@ const settledWrite = (toolCallId, executed) => {
 				...(executed ? { details: { diff: APPLIED_DIFF, firstChangedLine: 1 } } : {}),
 			},
 			isError: !executed,
+			...(executed ? {} : { notRun: "denied" }),
 		},
 	};
 };
@@ -444,20 +445,13 @@ const COMMANDS =
 					{
 						name: "context",
 						summary: "Work with project context",
-						usage: "/context <compact|reset|recover>",
+						usage: "/context <compact|reset>",
 						group: "Session",
 						requiresSubcommand: true,
-						promptTurnSubcommands: ["recover"],
 						args: {
 							subcommands: {
 								compact: { positionals: [{ name: "instructions", required: false, rest: true }] },
 								reset: { flags: [{ name: "--yes" }, { name: "--all" }] },
-								recover: {
-									positionals: [
-										{ name: "handoffId", required: true },
-										{ name: "action", required: true, values: ["reduce", "deliver"] },
-									],
-								},
 							},
 						},
 					},
@@ -1161,12 +1155,6 @@ async function handle(frame) {
 					update({ sessionUpdate: "session_info_update", title: "Renamed" });
 					// A skill or an extension came or went mid-session; the session/new announcement predates the binding.
 					update({ sessionUpdate: "available_commands_update", availableCommands: [] });
-				}
-				if (promptText.startsWith("/context recover ")) {
-					await delay(40);
-					text("The paused turn continued from the handoff.\n\nHandoff delivered.");
-					result = { stopReason: "end_turn", _meta: { "pancode/usage": usage } };
-					break;
 				}
 				if (promptText.startsWith("/council ")) {
 					// The council's dispatch call is announced in the turn, as the agent's host does.

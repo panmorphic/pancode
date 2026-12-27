@@ -99,7 +99,7 @@ function validatePricing(
 ): PancodeSettings["connections"][number]["pricing"] | undefined {
 	if (value === "free") return value;
 	if (!isRecord(value)) {
-		issues.add(path, `expected 'free' or a map, got ${describe(value)}`);
+		issues.expected(path, "'free' or a map", value);
 		return undefined;
 	}
 	issues.unknownKeys(path, value, ["input", "output", "cacheRead", "cacheWrite"]);
@@ -117,11 +117,11 @@ function validateData(issues: Issues, path: string, value: unknown): DataDeclara
 	const expected = `${DATA_CLASSES.map((item) => `'${item}'`).join(", ")} or a map of model id to data class`;
 	if (typeof value === "string") {
 		if ((DATA_CLASSES as readonly string[]).includes(value)) return value as DataClass;
-		issues.add(path, `expected ${expected}, got ${describe(value)}`);
+		issues.expected(path, expected, value);
 		return undefined;
 	}
 	if (!isRecord(value)) {
-		issues.add(path, `expected ${expected}, got ${describe(value)}`);
+		issues.expected(path, expected, value);
 		return undefined;
 	}
 	const entries = Object.entries(value);

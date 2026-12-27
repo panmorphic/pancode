@@ -148,8 +148,7 @@ function runOwner(row: RunEnvelope): RunOwner {
 	if (record !== null) return { state: ownerState(record.owner), pid: record.pid, fleetRoot: record.rootId };
 	const view = row.sessionId === null ? null : liveSessionView(row.sessionId);
 	if (view === null) return { state: "unknown", pid: null, fleetRoot: null };
-	const owner = ownerOnThisHost(view);
-	return { state: owner === "foreign" ? "unknown" : owner, pid: view.record.pid, fleetRoot: null };
+	return { state: ownerOnThisHost(view), pid: view.record.pid, fleetRoot: null };
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {

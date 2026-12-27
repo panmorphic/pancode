@@ -650,8 +650,6 @@ export interface ChatLoop {
 	 * notice so the `/context compact` handler does not have to mirror the logic.
 	 */
 	compact(instructions?: string): Promise<void>;
-	requestSelfCompact(note: unknown, toolCallId: string, signal?: AbortSignal): Promise<string>;
-	recoverHandoff(handoffId: string, action: "reduce" | "deliver"): Promise<void>;
 	/**
 	 * `/btw`: answer one side question against the session's active connection,
 	 * model, and compiled message history without starting a turn.
@@ -848,7 +846,6 @@ export interface CreateChatLoopDeps {
 			| "signal"
 			| "beforeSummaryCall"
 			| "onSummaryOutput"
-			| "checkpointForSummary"
 			| "checkpointTokenFigures"
 		> & {
 			background?: BackgroundCompactionBudget;
@@ -1054,7 +1051,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	const afterComposition = Object.assign(base, composition);
 	const {
 		context,
-		continuity,
 		detachBoundaryReminders,
 		detachOutcomeLedger,
 		detachPeerData,
@@ -1227,7 +1223,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 
 		...createChatLoopSideRounds(loop),
 
-		requestSelfCompact: (note, toolCallId, signal) => continuity.request(note, toolCallId, signal),
 		...createChatLoopContextCommands(loop, state),
 	};
 

@@ -27,7 +27,7 @@ import { leafUsage } from "./lib/help.js";
 import { canSelect, promptMultiSelect, promptSelect } from "./select.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 
-export const SHARE_HELP = `pancode telemetry share [--session <id>]... [--run <id>]... [--process <id>]... [--repo <path>]
+export const SHARE_HELP = `pancode telemetry share [--session <id>]... [--run <id>]... [--repo <path>]
                            [--since <iso>] [--until <iso>] [--live]
                            [--profile content-free|report|structural|research] [--out <file>] [--dry-run]
 pancode ${leafUsage(telemetryLeaves, "telemetry import")}
@@ -37,9 +37,8 @@ uploaded. Pick sessions, runs, a repository's sessions or a seal-time range; a
 session brings the runs it references and a fleet root its step runs, and a
 scope that is live or fails verification is skipped and named. --live shares a
 named scope that is still live as a snapshot of what is on disk, without
-sealing or touching it; a process scope (boot, health, domain loads, exit) is
-reachable by --process, and the running process's own only with --live. In a
-terminal with no scope flags it asks which scopes and which profile. Profiles:
+sealing or touching it. In a terminal with no scope flags it asks which scopes
+and which profile. Profiles:
   content-free  ${SHARE_PROFILES["content-free"].summary} (default)
   report        ${SHARE_PROFILES.report.summary}
   structural    ${SHARE_PROFILES.structural.summary}
@@ -152,7 +151,6 @@ const SINGLE_VALUE_FLAGS: ReadonlySet<string> = new Set(["--repo", "--since", "-
 function parseShare(argv: ReadonlyArray<string>): ShareArgs | string {
 	const sessions: string[] = [];
 	const runs: string[] = [];
-	const processes: string[] = [];
 	const single = new Map<string, string>();
 	let dryRun = false;
 	let live = false;
@@ -168,14 +166,12 @@ function parseShare(argv: ReadonlyArray<string>): ShareArgs | string {
 		}
 		const value = argv[index + 1];
 		if (!arg.startsWith("--")) return `unexpected argument: ${arg}`;
-		if (arg !== "--session" && arg !== "--run" && arg !== "--process" && !SINGLE_VALUE_FLAGS.has(arg))
-			return `unknown flag: ${arg}`;
+		if (arg !== "--session" && arg !== "--run" && !SINGLE_VALUE_FLAGS.has(arg)) return `unknown flag: ${arg}`;
 		if (value === undefined || value.startsWith("--")) return `${arg} needs a value`;
 		index += 1;
 		if (arg === "--session") sessions.push(value);
 		// A fleet root brings the step runs it settled, as a session brings the runs it references.
 		else if (arg === "--run") runs.push(value, ...(fleetRootStepRunIds(value) ?? []));
-		else if (arg === "--process") processes.push(value);
 		else if (!single.has(arg)) single.set(arg, value);
 		else return `repeated flag ${arg}`;
 	}
@@ -197,7 +193,6 @@ function parseShare(argv: ReadonlyArray<string>): ShareArgs | string {
 		selection: {
 			sessions,
 			runs,
-			processes,
 			repo: repo === undefined ? null : resolve(repo),
 			since,
 			until,
@@ -213,7 +208,6 @@ function selectsNothing(selection: ShareSelection): boolean {
 	return (
 		selection.sessions.length === 0 &&
 		selection.runs.length === 0 &&
-		(selection.processes ?? []).length === 0 &&
 		selection.repo === null &&
 		selection.since === null &&
 		selection.until === null
@@ -261,7 +255,7 @@ export async function runTelemetryShare(argv: ReadonlyArray<string>, deps: Telem
 	let selection = args.selection;
 	if (selectsNothing(selection)) {
 		if (!interactive) {
-			io.fail("share needs --session, --run, --process, --repo, or --since/--until outside a terminal");
+			io.fail("share needs --session, --run, --repo, or --since/--until outside a terminal");
 			(deps.stderr ?? ((text) => process.stderr.write(text)))(SHARE_HELP);
 			return 2;
 		}
