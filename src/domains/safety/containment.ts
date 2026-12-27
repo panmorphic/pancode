@@ -163,8 +163,12 @@ function curlSends(args: ReadonlyArray<string>): boolean {
 	return false;
 }
 
-/** A program by its bare name or in a system directory: `./setsid gh` runs a workspace file, which stays sandboxed. */
-const systemProgram = (word: string): boolean => /^(?:\/(?:usr\/)?bin\/)?[^/]+$/u.test(word);
+/**
+ * A program by its bare name, in a system directory or where Homebrew and local installs put theirs: `./setsid gh` runs
+ * a workspace file, which stays sandboxed.
+ */
+const systemProgram = (word: string): boolean =>
+	/^(?:\/(?:bin|usr\/bin|usr\/local\/bin|opt\/homebrew\/bin)\/)?[^/]+$/u.test(word);
 const systemWrapper = ({ word }: WrapperReading): boolean => systemProgram(word);
 
 function stepOutwardReason(words: ReadonlyArray<string>, rebound: (name: string) => boolean): string | null {
