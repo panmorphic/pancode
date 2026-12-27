@@ -1,4 +1,4 @@
-# Provider adapter: write a runtime plugin
+# Adapter cookbook: write a plugin for another server API
 
 A runtime tells PanCode how to list the models of a server and how to send requests to it. A server with an
 OpenAI-compatible or Anthropic-compatible API needs none: use `openai-compat` or `anthropic-compat`
