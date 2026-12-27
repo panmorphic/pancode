@@ -8,7 +8,7 @@
 
 Run `pancode` in the folder from a second terminal or a new tab while the first is still open. The second launch starts its own session and never joins the first one's.
 
-To join your own session on Linux, macOS or WSL instead, enable access there with `/attach observe`, `/attach approve` or `/attach pair`, then run `pancode session attach <id>` in the second terminal.
+To join your own session on Linux, macOS or WSL instead, enable access there with `/attach observe`, `/attach approve` or `/attach pair`, then run the line it prints in the second terminal, such as `pancode session attach <id> --role approver`. Without `--role` you can only read along.
 
 Use `:brief` for status. With the right access, `:ask` asks a side question and `:interrupt` interrupts a turn.
 

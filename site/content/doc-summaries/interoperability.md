@@ -72,11 +72,13 @@ pancode mcp trust notes --surface
 
 `test` starts the server and lists its tools. `trust --surface` prints the same list with a fingerprint and the exact command that approves it. When the server later offers other tools, it needs a new approval. Then ask in plain words, "look up my notes about the parser", and Panos finds the tool.
 
-For a server on the web, use `pancode mcp add tracker --url https://mcp.example.org`. If it needs a key, name the header with `--header` and store its value with `pancode mcp login tracker`.
+For a server on the web, use `pancode mcp add tracker --url https://mcp.example.org`. If it uses a sign-in, `pancode mcp login tracker` opens the browser. If it needs a key instead, name the header with `--header` when you add it; the same `login` command then stores its value.
 
 In a session, `/mcp` lists the servers. `--scope project` writes the server into the project, for everyone who works there. Such a server starts only after `pancode mcp trust <id>` on each machine.
 
-Servers run on your machine as you. To put one into PanCode's sandbox, add `mcp:<id>` to `safety.confine`. Workers get a server's tools only when their agent file names them.
+Servers run on your machine as you. To put one into PanCode's sandbox, add `mcp:<id>` to `safety.confine`.
+
+A worker gets a server's tool only when its agent file names it, such as `mcp_notes__find`, and you have approved the server's list. For a server on the web it also needs network access: put `network: true` on your own entry in `mcp.yaml`, or run `pancode mcp trust <id> --network` for a server the project brings.
 
 ## Limits
 

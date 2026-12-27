@@ -56,19 +56,21 @@ A session can let another terminal in. Say in the session how much it may do:
 /attach approve
 ```
 
-Then connect from another terminal on that machine. PanCode names the session's id:
+PanCode answers with the line to type in another terminal on that machine:
 
 ```sh
-pancode session attach <id>
+pancode session attach <id> --role approver
 ```
 
-| Role | It can |
-| --- | --- |
-| `observe` | Read along |
-| `approve` | Also answer approval cards and questions |
-| `pair` | Also send messages and stop the turn |
+| In the session | In the other terminal | It can |
+| --- | --- | --- |
+| `/attach observe` | no `--role` | Read along |
+| `/attach approve` | `--role approver` | Also answer approval cards and questions |
+| `/attach pair` | `--role pair` | Also send messages and stop the turn |
 
-This works over SSH too, for example to answer a question from a laptop: `ssh -t <host> pancode session attach <id>`. Only your own user account can connect. `/attach off` ends it. Native Windows does not have it.
+The lower of the two counts. Without `--role` you can only read along, whatever the session allows. In the other terminal, `:approve` and `:deny` answer a card and `:reply <answer>` a question.
+
+This works over SSH too, for example to answer a question from a laptop: `ssh -t <host> pancode session attach <id> --role approver`. Only your own user account can connect. `/attach off` ends it. Native Windows does not have it.
 
 ## Limits
 

@@ -81,7 +81,7 @@ Workers follow the same routes as everything else. Open `/routes` and set the jo
 
 A worker's commands run in a sandbox without network. It gets only the tools its agent definition names. A native worker does not start on a machine without a sandbox unless you set `safety.sandboxUnconfinedLocalWorkers: true`. When a worker needs an approval, the safety judge of your session answers.
 
-To open hosts for workers, use `safety.egress.workers`. To give an agent the tools of an MCP server, name them in the agent's file and trust the server with `pancode mcp trust <id>`.
+To open hosts for workers, use `safety.egress.workers`. To give an agent a tool of an MCP server, name it in the agent's file as `mcp_<id>__<tool>` and approve the server's list with `pancode mcp trust <id> --surface`.
 
 ## Run workers on another machine
 
