@@ -141,6 +141,8 @@ interface ResettableScopeFields {
 	contextLostAt: string | null;
 	// Approved lessons are looked up once per session scope, at its first workspace change.
 	durableLessonsChecked: boolean;
+	/** A turn ended with an answer. A session that never got one, from an outage or an early stop, ignored no lesson. */
+	answered: boolean;
 }
 
 /** The shared mutable state of one memory intervention registration. */
@@ -191,8 +193,8 @@ export interface InterventionScope extends ResettableScopeFields {
 	readonly pendingTriggers: Set<MemoryInterventionTriggerReason>;
 	readonly activity: TaskMemoryActivityEvent[];
 	readonly annotatedThisTurn: Set<string>;
-	/** Surfaced lesson id to the commands it quotes, until one of them succeeds in this session. */
-	readonly durableWatch: Map<string, ReadonlyArray<string>>;
+	/** Lessons this session was shown, each to the commands it recommends, until one of them succeeds. */
+	readonly shownLessons: Map<string, ReadonlyArray<string>>;
 	/** Approved lessons whose reminder this session submitted, by any trigger. */
 	readonly deliveredLessons: Set<string>;
 	/** Approved lessons with a produced reminder not yet submitted; not offered again meanwhile. */
@@ -234,6 +236,7 @@ function resettableScopeFields(): ResettableScopeFields {
 		consecutiveLlmTimeouts: 0,
 		contextLostAt: null,
 		durableLessonsChecked: false,
+		answered: false,
 	};
 }
 
@@ -263,7 +266,7 @@ export function createInterventionScope(deps: MemoryInterventionDeps): Intervent
 		pendingTriggers: new Set(),
 		activity: [],
 		annotatedThisTurn: new Set(),
-		durableWatch: new Map(),
+		shownLessons: new Map(),
 		deliveredLessons: new Set(),
 		offeredLessons: new Set(),
 		pendingOffers: new Map(),

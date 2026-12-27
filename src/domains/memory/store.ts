@@ -17,6 +17,7 @@ import {
 	readJournalFold,
 	tombstoneRefusalMessage,
 } from "./forget.js";
+import { readLessonUse } from "./lesson-use.js";
 import {
 	AGENT_NOTE_EVIDENCE_PREFIX,
 	MEMORY_VERSION,
@@ -306,7 +307,7 @@ export function repairMemoryStore(dataDir: string): MemoryStoreRepair | null {
 	return withStateFileLockSync(memoryStorePath(dataDir), () => {
 		const plan = planMemoryStoreRepair(dataDir);
 		if (plan === null) return null;
-		const { kept, evicted } = evictForRoom(plan.records, new Set(plan.records.map((record) => record.id)));
+		const { kept, evicted } = evictForRoom(dataDir, plan.records, new Set(plan.records.map((record) => record.id)));
 		journalEvictionsUnlocked(dataDir, evicted, new Date().toISOString());
 		writeMemoryFileUnlocked(dataDir, kept);
 		return plan.repair;
@@ -335,23 +336,30 @@ function writeMemoryFileUnlocked(dataDir: string, records: ReadonlyArray<MemoryR
 /**
  * At the cap, make room from notes nobody decided on: first those with no
  * command or source evidence ref that no agent wrote through `memory_note`,
- * then the other unpromoted notes, the one observed longest
+ * then the other unpromoted notes, the one observed or shown longest
  * ago first. A lesson, an operator decision, and a record this
  * write adds are never evicted, so a write never reports a record it already
  * dropped.
  */
 function evictForRoom(
+	dataDir: string,
 	records: ReadonlyArray<MemoryRecord>,
 	storedIds: ReadonlySet<string>,
 ): { kept: ReadonlyArray<MemoryRecord>; evicted: MemoryRecord[] } {
 	const excess = records.length - MEMORY_STORE_MAX_RECORDS;
 	if (excess <= 0) return { kept: records, evicted: [] };
+	const uses = readLessonUse(dataDir);
+	const lastSeenAt = (record: MemoryRecord): string => {
+		const shownAt = uses[record.id]?.lastShownAt ?? "";
+		const observedAt = lastObservedAt(record);
+		return shownAt > observedAt ? shownAt : observedAt;
+	};
 	const evictable = records
 		.filter((record) => storedIds.has(record.id) && !record.approved && record.approval?.by !== "operator")
 		.sort(
 			(left, right) =>
 				Number(hasNoteEvidence(left)) - Number(hasNoteEvidence(right)) ||
-				lastObservedAt(left).localeCompare(lastObservedAt(right)) ||
+				lastSeenAt(left).localeCompare(lastSeenAt(right)) ||
 				left.id.localeCompare(right.id),
 		);
 	if (evictable.length < excess) {
@@ -362,9 +370,9 @@ function evictForRoom(
 	return { kept: records.filter((record) => !evictedSet.has(record)), evicted };
 }
 
-/** The newest thing the store saw of a record: a verdict, a delivery, or its creation. */
+/** The newest thing the store saw of a record: a verdict or its creation. */
 export function lastObservedAt(record: MemoryRecord): string {
-	let latest = record.lastDeliveredAt ?? record.createdAt;
+	let latest = record.createdAt;
 	for (const item of record.observations ?? []) if (item.at > latest) latest = item.at;
 	return latest;
 }
@@ -410,7 +418,7 @@ export async function mutateMemoryRecords<T>(
 			if (options.isCurrent?.() === false) throw new Error("memory write lost content authority");
 			if ("records" in outcome) {
 				// Plan eviction before appending any decision line so a cap refusal never writes a phantom journal entry.
-				const { kept, evicted } = evictForRoom(outcome.records, new Set(live.map((record) => record.id)));
+				const { kept, evicted } = evictForRoom(dataDir, outcome.records, new Set(live.map((record) => record.id)));
 				outcome.beforeWrite?.();
 				const now = new Date().toISOString();
 				if (parsed.invalid.length > 0) {

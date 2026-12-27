@@ -8,6 +8,7 @@ import {
 	formatTaskMemorySpend,
 	isMemoryRecordExpired,
 	isUndoableDecision,
+	type LessonUse,
 	latestOperatorUndoable,
 	type MemoryAgentIdentity,
 	type MemoryDecision,
@@ -16,7 +17,6 @@ import {
 	type MemoryRecord,
 	type MemoryRepositoryIdentity,
 	type MemoryRuntimeIdentity,
-	type RecallUseEntry,
 	type TaskMemoryActivityEvent,
 	type TaskMemoryEntry,
 	type TaskMemoryOperatorStatus,
@@ -44,7 +44,7 @@ import { chipRow, dotSep, fitUnits, GLYPH, pancodeTheme, rule, statusChip } from
 import { skinEpoch } from "./theme/tokens.js";
 
 const REFRESH_MS = 1_000;
-const EMPTY_RECALL_USE: Readonly<Record<string, RecallUseEntry>> = Object.freeze({});
+const EMPTY_LESSON_USE: Readonly<Record<string, LessonUse>> = Object.freeze({});
 const EMPTY_DECISIONS: ReadonlyArray<MemoryDecision> = Object.freeze([]);
 
 function firstLine(content: string): string {
@@ -65,7 +65,7 @@ function lessonItems(
 	group: string,
 	selection: MemoryPromptSelection | null,
 	memoryOn: boolean,
-	recallUse: Readonly<Record<string, RecallUseEntry>>,
+	lessonUse: Readonly<Record<string, LessonUse>>,
 	deliveryRefusal: (record: MemoryRecord) => string | null,
 ): ListOverlayItem[] {
 	const theme = pancodeTheme();
@@ -103,7 +103,7 @@ function lessonItems(
 			group,
 			detail: () =>
 				memoryLessonDetail(record, eligible.has(record.id), selection, memoryOn, {
-					recall: recallUse[record.id],
+					lesson: lessonUse[record.id],
 					refusal,
 				}),
 		};
@@ -202,7 +202,7 @@ interface MemoryOverlayActions {
 	activeRuntime?: () => MemoryRuntimeIdentity | null;
 	activeAgent?: () => MemoryAgentIdentity | null;
 	/** Per-record recall and use, from the recall ledger the observer writes as each turn settles. */
-	recallUse?: () => Readonly<Record<string, RecallUseEntry>>;
+	lessonUse?: () => Readonly<Record<string, LessonUse>>;
 	/** Journaled memory decisions, for the Forgotten view and undo. */
 	getDecisions?: () => ReadonlyArray<MemoryDecision>;
 	/** Why this checkout's delivery check withholds a lesson from the prompt and reminders, or null when it passes. */
@@ -236,7 +236,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 		diagnostics: [],
 	};
 	private currentRepository: MemoryRepositoryIdentity | null = null;
-	private recallUseMemo: { ref: Readonly<Record<string, RecallUseEntry>>; key: string } | null = null;
+	private lessonUseMemo: { ref: Readonly<Record<string, LessonUse>>; key: string } | null = null;
 
 	get hasPendingInput(): boolean {
 		return this.armedReject !== null || this.pendingGlobalEntryId !== null;
@@ -400,16 +400,16 @@ class MemoryOverlayView implements Component, GrowableBody {
 		const activeAgent = this.handlers.activeAgent?.() ?? null;
 		// The same gates memory_recall applies; the prompt narrows them to its own scopes.
 		const eligibility = { activeRepository, activeRuntime, activeAgent };
-		const recallUse = this.handlers.recallUse?.() ?? EMPTY_RECALL_USE;
-		let recallKey: string;
-		if (this.recallUseMemo?.ref === recallUse) {
-			recallKey = this.recallUseMemo.key;
+		const lessonUse = this.handlers.lessonUse?.() ?? EMPTY_LESSON_USE;
+		let useKey: string;
+		if (this.lessonUseMemo?.ref === lessonUse) {
+			useKey = this.lessonUseMemo.key;
 		} else {
-			recallKey = recallUse === EMPTY_RECALL_USE ? "{}" : JSON.stringify(recallUse);
-			this.recallUseMemo = { ref: recallUse, key: recallKey };
+			useKey = lessonUse === EMPTY_LESSON_USE ? "{}" : JSON.stringify(lessonUse);
+			this.lessonUseMemo = { ref: lessonUse, key: useKey };
 		}
 		const refusal = this.handlers.deliveryRefusal ?? (() => null);
-		const signature = `${skinEpoch()}|${memoryViewSignature(status, records, eligibility, decisions)}|${recallKey}`;
+		const signature = `${skinEpoch()}|${memoryViewSignature(status, records, eligibility, decisions)}|${useKey}`;
 		if (signature !== this.signature) {
 			this.signature = signature;
 			this.currentRepository = activeRepository;
@@ -423,7 +423,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 					"Reusable lessons",
 					status.promptSelection ?? null,
 					status.enabled,
-					recallUse,
+					lessonUse,
 					refusal,
 				),
 				task: bankItems(memoryBankEntries(status.bank)),
@@ -433,7 +433,7 @@ class MemoryOverlayView implements Component, GrowableBody {
 					"Candidates and excluded lessons",
 					status.promptSelection ?? null,
 					status.enabled,
-					recallUse,
+					lessonUse,
 					refusal,
 				),
 				forgotten: forgottenItems(decisions),
@@ -748,7 +748,7 @@ export function openMemoryOverlay(
 			...(options.onForget ? { onForget: options.onForget } : {}),
 			...(options.onUndo ? { onUndo: options.onUndo } : {}),
 			...(options.getDecisions ? { getDecisions: options.getDecisions } : {}),
-			...(options.recallUse ? { recallUse: options.recallUse } : {}),
+			...(options.lessonUse ? { lessonUse: options.lessonUse } : {}),
 			...(options.deliveryRefusal ? { deliveryRefusal: options.deliveryRefusal } : {}),
 			getTerminalRows: () => tui.terminal?.rows ?? 24,
 		},

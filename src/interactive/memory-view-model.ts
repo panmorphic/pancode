@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { stampLocal } from "../core/format-time.js";
 import type {
+	LessonUse,
 	MemoryDecision,
 	MemoryPromptSelection,
 	MemoryRecord,
-	RecallUseEntry,
 	TaskMemoryEntry,
 	TaskMemoryOperatorStatus,
 	TaskMemorySnapshot,
@@ -132,28 +132,23 @@ function recordRecommendsCommand(record: MemoryRecord): boolean {
 }
 
 /**
- * Verdicts counted once per session: two from one session are one track-record entry. A delivery is a reminder the
- * host framed into a request; the turns that carried the lesson by the prompt, a reminder or memory_recall are the
- * recall ledger's, counted as each turn settles.
+ * Verdicts and showings are counted once per session: two from one session are one track-record entry.
  */
-function trackRecord(record: MemoryRecord, use: RecallUseEntry | undefined): string[] {
+function trackRecord(record: MemoryRecord, use: LessonUse | undefined): string[] {
 	const sessions = (kind: "held" | "contradicted") =>
 		new Set((record.observations ?? []).filter((item) => item.kind === kind).map((item) => item.sessionId));
 	const held = sessions("held");
 	const source = record.provenance?.sourceSessionId;
 	const heldElsewhere = [...held].filter((sessionId) => sessionId !== source).length;
-	const delivered = record.deliveredCount ?? 0;
-	const carried = use?.recalled ?? 0;
-	const used = use?.used ?? 0;
-	const carryLine =
-		recordRecommendsCommand(record) || used > 0
-			? `Carried into ${carried} turn${carried === 1 ? "" : "s"} by the prompt, a reminder or memory_recall; used in ${used}.`
-			: `Carried ${carried} time${carried === 1 ? "" : "s"} by the prompt, a reminder or memory_recall.`;
+	const { shown, used, unusedInARow } = use ?? { shown: 0, used: 0, unusedInARow: 0 };
+	const shownLine = `Shown in ${shown} session${shown === 1 ? "" : "s"} by the prompt, a reminder or memory_recall`;
 	return [
-		carryLine,
-		`Delivered ${delivered} time${delivered === 1 ? "" : "s"} as a reminder; held in ${heldElsewhere} later sessions${
+		recordRecommendsCommand(record) || used > 0
+			? `${shownLine}; used in ${used}, unused in the last ${unusedInARow}.`
+			: `${shownLine}.`,
+		`Held in ${heldElsewhere} later sessions${
 			source !== undefined && held.has(source) ? " and in the session it came from" : ""
-		}; contradicted after delivery in ${sessions("contradicted").size} sessions.`,
+		}; contradicted in ${sessions("contradicted").size} sessions.`,
 		`Last verified ${record.lastVerifiedAt ?? "never"}; learned ${record.createdAt}.`,
 		...(record.revisions !== undefined
 			? [
@@ -183,7 +178,7 @@ export function memoryLessonDetail(
 	eligible: boolean,
 	selection: MemoryPromptSelection | null = null,
 	memoryOn = true,
-	use: { readonly recall?: RecallUseEntry | undefined; readonly refusal?: string | null } = {},
+	use: { readonly lesson?: LessonUse | undefined; readonly refusal?: string | null } = {},
 ): string[] {
 	const observations = record.observations ?? [];
 	// The repository condition repeats the applicability line above it.
@@ -218,7 +213,7 @@ export function memoryLessonDetail(
 		...(record.regressions ?? []).map((regression) => `Contradiction: ${regression}`),
 		"",
 		"## Track record",
-		...trackRecord(record, use.recall),
+		...trackRecord(record, use.lesson),
 		"Delivery and recall do not prove that a lesson changed the result of a task.",
 		"",
 		"## Evidence",

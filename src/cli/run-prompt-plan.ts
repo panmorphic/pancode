@@ -11,7 +11,7 @@ import { type DomainModule, loadDomains } from "../core/domain-loader.js";
 import { mainRoute } from "../core/route-layers.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { narrowTurnConstraints, snapshotTurnConstraints, templateTurnConstraints } from "../core/turn-constraints.js";
-import { pancodeDataPath, pancodeStatePath } from "../core/xdg.js";
+import { pancodeDataPath } from "../core/xdg.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { createConfigDomainModule } from "../domains/config/module.js";
@@ -23,7 +23,6 @@ import { suggestableSkills } from "../domains/hub/index.js";
 import { createHubDomainModule } from "../domains/hub/module.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 import { createMemoryPromptReader } from "../domains/memory/prompt-cache.js";
-import { readDemotedMemoryIds } from "../domains/memory/recall-use.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
@@ -208,7 +207,6 @@ async function composePlan(
 		const memorySection = memory.enabled
 			? createMemoryPromptReader({
 					getDataDir: pancodeDataPath,
-					relevanceGate: { demoted: () => readDemotedMemoryIds(pancodeStatePath()) },
 					delivery: { mode: () => memory.surfaces.delivery, admit: () => true },
 				})({
 					turnId: null,

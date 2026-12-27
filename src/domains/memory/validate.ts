@@ -98,6 +98,7 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 			"claim",
 			"revisions",
 			"supersedes",
+			// Written before `lesson-use.json` held them; not read, and refusing them would drop the operator's records.
 			"deliveredCount",
 			"lastDeliveredAt",
 		],
@@ -141,8 +142,6 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	const claim = readOptionalClaim(value, `${path}.claim`, issues);
 	const revisions = readOptionalRevisions(value, `${path}.revisions`, issues);
 	const supersedes = readOptionalSupersedes(value, `${path}.supersedes`, issues);
-	const deliveredCount = readOptionalCount(value, `${path}.deliveredCount`, issues);
-	const lastDeliveredAt = readOptionalIsoString(value, `${path}.lastDeliveredAt`, issues);
 	if (approved === true && supersedes !== undefined) {
 		issues.push({ path: `${path}.supersedes`, message: "approved records must not carry supersedes" });
 	}
@@ -205,8 +204,6 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	if (claim !== undefined) record.claim = claim;
 	if (revisions !== undefined) record.revisions = revisions;
 	if (supersedes !== undefined) record.supersedes = supersedes;
-	if (deliveredCount !== undefined) record.deliveredCount = deliveredCount;
-	if (lastDeliveredAt !== undefined) record.lastDeliveredAt = lastDeliveredAt;
 	return record;
 }
 

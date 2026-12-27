@@ -13,6 +13,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { isEvidenceRef } from "./command-evidence.js";
 import { commandRefKeys } from "./lesson-evidence.js";
+import { readLessonUse } from "./lesson-use.js";
 import { cloneMemoryRecord } from "./operations.js";
 import {
 	normalizeOperatorStatement,
@@ -436,7 +437,7 @@ export async function undoForget(
 					const unchanged =
 						(target.intoRevision === undefined || memoryRevision(distilled) === target.intoRevision) &&
 						(distilled.observations?.length ?? 0) === 0 &&
-						(distilled.deliveredCount ?? 0) === 0 &&
+						readLessonUse(dataDir)[distilled.id] === undefined &&
 						(distilled.regressions?.length ?? 0) === 0 &&
 						distilled.lastVerifiedAt === target.at;
 					if (unchanged) {
@@ -534,11 +535,12 @@ export async function runMemoryHygiene(
 			);
 			const expired: MemoryRecord[] = [];
 			const droppedNotes: MemoryRecord[] = [];
+			const uses = readLessonUse(dataDir);
 			for (const record of records) {
 				if (restoredByUndo.has(record.id)) continue;
 				if (!record.approved && protectedByProposal.has(record.id)) continue;
 				if (isMemoryRecordExpired(record, now)) expired.push(record);
-				else if (isDroppableAutomaticNote(record)) droppedNotes.push(record);
+				else if (isDroppableAutomaticNote(record) && uses[record.id] === undefined) droppedNotes.push(record);
 			}
 			const cutoffMs = now.getTime() - MEMORY_BEFORE_RETENTION_DAYS * DAY_MS;
 			const trimmedDecisions = eraseBeforeImagesUnlocked(dataDir, (_item, atMs) => atMs <= cutoffMs);
@@ -912,8 +914,7 @@ function isDroppableAutomaticNote(record: MemoryRecord): boolean {
 		record.approval?.by !== "operator" &&
 		record.provenance?.sourceKind === "task-bank-entry" &&
 		!record.evidenceRefs.some(isEvidenceRef) &&
-		(record.observations ?? []).length === 0 &&
-		(record.deliveredCount ?? 0) === 0
+		(record.observations ?? []).length === 0
 	);
 }
 

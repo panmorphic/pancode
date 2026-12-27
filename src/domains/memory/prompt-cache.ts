@@ -33,11 +33,6 @@ export interface MemoryPromptRequest {
 interface MemoryPromptReaderOptions {
 	onSelection?: (selection: MemoryPromptSelection) => void;
 	getDataDir: () => string;
-	/**
-	 * Rank by the turn and carry only records it plainly concerns (`selectRelevantMemory`).
-	 * `demoted` is read at each fresh selection; a throw counts as none.
-	 */
-	relevanceGate: { demoted?: () => ReadonlySet<string> };
 	selection?: Pick<MemoryPromptOptions, "scopes" | "tokenBudget" | "maxItems">;
 	/** Source seam for deterministic read-count tests; production reads the real bounded store. */
 	readStore?: typeof readMemoryStoreSnapshot;
@@ -128,14 +123,6 @@ export function memorySelectionFacts(selection: MemoryPromptSelection): Record<s
 export function createMemoryPromptReader(options: MemoryPromptReaderOptions): MemoryPromptReader {
 	// Copy options now: mutable caller arrays must not silently change eligibility.
 	const selection = { ...options.selection, scopes: [...(options.selection?.scopes ?? MEMORY_MAIN_PROMPT_SCOPES)] };
-	const relevanceGate = options.relevanceGate;
-	const demotedNow = (): ReadonlySet<string> => {
-		try {
-			return relevanceGate.demoted?.() ?? new Set();
-		} catch {
-			return new Set();
-		}
-	};
 	const readStore = options.readStore ?? readMemoryStoreSnapshot;
 	let frame: { key: string; section: string; nextExpiryMs: number | null } | null = null;
 	let selected: {
@@ -212,14 +199,12 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 				taskText: request.taskText,
 				activePaths: [...request.activePaths],
 			};
-			const demoted = demotedNow();
 			const key = sha256Hex(
 				JSON.stringify([
 					snapshot.revision,
 					authority,
 					selection,
 					relevance,
-					[...demoted].sort(),
 					MEMORY_RELEVANCE_VERSION,
 					expiredIds,
 					nextExpiryMs,
@@ -240,7 +225,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 							activeRuntime: { kind: "runtime", key: request.runtimeId },
 							now,
 							relevance,
-							gate: { demoted, checkLesson },
+							gate: { checkLesson },
 						},
 					);
 				let built = choose();

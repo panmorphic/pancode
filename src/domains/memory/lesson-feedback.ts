@@ -16,11 +16,11 @@
 import { existsSync } from "node:fs";
 import { errorText } from "../../core/type-guards.js";
 import { commandSegment, parseSourceEvidenceRef, sourceEvidenceRef } from "./command-evidence.js";
-import { recordUnsettled } from "./delivery-ledger.js";
 import { forgetKey, forgetTextKey, readMemoryTombstones } from "./forget.js";
 import { type MemoryGateOutcome, recordMemoryObservations } from "./guardian-gate.js";
 import type { HistoryHeldObservation } from "./history-miner.js";
-import type { MemoryDeliveryOutcome, MemoryKnowledgeReview } from "./intervention/types.js";
+import type { MemoryDeliveryOutcome, MemoryInterventionDeps, MemoryKnowledgeReview } from "./intervention/types.js";
+import { type LessonUseEvent, recordLessonUse } from "./lesson-use.js";
 import type { MemoryObservationEvent } from "./observation-events.js";
 import { canonicalMemoryRepositoryIdentity, checkoutPosition } from "./operations.js";
 import { claimCommand } from "./promotion.js";
@@ -31,7 +31,6 @@ import type { MemoryClaim, MemoryObservationKind, MemoryRecord } from "./types.j
 
 interface LessonFeedbackPorts {
 	dataDir(): string;
-	stateDir(): string;
 	/** The current session and its workspace; a read-only query. */
 	session(): { id: string; cwd: string } | null;
 	/** A session carrying an information-flow restriction files nothing: a record has no label and reaches every later route. */
@@ -72,6 +71,8 @@ export class MemoryLessonFeedback {
 	 * outcome report clears the map.
 	 */
 	readonly #proposed = new Map<string, ProposedEntry>();
+	/** What this process already counted, by session and record: a session shown a lesson twice was shown it once. */
+	readonly #counted = new Map<string, LessonUseEvent>();
 	#inFlight = new Set<Promise<unknown>>();
 	constructor(ports: LessonFeedbackPorts) {
 		this.#ports = ports;
@@ -82,7 +83,7 @@ export class MemoryLessonFeedback {
 		while (this.#inFlight.size > 0) await Promise.allSettled([...this.#inFlight]);
 	}
 
-	/** A submitted model-tier reminder's cited entries are proposed and observed delivered. */
+	/** A submitted model-tier reminder's cited entries are proposed and counted as shown. */
 	delivered(entries: ReadonlyArray<TaskMemoryEntry>): void {
 		this.#propose(entries, "delivered");
 	}
@@ -146,7 +147,12 @@ export class MemoryLessonFeedback {
 				.then((resolved) =>
 					recordMemoryObservations(
 						this.#ports.dataDir(),
-						resolved.filter((item) => item !== null).map((item) => ({ ...this.#position(), ...item })),
+						resolved
+							.filter((item) => item !== null)
+							.map((item) => {
+								if (item.kind === "held") this.#count(item.sessionId, "used", [item.memoryId]);
+								return { ...this.#position(), ...item };
+							}),
 					),
 				)
 				.then((outcome) => this.#reportGate(outcome))
@@ -164,22 +170,33 @@ export class MemoryLessonFeedback {
 		);
 	}
 
-	/** Approved lessons a submitted reminder carried, and those whose recommended command then succeeded. */
-	durableOutcomes(input: {
-		sessionId: string | undefined;
-		delivered: ReadonlyArray<string>;
-		held: ReadonlyArray<string>;
-	}): void {
-		const sessionId = input.sessionId;
+	/** What happened to lessons a session was shown; a reminded lesson's command succeeding is a prompted success too. */
+	lessonUse(input: Parameters<NonNullable<MemoryInterventionDeps["onLessonUse"]>>[0]): void {
+		const { sessionId, event, ids, reminded } = input;
 		if (sessionId === undefined) return;
-		this.#observe(
-			[
-				...input.delivered.map((memoryId) => ({ memoryId, sessionId, kind: "delivered" as const })),
-				// The recommended command succeeded after the lesson was delivered: a prompted success.
-				...input.held.map((memoryId) => ({ memoryId, sessionId, kind: "held" as const, prompted: true })),
-			],
-			"durable lesson outcomes not recorded",
-		);
+		this.#count(sessionId, event, ids);
+		if (event === "used")
+			this.#observe(
+				reminded.map((memoryId) => ({ memoryId, sessionId, kind: "held" as const, prompted: true })),
+				"durable lesson outcomes not recorded",
+			);
+	}
+
+	/** Each event once per session: a use outlasts a later end, and only a shown lesson can end unused. */
+	#count(sessionId: string, event: LessonUseEvent, ids: ReadonlyArray<string>): void {
+		const fresh = ids.filter((id) => {
+			const key = `${sessionId}:${id}`;
+			const last = this.#counted.get(key);
+			if (event === "shown" ? last !== undefined : event === "used" ? last === "used" : last !== "shown") return false;
+			this.#counted.set(key, event);
+			return true;
+		});
+		if (fresh.length > 0)
+			this.#track(
+				Promise.resolve()
+					.then(() => recordLessonUse(this.#ports.dataDir(), event, fresh))
+					.catch(this.#storeFailure("lesson use not recorded")),
+			);
 	}
 
 	/**
@@ -198,7 +215,7 @@ export class MemoryLessonFeedback {
 	/**
 	 * Record cross-session `held` verdicts that deterministic history receipt
 	 * replay observed against existing pending claims. Reports gate promotions
-	 * and delivery-ledger updates through the same path as live sessions.
+	 * through the same path as live sessions.
 	 */
 	async observeHistoryHeld(inputs: ReadonlyArray<HistoryHeldObservation>): Promise<boolean> {
 		if (inputs.length === 0) return true;
@@ -293,12 +310,14 @@ export class MemoryLessonFeedback {
 							}),
 						),
 					];
-					this.#reportGate(
-						await recordMemoryObservations(
-							this.#ports.dataDir(),
-							ids.map((memoryId) => ({ ...this.#position(), memoryId, sessionId, kind })),
-						),
-					);
+					if (kind === "delivered") this.#count(sessionId, "shown", ids);
+					else
+						this.#reportGate(
+							await recordMemoryObservations(
+								this.#ports.dataDir(),
+								ids.map((memoryId) => ({ ...this.#position(), memoryId, sessionId, kind })),
+							),
+						);
 				}
 				return result.recordByEntry;
 			})
@@ -364,15 +383,6 @@ export class MemoryLessonFeedback {
 
 	/** Nobody reviews these by hand any more, so a gate change is told to the operator. */
 	#reportGate(result: MemoryGateOutcome): void {
-		// Deliveries and verdicts feed delivery's unsettled-session ledger, never the records (DESIGN 4.4, MD5).
-		if (result.observed.length > 0) {
-			try {
-				const stateDir = this.#ports.stateDir();
-				this.#track(recordUnsettled(stateDir, result.observed).catch(this.#storeFailure("delivery ledger not recorded")));
-			} catch (error) {
-				this.#storeFailure("delivery ledger not recorded")(error);
-			}
-		}
 		for (const record of result.approved) {
 			this.#ports.notice(`Memory: kept a repository lesson (${record.id}): ${record.lesson}`);
 			this.#ports.event?.("lesson-approved", { id: record.id, by: record.approval?.by ?? null });

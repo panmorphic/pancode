@@ -35,15 +35,11 @@ const MEMORY_PROMPT_DEFAULT_SCOPES: ReadonlyArray<MemoryScope> = ["global", "rep
 export interface MemoryPromptOptions {
 	/** Explicit experiment only; omitted options keep the default priority. */
 	relevance?: MemoryRelevanceInput;
-	/**
-	 * With `relevance`, carry only records the turn plainly concerns
-	 * (`selectRelevantMemory`); `demoted` ids need a stronger match.
-	 */
+	/** With `relevance`, carry only records the turn plainly concerns (`selectRelevantMemory`). */
 	gate?: {
-		demoted?: ReadonlySet<string>;
 		/**
 		 * CLI-P53: an eligible repo record this answers true for (its claim is a check) rides every turn whatever its
-		 * words, inside the same item and token caps. A demoted record still needs the demoted match.
+		 * words, inside the same item and token caps.
 		 */
 		checkLesson?: (record: MemoryRecord) => boolean;
 	};
@@ -150,15 +146,14 @@ function gatedCandidates(
 	relevance: MemoryRelevanceInput,
 	gate: NonNullable<MemoryPromptOptions["gate"]>,
 ): { candidates: LexicalCandidate[]; gatedOut: string[] } {
-	const demoted = gate.demoted ?? new Set<string>();
-	const candidates: LexicalCandidate[] = selectRelevantMemory(records, eligibility, relevance, demoted).map(
+	const candidates: LexicalCandidate[] = selectRelevantMemory(records, eligibility, relevance).map(
 		({ record, ...rest }) => ({ record, relevance: rest }),
 	);
 	const kept = new Set(candidates.map(({ record }) => record.id));
 	const gatedOut: string[] = [];
 	for (const { record, ...rest } of rankMemoryByRelevance(records, eligibility, relevance)) {
 		if (kept.has(record.id)) continue;
-		if (record.scope === "repo" && !demoted.has(record.id) && gate.checkLesson?.(record) === true)
+		if (record.scope === "repo" && gate.checkLesson?.(record) === true)
 			candidates.push({ record, relevance: { ...rest, fallback: false }, eligibleBy: "check-command" });
 		else gatedOut.push(record.id);
 	}

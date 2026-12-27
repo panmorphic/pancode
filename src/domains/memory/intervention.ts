@@ -4,7 +4,7 @@
 import { MIDDLEWARE_HOOKS } from "../../core/telemetry/session-vocabulary.js";
 import { noteEvidence } from "./intervention/evidence.js";
 import { evaluateAsync, pendingWork, runIdleStep, signalLoop } from "./intervention/launch.js";
-import { offerLessonsForTask } from "./intervention/lessons.js";
+import { lessonsShown, offerLessonsForTask } from "./intervention/lessons.js";
 import {
 	acknowledgeRestoration,
 	bindCommitScope,
@@ -42,6 +42,7 @@ export function createMemoryInterventionRegistration(deps: MemoryInterventionDep
 		isContentCurrent: (content) => captureContentGuard(scope, content),
 		hasPendingOffers: () => hasPendingOffers(scope),
 		acknowledgeSubmission: (texts) => acknowledgeSubmission(scope, texts),
+		lessonsShown: (lessons) => lessonsShown(scope, lessons),
 		offerLessonsForTask: (task, carried) => offerLessonsForTask(scope, task, carried),
 		noteEvidence: (args) => noteEvidence(scope, args),
 		sideArmCount: () => scope.armsInScope,

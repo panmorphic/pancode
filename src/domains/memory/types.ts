@@ -92,14 +92,9 @@ export interface MemoryRecordProvenance {
  */
 export const AGENT_NOTE_EVIDENCE_PREFIX = "agent-note:";
 
-/** What a session reports: a delivery, counted, or a verdict, kept. */
-export type MemoryObservationKind = "delivered" | MemoryVerdictKind;
 export const MEMORY_VERDICT_KINDS = ["held", "contradicted"] as const;
-type MemoryVerdictKind = (typeof MEMORY_VERDICT_KINDS)[number];
-/**
- * Verdicts a record keeps. The oldest fall off first, except the newest `contradicted`, which stays pinned; deliveries
- * are counted outside the window (`deliveredCount`), so they never push a verdict out.
- */
+export type MemoryObservationKind = (typeof MEMORY_VERDICT_KINDS)[number];
+/** Verdicts a record keeps. The oldest fall off first, except the newest `contradicted`, which stays pinned. */
 export const MEMORY_OBSERVATIONS_MAX = 32;
 
 /**
@@ -110,7 +105,7 @@ export const MEMORY_OBSERVATIONS_MAX = 32;
 export interface MemoryObservation {
 	at: string;
 	sessionId: string;
-	kind: MemoryVerdictKind;
+	kind: MemoryObservationKind;
 	revision: string;
 	branch?: string;
 	head?: string;
@@ -184,9 +179,6 @@ export interface MemoryRecord {
 	revisions?: MemoryRevision[];
 	/** Present while a distilled record is an unapproved proposal naming the source records it replaces. */
 	supersedes?: MemorySupersedesRef[];
-	/** How many times delivery loaded the record into a session. */
-	deliveredCount?: number;
-	lastDeliveredAt?: string;
 }
 
 export interface MemoryStoreFile {

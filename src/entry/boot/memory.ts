@@ -31,7 +31,6 @@ import {
 } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
 import { relatedRepositoryRoots } from "../../domains/memory/operations.js";
-import { createMemoryRecallUseRegistration } from "../../domains/memory/recall-use.js";
 import { createMemorySessionProjection } from "../../domains/memory/session-projection.js";
 import {
 	deleteTaskBankSnapshot,
@@ -193,15 +192,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 		),
 	});
 	middlewareRegistrar.registerHook(memoryIntervention);
-	middlewareRegistrar.registerHook(
-		createMemoryRecallUseRegistration({
-			dataDir: pancodeDataDir,
-			stateDir: pancodeStateDir,
-			enabled: () => memoryEnabledNow(),
-			takeRecalled: () => memoryOwner.takeTurnRecalledMemory(),
-			workspaceRoot: memoryWorkspaceRoot,
-		}),
-	);
 	const memoryEnabledNow = (): boolean =>
 		(cells.effectiveSettingsForDispatch?.() ?? cells.getCurrentSettings()).context.memory.enabled;
 	const memoryRouteAvailable = (): boolean =>

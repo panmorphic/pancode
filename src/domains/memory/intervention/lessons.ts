@@ -4,7 +4,7 @@
 import { tmpdir } from "node:os";
 import type { MemoryDeliveryMode } from "../../../core/defaults.js";
 import { ToolNames } from "../../../core/tool-names.js";
-import type { MiddlewareEffect } from "../../middleware/types.js";
+import type { MiddlewareEffect, MiddlewareHookInput } from "../../middleware/types.js";
 import {
 	COMMAND_EVIDENCE_REF_PREFIX,
 	type CommandSegment,
@@ -14,6 +14,7 @@ import {
 } from "../command-evidence.js";
 import { repositoryRelativePath } from "../lesson-evidence.js";
 import { type KeptLesson, renderKeptLesson } from "../lesson-projection.js";
+import type { LessonUseEvent } from "../lesson-use.js";
 import { sharesInvocationTarget } from "../recipes.js";
 import { lessonsForTask } from "../relevance.js";
 import { produceOffer } from "./offers.js";
@@ -139,16 +140,26 @@ export function surfaceRecipeForFailure(scope: InterventionScope, command: strin
 	);
 }
 
+/** Lessons now in the session's view, each watched until its command succeeds or the session ends. */
+export function lessonsShown(
+	scope: InterventionScope,
+	lessons: ReadonlyArray<Pick<KeptLesson, "id" | "commands">>,
+): void {
+	for (const lesson of lessons) scope.shownLessons.set(lesson.id, lesson.commands.recommended);
+	const ids = lessons.map((lesson) => lesson.id);
+	reportLessonUse(scope, "shown", ids, reminded(scope, ids));
+}
+
 /**
- * A submitted lesson holds in this session once a receipt segment with the
- * evidence identity of its recommended command succeeds. Failures, other
- * commands that merely mention it, and its quoted failed examples prove
- * nothing about it.
+ * A shown lesson is used, and one a reminder carried also holds, once a
+ * receipt segment with the evidence identity of its recommended command
+ * succeeds. Failures, other commands that merely mention it, and its quoted
+ * failed examples prove nothing about it.
  */
-export function settleDurableLessons(scope: InterventionScope, segment: CommandSegment): void {
-	if (scope.durableWatch.size === 0) return;
+export function settleShownLessons(scope: InterventionScope, segment: CommandSegment): void {
+	if (scope.shownLessons.size === 0) return;
 	const root = workspaceRoot(scope);
-	const held = [...scope.durableWatch]
+	const used = [...scope.shownLessons]
 		.filter(([, commands]) =>
 			commands.some((quoted) => {
 				const claim = commandSegment(quoted, root);
@@ -156,9 +167,22 @@ export function settleDurableLessons(scope: InterventionScope, segment: CommandS
 			}),
 		)
 		.map(([id]) => id);
-	if (held.length === 0) return;
-	for (const id of held) scope.durableWatch.delete(id);
-	reportDurableLessons(scope, [], held);
+	for (const id of used) scope.shownLessons.delete(id);
+	reportLessonUse(scope, "used", used, reminded(scope, used));
+}
+
+/** A turn ended with an answer: a shown lesson whose id it cites was used. */
+export function observeAnswer(scope: InterventionScope, input: MiddlewareHookInput): void {
+	if (input.metadata?.stopReason === "error") return;
+	scope.answered = true;
+	const cited = [...scope.shownLessons.keys()].filter((id) => input.text?.includes(id));
+	reportLessonUse(scope, "used", cited, []);
+}
+
+/** The session is over: a lesson it was shown and never used, which the owner knows, counts once as unused. */
+export function settleUnusedLessons(scope: InterventionScope): void {
+	if (scope.answered) reportLessonUse(scope, "unused", [...scope.shownLessons.keys()], []);
+	scope.shownLessons.clear();
 }
 
 function carriedBySection(scope: InterventionScope, id: string): boolean {
@@ -255,13 +279,8 @@ function deliverDurableLessons(
 			for (const lesson of chosen) {
 				scope.offeredLessons.delete(lesson.id);
 				scope.deliveredLessons.add(lesson.id);
-				scope.durableWatch.set(lesson.id, lesson.commands.recommended);
 			}
-			reportDurableLessons(
-				scope,
-				chosen.map((lesson) => lesson.id),
-				[],
-			);
+			lessonsShown(scope, chosen);
 		},
 	);
 	if (offer === null) return NO_EFFECTS;
@@ -290,13 +309,19 @@ function commandSucceeded(scope: InterventionScope, quoted: string): boolean {
 	return false;
 }
 
-function reportDurableLessons(
+function reminded(scope: InterventionScope, ids: ReadonlyArray<string>): string[] {
+	return ids.filter((id) => scope.deliveredLessons.has(id));
+}
+
+function reportLessonUse(
 	scope: InterventionScope,
-	delivered: ReadonlyArray<string>,
-	held: ReadonlyArray<string>,
+	event: LessonUseEvent,
+	ids: ReadonlyArray<string>,
+	reminded: ReadonlyArray<string>,
 ): void {
+	if (ids.length === 0) return;
 	try {
-		scope.deps.onDurableLessonOutcomes?.({ sessionId: scope.observedSessionId, delivered, held });
+		scope.deps.onLessonUse?.({ sessionId: scope.observedSessionId, event, ids, reminded });
 	} catch {
 		// Same contract as onInjectedEntries: the store's failure is not the session's.
 	}
