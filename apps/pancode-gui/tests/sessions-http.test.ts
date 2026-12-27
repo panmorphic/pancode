@@ -346,7 +346,7 @@ describe("session HTTP controls and streaming", { concurrency: 4 }, () => {
 		let log = "";
 		await waitUntil(async () => {
 			log = await readFile(join(h.home.path, "acp.jsonl"), "utf8").catch(() => "");
-			return log.includes('"session/prompt"');
+			return log.includes('"session/prompt"') && log.endsWith("\n");
 		});
 		const prompt = log
 			.split("\n")
