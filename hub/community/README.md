@@ -41,8 +41,8 @@ Both `pnpm hub:pin` and the hub review job require independent maintainer enroll
 
 A maintainer moves a row to `tier: verified` only when all of these hold at the named commit:
 
-- The licence is on the allowlist: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, CC-BY-4.0 or
-  CC0-1.0.
+- The licence is on the allowlist: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, CC-BY-4.0,
+  CC0-1.0 or LicenseRef-Panmorphic-1.0.
 - Every `uvx` or `npx` launch in `mcp.json` names an exact version (`pkg==x.y.z`, `--from pkg==x.y.z` or
   `pkg@x.y.z`).
 - No skill or prompt body carries instructions aimed at the host: overriding earlier instructions or the system

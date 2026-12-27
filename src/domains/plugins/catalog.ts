@@ -323,6 +323,7 @@ export const HUB_VERIFIED_LICENSES: ReadonlySet<string> = new Set([
 	"MPL-2.0",
 	"CC-BY-4.0",
 	"CC0-1.0",
+	"LicenseRef-Panmorphic-1.0",
 ]);
 const SHA256 = /^[a-f0-9]{64}$/;
 const SPDX = /^[A-Za-z0-9.+:() -]{1,128}$/u;
