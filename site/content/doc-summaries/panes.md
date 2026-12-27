@@ -6,7 +6,7 @@ PanCode is one program with three faces. They share your models, settings and se
 | --- | --- |
 | PanCode in the terminal you have, also over SSH | `pancode` |
 | A window of its own with projects, tabs and splits | The PanCode entry in your app menu |
-| PanCode in the browser | `pancode gui --open`, or `/web` in a session. See [The desktop app](/docs/guide/gui.html) |
+| PanCode in the browser | `pancode gui --open`, or `/web` in a session. See [PanCode on the web](/docs/guide/gui.html) |
 
 The PanCode window is a terminal made for PanCode. The installer brings it to Linux x64, WSL 2, Windows x64 and Macs with Apple silicon.
 

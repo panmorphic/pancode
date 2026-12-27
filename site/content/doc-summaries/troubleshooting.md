@@ -30,7 +30,7 @@ PanCode stops at a wrong key or value and names the file, the line and the key. 
 
 If the message says that the file belongs to another version, move it aside. The next `pancode` starts with a new one.
 
-Use [Configuration essentials](/docs/guide/configuration-reference.html) to find the settings layers and the full reference.
+Use [Settings and where they live](/docs/guide/configuration-reference.html) to find the settings layers and the full reference.
 
 ## A terminal shortcut does not arrive
 

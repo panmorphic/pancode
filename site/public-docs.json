@@ -21,7 +21,7 @@
 		"source": "docs/guide/configuration-and-connections.md",
 		"title": "Connect a model",
 		"group": "Start",
-		"excerpt": "Set up local models, institutional endpoints, and cloud connections.",
+		"excerpt": "Use a subscription, an API key or a model on your own machine, and choose which model does which job.",
 		"summary": "connect-model.md"
 	},
 	{
@@ -90,18 +90,18 @@
 	{
 		"path": "guide/panes-and-files.md",
 		"source": "docs/guide/panes-and-files.md",
-		"title": "The PanCode window, panels, files and the Board",
+		"title": "The PanCode window, panels and the Board",
 		"group": "Everyday use",
-		"excerpt": "Use the PanCode window native sidebar, Home, agent tabs and panes, mux leads, attach, files and the Board.",
-		"description": "Use the PanCode window native sidebar, Panos at home, agent tabs and panes, mux leads, attach, the @ file viewer and the Board panel.",
+		"excerpt": "Tabs, panes and panels, reading a file, the Board, and answering from a second terminal.",
+		"description": "Use the PanCode window with its tabs and panes, the panels every terminal has, the file viewer, the Board, and attach from a second terminal.",
 		"summary": "panes.md"
 	},
 	{
 		"path": "guide/gui.md",
 		"source": "docs/guide/gui.md",
-		"title": "The desktop app",
+		"title": "PanCode on the web and from a phone",
 		"group": "Everyday use",
-		"excerpt": "Open the desktop alpha, keep tasks in one window, and read the Session column.",
+		"excerpt": "Open PanCode in the browser, follow several tasks, and reach it from another device.",
 		"summary": "gui.md"
 	},
 	{
@@ -136,7 +136,7 @@
 		"source": "docs/guide/fleet-dispatch.md",
 		"title": "Workers and fleets",
 		"group": "Extend PanCode",
-		"excerpt": "Assign focused tasks and combine workers into a workflow.",
+		"excerpt": "Send one task to a second agent, take over its change, follow a playbook, and use another machine.",
 		"summary": "workers.md"
 	},
 	{
@@ -221,9 +221,9 @@
 	{
 		"path": "guide/environment-variables.md",
 		"source": "docs/guide/environment-variables.md",
-		"title": "Environment essentials",
+		"title": "Environment variables",
 		"group": "Reference",
-		"excerpt": "Use directory overrides and existing provider credentials when needed.",
+		"excerpt": "Move PanCode's directories, pass keys and proxies in CI, and record a trace.",
 		"summary": "environment.md"
 	},
 	{
@@ -266,7 +266,7 @@
 		"source": "docs/guide/built-in-agents.md",
 		"title": "Built-in and custom agents",
 		"group": "Everyday use",
-		"excerpt": "See the agents you can dispatch and add your own.",
+		"excerpt": "Which agent does what, and how to write your own in one Markdown file.",
 		"summary": "agents.md"
 	}
 ]

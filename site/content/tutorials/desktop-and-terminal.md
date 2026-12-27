@@ -8,7 +8,7 @@ cd /path/to/your/project
 pancode
 ```
 
-Use `/tour` for the introduction. Press **Alt+1** through **Alt+5** for Chat, Agents, Tasks, Board and Views. While Panos works, **Enter** queues another message for the next pause. **Alt+S** interrupts to send it now.
+`/tour` shows the screen in four short cards. Press **Alt+1** through **Alt+5** for the chat, the workers, the tasks, the Board and the views. While Panos works, **Enter** queues another message for the next pause. **Alt+S** interrupts to send it now.
 
 ### Work in two panes
 
@@ -39,7 +39,7 @@ If you see **Reconnecting**, wait for the app to retry. **Not connected** means 
 
 ## Review a request
 
-With **Ask first**, Panos can edit workspace files. For a call that needs your decision, check the command and the folder on the approval card. Choose **Allow once** or **Reject**. In the terminal, **Enter** allows the call and **Esc** denies it without stopping the turn.
+At the `default` level, Panos can edit files in the project. For a call that needs your decision, a card shows the command and the folder. On the web, choose **Approve once** or **Deny**. In the terminal, **Enter** allows the call and **Esc** denies it without stopping the turn.
 
 ## Start the web workspace at login
 

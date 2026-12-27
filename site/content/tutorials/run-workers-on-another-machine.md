@@ -97,13 +97,13 @@ A failed transfer or check keeps the host branch for recovery. `pancode fleet la
 
 ## Follow the result and recover after restarts
 
-Alt+2 opens Agents, which shows queued, running and finished work with the host each run used. From another terminal, `pancode fleet status` and `pancode fleet view <runId>` read the same durable records.
+Alt+2 opens Workers, which shows queued, running and finished work with the host each run used. From another terminal, `pancode fleet status` and `pancode fleet view <runId>` read the same durable records.
 
 If you lose the connection, reopen PanCode before the finished result expires. The host keeps it for up to eight hours. Rebooting the host prevents recovery. Wait for PanCode to verify the local record and report `safeToStop` for this job before releasing the machine.
 
 ## Follow a child session on another host
 
-For agent mail, both machines need 0.9.14. Register the host in your user `fleet.hosts`, not just in project settings. Ask Panos to list sessions with the `agents` tool (`to="@<hostId>"`) or check a child (`to="session:<id>@<hostId>"`). Other sessions in the workspace can exchange messages but cannot interrupt that child.
+For agent mail, register the host in your user `fleet.hosts`, not just in project settings. Ask Panos to list sessions with the `agents` tool (`to="@<hostId>"`) or check a child (`to="session:<id>@<hostId>"`). Other sessions in the workspace can exchange messages but cannot interrupt that child.
 
 ## On a cluster
 
