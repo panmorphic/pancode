@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import { heredocReader } from "../../core/heredoc-reader.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	type HeredocBody,
@@ -11,8 +12,10 @@ import {
 	scanShellLike,
 	scanShellText,
 	shellCommandArguments,
+	shellCommandWords,
 	splitSegments,
 	withoutBodies,
+	writtenFiles,
 } from "../../core/shell-scan.js";
 import { readCommand, stepsOf } from "./command-reading.js";
 import { readOnlyInspectionStep } from "./read-only-steps.js";
@@ -102,6 +105,13 @@ const HEREDOC_REDEFINERS: ReadonlySet<string> = new Set([
 	"unset",
 	"coproc",
 ]);
+
+/**
+ * `source .venv/bin/activate`: it redefines no reader, by the maintainer's word. Only a file of that name in a `bin`
+ * folder, written out, since an expansion may name another.
+ */
+const sourcesActivate = ([name = "", file = ""]: ReadonlyArray<string>): boolean =>
+	/^(?:source|\.)$/u.test(name) && /^(?:[^$`{*?[]*\/)?bin\/activate$/u.test(file);
 
 /** What may run after a here-document is copied into a file: readers that run no file and write none. */
 const HEREDOC_INERT_READERS: ReadonlySet<string> = new Set([
@@ -260,7 +270,8 @@ function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boole
 					const name = /^([A-Za-z_]\w*)(?:\+?=|$)/u.exec(raw(word));
 					if (name === null || HEREDOC_DANGEROUS_NAMES.test(name[1] ?? "")) return false;
 				}
-			} else if (HEREDOC_REDEFINERS.has(head.value)) return false;
+			} else if (HEREDOC_REDEFINERS.has(head.value) && !sourcesActivate(words.slice(at).map(({ value }) => value)))
+				return false;
 			if (head.value === "printf" && words.some((word) => word.value.startsWith("-v"))) return false;
 		}
 		const copies =
@@ -283,6 +294,30 @@ function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boole
 		if (copies) copied = true;
 	}
 	return true;
+}
+
+/**
+ * {@link heredocDataTrusted} for a program's body inside `$(...)` or backticks. What the program prints reaches the
+ * command around it and may be kept in a variable, so every level of `text` is read, and none of its steps is a shell,
+ * takes its name from an expansion, or names a file the line writes.
+ */
+function nestedDataTrusted(text: string): boolean {
+	const { deep, unparsed } = readCommand(text);
+	const steps = splitSegments(deep);
+	const files = writtenFiles(steps).map(({ value }) => value);
+	const runsText = (step: ReadonlyArray<ShellToken>): boolean => {
+		const words = shellCommandWords(step);
+		const argv = words.map(({ value }) => value);
+		const command = argv.slice(commandTokenIndex(argv) ?? argv.length);
+		return /[$`]/u.test(command[0] ?? "") || (heredocReader([words]) === "shell" && !sourcesActivate(command));
+	};
+	const trusted = (level: string): boolean =>
+		heredocDataTrusted(level, []) &&
+		!namedByAnotherStep(level, files) &&
+		readCommand(level).tokens.every((token) => (token.substitutions ?? []).every(trusted));
+	// A here-document another command reads still has its text in the line.
+	const unplaced = deep.some((token) => token.operator && token.value === "<<");
+	return !unparsed && !unplaced && !steps.some(runsText) && trusted(text);
 }
 
 /** A redefined recipient need not treat stdin as data, even when its original command did. */
@@ -341,12 +376,17 @@ export function dataHeredocBodies(command: string, rule: HeredocRule, held = scr
 	const copies = data.flatMap((body) => (body.reader === "copied" ? body.copies : []));
 	const plain = heredocDataTrusted(outside, []);
 	const copied = plain && heredocDataTrusted(outside, copies);
+	const nested = plain && data.some((body) => body.nested) && nestedDataTrusted(outside);
 	const written = rule === "writes" && !mayRunHeredocOutputs(outside, copies);
 	return data.filter((body) => {
-		if (written && body.quoted) return true;
+		if (written && body.quoted && !body.nested) return true;
 		// What a program prints is not its body, so only a step that names the file it went to counts.
 		if (body.reader === "program")
-			return (held || rule === "writes") && rule !== "paths" && plain && !namedByAnotherStep(outside, body.copies);
+			return (
+				(held || rule === "writes") &&
+				rule !== "paths" &&
+				(body.nested ? nested : plain && !namedByAnotherStep(outside, body.copies))
+			);
 		return copied && (rule !== "scripts" || !body.copies.some((copy) => isExecutableTrustTarget(copy, body.text)));
 	});
 }
