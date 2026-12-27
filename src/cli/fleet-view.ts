@@ -59,7 +59,7 @@ import {
 	resolveAgentLedgerId,
 	runCollectiveView,
 } from "./fleet-view-collective.js";
-import { DEFAULT_WIDTH, loadRunViewModel, MIN_WIDTH, type RunViewModel, resolveRunId } from "./fleet-view-model.js";
+import { DEFAULT_WIDTH, loadRunView, MIN_WIDTH, type RunViewModel, resolveRunId } from "./fleet-view-model.js";
 import { renderRunView } from "./fleet-view-render.js";
 import {
 	CODE_STEP_PREFIX,
@@ -356,10 +356,10 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 	}
 	const runId = resolved.runId;
 	if (blindRuns(() => readLedgerSnapshot(null).runs).has(runId)) return fail(`run '${runId}': ${BLIND_RUNS_NOTE}`);
-	const snapshot = loadRunViewModel(runId, { scope });
+	const snapshot = loadRunView(runId, { scope });
 	if (snapshot === null) return fail(`unknown run '${runId}'; run 'pancode fleet status' to list runs`);
 	if (parsed.json) {
-		process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
+		process.stdout.write(`${JSON.stringify(snapshot.model, null, 2)}\n`);
 		return 0;
 	}
 
@@ -436,14 +436,15 @@ async function followRun(
 		ledger = readLedgerSnapshot(ledger);
 		return ledger.runs;
 	};
-	let model = loadRunViewModel(runId, { scope, ledger: rows });
+	let current = loadRunView(runId, { scope, ledger: rows });
+	let model = current?.model ?? null;
 	let following = model?.terminal !== true;
 	let currentLaneStatus: SurfaceState = laneStatusOf(model);
 
 	const view = {
 		render(width: number): string[] {
-			if (model === null) return [`run ${runId} left the ledger.`];
-			const lines = renderRunView(model, width);
+			if (current === null) return [`run ${runId} left the ledger.`];
+			const lines = renderRunView(current, width);
 			lines.push("");
 			lines.push(
 				laneMode !== null
@@ -504,7 +505,8 @@ async function followRun(
 		};
 
 		const timer = setInterval(() => {
-			model = loadRunViewModel(runId, { scope, ledger: rows });
+			current = loadRunView(runId, { scope, ledger: rows });
+			model = current?.model ?? null;
 			if (model?.terminal === true) following = false;
 			syncLaneState();
 			tui.requestRender();

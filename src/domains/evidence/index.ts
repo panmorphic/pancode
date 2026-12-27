@@ -4,10 +4,11 @@
 export { gatherRunAssessment } from "./assessment.js";
 export { admitRunProvenance, provenanceTranscriptLines } from "./provenance.js";
 export { inspectRunEvidence, inspectRunFlowProvenance, listRunEvidence } from "./run-evidence.js";
-export { readRunGateIndex } from "./run-trust.js";
+export { readRunGateIndex, readRunTrust } from "./run-trust.js";
 export {
 	formatTrustAxes,
 	formatTrustSummary,
+	formatTrustSummaryLine,
 	plainTrustVerdict,
 	summarizeTrustStatus,
 	trustVerdict,
