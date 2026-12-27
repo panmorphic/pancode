@@ -244,7 +244,7 @@ function unique<T>(items: ReadonlyArray<T>): T[] {
 export function slugify(heading: string, counts: Map<string, number>): string {
 	const base = heading
 		.replace(/<[^>]*>/g, "")
-		.replace(/[`*_~]/g, "")
+		.replace(/[`*~]/g, "")
 		.toLowerCase()
 		.replace(/[^\p{L}\p{N}_\s-]/gu, "")
 		.replace(/\s/g, "-");
