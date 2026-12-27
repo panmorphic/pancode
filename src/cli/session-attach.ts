@@ -21,12 +21,7 @@ import {
 	createAttachClientView,
 	renderAttachEvent,
 } from "../domains/attach/client.js";
-import {
-	ATTACH_PROTOCOL_VERSION,
-	ATTACH_ROLES,
-	type AttachRole,
-	parseAttachEvent,
-} from "../domains/attach/protocol.js";
+import { ATTACH_PROTOCOL_VERSION, parseAttachEvent } from "../domains/attach/protocol.js";
 import {
 	attachClientLineReader,
 	attachOwnerState,
@@ -37,8 +32,8 @@ import {
 } from "../domains/attach/socket.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 import { followViewOwner, viewOwner } from "../lib/panterm/view-owner.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested, leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as sessionLeaves } from "./specs/session.js";
 
 /** Bounded backoff schedule for transient link drops while the session owner stays alive. */
@@ -49,7 +44,7 @@ function currentOwnerIdentity(sessionId: string): SessionOwner | null {
 	return live?.record ?? null;
 }
 
-const USAGE = `usage: pancode ${leafUsage(sessionLeaves, "session attach")}
+const USAGE = `usage: pancode ${leafSpec(sessionLeaves, "session attach").usage}
 
 Attach to a session running in an interactive terminal on this host, after its operator ran
 /attach observe, /attach approve or /attach pair. You hold the lower of --role (default observer)
@@ -62,47 +57,13 @@ the session (approver, pair); :interrupt stops the run; :control shows holder an
 --json prints the host's NDJSON events and sends each stdin line as one command (attach protocol v2).
 `;
 
-interface AttachArgs {
-	id: string;
-	role: AttachRole;
-	label?: string;
-	json: boolean;
-}
-
-/** The command line, or the problem with it. */
-function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		role: { kind: "value" },
-		label: { kind: "value" },
-	});
-	if (!parsed.ok) return parsed.message;
-	const [id, extra] = parsed.positional;
-	if (extra !== undefined) return `unexpected argument: ${extra}`;
-	if (id === undefined || id.trim().length === 0)
-		return "name the session to attach to; pancode session list shows open sessions";
-	const json = parsed.flags.json === true;
-	const rawRole = parsed.flags.role;
-	let role: AttachRole = "observer";
-	if (rawRole !== undefined) {
-		if ((ATTACH_ROLES as readonly string[]).includes(rawRole)) role = rawRole as AttachRole;
-		else return `--role is one of ${ATTACH_ROLES.join(", ")}`;
-	}
-	const label = parsed.flags.label;
-	return { id, role, json, ...(label !== undefined ? { label } : {}) };
-}
-
 export async function runSessionAttach(args: ReadonlyArray<string>): Promise<number> {
-	if (helpRequested(args)) {
-		process.stdout.write(USAGE);
-		return 0;
-	}
 	const owner = viewOwner(args);
-	const parsed = parseAttachArgs(owner ? args.slice(0, -1) : args);
-	if (typeof parsed === "string") {
-		process.stderr.write(`pancode session attach: ${parsed}\n${USAGE}`);
-		return 2;
-	}
+	const command = readCommand(leafSpec(sessionLeaves, "session attach"), owner ? args.slice(0, -1) : args, USAGE);
+	if (typeof command === "number") return command;
+	const [id] = command.positional;
+	const { role = "observer", label, json = false } = command.flags;
+	const parsed = { id, role, json, ...(label !== undefined ? { label } : {}) };
 	let path: string;
 	try {
 		path = attachSocketPath(parsed.id);

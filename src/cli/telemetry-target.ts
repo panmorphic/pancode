@@ -90,3 +90,10 @@ export function resolveTelemetryTarget(
 	}
 	return { kind: "session", id: target, path, exists };
 }
+
+/** The timestamp a flag carries as ISO text, absent when the flag is, or what is wrong with it. */
+export function isoArg(value: string | undefined, flag: string): string | undefined | Error {
+	if (value === undefined) return undefined;
+	const time = Date.parse(value);
+	return Number.isFinite(time) ? new Date(time).toISOString() : new Error(`--${flag} is not a timestamp: ${value}`);
+}

@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "urn:pancode:schema:help:1",
 	"title": "pancode help --json manifest",
-	"description": "One compact document: every canonical leaf path with its metadata, the root flags, the closed set of error slugs (C17) and the exit codes (6.5). An entry with source \"usage\" has positionals, flags and effects derived from its synopsis; source \"spec\" is curated. Source of truth: src/cli/help-command.ts and src/cli/specs/.",
+	"description": "One compact document: every canonical leaf path with its metadata, the root flags, the closed set of error slugs (C17) and the exit codes (6.5). Source of truth: src/cli/help-command.ts and src/cli/specs/.",
 	"type": "object",
 	"required": ["version", "schema", "leaves", "rootFlags", "errorSlugs", "exitCodes", "schemas"],
 	"properties": {
@@ -86,8 +86,7 @@
 				"outputs",
 				"exit",
 				"longRunning",
-				"successMeans",
-				"source"
+				"successMeans"
 			],
 			"properties": {
 				"path": { "type": "array", "minItems": 1, "items": { "type": "string" } },
@@ -136,8 +135,7 @@
 					}
 				},
 				"longRunning": { "type": "boolean" },
-				"successMeans": { "enum": ["completed", "accepted", "allChildrenPassed"] },
-				"source": { "enum": ["spec", "usage"] }
+				"successMeans": { "enum": ["completed", "accepted", "allChildrenPassed"] }
 			}
 		}
 	}

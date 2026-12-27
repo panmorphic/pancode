@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { contextOperationWarning, formatContextOperationResult } from "../core/context-operation.js";
 import {
 	acceptHandbookProposal,
@@ -11,15 +12,15 @@ import {
 	bootstrapInputFromInitOptions,
 	CONTEXT_INIT_FLAG_TABLE,
 	type ContextInitOptions,
-	validateInitOptions,
 } from "../domains/context/init-options.js";
 import { bootstrapOperationFacts } from "../domains/context/operation-result.js";
-import { THINKING_LEVELS, type ThinkingLevel } from "../domains/providers/index.js";
+import { THINKING_LEVELS } from "../domains/providers/index.js";
 import { modelBootstrapGenerate } from "./bootstrap-generate.js";
 import { createContextCliOperation, createContextCliProgress } from "./context-progress.js";
 import { connectionFlagProblem } from "./lib/connection-flag.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { leaves as contextLeaves } from "./specs/context.js";
 
 const HELP = `Usage:
   pancode context init [--preview] [--heuristic] [--json] [--adopt] [--global] [--propose|--apply|--rewrite]
@@ -77,25 +78,11 @@ const PROCESS_IO: InitCommandIo = {
 
 const VERDICT_ORDER = ["verified", "stale", "contradicted", "unverifiable"] as const;
 
-async function runVerifyCommand(args: ReadonlyArray<string>, io: InitCommandIo): Promise<number> {
-	const parsed = parseCommandFlags(args, {
-		verify: { kind: "boolean" },
-		apply: { kind: "boolean" },
-		json: { kind: "boolean" },
-	});
-	if (!parsed.ok) {
-		io.stderr(`pancode context init: ${parsed.message}\n`);
-		return 2;
-	}
-	if (parsed.positional.length > 0) {
-		io.stderr(`pancode context init: --verify takes only --apply and --json, not ${parsed.positional.join(" ")}\n`);
-		return 2;
-	}
-	const json = parsed.flags.json === true;
+async function runVerifyCommand(json: boolean, apply: boolean, io: InitCommandIo): Promise<number> {
 	const cwd = process.cwd();
 	const verification = await verifyHandbook(cwd);
 	const flagged = verification.entries.filter((entry) => entry.verdict === "stale" || entry.verdict === "contradicted");
-	const proposals = parsed.flags.apply === true && flagged.length > 0 ? proposeHandbookVerification(verification) : [];
+	const proposals = apply && flagged.length > 0 ? proposeHandbookVerification(verification) : [];
 	if (json) {
 		io.stdout(
 			`${JSON.stringify({
@@ -145,23 +132,8 @@ async function runVerifyCommand(args: ReadonlyArray<string>, io: InitCommandIo):
 	return flagged.length > 0 ? 1 : 0;
 }
 
-function runAcceptCommand(args: ReadonlyArray<string>, io: InitCommandIo): number {
-	const parsed = parseCommandFlags(args, {
-		accept: { kind: "boolean" },
-		json: { kind: "boolean" },
-	});
-	if (!parsed.ok) {
-		io.stderr(`pancode context init: ${parsed.message}\n`);
-		return 2;
-	}
-	if (parsed.positional.length > 1) {
-		io.stderr(
-			`pancode context init: --accept takes one proposal path or id and --json, not ${parsed.positional.join(" ")}\n`,
-		);
-		return 2;
-	}
-	const json = parsed.flags.json === true;
-	const result = acceptHandbookProposal(process.cwd(), parsed.positional[0]);
+function runAcceptCommand(ref: string | undefined, json: boolean, io: InitCommandIo): number {
+	const result = acceptHandbookProposal(process.cwd(), ref);
 	if (json) io.stdout(`${JSON.stringify({ version: 1, ...result })}\n`);
 	else if (result.ok) io.stdout(`Wrote ${result.handbookPath} from ${result.proposalPath}\n`);
 	else
@@ -171,111 +143,28 @@ function runAcceptCommand(args: ReadonlyArray<string>, io: InitCommandIo): numbe
 	return result.ok ? 0 : 1;
 }
 
-const CONTEXT_INIT_FLAGS: FlagDeclarations = {
-	help: { kind: "boolean", short: "h" },
-	json: { kind: "boolean" },
-	connection: { kind: "value" },
-	model: { kind: "value" },
-	thinking: { kind: "value" },
-	depth: { kind: "value" },
-	...Object.fromEntries(
-		CONTEXT_INIT_FLAG_TABLE.flatMap((row) =>
-			[row.flag, ...(row.aliases ?? [])].map((flag) => [flag.slice(2), { kind: "boolean" }] as const),
-		),
-	),
-};
-
-function parseContextInitArgs(args: ReadonlyArray<string>): {
-	options: ContextInitOptions;
-	json: boolean;
-	connection?: string;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
-	error: string | null;
-} {
-	const options: ContextInitOptions = {};
-	const parsed = parseCommandFlags(args, CONTEXT_INIT_FLAGS);
-	if (!parsed.ok) return { options, json: args.includes("--json"), error: parsed.message };
-	const json = parsed.flags.json === true;
-	if (parsed.positional.length > 0) {
-		return { options, json, error: `unexpected argument: ${parsed.positional[0]}` };
-	}
-	for (const row of CONTEXT_INIT_FLAG_TABLE) {
-		const names = [row.flag, ...(row.aliases ?? [])].map((flag) => flag.slice(2));
-		if (names.some((name) => parsed.flags[name] === true)) options[row.field] = true;
-	}
-	const connection = typeof parsed.flags.connection === "string" ? parsed.flags.connection : undefined;
-	const model = typeof parsed.flags.model === "string" ? parsed.flags.model : undefined;
-	const rawDepth = typeof parsed.flags.depth === "string" ? parsed.flags.depth : undefined;
-	const rawThinking = typeof parsed.flags.thinking === "string" ? parsed.flags.thinking : undefined;
-	if (connection !== undefined && connection.length === 0) {
-		return { options, json, error: "--connection requires a value" };
-	}
-	if (model !== undefined && model.length === 0) {
-		return { options, json, error: "--model requires a value" };
-	}
-	if (rawDepth !== undefined) {
-		if (rawDepth !== "quick" && rawDepth !== "standard" && rawDepth !== "deep") {
-			return { options, json, error: "--depth must be quick, standard, or deep" };
-		}
-		options.depth = rawDepth;
-	}
-	let thinkingLevel: ThinkingLevel | undefined;
-	if (rawThinking !== undefined) {
-		const thinkingLevels = new Set<ThinkingLevel>(THINKING_LEVELS);
-		if (!thinkingLevels.has(rawThinking as ThinkingLevel)) {
-			return { options, json, error: `--thinking must be one of: ${[...thinkingLevels].join("|")}` };
-		}
-		thinkingLevel = rawThinking as ThinkingLevel;
-	}
-	if (!connection && (model || thinkingLevel)) {
-		return { options, json, error: "--model and --thinking require --connection" };
-	}
-	return {
-		options,
-		json,
-		...(connection ? { connection } : {}),
-		...(model ? { model } : {}),
-		...(thinkingLevel ? { thinkingLevel } : {}),
-		error: null,
-	};
-}
-
 interface InitPhaseTiming {
 	startedAt: number;
 	completedMs?: number;
 }
 
 export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS_IO): Promise<number> {
-	if (helpRequested(args)) {
-		io.stdout(HELP);
-		return 0;
+	const command = readCommand(leafSpec(contextLeaves, "context init"), args, HELP);
+	if (typeof command === "number") return command;
+	const { accept, verify, depth, connection, model, thinking: thinkingLevel, json = false } = command.flags;
+	if (verify) return runVerifyCommand(json, command.flags.apply === true, io);
+	if (accept !== undefined) return runAcceptCommand(accept === true ? undefined : accept, json, io);
+	const given: Readonly<Record<string, unknown>> = command.flags;
+	const options: ContextInitOptions = depth !== undefined ? { depth } : {};
+	for (const row of CONTEXT_INIT_FLAG_TABLE) {
+		if ([row.flag, ...(row.aliases ?? [])].some((flag) => given[flag.slice(2)] === true)) options[row.field] = true;
 	}
-	const end = args.indexOf("--");
-	const flagArgs = end === -1 ? args : args.slice(0, end);
-	if (flagArgs.some((arg) => arg === "--verify" || arg.startsWith("--verify="))) return runVerifyCommand(args, io);
-	if (flagArgs.some((arg) => arg === "--accept" || arg.startsWith("--accept="))) return runAcceptCommand(args, io);
-	const parsed = parseContextInitArgs(args);
-	if (parsed.error) {
-		io.stderr(`pancode context init: ${parsed.error}\n`);
-		io.stderr(HELP);
-		return 2;
-	}
-	const validationError = validateInitOptions(parsed.options);
-	if (validationError) {
-		io.stderr(`${validationError}\n`);
-		io.stderr(HELP);
-		return 2;
-	}
-	const problem = await connectionFlagProblem(parsed.connection);
-	if (problem !== null) {
-		io.stderr(`pancode context init: ${problem}\n`);
-		return 2;
-	}
-	const bootstrapOptions = bootstrapInputFromInitOptions(parsed.options);
+	const problem = await connectionFlagProblem(connection);
+	if (problem !== null) return command.usageError(problem);
+	const bootstrapOptions = bootstrapInputFromInitOptions(options);
 	// Model-driven exploration is the default. --heuristic
 	// forces the deterministic generator; preview never spawns a model.
-	const useModel = parsed.options.heuristic !== true && parsed.options.preview !== true;
+	const useModel = options.heuristic !== true && options.preview !== true;
 	const startedAt = performance.now();
 	const phaseTimings = new Map<string, InitPhaseTiming>();
 	const progress = createContextCliProgress("init");
@@ -286,7 +175,7 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 			cwd: process.cwd(),
 			io: {
 				stdout: (s) => {
-					if (!parsed.json) io.stdout(s);
+					if (!json) io.stdout(s);
 				},
 				stderr: (s) => {
 					warnings.push(contextOperationWarning(s));
@@ -304,12 +193,12 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 			...(useModel
 				? {
 						generate: modelBootstrapGenerate({
-							...(parsed.connection
+							...(connection
 								? {
 										route: {
-											connection: parsed.connection,
-											...(parsed.model ? { model: parsed.model } : {}),
-											...(parsed.thinkingLevel ? { thinkingLevel: parsed.thinkingLevel } : {}),
+											connection: connection,
+											...(model ? { model: model } : {}),
+											...(thinkingLevel ? { thinkingLevel: thinkingLevel } : {}),
 										},
 									}
 								: {}),
@@ -327,8 +216,8 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 			"Context init finished",
 			{ facts: bootstrapOperationFacts(result), warnings: warnings.slice(0, 8) },
 		);
-		if (!parsed.json) io.stdout(`${formatContextOperationResult(conclusion)}\n`);
-		if (parsed.json) {
+		if (!json) io.stdout(`${formatContextOperationResult(conclusion)}\n`);
+		if (json) {
 			io.stdout(
 				`${JSON.stringify({
 					version: 1,
@@ -372,7 +261,7 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 					"  review it before committing, or rerun `pancode context init --rewrite` once the bootstrap connection answers.\n",
 			);
 		}
-		if (parsed.options.rewritePancodeMd === true && result.telemetry.generation.mode === "existing") {
+		if (options.rewritePancodeMd === true && result.telemetry.generation.mode === "existing") {
 			io.stderr(
 				"pancode context init: --rewrite did not rewrite PANCODE.md; the model draft failed and the existing file was preserved.\n" +
 					"  rerun `pancode context init --rewrite` once the bootstrap connection answers, or `pancode context init --rewrite --heuristic` to replace it with the deterministic draft.\n",

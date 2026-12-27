@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { leafUsage } from "./lib/help.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
+function usageOf(path: string): string {
+	return fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage ?? path;
+}
+
 function subUsage(path: string): string {
-	const usage = leafUsage(fleetLeaves, path);
-	return usage.startsWith("fleet ") ? usage.slice("fleet ".length) : usage;
+	return usageOf(path).slice("fleet ".length);
 }
 
 export const FLEET_HELP = `pancode fleet <subcommand>
@@ -18,7 +20,8 @@ Subcommands:
                                 manage SSH worker hosts and project verification
   ${subUsage("fleet capacity")}
                                 say from cached observations whether a workload would fit; starts nothing
-  ${subUsage("fleet land")}        list, preview or land task branches finished runs kept
+  ${subUsage("fleet land")}
+                                list, preview or land task branches finished runs kept
   ${subUsage("fleet transfer")} copy a file or directory between this machine and a host, or host to
                                 host directly with rsync over SSH (<host>:<path>; a bare path is local)
   run <playbook> [task] [--var k=v ...]
@@ -101,7 +104,7 @@ Notes:
  * in their module (view, events, hosts, capacity, land, transfer) or still answer with the group help.
  */
 const FLEET_LEAF_HELP: Readonly<Record<string, string>> = {
-	admission: `pancode ${leafUsage(fleetLeaves, "fleet admission")}
+	admission: `pancode ${usageOf("fleet admission")}
 
 Show the dispatch admission gate (status, the default), deny new execution starts
 for up to one hour (drain), or reopen it (open). drain preserves running work;
@@ -109,7 +112,7 @@ repeat it to renew the one-hour expiry.
 
   --json    print the admission document
 `,
-	wait: `pancode ${leafUsage(fleetLeaves, "fleet wait")}
+	wait: `pancode ${usageOf("fleet wait")}
 
 Wait for a fleet root to seal and print the fleet result its owner persisted.
 
@@ -119,7 +122,7 @@ Wait for a fleet root to seal and print the fleet result its owner persisted.
 Exit codes: the root's own exit code once it seals, 1 when its owner died
 unsealed, 2 usage, 75 when --timeout expires with the fleet still live.
 `,
-	stop: `pancode ${leafUsage(fleetLeaves, "fleet stop")}
+	stop: `pancode ${usageOf("fleet stop")}
 
 Stop a fleet root so no further step starts and its running steps are canceled.
 The stopped root stays resumable with pancode fleet run --resume <fleetRootId>.
@@ -133,7 +136,7 @@ run instead, use pancode fleet cancel <runId>.
 Exit codes: 0 sealed (now or already), 75 stop accepted but still settling,
 1 the stop failed or nothing matched, 2 usage.
 `,
-	cancel: `pancode ${leafUsage(fleetLeaves, "fleet cancel")}
+	cancel: `pancode ${usageOf("fleet cancel")}
 
 Cancel one running worker run, or a whole fleet root, from any terminal.
 

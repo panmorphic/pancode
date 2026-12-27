@@ -75,9 +75,11 @@ import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../li
 import { liveSessionRefusal, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { formatColumns } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
+import { type CommandSpec, leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as sessionLeaves } from "./specs/session.js";
 import { terminalColumns, truncate } from "./text-layout.js";
 
 export type SessionHistoryVerb =
@@ -92,39 +94,19 @@ export type SessionHistoryVerb =
 	| "compact";
 type Verb = SessionHistoryVerb;
 
-const FLAGS = {
-	history: { "all-projects": { kind: "boolean" }, limit: { kind: "value" }, json: { kind: "boolean" } },
-	show: { "all-projects": { kind: "boolean" }, transcript: { kind: "boolean" }, json: { kind: "boolean" } },
-	export: {
-		"all-projects": { kind: "boolean" },
-		format: { kind: "value" },
-		out: { kind: "value" },
-		json: { kind: "boolean" },
-	},
-	prompts: { "all-projects": { kind: "boolean" }, out: { kind: "value" }, json: { kind: "boolean" } },
-	artifacts: { "all-projects": { kind: "boolean" }, json: { kind: "boolean" } },
-	rename: { "all-projects": { kind: "boolean" }, json: { kind: "boolean" } },
-	fork: {
-		"all-projects": { kind: "boolean" },
-		at: { kind: "value" },
-		name: { kind: "value" },
-		json: { kind: "boolean" },
-	},
-	remove: { "all-projects": { kind: "boolean" }, yes: { kind: "boolean", short: "y" }, json: { kind: "boolean" } },
-	compact: { "all-projects": { kind: "boolean" }, instructions: { kind: "value" }, json: { kind: "boolean" } },
-} as const satisfies Record<Verb, FlagDeclarations>;
-
-const ARITY: Record<Verb, { min: number; max: number; usage: string }> = {
-	history: { min: 0, max: 0, usage: "history takes no positional argument" },
-	show: { min: 1, max: 1, usage: "show takes one session" },
-	export: { min: 1, max: 1, usage: "export takes one session" },
-	prompts: { min: 0, max: 1, usage: "prompts takes at most one session" },
-	artifacts: { min: 1, max: 3, usage: "artifacts takes a session and optionally read <id>" },
-	rename: { min: 2, max: 2, usage: "rename takes a session and a name" },
-	fork: { min: 1, max: 1, usage: "fork takes one session" },
-	remove: { min: 1, max: 1, usage: "remove takes one session" },
-	compact: { min: 1, max: 1, usage: "compact takes one session" },
-};
+/** Every flag of these leaves, typed as their specs parse it. */
+interface HistoryFlags {
+	readonly "all-projects"?: boolean;
+	readonly transcript?: boolean;
+	readonly yes?: boolean;
+	readonly json?: boolean;
+	readonly limit?: number;
+	readonly format?: "md" | "html" | "jsonl";
+	readonly out?: string;
+	readonly at?: string;
+	readonly name?: string;
+	readonly instructions?: string;
+}
 
 class Failure {
 	constructor(
@@ -231,23 +213,18 @@ function configuredOutputDetail(): OutputStyle {
 	}
 }
 
-export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseCommandFlags(args, FLAGS[verb]);
-	const json = args.includes("--json");
+export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<string>, help: string): Promise<number> {
+	const command = readCommand<CommandSpec>(leafSpec(sessionLeaves, `session ${verb}`), args, help);
+	if (typeof command === "number") return command;
+	const flags = command.flags as HistoryFlags;
+	const positional: readonly string[] = command.positional;
+	const json = flags.json === true;
 	const path = ["session", verb];
 	try {
-		if (!parsed.ok) throw new Failure(parsed.slug, parsed.message, EXIT_CODES.notStarted);
-		const flags = parsed.flags as Record<string, string | boolean | undefined>;
-		const positional = parsed.positional;
-		const arity = ARITY[verb];
-		if (positional.length < arity.min || positional.length > arity.max) throw usage(arity.usage);
-		if (positional.length > 0 && (positional[0] ?? "").trim().length === 0)
-			throw usage(`${verb} takes a session id, prefix or name; got an empty one`);
+		if (positional[0]?.trim() === "") throw usage(`${verb} takes a session id, prefix or name; got an empty one`);
 		const allProjects = flags["all-projects"] === true;
-		if (allProjects && (verb === "rename" || verb === "fork" || verb === "remove" || verb === "compact"))
-			throw usage(`--all-projects is read-only; ${verb} resolves only among this directory's sessions`);
 		const out = (document: object, text: string): number => {
-			if (flags.json === true) writeJson(process.stdout, jsonDocument(document));
+			if (json) writeJson(process.stdout, jsonDocument(document));
 			else process.stdout.write(text.endsWith("\n") || text === "" ? text : `${text}\n`);
 			return EXIT_CODES.success;
 		};
@@ -289,12 +266,8 @@ export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<s
 
 type Out = (document: object, text: string) => number;
 
-function history(flags: Record<string, string | boolean | undefined>, allProjects: boolean, out: Out): number {
-	let limit: number | undefined;
-	if (typeof flags.limit === "string") {
-		limit = Number(flags.limit);
-		if (!Number.isSafeInteger(limit) || limit < 1) throw usage(`--limit takes a positive integer, not ${flags.limit}`);
-	}
+function history(flags: HistoryFlags, allProjects: boolean, out: Out): number {
+	const limit = flags.limit;
 	const listing = allProjects ? allListing() : listSessionListing(process.cwd());
 	const readableItems = listing.sessions.map((meta) => {
 		const owner = sessionLiveOwner(meta);
@@ -391,7 +364,7 @@ function unsavedBundle(open: LiveSessionRecord): {
 	return { meta: { id, cwd, createdAt: startedAt, endedAt: null, pancodeVersion: version, owner }, entries: [] };
 }
 
-function show(found: FoundSession, flags: Record<string, string | boolean | undefined>, out: Out): number {
+function show(found: FoundSession, flags: HistoryFlags, out: Out): number {
 	const { id, name } = "open" in found ? found.open : found.saved;
 	const bundle = "open" in found ? unsavedBundle(found.open) : readTreeBundle(id);
 	const owner = sessionLiveOwner(bundle.meta);
@@ -433,16 +406,14 @@ function show(found: FoundSession, flags: Record<string, string | boolean | unde
 	);
 }
 
-function exportSession(meta: SessionMeta, flags: Record<string, string | boolean | undefined>, out: Out): number {
-	const requestedOut = typeof flags.out === "string" ? flags.out : undefined;
+function exportSession(meta: SessionMeta, flags: HistoryFlags, out: Out): number {
+	const requestedOut = flags.out;
 	const inferred = requestedOut?.toLowerCase().endsWith(".md")
 		? "md"
 		: requestedOut?.toLowerCase().endsWith(".jsonl")
 			? "jsonl"
 			: "html";
-	const format = typeof flags.format === "string" ? flags.format : inferred;
-	if (format !== "md" && format !== "html" && format !== "jsonl")
-		throw usage(`--format takes md, html or jsonl, not ${format}`);
+	const format = flags.format ?? inferred;
 	const bundle = readTreeBundle(meta.id);
 	if (format === "jsonl") {
 		const projectRoot = requestedOut === undefined ? pancodeProjectRoot(process.cwd(), "exports") : null;
@@ -474,11 +445,7 @@ function exportSession(meta: SessionMeta, flags: Record<string, string | boolean
 	return out({ sessionId: meta.id, format, message: result.text }, result.text);
 }
 
-function exportPrompts(
-	metas: ReadonlyArray<SessionMeta>,
-	flags: Record<string, string | boolean | undefined>,
-	out: Out,
-): number {
+function exportPrompts(metas: ReadonlyArray<SessionMeta>, flags: HistoryFlags, out: Out): number {
 	if (metas.length === 0) fail("not_found", "no sessions in this directory", EXIT_CODES.failed);
 	const sessions = [...metas]
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -494,7 +461,7 @@ function exportPrompts(
 	const result = writePromptExport({
 		sessions,
 		cwd: process.cwd(),
-		...(typeof flags.out === "string" ? { path: flags.out } : {}),
+		...(flags.out !== undefined ? { path: flags.out } : {}),
 	});
 	if (result.level === "error") fail("io", result.text, EXIT_CODES.failed);
 	return out(
@@ -504,7 +471,8 @@ function exportPrompts(
 }
 
 function artifacts(meta: SessionMeta, rest: ReadonlyArray<string>, out: Out): number {
-	if (rest.length > 0 && (rest[0] !== "read" || rest.length !== 2)) throw usage(ARITY.artifacts.usage);
+	if (rest.length > 0 && (rest[0] !== "read" || rest.length !== 2))
+		throw usage("artifacts takes read with the <id> of one artifact");
 	const bundle = readTreeBundle(meta.id);
 	const workspace = bundle.meta.cwd;
 	const entries = filterEntriesToActivePath(bundle.entries, bundle.meta.pinnedLeafTurnId ?? undefined);
@@ -536,13 +504,9 @@ function rename(meta: SessionMeta, name: string, out: Out): number {
 	return out({ sessionId: meta.id, name: name.trim() }, `renamed ${meta.id} to ${name.trim()}`);
 }
 
-function fork(
-	meta: SessionMeta,
-	flags: Record<string, string | boolean | undefined>,
-	out: Out,
-): Promise<number> | number {
-	const atTurnId = typeof flags.at === "string" ? flags.at : undefined;
-	const name = typeof flags.name === "string" ? flags.name : undefined;
+function fork(meta: SessionMeta, flags: HistoryFlags, out: Out): Promise<number> | number {
+	const atTurnId = flags.at;
+	const name = flags.name;
 	if (name !== undefined && name.trim().length === 0) throw usage("--name takes a non-empty name");
 	let result: ReturnType<typeof forkSessionAtRest>;
 	try {
@@ -598,12 +562,8 @@ function replayed(sessionId: string): ReturnType<typeof replayedContextSize> {
 	return replayedContextSize(bundle.entries, bundle.meta.pinnedLeafTurnId ?? undefined);
 }
 
-async function compact(
-	meta: SessionMeta,
-	flags: Record<string, string | boolean | undefined>,
-	out: Out,
-): Promise<number> {
-	const instructions = typeof flags.instructions === "string" ? flags.instructions : undefined;
+async function compact(meta: SessionMeta, flags: HistoryFlags, out: Out): Promise<number> {
+	const instructions = flags.instructions;
 	if (instructions !== undefined && instructions.trim().length === 0) throw usage("--instructions takes non-empty text");
 	const owner = sessionLiveOwner(meta);
 	if (owner) fail("session_live", liveSessionRefusal(meta.id, owner), EXIT_CODES.failed);

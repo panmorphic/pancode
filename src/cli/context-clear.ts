@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { formatContextOperationResult } from "../core/context-operation.js";
 import { runContextClear } from "../domains/context/index.js";
 import { clearOperationFacts } from "../domains/context/operation-result.js";
@@ -10,14 +11,15 @@ import {
 } from "../domains/context/reset-paths.js";
 import { createContextCliOperation } from "./context-progress.js";
 import { confirmAction } from "./lib/confirm.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as contextLeaves } from "./specs/context.js";
 
 const REMOVED_LIST = ACCUMULATED_CONTEXT_PATHS.join(", ");
 const PRESERVED_LIST = PRESERVED_CONTEXT_PATHS.join(", ");
 
 const HELP = `Usage:
-  pancode ${leafUsage(contextLeaves, "context reset")}
+  pancode ${leafSpec(contextLeaves, "context reset").usage}
 
 Clear accumulated project context owned by the context engine:
 ${REMOVED_LIST}.
@@ -30,19 +32,9 @@ Options:
 `;
 
 export async function runContextClearCommand(args: string[]): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	for (const arg of args) {
-		if (arg !== "--all" && arg !== "--yes" && arg !== "-y") {
-			process.stderr.write(`pancode context reset: unknown flag: ${arg}\n`);
-			process.stderr.write(HELP);
-			return 2;
-		}
-	}
-	const all = args.includes("--all");
-	const assumeYes = args.includes("--yes") || args.includes("-y");
+	const command = readCommand(leafSpec(contextLeaves, "context reset"), args, HELP);
+	if (typeof command === "number") return command;
+	const { all = false, yes: assumeYes = false } = command.flags;
 	const cwd = process.cwd();
 	const preview = contextResetPreview(cwd);
 	const confirmQuestion =

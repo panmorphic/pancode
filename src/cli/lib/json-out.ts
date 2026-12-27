@@ -20,7 +20,7 @@ interface JsonFailureDocument {
 	readonly error: { readonly code: ErrorSlug; readonly message: string };
 }
 
-interface TextSink {
+export interface TextSink {
 	write(chunk: string): unknown;
 }
 
@@ -31,7 +31,7 @@ export function jsonDocument<T extends object & { version?: never }>(
 	return { version: JSON_DOCUMENT_VERSION, ...fields };
 }
 
-export function jsonFailure(slug: ErrorSlug, message: string): JsonFailureDocument {
+function jsonFailure(slug: ErrorSlug, message: string): JsonFailureDocument {
 	return { version: JSON_DOCUMENT_VERSION, ok: false, error: { code: slug, message } };
 }
 
@@ -56,10 +56,7 @@ interface CliFailure {
  */
 export function writeCliFailure(
 	failure: CliFailure,
-	streams: { readonly stdout: TextSink; readonly stderr: TextSink } = {
-		stdout: process.stdout,
-		stderr: process.stderr,
-	},
+	streams: { readonly stdout: TextSink; readonly stderr: TextSink } = process,
 ): void {
 	if (failure.json) writeJson(streams.stdout, jsonFailure(failure.slug, failure.message));
 	const line = USAGE_SLUGS.has(failure.slug)

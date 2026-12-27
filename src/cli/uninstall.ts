@@ -61,11 +61,11 @@ import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { GUI_UNINSTALL_ADVICE, prepareGuiUninstall } from "./gui.js";
 import type { InstallItem, InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, measurePath, shortenPath } from "./install-presenter.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
-import { CliUsageError } from "./lib/usage-error.js";
 import type { RemovalFailure } from "./removal.js";
 import { refuseForOpenSessions, removePath, reportRemovalFailures } from "./removal.js";
+import { spec as uninstallSpec } from "./specs/uninstall.js";
 
 const HELP = `pancode uninstall [--keep-binary] [--keep-package] [--keep-config] [--keep-data] [--dry-run] [--yes] [--json]
 pancode uninstall --inactive [--dry-run] [--yes] [--json]
@@ -105,58 +105,11 @@ Flags:
   --help, -h       show this message
 `;
 
-interface ParsedUninstallArgs {
-	keepBinary: boolean;
-	keepConfig: boolean;
-	keepData: boolean;
-	inactive: boolean;
-	keepPackage: boolean;
-	yes: boolean;
-	dryRun: boolean;
-	json: boolean;
-	help: boolean;
-}
+type UninstallFlags = CommandFlags<typeof uninstallSpec>;
 
-const UNINSTALL_PATH = ["uninstall"] as const;
+const UNINSTALL_PATH = uninstallSpec.path;
 
 type GuiUninstall = Awaited<ReturnType<typeof prepareGuiUninstall>>;
-
-function parseUninstallArgs(argv: ReadonlyArray<string>): ParsedUninstallArgs {
-	const result = parseCommandFlags(argv, {
-		"keep-binary": { kind: "boolean" },
-		"keep-config": { kind: "boolean" },
-		"keep-data": { kind: "boolean" },
-		"keep-package": { kind: "boolean" },
-		inactive: { kind: "boolean" },
-		yes: { kind: "boolean", short: "y" },
-		"dry-run": { kind: "boolean" },
-		json: { kind: "boolean" },
-		help: { kind: "boolean", short: "h" },
-	});
-	if (!result.ok) throw new CliUsageError(UNINSTALL_PATH, result.slug, result.message);
-	if (result.positional.length > 0) {
-		throw new CliUsageError(UNINSTALL_PATH, "usage", `unexpected argument: ${result.positional[0]}`);
-	}
-	const { flags } = result;
-	const parsed: ParsedUninstallArgs = {
-		keepBinary: flags["keep-binary"] === true,
-		keepConfig: flags["keep-config"] === true,
-		keepData: flags["keep-data"] === true,
-		inactive: flags.inactive === true,
-		keepPackage: flags["keep-package"] === true,
-		yes: flags.yes === true,
-		dryRun: flags["dry-run"] === true,
-		json: flags.json === true,
-		help: flags.help === true,
-	};
-	if (parsed.inactive && (parsed.keepBinary || parsed.keepPackage || parsed.keepConfig || parsed.keepData))
-		throw new CliUsageError(
-			UNINSTALL_PATH,
-			"flag_conflict",
-			"--inactive already keeps the binary, config and data; drop the --keep-* flags",
-		);
-	return parsed;
-}
 
 interface ProjectContextInventory {
 	/** Project directories the session store recorded, one per cwd hash. */
@@ -1404,7 +1357,7 @@ function binaryRemovalAdvice(installation: Installation, linkPath: string): { le
  */
 async function uninstallInactive(
 	installation: Installation,
-	args: ParsedUninstallArgs,
+	args: UninstallFlags,
 	presenter: InstallPresenter,
 ): Promise<number> {
 	presenter.header("Remove inactive installs", "uninstall");
@@ -1456,7 +1409,7 @@ async function uninstallInactive(
 		presenter.finish();
 		return 1;
 	}
-	if (args.dryRun) {
+	if (args["dry-run"]) {
 		presenter.warn("Dry run: no changes made");
 		presenter.done("Done");
 		return 0;
@@ -1520,7 +1473,7 @@ async function uninstallInactive(
  * run prints and the real run then works through.
  */
 function planUninstall(
-	args: ParsedUninstallArgs,
+	args: UninstallFlags,
 	dirs: PancodeDirs,
 	installation: Installation,
 	web: GuiUninstall,
@@ -1544,16 +1497,16 @@ function planUninstall(
 	const runtimeSize = installerRecord ? measurePath(installerRecord.root) : null;
 	const shellEdits = detectShellRcEdits(dirname(linkPath), env, platform);
 	const npmPrefix = method === "npm" && platform !== "win32" ? installation.prefix : null;
-	const removePackage = npmPrefix !== null && !args.keepBinary && !args.keepPackage;
+	const removePackage = npmPrefix !== null && !args["keep-binary"] && !args["keep-package"];
 	// A root that is not provably PanCode's is never deleted recursively; it is kept and named.
 	const notPancode = (role: PancodeDirRole, exists: boolean): string | null => {
 		const problem = exists ? removablePancodeRootProblem(role, dirs[role]) : null;
 		return problem ? `not a PanCode-only directory (${problem}); remove PanCode's files inside it by hand` : null;
 	};
 	const refused = {
-		data: args.keepData ? null : notPancode("data", dataSize.exists),
+		data: args["keep-data"] ? null : notPancode("data", dataSize.exists),
 		cache: notPancode("cache", cacheSize.exists),
-		config: args.keepConfig ? null : notPancode("config", configSize.exists),
+		config: args["keep-config"] ? null : notPancode("config", configSize.exists),
 		state: notPancode("state", stateSize.exists),
 	};
 
@@ -1607,8 +1560,8 @@ function planUninstall(
 			label: "Data",
 			path: dirs.data,
 			bytes: dataSize.bytes,
-			status: args.keepData ? "keep" : refused.data ? "skip" : dataSize.exists ? "remove" : "absent",
-			detail: args.keepData ? "kept by --keep-data" : (refused.data ?? undefined),
+			status: args["keep-data"] ? "keep" : refused.data ? "skip" : dataSize.exists ? "remove" : "absent",
+			detail: args["keep-data"] ? "kept by --keep-data" : (refused.data ?? undefined),
 		},
 		...wslComponentItems,
 		{
@@ -1622,8 +1575,8 @@ function planUninstall(
 			label: "Config",
 			path: dirs.config,
 			bytes: configSize.bytes,
-			status: args.keepConfig ? "keep" : refused.config ? "skip" : configSize.exists ? "remove" : "absent",
-			detail: args.keepConfig ? "kept by --keep-config" : (refused.config ?? undefined),
+			status: args["keep-config"] ? "keep" : refused.config ? "skip" : configSize.exists ? "remove" : "absent",
+			detail: args["keep-config"] ? "kept by --keep-config" : (refused.config ?? undefined),
 		},
 		{
 			label: "State",
@@ -1636,16 +1589,16 @@ function planUninstall(
 			label: "Launcher",
 			path: linkPath,
 			bytes: linkSize.bytes,
-			status: launcherItemStatus(launcher, !args.keepBinary),
-			detail: launcherItemDetail(launcher, !args.keepBinary),
+			status: launcherItemStatus(launcher, !args["keep-binary"]),
+			detail: launcherItemDetail(launcher, !args["keep-binary"]),
 		},
 		...launcherFiles.map(
 			(file): InstallItem => ({
 				label: "Launcher file",
 				path: file,
 				bytes: measurePath(file).bytes,
-				status: args.keepBinary ? "keep" : "remove",
-				detail: args.keepBinary ? "kept by --keep-binary" : undefined,
+				status: args["keep-binary"] ? "keep" : "remove",
+				detail: args["keep-binary"] ? "kept by --keep-binary" : undefined,
 			}),
 		),
 	];
@@ -1654,8 +1607,10 @@ function planUninstall(
 			label: "Runtime and versions",
 			path: installerRecord.root,
 			bytes: runtimeSize.bytes,
-			status: !runtimeSize.exists ? "absent" : !args.keepBinary ? "remove" : "skip",
-			detail: !args.keepBinary ? `Node v${installerRecord.nodeVersion} and installed versions` : "kept by --keep-binary",
+			status: !runtimeSize.exists ? "absent" : !args["keep-binary"] ? "remove" : "skip",
+			detail: !args["keep-binary"]
+				? `Node v${installerRecord.nodeVersion} and installed versions`
+				: "kept by --keep-binary",
 		});
 	}
 	if (inactiveInstall && inactiveSize) {
@@ -1663,8 +1618,8 @@ function planUninstall(
 			label: "Inactive install",
 			path: inactiveInstall.root,
 			bytes: inactiveSize.bytes,
-			status: args.keepBinary ? "skip" : "remove",
-			detail: args.keepBinary ? "kept by --keep-binary" : "installer root this binary does not run from",
+			status: args["keep-binary"] ? "skip" : "remove",
+			detail: args["keep-binary"] ? "kept by --keep-binary" : "installer root this binary does not run from",
 		});
 	}
 	for (const item of web.items) items.push({ ...item, status: "remove", detail: "verified app ownership" });
@@ -1688,16 +1643,16 @@ function planUninstall(
 			status: removePackage ? "remove" : "skip",
 			detail: removePackage
 				? `npm uninstall -g --prefix ${shortenPath(npmPrefix)}, run last`
-				: `kept by ${args.keepPackage ? "--keep-package" : "--keep-binary"}`,
+				: `kept by ${args["keep-package"] ? "--keep-package" : "--keep-binary"}`,
 		});
 	// Only the exact block install.sh wrote is removed, and only with the launcher it
 	// points at; any other mention is reported and never edited.
 	// The block put a shared directory on PATH, and other tools (pipx, uv, pip --user)
 	// rely on it once they install there, so it goes only when the launcher was alone.
 	const binShared = otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles], platform).length > 0;
-	const removePathBlocks = !args.keepBinary && launcher.kind !== "keep" && !binShared;
+	const removePathBlocks = !args["keep-binary"] && launcher.kind !== "keep" && !binShared;
 	const pathBlockKept =
-		args.keepBinary || launcher.kind === "keep" ? "kept with the launcher" : sharedBinReason(linkPath);
+		args["keep-binary"] || launcher.kind === "keep" ? "kept with the launcher" : sharedBinReason(linkPath);
 	const normWin = (value: string) => (value.replace(/[\\/]+$/u, "") || value).toLowerCase().replaceAll("/", "\\");
 	const windowsPathEntry =
 		platform === "win32" &&
@@ -1714,7 +1669,7 @@ function planUninstall(
 			detail: removePathBlocks ? "the user PATH entry install.ps1 added" : pathBlockKept,
 		});
 	// The prompt hook serves PanTerm panes running this PanCode, so it goes with the launcher.
-	const removeFolderBlocks = !args.keepBinary && launcher.kind !== "keep";
+	const removeFolderBlocks = !args["keep-binary"] && launcher.kind !== "keep";
 	for (const { file, lines, block, folderBlock } of shellEdits) {
 		if (folderBlock)
 			items.push({
@@ -1769,27 +1724,16 @@ export async function runUninstallCommand(
 	dependencies: Partial<UninstallDependencies> = {},
 ): Promise<number> {
 	const deps: UninstallDependencies = { ...DEFAULT_UNINSTALL_DEPENDENCIES, ...dependencies };
-	let args: ParsedUninstallArgs;
-	try {
-		args = parseUninstallArgs(argv);
-	} catch (error) {
-		// One diagnostic and a pointer at the help (C3), never the help itself;
-		// under --json the failure document is the one thing on stdout (C6).
-		const usage = error instanceof CliUsageError ? error : new CliUsageError(UNINSTALL_PATH, "usage", String(error));
-		writeCliFailure({ path: UNINSTALL_PATH, slug: usage.slug, message: usage.message, json: argv.includes("--json") });
-		return 2;
-	}
-	if (args.help) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	if (!args.dryRun && deps.startedUnderPancodeAgent()) {
+	const command = readCommand(uninstallSpec, argv, HELP);
+	if (typeof command === "number") return command;
+	const args = command.flags;
+	if (!args["dry-run"] && deps.startedUnderPancodeAgent()) {
 		writeCliFailure({
 			path: UNINSTALL_PATH,
 			slug: "admission_refused",
 			message:
 				"pancode uninstall is operator-only and cannot run from a process started under a PanCode agent; ask the operator to run it directly",
-			json: args.json,
+			json: args.json === true,
 		});
 		return 1;
 	}
@@ -1797,12 +1741,12 @@ export async function runUninstallCommand(
 	// One sentence on stderr, and nothing on stdout but the --json failure
 	// document: a caller that piped this run is parsing stdout.
 	const isInteractive = Boolean(process.stdin.isTTY);
-	if (!args.dryRun && !args.yes && !isInteractive) {
+	if (!args["dry-run"] && !args.yes && !isInteractive) {
 		writeCliFailure({
 			path: UNINSTALL_PATH,
 			slug: "confirmation_required",
 			message: "needs a terminal to confirm; pass --yes to skip the prompt",
-			json: args.json,
+			json: args.json === true,
 		});
 		return 2;
 	}
@@ -1816,15 +1760,15 @@ export async function runUninstallCommand(
 			message:
 				`refused an unsafe directory layout: ${layoutProblems.join("; ")}. ` +
 				"Run `pancode doctor` after setting four absolute, distinct, non-nesting roots.",
-			json: args.json,
+			json: args.json === true,
 		});
 		return 2;
 	}
 	const installation = deps.inspectInstallation();
 	const method = installation.kind;
 	const presenter = createInstallPresenter({
-		json: args.json,
-		dryRun: args.dryRun,
+		json: args.json === true,
+		dryRun: args["dry-run"] === true,
 		...(deps.stream !== undefined ? { stream: deps.stream } : {}),
 	});
 	if (args.inactive) return uninstallInactive(installation, args, presenter);
@@ -1850,7 +1794,7 @@ export async function runUninstallCommand(
 	}
 
 	const wslComponent = await inspectWslWindowsComponent(
-		args.keepData,
+		args["keep-data"] === true,
 		deps.platform,
 		deps.env,
 		deps.runCommand,
@@ -1901,16 +1845,16 @@ export async function runUninstallCommand(
 	const survivor = survivingPancodeOnPath(linkPath);
 	const advice = binaryRemovalAdvice(installation, linkPath);
 
-	if (refuseForOpenSessions(dirs.state, presenter, args.dryRun)) {
+	if (refuseForOpenSessions(dirs.state, presenter, args["dry-run"] === true)) {
 		presenter.finish();
 		return 1;
 	}
 
-	if (args.dryRun) {
+	if (args["dry-run"]) {
 		presenter.warn("Dry run: no changes made");
 		if (
-			!(method === "installer" && !args.keepBinary) &&
-			(method !== "source" || (launcher.kind !== "absent" && (args.keepBinary || launcher.kind === "keep")))
+			!(method === "installer" && !args["keep-binary"]) &&
+			(method !== "source" || (launcher.kind !== "absent" && (args["keep-binary"] || launcher.kind === "keep")))
 		)
 			presenter.commandAdvice(advice.lead, advice.command);
 		if (survivor !== null) presenter.warn(`Another pancode stays on your PATH at ${survivor}; it is a separate install`);
@@ -1929,7 +1873,7 @@ export async function runUninstallCommand(
 
 	let installLock: string | null = null;
 	let deferredLock = false;
-	const removedInstall = installerRecord ?? (args.keepBinary ? null : inactiveInstall);
+	const removedInstall = installerRecord ?? (args["keep-binary"] ? null : inactiveInstall);
 	if (removedInstall) {
 		installLock = join(removedInstall.root, ".install-lock");
 		try {
@@ -1985,7 +1929,7 @@ export async function runUninstallCommand(
 		}
 
 		let deferredData: DeferredDataCleanup | null = null;
-		if (!args.keepData && dataSize.exists && !refused.data) {
+		if (!args["keep-data"] && dataSize.exists && !refused.data) {
 			const dataResult = removeDataRoot(dirs.data, deps.platform, deps.removeTree);
 			failures.push(...dataResult.failures);
 			deferredData = dataResult.deferred;
@@ -2002,7 +1946,7 @@ export async function runUninstallCommand(
 			presenter.warn(
 				"Skipped Windows desktop component removal (Windows interop unavailable); delete %LOCALAPPDATA%\\PanCode from Windows if present",
 			);
-		} else if (!args.keepData && wslComponent.kind === "remove") {
+		} else if (!args["keep-data"] && wslComponent.kind === "remove") {
 			const failure = removeWslWindowsComponent(
 				wslComponent.targetDir,
 				wslComponent.parentDir,
@@ -2013,7 +1957,7 @@ export async function runUninstallCommand(
 			else presenter.completedStep("Removed Windows desktop component");
 		}
 
-		if (!args.keepConfig && configSize.exists && !refused.config) {
+		if (!args["keep-config"] && configSize.exists && !refused.config) {
 			const failure = removePath("config", dirs.config);
 			if (failure) failures.push(failure);
 			else presenter.completedStep("Removed Config");
@@ -2036,11 +1980,11 @@ export async function runUninstallCommand(
 		let launcherRemoved = false;
 		// Windows keeps a running node.exe locked, and cmd.exe rereads the .cmd
 		// launcher after Node exits. Both go once this process and its launcher exit.
-		const deferToExit = deps.platform === "win32" && installerRecord !== undefined && !args.keepBinary;
+		const deferToExit = deps.platform === "win32" && installerRecord !== undefined && !args["keep-binary"];
 		const deferredInstall: string[] = [];
 		// The re-run the failure report advises needs the launcher and the Node it runs; both stay until everything
 		// before them is gone and the launchers themselves could be removed.
-		const removesRuntime = !args.keepBinary && installerRecord !== undefined && runtimeSize?.exists === true;
+		const removesRuntime = !args["keep-binary"] && installerRecord !== undefined && runtimeSize?.exists === true;
 		const keptToRerun: string[] = [];
 		if ((removesRuntime || deferToExit) && failures.length > 0) {
 			if (launcher.kind === "remove") keptToRerun.push(linkPath, ...launcherFiles);
@@ -2049,7 +1993,7 @@ export async function runUninstallCommand(
 			deferredInstall.push(linkPath, ...launcherFiles);
 			presenter.completedStep("Launcher will be removed when this command exits");
 			launcherRemoved = true;
-		} else if (!args.keepBinary && launcher.kind === "remove") {
+		} else if (!args["keep-binary"] && launcher.kind === "remove") {
 			const failed = [linkPath, ...launcherFiles].flatMap((file) => removePath("launcher", file) ?? []);
 			failures.push(...failed);
 			if (failed.length === 0) {
@@ -2154,7 +2098,7 @@ export async function runUninstallCommand(
 			}
 		}
 
-		if (inactiveInstall && !args.keepBinary) {
+		if (inactiveInstall && !args["keep-binary"]) {
 			const failed = INSTALLER_OWNED_ENTRIES.flatMap(
 				(name) => removePath("inactive install", join(inactiveInstall.root, name)) ?? [],
 			);
@@ -2191,7 +2135,7 @@ export async function runUninstallCommand(
 		if (failures.length > 0) {
 			presenter.fail("uninstall did not remove everything");
 			reportRemovalFailures(
-				`pancode uninstall${args.keepBinary ? " --keep-binary" : ""}${args.keepConfig ? " --keep-config" : ""}${args.keepData ? " --keep-data" : ""} --yes`,
+				`pancode uninstall${args["keep-binary"] ? " --keep-binary" : ""}${args["keep-config"] ? " --keep-config" : ""}${args["keep-data"] ? " --keep-data" : ""} --yes`,
 				failures,
 				keptToRerun,
 				deps.errorStream,

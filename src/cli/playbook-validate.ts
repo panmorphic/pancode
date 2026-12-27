@@ -2,20 +2,19 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { PLAYBOOK_COMMANDS_REMEDY, PlaybookCommandRegistryMissingError } from "../domains/agents/index.js";
 import { preflightWriteBoundaries } from "../domains/dispatch/write-boundary-enforcer.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { inspectPlaybook } from "./playbook-preflight.js";
 import { parsePlaybookVars, playbookVarsOrUndefined } from "./playbook-vars.js";
+import { leaves as playbookLeaves } from "./specs/playbook.js";
 
 export function runPlaybookValidate(args: ReadonlyArray<string>): number {
-	const { vars, rest, error } = parsePlaybookVars(args);
-	const json = rest.includes("--json");
-	const unknown = rest.find((arg, index) => (arg.startsWith("-") && arg !== "--json") || index > 1);
-	const name = rest.find((arg) => !arg.startsWith("-"));
-	if (name === undefined || unknown !== undefined || error !== undefined) {
-		process.stderr.write(
-			`pancode playbook: validate: ${error !== undefined ? `${error}; ` : ""}usage: pancode playbook validate <name> [--var key=value ...] [--json]\n`,
-		);
-		return 2;
-	}
+	const command = readCommand(leafSpec(playbookLeaves, "playbook validate"), args);
+	if (typeof command === "number") return command;
+	const [name] = command.positional;
+	const { json } = command.flags;
+	const vars = parsePlaybookVars(command.flags.var);
+	if (typeof vars === "string") return command.usageError(vars);
 	try {
 		const result = inspectPlaybook(name, playbookVarsOrUndefined(vars));
 		preflightWriteBoundaries(result.plan, process.cwd());

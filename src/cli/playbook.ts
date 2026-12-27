@@ -19,6 +19,8 @@ import {
 	type PlaybookListing,
 	type PlaybookStep,
 } from "../domains/agents/index.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { leaves as playbookLeaves } from "./specs/playbook.js";
 
@@ -62,23 +64,10 @@ function listingLine(entry: PlaybookListing, state: string, detail: string): str
 }
 
 function runList(args: ReadonlyArray<string>): number {
-	// `list` took no arguments and silently ignored whatever followed it, so
-	// `playbook list --bogus` exited 0 with the normal table and `playbook list --json`
-	// printed the human one. Its siblings status, drain, and resume all reject an
-	// unrecognised flag, and so do `agents` and `models`.
-	const json = args.includes("--json");
-	const unknown = args.find((arg) => arg !== "--json");
-	if (unknown !== undefined) {
-		writeCliFailure({
-			path: ["playbook", "list"],
-			slug: unknown.startsWith("-") ? "unknown_flag" : "usage",
-			message: unknown.startsWith("-") ? `unknown flag: ${unknown}` : `unexpected argument: ${unknown}`,
-			json,
-		});
-		return 2;
-	}
+	const command = readCommand(leafSpec(playbookLeaves, "playbook list"), args);
+	if (typeof command === "number") return command;
 	const listings = listPlaybooks(process.cwd());
-	if (json) {
+	if (command.flags.json) {
 		const playbooks = listings.map((entry) => ({
 			name: entry.name,
 			source: entry.source,

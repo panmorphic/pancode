@@ -5,17 +5,15 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { changelogSections } from "../core/changelog.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { GLYPH } from "../core/glyphs.js";
 import { revokedHubDigests } from "../core/hub-revocations.js";
 import {
-	HUB_DOMAINS,
-	HUB_LINEAGE_KINDS,
 	type HubDomain,
 	type HubLineage,
 	type HubLineageKind,
 	hubDomainLabel,
 	hubLineageLabel,
-	isHubDomain,
 } from "../core/views/hub-words.js";
 import { projectPackagesTrusted } from "../core/workspace-trust.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
@@ -76,17 +74,11 @@ import { delistedHubCopyNotice } from "../domains/hub/index.js";
 import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/hub/skills/bare-skill.js";
 import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
 import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
-import {
-	type HubComponentKind,
-	type HubEntryKind,
-	type HubProvidedResource,
-	isHubComponentKind,
-	isHubKind,
-} from "../domains/plugins/hub-types.js";
+import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../domains/plugins/hub-types.js";
 import type { PluginScope } from "../domains/plugins/index.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
 import { helpRequested } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { leaves as hubLeaves } from "./specs/hub.js";
@@ -167,9 +159,10 @@ function formatLineage(lineage: HubLineage | undefined): string | undefined {
 
 type ProvidesFilter = HubComponentKind | "mcp";
 
+/** What a hub command was given; its spec already refused every flag and value it does not take. */
 interface Parsed {
-	command?: string;
-	positional: string[];
+	command: string;
+	positional: ReadonlyArray<string | undefined>;
 	scope?: PluginScope;
 	kind?: string;
 	domain?: HubDomain;
@@ -180,96 +173,32 @@ interface Parsed {
 	all: boolean;
 	force: boolean;
 	json: boolean;
-	help: boolean;
 	dryRun: boolean;
 }
-function parse(args: ReadonlyArray<string>): Parsed {
-	const parsed = parseCommandFlags(args, {
-		help: { kind: "boolean", short: "h" },
-		json: { kind: "boolean" },
-		all: { kind: "boolean" },
-		force: { kind: "boolean", short: "f" },
-		"dry-run": { kind: "boolean" },
-		user: { kind: "boolean" },
-		project: { kind: "boolean" },
-		kind: { kind: "value" },
-		domain: { kind: "value" },
-		lineage: { kind: "value" },
-		provides: { kind: "value" },
-		source: { kind: "value" },
-		from: { kind: "value" },
-	});
-	if (!parsed.ok) throw new Error(parsed.message);
-	const { flags } = parsed;
-	const [command, ...positional] = parsed.positional;
-	if (flags.user && flags.project) throw new Error("--user and --project are mutually exclusive");
-	const scope: PluginScope | undefined = flags.user ? "user" : flags.project ? "project" : undefined;
-	if (flags.kind !== undefined && (flags.kind.length === 0 || flags.kind.startsWith("-"))) {
-		throw new Error("--kind requires a value");
-	}
-	let domain: HubDomain | undefined;
-	if (flags.domain !== undefined) {
-		if (!isHubDomain(flags.domain)) throw new Error(`--domain requires ${HUB_DOMAINS.join(", ")}`);
-		domain = flags.domain;
-	}
-	let lineage: HubLineageKind | undefined;
-	if (flags.lineage !== undefined) {
-		if (!(HUB_LINEAGE_KINDS as readonly string[]).includes(flags.lineage)) {
-			throw new Error(`--lineage requires ${HUB_LINEAGE_KINDS.join(", ")}`);
-		}
-		lineage = flags.lineage as HubLineageKind;
-	}
-	let provides: ProvidesFilter | undefined;
-	if (flags.provides !== undefined) {
-		if (!isHubComponentKind(flags.provides) && flags.provides !== "mcp") {
-			throw new Error("--provides requires skill, agent, prompt, playbook, or mcp");
-		}
-		provides = flags.provides as ProvidesFilter;
-	}
-	let source: HubComponentSourceClass | undefined;
-	if (flags.source !== undefined) {
-		if (!["core", "package", "user", "project", "compat"].includes(flags.source)) {
-			throw new Error("--source requires core, package, user, project, or compat");
-		}
-		source = flags.source as HubComponentSourceClass;
-	}
-	if (flags.from !== undefined && (flags.from.length === 0 || flags.from.startsWith("-"))) {
-		throw new Error("--from requires an index path");
-	}
-	return {
-		...(command !== undefined ? { command } : {}),
-		positional,
-		...(scope !== undefined ? { scope } : {}),
-		...(flags.kind !== undefined ? { kind: flags.kind } : {}),
-		...(domain !== undefined ? { domain } : {}),
-		...(lineage !== undefined ? { lineage } : {}),
-		...(provides !== undefined ? { provides } : {}),
-		...(source !== undefined ? { source } : {}),
-		...(flags.from !== undefined ? { from: flags.from } : {}),
-		all: flags.all === true,
-		force: flags.force === true,
-		json: flags.json === true,
-		help: flags.help === true,
-		dryRun: flags["dry-run"] === true,
-	};
-}
 
-function validateParsed(p: Parsed, c: string): void {
-	if (p.kind !== undefined) {
-		if (c === "components" && !isHubComponentKind(p.kind))
-			throw new Error("hub components --kind requires skill, agent, prompt, or playbook");
-		if ((c === "list" || c === "search") && !isHubKind(p.kind))
-			throw new Error(`hub ${c} --kind requires skill, plugin, or extension`);
-		if (!["list", "search", "components"].includes(c))
-			throw new Error("--kind applies to hub list, search, and components");
+function parse(command: string, args: ReadonlyArray<string>): Parsed | number {
+	const words = command === "remote" ? ["remote", ...args.slice(0, 1)] : [command];
+	const leaf = hubLeaves.find((entry) => entry.path.slice(1).join(" ") === words.join(" "));
+	if (leaf === undefined) {
+		const message = `unknown subcommand: ${words.join(" ")}${didYouMean(command, HUB_COMMANDS)}`;
+		writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: args.includes("--json") });
+		return EXIT_CODES.notStarted;
 	}
-	if ((p.domain || p.lineage || p.provides) && c !== "search")
-		throw new Error(`${p.domain ? "--domain" : p.lineage ? "--lineage" : "--provides"} applies to hub search`);
-	if (p.source && c !== "components") throw new Error("--source applies to hub components");
-	if (p.all && !["list", "components", "update"].includes(c))
-		throw new Error("--all applies to hub list, components, and update");
-	if (p.dryRun && c !== "package" && !HUB_OPERATIONS.includes(c as HubOperation))
-		throw new Error("--dry-run is supported only for hub install, update, enable, disable, remove and package");
+	const read = readCommand(leaf, args.slice(words.length - 1), HELP);
+	if (typeof read === "number") return read;
+	const given: Partial<Omit<Parsed, "dryRun">> & { user?: boolean; project?: boolean; "dry-run"?: boolean } = read.flags;
+	const { user, project, "dry-run": dryRun = false, all = false, force = false, json = false, ...filters } = given;
+	const scope: PluginScope | undefined = user ? "user" : project ? "project" : undefined;
+	return {
+		...filters,
+		command,
+		positional: read.positional,
+		...(scope !== undefined ? { scope } : {}),
+		all,
+		force,
+		json,
+		dryRun,
+	};
 }
 
 /** Every `pancode hub` subcommand, derived from the canonical leaf specs; `inventory` and `import` route before parsing. */
@@ -708,11 +637,17 @@ export async function runHubCommand(
 	args: ReadonlyArray<string>,
 	discoveryOptions: { catalog?: string } = {},
 ): Promise<number> {
-	if (args.length > 0 && (args[0] === "--help" || args[0] === "-h")) {
+	const own = args[0] === "inventory" || args[0] === "import";
+	if (helpRequested(args) && !own) {
 		process.stdout.write(HELP);
-		return 0;
+		return EXIT_CODES.success;
 	}
-	if (args[0] === "inventory" && helpRequested(args.slice(1)))
+	// A bare group is a usage error (C2): its help goes to stderr with the exit.
+	if (args[0] === undefined || args[0].startsWith("-")) {
+		process.stderr.write(HELP);
+		return EXIT_CODES.notStarted;
+	}
+	if (args[0] === "inventory" && helpRequested(args))
 		return (await import("./skills-inventory.js")).runSkillsInventory(args.slice(1));
 	return executeHubCommand(args, discoveryOptions);
 }
@@ -1220,35 +1155,11 @@ async function executeHubCommand(
 	const emit = (value: unknown): void => {
 		process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 	};
-	let json = args[0] === "inventory" && args.includes("--json");
+	let json = args.includes("--json");
 	try {
 		if (args[0] === "inventory") return (await import("./skills-inventory.js")).runSkillsInventory(args.slice(1));
-		let parsed: Parsed;
-		try {
-			parsed = parse(args);
-			if (parsed.help) {
-				process.stdout.write(HELP);
-				return 0;
-			}
-			// A bare group is a usage error (C2): its help goes to stderr with the exit.
-			if (!parsed.command) {
-				process.stderr.write(HELP);
-				return 2;
-			}
-			// An unknown subcommand is a usage error, never a package reference to resolve (CLI audit 1).
-			if (!HUB_COMMANDS.includes(parsed.command)) {
-				const message = `unknown subcommand: ${parsed.command}${didYouMean(parsed.command, HUB_COMMANDS)}`;
-				writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
-				return 2;
-			}
-			validateParsed(parsed, parsed.command);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			const dashDash = args.indexOf("--");
-			const jsonRequested = args.slice(0, dashDash === -1 ? undefined : dashDash).includes("--json");
-			writeCliFailure({ path: ["hub"], slug: "usage", message, json: jsonRequested });
-			return 2;
-		}
+		const parsed = parse(args[0] as string, args.slice(1));
+		if (typeof parsed === "number") return parsed;
 		json = parsed.json;
 		const installTarget =
 			parsed.command === "install" && parsed.positional.length === 1 ? parsed.positional[0] : undefined;
@@ -1273,12 +1184,10 @@ async function executeHubCommand(
 		};
 		if (parsed.command === "components") return runHubComponents(parsed, options, emit);
 		if (parsed.command === "list") {
-			if (parsed.positional.length) throw new Error("hub list takes no arguments");
 			return runHubList(parsed, options, emit);
 		}
 		if (parsed.command === "search") return runHubSearch(parsed, options, emit);
 		if (parsed.command === "refresh") {
-			if (parsed.positional.length) throw new Error("hub refresh takes no arguments");
 			const result = await refreshRemoteIndex();
 			if (parsed.json) emit(result.ok ? { ok: true, changed: result.changed, state: result.state } : result);
 			else if (result.ok)
@@ -1289,7 +1198,6 @@ async function executeHubCommand(
 			return result.ok ? 0 : 1;
 		}
 		if (parsed.command === "status") {
-			if (parsed.positional.length) throw new Error("hub status takes no arguments");
 			const state = readHubTrustState();
 			const refusal = readHubTrustRefusal();
 			const edRoot = HUB_ROOT_PUBLIC_KEYS.length > 0;
@@ -1339,23 +1247,19 @@ async function executeHubCommand(
 			return 0;
 		}
 		if (parsed.command === "sync" || parsed.command === "push") {
-			if (parsed.positional.length) throw new Error(`hub ${parsed.command} takes no arguments`);
 			await syncHub(parsed.command);
 			if (parsed.json) process.stdout.write(`${JSON.stringify(jsonDocument({ ok: true, direction: parsed.command }))}\n`);
 			else printOk(`hub ${parsed.command} complete`);
 			return 0;
 		}
 		if (parsed.command === "remote") {
-			if (parsed.positional.length !== 2 || parsed.positional[0] !== "confirm")
-				throw new Error("hub remote confirm requires a URL");
-			const url = confirmHubRemote(parsed.positional[1] as string);
+			const url = confirmHubRemote(parsed.positional[0] as string);
 			if (parsed.json) emit({ ok: true, remote: url });
 			else printOk(`confirmed hub remote ${url}`);
 			return 0;
 		}
 		const ref = parsed.positional[0];
 		if (parsed.command === "update" && parsed.all) {
-			if (parsed.positional.length > 0) throw new Error("hub update takes a package reference or --all, not both");
 			return await updateEveryCopy(parsed, options, emit);
 		}
 		if (parsed.command === "drift" && !ref) {
@@ -1374,8 +1278,7 @@ async function executeHubCommand(
 			}
 			return results.some((item) => item.status !== "clean") || diagnostics.length > 0 ? 1 : 0;
 		}
-		if (!ref || parsed.positional.length !== 1)
-			throw new Error(`hub ${parsed.command} requires one path or package reference`);
+		if (!ref) throw new Error("name a package");
 		if (parsed.command === "register") {
 			const entry = registerHubPack(ref, { ...options, force: parsed.force });
 			if (parsed.json) emit({ ok: true, entry });

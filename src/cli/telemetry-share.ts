@@ -12,7 +12,6 @@ import type { SharePlan, ShareProfile, ShareScopeKind, ShareSelection } from "..
 import {
 	freshShareSource,
 	importShareArchive,
-	isShareProfile,
 	listShareCandidates,
 	planShare,
 	resolveShareScopes,
@@ -23,14 +22,16 @@ import {
 } from "../domains/telemetry/share.js";
 import { printError } from "./argv.js";
 import { formatBytes } from "./install-presenter.js";
-import { leafUsage } from "./lib/help.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { canSelect, promptMultiSelect, promptSelect } from "./select.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
+import { isoArg } from "./telemetry-target.js";
 
-export const SHARE_HELP = `pancode telemetry share [--session <id>]... [--run <id>]... [--repo <path>]
-                           [--since <iso>] [--until <iso>] [--live]
-                           [--profile content-free|report|structural|research] [--out <file>] [--dry-run]
-pancode ${leafUsage(telemetryLeaves, "telemetry import")}
+const SHARE = leafSpec(telemetryLeaves, "telemetry share");
+const IMPORT = leafSpec(telemetryLeaves, "telemetry import");
+export const SHARE_HELP = `pancode ${SHARE.usage}
+pancode ${IMPORT.usage}
 
 share packs sealed telemetry scopes into one tar.gz for the maintainer; nothing is
 uploaded. Pick sessions, runs, a repository's sessions or a seal-time range; a
@@ -139,68 +140,20 @@ function preview(plan: SharePlan): string {
 	return `${lines.join("\n")}\n`;
 }
 
-interface ShareArgs {
-	selection: ShareSelection;
-	profile: ShareProfile | null;
-	out: string | null;
-	dryRun: boolean;
-}
-
-const SINGLE_VALUE_FLAGS: ReadonlySet<string> = new Set(["--repo", "--since", "--until", "--profile", "--out"]);
-
-function parseShare(argv: ReadonlyArray<string>): ShareArgs | string {
-	const sessions: string[] = [];
-	const runs: string[] = [];
-	const single = new Map<string, string>();
-	let dryRun = false;
-	let live = false;
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index] as string;
-		if (arg === "--dry-run") {
-			dryRun = true;
-			continue;
-		}
-		if (arg === "--live") {
-			live = true;
-			continue;
-		}
-		const value = argv[index + 1];
-		if (!arg.startsWith("--")) return `unexpected argument: ${arg}`;
-		if (arg !== "--session" && arg !== "--run" && !SINGLE_VALUE_FLAGS.has(arg)) return `unknown flag: ${arg}`;
-		if (value === undefined || value.startsWith("--")) return `${arg} needs a value`;
-		index += 1;
-		if (arg === "--session") sessions.push(value);
-		// A fleet root brings the step runs it settled, as a session brings the runs it references.
-		else if (arg === "--run") runs.push(value, ...(fleetRootStepRunIds(value) ?? []));
-		else if (!single.has(arg)) single.set(arg, value);
-		else return `repeated flag ${arg}`;
-	}
-	const profile = single.get("--profile") ?? null;
-	if (profile !== null && !isShareProfile(profile)) return `--profile takes ${SHARE_PROFILE_NAMES.join(", ")}`;
-	const bound = (flag: string): string | null | Error => {
-		const value = single.get(flag);
-		if (value === undefined) return null;
-		const time = Date.parse(value);
-		return Number.isFinite(time) ? new Date(time).toISOString() : new Error(`${flag} is not a timestamp: ${value}`);
-	};
-	const since = bound("--since");
-	const until = bound("--until");
+/** The scopes the flags name, or what is wrong with them. */
+function shareSelection(flags: CommandFlags<typeof SHARE>): ShareSelection | string {
+	const since = isoArg(flags.since, "since");
+	const until = isoArg(flags.until, "until");
 	if (since instanceof Error) return since.message;
 	if (until instanceof Error) return until.message;
-	const repo = single.get("--repo");
-	const out = single.get("--out");
 	return {
-		selection: {
-			sessions,
-			runs,
-			repo: repo === undefined ? null : resolve(repo),
-			since,
-			until,
-			live: live ? "snapshot" : "refuse",
-		},
-		profile,
-		out: out === undefined ? null : resolve(out),
-		dryRun,
+		sessions: flags.session ?? [],
+		// A fleet root brings the step runs it settled, as a session brings the runs it references.
+		runs: (flags.run ?? []).flatMap((run) => [run, ...(fleetRootStepRunIds(run) ?? [])]),
+		repo: flags.repo === undefined ? null : resolve(flags.repo),
+		since: since ?? null,
+		until: until ?? null,
+		live: flags.live ? "snapshot" : "refuse",
 	};
 }
 
@@ -239,26 +192,22 @@ function shareIo(deps: TelemetryShareDeps): ShareIo {
 
 /** `telemetry share`: exit 0 written or previewed, 1 nothing to share or a failure, 2 on usage errors (#434). */
 export async function runTelemetryShare(argv: ReadonlyArray<string>, deps: TelemetryShareDeps = {}): Promise<number> {
+	const stderr = deps.stderr ?? ((text: string) => void process.stderr.write(text));
 	if (argv.includes("--send")) {
-		(deps.stderr ?? ((text) => process.stderr.write(text)))(`${REPORT_SHARING_OFF}\n`);
+		stderr(`${REPORT_SHARING_OFF}\n`);
 		return 2;
 	}
 	const io = shareIo(deps);
-	const args = parseShare(argv);
-	if (typeof args === "string") {
-		io.fail(args);
-		(deps.stderr ?? ((text) => process.stderr.write(text)))(SHARE_HELP);
-		return 2;
-	}
+	const read = readCommand(SHARE, argv, SHARE_HELP, { stdout: { write: io.out }, stderr: { write: stderr } });
+	if (typeof read === "number") return read;
+	const { flags } = read;
+	const chosen = shareSelection(flags);
+	if (typeof chosen === "string") return read.usageError(chosen);
+	let selection = chosen;
 	const stateDir = io.stateDir;
 	const interactive = deps.interactive ?? canSelect();
-	let selection = args.selection;
 	if (selectsNothing(selection)) {
-		if (!interactive) {
-			io.fail("share needs --session, --run, --repo, or --since/--until outside a terminal");
-			(deps.stderr ?? ((text) => process.stderr.write(text)))(SHARE_HELP);
-			return 2;
-		}
+		if (!interactive) return read.usageError("name a --session, --run, --repo, --since or --until outside a terminal");
 		const candidates = listShareCandidates(stateDir);
 		if (candidates.length === 0) {
 			io.fail("no sealed session or run scope to share");
@@ -286,9 +235,9 @@ export async function runTelemetryShare(argv: ReadonlyArray<string>, deps: Telem
 			runs: picked.values.filter((scope) => scope.kind === "run").map((scope) => scope.id),
 		};
 	}
-	let profile: ShareProfile = args.profile ?? "content-free";
-	if (args.profile === null && interactive) {
-		const chosen = await promptSelect<ShareProfile>({
+	let profile: ShareProfile = flags.profile ?? "content-free";
+	if (flags.profile === undefined && interactive) {
+		const picked = await promptSelect<ShareProfile>({
 			heading: "Share profile",
 			choices: SHARE_PROFILE_NAMES.map((name) => ({
 				value: name,
@@ -298,11 +247,11 @@ export async function runTelemetryShare(argv: ReadonlyArray<string>, deps: Telem
 			backLabel: "cancel",
 			clearOnExit: true,
 		});
-		if (chosen.kind !== "selected") {
+		if (picked.kind !== "selected") {
 			io.out("nothing shared\n");
 			return 1;
 		}
-		profile = chosen.value;
+		profile = picked.value;
 	}
 	try {
 		const { scopes, skipped } = resolveShareScopes(stateDir, selection);
@@ -321,12 +270,13 @@ export async function runTelemetryShare(argv: ReadonlyArray<string>, deps: Telem
 			...(profile === "report" ? { inventory: true as const } : {}),
 		});
 		io.out(preview(plan));
-		if (args.dryRun) {
+		if (flags["dry-run"]) {
 			io.out("dry run: nothing written\n");
 			return 0;
 		}
-		const out =
-			args.out ?? resolve(`pancode-telemetry-${plan.createdAt.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}.tar.gz`);
+		const out = resolve(
+			flags.out ?? `pancode-telemetry-${plan.createdAt.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}.tar.gz`,
+		);
 		if (interactive) {
 			const confirm = await promptSelect<boolean>({
 				heading: `Write ${out}?`,
@@ -352,11 +302,9 @@ export async function runTelemetryShare(argv: ReadonlyArray<string>, deps: Telem
 
 /** `telemetry import <archive>`: exit 0 placed or already present, 1 on a failed verify or a differing or damaged scope. */
 export async function runTelemetryImport(argv: ReadonlyArray<string>): Promise<number> {
-	if (argv.length !== 1 || argv[0]?.startsWith("-")) {
-		printError("usage: pancode telemetry import <archive>");
-		return 2;
-	}
-	const path = resolve(argv[0] as string);
+	const read = readCommand(IMPORT, argv, SHARE_HELP);
+	if (typeof read === "number") return read;
+	const path = resolve(read.positional[0]);
 	try {
 		const imported = await importShareArchive(pancodeStateDir(), await readFile(path));
 		for (const scope of imported.placed)

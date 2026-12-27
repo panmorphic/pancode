@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readBuildProvenance, readPancodeVersionLabel, runningBuildId } from "../core/build-info.js";
 import { readPancodeVersion } from "../core/package-root.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
-import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { jsonDocument, writeJson } from "./lib/json-out.js";
+import { spec as versionSpec } from "./specs/version.js";
 
-const HELP = `pancode version [--build | --sandbox | --json]
+const HELP = `pancode ${versionSpec.usage}
 
 Print the PanCode version; pancode --version and -v are the same. --build prints
 the id of this build, or unknown for a source run. --sandbox prints, as one JSON
@@ -15,8 +15,6 @@ reason, and network (null when it can also isolate the network, else why not).
 --json prints the rest as one JSON document: version (the document schema, 1),
 pancodeVersion, label, commit, dirty and build.
 `;
-
-const VERSION_PATH = ["version"] as const;
 
 /**
  * `--build` prints the id of the running build, or `unknown`, so fleet
@@ -28,33 +26,9 @@ const VERSION_PATH = ["version"] as const;
  * answer. A build older than the flag rejects it, which reads as no sandbox.
  */
 export async function runVersionCommand(args: ReadonlyArray<string> = []): Promise<number> {
-	if (helpRequested(args)) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	const json = args.includes("--json");
-	const parsed = parseCommandFlags(args, {
-		build: { kind: "boolean" },
-		sandbox: { kind: "boolean" },
-		json: { kind: "boolean" },
-	});
-	if (!parsed.ok) {
-		writeCliFailure({ path: VERSION_PATH, slug: parsed.slug, message: parsed.message, json });
-		return 2;
-	}
-	const [extra] = parsed.positional;
-	if (extra !== undefined) {
-		writeCliFailure({ path: VERSION_PATH, slug: "usage", message: `unexpected argument: ${extra}`, json });
-		return 2;
-	}
-	const { flags } = parsed;
-	const chosen = [flags.json && "--json", flags.build && "--build", flags.sandbox && "--sandbox"].filter(
-		(name): name is string => typeof name === "string",
-	);
-	if (chosen.length > 1) {
-		writeCliFailure({ path: VERSION_PATH, slug: "flag_conflict", message: `choose one of ${chosen.join(", ")}`, json });
-		return 2;
-	}
+	const command = readCommand(versionSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { flags } = command;
 	if (flags.build) {
 		process.stdout.write(`${runningBuildId ?? "unknown"}\n`);
 		return 0;

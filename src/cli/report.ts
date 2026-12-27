@@ -58,31 +58,27 @@ import {
 	updateOutbox,
 	upgradeHint,
 } from "../domains/report/index.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
-import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { jsonDocument } from "./lib/json-out.js";
 import { canSelect, promptSelect, releaseRawMode } from "./select.js";
-import { leaves as reportLeaves } from "./specs/report.js";
+import { leaves as reportLeaves, spec as reportSpec } from "./specs/report.js";
 
-const REPORT_HELP = `pancode report [bug|feature|question] [--title <t>] [--body-file <f> | -] [--session <id> | --last]
-                  [--bundle none|mechanics [--consent debug|dataset] [--transcript [N]] [--with-tool-output]
-                  [--anonymize-models]] [--credit] [--dry-run] [--yes] [--json]
-                  [--on-duplicate comment|new|stop]
-                  [--reply-check]
-pancode ${leafUsage(reportLeaves, "report status")}
-pancode ${leafUsage(reportLeaves, "report show")}
-pancode ${leafUsage(reportLeaves, "report send")}
-pancode ${leafUsage(reportLeaves, "report forget")}
-pancode ${leafUsage(reportLeaves, "report sweep")}
-pancode ${leafUsage(reportLeaves, "report selftest")}
-pancode ${leafUsage(reportLeaves, "report security")}
+const REPORT_HELP = `pancode ${reportSpec.usage}
+pancode ${leafSpec(reportLeaves, "report status").usage}
+pancode ${leafSpec(reportLeaves, "report show").usage}
+pancode ${leafSpec(reportLeaves, "report send").usage}
+pancode ${leafSpec(reportLeaves, "report forget").usage}
+pancode ${leafSpec(reportLeaves, "report sweep").usage}
+pancode ${leafSpec(reportLeaves, "report selftest").usage}
+pancode ${leafSpec(reportLeaves, "report security").usage}
 
 report files a bug, a feature request or a question with PanCode's
 maintainers at github.com/panmorphic/pancode. It always prints the exact title
 and body first, with what PanCode masked, and the numbered list of what
 sending will do. Nothing is sent until you choose send in a terminal or
 pass --yes.
---body-file (or - for stdin) supplies "What happened"; in a terminal without it,
+--body-file (- reads stdin) supplies "What happened"; in a terminal without it,
 $EDITOR opens a template. --last uses the newest session in this directory and
 --session a named one, to add what PanCode observed. --dry-run stops after
 the preview and makes no network call. When the search finds an open report of
@@ -132,226 +128,30 @@ interface ReportCliDeps {
 	now?: () => Date;
 }
 
-interface ComposeArgs {
-	verb: "compose";
-	kind: ReportKind;
-	title: string | null;
-	bodyFile: string | null;
-	session: string | null;
-	last: boolean;
-	credit: boolean;
-	dryRun: boolean;
-	yes: boolean;
-	json: boolean;
-	onDuplicate: DuplicateChoice | null;
-	bundle: BundleRequest | null;
-	share: boolean;
-	replyCheck: boolean;
+type ComposeFlags = CommandFlags<typeof reportSpec>;
+/** How a draft goes out, for a new report and a saved one. */
+type SendFlags = Pick<ComposeFlags, "yes" | "dry-run" | "json" | "on-duplicate" | "reply-check">;
+
+/** A report id every verb that takes one accepts, or what is wrong with it. */
+function reportIdFault(ids: ReadonlyArray<string>): string | null {
+	const odd = ids.find((id) => !REPORT_ID.test(id));
+	return odd === undefined ? null : `not a report id: ${odd} (they look like rpt_ and 26 letters and digits)`;
 }
 
-type ReportArgs =
-	| ComposeArgs
-	| { verb: "status"; json: boolean; refresh: boolean }
-	| { verb: "show"; id: string; bundle: boolean }
-	| {
-			verb: "send";
-			id: string;
-			share: boolean;
-			yes: boolean;
-			dryRun: boolean;
-			json: boolean;
-			onDuplicate: DuplicateChoice | null;
-			replyCheck: boolean;
-	  }
-	| {
-			verb: "send-batch";
-			ids: string[] | null;
-			share: boolean;
-			yes: boolean;
-			dryRun: boolean;
-			json: boolean;
-			onDuplicate: DuplicateChoice | null;
-			replyCheck: boolean;
-	  }
-	| { verb: "forget"; id: string }
-	| { verb: "selftest"; session: string | null; request: BundleRequest }
-	| { verb: "security" }
-	| { verb: "help" };
-
-const KINDS: ReadonlyArray<ReportKind> = ["bug", "feature", "question"];
-const DUPLICATE_CHOICES: ReadonlyArray<DuplicateChoice> = ["comment", "new", "stop"];
-const VALUE_FLAGS = new Set(["--title", "--body-file", "--session", "--bundle", "--consent", "--on-duplicate"]);
-/** Flags whose value may be left out: `show <id> --bundle` and a bare `--transcript` (3 turns). */
-const OPTIONAL_VALUE = new Map([
-	["--bundle", (next: string) => !next.startsWith("-")],
-	["--transcript", (next: string) => /^[0-9]+$/u.test(next)],
-]);
-const BOOLEAN_FLAGS = [
-	"--all",
-	"--last",
-	"--credit",
-	"--dry-run",
-	"--yes",
-	"--json",
-	"--with-tool-output",
-	"--anonymize-models",
-	"--reply-check",
-	"--share",
-	"--refresh",
-];
-
-function parseReport(argv: ReadonlyArray<string>): ReportArgs | string {
-	if (argv.includes("--help") || argv.includes("-h")) return { verb: "help" };
-	const positionals: string[] = [];
-	const values = new Map<string, string>();
-	const flags = new Set<string>();
-	for (let i = 0; i < argv.length; i += 1) {
-		const arg = argv[i] ?? "";
-		if (arg === "-") {
-			if (values.has("--body-file")) return "--body-file was given twice";
-			values.set("--body-file", "-");
-		} else if (arg.startsWith("--")) {
-			const eq = arg.indexOf("=");
-			const name = eq > 0 ? arg.slice(0, eq) : arg;
-			const optional = OPTIONAL_VALUE.get(name);
-			if (optional !== undefined && eq < 0) {
-				const next = argv[i + 1];
-				if (values.has(name)) return `${name} was given twice`;
-				values.set(name, next !== undefined && optional(next) ? (argv[++i] ?? "") : "");
-			} else if (VALUE_FLAGS.has(name) || optional !== undefined) {
-				const value = eq > 0 ? arg.slice(eq + 1) : argv[++i];
-				if (value === undefined || value === "") return `${name} needs a value`;
-				if (values.has(name)) return `${name} was given twice`;
-				values.set(name, value);
-			} else if (BOOLEAN_FLAGS.includes(name) && eq < 0) flags.add(name);
-			else return `unknown option ${arg}`;
-		} else positionals.push(arg);
-	}
-	const bundle = values.get("--bundle");
-	// selftest writes nothing and keeps no consent, so only a kept bundle needs --consent named.
-	const request = (bundleFlag: string | undefined, requireConsent = bundleFlag !== undefined) =>
-		bundleRequest({
-			bundle: bundleFlag,
-			consent: values.get("--consent"),
-			transcript: values.get("--transcript"),
-			withToolOutput: flags.has("--with-tool-output"),
-			anonymizeModels: flags.has("--anonymize-models"),
-			requireConsent,
-		});
-	const onDuplicateValue = values.get("--on-duplicate");
-	if (onDuplicateValue !== undefined && !(DUPLICATE_CHOICES as ReadonlyArray<string>).includes(onDuplicateValue))
-		return `--on-duplicate takes comment, new or stop, not ${onDuplicateValue}`;
-	const onDuplicate = (onDuplicateValue ?? null) as DuplicateChoice | null;
-
-	const [verb, ...rest] = positionals;
-	const allow = (verbName: string, allowed: ReadonlyArray<string>): string | null => {
-		const used = [...flags, ...values.keys()].filter((flag) => !allowed.includes(flag) && flag !== "--bundle");
-		return used.length > 0 ? `${used[0]} does not apply to report ${verbName}` : null;
-	};
-	const idOf = (verbName: string): string | { error: string } => {
-		const id = rest[0];
-		if (id === undefined || rest.length > 1) return { error: `usage: pancode report ${verbName} <id>` };
-		if (!REPORT_ID.test(id)) return { error: `not a report id: ${id} (they look like rpt_ and 26 letters and digits)` };
-		return id;
-	};
-	switch (verb) {
-		case "status":
-			if (rest.length > 0) return "usage: pancode report status [--refresh] [--json]";
-			return (
-				allow("status", ["--json", "--refresh"]) ?? {
-					verb: "status",
-					json: flags.has("--json"),
-					refresh: flags.has("--refresh"),
-				}
-			);
-		case "show": {
-			const id = idOf("show");
-			if (typeof id !== "string") return id.error;
-			if (bundle !== undefined && bundle !== "") return "report show takes a bare --bundle";
-			return allow("show", []) ?? { verb: "show", id, bundle: bundle !== undefined };
-		}
-		case "send": {
-			const all = flags.has("--all");
-			const bad = allow("send", ["--all", "--share", "--yes", "--dry-run", "--json", "--on-duplicate", "--reply-check"]);
-			if (bad !== null) return bad;
-			if ((all && rest.length > 0) || (!all && rest.length === 0)) return "usage: pancode report send <id...> | --all";
-			for (const id of rest) {
-				if (!REPORT_ID.test(id)) return `not a report id: ${id} (they look like rpt_ and 26 letters and digits)`;
-			}
-			const shared = {
-				share: flags.has("--share"),
-				yes: flags.has("--yes"),
-				dryRun: flags.has("--dry-run"),
-				json: flags.has("--json"),
-				onDuplicate,
-				replyCheck: flags.has("--reply-check"),
-			};
-			if (!all && rest.length === 1) {
-				const id = rest[0];
-				if (id === undefined) return "usage: pancode report send <id...> | --all";
-				return { verb: "send", id, ...shared };
-			}
-			const ids: string[] = [];
-			const seen = new Set<string>();
-			for (const id of rest) {
-				if (!seen.has(id)) {
-					seen.add(id);
-					ids.push(id);
-				}
-			}
-			return { verb: "send-batch", ids: all ? null : ids, ...shared };
-		}
-		case "forget": {
-			const id = idOf("forget");
-			if (typeof id !== "string") return id.error;
-			return allow("forget", []) ?? { verb: "forget", id };
-		}
-		case "selftest": {
-			if (rest.length > 0)
-				return "usage: pancode report selftest [--session <id>] [--consent debug|dataset] [--transcript [N]] [--with-tool-output] [--anonymize-models]";
-			if (bundle !== undefined) return "--bundle does not apply to report selftest; it always builds one";
-			const used = allow("selftest", [
-				"--session",
-				"--consent",
-				"--transcript",
-				"--with-tool-output",
-				"--anonymize-models",
-			]);
-			if (used !== null) return used;
-			const selftest = request("mechanics", false);
-			if (typeof selftest === "string") return selftest;
-			return { verb: "selftest", session: values.get("--session") ?? null, request: selftest as BundleRequest };
-		}
-		case "security":
-			if (rest.length > 0) return "usage: pancode report security";
-			return allow("security", []) ?? { verb: "security" };
-	}
-	if (verb !== undefined && !(KINDS as ReadonlyArray<string>).includes(verb))
-		return `unknown report kind or verb: ${verb}`;
-	if (rest.length > 0) return `unexpected argument: ${rest[0]} (quote the title and pass it with --title)`;
-	if (flags.has("--refresh")) return "--refresh applies only to report status";
-	if (flags.has("--all")) return "--all applies only to report send";
-	if (values.has("--session") && flags.has("--last")) return "--session and --last cannot be combined";
-	const attach = request(bundle);
-	if (typeof attach === "string") return attach;
-	if (attach !== null && !values.has("--session") && !flags.has("--last"))
-		return "--bundle mechanics bundles a session: pass --last or --session <id>";
-	return {
-		verb: "compose",
-		kind: (verb ?? "bug") as ReportKind,
-		title: values.get("--title") ?? null,
-		bodyFile: values.get("--body-file") ?? null,
-		session: values.get("--session") ?? null,
-		last: flags.has("--last"),
-		credit: flags.has("--credit"),
-		dryRun: flags.has("--dry-run"),
-		yes: flags.has("--yes"),
-		json: flags.has("--json"),
-		onDuplicate,
-		bundle: attach,
-		share: flags.has("--share"),
-		replyCheck: flags.has("--reply-check"),
-	};
+/** The diagnostic bundle the flags ask for, null for none, or what is wrong with them. */
+function requestedBundle(
+	bundle: string | undefined,
+	flags: Pick<ComposeFlags, "consent" | "transcript" | "with-tool-output" | "anonymize-models">,
+	requireConsent: boolean,
+): BundleRequest | null | string {
+	return bundleRequest({
+		bundle,
+		consent: flags.consent,
+		transcript: flags.transcript === true ? "" : flags.transcript,
+		withToolOutput: flags["with-tool-output"] === true,
+		anonymizeModels: flags["anonymize-models"] === true,
+		requireConsent,
+	});
 }
 
 interface Io {
@@ -452,19 +252,19 @@ async function resolveSession(io: Io, target: string): Promise<{ id: string } | 
 }
 
 async function sessionFor(
-	args: ComposeArgs,
+	args: Pick<ComposeFlags, "last" | "session">,
 	io: Io,
 ): Promise<
 	| { id: string; observations: ReturnType<typeof observeSession>; facts: { model?: string; runtime?: string } }
 	| null
 	| string
 > {
-	if (!args.last && args.session === null) return null;
+	if (!args.last && args.session === undefined) return null;
 	const { listSessionsForCwd } = await import("../domains/session/history.js");
 	const metas = listSessionsForCwd(io.cwd);
 	let id: string | undefined;
 	if (args.last) id = metas[0]?.id;
-	else if (args.session !== null) {
+	else if (args.session !== undefined) {
 		const resolved = await resolveSession(io, args.session);
 		if ("miss" in resolved) return resolved.miss;
 		id = resolved.id;
@@ -509,22 +309,15 @@ function saveDraft(io: Io, draft: ReportDraft, title: string): void {
 async function confirmAndSend(
 	initial: ReportDraft,
 	io: Io,
-	options: {
-		dryRun: boolean;
-		yes: boolean;
-		json: boolean;
-		onDuplicate: DuplicateChoice | null;
-		replyCheck: boolean;
-		/** A bundle built for this report and not yet kept. */
-		bundle?: BuiltBundle | null;
-	},
+	/** `bundle` is one built for this report and not yet kept. */
+	options: SendFlags & { bundle?: BuiltBundle | null },
 ): Promise<number> {
 	// R-12 promises the agent drafts but never sends: a bash call has no terminal, and --yes skips the review the
 	// footer claims, so an agent's draft goes only through the interactive review. Refused before gh is asked anything.
 	// A command a PanCode session's bash ran is the agent's at yolo too, where no autonomy ceiling marks it.
 	const fromSession = startedUnderPancodeAgent(io.env);
 	if (
-		!options.dryRun &&
+		!options["dry-run"] &&
 		(initial.origin === "agent" || fromSession) &&
 		(options.yes || !io.interactive || options.json)
 	) {
@@ -538,7 +331,7 @@ async function confirmAndSend(
 	}
 	// Set only in a command a PanCode session's bash started below yolo; --yes there would send text nobody reviewed.
 	const ceiling = io.env.PANCODE_AUTONOMY_CEILING;
-	if (!options.dryRun && options.yes && ceiling !== undefined && ceiling !== "") {
+	if (!options["dry-run"] && options.yes && ceiling !== undefined && ceiling !== "") {
 		io.err("nothing sent: --yes is refused in a command a PanCode session started; send it from your own terminal\n");
 		return 2;
 	}
@@ -581,7 +374,7 @@ async function confirmAndSend(
 		return null;
 	};
 	let planTransport: ReportPlanTransport;
-	if (!options.dryRun && options.yes) {
+	if (!options["dry-run"] && options.yes) {
 		transport = await detect();
 		const settled = await settleLastAttempt(transport);
 		if (settled !== null) return settled;
@@ -609,7 +402,7 @@ async function confirmAndSend(
 		);
 	const bundled = pending !== null || Boolean(outboxEntry(io.stateDir, draft.id)?.bundle);
 	if (!options.json) io.out(formatReportPreview(plan, bundled));
-	if (options.dryRun) {
+	if (options["dry-run"]) {
 		if (options.json) emit();
 		else io.out("dry run: nothing sent\n");
 		return 0;
@@ -683,7 +476,7 @@ async function confirmAndSend(
 		env: io.env,
 		...(io.deps.open !== undefined ? { open: io.deps.open } : {}),
 		...(io.deps.now !== undefined ? { now: io.deps.now } : {}),
-		replyCheck: options.replyCheck,
+		replyCheck: options["reply-check"] === true,
 		reviewed,
 		related: {
 			...(io.deps.changelog !== undefined ? { changelog: io.deps.changelog } : {}),
@@ -696,8 +489,8 @@ async function confirmAndSend(
 					io.out(`  You are on ${verdict.installed}; the latest is ${verdict.latest}. pancode upgrade first may fix it.\n`);
 			}
 			const allowed = choices.map((choice) => choice.value);
-			if (options.yes && options.onDuplicate !== null)
-				return allowed.includes(options.onDuplicate) ? options.onDuplicate : "stop";
+			if (options.yes && options["on-duplicate"] !== undefined)
+				return allowed.includes(options["on-duplicate"]) ? options["on-duplicate"] : "stop";
 			if (!interactive) return "stop";
 			const picked = await promptSelect<DuplicateChoice>({
 				heading: "What should PanCode do?",
@@ -737,7 +530,7 @@ async function confirmAndSend(
 	return 0;
 }
 
-async function compose(args: ComposeArgs, io: Io): Promise<number> {
+async function compose(kind: ReportKind, args: ComposeFlags, request: BundleRequest | null, io: Io): Promise<number> {
 	const session = await sessionFor(args, io);
 	if (typeof session === "string") {
 		fail(io, session);
@@ -745,18 +538,18 @@ async function compose(args: ComposeArgs, io: Io): Promise<number> {
 	}
 	let happened = "";
 	let openEditor = false;
-	if (args.bodyFile !== null) {
+	if (args["body-file"] !== undefined) {
 		try {
-			happened = readBody(args.bodyFile);
+			happened = readBody(args["body-file"]);
 		} catch (error) {
-			fail(io, `cannot read ${args.bodyFile}: ${error instanceof Error ? error.message : String(error)}`);
+			fail(io, `cannot read ${args["body-file"]}: ${error instanceof Error ? error.message : String(error)}`);
 			return 2;
 		}
-	} else openEditor = io.interactive && !args.json && !args.dryRun;
+	} else openEditor = io.interactive && !args.json && !args["dry-run"];
 	let draft = composeReportDraft({
-		kind: args.kind,
+		kind,
 		surface: "headless",
-		...(args.title !== null ? { title: args.title } : {}),
+		...(args.title !== undefined ? { title: args.title } : {}),
 		happened,
 		session,
 	});
@@ -770,15 +563,15 @@ async function compose(args: ComposeArgs, io: Io): Promise<number> {
 		draft = edited;
 	}
 	let bundle: BuiltBundle | null = null;
-	if (args.bundle !== null) {
+	if (request !== null) {
 		// Built in memory: it is written, and its consent recorded, only once the reporter sends or saves the report.
-		const built = await attachBundle(bundleIo(io), draft, args.bundle, { write: false });
+		const built = await attachBundle(bundleIo(io), draft, request, { write: false });
 		if (typeof built === "string") {
 			fail(io, `no bundle was built: ${built}`);
 			return 1;
 		}
 		(args.json ? io.err : io.out)(
-			`${formatBundleSummary(built, args.dryRun ? null : reportBundlePath(io.stateDir, draft.id))}\n`,
+			`${formatBundleSummary(built, args["dry-run"] ? null : reportBundlePath(io.stateDir, draft.id))}\n`,
 		);
 		bundle = built;
 	}
@@ -874,39 +667,18 @@ async function show(io: Io, id: string, bundle: boolean): Promise<number> {
 	return 0;
 }
 
-async function sendSaved(
-	io: Io,
-	args: {
-		id: string;
-		share: boolean;
-		yes: boolean;
-		dryRun: boolean;
-		json: boolean;
-		onDuplicate: DuplicateChoice | null;
-		replyCheck: boolean;
-	},
-): Promise<number> {
-	const entry = outboxEntry(io.stateDir, args.id);
+async function sendSaved(io: Io, id: string, args: SendFlags): Promise<number> {
+	const entry = outboxEntry(io.stateDir, id);
 	if (entry !== null && (entry.state === "sent" || entry.state === "withdrawn")) {
-		io.out(`${args.id} is already ${entry.state}${entry.url !== null ? `: ${entry.url}` : ""}\n`);
+		io.out(`${id} is already ${entry.state}${entry.url !== null ? `: ${entry.url}` : ""}\n`);
 		return 0;
 	}
-	const draft = readReportDraft(io.stateDir, args.id);
+	const draft = readReportDraft(io.stateDir, id);
 	if (draft === null) {
-		fail(io, `no saved draft ${args.id}; pancode report status lists them`);
+		fail(io, `no saved draft ${id}; pancode report status lists them`);
 		return 1;
 	}
 	return confirmAndSend(draft, io, args);
-}
-
-interface SendBatchArgs {
-	ids: string[] | null;
-	share: boolean;
-	yes: boolean;
-	dryRun: boolean;
-	json: boolean;
-	onDuplicate: DuplicateChoice | null;
-	replyCheck: boolean;
 }
 
 function resolveBatchDrafts(io: Io, ids: string[] | null, json: boolean): ReportDraft[] | number {
@@ -955,8 +727,8 @@ function printBatchPreview(io: Io, items: ReadonlyArray<{ draft: ReportDraft; pl
 	});
 }
 
-async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
-	const resolved = resolveBatchDrafts(io, args.ids, args.json);
+async function sendBatch(io: Io, ids: string[] | null, args: SendFlags): Promise<number> {
+	const resolved = resolveBatchDrafts(io, ids, args.json === true);
 	if (typeof resolved === "number") return resolved;
 	const drafts = resolved;
 	if (drafts.length === 0) {
@@ -967,13 +739,13 @@ async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
 
 	const fromSession = startedUnderPancodeAgent(io.env);
 	const hasAgentDraft = drafts.some((draft) => draft.origin === "agent");
-	if (!args.dryRun && (hasAgentDraft || fromSession) && (args.yes || !io.interactive || args.json)) {
-		const target = args.ids === null ? "--all" : drafts.map((draft) => draft.id).join(" ");
+	if (!args["dry-run"] && (hasAgentDraft || fromSession) && (args.yes || !io.interactive || args.json)) {
+		const target = ids === null ? "--all" : drafts.map((draft) => draft.id).join(" ");
 		io.err(`nothing sent: agent drafts are reviewed in a terminal: run \`pancode report send ${target}\` yourself\n`);
 		return 2;
 	}
 	const ceiling = io.env.PANCODE_AUTONOMY_CEILING;
-	if (!args.dryRun && args.yes && ceiling !== undefined && ceiling !== "") {
+	if (!args["dry-run"] && args.yes && ceiling !== undefined && ceiling !== "") {
 		io.err("nothing sent: --yes is refused in a command a PanCode session started; send it from your own terminal\n");
 		return 2;
 	}
@@ -989,7 +761,7 @@ async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
 
 	let transport: ReportTransport | null = null;
 	let planTransport: ReportPlanTransport;
-	if (!args.dryRun && args.yes) {
+	if (!args["dry-run"] && args.yes) {
 		transport = await detect();
 		planTransport = transport;
 	} else {
@@ -1025,7 +797,7 @@ async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
 	};
 
 	if (!args.json) printBatchPreview(io, items);
-	if (args.dryRun) {
+	if (args["dry-run"]) {
 		if (args.json) emitJson();
 		else io.out("dry run: nothing sent\n");
 		return 0;
@@ -1095,7 +867,7 @@ async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
 				env: io.env,
 				...(io.deps.open !== undefined ? { open: io.deps.open } : {}),
 				...(io.deps.now !== undefined ? { now: io.deps.now } : {}),
-				replyCheck: args.replyCheck,
+				replyCheck: args["reply-check"] === true,
 				reviewed,
 				related: {
 					...(io.deps.changelog !== undefined ? { changelog: io.deps.changelog } : {}),
@@ -1112,7 +884,8 @@ async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
 							);
 					}
 					const allowed = choices.map((choice) => choice.value);
-					if (args.yes && args.onDuplicate !== null) return allowed.includes(args.onDuplicate) ? args.onDuplicate : "stop";
+					if (args.yes && args["on-duplicate"] !== undefined)
+						return allowed.includes(args["on-duplicate"]) ? args["on-duplicate"] : "stop";
 					if (!interactive) return "stop";
 					const picked = await promptSelect<DuplicateChoice>({
 						heading: `What should PanCode do for ${item.draft.id}?`,
@@ -1199,67 +972,13 @@ function sweep(io: Io, json: boolean): number {
 	return 0;
 }
 
-/** `report sweep` parses its own flags: an unknown one is a usage error on the C3 lines, exit 2. */
-async function runSweepVerb(argv: ReadonlyArray<string>, deps: ReportCliDeps): Promise<number> {
-	const out = deps.stdout ?? ((text: string) => void process.stdout.write(text));
-	const err = deps.stderr ?? ((text: string) => void process.stderr.write(text));
-	const parsed = parseCommandFlags(argv, { json: { kind: "boolean" }, help: { kind: "boolean", short: "h" } });
-	const failure = parsed.ok
-		? parsed.positional.length > 0
-			? { slug: "usage" as const, message: `unexpected argument: ${parsed.positional[0]}` }
-			: null
-		: { slug: parsed.slug, message: parsed.message };
-	if (failure !== null) {
-		writeCliFailure(
-			{ path: ["report", "sweep"], ...failure, json: argv.includes("--json") },
-			{ stdout: { write: out }, stderr: { write: err } },
-		);
-		return 2;
-	}
-	if (!parsed.ok) return 2;
-	if (parsed.flags.help === true) {
-		out(REPORT_HELP);
-		return 0;
-	}
-	const io: Io = {
-		out,
-		err,
-		interactive: false,
-		env: deps.env ?? process.env,
-		stateDir: deps.stateDir ?? pancodeStateDir(),
-		cwd: deps.cwd ?? process.cwd(),
-		deps,
-	};
-	try {
-		return sweep(io, parsed.flags.json === true);
-	} catch (error) {
-		err(`error: report sweep: ${error instanceof Error ? error.message : String(error)}\n`);
-		return 1;
-	}
-}
-
 /**
  * `pancode report`: exit 0 sent, opened, written or previewed; 1 on a send failure; 2 on usage or without --yes;
  * 3 when a likely duplicate stopped it.
  */
 export async function runReport(argv: ReadonlyArray<string>, deps: ReportCliDeps = {}): Promise<number> {
-	if (argv[0] === "sweep") return runSweepVerb(argv.slice(1), deps);
 	const out = deps.stdout ?? ((text: string) => void process.stdout.write(text));
 	const err = deps.stderr ?? ((text: string) => void process.stderr.write(text));
-	const args = parseReport(argv);
-	if (typeof args === "string") {
-		err(`error: ${args}\n`);
-		err(REPORT_HELP);
-		return 2;
-	}
-	if (args.verb === "help") {
-		out(REPORT_HELP);
-		return 0;
-	}
-	if ((args.verb === "compose" || args.verb === "send" || args.verb === "send-batch") && args.share) {
-		err(`${REPORT_SHARING_OFF}\n`);
-		return 2;
-	}
 	const io: Io = {
 		out,
 		err,
@@ -1270,36 +989,85 @@ export async function runReport(argv: ReadonlyArray<string>, deps: ReportCliDeps
 		deps,
 	};
 	try {
-		// The expiry sweep runs first on the verbs that compose, send or forget, as the consent text says (C15).
-		if (args.verb === "compose" || args.verb === "send" || args.verb === "send-batch" || args.verb === "forget")
-			sweepReportBundles(io.stateDir, io.deps.now?.() ?? new Date());
-		switch (args.verb) {
-			case "compose":
-				return await compose(args, io);
-			case "status":
-				return await status(io, args.json, args.refresh);
-			case "show":
-				return await show(io, args.id, args.bundle);
-			case "send":
-				return await sendSaved(io, args);
-			case "send-batch":
-				return await sendBatch(io, args);
-			case "forget":
-				return forget(io, args.id);
-			case "selftest": {
-				if (args.session === null) return await runReportSelftest(bundleIo(io), args);
-				const resolved = await resolveSession(io, args.session);
-				if ("miss" in resolved) {
-					fail(io, resolved.miss);
-					return 1;
-				}
-				return await runReportSelftest(bundleIo(io), { ...args, session: resolved.id });
-			}
-			case "security":
-				return security(io);
-		}
+		return await runVerb(argv, io);
 	} catch (error) {
 		err(`error: report: ${error instanceof Error ? error.message : String(error)}\n`);
 		return 1;
 	}
+}
+
+async function runVerb(argv: ReadonlyArray<string>, io: Io): Promise<number> {
+	const streams = { stdout: { write: io.out }, stderr: { write: io.err } };
+	const [verb, ...args] = argv;
+	// The expiry sweep runs first on the verbs that compose, send or forget, as the consent text says (C15).
+	const expire = () => sweepReportBundles(io.stateDir, io.deps.now?.() ?? new Date());
+	switch (verb) {
+		case "sweep": {
+			const read = readCommand(leafSpec(reportLeaves, "report sweep"), args, REPORT_HELP, streams);
+			return typeof read === "number" ? read : sweep(io, read.flags.json === true);
+		}
+		case "status": {
+			const read = readCommand(leafSpec(reportLeaves, "report status"), args, REPORT_HELP, streams);
+			if (typeof read === "number") return read;
+			return status(io, read.flags.json === true, read.flags.refresh === true);
+		}
+		case "show": {
+			const read = readCommand(leafSpec(reportLeaves, "report show"), args, REPORT_HELP, streams);
+			if (typeof read === "number") return read;
+			const fault = reportIdFault(read.positional);
+			return fault !== null ? read.usageError(fault) : show(io, read.positional[0], read.flags.bundle === true);
+		}
+		case "forget": {
+			const read = readCommand(leafSpec(reportLeaves, "report forget"), args, REPORT_HELP, streams);
+			if (typeof read === "number") return read;
+			const fault = reportIdFault(read.positional);
+			if (fault !== null) return read.usageError(fault);
+			expire();
+			return forget(io, read.positional[0]);
+		}
+		case "security": {
+			const read = readCommand(leafSpec(reportLeaves, "report security"), args, REPORT_HELP, streams);
+			return typeof read === "number" ? read : security(io);
+		}
+		case "send": {
+			const read = readCommand(leafSpec(reportLeaves, "report send"), args, REPORT_HELP, streams);
+			if (typeof read === "number") return read;
+			const { flags, positional: ids } = read;
+			const fault = reportIdFault(ids);
+			if (fault !== null) return read.usageError(fault);
+			if (flags.share) return sharingOff(io);
+			expire();
+			if (ids.length === 1) return sendSaved(io, ids[0] as string, flags);
+			return sendBatch(io, flags.all ? null : [...new Set(ids)], flags);
+		}
+		case "selftest": {
+			const read = readCommand(leafSpec(reportLeaves, "report selftest"), args, REPORT_HELP, streams);
+			if (typeof read === "number") return read;
+			// selftest writes nothing and keeps no consent, so only a kept bundle needs --consent named.
+			const request = requestedBundle("mechanics", read.flags, false);
+			if (typeof request === "string") return read.usageError(request);
+			const { session: selector } = read.flags;
+			const session = selector === undefined ? null : await resolveSession(io, selector);
+			if (session !== null && "miss" in session) {
+				fail(io, session.miss);
+				return 1;
+			}
+			return runReportSelftest(bundleIo(io), { request, session: session?.id ?? null });
+		}
+	}
+	const read = readCommand(reportSpec, argv, REPORT_HELP, streams);
+	if (typeof read === "number") return read;
+	const { flags } = read;
+	const request = requestedBundle(flags.bundle, flags, flags.bundle !== undefined);
+	if (typeof request === "string") return read.usageError(request);
+	if (request !== null && flags.session === undefined && !flags.last)
+		return read.usageError("--bundle mechanics bundles a session: pass --last or --session <id>");
+	if (flags.share) return sharingOff(io);
+	expire();
+	return compose(read.positional[0] ?? "bug", flags, request, io);
+}
+
+function sharingOff(io: Io): number {
+	io.err(`${REPORT_SHARING_OFF}\n`);
+	return 2;
 }

@@ -48,13 +48,12 @@ import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const CANCEL_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet cancel")}`;
-const STOP_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet stop")}`;
 const CANCEL_PATH = ["fleet", "cancel"] as const;
 const STOP_PATH = ["fleet", "stop"] as const;
 /** Owner ticks run about once a second; this covers a slow finalizer and receipt write. */
@@ -74,36 +73,6 @@ interface CancelReport {
 	outcome: string | null;
 	outcomeDetail: string | null;
 	note?: string;
-}
-
-interface ParsedArgs {
-	runId: string;
-	json: boolean;
-	reason: string | null;
-}
-
-function parseArgs(
-	args: ReadonlyArray<string>,
-	targetLabel: "<runId|fleetRootId>" | "<fleetRootId>",
-): ParsedArgs | string {
-	let runId: string | undefined;
-	let json = false;
-	let reason: string | null = null;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === "--json") json = true;
-		else if (arg === "--reason") {
-			const value = args[index + 1];
-			if (value === undefined || value.trim().length === 0) return "--reason needs a value";
-			reason = value;
-			index += 1;
-		} else if (arg?.startsWith("--reason=")) reason = arg.slice("--reason=".length);
-		else if (arg?.startsWith("-")) return `unknown flag: ${arg}`;
-		else if (runId === undefined && arg !== undefined) runId = arg;
-		else return `unexpected argument: ${arg}`;
-	}
-	if (runId === undefined) return `missing ${targetLabel}`;
-	return { runId, json, reason };
 }
 
 /** A command that cannot produce its report: the C3 line, and under --json the C6 failure document. Exits 1. */
@@ -278,25 +247,13 @@ function render(report: CancelReport, json: boolean): void {
 
 export async function runFleetCancel(args: ReadonlyArray<string>, options: FleetCancelOptions = {}): Promise<number> {
 	const settleWaitMs = options.settleWaitMs ?? OWNER_SETTLE_WAIT_MS;
-	const parsed = parseArgs(args, "<runId|fleetRootId>");
-	if (typeof parsed === "string") {
-		const json = args.includes("--json");
-		writeCliFailure({
-			path: CANCEL_PATH,
-			slug: parsed.startsWith("unknown flag") ? "unknown_flag" : "usage",
-			message: parsed,
-			json,
-		});
-		if (!json) process.stderr.write(`${CANCEL_USAGE}\n`);
-		return EXIT_CODES.notStarted;
-	}
-	const { runId, json, reason } = parsed;
+	const command = readCommand(leafSpec(fleetLeaves, "fleet cancel"), args);
+	if (typeof command === "number") return command;
+	const [runId] = command.positional;
+	const { json = false, reason = null } = command.flags;
 	if (runId.startsWith(FLEET_ROOT_PREFIX)) return stopRoot(CANCEL_PATH, runId, json, reason, settleWaitMs);
-	if (!isCancelableRunId(runId)) {
-		// A malformed id is a usage error like any other bad argument: nothing was looked up or requested.
-		writeCliFailure({ path: CANCEL_PATH, slug: "usage", message: `invalid run id '${runId}'`, json });
-		return EXIT_CODES.notStarted;
-	}
+	// A malformed id is a usage error like any other bad argument: nothing was looked up or requested.
+	if (!isCancelableRunId(runId)) return command.usageError(`invalid run id '${runId}'`);
 	ensurePancodeState();
 	const ledger = openRunRegistry();
 	const row = ledger.get(runId);
@@ -358,28 +315,14 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 
 export async function runFleetStop(args: ReadonlyArray<string>, options: FleetCancelOptions = {}): Promise<number> {
 	const settleWaitMs = options.settleWaitMs ?? OWNER_SETTLE_WAIT_MS;
-	const parsed = parseArgs(args, "<fleetRootId>");
-	if (typeof parsed === "string") {
-		const json = args.includes("--json");
-		writeCliFailure({
-			path: STOP_PATH,
-			slug: parsed.startsWith("unknown flag") ? "unknown_flag" : "usage",
-			message: parsed,
-			json,
-		});
-		if (!json) process.stderr.write(`${STOP_USAGE}\n`);
-		return EXIT_CODES.notStarted;
-	}
-	const { runId, json, reason } = parsed;
+	const command = readCommand(leafSpec(fleetLeaves, "fleet stop"), args);
+	if (typeof command === "number") return command;
+	const [runId] = command.positional;
+	const { json = false, reason = null } = command.flags;
 	if (!runId.startsWith(FLEET_ROOT_PREFIX)) {
-		writeCliFailure({
-			path: STOP_PATH,
-			slug: "usage",
-			message: `'${runId}' is not a fleet root id (expected '${FLEET_ROOT_PREFIX}...'); use 'pancode fleet cancel ${runId}' to cancel a worker run`,
-			json,
-		});
-		if (!json) process.stderr.write(`${STOP_USAGE}\n`);
-		return EXIT_CODES.notStarted;
+		return command.usageError(
+			`'${runId}' is not a fleet root id (expected '${FLEET_ROOT_PREFIX}...'); use 'pancode fleet cancel ${runId}' to cancel a worker run`,
+		);
 	}
 	return stopRoot(STOP_PATH, runId, json, reason, settleWaitMs);
 }

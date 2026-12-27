@@ -9,159 +9,29 @@ import {
 	type ShareDiagnostic,
 	type ShareExportOptions,
 	type ShareImportPlan,
-	type ShareScope,
 	writeShareArchive,
 } from "../domains/share/index.js";
 import { printError, printOk } from "./argv.js";
-import { leafUsage } from "./lib/help.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as archiveLeaves } from "./specs/archive.js";
+
+const EXPORT = leafSpec(archiveLeaves, "archive export");
+const IMPORT = leafSpec(archiveLeaves, "archive import");
+const INSPECT = leafSpec(archiveLeaves, "archive inspect");
 
 const HELP = `pancode archive <command>
 
 Export and import portable PanCode project/resource archives.
 
 Commands:
-  pancode ${leafUsage(archiveLeaves, "archive export")}
-  pancode archive import <path> [--dry-run] [--force|-f] [--project|--user] [--json]
-  pancode ${leafUsage(archiveLeaves, "archive inspect")}
+  pancode ${EXPORT.usage}
+  pancode ${IMPORT.usage}
+  pancode ${INSPECT.usage}
 
 A flag the chosen command does not use is refused rather than ignored.
 `;
-
-interface Parsed {
-	command?: string;
-	positional: string[];
-	/** Every flag token as typed, so a flag the command would ignore can be refused by name. */
-	flags: string[];
-	out?: string;
-	scope?: ShareScope | "both";
-	json: boolean;
-	dryRun: boolean;
-	force: boolean;
-	help: boolean;
-	includeContext?: boolean;
-	includePrompts?: boolean;
-	includeSkills?: boolean;
-	includeAgents?: boolean;
-	includePlaybooks?: boolean;
-	includeSettings?: boolean;
-	includeExtensions?: boolean;
-}
-
-function parse(argv: ReadonlyArray<string>): Parsed | null {
-	const out: Parsed = { positional: [], flags: [], json: false, dryRun: false, force: false, help: false };
-	for (let i = 0; i < argv.length; i += 1) {
-		const arg = argv[i];
-		if (!arg) continue;
-		if (!out.command && !arg.startsWith("-")) {
-			out.command = arg;
-			continue;
-		}
-		if (arg.startsWith("-")) out.flags.push(arg);
-		const need = (): string | null => {
-			const value = argv[i + 1];
-			if (!value) return null;
-			i += 1;
-			return value;
-		};
-		switch (arg) {
-			case "--out": {
-				const value = need();
-				if (!value) return null;
-				out.out = value;
-				break;
-			}
-			case "--project":
-				if (out.scope && out.scope !== "project") return null;
-				out.scope = "project";
-				break;
-			case "--user":
-				if (out.scope && out.scope !== "user") return null;
-				out.scope = "user";
-				break;
-			case "--both":
-				if (out.scope && out.scope !== "both") return null;
-				out.scope = "both";
-				break;
-			case "--json":
-				out.json = true;
-				break;
-			case "--dry-run":
-				out.dryRun = true;
-				break;
-			case "--force":
-			case "-f":
-				out.force = true;
-				break;
-			case "--context":
-				out.includeContext = true;
-				break;
-			case "--prompts":
-				out.includePrompts = true;
-				break;
-			case "--skills":
-				out.includeSkills = true;
-				break;
-			case "--agents":
-				out.includeAgents = true;
-				break;
-			case "--playbooks":
-				out.includePlaybooks = true;
-				break;
-			case "--settings":
-				out.includeSettings = true;
-				break;
-			case "--extensions":
-				out.includeExtensions = true;
-				break;
-			case "--all":
-				out.includeContext = true;
-				out.includePrompts = true;
-				out.includeSkills = true;
-				out.includeAgents = true;
-				out.includePlaybooks = true;
-				out.includeSettings = true;
-				out.includeExtensions = true;
-				break;
-			case "--help":
-			case "-h":
-				out.help = true;
-				break;
-			default:
-				if (arg.startsWith("-")) return null;
-				out.positional.push(arg);
-		}
-	}
-	return out;
-}
-
-/**
- * The flags each command reads. The shared parser accepts the union, so before
- * this list `export --force`, `export --dry-run` and `import --both` parsed
- * cleanly and then did nothing, and an export dry run wrote the archive.
- */
-const EXPORT_INCLUDE_FLAGS = [
-	"--context",
-	"--prompts",
-	"--skills",
-	"--agents",
-	"--playbooks",
-	"--settings",
-	"--extensions",
-	"--all",
-] as const;
-const COMMAND_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-	export: new Set(["--out", "--project", "--user", "--both", "--json", "--dry-run", ...EXPORT_INCLUDE_FLAGS]),
-	import: new Set(["--project", "--user", "--json", "--dry-run", "--force", "-f"]),
-	inspect: new Set(["--json"]),
-};
-
-function ignoredFlag(parsed: Parsed): string | null {
-	const allowed = parsed.command === undefined ? undefined : COMMAND_FLAGS[parsed.command];
-	if (allowed === undefined) return null;
-	return parsed.flags.find((flag) => !allowed.has(flag)) ?? null;
-}
 
 function hasBlockingDiagnostics(diagnostics: ReadonlyArray<ShareDiagnostic>): boolean {
 	return diagnostics.some((diag) => diag.type === "error" || diag.type === "conflict");
@@ -195,16 +65,17 @@ function printRecovery(plan: ShareImportPlan): void {
 	if (plan.recovery.failed) process.stderr.write(`failed file:\n  ${plan.recovery.failed}\n`);
 }
 
-function exportOptions(parsed: Parsed): ShareExportOptions {
+function exportOptions(flags: CommandFlags<typeof EXPORT>): ShareExportOptions {
+	const scope = flags.project ? "project" : flags.user ? "user" : flags.both ? "both" : undefined;
 	return {
-		...(parsed.scope ? { scope: parsed.scope } : {}),
-		...(parsed.includeContext !== undefined ? { includeContext: parsed.includeContext } : {}),
-		...(parsed.includePrompts !== undefined ? { includePrompts: parsed.includePrompts } : {}),
-		...(parsed.includeSkills !== undefined ? { includeSkills: parsed.includeSkills } : {}),
-		...(parsed.includeAgents !== undefined ? { includeAgents: parsed.includeAgents } : {}),
-		...(parsed.includePlaybooks !== undefined ? { includePlaybooks: parsed.includePlaybooks } : {}),
-		...(parsed.includeSettings !== undefined ? { includeSettings: parsed.includeSettings } : {}),
-		...(parsed.includeExtensions !== undefined ? { includeExtensions: parsed.includeExtensions } : {}),
+		...(scope !== undefined ? { scope } : {}),
+		...(flags.all || flags.context ? { includeContext: true } : {}),
+		...(flags.all || flags.prompts ? { includePrompts: true } : {}),
+		...(flags.all || flags.skills ? { includeSkills: true } : {}),
+		...(flags.all || flags.agents ? { includeAgents: true } : {}),
+		...(flags.all || flags.playbooks ? { includePlaybooks: true } : {}),
+		...(flags.all || flags.settings ? { includeSettings: true } : {}),
+		...(flags.all || flags.extensions ? { includeExtensions: true } : {}),
 	};
 }
 
@@ -231,97 +102,74 @@ function printExportPlan(files: ReadonlyArray<ShareArchiveManifestFile>, outPath
 	if (files.length > 12) process.stdout.write(`  ... ${files.length - 12} more item(s)\n`);
 }
 
-export function runArchiveCommand(argv: ReadonlyArray<string>): number {
-	const parsed = parse(argv);
-	if (!parsed) {
-		// A usage error is one diagnostic and a pointer to help, never the full help on stdout (C3).
-		const command = argv.find((arg) => !arg.startsWith("-"));
-		writeCliFailure({
-			path: ["archive", ...(command !== undefined ? [command] : [])],
-			slug: "usage",
-			message: "unknown flag, or a flag without its value",
-			json: argv.includes("--json"),
-		});
-		return 2;
+function runExport(argv: ReadonlyArray<string>): number {
+	const command = readCommand(EXPORT, argv, HELP);
+	if (typeof command === "number") return command;
+	const { flags } = command;
+	const outPath = resolve(flags.out);
+	if (flags["dry-run"]) {
+		const { manifest } = createShareArchive(exportOptions(flags));
+		if (flags.json) process.stdout.write(`${JSON.stringify({ dryRun: true, out: outPath, manifest }, null, 2)}\n`);
+		else printExportPlan(manifest.files, outPath);
+		return 0;
 	}
-	if (parsed.help || !parsed.command) {
+	try {
+		const archive = writeShareArchive(outPath, exportOptions(flags));
+		if (flags.json) process.stdout.write(`${JSON.stringify({ archive }, null, 2)}\n`);
+		else printOk(`exported ${archive.files.length} item(s) to ${outPath}`);
+		return 0;
+	} catch (err) {
+		printError(err instanceof Error ? err.message : String(err));
+		return 1;
+	}
+}
+
+function runImport(argv: ReadonlyArray<string>): number {
+	const command = readCommand(IMPORT, argv, HELP);
+	if (typeof command === "number") return command;
+	const { "dry-run": dryRun = false, force = false, project, user, json } = command.flags;
+	const archivePath = resolve(command.positional[0]);
+	const options = {
+		dryRun,
+		force,
+		...(project ? { scope: "project" as const } : user ? { scope: "user" as const } : {}),
+	};
+	const plan = dryRun ? planShareImport(archivePath, options) : importShareArchive(archivePath, options);
+	if (json) process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+	else printPlan(plan, dryRun);
+	return hasBlockingDiagnostics(plan.diagnostics) ? 1 : 0;
+}
+
+function runInspect(argv: ReadonlyArray<string>): number {
+	const command = readCommand(INSPECT, argv, HELP);
+	if (typeof command === "number") return command;
+	const { archive, diagnostics } = planShareImport(resolve(command.positional[0]), { dryRun: true, force: true });
+	if (command.flags.json) process.stdout.write(`${JSON.stringify({ archive, diagnostics }, null, 2)}\n`);
+	else {
+		printDiagnostics(diagnostics);
+		if (archive) {
+			process.stdout.write(
+				`archive: ${archive.manifest.format} pancode=${archive.manifest.pancodeVersion} files=${archive.files.length} created=${archive.manifest.createdAt}\n`,
+			);
+		}
+	}
+	return diagnostics.some((diag) => diag.type === "error") ? 1 : 0;
+}
+
+export function runArchiveCommand(argv: ReadonlyArray<string>): number {
+	const [verb, ...rest] = argv;
+	if (verb === "export") return runExport(rest);
+	if (verb === "import") return runImport(rest);
+	if (verb === "inspect") return runInspect(rest);
+	if (verb === undefined || helpRequested(argv)) {
 		process.stdout.write(HELP);
 		return 0;
 	}
-	const ignored = ignoredFlag(parsed);
-	if (ignored !== null) {
-		printError(`${ignored} does not apply to pancode archive ${parsed.command}`);
-		return 2;
-	}
-	switch (parsed.command) {
-		case "export": {
-			if (!parsed.out) {
-				process.stderr.write("usage: pancode archive export --out <path> [options]\n");
-				return 2;
-			}
-			const outPath = resolve(parsed.out);
-			if (parsed.dryRun) {
-				const archive = createShareArchive(exportOptions(parsed));
-				if (parsed.json) {
-					process.stdout.write(`${JSON.stringify({ dryRun: true, out: outPath, manifest: archive.manifest }, null, 2)}\n`);
-				} else printExportPlan(archive.manifest.files, outPath);
-				return 0;
-			}
-			try {
-				const archive = writeShareArchive(outPath, exportOptions(parsed));
-				if (parsed.json) process.stdout.write(`${JSON.stringify({ archive }, null, 2)}\n`);
-				else printOk(`exported ${archive.files.length} item(s) to ${outPath}`);
-				return 0;
-			} catch (err) {
-				printError(err instanceof Error ? err.message : String(err));
-				return 1;
-			}
-		}
-		case "import": {
-			const archivePath = parsed.positional[0];
-			if (!archivePath || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode archive import <path> [--dry-run] [--force|-f] [--project|--user] [--json]\n");
-				return 2;
-			}
-			const options = {
-				dryRun: parsed.dryRun,
-				force: parsed.force,
-				...(parsed.scope === "user" || parsed.scope === "project" ? { scope: parsed.scope } : {}),
-			};
-			const plan = parsed.dryRun
-				? planShareImport(resolve(archivePath), options)
-				: importShareArchive(resolve(archivePath), options);
-			if (parsed.json) process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
-			else printPlan(plan, parsed.dryRun);
-			return hasBlockingDiagnostics(plan.diagnostics) ? 1 : 0;
-		}
-		case "inspect": {
-			const archivePath = parsed.positional[0];
-			if (!archivePath || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode archive inspect <path> [--json]\n");
-				return 2;
-			}
-			const plan = planShareImport(resolve(archivePath), { dryRun: true, force: true });
-			if (parsed.json)
-				process.stdout.write(`${JSON.stringify({ archive: plan.archive, diagnostics: plan.diagnostics }, null, 2)}\n`);
-			else {
-				printDiagnostics(plan.diagnostics);
-				const archive = plan.archive;
-				if (archive) {
-					process.stdout.write(
-						`archive: ${archive.manifest.format} pancode=${archive.manifest.pancodeVersion} files=${archive.files.length} created=${archive.manifest.createdAt}\n`,
-					);
-				}
-			}
-			return plan.diagnostics.some((diag) => diag.type === "error") ? 1 : 0;
-		}
-		default:
-			writeCliFailure({
-				path: ["archive"],
-				slug: "unknown_command",
-				message: `unknown share command: ${parsed.command}`,
-				json: parsed.json,
-			});
-			return 2;
-	}
+	writeCliFailure({
+		path: ["archive"],
+		slug: "unknown_command",
+		message: `unknown share command: ${verb}`,
+		json: argv.includes("--json"),
+	});
+	return 2;
 }

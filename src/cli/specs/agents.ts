@@ -6,7 +6,8 @@ export const spec = defineCommandSpec({
 	path: ["agents"],
 	summary: "list discovered agent recipes",
 	hidden: false,
-	usage: "agents [list] [--json] [--all]",
+	positionals: [{ choices: ["list"], optional: true }],
+	flags: { json: { kind: "boolean" }, all: { kind: "boolean" } },
 	effects: ["read"],
 	defaultAction: true,
 });
@@ -17,12 +18,12 @@ export const leaves = [
 		path: ["agents", "list"],
 		summary: "list discovered agent recipes (--json)",
 		hidden: false,
-		usage: "agents list [--json] [--all]",
+		flags: { json: { kind: "boolean" }, all: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["agents", "validate"],
 		summary: "",
 		hidden: false,
-		usage: "agents validate [--json]",
+		flags: { json: { kind: "boolean" } },
 	}),
 ] as const;

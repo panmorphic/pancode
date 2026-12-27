@@ -374,10 +374,6 @@ export function diffPortableImport(
 	};
 }
 
-export interface TextSink {
-	write(chunk: string): unknown;
-}
-
 export function describeSettingsError(error: unknown): string {
 	if (error instanceof SettingsValidationError) {
 		return error.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");

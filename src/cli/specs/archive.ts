@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
+import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["archive"],
@@ -14,26 +14,44 @@ export const leaves = [
 		path: ["archive", "export"],
 		summary: "",
 		hidden: false,
-		usage:
-			"archive export --out <path> [--project|--user|--both] [--context] [--prompts] [--skills] [--agents] [--playbooks] [--settings] [--extensions] [--all] [--dry-run] [--json]",
+		flags: {
+			out: { kind: "value", value: "path", type: "path", required: true },
+			project: { kind: "boolean", conflicts: ["--user", "--both"] },
+			user: { kind: "boolean", conflicts: ["--both"] },
+			both: { kind: "boolean" },
+			context: { kind: "boolean" },
+			prompts: { kind: "boolean" },
+			skills: { kind: "boolean" },
+			agents: { kind: "boolean" },
+			playbooks: { kind: "boolean" },
+			settings: { kind: "boolean" },
+			extensions: { kind: "boolean" },
+			all: { kind: "boolean" },
+			"dry-run": { kind: "boolean" },
+			json: { kind: "boolean" },
+		},
 		effects: ["read", "write-local"],
 	}),
 	defineCommandSpec({
 		path: ["archive", "import"],
 		summary: "",
 		hidden: false,
-		usage: "archive import <path> [--dry-run] [--force] [--project|--user] [--json]",
+		positionals: [{ name: "path" }],
+		flags: {
+			"dry-run": { kind: "boolean" },
+			force: { kind: "boolean", short: "f" },
+			project: { kind: "boolean" },
+			user: { kind: "boolean", conflicts: ["--project"] },
+			json: { kind: "boolean" },
+		},
 		effects: ["read", "write-local"],
 	}),
 	defineCommandSpec({
 		path: ["archive", "inspect"],
 		summary: "",
 		hidden: false,
-		usage: "archive inspect <path> [--json]",
+		positionals: [{ name: "path" }],
+		flags: { json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 ] as const;
-
-export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
-	{ path: ["archive", "import"], flags: [{ name: "--force", aliases: ["-f"], value: "boolean" }] },
-];

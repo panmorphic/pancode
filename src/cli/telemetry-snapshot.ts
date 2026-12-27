@@ -13,9 +13,11 @@ import {
 	loadSessionTelemetrySourceAsync,
 } from "../domains/telemetry/telemetry-source.js";
 import { formatColumns } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
 /**
@@ -28,9 +30,9 @@ import { resolveSessionSelector } from "./telemetry-target.js";
 /** The longest provider id ACP's quota method accepts. */
 const MAX_PROVIDER_LENGTH = 512;
 
-function fail(verb: string, json: boolean, slug: ErrorSlug, message: string, code: number): number {
+function fail(verb: string, json: boolean, slug: ErrorSlug, message: string): number {
 	writeCliFailure({ path: ["telemetry", verb], slug, message, json });
-	return code;
+	return 1;
 }
 
 function emit<T>(dto: T, json: boolean, text: (dto: T) => string): number {
@@ -168,77 +170,43 @@ function printRuns(rows: RunRowV1[]): string {
 	]);
 }
 
-async function runQuota(argv: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseCommandFlags(argv, { provider: { kind: "value" }, json: { kind: "boolean" } });
-	if (!parsed.ok) return fail("quota", argv.includes("--json"), parsed.slug, parsed.message, 2);
-	const json = parsed.flags.json === true;
-	if (parsed.positional.length > 0)
-		return fail("quota", json, "usage", `unexpected argument: ${parsed.positional[0]}`, 2);
-	const provider = parsed.flags.provider;
-	if (provider !== undefined && (provider.length === 0 || provider.length > MAX_PROVIDER_LENGTH))
-		return fail("quota", json, "usage", "--provider takes a provider id", 2);
-	try {
-		return emit(await readQuota(pancodeStateDir(), provider), json, printQuota);
-	} catch (error) {
-		return fail("quota", json, "io", `cannot read telemetry: ${errorText(error)}`, 1);
-	}
+async function runQuota(argv: ReadonlyArray<string>, help: string): Promise<number> {
+	const read = readCommand(leafSpec(telemetryLeaves, "telemetry quota"), argv, help);
+	if (typeof read === "number") return read;
+	const { json = false, provider } = read.flags;
+	if (provider !== undefined && provider.length > MAX_PROVIDER_LENGTH)
+		return read.usageError("--provider takes a provider id");
+	return emit(await readQuota(pancodeStateDir(), provider), json, printQuota);
 }
 
-function runHealth(argv: ReadonlyArray<string>): number {
-	const parsed = parseCommandFlags(argv, { json: { kind: "boolean" } });
-	if (!parsed.ok) return fail("health", argv.includes("--json"), parsed.slug, parsed.message, 2);
-	const json = parsed.flags.json === true;
-	if (parsed.positional.length > 0)
-		return fail("health", json, "usage", `unexpected argument: ${parsed.positional[0]}`, 2);
-	try {
-		return emit(readHealth(pancodeStateDir()), json, printHealth);
-	} catch (error) {
-		return fail("health", json, "io", `cannot read telemetry: ${errorText(error)}`, 1);
-	}
+function runHealth(argv: ReadonlyArray<string>, help: string): number {
+	const read = readCommand(leafSpec(telemetryLeaves, "telemetry health"), argv, help);
+	if (typeof read === "number") return read;
+	return emit(readHealth(pancodeStateDir()), read.flags.json === true, printHealth);
 }
 
-async function runRuns(argv: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseCommandFlags(argv, { session: { kind: "value" }, json: { kind: "boolean" } });
-	if (!parsed.ok) return fail("runs", argv.includes("--json"), parsed.slug, parsed.message, 2);
-	const json = parsed.flags.json === true;
-	const sessionFlag = parsed.flags.session;
-	if (parsed.positional.length > (sessionFlag === undefined ? 1 : 0))
-		return fail(
-			"runs",
-			json,
-			"usage",
-			sessionFlag === undefined
-				? `unexpected argument: ${parsed.positional[1]}`
-				: "give the session once: as an argument or as --session",
-			2,
-		);
-	const selector = sessionFlag ?? parsed.positional[0];
-	if (selector === undefined || selector.length === 0) return fail("runs", json, "usage", "runs needs a session", 2);
-	try {
-		const stateDir = pancodeStateDir();
-		// A session selector is an id, a unique prefix or a name (C13).
-		const selected = resolveSessionSelector(stateDir, selector);
-		if ("miss" in selected)
-			return fail("runs", json, selected.miss.startsWith("no session") ? "not_found" : "ambiguous", selected.miss, 1);
-		const rows = await readRuns(stateDir, selected.id);
-		if (rows === null) return fail("runs", json, "not_found", `no session ${selected.id} in ${stateDir}`, 1);
-		return emit(rows, json, printRuns);
-	} catch (error) {
-		return fail("runs", json, "io", `cannot read telemetry: ${errorText(error)}`, 1);
-	}
+async function runRuns(argv: ReadonlyArray<string>, help: string): Promise<number> {
+	const read = readCommand(leafSpec(telemetryLeaves, "telemetry runs"), argv, help);
+	if (typeof read === "number") return read;
+	const { json = false, session = read.positional[0] } = read.flags;
+	const stateDir = pancodeStateDir();
+	// A session selector is an id, a unique prefix or a name (C13).
+	const selected = resolveSessionSelector(stateDir, session);
+	if ("miss" in selected)
+		return fail("runs", json, selected.miss.startsWith("no session") ? "not_found" : "ambiguous", selected.miss);
+	const rows = await readRuns(stateDir, selected.id);
+	if (rows === null) return fail("runs", json, "not_found", `no session ${selected.id} in ${stateDir}`);
+	return emit(rows, json, printRuns);
 }
 
-/** `argv` starts with the verb: `quota`, `health` or `runs`. */
-export async function runTelemetrySnapshot(argv: ReadonlyArray<string>): Promise<number> {
-	const [verb, ...rest] = argv;
-	if (verb === "quota") return runQuota(rest);
-	if (verb === "health") return runHealth(rest);
-	if (verb === "runs") return runRuns(rest);
-	writeCliFailure({
-		path: ["telemetry"],
-		slug: "unknown_command",
-		message: `unknown telemetry command: ${verb ?? ""}`,
-		json: argv.includes("--json"),
-	});
-	return 2;
+export async function runTelemetrySnapshot(
+	verb: "quota" | "health" | "runs",
+	argv: ReadonlyArray<string>,
+	help: string,
+): Promise<number> {
+	try {
+		return await { quota: runQuota, health: runHealth, runs: runRuns }[verb](argv, help);
+	} catch (error) {
+		return fail(verb, argv.includes("--json"), "io", `cannot read telemetry: ${errorText(error)}`);
+	}
 }

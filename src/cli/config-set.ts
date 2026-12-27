@@ -56,9 +56,11 @@ import {
 } from "../core/workspace-trust.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { CONFIG_GET_HELP, CONFIG_SET_HELP, CONFIG_UNSET_HELP, leaves } from "./specs/config.js";
 
 type Verb = "get" | "set" | "unset";
 // `thread` never reaches this CLI, which runs no session, but the type follows the layer list.
@@ -324,39 +326,23 @@ function failureOf(error: unknown): { slug: ErrorSlug; code: number } {
 	return { slug: "io", code: EXIT_CODES.failed };
 }
 
-const SCOPES: Readonly<Record<Verb, readonly string[]>> = {
-	get: ["effective", "user", "project"],
-	set: ["user", "project"],
-	unset: ["user", "project"],
-};
-
-const ARITY: Readonly<Record<Verb, number>> = { get: 1, set: 2, unset: 1 };
+const COMMANDS = {
+	get: { spec: leafSpec(leaves, "config get"), help: CONFIG_GET_HELP },
+	set: { spec: leafSpec(leaves, "config set"), help: CONFIG_SET_HELP },
+	unset: { spec: leafSpec(leaves, "config unset"), help: CONFIG_UNSET_HELP },
+} as const;
 
 export async function runConfigSettingCommand(
 	verb: Verb,
 	args: ReadonlyArray<string>,
 	cwd = process.cwd(),
 ): Promise<number> {
-	// A verb named like an Object.prototype member (toString, constructor) is an unknown subcommand, refused as
-	// `config bogus` is, not looked up through the prototype.
-	if (!Object.hasOwn(SCOPES, verb)) {
-		writeCliFailure({ path: ["config"], slug: "unknown_command", message: `unknown subcommand: ${verb}`, json: false });
-		return EXIT_CODES.notStarted;
-	}
-	const commandPath = ["config", verb];
-	const jsonAsked = args.includes("--json");
-	const usage = (message: string, slug: ErrorSlug = "usage"): number => {
-		writeCliFailure({ path: commandPath, slug, message, json: jsonAsked });
-		return EXIT_CODES.notStarted;
-	};
-	const parsed = parseCommandFlags(args, { json: { kind: "boolean" }, scope: { kind: "value" } });
-	if (!parsed.ok) return usage(parsed.message, parsed.slug);
-	const scope = parsed.flags.scope ?? (verb === "get" ? "effective" : "user");
-	if (!SCOPES[verb].includes(scope)) return usage(`--scope takes ${SCOPES[verb].join(" or ")}`);
-	const arity = ARITY[verb];
-	if (parsed.positional.length !== arity) return usage(verb === "set" ? "expects <path> <value>" : "expects one <path>");
-	const path = parsed.positional[0] as string;
-	const json = parsed.flags.json === true;
+	const { spec, help } = COMMANDS[verb];
+	const command = readCommand(spec, args, help);
+	if (typeof command === "number") return command;
+	const { flags, positional } = command;
+	const { scope = verb === "get" ? "effective" : "user", json = false } = flags;
+	const [path, given = ""] = positional;
 	try {
 		const control = controlFor(path);
 		if (verb === "get") {
@@ -390,7 +376,7 @@ export async function runConfigSettingCommand(
 			return EXIT_CODES.success;
 		};
 		if (verb === "set") {
-			const text = valueText(control, parsed.positional[1] as string);
+			const text = valueText(control, given);
 			const { file, saved } = setAtScope(scope, path, text, cwd);
 			const value = redactSettingValue(path, getAtPath(saved, path) ?? null);
 			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await afterSave());
@@ -399,7 +385,7 @@ export async function runConfigSettingCommand(
 		return emit({ path, scope, removed: true, file }, `Removed ${path} from ${file}.`, await afterSave());
 	} catch (error) {
 		const failure = failureOf(error);
-		writeCliFailure({ path: commandPath, slug: failure.slug, message: formatSettingsFailure(error), json });
+		writeCliFailure({ path: spec.path, slug: failure.slug, message: formatSettingsFailure(error), json });
 		return failure.code;
 	}
 }

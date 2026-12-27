@@ -6,62 +6,36 @@ import { scaffoldExtension } from "../domains/extensions/authoring/scaffold.js";
 import { testExtensionPackage } from "../domains/extensions/authoring/test-runner.js";
 import { validateExtensionPackage } from "../domains/extensions/authoring/validate.js";
 import { printError } from "./argv.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as extensionLeaves } from "./specs/extensions.js";
 
-const HELP = `pancode ${leafUsage(extensionLeaves, "extensions init")}
-pancode ${leafUsage(extensionLeaves, "extensions validate")}
-pancode ${leafUsage(extensionLeaves, "extensions test")}
+const HELP = `pancode ${leafSpec(extensionLeaves, "extensions init").usage}
+pancode ${leafSpec(extensionLeaves, "extensions validate").usage}
+pancode ${leafSpec(extensionLeaves, "extensions test").usage}
 `;
 
-export async function runExtensionsAuthoring(argv: ReadonlyArray<string>): Promise<number> {
-	const [command, ...args] = argv;
-	let positional: string | undefined;
-	let template: string | undefined;
-	let out: string | undefined;
-	let json = false;
-	try {
-		for (let index = 0; index < args.length; index++) {
-			const arg = args[index];
-			if (arg === "--help" || arg === "-h") {
-				process.stdout.write(HELP);
-				return 0;
-			}
-			if (arg === "--json" && command === "validate" && !json) {
-				json = true;
-				continue;
-			}
-			if (command === "init" && (arg === "--template" || arg === "--out")) {
-				const value = args[++index];
-				if (!value || value.startsWith("-") || (arg === "--template" ? template !== undefined : out !== undefined))
-					throw new Error(`invalid ${arg}`);
-				if (arg === "--template") template = value;
-				else out = value;
-				continue;
-			}
-			if (!arg || arg.startsWith("-") || positional) throw new Error(`unexpected argument: ${arg}`);
-			positional = arg;
-		}
-		if (!positional || !["init", "validate", "test"].includes(command ?? ""))
-			throw new Error("a package id or path is required");
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(HELP);
-		return 2;
-	}
+export async function runExtensionsAuthoring(
+	command: "init" | "validate" | "test",
+	argv: ReadonlyArray<string>,
+): Promise<number> {
+	const read = readCommand(leafSpec(extensionLeaves, `extensions ${command}`), argv, HELP);
+	if (typeof read === "number") return read;
+	const [target] = read.positional;
+	const { template, out, json }: { template?: string; out?: string; json?: boolean } = read.flags;
 	try {
 		if (command === "init") {
-			const path = scaffoldExtension(positional, {
+			const path = scaffoldExtension(target, {
 				...(template === undefined ? {} : { template }),
 				...(out === undefined ? {} : { dir: out }),
 			});
 			process.stdout.write(
-				`Created ${positional} (${template ?? "status"}) at ${path}\nNext: pancode extensions validate ${path}\nThen: pancode extensions test ${path}\n`,
+				`Created ${target} (${template ?? "status"}) at ${path}\nNext: pancode extensions validate ${path}\nThen: pancode extensions test ${path}\n`,
 			);
 			return 0;
 		}
-		if (command === "test") return await testExtensionPackage(resolve(positional));
-		const report = await validateExtensionPackage(positional, {
+		if (command === "test") return await testExtensionPackage(resolve(target));
+		const report = await validateExtensionPackage(target, {
 			unixSockets: readLayeredSettings(process.cwd()).settings.safety.sandboxUnixSockets,
 		});
 		if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

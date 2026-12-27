@@ -124,10 +124,6 @@ const PROFILE_RANK: Readonly<Record<ShareProfile, number>> = {
 	research: 3,
 };
 
-export function isShareProfile(value: string): value is ShareProfile {
-	return Object.hasOwn(SHARE_PROFILES, value);
-}
-
 const SCOPE_DIRECTORY: Readonly<Record<ShareScopeKind, string>> = {
 	session: "sessions",
 	run: "runs",

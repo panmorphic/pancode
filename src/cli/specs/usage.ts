@@ -6,7 +6,7 @@ export const spec = defineCommandSpec({
 	path: ["usage"],
 	summary: "cross-session usage facts and opportunities (experimental)",
 	hidden: false,
-	usage: "usage [report] [--repo <path>] [--days <n>] [--json]",
+	flags: { repo: { kind: "value", value: "path", type: "path" }, days: { kind: "count" }, json: { kind: "boolean" } },
 	effects: ["read"],
 	defaultAction: true,
 });
@@ -16,6 +16,6 @@ export const leaves = [
 		path: ["usage", "report"],
 		summary: "",
 		hidden: false,
-		usage: "usage report [--repo <path>] [--days <n>] [--json]",
+		flags: spec.flags,
 	}),
 ] as const;

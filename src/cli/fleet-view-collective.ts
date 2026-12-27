@@ -64,10 +64,6 @@ export function parseCollectiveTarget(raw: string): ParsedCollectiveTarget {
 	return { ledgerInput: raw };
 }
 
-export function isCollectiveIdToken(value: string): boolean {
-	return COLLECTIVE_ID_RE.test(value);
-}
-
 /** List ledger directories currently present under `<state>/agentives` (sorted). */
 function listAgentLedgerIds(root: string = agentivesRoot()): string[] {
 	try {

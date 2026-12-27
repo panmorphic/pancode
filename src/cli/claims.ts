@@ -28,27 +28,21 @@ import {
 } from "../domains/claims/index.js";
 import { exportClaims, importClaims, importOriginLabel } from "../domains/claims/transfer.js";
 import { printError } from "./argv.js";
-import { leafUsage } from "./lib/help.js";
-import { writeCliFailure } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as claimsLeaves, spec as claimsSpec } from "./specs/claims.js";
 
-/** One diagnostic and a pointer to help, never the whole page (C3); `--json` adds the failure document. */
-function usageError(path: ReadonlyArray<string>, message: string, json: boolean, code = 2): number {
-	const flag = message.startsWith("unknown flag");
-	writeCliFailure({ path: ["claims", ...path], slug: flag ? "unknown_flag" : "usage", message, json });
-	return code;
-}
-
-function unexpected(operand: string): string {
-	return operand.startsWith("-") ? `unknown flag: ${operand}` : `unexpected argument '${operand}'`;
-}
+const EXPORT = leafSpec(claimsLeaves, "claims export");
+const IMPORT = leafSpec(claimsLeaves, "claims import");
+const COMPACT = leafSpec(claimsLeaves, "claims compact");
+const SHOW = leafSpec(claimsLeaves, "claims show");
 
 const HELP = `Usage:
   pancode ${claimsSpec.usage}
-  pancode ${leafUsage(claimsLeaves, "claims show")}
-  pancode ${leafUsage(claimsLeaves, "claims export")}
-  pancode ${leafUsage(claimsLeaves, "claims import")}
-  pancode ${leafUsage(claimsLeaves, "claims compact")}
+  pancode ${SHOW.usage}
+  pancode ${EXPORT.usage}
+  pancode ${IMPORT.usage}
+  pancode ${COMPACT.usage}
 
 Lists the claims recorded for the project at the current directory, oldest
 first. A claim is what one judged reproduce or numeric-compare check
@@ -392,24 +386,10 @@ function readJsonSummary(
 	};
 }
 
-/** `--name value` from operands, removing both; undefined when absent. Null when the flag has no value. */
-function takeOption(operands: string[], name: string): string | null | undefined {
-	const index = operands.indexOf(name);
-	if (index < 0) return undefined;
-	const value = operands[index + 1];
-	operands.splice(index, value === undefined ? 1 : 2);
-	return value ?? null;
-}
-
-async function runExport(operands: string[], json: boolean): Promise<number> {
-	const check = takeOption(operands, "--check");
-	const out = takeOption(operands, "--out");
-	if (check === null || out === null || operands.length > 0)
-		return usageError(
-			["export"],
-			operands[0] !== undefined ? unexpected(operands[0]) : "usage: pancode claims export [--check <id>] [--out <file>]",
-			json,
-		);
+async function runExport(args: ReadonlyArray<string>): Promise<number> {
+	const command = readCommand(EXPORT, args, `${HELP}\n`);
+	if (typeof command === "number") return command;
+	const { check, out } = command.flags;
 	const bundle = exportClaims(claimsProjectRoot(process.cwd()), check !== undefined ? { check } : {});
 	const text = `${JSON.stringify(bundle, null, 2)}\n`;
 	if (out === undefined) process.stdout.write(text);
@@ -426,11 +406,10 @@ async function runExport(operands: string[], json: boolean): Promise<number> {
 	return 0;
 }
 
-async function runImport(operands: string[], json: boolean): Promise<number> {
-	const [file] = operands;
-	// v1 read a flag here as a file name and failed with exit 1; the exit stays, the message names the flag.
-	if (file?.startsWith("-") === true) return usageError(["import"], unexpected(file), json, 1);
-	if (file === undefined || operands.length > 1) return usageError(["import"], "name one export file", json);
+async function runImport(args: ReadonlyArray<string>): Promise<number> {
+	const command = readCommand(IMPORT, args, `${HELP}\n`);
+	if (typeof command === "number") return command;
+	const [file] = command.positional;
 	const checkout = canonicalCheckout(process.cwd());
 	if (!checkout.trusted) {
 		printError(
@@ -447,7 +426,7 @@ async function runImport(operands: string[], json: boolean): Promise<number> {
 	}
 	try {
 		const result = await importClaims(checkout.project, bundle);
-		if (json) console.log(JSON.stringify(result, null, 2));
+		if (command.flags.json) console.log(JSON.stringify(result, null, 2));
 		else
 			console.log(
 				`imported ${result.imported} claim${result.imported === 1 ? "" : "s"} as inferred (${result.repeated} already here, ${result.rejected} rejected as not intact, ${result.flagged} flagged); imported claims are leads from another project and ground nothing here`,
@@ -459,18 +438,13 @@ async function runImport(operands: string[], json: boolean): Promise<number> {
 	}
 }
 
-async function runCompact(operands: string[], json: boolean): Promise<number> {
-	const dryRun = operands.includes("--dry-run");
-	const rest = operands.filter((operand) => operand !== "--dry-run");
-	const before = takeOption(rest, "--prune-superseded-before");
-	if (before === null || rest.length > 0 || (before !== undefined && Number.isNaN(Date.parse(before))))
-		return usageError(
-			["compact"],
-			rest[0] !== undefined
-				? unexpected(rest[0])
-				: "usage: pancode claims compact [--prune-superseded-before <iso-date>] [--dry-run] [--json]",
-			json,
-		);
+async function runCompact(args: ReadonlyArray<string>): Promise<number> {
+	const command = readCommand(COMPACT, args, `${HELP}\n`);
+	if (typeof command === "number") return command;
+	const { json, "dry-run": dryRun = false, "prune-superseded-before": before } = command.flags;
+	if (before !== undefined && Number.isNaN(Date.parse(before))) {
+		return command.usageError(`--prune-superseded-before takes an ISO date, got '${before}'`);
+	}
 	let cited: Set<string> | undefined;
 	// A claim a memory record cites stays, whatever its age: pruning it would orphan the record's evidence.
 	if (before !== undefined) cited = await memoryCitedClaimIds();
@@ -487,17 +461,15 @@ async function runCompact(operands: string[], json: boolean): Promise<number> {
 	return 0;
 }
 
-export async function runClaimsCommand(args: string[]): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		console.log(HELP);
-		return 0;
-	}
-	const json = args.includes("--json");
-	const rest = args.filter((arg) => arg !== "--json");
-	const [action = "list", ...operands] = rest[0]?.startsWith("--") === true ? ["list", ...rest] : rest;
-	if (action === "export") return runExport(operands, json);
-	if (action === "import") return runImport(operands, json);
-	if (action === "compact") return runCompact(operands, json);
+export async function runClaimsCommand(args: ReadonlyArray<string>): Promise<number> {
+	const [verb, ...rest] = args;
+	if (verb === "export") return runExport(rest);
+	if (verb === "import") return runImport(rest);
+	if (verb === "compact") return runCompact(rest);
+	const show = verb === "show" ? readCommand(SHOW, rest, `${HELP}\n`) : null;
+	if (typeof show === "number") return show;
+	const list = show === null ? readCommand(claimsSpec, args, `${HELP}\n`) : null;
+	if (typeof list === "number") return list;
 	let read: ClaimsLogRead;
 	try {
 		read = readClaims(claimsProjectRoot(process.cwd()));
@@ -513,17 +485,8 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 		seal: claimSealReader(),
 		evicted: claimsEvicted(read.project),
 	};
-	if (action === "list") {
-		let check: string | undefined;
-		for (let index = 0; index < operands.length; index++) {
-			const operand = operands[index];
-			if (operand === "--check" && operands[index + 1] !== undefined) {
-				check = operands[index + 1];
-				index += 1;
-				continue;
-			}
-			return usageError(["list"], operand === "--check" ? "--check requires a value" : unexpected(operand ?? ""), json);
-		}
+	if (list !== null) {
+		const { check, json } = list.flags;
 		const claims =
 			check === undefined
 				? read.records
@@ -584,12 +547,11 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 		console.log(lines.join("\n"));
 		return 0;
 	}
-	if (action === "show") {
-		const prefix = operands[0];
-		const flag = operands.find((operand) => operand.startsWith("-"));
-		if (flag !== undefined) return usageError(["show"], unexpected(flag), json);
-		if (prefix === undefined || operands.length > 1 || !/^[0-9a-f]{4,64}$/u.test(prefix))
-			return usageError(["show"], "name one claim or hypothesis by an id prefix of at least 4 hex characters", json);
+	if (show !== null) {
+		const { json } = show.flags;
+		const [prefix] = show.positional;
+		if (!/^[0-9a-f]{4,64}$/u.test(prefix))
+			return show.usageError("name one claim or hypothesis by an id prefix of at least 4 hex characters");
 		const matches = read.records.filter((claim) => claim.id.startsWith(prefix));
 		const hypothesisMatches = read.hypotheses.filter((hypothesis) => hypothesis.id.startsWith(prefix));
 		if (matches.length + hypothesisMatches.length !== 1) {
@@ -611,6 +573,5 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 		console.log(json ? JSON.stringify(relatedJson(claim, view), null, 2) : showLines(claim, view).join("\n"));
 		return 0;
 	}
-	writeCliFailure({ path: ["claims"], slug: "unknown_command", message: `unknown subcommand '${action}'`, json });
-	return 2;
+	return 0;
 }

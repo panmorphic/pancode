@@ -18,6 +18,9 @@
 import { type GateTopologyDecision, gateTopology } from "../domains/dispatch/gate-topology.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import { fleetInspectionScope } from "./fleet-project-scope.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
 interface FleetDecisionsSnapshot {
 	readonly version: 1;
@@ -61,10 +64,8 @@ function fleetDecisionsSnapshot(now: () => number = Date.now, all = false): Flee
 }
 
 export function runFleetDecisions(args: ReadonlyArray<string>): number {
-	if (!args.includes("--json") || args.some((arg) => arg !== "--json" && arg !== "--all")) {
-		process.stderr.write("pancode fleet decisions: usage: pancode fleet decisions --json [--all]\n");
-		return 2;
-	}
-	process.stdout.write(`${JSON.stringify(fleetDecisionsSnapshot(Date.now, args.includes("--all")), null, 2)}\n`);
+	const command = readCommand(leafSpec(fleetLeaves, "fleet decisions"), args);
+	if (typeof command === "number") return command;
+	process.stdout.write(`${JSON.stringify(fleetDecisionsSnapshot(Date.now, command.flags.all), null, 2)}\n`);
 	return 0;
 }

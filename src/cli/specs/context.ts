@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
+import { THINKING_LEVELS } from "../../core/views/thinking-levels.js";
+import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["context"],
@@ -9,57 +10,98 @@ export const spec = defineCommandSpec({
 	defaultAction: true,
 });
 
+/** What only a generating `context init` takes, so neither `--verify` nor `--accept` does. */
+const GENERATE_FLAGS = [
+	"--preview",
+	"--heuristic",
+	"--adopt",
+	"--global",
+	"--propose",
+	"--depth",
+	"--connection",
+] as const;
+
 export const leaves = [
 	defineCommandSpec({
 		path: ["context", "index"],
 		summary: "build the codemap index without model calls",
 		hidden: false,
-		usage: "context index [--json]",
+		flags: { json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["context", "init"],
 		summary: "explore the repo and bootstrap PANCODE.md and codemap",
 		hidden: false,
-		usage:
-			"context init [--preview] [--heuristic] [--json] [--adopt] [--global] [--propose|--apply|--rewrite] [--depth quick|standard|deep] [--connection <id> [--model <id>] [--thinking <level>]] [--verify [--apply]] [--accept [<proposal path or id>]]",
+		flags: {
+			preview: { kind: "boolean" },
+			heuristic: { kind: "boolean" },
+			json: { kind: "boolean" },
+			adopt: { kind: "boolean" },
+			global: { kind: "boolean" },
+			"include-global": { kind: "boolean", hidden: true },
+			propose: { kind: "boolean", conflicts: ["--adopt", "--apply", "--rewrite"] },
+			apply: { kind: "boolean" },
+			rewrite: { kind: "boolean" },
+			depth: { kind: "value", choices: ["quick", "standard", "deep"] },
+			connection: { kind: "value", value: "id" },
+			model: { kind: "value", value: "id", needs: "--connection" },
+			thinking: { kind: "value", choices: THINKING_LEVELS, needs: "--connection" },
+			verify: { kind: "boolean", conflicts: [...GENERATE_FLAGS, "--accept", "--rewrite"] },
+			accept: {
+				kind: "value",
+				value: "proposal path or id",
+				bare: true,
+				conflicts: [...GENERATE_FLAGS, "--apply", "--rewrite"],
+			},
+		},
 		effects: ["read", "write-local", "network", "model"],
 	}),
 	defineCommandSpec({
 		path: ["context", "map"],
 		summary: "create a native interactive HTML codebase map",
 		hidden: false,
-		usage: "context map [--out <path>] [--json]",
+		flags: { out: { kind: "value", value: "path", type: "path" }, json: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["context", "refresh"],
 		summary: "re-index the codemap and optionally update the Markdown wiki",
 		hidden: false,
-		usage: "context refresh [--wiki]",
+		flags: { wiki: { kind: "boolean" } },
 	}),
 	defineCommandSpec({
 		path: ["context", "reset"],
 		summary: "clear accumulated project context artifacts",
 		hidden: false,
-		usage: "context reset [--all] [--yes]",
+		flags: { all: { kind: "boolean" }, yes: { kind: "boolean", short: "y" } },
 		effects: ["write-local", "destructive"],
 	}),
 	defineCommandSpec({
 		path: ["context", "wiki"],
 		summary: "generate or inspect the agent-authored Markdown wiki",
 		hidden: false,
-		usage:
-			"context wiki [--preview] [--update|--retry-pending] [--replan] [--status] [--side] [--depth auto|simple|medium|detailed] [--pages <path,path>] [--max-pages <N>] [--connection <id>] [--model <id>] [--thinking off|low|medium|high]",
+		flags: {
+			preview: { kind: "boolean" },
+			update: { kind: "boolean" },
+			"retry-pending": { kind: "boolean", conflicts: ["--update", "--replan"] },
+			replan: { kind: "boolean" },
+			status: { kind: "boolean" },
+			side: { kind: "boolean" },
+			depth: { kind: "value", choices: ["auto", "simple", "medium", "detailed"] },
+			pages: { kind: "value", value: "path,path" },
+			"max-pages": { kind: "count" },
+			connection: { kind: "value", value: "id" },
+			model: { kind: "value", value: "id" },
+			thinking: { kind: "value", choices: ["off", "low", "medium", "high"] },
+		},
 		effects: ["read", "write-local", "network", "model"],
 	}),
 	defineCommandSpec({
 		path: ["context", "working-set"],
 		summary: "inspect one session's working-set fold and path index, or verify its attempt receipts",
 		hidden: false,
-		usage: "context working-set (--session | --verify) <id|path>",
+		flags: {
+			session: { kind: "value", value: "id|path", required: true },
+			verify: { kind: "value", value: "id|path", required: true, conflicts: ["--session"] },
+		},
 	}),
 ] as const;
-
-export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
-	{ path: ["context", "init"], flags: [{ name: "--global", aliases: ["--include-global"], value: "boolean" }] },
-	{ path: ["context", "reset"], flags: [{ name: "--yes", aliases: ["-y"], value: "boolean" }] },
-];

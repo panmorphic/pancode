@@ -42,7 +42,7 @@ import type { ConnectionDescriptor } from "../domains/providers/types/connection
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import { printError, printOk } from "./argv.js";
 import { ask, askYesNo } from "./ask.js";
-import type { ParsedArgs } from "./configure-args.js";
+import type { SetupArgs } from "./configure-args.js";
 import {
 	applyConnection,
 	applyContextTier,
@@ -159,12 +159,12 @@ function refuseCatalogSeededModel(runtime: RuntimeDescriptor, support: ProviderS
 	);
 }
 
-export async function runNonInteractive(runtime: RuntimeDescriptor, args: ParsedArgs): Promise<number> {
+export async function runNonInteractive(runtime: RuntimeDescriptor, args: SetupArgs): Promise<number> {
 	if (!args.id) {
 		printError("--id is required when passing flags non-interactively");
 		return 2;
 	}
-	const tierProblem = contextTierProblem(runtime, args.contextTier);
+	const tierProblem = contextTierProblem(runtime, args["context-tier"]);
 	if (tierProblem !== null) {
 		printError(tierProblem);
 		return 2;
@@ -229,10 +229,10 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
-	const apiKeyEnv = args.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar;
+	const apiKeyEnv = args["api-key-env"] ?? existing?.auth?.apiKeyEnvVar;
 	const apiKeyRef =
-		runtime.auth === "api-key" && (args.apiKey || existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key")
-			? args.apiKey
+		runtime.auth === "api-key" && (args["api-key"] || existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key")
+			? args["api-key"]
 				? connectionApiKeyRef(args.id, settings.connections, runtime, existing)
 				: (existing?.auth?.apiKeyRef ?? runtime.id)
 			: undefined;
@@ -252,15 +252,15 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 				...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
 				...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
 				...(oauthProfile !== undefined ? { oauthProfile } : {}),
-				modelRouter: args.modelRouter || existing?.modelRouter === true,
+				modelRouter: args["model-router"] || existing?.modelRouter === true,
 				...(args.lifecycle !== undefined
 					? { lifecycle: args.lifecycle }
 					: existing?.lifecycle !== undefined
 						? { lifecycle: existing.lifecycle }
 						: {}),
-				...(args.contextWindow !== undefined ? { contextWindow: args.contextWindow } : {}),
-				...(args.maxTokens !== undefined ? { maxTokens: args.maxTokens } : {}),
-				...(args.reasoning !== undefined ? { reasoning: args.reasoning } : {}),
+				...(args["context-window"] !== undefined ? { contextWindow: args["context-window"] } : {}),
+				...(args["max-tokens"] !== undefined ? { maxTokens: args["max-tokens"] } : {}),
+				...(args.reasoning !== undefined ? { reasoning: args.reasoning === "true" } : {}),
 				...(existing?.lmstudio ? { lmstudio: existing.lmstudio } : {}),
 				...(existing?.litellm ? { litellm: existing.litellm } : {}),
 				...(existing?.ollama ? { ollama: existing.ollama } : {}),
@@ -268,13 +268,13 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		};
 		built.capabilities = { ...existing?.capabilities, ...built.capabilities };
 		if (built.auth) built.auth = { ...existing?.auth, ...built.auth };
-		applyContextTier(built, args.contextTier);
+		applyContextTier(built, args["context-tier"]);
 		return built;
 	};
 	const seed = buildConnection(
 		args.model !== undefined ? args.model : existing?.defaultModel || support.defaultModel || undefined,
 	);
-	const inventory = await resolveSupportedWireModels(runtime, seed, existing, args.apiKey);
+	const inventory = await resolveSupportedWireModels(runtime, seed, existing, args["api-key"]);
 	const model = args.model ?? existing?.defaultModel ?? preferredModelFor(inventory, support);
 	if (model === undefined && support.modelSource === "catalog") {
 		refuseCatalogSeededModel(runtime, support);
@@ -284,8 +284,8 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	if (model !== undefined && fallback !== null) {
 		process.stderr.write(`warning: model '${model}' was checked against the ${fallback}\n`);
 	}
-	if (!validateResolvedModel(runtime, seed, model, args.force, inventory)) return 2;
-	if (!validateContextWindowOverride(runtime, seed, model, args.contextWindow, args.force)) return 2;
+	if (!validateResolvedModel(runtime, seed, model, args.force === true, inventory)) return 2;
+	if (!validateContextWindowOverride(runtime, seed, model, args["context-window"], args.force === true)) return 2;
 	const descriptor = buildConnection(model || undefined);
 	try {
 		assertOrchestratorReplacementEligible(settings, descriptor);
@@ -293,13 +293,13 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		printError(error instanceof Error ? error.message : String(error));
 		return 1;
 	}
-	if (args.verify === true) {
+	if (args.verify) {
 		if (!descriptor.defaultModel) {
 			printError(`--verify needs a model for connection ${args.id}; pass --model`);
 			return 2;
 		}
 		const { chatTestFix, sendChatTest } = await import("./chat-test.js");
-		const key = args.apiKey ?? (apiKeyEnv !== undefined ? process.env[apiKeyEnv] : undefined);
+		const key = args["api-key"] ?? (apiKeyEnv !== undefined ? process.env[apiKeyEnv] : undefined);
 		const outcome = await sendChatTest({
 			runtime,
 			connection: descriptor,
@@ -321,8 +321,8 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			`Testing ${args.id} / ${descriptor.defaultModel} ... answered in ${(outcome.latencyMs / 1000).toFixed(1)} s.\n`,
 		);
 	}
-	if (args.apiKey && apiKeyRef) {
-		auth.setApiKey(apiKeyRef, args.apiKey);
+	if (args["api-key"] && apiKeyRef) {
+		auth.setApiKey(apiKeyRef, args["api-key"]);
 		// Bailing here leaves nothing half-done: settings are not touched until
 		// applyConfiguration below, so a refused credential write means the whole
 		// command changed nothing, which is what the non-zero exit now claims.
@@ -340,7 +340,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	// concurrent session's field-level write-through is never lost.
 	applyConfiguration(settings);
 	updateSettings(applyConfiguration);
-	const probe = await runtimeProbe(runtime, descriptor, args.apiKey);
+	const probe = await runtimeProbe(runtime, descriptor, args["api-key"]);
 	if (probe) recordProbedModelSnapshot(descriptor, runtime, probe);
 	printSummary(settings, descriptor, probe);
 	if (
@@ -356,9 +356,9 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 			`note: authenticate ${runtime.id} with \`${formatSignInCommand(descriptor.id)}\` before using this connection\n`,
 		);
 	}
-	if (args.apiKeyEnv !== undefined && !process.env[args.apiKeyEnv]) {
+	if (args["api-key-env"] !== undefined && !process.env[args["api-key-env"]]) {
 		process.stderr.write(
-			`warning: ${args.apiKeyEnv} is not set in this shell; export it before using connection ${args.id}\n`,
+			`warning: ${args["api-key-env"]} is not set in this shell; export it before using connection ${args.id}\n`,
 		);
 	}
 	printOk(`connection ${args.id} saved`);
@@ -482,7 +482,7 @@ async function maybeSteerToNativeRuntime(
 export async function runConnectionSetupInteractive(
 	rl: ConfigurePrompts,
 	runtime: RuntimeDescriptor,
-	defaults: ParsedArgs,
+	defaults: SetupArgs,
 	startsChat = false,
 ): Promise<number> {
 	if (runtime.id === "claude-sdk") {
@@ -636,7 +636,7 @@ export async function runConnectionSetupInteractive(
 				apiKeyRef = connectionApiKeyRef(connectionId, settings.connections, runtime, existing ?? undefined);
 			}
 		} else if (normalized === "env") {
-			const envDefault = defaults.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar ?? runtime.credentialsEnvVar ?? "";
+			const envDefault = defaults["api-key-env"] ?? existing?.auth?.apiKeyEnvVar ?? runtime.credentialsEnvVar ?? "";
 			const envAnswer = await ask(rl, "Env var name (blank for no key)", envDefault);
 			if (envAnswer === null) return 0;
 			if (envAnswer.length > 0) apiKeyEnv = envAnswer;
@@ -670,15 +670,15 @@ export async function runConnectionSetupInteractive(
 		...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
 		...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
 		...(oauthProfile !== undefined ? { oauthProfile } : {}),
-		modelRouter: defaults.modelRouter,
+		modelRouter: defaults["model-router"] === true,
 		...(defaults.lifecycle !== undefined
 			? { lifecycle: defaults.lifecycle }
 			: existing?.lifecycle !== undefined
 				? { lifecycle: existing.lifecycle }
 				: {}),
-		...(defaults.contextWindow !== undefined ? { contextWindow: defaults.contextWindow } : {}),
-		...(defaults.maxTokens !== undefined ? { maxTokens: defaults.maxTokens } : {}),
-		...(defaults.reasoning !== undefined ? { reasoning: defaults.reasoning } : {}),
+		...(defaults["context-window"] !== undefined ? { contextWindow: defaults["context-window"] } : {}),
+		...(defaults["max-tokens"] !== undefined ? { maxTokens: defaults["max-tokens"] } : {}),
+		...(defaults.reasoning !== undefined ? { reasoning: defaults.reasoning === "true" } : {}),
 		...(existing?.lmstudio ? { lmstudio: existing.lmstudio } : {}),
 		...(existing?.litellm ? { litellm: existing.litellm } : {}),
 		...(existing?.ollama ? { ollama: existing.ollama } : {}),
@@ -715,23 +715,23 @@ export async function runConnectionSetupInteractive(
 				process.stdout.write("  a model is required: enter a number from the list or a model id.\n");
 				continue;
 			}
-			if (validateResolvedModel(runtime, tentative, model, defaults.force, inventory)) break;
+			if (validateResolvedModel(runtime, tentative, model, defaults.force === true, inventory)) break;
 		}
 	} else {
 		for (;;) {
-			if (model && validateResolvedModel(runtime, tentative, model, defaults.force, inventory)) break;
+			if (model && validateResolvedModel(runtime, tentative, model, defaults.force === true, inventory)) break;
 			const manual = await ask(rl, "Default model id (blank to leave empty)", model ?? "");
 			if (manual === null) return 0;
 			model = manual.length > 0 ? manual : undefined;
 			if (!model) break;
 		}
 	}
-	let contextWindowChoice = defaults.contextWindow;
-	let reasoningChoice = defaults.reasoning;
+	let contextWindowChoice = defaults["context-window"];
+	let reasoningChoice = defaults.reasoning === undefined ? undefined : defaults.reasoning === "true";
 	// Generic OpenAI/Anthropic-compatible endpoints have no cloud catalog and
 	// their /v1/models rarely reports a context window or reasoning support, so
 	// ask for the two capabilities that cannot be probed reliably. Output budget
-	// is intentionally not asked: defaults.maxTokens applies globally and is
+	// is intentionally not asked: defaults["max-tokens"] applies globally and is
 	// clamped down to the model at request time.
 	if (PROTOCOL_COMPAT_RUNTIME_IDS.has(runtime.id)) {
 		if (contextWindowChoice === undefined) {
@@ -753,9 +753,9 @@ export async function runConnectionSetupInteractive(
 			reasoningChoice = await askYesNo(rl, "Does this model support reasoning / thinking?", reasoningDefault);
 		}
 	}
-	if (!validateContextWindowOverride(runtime, tentative, model, contextWindowChoice, defaults.force)) return 2;
+	if (!validateContextWindowOverride(runtime, tentative, model, contextWindowChoice, defaults.force === true)) return 2;
 
-	const modelRouterDefault = defaults.modelRouter || existing?.modelRouter === true;
+	const modelRouterDefault = defaults["model-router"] || existing?.modelRouter === true;
 	const modelRouterAnswer = modelRouterDefault ? true : await askYesNo(rl, "Mark as model router?", false);
 
 	const configured = buildDescriptor(runtime, connectionId, {
@@ -771,7 +771,7 @@ export async function runConnectionSetupInteractive(
 				? { lifecycle: existing.lifecycle }
 				: {}),
 		...(contextWindowChoice !== undefined ? { contextWindow: contextWindowChoice } : {}),
-		...(defaults.maxTokens !== undefined ? { maxTokens: defaults.maxTokens } : {}),
+		...(defaults["max-tokens"] !== undefined ? { maxTokens: defaults["max-tokens"] } : {}),
 		...(reasoningChoice !== undefined ? { reasoning: reasoningChoice } : {}),
 		...(existing?.lmstudio ? { lmstudio: existing.lmstudio } : {}),
 		...(existing?.litellm ? { litellm: existing.litellm } : {}),
@@ -785,12 +785,12 @@ export async function runConnectionSetupInteractive(
 	if (existing?.auth?.headers) descriptor.auth = { ...configured.auth, headers: existing.auth.headers };
 	else if (!configured.auth) delete descriptor.auth;
 	// The guided path can land on another runtime than the one it started with, so the tier is checked here.
-	const tierProblem = contextTierProblem(runtime, defaults.contextTier);
+	const tierProblem = contextTierProblem(runtime, defaults["context-tier"]);
 	if (tierProblem !== null) {
 		printError(tierProblem);
 		return 2;
 	}
-	applyContextTier(descriptor, defaults.contextTier);
+	applyContextTier(descriptor, defaults["context-tier"]);
 	try {
 		assertOrchestratorReplacementEligible(settings, descriptor);
 	} catch (error) {

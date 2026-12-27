@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
+import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["interop"],
@@ -13,18 +13,22 @@ export const leaves = [
 		path: ["interop", "adopt"],
 		summary: "",
 		hidden: false,
-		usage:
-			"interop adopt <host> [--kind skill|agent|prompt|plugin|mcp|hook|instructions] [--project|--user] [--yes] [--dry-run] [--verbose] [--json]",
+		positionals: [{ name: "host" }],
+		flags: {
+			kind: { kind: "value", choices: ["skill", "agent", "prompt", "plugin", "mcp", "hook", "instructions"] },
+			project: { kind: "boolean" },
+			user: { kind: "boolean", conflicts: ["--project"] },
+			yes: { kind: "boolean", short: "y" },
+			"dry-run": { kind: "boolean" },
+			verbose: { kind: "boolean" },
+			json: { kind: "boolean" },
+		},
 	}),
 	defineCommandSpec({
 		path: ["interop", "inspect"],
 		summary: "show host inventory and connection state",
 		hidden: false,
-		usage: "interop inspect [--json]",
+		flags: { json: { kind: "boolean" } },
 		effects: ["read"],
 	}),
 ] as const;
-
-export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
-	{ path: ["interop", "adopt"], flags: [{ name: "--yes", aliases: ["-y"], value: "boolean" }] },
-];

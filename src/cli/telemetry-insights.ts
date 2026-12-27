@@ -28,12 +28,12 @@ import {
 } from "../domains/telemetry/insights.js";
 import { CONTENT_SUBJECTS, readTelemetryObjectSync } from "../domains/telemetry/objects.js";
 import { loadRepoTelemetrySources } from "../domains/telemetry/telemetry-source.js";
-import { printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 
-export const INSIGHTS_HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry insights")}
+const INSIGHTS = leafSpec(telemetryLeaves, "telemetry insights");
+export const INSIGHTS_HELP = `pancode ${INSIGHTS.usage}
 
 insights classifies each recorded session into a research task category (data
 analysis, writing and communication, data gathering, reading and knowledge
@@ -185,41 +185,10 @@ function printProject(project: ProjectInsights): string {
 }
 
 export async function runTelemetryInsights(argv: ReadonlyArray<string>): Promise<number> {
-	// `--project` takes an optional `<dir>` (default: cwd); expand a bare `--project` before parsing.
-	const normalized: string[] = [];
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index] as string;
-		if (arg === "--") {
-			normalized.push(...argv.slice(index));
-			break;
-		}
-		normalized.push(arg);
-		if (arg === "--project") {
-			const next = argv[index + 1];
-			if (next === undefined || (next.startsWith("-") && next !== "-")) normalized.push(process.cwd());
-		}
-	}
-	const parsed = parseCommandFlags(normalized, {
-		json: { kind: "boolean" },
-		project: { kind: "value" },
-	});
-	if (!parsed.ok) {
-		printError(parsed.message);
-		process.stderr.write(INSIGHTS_HELP);
-		return 2;
-	}
-	if (parsed.positional.length > 0) {
-		printError(`unexpected argument: ${parsed.positional[0]}`);
-		process.stderr.write(INSIGHTS_HELP);
-		return 2;
-	}
-	if (parsed.flags.project === "") {
-		printError("--project requires a directory");
-		process.stderr.write(INSIGHTS_HELP);
-		return 2;
-	}
-	const json = parsed.flags.json === true;
-	const project = parsed.flags.project !== undefined ? resolve(parsed.flags.project) : null;
+	const read = readCommand(INSIGHTS, argv, INSIGHTS_HELP);
+	if (typeof read === "number") return read;
+	const { json, project: chosen } = read.flags;
+	const project = chosen === undefined ? null : resolve(chosen === true ? "." : chosen);
 	const stateDir = pancodeStateDir();
 	let buckets: string[];
 	if (project !== null) buckets = [cwdHash(project)];
