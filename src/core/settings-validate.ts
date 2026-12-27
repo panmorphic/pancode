@@ -156,6 +156,18 @@ function checkLeaf(walk: Walk, node: SettingsLeafNode, path: string, value: unkn
 	}
 }
 
+/** One value held to its setting's own check: what it is stored as (null for none), or what is wrong with it. */
+export function checkSetting(
+	leaf: SettingsLeafNode,
+	path: string,
+	value: unknown,
+): { parsed: unknown; problem?: string } {
+	const walk: Walk = { issues: new Issues(), settings: DEFAULT_SETTINGS, options: {} };
+	const parsed = checkLeaf(walk, leaf, path, value) ?? null;
+	const issue = walk.issues.list[0];
+	return { parsed, ...(issue !== undefined ? { problem: issue.message } : {}) };
+}
+
 /** Keeps the entries of a string list that `problem` accepts, reporting each refused one on the list's path. */
 function filteredList(
 	walk: Walk,

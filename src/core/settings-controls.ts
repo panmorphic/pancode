@@ -13,7 +13,6 @@ import {
 	type SettingsAreaId,
 	settingsAreaForPath,
 	settingsPlacementForPath,
-	settingsPlacementForRow,
 } from "./settings-areas.js";
 import { SETTINGS_COPY } from "./settings-copy.js";
 import { SettingsChangeError, SettingsValidationError } from "./settings-issues.js";
@@ -59,14 +58,6 @@ export function settingInactiveNote(
 	return null;
 }
 
-/**
- * The settings path a Settings Center row edits. A guided row's id is its path; a raw row is `setting.<path>`, so it
- * never collides with the guided row for the same collection.
- */
-export function settingsPathForRow(id: string): string {
-	return id.startsWith("setting.") ? id.slice("setting.".length) : id;
-}
-
 export interface SettingControl {
 	path: string;
 	label: string;
@@ -81,7 +72,7 @@ export interface SettingControl {
 	kind: "boolean" | "number" | "string" | "list" | "json";
 	optional: boolean;
 	readOnly: boolean;
-	/** Has a `/settings` row (hand-written or generated). A leaf without it lives only in the file. */
+	/** Has a `/settings` row. A leaf without it lives only in the file. */
 	menu?: true;
 }
 
@@ -129,44 +120,27 @@ export const SETTING_CONTROLS: readonly SettingControl[] = [
 
 /** One area's complete control catalog, in its group order and then catalog order, as configure and the GUI list it. */
 export function orderedAreaControls(area: SettingsAreaId): Array<{ group: string; control: SettingControl }> {
-	return orderSettingsEntries(
+	return orderAreaEntries(
 		area,
 		SETTING_CONTROLS.filter((control) => settingsAreaForPath(control.path) === area),
-		(control) => control.path,
+		(control) => control,
 	).map((control) => ({ group: settingsPlacementForPath(control.path).group, control }));
 }
 
 /**
- * Interactive counterpart of `orderSettingsEntries`: rows are ordered by their
- * area's group sequence, then by the control catalog, so guided actions and live
- * entries stay beside the controls they represent.
+ * An area's entries by its group sequence, then by the control catalog, so guided actions and live collection entries
+ * stay beside the controls they represent.
  */
 export function orderAreaEntries<T>(
 	area: SettingsAreaId,
 	entries: readonly T[],
-	rowFor: (entry: T) => { id: string; path: string },
+	rowFor: (entry: T) => { path: string },
 ): T[] {
 	const groups = SETTINGS_AREA_GROUPS[area];
 	controlIndex ??= firstIndexByPath(SETTING_CONTROLS.map((control) => control.path));
 	const catalog = controlIndex;
 	return sortByRank(entries, (entry) => {
-		const { id, path } = rowFor(entry);
-		const group = groups.indexOf(settingsPlacementForRow(id, path).group);
-		return [group < 0 ? groups.length : group, catalogRank(catalog, path, SETTING_CONTROLS.length)];
-	});
-}
-
-/** Guided actions and live collection entries, keyed by setting path, stay beside the controls they represent. */
-export function orderSettingsEntries<T>(
-	area: SettingsAreaId,
-	entries: readonly T[],
-	pathFor: (entry: T) => string,
-): T[] {
-	const groups = SETTINGS_AREA_GROUPS[area];
-	controlIndex ??= firstIndexByPath(SETTING_CONTROLS.map((control) => control.path));
-	const catalog = controlIndex;
-	return sortByRank(entries, (entry) => {
-		const path = pathFor(entry);
+		const { path } = rowFor(entry);
 		const group = path ? groups.indexOf(settingsPlacementForPath(path).group) : -1;
 		return [group < 0 ? groups.length : group, catalogRank(catalog, path, SETTING_CONTROLS.length)];
 	});
@@ -326,7 +300,7 @@ function parseControlValue(control: SettingControl, text: string): unknown {
 					.map((value) => value.trim())
 					.filter(Boolean)
 			: [];
-	return text;
+	return input;
 }
 
 /** Validate the whole proposed configuration so cross-field constraints are honored by both editors. */

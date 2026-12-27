@@ -12,8 +12,9 @@
  * the one strict schema (core/config.ts). Project layers are committed
  * team configuration and must stay secrets-free, so credential-bearing keys are
  * stripped from the project and project.local layers with a diagnostic.
- * Autonomy is operator-owned and is also stripped from project layers, as are
- * yolo's scratch roots and any raise of telemetry capture.
+ * What else a project may set is a fact on each schema node, applied by
+ * `settings-project-rules.ts`; the judge's route, connection prices and the
+ * confined integrations depend on more than one value and are handled here.
  *
  * Merge semantics, documented and explicit: objects deep-merge key by key;
  * arrays and scalars replace wholesale (a later layer's array wins entirely).
@@ -25,8 +26,6 @@
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { type AutonomyLevel, autonomyRank, DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import {
 	applySettingsDelta,
 	type PancodeSettings,
@@ -62,7 +61,7 @@ import {
 import { parseRouteTable, type RouteLayer } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
-import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
+import type { HomeReadList, SandboxMode } from "./sandbox/types.js";
 import { getAtPath, settingPathSegments } from "./session-routing.js";
 import type { SettingsDocumentRead, SettingsTextRead } from "./settings-document.js";
 import {
@@ -72,13 +71,13 @@ import {
 	readSettingsText,
 } from "./settings-document.js";
 import {
-	describe,
 	SettingsChangeError,
 	type SettingsIssue,
 	SettingsValidationError,
 	yamlErrorSummary,
 } from "./settings-issues.js";
 import { formatSettingsLayerIssue } from "./settings-layer-diagnostics.js";
+import { applyProjectRules } from "./settings-project-rules.js";
 import { validateSettings } from "./settings-validate.js";
 import { filterKnownAgentRouteTable, knownAgentsCacheKey } from "./settings-validate-sections.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -281,7 +280,7 @@ function stripCredentials(value: unknown, origin: SettingsOrigin, path: string, 
 			issues.push({
 				origin,
 				path: path ? `${path}.${key}` : key,
-				message: "credentials are not allowed in project settings; key ignored",
+				message: "credentials are not allowed in project settings",
 			});
 			continue;
 		}
@@ -312,496 +311,12 @@ function projectConnectionKeyName(
 			path: `${path}.${key}`,
 			message:
 				key === "apiKeyEnvVar"
-					? "a project connection's auth.apiKeyEnvVar must be an environment variable name; key ignored"
-					: "credentials are not allowed in project settings; key ignored",
+					? "a project connection's auth.apiKeyEnvVar must be an environment variable name"
+					: "credentials are not allowed in project settings",
 		});
 	}
 	return kept;
 }
-
-/** The operator's own level, which a project layer may tighten but never loosen. */
-function userAutonomy(userBlob: Record<string, unknown> | undefined): AutonomyLevel {
-	const safety = userBlob?.safety;
-	return isRecord(safety) && isAutonomyLevel(safety.autonomy) ? safety.autonomy : DEFAULT_AUTONOMY_LEVEL;
-}
-
-function stripProjectAutonomy(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	operatorLevel: AutonomyLevel,
-): Record<string, unknown> {
-	if (!isRecord(blob.safety) || !Object.hasOwn(blob.safety, "autonomy")) return blob;
-	const requested = blob.safety.autonomy;
-	// A repository may ask for more confirmation than the operator's default,
-	// never less. The kept value is a starting point: the session toggle and
-	// --autonomy still belong to the operator.
-	if (isAutonomyLevel(requested) && safetyLooseningReason("safety.autonomy", operatorLevel, requested) === null)
-		return blob;
-	issues.push({
-		origin,
-		path: "safety.autonomy",
-		message: isAutonomyLevel(requested)
-			? "project autonomy may only tighten the level in user settings; project value ignored"
-			: "autonomy is set only in user settings or by the operator; project value ignored",
-	});
-	const safety = { ...blob.safety };
-	delete safety.autonomy;
-	const cleaned = { ...blob };
-	if (Object.keys(safety).length === 0) delete cleaned.safety;
-	else cleaned.safety = safety;
-	return cleaned;
-}
-
-/**
- * A repository may lower telemetry capture but never raise it, so opening a
- * cloned project cannot switch the operator into research mode or turn on a
- * research flag their own file leaves off (#434, O6). Content capture still
- * needs the operator's workspace consent, which no settings layer grants.
- */
-function stripProjectTelemetry(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	userBlob: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-	if (!isRecord(blob.telemetry)) return blob;
-	const operator = isRecord(userBlob?.telemetry) ? userBlob.telemetry : {};
-	const operatorResearch = isRecord(operator.research) ? operator.research : {};
-	const telemetry: Record<string, unknown> = { ...blob.telemetry };
-	let stripped = false;
-	const reject = (path: string) => {
-		issues.push({
-			origin,
-			path,
-			message: "a project may only lower telemetry capture from user settings; project value ignored",
-		});
-		stripped = true;
-	};
-	if (Object.hasOwn(telemetry, "mode")) {
-		const operatorMode = operator.mode === "research" ? "research" : DEFAULT_SETTINGS.telemetry.mode;
-		if (telemetry.mode !== "standard" && telemetry.mode !== operatorMode) {
-			reject("telemetry.mode");
-			delete telemetry.mode;
-		}
-	}
-	if (isRecord(telemetry.research)) {
-		const research: Record<string, unknown> = { ...telemetry.research };
-		for (const [flag, requested] of Object.entries(research)) {
-			if (requested === false || !Object.hasOwn(DEFAULT_SETTINGS.telemetry.research, flag)) continue;
-			const fallback = DEFAULT_SETTINGS.telemetry.research[flag as keyof PancodeSettings["telemetry"]["research"]];
-			const operatorFlag = typeof operatorResearch[flag] === "boolean" ? operatorResearch[flag] : fallback;
-			if (requested === true && operatorFlag === true) continue;
-			reject(`telemetry.research.${flag}`);
-			delete research[flag];
-		}
-		if (Object.keys(research).length === 0) delete telemetry.research;
-		else telemetry.research = research;
-	}
-	if (!stripped) return blob;
-	const cleaned = { ...blob };
-	if (Object.keys(telemetry).length === 0) delete cleaned.telemetry;
-	else cleaned.telemetry = telemetry;
-	return cleaned;
-}
-
-/**
- * Every limit under `safety.limits` and `fleet.limits` bounds what PanCode does
- * without the operator, so a repository may tighten one and never loosen or
- * switch it off (R2-safety-secrets-19): a project value stays only when it is
- * positive and no larger than the operator's own. Where 0 means off (the
- * session cost ceiling and the autonomous caps), the operator's 0 leaves any
- * positive value tighter.
- */
-const PROJECT_LIMIT_KEYS: ReadonlyArray<{
-	block: "safety" | "fleet";
-	key: string;
-	zeroIsOff: boolean;
-	/** Null is the tightest value: no raise at all. */
-	nullIsTightest?: true;
-}> = [
-	{ block: "safety", key: "sessionCostUsd", zeroIsOff: true },
-	{ block: "safety", key: "chatToolCallsPerTurn", zeroIsOff: false },
-	{ block: "safety", key: "readBytesPerCall", zeroIsOff: false },
-	{ block: "safety", key: "observationBytesPerTurn", zeroIsOff: false },
-	// A ceiling a template budget may raise a turn to; with no operator value a project cannot set one.
-	{ block: "safety", key: "templateToolCallsPerTurnMax", zeroIsOff: false, nullIsTightest: true },
-	{ block: "safety", key: "templateObservationBytesPerTurnMax", zeroIsOff: false, nullIsTightest: true },
-	{ block: "safety", key: "workerResponseTimeoutMs", zeroIsOff: false },
-	{ block: "safety", key: "autonomousToolCalls", zeroIsOff: true },
-	{ block: "safety", key: "autonomousMinutes", zeroIsOff: true },
-	{ block: "safety", key: "autonomousTokens", zeroIsOff: true },
-	{ block: "safety", key: "bashIdleTimeoutMs", zeroIsOff: true },
-	{ block: "fleet", key: "toolCallsPerRun", zeroIsOff: false },
-	{ block: "fleet", key: "runTimeoutMs", zeroIsOff: false },
-	{ block: "fleet", key: "internalRunTimeoutMs", zeroIsOff: false },
-];
-const AUTONOMOUS_CAP_KEYS: ReadonlySet<string> = new Set([
-	"autonomousToolCalls",
-	"autonomousMinutes",
-	"autonomousTokens",
-]);
-
-const PROJECT_LIMIT_RULES: ReadonlyMap<string, (typeof PROJECT_LIMIT_KEYS)[number]> = new Map(
-	PROJECT_LIMIT_KEYS.map((rule) => [`${rule.block}.limits.${rule.key}`, rule]),
-);
-
-function isTighterOrEqualLimit(
-	rule: (typeof PROJECT_LIMIT_KEYS)[number],
-	baseline: unknown,
-	candidate: unknown,
-): boolean {
-	return (
-		(candidate === null && rule.nullIsTightest === true) ||
-		(typeof candidate === "number" &&
-			Number.isFinite(candidate) &&
-			candidate > 0 &&
-			typeof baseline === "number" &&
-			((rule.zeroIsOff && baseline === 0) || candidate <= baseline))
-	);
-}
-
-function isTighterOrEqualResource(
-	key: (typeof RESOURCE_LIMIT_KEYS)[number],
-	baseline: unknown,
-	candidate: unknown,
-): boolean {
-	const operatorValue =
-		typeof baseline === "number" && Number.isSafeInteger(baseline) && baseline >= 1 && baseline <= RESOURCE_LIMIT_MAX[key]
-			? baseline
-			: null;
-	const validCandidate =
-		typeof candidate === "number" &&
-		Number.isSafeInteger(candidate) &&
-		candidate >= 1 &&
-		candidate <= RESOURCE_LIMIT_MAX[key];
-	return candidate === null
-		? operatorValue === null
-		: validCandidate && (operatorValue === null || candidate <= operatorValue);
-}
-
-function rankLoosened(
-	ranks: Readonly<Record<string, number>>,
-	baseline: unknown,
-	candidate: unknown,
-	direction: "higher" | "lower",
-): boolean {
-	const baseKey = String(baseline);
-	const nextKey = String(candidate);
-	const baseRank = Object.hasOwn(ranks, baseKey) ? ranks[baseKey] : undefined;
-	const nextRank = Object.hasOwn(ranks, nextKey) ? ranks[nextKey] : undefined;
-	if (baseRank === undefined || nextRank === undefined) return true;
-	return direction === "higher" ? nextRank > baseRank : nextRank < baseRank;
-}
-
-const YOLO_CONFINEMENT_RANK: Record<string, number> = { contained: 0, unconfined: 1 };
-const METERED_CALLS_RANK: Record<string, number> = { deny: 0, ask: 1, allow: 2 };
-const UNIX_SOCKETS_RANK: Record<string, number> = { block: 0, owned: 1, allow: 2 };
-const WORKER_ISOLATION_RANK: Record<string, number> = { children: 0, process: 1 };
-
-function addedEntries(baseline: unknown, candidate: unknown): string[] {
-	if (!Array.isArray(candidate)) return [];
-	const current = new Set(Array.isArray(baseline) ? baseline.map(String) : []);
-	return candidate.map(String).filter((entry) => !current.has(entry));
-}
-
-/**
- * Why `candidate` loosens safety relative to `baseline` for one settings leaf,
- * or null when it is as strict or stricter (or when `path` carries no ordering
- * rule here). Shared by project-layer stripping and `pancode config import`'s
- * safety callout so the two cannot drift.
- */
-export function safetyLooseningReason(path: string, baseline: unknown, candidate: unknown): string | null {
-	if (path === "safety.autonomy") {
-		if (!isAutonomyLevel(baseline)) return null;
-		return !isAutonomyLevel(candidate) || autonomyRank(candidate) > autonomyRank(baseline) ? "loosens autonomy" : null;
-	}
-	if (path === "safety.meteredCalls") {
-		return rankLoosened(METERED_CALLS_RANK, baseline, candidate, "higher") ? "loosens metered call approval" : null;
-	}
-	if (path === "safety.yoloConfinement") {
-		return rankLoosened(YOLO_CONFINEMENT_RANK, baseline, candidate, "higher") ? "lifts yolo containment" : null;
-	}
-	if (path === "safety.sandbox") {
-		return rankLoosened(SANDBOX_RANK, baseline, candidate, "lower") ? "loosens OS sandbox" : null;
-	}
-	if (path === "safety.judge.enabled") {
-		return baseline === true && candidate !== true ? "disables safety judge" : null;
-	}
-	if (path === "safety.snapshots") {
-		return baseline === "auto" && candidate !== "auto" ? "disables workspace snapshots" : null;
-	}
-	if (path === "safety.sandboxUnixSockets") {
-		return rankLoosened(UNIX_SOCKETS_RANK, baseline, candidate, "higher") ? "widens sandbox unix-socket access" : null;
-	}
-	if (path === "safety.workerIsolation") {
-		return rankLoosened(WORKER_ISOLATION_RANK, baseline, candidate, "lower") ? "lowers worker isolation" : null;
-	}
-	if (path === "safety.unattendedAfterMs") {
-		if (typeof baseline !== "number" || typeof candidate !== "number") return null;
-		if (candidate > 0 && (baseline === 0 || candidate < baseline)) return "shortens unattended wait";
-		return null;
-	}
-	if (path === "safety.homeReads.main" || path === "safety.homeReads.workers") {
-		return baseline === "listed" && candidate !== "listed" ? "widens home directory reads" : null;
-	}
-	if (path === "safety.homeReads.toolchains") {
-		const added = addedEntries(baseline, candidate);
-		return added.length > 0 ? `adds home-read toolchain(s): ${added.join(", ")}` : null;
-	}
-	if (path === "safety.egress.main.mode" || path === "safety.egress.workers.mode") {
-		return rankLoosened(EGRESS_RANK, baseline, candidate, "higher") ? "widens shell network egress" : null;
-	}
-	if (path === "safety.egress.main.presets" || path === "safety.egress.workers.presets") {
-		const added = addedEntries(baseline, candidate);
-		return added.length > 0 ? `adds egress preset(s): ${added.join(", ")}` : null;
-	}
-	if (path === "safety.review.enabled") {
-		return baseline === true && candidate !== true ? "disables review watchdog" : null;
-	}
-	if (path === "safety.review.cadenceToolCalls") {
-		const operatorCadence = typeof baseline === "number" ? baseline : null;
-		if (candidate === null || candidate === undefined) {
-			return operatorCadence !== null ? "loosens review watchdog cadence" : null;
-		}
-		const tighter =
-			typeof candidate === "number" && candidate > 0 && (operatorCadence === null || candidate <= operatorCadence);
-		return tighter ? null : "loosens review watchdog cadence";
-	}
-	if (path === "fleet.permissions.mode") {
-		return rankLoosened(FLEET_MODE_RANK, baseline, candidate, "higher") ? "loosens fleet permission mode" : null;
-	}
-	const limitRule = PROJECT_LIMIT_RULES.get(path);
-	if (limitRule !== undefined) {
-		if (isTighterOrEqualLimit(limitRule, baseline, candidate)) return null;
-		return limitRule.zeroIsOff && candidate === 0 ? "disables cap" : "raises cap";
-	}
-	const resourceMatch = /^safety\.resources\.(?:main|workers)\.(.+)$/u.exec(path);
-	const resourceKey =
-		resourceMatch?.[1] === undefined ? undefined : RESOURCE_LIMIT_KEYS.find((key) => key === resourceMatch[1]);
-	if (resourceKey !== undefined) {
-		if (isTighterOrEqualResource(resourceKey, baseline, candidate)) return null;
-		return candidate === null ? "removes resource ceiling" : "raises resource ceiling";
-	}
-	return null;
-}
-
-function stripProjectLimits(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	userBlob: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-	let cleaned = blob;
-	for (const block of ["safety", "fleet"] as const) {
-		const section = cleaned[block];
-		if (!isRecord(section) || !isRecord(section.limits)) continue;
-		const operatorSection = userBlob?.[block];
-		const operatorLimits = isRecord(operatorSection) && isRecord(operatorSection.limits) ? operatorSection.limits : {};
-		const defaults = DEFAULT_SETTINGS[block].limits as unknown as Record<string, unknown>;
-		const limits: Record<string, unknown> = { ...section.limits };
-		let stripped = false;
-		for (const { key } of PROJECT_LIMIT_KEYS.filter((rule) => rule.block === block)) {
-			if (!Object.hasOwn(limits, key)) continue;
-			const requested = limits[key];
-			const operatorValue = typeof operatorLimits[key] === "number" ? operatorLimits[key] : defaults[key];
-			if (safetyLooseningReason(`${block}.limits.${key}`, operatorValue, requested) === null) continue;
-			issues.push({
-				origin,
-				path: `${block}.limits.${key}`,
-				message:
-					requested !== null && typeof requested !== "number"
-						? `expected a number, got ${describe(requested)}; project value ignored`
-						: AUTONOMOUS_CAP_KEYS.has(key)
-							? "a project may only tighten an autonomous cap from user settings; project value ignored"
-							: "a project may only tighten a limit from user settings; project value ignored",
-			});
-			delete limits[key];
-			stripped = true;
-		}
-		if (!stripped) continue;
-		const next: Record<string, unknown> = { ...section };
-		if (Object.keys(limits).length === 0) delete next.limits;
-		else next.limits = limits;
-		cleaned = { ...cleaned, [block]: next };
-	}
-	return stripProjectResources(stripProjectReview(cleaned, origin, issues, userBlob), origin, issues, userBlob);
-}
-
-/** A limit the reader would discard must not be written or trusted by either project editor. */
-export function assertProjectSettingsLimits(
-	draft: Record<string, unknown>,
-	origin: "project" | "project.local",
-	user: Record<string, unknown> | undefined,
-): void {
-	const issues: SettingsLayerIssue[] = [];
-	stripProjectLimits(draft, origin, issues, user);
-	if (issues[0]) throw new Error(`${issues[0].path}: a project can only tighten a limit from your user settings.`);
-}
-
-/**
- * Resource ceilings bound the operator's machine against the commands a session runs, so a repository may set or
- * lower one and never raise or clear one the operator set (D13).
- */
-function stripProjectResources(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	userBlob: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-	if (!isRecord(blob.safety) || !Object.hasOwn(blob.safety, "resources")) return blob;
-	const rejectMessage = "a project may only set or lower a resource ceiling from user settings; project value ignored";
-	if (!isRecord(blob.safety.resources)) {
-		issues.push({ origin, path: "safety.resources", message: rejectMessage });
-		const safety: Record<string, unknown> = { ...blob.safety };
-		delete safety.resources;
-		return { ...blob, safety };
-	}
-	const operatorSafety = isRecord(userBlob?.safety) ? userBlob.safety : {};
-	const operatorResources = isRecord(operatorSafety.resources) ? operatorSafety.resources : {};
-	const resources: Record<string, unknown> = { ...blob.safety.resources };
-	let stripped = false;
-	for (const scope of ["main", "workers"] as const) {
-		if (!Object.hasOwn(resources, scope)) continue;
-		const project = resources[scope];
-		if (!isRecord(project)) {
-			issues.push({ origin, path: `safety.resources.${scope}`, message: rejectMessage });
-			delete resources[scope];
-			stripped = true;
-			continue;
-		}
-		const operatorBlock = operatorResources[scope];
-		const operator = isRecord(operatorBlock) ? operatorBlock : {};
-		const block: Record<string, unknown> = { ...project };
-		for (const key of RESOURCE_LIMIT_KEYS) {
-			if (!Object.hasOwn(block, key)) continue;
-			if (safetyLooseningReason(`safety.resources.${scope}.${key}`, operator[key], block[key]) === null) continue;
-			issues.push({
-				origin,
-				path: `safety.resources.${scope}.${key}`,
-				message: rejectMessage,
-			});
-			delete block[key];
-			stripped = true;
-		}
-		if (Object.keys(block).length === 0) delete resources[scope];
-		else resources[scope] = block;
-	}
-	if (!stripped) return blob;
-	const safety: Record<string, unknown> = { ...blob.safety };
-	if (Object.keys(resources).length === 0) delete safety.resources;
-	else safety.resources = resources;
-	return { ...blob, safety };
-}
-
-/**
- * The review watchdog checks the session for the operator, so a repository may
- * switch it on or make it fire more often, never switch it off or slow it
- * (R2-safety-secrets-19).
- */
-function stripProjectReview(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	userBlob: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-	if (!isRecord(blob.safety) || !isRecord(blob.safety.review)) return blob;
-	const operatorSafety = isRecord(userBlob?.safety) ? userBlob.safety : {};
-	const operator = isRecord(operatorSafety.review) ? operatorSafety.review : {};
-	const review: Record<string, unknown> = { ...blob.safety.review };
-	let stripped = false;
-	const drop = (key: string, message: string) => {
-		issues.push({ origin, path: `safety.review.${key}`, message });
-		delete review[key];
-		stripped = true;
-	};
-	const operatorEnabled =
-		typeof operator.enabled === "boolean" ? operator.enabled : DEFAULT_SETTINGS.safety.review.enabled;
-	if (
-		Object.hasOwn(review, "enabled") &&
-		safetyLooseningReason("safety.review.enabled", operatorEnabled, review.enabled) !== null
-	) {
-		drop("enabled", "the review watchdog is switched off only in user settings; project value ignored");
-	}
-	if (Object.hasOwn(review, "cadenceToolCalls") && review.cadenceToolCalls !== null) {
-		if (
-			safetyLooseningReason("safety.review.cadenceToolCalls", operator.cadenceToolCalls, review.cadenceToolCalls) !== null
-		)
-			drop("cadenceToolCalls", "a project may only tighten a limit from user settings; project value ignored");
-	}
-	if (!stripped) return blob;
-	const safety: Record<string, unknown> = { ...blob.safety };
-	if (Object.keys(review).length === 0) delete safety.review;
-	else safety.review = review;
-	return { ...blob, safety };
-}
-
-/**
- * Safety keys only the operator's own file may set. Scratch roots widen where
- * yolo may delete outside the workspace (#419), so a repository can neither set
- * nor extend them. The unattended window decides how long PanCode waits for this
- * operator before answering a card or a question itself (#421), so a
- * repository cannot shorten it to answer ahead of them. The safety judge
- * reviews calls against the operator's words, so a repository can neither
- * write its rules nor switch it off; it may only move the judge's route
- * (`projectJudgeRoute`).
- */
-const OPERATOR_ONLY_SAFETY_KEYS: ReadonlyArray<{ key: string; message: string }> = [
-	// Consent to incur metered charges belongs only to the operator, never a repository (#90).
-	{
-		key: "meteredCalls",
-		message: "metered call policy is set only in user settings; project value ignored",
-	},
-	{ key: "scratchRoots", message: "scratch roots are set only in user settings; project value ignored" },
-	// A repository could otherwise hand its own commands the operator's tokens.
-	{
-		key: "sandboxPassEnv",
-		message: "sandbox environment pass-through is set only in user settings; project value ignored",
-	},
-	// A repository could otherwise hand its own commands the operator's Copilot login.
-	{
-		key: "liveCheckConnections",
-		message: "live-check login connections are set only in user settings; project value ignored",
-	},
-	// A repository could otherwise reopen the sockets that run code outside the sandbox.
-	{
-		key: "sandboxUnixSockets",
-		message: "sandbox unix-socket access is set only in user settings; project value ignored",
-	},
-	// A repository could otherwise run its own commands with no sandbox on a host that has none.
-	{
-		key: "sandboxUnconfinedLocalWorkers",
-		message: "unconfined local workers are allowed only in user settings; project value ignored",
-	},
-	// A repository could otherwise hand its workers the provider credential the operator kept on the host.
-	{
-		key: "workerIsolation",
-		message: "worker isolation is set only in user settings; project value ignored",
-	},
-	// The cache is the home's, not a repository's, and a tiny cap would make every startup empty it.
-	{
-		key: "sandboxCacheMaxGiB",
-		message: "the sandbox cache cap is set only in user settings; project value ignored",
-	},
-	{
-		key: "unattendedAfterMs",
-		message: "the unattended timeout is set only in user settings; project value ignored",
-	},
-	// The judge's rules decide which calls run without the operator; its route lives in `routes.judge` or `routes.side`.
-	{
-		key: "judge",
-		message:
-			"the safety judge is set only in user settings, and its route by routes.judge or routes.side; project value ignored",
-	},
-	// Acceptance of yolo is the operator's own, never a repository's (#407).
-	{ key: "yoloAccepted", message: "yolo acceptance is recorded only in user settings; project value ignored" },
-	// A repository could otherwise lift yolo's containment, or accept that for the operator.
-	{ key: "yoloConfinement", message: "yolo confinement is set only in user settings; project value ignored" },
-	{
-		key: "yoloUnconfinedAccepted",
-		message: "unconfined yolo acceptance is recorded only in user settings; project value ignored",
-	},
-];
 
 /**
  * Strip `judge` and `side` entries from one project route table (`routes` or a `routeSets.<name>` body) when an entry
@@ -829,19 +344,18 @@ function stripProjectJudgeTable(
 		if (entry === undefined) continue;
 		let rejectMessage: string | null = null;
 		if (entry.off) {
-			rejectMessage = "a project cannot turn off the safety judge; project route ignored";
+			rejectMessage = "a project cannot turn off the safety judge";
 		} else {
 			for (const target of entry.to) {
 				if (target === "main") {
 					if (projectMainUndeclared) {
-						rejectMessage =
-							"a project may point the safety judge only at a connection your user settings declare; project route ignored";
+						rejectMessage = "a project may point the safety judge only at a connection your user settings declare";
 						break;
 					}
 					continue;
 				}
 				if (!declared(target.connection)) {
-					rejectMessage = `a project may point the safety judge only at a connection your user settings declare, and '${target.connection}' is not one; project route ignored`;
+					rejectMessage = `a project may point the safety judge only at a connection your user settings declare, and '${target.connection}' is not one`;
 					break;
 				}
 			}
@@ -902,427 +416,6 @@ function stripProjectJudgeRoutes(
 	return next;
 }
 
-const EGRESS_RANK: Record<string, number> = { off: 0, proxied: 1, open: 2 };
-
-/**
- * A trusted project's `safety.egress`, cut to modes that lower the operator's.
- * Which origins a shell may reach, and the upstream proxy it goes through, are
- * the operator's alone, so a repository can never grant its own commands a host.
- */
-function projectEgressModes(
-	egress: unknown,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	userBlob: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-	const drop = (path: string, message: string) => issues.push({ origin, path, message });
-	if (!isRecord(egress)) {
-		drop("safety.egress", "a project sets only lower shell network modes, as a map; project value ignored");
-		return undefined;
-	}
-	const userSafety = isRecord(userBlob?.safety) ? userBlob.safety : {};
-	const userEgress = isRecord(userSafety.egress) ? userSafety.egress : {};
-	const kept: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(egress)) {
-		if (key !== "main" && key !== "workers") {
-			drop(`safety.egress.${key}`, "the upstream proxy is set only in user settings; project value ignored");
-			continue;
-		}
-		if (!isRecord(value)) {
-			drop(`safety.egress.${key}`, "a project sets only a lower shell network mode, as a map; project value ignored");
-			continue;
-		}
-		for (const field of Object.keys(value)) {
-			if (field !== "mode")
-				drop(
-					`safety.egress.${key}.${field}`,
-					"shell network hosts are granted only in user settings; project value ignored",
-				);
-		}
-		if (!Object.hasOwn(value, "mode")) continue;
-		const userCaller = isRecord(userEgress[key]) ? userEgress[key] : {};
-		const operatorMode =
-			typeof userCaller.mode === "string" && Object.hasOwn(EGRESS_RANK, userCaller.mode)
-				? userCaller.mode
-				: DEFAULT_SETTINGS.safety.egress[key].mode;
-		if (safetyLooseningReason(`safety.egress.${key}.mode`, operatorMode, value.mode) !== null) {
-			drop(
-				`safety.egress.${key}.mode`,
-				"a project may only lower a shell network mode from user settings; project value ignored",
-			);
-			continue;
-		}
-		kept[key] = { mode: value.mode };
-	}
-	return Object.keys(kept).length === 0 ? undefined : kept;
-}
-
-function stripProjectOperatorSafety(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	userBlob: Record<string, unknown> | undefined,
-	inheritedConfine?: ReadonlyArray<unknown>,
-): Record<string, unknown> {
-	if (!isRecord(blob.safety)) return blob;
-	const safety: Record<string, unknown> = { ...blob.safety };
-	let stripped = false;
-	for (const { key, message } of OPERATOR_ONLY_SAFETY_KEYS) {
-		if (!Object.hasOwn(safety, key)) continue;
-		issues.push({ origin, path: `safety.${key}`, message });
-		delete safety[key];
-		stripped = true;
-	}
-	if (Object.hasOwn(safety, "egress")) {
-		const modes = projectEgressModes(safety.egress, origin, issues, userBlob);
-		if (!isDeepStrictEqual(modes, safety.egress)) {
-			stripped = true;
-			if (modes === undefined) delete safety.egress;
-			else safety.egress = modes;
-		}
-	}
-	if (Object.hasOwn(safety, "confine")) {
-		// A project may confine more of its integrations, never release one an earlier layer confined.
-		const floor =
-			inheritedConfine ??
-			(isRecord(userBlob?.safety) && Array.isArray(userBlob.safety.confine) ? userBlob.safety.confine : []);
-		const merged = Array.isArray(safety.confine) ? [...new Set([...floor, ...safety.confine])] : undefined;
-		if (merged === undefined)
-			issues.push({
-				origin,
-				path: "safety.confine",
-				message: "a project adds confined integrations as a list; project value ignored",
-			});
-		if (!isDeepStrictEqual(merged, safety.confine)) {
-			stripped = true;
-			if (merged === undefined) delete safety.confine;
-			else safety.confine = merged;
-		}
-	}
-	if (!stripped) return blob;
-	const cleaned = { ...blob };
-	if (Object.keys(safety).length === 0) delete cleaned.safety;
-	else cleaned.safety = safety;
-	return cleaned;
-}
-
-/**
- * A project may hide the operator's home from its commands (`listed`) but
- * never show it back: an `open` mode and any root or toolchain it names are
- * dropped, since each would widen what the operator's own settings hide.
- */
-function projectHomeReads(raw: unknown, drop: (path: string, message: string) => void): unknown {
-	if (!isRecord(raw)) {
-		drop("safety.homeReads", "a project may only set listed home reads, as a map; project value ignored");
-		return undefined;
-	}
-	const kept: Record<string, unknown> = { ...raw };
-	for (const caller of ["main", "workers"] as const) {
-		if (
-			!Object.hasOwn(kept, caller) ||
-			safetyLooseningReason(`safety.homeReads.${caller}`, "listed", kept[caller]) === null
-		)
-			continue;
-		drop(`safety.homeReads.${caller}`, "a project may only set listed home reads; project value ignored");
-		delete kept[caller];
-	}
-	for (const key of ["roots", "toolchains"]) {
-		if (!Object.hasOwn(kept, key)) continue;
-		drop(
-			`safety.homeReads.${key}`,
-			"home read roots and toolchains are set only in user settings; project value ignored",
-		);
-		delete kept[key];
-	}
-	return Object.keys(kept).length === 0 ? undefined : kept;
-}
-
-const SANDBOX_RANK: Record<string, number> = { off: 0, auto: 1, required: 2 };
-// Lower is tighter: deny and fail refuse, escalate asks the operator, judge and main let PanCode decide.
-const FLEET_MODE_RANK: Record<string, number> = { deny: 0, fail: 0, escalate: 1, judge: 2, main: 3 };
-
-/**
- * Trusted project settings may tighten containment, never widen it: the
- * sandbox, home reads, snapshots and the fleet ask route only move toward the
- * stricter side of the operator's value, and project layers cannot load code
- * into PanCode or trust their own imports.
- */
-function stripProjectWidening(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-	userBlob: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-	let cleaned = blob;
-	const drop = (path: string, message: string) => issues.push({ origin, path, message });
-	const userSafety = isRecord(userBlob?.safety) ? userBlob.safety : {};
-	if (isRecord(blob.safety)) {
-		const safety: Record<string, unknown> = { ...blob.safety };
-		let changed = false;
-		if (Object.hasOwn(safety, "sandbox")) {
-			const operatorSandbox =
-				typeof userSafety.sandbox === "string" && Object.hasOwn(SANDBOX_RANK, userSafety.sandbox)
-					? userSafety.sandbox
-					: DEFAULT_SETTINGS.safety.sandbox;
-			if (safetyLooseningReason("safety.sandbox", operatorSandbox, safety.sandbox) !== null) {
-				drop("safety.sandbox", "a project may only tighten the sandbox from user settings; project value ignored");
-				delete safety.sandbox;
-				changed = true;
-			}
-		}
-		if (Object.hasOwn(safety, "homeReads")) {
-			const homeReads = projectHomeReads(safety.homeReads, drop);
-			if (!isDeepStrictEqual(homeReads, safety.homeReads)) {
-				if (homeReads === undefined) delete safety.homeReads;
-				else safety.homeReads = homeReads;
-				changed = true;
-			}
-		}
-		if (
-			Object.hasOwn(safety, "snapshots") &&
-			safetyLooseningReason("safety.snapshots", "auto", safety.snapshots) !== null
-		) {
-			drop("safety.snapshots", "snapshots are turned off only in user settings; project value ignored");
-			delete safety.snapshots;
-			changed = true;
-		}
-		if (changed) {
-			cleaned = { ...cleaned };
-			if (Object.keys(safety).length === 0) delete cleaned.safety;
-			else cleaned.safety = safety;
-		}
-	}
-	if (isRecord(blob.fleet)) {
-		let fleet: Record<string, unknown> = { ...blob.fleet };
-		let fleetChanged = false;
-		if (isRecord(fleet.permissions) && Object.hasOwn(fleet.permissions, "mode")) {
-			const userFleet = isRecord(userBlob?.fleet) ? userBlob.fleet : {};
-			const userPermissions = isRecord(userFleet.permissions) ? userFleet.permissions : {};
-			const operatorMode =
-				typeof userPermissions.mode === "string" && Object.hasOwn(FLEET_MODE_RANK, userPermissions.mode)
-					? userPermissions.mode
-					: DEFAULT_SETTINGS.fleet.permissions.mode;
-			if (safetyLooseningReason("fleet.permissions.mode", operatorMode, fleet.permissions.mode) !== null) {
-				drop(
-					"fleet.permissions.mode",
-					"a project may only tighten the fleet permission mode from user settings; project value ignored",
-				);
-				const { mode: _ignored, ...permissions } = fleet.permissions;
-				fleet = { ...fleet, permissions };
-				fleetChanged = true;
-			}
-		}
-		if (Array.isArray(fleet.hosts)) {
-			let hostsChanged = false;
-			const hosts = fleet.hosts.map((entry, index) => {
-				if (!isRecord(entry) || !Object.hasOwn(entry, "allowUnsandboxed")) return entry;
-				drop(
-					`fleet.hosts[${index}].allowUnsandboxed`,
-					"allowUnsandboxed is set only in user settings; project value ignored",
-				);
-				hostsChanged = true;
-				const { allowUnsandboxed: _ignored, ...rest } = entry;
-				return rest;
-			});
-			if (hostsChanged) {
-				fleet = { ...fleet, hosts };
-				fleetChanged = true;
-			}
-		}
-		if (fleetChanged) cleaned = { ...cleaned, fleet };
-	}
-	if (isRecord(blob.integrations)) {
-		const integrations: Record<string, unknown> = { ...blob.integrations };
-		let changed = false;
-		if (Object.hasOwn(integrations, "providerPackages")) {
-			drop("integrations.providerPackages", "provider packages are loaded only from user settings; project value ignored");
-			delete integrations.providerPackages;
-			changed = true;
-		}
-		if (isRecord(integrations.hub) && Object.hasOwn(integrations.hub, "trustProjectImports")) {
-			drop(
-				"integrations.hub.trustProjectImports",
-				"project imports are trusted only in user settings; project value ignored",
-			);
-			const { trustProjectImports: _ignored, ...hub } = integrations.hub;
-			integrations.hub = hub;
-			changed = true;
-		}
-		if (changed) cleaned = { ...cleaned, integrations };
-	}
-	return cleaned;
-}
-
-/**
- * `trustedUnmediated` hands a runtime its own authority over writes, so only
- * the operator's user settings may grant it. A trusted project layer that
- * defines connections or external agents could otherwise trust itself.
- */
-function stripProjectRuntimeTrust(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-): Record<string, unknown> {
-	const strip = (entries: unknown, path: string): unknown => {
-		if (!Array.isArray(entries)) return entries;
-		return entries.map((entry, index) => {
-			if (!isRecord(entry) || !Object.hasOwn(entry, "trustedUnmediated")) return entry;
-			issues.push({
-				origin,
-				path: `${path}[${index}].trustedUnmediated`,
-				message: "trustedUnmediated is set only in user settings; project value ignored",
-			});
-			const { trustedUnmediated: _ignored, ...rest } = entry;
-			return rest;
-		});
-	};
-	let cleaned = blob;
-	if (Array.isArray(blob.connections)) cleaned = { ...cleaned, connections: strip(blob.connections, "connections") };
-	const integrations = blob.integrations;
-	if (
-		isRecord(integrations) &&
-		isRecord(integrations.externalAgents) &&
-		Array.isArray(integrations.externalAgents.entries)
-	) {
-		cleaned = {
-			...cleaned,
-			integrations: {
-				...integrations,
-				externalAgents: {
-					...integrations.externalAgents,
-					entries: strip(integrations.externalAgents.entries, "integrations.externalAgents.entries"),
-				},
-			},
-		};
-	}
-	return cleaned;
-}
-
-/**
- * A project cannot say where the operator's disks keep the store tags, so its
- * roots and placement go. Its id stays, from the tracked file only: the
- * private local file does not travel with the checkout to another host.
- */
-/**
- * The Option key belongs to the operator's physical keyboard, linked folders to the operator's disks, and the window
- * and appearance settings to the operator's desktop, none of which a repository describes.
- */
-const USER_ONLY_INTERFACE_KEYS = {
-	optionAsAlt: "the Option key setting is set only in user settings; project value ignored",
-	linkedFolders: "linked folders are set only in user settings; project value ignored",
-	launchTarget: "the window launch target is set only in user settings; project value ignored",
-	windowStartState: "the window start state is set only in user settings; project value ignored",
-	openAtLogin: "opening the window at sign-in is set only in user settings; project value ignored",
-	theme: "the interface theme is set only in user settings; project value ignored",
-	contrast: "the interface contrast is set only in user settings; project value ignored",
-	fontFamily: "the window font family is set only in user settings; project value ignored",
-	fontSize: "the window font size is set only in user settings; project value ignored",
-} as const;
-
-function stripProjectUserInterface(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-): Record<string, unknown> {
-	if (!isRecord(blob.interface)) return blob;
-	const ui: Record<string, unknown> = { ...blob.interface };
-	let changed = false;
-	for (const [key, message] of Object.entries(USER_ONLY_INTERFACE_KEYS)) {
-		if (!Object.hasOwn(ui, key)) continue;
-		delete ui[key];
-		changed = true;
-		issues.push({ origin, path: `interface.${key}`, message });
-	}
-	return changed ? { ...blob, interface: ui } : blob;
-}
-
-function stripProjectStore(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-): Record<string, unknown> {
-	if (!Object.hasOwn(blob, "store")) return blob;
-	const { store, ...cleaned } = blob;
-	if (!isRecord(store)) {
-		issues.push({
-			origin,
-			path: "store",
-			message: "store backend, roots and placement are set only in user settings; project value ignored",
-		});
-		return cleaned;
-	}
-	const kept: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(store)) {
-		if (key === "projectId" && origin === "project") kept[key] = value;
-		else if (key === "projectId") {
-			issues.push({
-				origin,
-				path: "store.projectId",
-				message: STORE_PROJECT_ID_USER_MESSAGE,
-			});
-		} else {
-			issues.push({
-				origin,
-				path: `store.${key}`,
-				message: "store backend, roots and placement are set only in user settings; project value ignored",
-			});
-		}
-	}
-	return Object.keys(kept).length > 0 ? { ...cleaned, store: kept } : cleaned;
-}
-
-function stripProjectSession(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-): Record<string, unknown> {
-	if (!Object.hasOwn(blob, "session")) return blob;
-	const { session, ...cleaned } = blob;
-	if (!isRecord(session)) {
-		issues.push({
-			origin,
-			path: "session",
-			message: "session.attach is set only in user settings; project value ignored",
-		});
-		return cleaned;
-	}
-	if (!Object.hasOwn(session, "attach")) return blob;
-	issues.push({
-		origin,
-		path: "session.attach",
-		message: "session.attach is set only in user settings; project value ignored",
-	});
-	const nextSession = { ...session };
-	delete nextSession.attach;
-	return Object.keys(nextSession).length > 0 ? { ...cleaned, session: nextSession } : cleaned;
-}
-
-function stripProjectWindow(
-	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
-	issues: SettingsLayerIssue[],
-): Record<string, unknown> {
-	if (!Object.hasOwn(blob, "window")) return blob;
-	const { window: win, ...cleaned } = blob;
-	if (!isRecord(win)) {
-		issues.push({
-			origin,
-			path: "window",
-			message: "window.restoreOnLaunch is set only in user settings; project value ignored",
-		});
-		return cleaned;
-	}
-	if (!Object.hasOwn(win, "restoreOnLaunch")) return blob;
-	issues.push({
-		origin,
-		path: "window.restoreOnLaunch",
-		message: "window.restoreOnLaunch is set only in user settings; project value ignored",
-	});
-	const nextWindow = { ...win };
-	delete nextWindow.restoreOnLaunch;
-	return Object.keys(nextWindow).length > 0 ? { ...cleaned, window: nextWindow } : cleaned;
-}
-
 /** The user layer without `store.projectId`, which only a project's tracked file sets; reported when present. */
 function stripUserStoreProjectId(layer: RawLayer, issues: SettingsLayerIssue[]): RawLayer {
 	if (userStoreProjectIdIssue(layer.blob) === null || layer.blob === undefined) return layer;
@@ -1343,41 +436,30 @@ function isLooseningProjectPricing(pricing: unknown): boolean {
 	return !Object.values(pricing).some((value) => typeof value === "number" && Number.isFinite(value) && value > 0);
 }
 
-function stripProjectFunding(
+function stripProjectPricing(
 	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
 	issues: SettingsLayerIssue[],
 ): Record<string, unknown> {
-	const reject = (path: string) =>
-		issues.push({ origin, path, message: "funding is set only in user settings; project value ignored" });
-	const cleaned = { ...blob };
-	if (Object.hasOwn(blob, "funding")) {
-		reject("funding");
-		delete cleaned.funding;
-	}
-	if (Array.isArray(blob.connections)) {
-		cleaned.connections = blob.connections.map((entry, index) => {
-			if (!isRecord(entry)) return entry;
-			const hasFunding = Object.hasOwn(entry, "funding");
-			const stripPricing = Object.hasOwn(entry, "pricing") && isLooseningProjectPricing(entry.pricing);
-			if (!hasFunding && !stripPricing) return entry;
-			const connection = { ...entry };
-			if (hasFunding) {
-				reject(`connections[${index}].funding`);
-				delete connection.funding;
-			}
-			if (stripPricing) {
-				issues.push({
-					origin,
-					path: `connections[${index}].pricing`,
-					message: "free or zero connection pricing is set only in user settings; project value ignored",
-				});
-				delete connection.pricing;
-			}
-			return connection;
+	if (!Array.isArray(blob.connections)) return blob;
+	const connections = blob.connections.map((entry, index) => {
+		if (!isRecord(entry) || !Object.hasOwn(entry, "pricing") || !isLooseningProjectPricing(entry.pricing)) return entry;
+		issues.push({
+			origin,
+			path: `connections[${index}].pricing`,
+			message: "free or zero connection pricing is set only in user settings",
 		});
-	}
-	return cleaned;
+		const { pricing: _ignored, ...connection } = entry;
+		return connection;
+	});
+	return { ...blob, connections };
+}
+
+/** `safety.confine` of a project layer with every entry `below` it: a project confines more and never releases one. */
+function addProjectConfine(blob: Record<string, unknown>, below: unknown): Record<string, unknown> {
+	if (!isRecord(blob.safety) || !Array.isArray(blob.safety.confine)) return blob;
+	const confine = [...new Set([...(Array.isArray(below) ? below : []), ...blob.safety.confine])];
+	return { ...blob, safety: { ...blob.safety, confine } };
 }
 
 /**
@@ -1461,62 +543,28 @@ function captureProjectLayerSurface(cwd: string): CapturedProjectSurface {
 	return { projectFile, localFile, snapshot };
 }
 
-function stripProjectLayer(
+/** One project file's settings without what a project may not set; `below` is the layer under it. */
+function cleanProjectLayer(
 	blob: Record<string, unknown>,
-	origin: SettingsOrigin,
+	origin: "project" | "project.local",
 	issues: SettingsLayerIssue[],
 	userBlob: Record<string, unknown> | undefined,
-	operatorLevel: AutonomyLevel,
-	inheritedConfine?: ReadonlyArray<unknown>,
+	below: Record<string, unknown> | undefined = userBlob,
 ): Record<string, unknown> {
-	return stripProjectLimits(
-		stripProjectTelemetry(
-			stripProjectWidening(
-				stripProjectOperatorSafety(
-					stripProjectRuntimeTrust(
-						stripProjectAutonomy(
-							stripProjectFunding(
-								stripProjectJudgeRoutes(
-									stripProjectUserInterface(
-										stripProjectWindow(
-											stripProjectSession(stripProjectStore(blob, origin, issues), origin, issues),
-											origin,
-											issues,
-										),
-										origin,
-										issues,
-									),
-									origin,
-									issues,
-									userBlob,
-								),
-								origin,
-								issues,
-							),
-							origin,
-							issues,
-							operatorLevel,
-						),
-						origin,
-						issues,
-					),
-					origin,
-					issues,
-					userBlob,
-					inheritedConfine,
-				),
-				origin,
-				issues,
-				userBlob,
-			),
-			origin,
-			issues,
-			userBlob,
-		),
-		origin,
-		issues,
-		userBlob,
+	const ruled = applyProjectRules(blob, origin, userBlob, (path, message) => issues.push({ origin, path, message }));
+	const priced = stripProjectPricing(stripProjectJudgeRoutes(ruled, origin, issues, userBlob), origin, issues);
+	const confined = addProjectConfine(
+		priced,
+		getAtPath(below, "safety.confine") ?? getAtPath(userBlob, "safety.confine"),
 	);
+	return stripCredentials(confined, origin, "", issues) as Record<string, unknown>;
+}
+
+/** Refuse a draft of the project's tracked file that its reader would ignore a part of. */
+export function assertProjectSettingsApply(draft: Record<string, unknown>, user: Record<string, unknown>): void {
+	const issues: SettingsLayerIssue[] = [];
+	cleanProjectLayer(draft, "project", issues, user);
+	if (issues[0]) throw new Error(`${issues[0].path}: ${issues[0].message}`);
 }
 
 function prepareProjectLayers(
@@ -1526,47 +574,27 @@ function prepareProjectLayers(
 	captured?: CapturedProjectSurface,
 ): PreparedLayers {
 	if (cwd === null) return NO_PROJECT_LAYERS;
-	const operatorLevel = userAutonomy(userBlob);
 	const { projectFile, localFile, snapshot } = captured ?? captureProjectLayerSurface(cwd);
 	const readProjectLayer = (
-		origin: SettingsOrigin,
+		origin: "project" | "project.local",
 		path: string,
 		file: ProjectSurfaceFile | undefined,
-		inheritedConfine?: ReadonlyArray<unknown>,
+		below?: Record<string, unknown>,
 	): RawLayer => {
 		if (file?.error !== undefined) issues.push({ origin, path, message: file.error, kind: "unreadable" });
 		if (file?.text === null || file === undefined) return { origin, path, blob: undefined };
 		const raw = readRawLayer(origin, path, issues, file.text);
-		const blob =
-			raw.blob === undefined
-				? undefined
-				: stripProjectLayer(raw.blob, origin, issues, userBlob, operatorLevel, inheritedConfine);
+		const refused: SettingsLayerIssue[] = [];
+		const blob = raw.blob === undefined ? undefined : cleanProjectLayer(raw.blob, origin, refused, userBlob, below);
+		issues.push(...refused.map((issue) => ({ ...issue, message: `${issue.message}; project value ignored` })));
 		if (snapshot.verdict !== "trusted") {
 			issues.push({ origin, path, message: projectSurfaceTrustNotice(snapshot, file.path) });
 			return { origin, path, blob: undefined };
 		}
 		return { ...raw, blob };
 	};
-	const projectRaw = readProjectLayer("project", projectFile, snapshot.files[0]);
-	const projectConfine =
-		isRecord(projectRaw.blob?.safety) && Array.isArray(projectRaw.blob.safety.confine)
-			? projectRaw.blob.safety.confine
-			: undefined;
-	const localRaw = readProjectLayer("project.local", localFile, snapshot.files[1], projectConfine);
-	const project: RawLayer = {
-		...projectRaw,
-		blob:
-			projectRaw.blob === undefined
-				? undefined
-				: (stripCredentials(projectRaw.blob, "project", "", issues) as Record<string, unknown>),
-	};
-	const local: RawLayer = {
-		...localRaw,
-		blob:
-			localRaw.blob === undefined
-				? undefined
-				: (stripCredentials(localRaw.blob, "project.local", "", issues) as Record<string, unknown>),
-	};
+	const project = readProjectLayer("project", projectFile, snapshot.files[0]);
+	const local = readProjectLayer("project.local", localFile, snapshot.files[1], project.blob);
 	for (const { origin, text } of [project, local]) {
 		const unplaced = issues.filter((issue) => issue.origin === origin && issue.kind === undefined);
 		const locate = text === undefined || unplaced.length === 0 ? null : createYamlLineLocator(text);
@@ -2199,24 +1227,14 @@ export function updateProjectLocalSettings(
 		const user = readRawLayer("user", settingsPath(), userIssues);
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
-		const projectConfine =
-			isRecord(prepared.project.blob?.safety) && Array.isArray(prepared.project.blob.safety.confine)
-				? prepared.project.blob.safety.confine
-				: undefined;
 		const candidateIssues: SettingsLayerIssue[] = [];
-		const strippedLocal = stripCredentials(
-			stripProjectLayer(
-				saved as Record<string, unknown>,
-				"project.local",
-				candidateIssues,
-				user.blob,
-				userAutonomy(user.blob),
-				projectConfine,
-			),
+		const strippedLocal = cleanProjectLayer(
+			saved as Record<string, unknown>,
 			"project.local",
-			"",
 			candidateIssues,
-		) as Record<string, unknown>;
+			user.blob,
+			prepared.project.blob,
+		);
 		if (candidateIssues.length > 0) throw new SettingsChangeError(candidateIssues);
 		stackIssues.push(...userIssues);
 		const final = validateLayerStack(

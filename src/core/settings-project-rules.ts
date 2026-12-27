@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * What a project's settings files may do, read from the `project`, `strictness`, `limitless` and `userKeys` facts of
+ * the schema. A repository may ask for more care than the user's own settings and never for less, and it cannot
+ * describe the user's machine, money or consent (R2-safety-secrets-19).
+ */
+
+import { STORE_PROJECT_ID_USER_MESSAGE } from "./config.js";
+import { getAtPath } from "./session-routing.js";
+import { describe } from "./settings-issues.js";
+import {
+	type ProjectRule,
+	SETTINGS_SCHEMA,
+	type SettingsLeafNode,
+	type SettingsMapNode,
+	type SettingsNode,
+	settingsLeaf,
+	settingsProjectRule,
+} from "./settings-schema.js";
+import { checkSetting } from "./settings-validate.js";
+import { isRecord } from "./type-guards.js";
+
+/** How loose a value is among those its setting takes; a higher rank is looser. */
+function looseness({ strictness, limitless }: SettingsLeafNode, value: unknown): number {
+	if (Array.isArray(strictness)) {
+		// `deny` and `fail` share a step, so a step is a value or a list of them.
+		const step = strictness.findIndex((values) => values === value || (Array.isArray(values) && values.includes(value)));
+		return step < 0 ? Number.POSITIVE_INFINITY : step;
+	}
+	const size = value === limitless ? Number.POSITIVE_INFINITY : typeof value === "number" ? value : 0;
+	return strictness === "more" ? -size : size;
+}
+
+/** Whether `next` is looser than `current` for a setting whose values have an order. */
+export function looserThan(path: string, current: unknown, next: unknown): boolean {
+	const leaf = settingsLeaf(path);
+	const rule = settingsProjectRule(path);
+	if (leaf === undefined || (leaf.strictness === undefined && rule !== "stricter")) return false;
+	// A value the setting does not take is no stricter than any it does.
+	if (checkSetting(leaf, path, next ?? null).problem !== undefined) return true;
+	if (leaf.strictness === "fewer")
+		return Array.isArray(next) && next.some((entry) => !(Array.isArray(current) && current.includes(entry)));
+	return looseness(leaf, next ?? null) > looseness(leaf, current ?? null);
+}
+
+/** Whether a rule covers anything under `node`; a value of the wrong type where none does is the validator's to report. */
+function hasRule(node: SettingsNode): boolean {
+	if (node.project !== undefined) return true;
+	return "fields" in node ? Object.values(node.fields).some(hasRule) : node.userKeys !== undefined;
+}
+
+type Refuse = (path: string, message: string) => void;
+
+/** `blob`, one project file, without what the schema's rules refuse; each refused value is reported once. */
+export function applyProjectRules(
+	blob: Record<string, unknown>,
+	origin: "project" | "project.local",
+	user: Record<string, unknown> | undefined,
+	refuse: Refuse,
+): Record<string, unknown> {
+	const keepLeaf = (leaf: SettingsLeafNode, path: string, value: unknown, rule: ProjectRule | undefined): unknown => {
+		if (leaf.userKeys !== undefined && Array.isArray(value)) return value.map(entryWithout(leaf.userKeys, path, refuse));
+		if (rule === undefined) return value;
+		const { parsed, problem } = checkSetting(leaf, path, value);
+		// Left in, it would put the default in place of the user's value. A list with one bad entry keeps the others.
+		if (problem !== undefined && parsed === null) return void refuse(path, problem);
+		if (rule === "any" || rule === "tracked") return value;
+		if (rule === "strictest") {
+			if (looseness(leaf, parsed) === 0) return value;
+			return void refuse(path, `a project may only set this to ${describe((leaf.strictness as readonly unknown[])[0])}`);
+		}
+		const own = checkSetting(leaf, path, getAtPath(user, path) ?? leaf.default ?? null);
+		if (own.problem !== undefined)
+			return void refuse(path, "your own setting is not valid, so nothing counts as tighter");
+		if (parsed === leaf.limitless) return void refuse(path, "a project may not turn a limit off");
+		if (!looserThan(path, own.parsed, parsed)) return value;
+		return void refuse(path, `a project may only tighten your own setting, which is ${describe(own.parsed)}`);
+	};
+	const keepMap = (node: SettingsMapNode, path: string, value: unknown, inherited?: ProjectRule): unknown => {
+		if (!isRecord(value)) {
+			if (inherited === undefined && !hasRule(node)) return value;
+			return void refuse(path, `expected a map, got ${describe(value)}`);
+		}
+		const kept = { ...value };
+		for (const [key, child] of Object.entries(node.fields)) {
+			if (!Object.hasOwn(value, key)) continue;
+			const at = path ? `${path}.${key}` : key;
+			const rule = child.project ?? inherited;
+			let next: unknown;
+			if (rule === "user") refuse(at, `${key} is set only in user settings`);
+			else if (rule === "tracked" && origin !== "project") refuse(at, STORE_PROJECT_ID_USER_MESSAGE);
+			else next = "fields" in child ? keepMap(child, at, value[key], rule) : keepLeaf(child, at, value[key], rule);
+			if (next === undefined) delete kept[key];
+			else kept[key] = next;
+		}
+		// A map left empty would still claim its settings for the project.
+		return Object.keys(kept).length > 0 || Object.keys(value).length === 0 ? kept : undefined;
+	};
+	return (keepMap(SETTINGS_SCHEMA, "", blob) ?? {}) as Record<string, unknown>;
+}
+
+/** One list entry without the fields only the user sets, such as `trustedUnmediated` on a connection. */
+const entryWithout =
+	(keys: readonly string[], path: string, refuse: Refuse) =>
+	(entry: unknown, index: number): unknown => {
+		if (!isRecord(entry)) return entry;
+		const own = { ...entry };
+		for (const key of keys) {
+			if (!Object.hasOwn(own, key)) continue;
+			refuse(`${path}[${index}].${key}`, `${key} is set only in user settings`);
+			delete own[key];
+		}
+		return own;
+	};

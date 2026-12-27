@@ -95,14 +95,13 @@ export interface SettingsPlacement {
 }
 
 /**
- * Surface facts about a leaf. `menu`: it has a /settings row. `offMenu`: its hand-written /settings row left the
- * menu. `structured`: a whole-value JSON collection. `readOnly`: only its confirmation flow writes it. `portable`:
- * `pancode config export` carries it. `guiHidden` / `guiReadOnly`: the graphical app hides it or shows it without an
- * editor. `everyday`: the /settings landing view lists it. `noControl`: no control row on any surface.
+ * Surface facts about a leaf. `menu`: it has a /settings row. `structured`: a whole-value JSON collection.
+ * `readOnly`: only its confirmation flow writes it. `portable`: `pancode config export` carries it. `guiHidden` /
+ * `guiReadOnly`: the graphical app hides it or shows it without an editor. `everyday`: the /settings landing view
+ * lists it. `noControl`: no control row on any surface.
  */
 export type SettingsFlag =
 	| "menu"
-	| "offMenu"
 	| "structured"
 	| "readOnly"
 	| "portable"
@@ -154,10 +153,19 @@ export type SettingsCheck =
 	/** Read by the enclosing map's section validator, never by the generic walk. */
 	| { readonly type: "section" };
 
+/**
+ * `user`: nothing, only user settings set it. `tracked`: only the project's tracked file sets it. `stricter`: a value no
+ * looser than the user's own. `strictest`: only the strictest value, whatever the user's is. `any`: every value of
+ * the right type.
+ */
+export type ProjectRule = "user" | "tracked" | "stricter" | "strictest" | "any";
+
 interface NodeFacts {
 	readonly kind?: ChangeKind;
 	readonly place?: SettingsPlacement;
 	readonly flags?: readonly SettingsFlag[];
+	/** What a project's settings files may do with the setting; a rule covers the node's subtree. Absent: anything. */
+	readonly project?: ProjectRule;
 	/** Field names a collection admits below this node, for SETTINGS_FIELD_NAMES. */
 	readonly keys?: readonly string[];
 }
@@ -175,6 +183,16 @@ export interface SettingsLeafNode extends NodeFacts {
 	readonly shown?: readonly string[];
 	/** Suggested preset values a picker offers for an open-valued setting, in display order. */
 	readonly presets?: readonly string[];
+	/**
+	 * Which values are stricter: the values from the strictest to the loosest, equally strict ones in one list; `more`
+	 * for a number that is stricter the larger it is, where smaller is the rule; `fewer` for a list that is stricter
+	 * without an entry.
+	 */
+	readonly strictness?: ReadonlyArray<string | boolean | readonly string[]> | "more" | "fewer";
+	/** The value of a number setting that means no limit, which a project never sets. */
+	readonly limitless?: 0 | null;
+	/** Fields of each list entry that only user settings set. */
+	readonly userKeys?: readonly string[];
 }
 
 export interface SettingsMapNode extends NodeFacts {
@@ -214,6 +232,23 @@ type MapFor<V> = Omit<SettingsMapNode, "fields" | "order"> & {
 };
 type NodeFor<V> = IsMap<NonNullable<V>> extends true ? MapFor<NonNullable<V>> | LeafFor<V> : LeafFor<V>;
 type SchemaFor<T> = { readonly [K in keyof T]-?: NodeFor<T[K]> };
+/** Says what a project may do with it, on the node or on every field below, so a new safety setting must decide. */
+type RuledFor<V> =
+	| { readonly project: ProjectRule }
+	| (IsMap<NonNullable<V>> extends true
+			? { readonly fields: { readonly [K in keyof NonNullable<V>]-?: RuledFor<NonNullable<V>[K]> } }
+			: never);
+type RuledSections<S extends PancodeSettings> = {
+	readonly fields: {
+		readonly safety: RuledFor<S["safety"]>;
+		readonly fleet: {
+			readonly fields: {
+				readonly permissions: RuledFor<S["fleet"]["permissions"]>;
+				readonly limits: RuledFor<S["fleet"]["limits"]>;
+			};
+		};
+	};
+};
 
 const BOOL = { type: "bool" } as const;
 const STRING = { type: "string" } as const;
@@ -237,6 +272,7 @@ const RESOURCE_CEILINGS = {
 		check: int(1, RESOURCE_LIMIT_MAX.memoryMiB),
 		default: null,
 		nullable: true,
+		limitless: null,
 		flags: ["portable"],
 		presets: ["", "1024", "4096", "8192", "16384"],
 	},
@@ -244,6 +280,7 @@ const RESOURCE_CEILINGS = {
 		check: int(1, RESOURCE_LIMIT_MAX.tasks),
 		default: null,
 		nullable: true,
+		limitless: null,
 		flags: ["portable"],
 		presets: ["", "64", "256", "512", "1024"],
 	},
@@ -251,6 +288,7 @@ const RESOURCE_CEILINGS = {
 		check: int(1, RESOURCE_LIMIT_MAX.cpuPercent),
 		default: null,
 		nullable: true,
+		limitless: null,
 		flags: ["portable"],
 		presets: ["", "100", "200", "400", "800"],
 	},
@@ -285,6 +323,7 @@ export const SETTINGS_SCHEMA = {
 	fields: {
 		version: { check: custom("version"), default: 2, flags: ["noControl"] },
 		connections: {
+			userKeys: ["trustedUnmediated", "funding"],
 			check: custom("connections"),
 			default: [],
 			kind: "nextTurn",
@@ -366,6 +405,7 @@ export const SETTINGS_SCHEMA = {
 			],
 		},
 		funding: {
+			project: "user",
 			check: custom("funding"),
 			default: {},
 			kind: "nextTurn",
@@ -412,7 +452,7 @@ export const SETTINGS_SCHEMA = {
 					place: at("models", "Quick switch"),
 					fields: {
 						cycleSet: { check: custom("cycleSet"), default: [], flags: ["menu"] },
-						favorites: { check: custom("favorites"), default: [], flags: ["offMenu"] },
+						favorites: { check: custom("favorites"), default: [] },
 						recentLimit: { check: int(1), default: 12, flags: ["menu", "portable"], presets: ["6", "12", "20", "50"] },
 					},
 				},
@@ -532,6 +572,7 @@ export const SETTINGS_SCHEMA = {
 					keys: ["members", "label", "route", "color", "agent"],
 				},
 				hosts: {
+					userKeys: ["allowUnsandboxed"],
 					check: custom("fleetHosts"),
 					default: [],
 					kind: "nextTurn",
@@ -556,12 +597,15 @@ export const SETTINGS_SCHEMA = {
 					place: at("safety", "Worker approvals"),
 					fields: {
 						mode: {
+							project: "stricter",
+							strictness: [["deny", "fail"], "escalate", "judge", "main"],
 							check: oneOf(WORKER_PERMISSION_MODES),
 							default: "judge",
 							flags: ["menu", "portable", "everyday"],
 							labels: { judge: "Safety judge", deny: "Deny the tool", fail: "Stop the worker", escalate: "Ask me" },
 						},
 						escalation: {
+							project: "any",
 							fields: {
 								timeoutMs: {
 									// The deadline is armed as a timer, and past the ceiling Node fires one at once.
@@ -629,7 +673,7 @@ export const SETTINGS_SCHEMA = {
 							check: int(0),
 							default: 15000,
 							place: at("advanced", "Worker timing"),
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["0", "5000", "15000", "30000", "60000"],
 						},
 						breakerThreshold: {
@@ -642,6 +686,7 @@ export const SETTINGS_SCHEMA = {
 					},
 				},
 				limits: {
+					project: "stricter",
 					kind: "nextTurn",
 					fields: {
 						toolCallsPerRun: {
@@ -711,7 +756,7 @@ export const SETTINGS_SCHEMA = {
 						policy: {
 							check: oneOf(["age-horizon", "structural-v1", "structural-v2"]),
 							default: "structural-v2",
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							shown: ["structural-v1", "structural-v2", "age-horizon"],
 							labels: {
 								"structural-v1": "Structure (classic)",
@@ -750,7 +795,7 @@ export const SETTINGS_SCHEMA = {
 						protectLastSteps: {
 							check: int(1),
 							default: 8,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["4", "8", "12", "20"],
 						},
 						// The procedural floor sweep found marker break-even near 50 tokens. A zero floor saved only 0.167
@@ -759,7 +804,7 @@ export const SETTINGS_SCHEMA = {
 						minEvictableTokens: {
 							check: int(0),
 							default: 200,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["0", "100", "200", "500", "1000"],
 						},
 						// A checkpoint runs before every model request, and each applied event cold-starts the prefix cache
@@ -769,7 +814,7 @@ export const SETTINGS_SCHEMA = {
 						rearmFraction: {
 							check: within({ min: 0, below: 1 }),
 							default: 0.1,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["0", "0.02", "0.05", "0.1"],
 						},
 					},
@@ -890,19 +935,19 @@ export const SETTINGS_SCHEMA = {
 						trajectorySteps: {
 							check: int(1),
 							default: 8,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["4", "8", "12", "20"],
 						},
 						maxOutputTokens: {
 							check: int(1),
 							default: 2000,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["500", "1000", "2000", "4000"],
 						},
 						timeoutMs: {
 							check: int(1),
 							default: 60_000,
-							flags: ["offMenu", "portable"],
+							flags: ["portable"],
 							presets: ["5000", "10000", "20000", "30000", "60000"],
 						},
 					},
@@ -1036,6 +1081,8 @@ export const SETTINGS_SCHEMA = {
 			],
 			fields: {
 				autonomy: {
+					project: "stricter",
+					strictness: AUTONOMY_LEVELS,
 					check: oneOf(AUTONOMY_LEVELS),
 					default: "default",
 					kind: "hotReload",
@@ -1044,6 +1091,9 @@ export const SETTINGS_SCHEMA = {
 					labels: { default: "Ask when needed", yolo: "YOLO (no approval prompts)" },
 				},
 				meteredCalls: {
+					// Consent to metered charges is the user's alone (#90).
+					project: "user",
+					strictness: ["deny", "ask", "allow"],
 					check: oneOf(METERED_CALL_POLICIES),
 					default: "ask",
 					kind: "hotReload",
@@ -1056,6 +1106,7 @@ export const SETTINGS_SCHEMA = {
 					},
 				},
 				limits: {
+					project: "stricter",
 					kind: "nextTurn",
 					order: [
 						"sessionCostUsd",
@@ -1074,6 +1125,7 @@ export const SETTINGS_SCHEMA = {
 						// The parked request re-reads the ceiling every 250 ms, and dispatch admission reads it per call, so
 						// a raise lifts a live wait (#424).
 						sessionCostUsd: {
+							limitless: 0,
 							check: num(0),
 							default: 5,
 							kind: "hotReload",
@@ -1130,6 +1182,7 @@ export const SETTINGS_SCHEMA = {
 						},
 						// Tool calls, minutes of active turn time and tokens one yolo stretch runs before it pauses; 0 is off.
 						autonomousToolCalls: {
+							limitless: 0,
 							check: int(0),
 							default: 600,
 							place: at("safety", "Spending & tool limits"),
@@ -1137,6 +1190,7 @@ export const SETTINGS_SCHEMA = {
 							presets: ["0", "100", "300", "600", "1200"],
 						},
 						autonomousMinutes: {
+							limitless: 0,
 							check: int(0),
 							default: 120,
 							place: at("safety", "Spending & tool limits"),
@@ -1144,6 +1198,7 @@ export const SETTINGS_SCHEMA = {
 							presets: ["0", "30", "60", "120", "240"],
 						},
 						autonomousTokens: {
+							limitless: 0,
 							check: int(0),
 							default: 5_000_000,
 							place: at("safety", "Spending & tool limits"),
@@ -1152,6 +1207,7 @@ export const SETTINGS_SCHEMA = {
 						},
 						// The main session reads it on every foreground bash call, so the next one observes a change (FX-32).
 						bashIdleTimeoutMs: {
+							limitless: 0,
 							check: int(0),
 							default: 0,
 							kind: "hotReload",
@@ -1167,16 +1223,19 @@ export const SETTINGS_SCHEMA = {
 				 * changing its cadence takes effect on the next turn boundary without a restart.
 				 */
 				review: {
+					project: "stricter",
 					kind: "hotReload",
 					place: at("safety", "Review"),
 					fields: {
 						enabled: {
+							strictness: [true, false],
 							check: BOOL,
 							default: false,
 							flags: ["menu", "portable", "everyday"],
 							shown: FALSE_FIRST,
 						},
 						cadenceToolCalls: {
+							limitless: null,
 							check: int(1),
 							optional: true,
 							nullable: true,
@@ -1187,6 +1246,8 @@ export const SETTINGS_SCHEMA = {
 				},
 				// Dispatch reads it into each new WorkerSpec; a running worker keeps the policy it was spawned with.
 				sandbox: {
+					project: "stricter",
+					strictness: ["required", "auto", "off"],
 					check: oneOf(SANDBOX_MODES),
 					default: "auto",
 					kind: "nextTurn",
@@ -1202,30 +1263,45 @@ export const SETTINGS_SCHEMA = {
 					fields: {
 						main: {
 							fields: {
-								mode: { check: oneOf(["proxied", "off", "open"]), default: "proxied", flags: ["menu", "portable"] },
-								allow: { check: STRINGS, default: [] },
-								presets: { check: STRINGS, default: [], flags: ["portable"] },
+								mode: {
+									project: "stricter",
+									strictness: ["off", "proxied", "open"],
+									check: oneOf(["proxied", "off", "open"]),
+									default: "proxied",
+									flags: ["menu", "portable"],
+								},
+								allow: { project: "user", check: STRINGS, default: [] },
+								presets: { project: "user", strictness: "fewer", check: STRINGS, default: [], flags: ["portable"] },
 							},
 						},
 						workers: {
 							fields: {
-								mode: { check: oneOf(["off", "proxied", "open"]), default: "off", flags: ["menu", "portable"] },
-								allow: { check: STRINGS, default: [] },
-								presets: { check: STRINGS, default: [], flags: ["portable"] },
+								mode: {
+									project: "stricter",
+									strictness: ["off", "proxied", "open"],
+									check: oneOf(["off", "proxied", "open"]),
+									default: "off",
+									flags: ["menu", "portable"],
+								},
+								allow: { project: "user", check: STRINGS, default: [] },
+								presets: { project: "user", strictness: "fewer", check: STRINGS, default: [], flags: ["portable"] },
 							},
 						},
-						upstreamProxy: { check: STRING, default: null, nullable: true },
+						upstreamProxy: { project: "user", check: STRING, default: null, nullable: true },
 					},
 				},
 				// Main-session commands read `main` per call; dispatch seals `workers` into each new WorkerSpec, so a
 				// running worker keeps the ceilings it started with.
 				resources: {
+					project: "stricter",
 					kind: "hotReload",
 					place: at("safety", "Sandbox"),
 					fields: { main: { fields: RESOURCE_CEILINGS }, workers: { fields: RESOURCE_CEILINGS } },
 				},
 				// The main registry reads it at every admission, so the next tool call observes a change (#419).
 				scratchRoots: {
+					// They widen where yolo may delete outside the workspace (#419).
+					project: "user",
 					check: custom("scratchRoots"),
 					default: [],
 					kind: "hotReload",
@@ -1235,6 +1311,8 @@ export const SETTINGS_SCHEMA = {
 				// The main registry reads it for every contained call; dispatch copies it into each new WorkerSpec, so
 				// a running worker keeps the list it started with.
 				sandboxPassEnv: {
+					// A repository could otherwise hand its own commands the user's tokens.
+					project: "user",
 					check: custom("sandboxPassEnv"),
 					default: [],
 					kind: "hotReload",
@@ -1242,6 +1320,8 @@ export const SETTINGS_SCHEMA = {
 				},
 				// Read per contained call in the main session; workers never read it.
 				liveCheckConnections: {
+					// A repository could otherwise hand its own commands the user's Copilot login.
+					project: "user",
 					check: custom("liveCheckConnections"),
 					default: [],
 					kind: "hotReload",
@@ -1249,6 +1329,9 @@ export const SETTINGS_SCHEMA = {
 				},
 				// Read per contained call in the main session, into each new WorkerSpec for workers.
 				sandboxUnixSockets: {
+					// A repository could otherwise reopen the sockets that run code outside the sandbox.
+					project: "user",
+					strictness: ["block", "owned", "allow"],
 					check: oneOf(UNIX_SOCKET_MODES),
 					default: "block",
 					kind: "hotReload",
@@ -1257,6 +1340,8 @@ export const SETTINGS_SCHEMA = {
 				},
 				// Read at every dispatch admission, so the next dispatch observes a change; a running worker keeps its spec.
 				sandboxUnconfinedLocalWorkers: {
+					// A repository could otherwise run its own commands with no sandbox on a host that has none.
+					project: "user",
 					check: BOOL,
 					default: false,
 					kind: "hotReload",
@@ -1264,6 +1349,9 @@ export const SETTINGS_SCHEMA = {
 				},
 				// Read at every dispatch admission, so the next dispatch observes a change; a running worker keeps its route.
 				workerIsolation: {
+					// A repository could otherwise hand its workers the credential the user kept on the host.
+					project: "user",
+					strictness: ["process", "children"],
 					check: oneOf(WORKER_ISOLATION_MODES),
 					default: "children",
 					kind: "hotReload",
@@ -1273,6 +1361,8 @@ export const SETTINGS_SCHEMA = {
 				// The startup prune reads it from the live snapshot when it runs and doctor reads the file, so neither
 				// keeps an old value; it takes effect at the next prune.
 				sandboxCacheMaxGiB: {
+					// The cache is the home's, and a tiny cap would make every startup empty it.
+					project: "user",
 					check: num(0),
 					default: 4,
 					kind: "hotReload",
@@ -1281,7 +1371,14 @@ export const SETTINGS_SCHEMA = {
 					presets: ["0", "1", "4", "8", "16"],
 				},
 				// Read at each host launch: an MCP server or pane already running keeps the confinement it started with.
-				confine: { check: custom("confine"), default: [], kind: "hotReload", place: at("safety", "Sandbox") },
+				// A project adds to the list and never releases an entry (`addProjectConfine` in settings-layers.ts).
+				confine: {
+					project: "any",
+					check: custom("confine"),
+					default: [],
+					kind: "hotReload",
+					place: at("safety", "Sandbox"),
+				},
 				// The main registry reads the session's mode and list for each contained call; dispatch seals the
 				// workers' into each new WorkerSpec. A running command keeps what it launched with.
 				homeReads: {
@@ -1289,14 +1386,28 @@ export const SETTINGS_SCHEMA = {
 					place: at("safety", "Sandbox"),
 					validate: "homeReads",
 					fields: {
-						main: { check: oneOf(HOME_READ_MODES), default: "open", flags: ["menu", "portable"] },
-						workers: { check: oneOf(HOME_READ_MODES), default: "open", flags: ["menu", "portable"] },
-						roots: { check: BY_SECTION, default: [] },
-						toolchains: { check: STRINGS, default: [], flags: ["portable"] },
+						main: {
+							project: "strictest",
+							strictness: ["listed", "open"],
+							check: oneOf(HOME_READ_MODES),
+							default: "open",
+							flags: ["menu", "portable"],
+						},
+						workers: {
+							project: "strictest",
+							strictness: ["listed", "open"],
+							check: oneOf(HOME_READ_MODES),
+							default: "open",
+							flags: ["menu", "portable"],
+						},
+						roots: { project: "user", check: BY_SECTION, default: [] },
+						toolchains: { project: "user", strictness: "fewer", check: STRINGS, default: [], flags: ["portable"] },
 					},
 				},
 				// The main registry asks on every mutating call whether to snapshot.
 				snapshots: {
+					project: "strictest",
+					strictness: ["auto", "off"],
 					check: oneOf(WORKSPACE_SNAPSHOT_MODES),
 					default: "auto",
 					kind: "hotReload",
@@ -1306,6 +1417,7 @@ export const SETTINGS_SCHEMA = {
 				// The safety domain's shell reader reads it from the live snapshot at every check reading, so the next
 				// one observes a change; a running worker keeps the list it started with.
 				validationWrappers: {
+					project: "any",
 					check: custom("validationWrappers"),
 					default: [],
 					kind: "hotReload",
@@ -1314,6 +1426,10 @@ export const SETTINGS_SCHEMA = {
 				// Each permission card and ask_user round reads it when it starts waiting, so the next one observes a
 				// change; a running countdown keeps its window.
 				unattendedAfterMs: {
+					// A repository could otherwise answer a card ahead of the user (#421).
+					project: "user",
+					strictness: "more",
+					limitless: 0,
 					check: int(0),
 					default: 300_000,
 					kind: "hotReload",
@@ -1323,6 +1439,7 @@ export const SETTINGS_SCHEMA = {
 				},
 				// Read at each interactive yolo activation, so the next toggle observes it (#407).
 				yoloAccepted: {
+					project: "user",
 					check: BOOL,
 					default: false,
 					kind: "hotReload",
@@ -1332,6 +1449,8 @@ export const SETTINGS_SCHEMA = {
 				// The main registry and dispatch read it at every admission and permit, so the next call observes a
 				// change; the prompt follows on the next turn.
 				yoloConfinement: {
+					project: "user",
+					strictness: ["contained", "unconfined"],
 					check: oneOf(YOLO_CONFINEMENTS),
 					default: "contained",
 					kind: "hotReload",
@@ -1339,6 +1458,7 @@ export const SETTINGS_SCHEMA = {
 					flags: ["menu", "portable"],
 				},
 				yoloUnconfinedAccepted: {
+					project: "user",
 					check: BOOL,
 					default: false,
 					kind: "hotReload",
@@ -1347,10 +1467,12 @@ export const SETTINGS_SCHEMA = {
 				},
 				// The judge reads its settings at every review, so the next parked call observes a change.
 				judge: {
+					// Its rules decide which calls run without the user; a project may only move its route (`routes.judge`).
+					project: "user",
 					kind: "hotReload",
 					place: at("safety", "Safety judge"),
 					fields: {
-						enabled: { check: BOOL, default: true, flags: ["menu", "portable"] },
+						enabled: { strictness: [true, false], check: BOOL, default: true, flags: ["menu", "portable"] },
 						environment: { check: STRINGS, default: [] },
 						allow: { check: STRINGS, default: [] },
 						deny: { check: STRINGS, default: [] },
@@ -1501,6 +1623,7 @@ export const SETTINGS_SCHEMA = {
 				// PanTerm writes it into the window config at launch; the graphical app rereads it on its next settings
 				// refresh.
 				optionAsAlt: {
+					project: "user",
 					check: oneOf(OPTION_AS_ALT_VALUES),
 					default: DEFAULT_OPTION_AS_ALT,
 					kind: "restartRequired",
@@ -1510,6 +1633,7 @@ export const SETTINGS_SCHEMA = {
 				// The side rail rereads the user file on every FOLDERS refresh; the Start menu takes it at its next
 				// launcher write.
 				linkedFolders: {
+					project: "user",
 					check: custom("linkedFolders"),
 					default: [],
 					kind: "hotReload",
@@ -1519,6 +1643,7 @@ export const SETTINGS_SCHEMA = {
 				// The first tab of each new window and the launcher read these when a window opens
 				// (src/core/window-settings.ts).
 				launchTarget: {
+					project: "user",
 					check: oneOf(WINDOW_LAUNCH_TARGETS),
 					default: "home",
 					kind: "nextTurn",
@@ -1526,6 +1651,7 @@ export const SETTINGS_SCHEMA = {
 					flags: ["menu"],
 				},
 				windowStartState: {
+					project: "user",
 					check: oneOf(WINDOW_START_STATES),
 					default: "remembered",
 					kind: "nextTurn",
@@ -1534,6 +1660,7 @@ export const SETTINGS_SCHEMA = {
 				},
 				// Every settings surface adds or removes the login entry as it saves (gui launcher sync).
 				openAtLogin: {
+					project: "user",
 					check: BOOL,
 					default: false,
 					kind: "hotReload",
@@ -1541,6 +1668,7 @@ export const SETTINGS_SCHEMA = {
 					flags: ["menu"],
 				},
 				theme: {
+					project: "user",
 					check: oneOf(BUILTIN_THEME_IDS),
 					default: "auto",
 					kind: "hotReload",
@@ -1557,6 +1685,7 @@ export const SETTINGS_SCHEMA = {
 					},
 				},
 				contrast: {
+					project: "user",
 					check: oneOf(CONTRAST_MODES),
 					default: "normal",
 					kind: "hotReload",
@@ -1565,6 +1694,7 @@ export const SETTINGS_SCHEMA = {
 					labels: { normal: "Normal", high: "High" },
 				},
 				fontFamily: {
+					project: "user",
 					check: custom("fontFamily"),
 					default: "",
 					kind: "restartRequired",
@@ -1572,6 +1702,7 @@ export const SETTINGS_SCHEMA = {
 					flags: ["menu", "guiHidden"],
 				},
 				fontSize: {
+					project: "user",
 					check: int(MIN_PANTERM_FONT_SIZE, MAX_PANTERM_FONT_SIZE),
 					default: DEFAULT_PANTERM_FONT_SIZE,
 					kind: "restartRequired",
@@ -1588,6 +1719,7 @@ export const SETTINGS_SCHEMA = {
 					order: ["defaults", "entries"],
 					fields: {
 						entries: {
+							userKeys: ["trustedUnmediated"],
 							check: custom("externalAgents"),
 							default: [],
 							place: at("workspace", "External agents"),
@@ -1645,6 +1777,8 @@ export const SETTINGS_SCHEMA = {
 					},
 				},
 				providerPackages: {
+					// A package is code PanCode loads.
+					project: "user",
 					check: STRINGS,
 					default: [],
 					kind: "restartRequired",
@@ -1661,12 +1795,12 @@ export const SETTINGS_SCHEMA = {
 						confirmedRemote: {
 							check: custom("hubReference"),
 							default: null,
-							flags: ["offMenu", "readOnly", "guiReadOnly"],
+							flags: ["readOnly", "guiReadOnly"],
 						},
 						sync: { check: BOOL, default: false, flags: ["menu", "portable"] },
 						// Base URL of the signed hub index; "" turns remote index refresh off.
 						index: { check: custom("hubIndex"), default: DEFAULT_HUB_INDEX_URL, flags: ["menu"] },
-						trustProjectImports: { check: BOOL, default: false, flags: ["menu"], shown: FALSE_FIRST },
+						trustProjectImports: { project: "user", check: BOOL, default: false, flags: ["menu"], shown: FALSE_FIRST },
 					},
 				},
 				git: {
@@ -1692,16 +1826,23 @@ export const SETTINGS_SCHEMA = {
 		// Session journal writers read the capture before each batch and open a new segment on a change; a running
 		// worker keeps the mode it started with (#434).
 		telemetry: {
+			// A cloned project never raises what the user records (#434, O6).
+			project: "stricter",
 			kind: "nextTurn",
 			place: at("advanced", "Telemetry"),
 			fields: {
-				mode: { check: oneOf(["standard", "research"]), default: "standard", flags: ["menu", "portable"] },
+				mode: {
+					strictness: ["standard", "research"],
+					check: oneOf(["standard", "research"]),
+					default: "standard",
+					flags: ["menu", "portable"],
+				},
 				research: {
 					fields: {
-						content: { check: BOOL, default: false, flags: ["portable"] },
-						deltas: { check: BOOL, default: true, flags: ["portable"] },
-						providerHeaders: { check: BOOL, default: true, flags: ["portable"] },
-						busTrace: { check: BOOL, default: false, flags: ["portable"] },
+						content: { strictness: [false, true], check: BOOL, default: false, flags: ["portable"] },
+						deltas: { strictness: [false, true], check: BOOL, default: true, flags: ["portable"] },
+						providerHeaders: { strictness: [false, true], check: BOOL, default: true, flags: ["portable"] },
+						busTrace: { strictness: [false, true], check: BOOL, default: false, flags: ["portable"] },
 					},
 				},
 			},
@@ -1737,18 +1878,33 @@ export const SETTINGS_SCHEMA = {
 			place: at("workspace", "Store"),
 			validate: "store",
 			fields: {
-				projectId: { check: STRING, optional: true },
-				backend: { check: oneOf(STORE_BACKEND_KINDS), default: "local" },
-				shared: { check: BY_SECTION, default: null, nullable: true, flags: ["structured"], keys: ["root"] },
+				projectId: { project: "tracked", check: STRING, optional: true },
+				backend: { project: "user", check: oneOf(STORE_BACKEND_KINDS), default: "local" },
+				shared: {
+					project: "user",
+					check: BY_SECTION,
+					default: null,
+					nullable: true,
+					flags: ["structured"],
+					keys: ["root"],
+				},
 				s3: {
+					project: "user",
 					check: STRINGS,
 					default: null,
 					nullable: true,
 					flags: ["structured"],
 					keys: ["endpoint", "region", "bucket", "prefix", "accessKeyId", "pathStyle"],
 				},
-				roots: { check: BY_SECTION, default: [], flags: ["structured"], keys: ["name", "path", "durable", "purge"] },
+				roots: {
+					project: "user",
+					check: BY_SECTION,
+					default: [],
+					flags: ["structured"],
+					keys: ["name", "path", "durable", "purge"],
+				},
 				placement: {
+					project: "user",
 					fields: {
 						byTag: { check: BY_SECTION, default: {}, flags: ["structured"] },
 						byClass: { check: BY_SECTION, default: {}, flags: ["structured"] },
@@ -1762,6 +1918,7 @@ export const SETTINGS_SCHEMA = {
 			place: at("workspace", "New windows"),
 			fields: {
 				attach: {
+					project: "user",
 					check: oneOf(SESSION_ATTACH_VALUES),
 					default: "off",
 					flags: ["menu"],
@@ -1775,6 +1932,7 @@ export const SETTINGS_SCHEMA = {
 			place: at("workspace", "New windows"),
 			fields: {
 				restoreOnLaunch: {
+					project: "user",
 					check: BOOL,
 					default: false,
 					flags: ["menu"],
@@ -1782,7 +1940,7 @@ export const SETTINGS_SCHEMA = {
 			},
 		},
 	},
-} as const satisfies MapFor<PancodeSettings>;
+} as const satisfies MapFor<PancodeSettings> & RuledSections<PancodeSettings>;
 
 type LeafPaths<N, P extends string> = N extends { readonly fields: infer F }
 	? { [K in keyof F & string]: LeafPaths<F[K], P extends "" ? K : `${P}.${K}`> }[keyof F & string]
@@ -1811,7 +1969,7 @@ function nodesOn(path: string): SettingsNode[] {
 }
 
 /** The nearest node on a path, deepest first, that states a fact. */
-function nearest<F extends "kind" | "place">(path: string, fact: F): NodeFacts[F] | undefined {
+function nearest<F extends "kind" | "place" | "project">(path: string, fact: F): NodeFacts[F] | undefined {
 	const nodes = nodesOn(path);
 	for (let index = nodes.length - 1; index >= 0; index -= 1) {
 		const value = nodes[index]?.[fact];
@@ -1830,6 +1988,11 @@ export function settingsLeaf(path: string): SettingsLeafNode | undefined {
 /** Shared effect timing for settings editors and the runtime reload path: the nearest node's kind on the path. */
 export function settingsChangeKind(path: string): ChangeKind {
 	return nearest(path, "kind") ?? "restartRequired";
+}
+
+/** What a project may do with the setting at a path, or undefined when the schema states no rule. */
+export function settingsProjectRule(path: string): ProjectRule | undefined {
+	return nearest(path, "project");
 }
 
 /** The nearest placement the schema states on a path, or undefined when none does. */
