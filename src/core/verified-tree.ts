@@ -80,6 +80,9 @@ function verifiedTrees(): Map<string, Verified> {
 	return verified;
 }
 
+/** Whether no verdict was left for this process, nor reached yet: the next listing reads every tree in one go. */
+export const nothingVerified = (): boolean => verifiedTrees().size === 0;
+
 /** Leave this process's verdicts for the next start, if it reached one the file lacks. */
 export function keepVerifiedPackages(): void {
 	if (!unsaved || !verified || !keptUnder) return;

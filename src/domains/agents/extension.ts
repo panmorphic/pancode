@@ -3,8 +3,15 @@
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { registerKnownAgentsSource } from "../../core/settings-validate-sections.js";
+import { runInOwnTurn } from "../../core/timers.js";
+import { nothingVerified } from "../../core/verified-tree.js";
 import { assertAgentIdNamespace } from "../config/agent-namespace.js";
-import { pluginSnapshotFor, withPluginDiscoveryPass } from "../plugins/index.js";
+import {
+	listInstalledPlugins,
+	pluginSnapshotFor,
+	readPluginInstallState,
+	withPluginDiscoveryPass,
+} from "../plugins/index.js";
 import type { AgentsContract } from "./contract.js";
 import type { AgentRecipe } from "./recipe.js";
 import { discoverAgentRecipes, type SkillCatalogLoader } from "./registry.js";
@@ -50,6 +57,12 @@ export function createAgentsBundle(
 	let unsubscribeConfigChange: (() => void) | null = null;
 	const extension: DomainExtension = {
 		async start() {
+			// Hashing every plugin in the discovery's one block held the keys for 139 ms; here each has a loop turn, and the
+			// discovery then compares stamps.
+			if (nothingVerified())
+				for (const scope of ["user", "project"] as const)
+					for (const id of Object.keys(readPluginInstallState(scope).state.installed))
+						await runInOwnTurn(() => listInstalledPlugins(process.cwd(), { scope, id }));
 			discover();
 			registerKnownAgentsSource(() => new Set(recipes.map((recipe) => recipe.id)));
 			_context.getContract("config")?.syncKnownAgents?.();
