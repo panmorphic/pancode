@@ -6,7 +6,7 @@ This page describes PanCode 0.9.18, read from its source.
 
 A piece of work handed to another agent is a run. Its role fixes what it owes before it starts. A coder owes a change, or a stated reason for none. A checker owes commands that ran. A reviewer owes a verdict that cites evidence.
 
-PanCode grades each run against facts it observed itself, not against how the reply is worded. One table of rules gives the verdict, the first rule that fails decides it, and every rule's answer is kept with the run. A run that missed what it owed gets one more try, on another model from the same route.
+PanCode grades each run against facts it observed itself, not against how the reply is worded. One table of rules gives the verdict, the first rule that fails decides it, and every rule's answer is kept with the run. A run that missed what it owed gets one more try, on another model from the same route, if the route lists one.
 
 With `review: true` on a [dispatch](/docs/guide/fleet-dispatch.html), a read-only reviewer gets the coder's reply, the diff and the results of the checks PanCode ran. A pass that cites none of it does not count. A fail sends the patch back, a limited number of times.
 
@@ -22,7 +22,7 @@ A worker with its own copy of the project returns its change as a branch. PanCod
 | Second try on another model | [retry-route-plan.ts](../../../src/domains/dispatch/retry-route-plan.ts) | Yes, if the route lists one | `fleet.retry.maxRetries` |
 | Review | [evidence-packet.ts](../../../src/domains/dispatch/evidence-packet.ts), [gate-decisions.ts](../../../src/domains/dispatch/gate-decisions.ts) | When you ask | `review` on a dispatch |
 | Checks PanCode runs itself | [host-verification.ts](../../../src/domains/dispatch/host-verification.ts) | When checks are declared | `.pancode/verifiers.yaml` |
-| A failed check tried on the code before the change | [host-verification-replay.ts](../../../src/domains/dispatch/host-verification-replay.ts) | Yes, with a sandbox | None |
+| A failed check tried on the code before the change | [host-verification-replay.ts](../../../src/domains/dispatch/host-verification-replay.ts) | With bubblewrap, for work in its own copy | None |
 | Merge or hold | [merge-gate.ts](../../../src/domains/dispatch/merge-gate.ts) | Yes | None |
 | One group of writers in a checkout | [writer-set.ts](../../../src/domains/dispatch/writer-set.ts) | Yes | None |
 | Slots per machine and model | [capacity-lease.ts](../../../src/domains/dispatch/capacity-lease.ts) | Yes | `fleet.concurrency` |

@@ -6,7 +6,7 @@ This page describes PanCode 0.9.18, read from its source.
 
 The parts of the prompt that never change come first: who Panos is, the rules, the tools, your project files. Guidance that changes comes last. A provider that caches prompts can then reuse the long, stable beginning.
 
-While a turn waits on its own tools, PanCode can replay the last request with a tiny output limit, shortly before the cache entry would expire. It does so only when the refresh is expected to save more than it costs, and stops when a refresh reads nothing from the cache.
+While a turn waits on its own tools, PanCode can replay the last request with a tiny output limit, shortly before the cache entry would expire. It does so only when the refresh is expected to save clearly more than it costs, and stops when a refresh reads nothing from the cache.
 
 A model gets the prompt that suits it. Some Claude models and Qwen 4 receive a short note of their own. When a local server leaves a model's private reasoning or its tool calls inside the answer text, PanCode sorts them out before the next step.
 
@@ -30,7 +30,7 @@ What the server reports about a model outranks what a list says about it. Your s
 ## What the source does not promise
 
 - The provider decides what stays cached. PanCode only assumes a lifetime.
-- The refresh never runs on GitHub Copilot, on Claude models with a fixed thinking budget, on a route with no known cache lifetime, or while a question waits for you.
+- There is no refresh on the `copilot-sdk` runtime, for Claude models with a fixed thinking budget, on a route with no known cache lifetime, or while a question waits for you.
 - Costs split by source are estimates. A provider reports one input total per call.
 - Nobody has published a comparison that shows whether all this beats leaving the cache to the provider. That is the open question.
 
