@@ -53,7 +53,6 @@ export const guiTests = readdirSync(join(root, "apps/pancode-gui/tests"))
 	.map((name) => `tests/${name}`);
 
 export const packageTests = [
-	"tests/smoke/installed-package.test.ts",
 	"tests/smoke/native-call-timing.test.ts",
 	"tests/extended/instant-shell-import-graph.test.ts",
 	"tests/extended/dogfood-doctor-readonly.test.ts",

@@ -316,8 +316,9 @@ Upgrading `pi-ai` and `pi-tui` moves the pins, the patch and the affected code i
    exercise the engine seam, the patched TUI behavior, Markdown rendering,
    OAuth and provider transport through `pnpm run test:file -- <files>` on
    Node 24.
-6. Run `pnpm run build`, then `pnpm run test:package`, which checks packaging
-   and the Stage 0 chunk budget against the bundle.
+6. Run `pnpm run build`, then `pnpm run test:package`, which checks the Stage 0
+   chunk budget against the bundle, and `pnpm run check:packed-install` on a
+   packed tarball, which drives the patched TUI in the installed package.
 
 `pnpm run ci` is release qualification and is not part of an upgrade; the
 [validation reference](../../CONTRIBUTING.md#validation-reference) describes it.

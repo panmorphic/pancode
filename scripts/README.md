@@ -19,14 +19,14 @@ use system `/tmp` or commit run output under `scripts/`.
 | `pnpm run doctor:dev` | Check Node, pnpm, git, rg, fd and the installed dependencies against what this checkout needs; report python3, the git hooks and `dist/` as optional. Exits 1 when a required item is missing. |
 | `pnpm run build` / `pnpm run build:release` / `pnpm run dev` | Build the CLI, the source pack, the code map and the preparsed YAML into `dist/`; `build` keeps chunks a running PanCode still loads and prunes the rest, the release build empties `dist/` first, and `dev` watches source changes. |
 | `pnpm run check` | Run `typecheck` and Biome (errors only) at once: the few-second loop before `pnpm run lint`. |
-| `pnpm run typecheck` / `pnpm run typecheck:compare` | Typecheck source, tests and scripts with `tsrs --fast` (falling back to `tsc` with a notice where tsrs cannot run; `PANCODE_TYPECHECK=tsc` forces `tsc`), or with both TypeScript's own `tsc` and tsrs, failing if their diagnostics differ; `pnpm run ci` runs the second. See [Validation reference](../CONTRIBUTING.md#validation-reference). |
+| `pnpm run typecheck` | Typecheck source, tests and scripts with `tsrs --fast` (falling back to `tsc` with a notice where tsrs cannot run; `PANCODE_TYPECHECK=tsc` forces `tsc`, as `pnpm run ci` does). See [Validation reference](../CONTRIBUTING.md#validation-reference). |
 | `pnpm run format` / `pnpm run lint` | Format with Biome, or check formatting and Biome rules (any warning fails), then `check-hygiene.ts`: source boundaries, license headers, hub pins, documentation links, the settings, environment-variable and state-root inventories, packaging and the website's documentation snapshot. No remote package refresh. |
 | `pnpm run check:lane` | Run the gates a lane branch most often fails, for its diff against the base: environment guards, typecheck, lint (with the hub pins), the GUI check, OpenAPI freshness, and the test files the diff adds or imports. |
 | `pnpm run check:gui` | Typecheck and lint the GUI app, then build its client and check the bundle budgets. |
 | `pnpm run test:file -- <files>` | Run focused test files under `tests/harness/tmp-root.ts`, which gives each file its own temporary directory and PanCode home. `scripts/ci/test-file-bound.mjs` holds each file to the suites' file bound (`PANCODE_TEST_FILE_BOUND_MS`, 15 min) and ends what the file left running when it exits; both read `/proc`, so they hold on Linux only. |
 | `pnpm run test` / `pnpm run test:gui` / `pnpm run test:local` / `pnpm run test:coverage` / `pnpm run test:list` | Run the default root (`core`), GUI, combined local (`core`, `gui` and `package`), or coverage selection in `ci-tests.mjs`, or list every selection. Root tests need a build. |
 | `pnpm run test:full` | Run every root test file. First refuses a `dist/` built from another commit (`check-dist.mjs`). |
-| `pnpm run test:package` / `pnpm run check:packed-install -- --tarball <file> --prefix <dir>` | Exercise the installed package, or install a packed tarball alone into an empty prefix and check its commands, SDK exports and extension scaffold. |
+| `pnpm run test:package` / `pnpm run check:packed-install -- --tarball <file> --prefix <dir>` | Run the tests that need a release build in `dist/`, or install a packed tarball alone into an empty prefix and check its commands, built-in agents, patched terminal, SDK exports and extension scaffold. |
 | `pnpm run hooks:install` | Install the pre-commit and pre-push guards against committing ignored files. |
 | `pnpm run hub:check` / `pnpm run hub:skill:check` | Verify local catalog content and generated projections against committed pins, or only the curated-skill registry. |
 | `pnpm run hub:pin` / `pnpm run hub:skill:pin` | Refresh generated catalogs and the curated-skill registry, or only that registry. `hub:pin` also fetches blessed remote packs. |
@@ -36,7 +36,7 @@ use system `/tmp` or commit run output under `scripts/`.
 | `pnpm run acp:schema` / `acp:schema:write` / `acp:schema:bump` | Check that the generated ACP wire-shape module matches the pinned upstream schemas, regenerate it from the pin, or move the pin to the newest upstream tags and regenerate. |
 | `pnpm run site:dev` | Build and serve the website at `http://localhost:4321/`, regenerating the public guides from current files and rebuilding on change; it rewrites `site/content/` when a guide changed. See `site/README.md`. |
 | `pnpm run install:local -- --dry-run` | Preview installing this checkout. A real run can build, replace the launcher and run local repair. |
-| `pnpm run ci` | The whole gate on this machine's Node, with the time zone, locale and pinned `rg` and `fd` that CI uses: the checks (`typecheck:compare`, `lint` with the hub pins, `check:gui`, the window's glyphs) beside a release build, the core, GUI and package test tiers against the built tarball, the npm install check, then the install smoke of this machine's bundle. |
+| `pnpm run ci` | The whole gate on this machine's Node, with the time zone, locale and pinned `rg` and `fd` that CI uses: the checks (`typecheck` with `tsc`, `lint` with the hub pins, `check:gui`, the window's glyphs) beside a release build, the core, GUI and package test tiers against the built tarball, the npm install check, then the install smoke of this machine's bundle. |
 | `pnpm run release:build -- --out <dir>` | Build the release directory: the npm tarball, the bundle for this machine (`--targets all` builds every platform), the installers, `SHA256SUMS` and the website. |
 | `pnpm run release:smoke -- <dir>/assets` | Install this machine's bundle in a throwaway home with the release's installer, then run it, upgrade it, roll it back and uninstall it. |
 | `pnpm run eval:onboarding` | Run the onboarding prompts against a live model in isolated homes and score each run. Calls the model. |
@@ -66,7 +66,6 @@ use system `/tmp` or commit run output under `scripts/`.
 
 - `ci/check.mjs`: `pnpm run check`.
 - `ci/typecheck.mjs`: `pnpm run typecheck`.
-- `ci/typecheck-compare.mjs`: `pnpm run typecheck:compare`.
 - `ci/check-hygiene.ts`: thin entrypoint `pnpm run lint` runs after Biome, dispatching the checks in `hygiene/`:
   - `hygiene/context.ts`: shared repo root, process runner, file scanners, and failure accumulator.
   - `hygiene/code-contracts.ts`: boundaries, case-portable paths, export hygiene, theme/glyph discipline, recursive mkdir.
