@@ -16,7 +16,7 @@ import { renderModelReplay, throughHwm } from "./model-session-replay.js";
 
 /**
  * Attempt receipts and their verifier (ContextFold CF-9, F14). The live send path takes a receipt beside the
- * structure it digests; `context working-set --verify` renders the session at each receipt's cursor and owner,
+ * structure it digests; `context working-set --verify` renders the session at each receipt's cursor,
  * finalizes it the way the send path does, and compares element digests.
  */
 
