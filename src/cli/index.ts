@@ -862,6 +862,10 @@ async function dispatch(subcommand: string, subArgs: string[], bootOptions: CliB
 		installHumanStdoutHandler(subcommand, subArgs);
 		try {
 			enableCompileCache(subcommand, subArgs);
+			// Only a word after a flag can be a verb out of place, so `run --help` starts without its spec.
+			const flagAt = subArgs.findIndex((word) => word.startsWith("-"));
+			if (flagAt === -1 || subArgs.slice(flagAt).every((word) => word.startsWith("-")))
+				return await entry.run(subArgs, bootOptions);
 			const { spec, leaves } = await entry.spec();
 			if (leaves === undefined) return await entry.run(subArgs, bootOptions);
 			const { commandWordsFirst } = await import("./lib/flags.js");
