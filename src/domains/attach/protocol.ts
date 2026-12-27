@@ -7,9 +7,10 @@
  * Every message is one JSON object on one line, `{ v: 2, type, ... }`. The
  * protocol is pure data and knows nothing about how the bytes travel or who
  * opened the door; the transport and the consent source sit behind their own
- * interfaces in host.ts. Anything a client sends that is not exactly one of the
- * commands below is refused with a structured error and never reaches the host
- * session.
+ * interfaces in host.ts. Anything a client sends that is not one of the commands
+ * below is refused with a structured error and never reaches the host session. A
+ * field a command does not have is ignored, so a client may send a newer field
+ * to an older host.
  *
  * Roles are ordered. A client asks for one at hello and holds the lower of what
  * it asked for and what the host's consent admits for it, so a client can never
@@ -451,10 +452,6 @@ function validSayText(text: string): boolean {
 	return true;
 }
 
-function onlyKeys(record: Record<string, unknown>, allowed: ReadonlyArray<string>): boolean {
-	return Object.keys(record).every((key) => key === "v" || key === "type" || allowed.includes(key));
-}
-
 /** Parse one client line at attach protocol v2. Every failure is an answer, never a throw. */
 export function parseAttachCommand(line: string): AttachParse<AttachCommand> {
 	const fail = (code: AttachErrorCode, message: string): AttachParse<never> => ({ ok: false, code, message });
@@ -499,7 +496,6 @@ function parseCommand(
 	const cmdExtra = cmdIdParsed.value !== undefined ? { cmdId: cmdIdParsed.value } : {};
 	switch (value.type) {
 		case "hello": {
-			if (!onlyKeys(value, ["role", "label"])) return malformed("unknown field");
 			if (!isAttachRole(value.role)) return malformed("role is observer, approver or pair");
 			if (value.label !== undefined && typeof value.label !== "string") return malformed("label is a string");
 			const label = typeof value.label === "string" ? sanitizeLabel(value.label) : "";
@@ -507,13 +503,11 @@ function parseCommand(
 		}
 		case "approve":
 		case "deny": {
-			if (!onlyKeys(value, ["requestId", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
 				return malformed("requestId names one pending approval");
 			return { ok: true, value: { type: value.type, requestId: value.requestId, ...extra } };
 		}
 		case "reply": {
-			if (!onlyKeys(value, ["requestId", "answers", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
 				return malformed("requestId names one pending question round");
 			if (!Array.isArray(value.answers) || value.answers.length === 0 || value.answers.length > 16)
@@ -521,8 +515,6 @@ function parseCommand(
 			const answers: AttachQuestionAnswer[] = [];
 			for (const entry of value.answers) {
 				if (!isRecord(entry)) return malformed("each answer is an object");
-				if (!Object.keys(entry).every((key) => key === "options" || key === "text"))
-					return malformed("unknown answer field");
 				let options: string[] | undefined;
 				if (entry.options !== undefined) {
 					if (
@@ -548,13 +540,11 @@ function parseCommand(
 			return { ok: true, value: { type: "reply", requestId: value.requestId, answers, ...extra } };
 		}
 		case "page.ack": {
-			if (!onlyKeys(value, ["pageId"])) return malformed("unknown field");
 			if (typeof value.pageId !== "string" || !REQUEST_ID.test(value.pageId))
 				return malformed("pageId names one pending page");
 			return { ok: true, value: { type: "page.ack", pageId: value.pageId } };
 		}
 		case "talk": {
-			if (!onlyKeys(value, ["id", "text", "channel", "grantId"])) return malformed("unknown field");
 			if (typeof value.id !== "string" || !REQUEST_ID.test(value.id)) return malformed("id names this talk request");
 			if (typeof value.text !== "string" || !validSayText(value.text))
 				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
@@ -571,13 +561,11 @@ function parseCommand(
 			};
 		}
 		case "talk.cancel": {
-			if (!onlyKeys(value, ["id"])) return malformed("unknown field");
 			if (typeof value.id !== "string" || !REQUEST_ID.test(value.id))
 				return malformed("id names the talk request to cancel");
 			return { ok: true, value: { type: "talk.cancel", id: value.id } };
 		}
 		case "say": {
-			if (!onlyKeys(value, ["text", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.text !== "string" || !validSayText(value.text))
 				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			if (looksLikeSlashCommand(value.text))
@@ -585,19 +573,16 @@ function parseCommand(
 			return { ok: true, value: { type: "say", text: value.text, ...extra } };
 		}
 		case "ask": {
-			if (!onlyKeys(value, ["question"])) return malformed("unknown field");
 			if (typeof value.question !== "string" || !validSayText(value.question))
 				return malformed(`question is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			return { ok: true, value: { type: "ask", question: value.question } };
 		}
 		case "control.handover": {
-			if (!onlyKeys(value, ["targetLinkId", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.targetLinkId !== "string" || !REQUEST_ID.test(value.targetLinkId))
 				return malformed("targetLinkId names one live input-eligible target link");
 			return { ok: true, value: { type: "control.handover", targetLinkId: value.targetLinkId, ...extra } };
 		}
 		case "control.stop": {
-			if (!onlyKeys(value, ["grantId", "reason", "cmdId"])) return malformed("unknown field");
 			if (value.reason !== undefined && (typeof value.reason !== "string" || !validSayText(value.reason)))
 				return malformed(`reason is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			return {
@@ -610,15 +595,12 @@ function parseCommand(
 			};
 		}
 		case "interrupt":
-			if (!onlyKeys(value, ["grantId", "cmdId"])) return malformed("unknown field");
 			return { ok: true, value: { type: "interrupt", ...extra } };
 		case "control.reclaim":
-			if (!onlyKeys(value, ["cmdId"])) return malformed("unknown field");
 			return { ok: true, value: { type: value.type, ...cmdExtra } };
 		case "control.view":
 		case "brief":
 		case "bye":
-			if (!onlyKeys(value, [])) return malformed("unknown field");
 			return { ok: true, value: { type: value.type } };
 		default:
 			return fail(
