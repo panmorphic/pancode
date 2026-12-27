@@ -300,7 +300,7 @@ test("config get, set and unset save one setting per scope, refuse bad input unw
 			new URL("../../node_modules/tsx/dist/loader.mjs", import.meta.url).href,
 			"--input-type=module",
 			"-e",
-			`import {runConfigCommand} from ${JSON.stringify(new URL("../../src/cli/config.ts", import.meta.url).href)}; process.exitCode = await runConfigCommand(JSON.parse(process.argv[1]));`,
+			`import {runConfigCommand} from ${JSON.stringify(new URL("../../src/cli/config.ts", import.meta.url).href)}; import {commandWordsFirst} from ${JSON.stringify(new URL("../../src/cli/lib/flags.ts", import.meta.url).href)}; import {leaves} from ${JSON.stringify(new URL("../../src/cli/specs/config.ts", import.meta.url).href)}; process.exitCode = await runConfigCommand(commandWordsFirst(leaves, "config", JSON.parse(process.argv[1])));`,
 			JSON.stringify(args),
 		];
 		const config = (...args: string[]) =>
