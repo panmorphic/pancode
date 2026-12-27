@@ -26,7 +26,6 @@ export const STANDARD_CAPTURE: TelemetryCapture = Object.freeze({
 		content: false,
 		deltas: false,
 		providerHeaders: false,
-		busTrace: false,
 	}),
 });
 
