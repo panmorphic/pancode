@@ -138,7 +138,7 @@ When a session first loads a lesson, PanCode checks that it can still be true. I
 
 ## The task bank: memory of the current task
 
-The task bank holds this session's facts and failed attempts in process memory: up to 20 knowledge entries (requirements, paths, environment) and 30 procedural entries (attempts and outcomes), each at most 1,200 characters, plus one private status text. Ids look like `tm-k-1`, `tm-p-1` and `tm-s-1`. When a class is full, the entry untouched longest goes. The bank ends with the session, except for handoff snapshots and entries proposed as lessons. An entry that a memory-model reminder cited is proposed as an unapproved note.
+The task bank holds this session's facts and failed attempts: up to 20 knowledge entries (requirements, paths, environment) and 30 procedural entries (attempts and outcomes), each at most 1,200 characters, plus one private status text. Ids look like `tm-k-1`, `tm-p-1` and `tm-s-1`. When a class is full, the entry untouched longest goes. When a session is parked or a headless run ends, its bank is saved in `<stateDir>/memory/banks/<sessionId>.json` (the newest 64), and only resuming that session brings it back. An entry that a memory-model reminder cited is proposed as an unapproved note.
 
 Failures are recorded by rules, without a model. A model step runs in the background and never delays a turn:
 
