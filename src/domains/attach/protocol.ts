@@ -615,9 +615,6 @@ function parseCommand(
 		case "control.reclaim":
 			if (!onlyKeys(value, ["cmdId"])) return malformed("unknown field");
 			return { ok: true, value: { type: value.type, ...cmdExtra } };
-		case "control.rescue":
-			// Headless rescue was removed; refuse legacy callers explicitly without advertising the command.
-			return fail("refused", "headless rescue is not supported");
 		case "control.view":
 		case "brief":
 		case "bye":
