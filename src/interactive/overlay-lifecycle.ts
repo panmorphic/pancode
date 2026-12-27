@@ -36,7 +36,6 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "jobs"
 	| "bus"
 	| "chat"
-	| "commitSetting"
 	| "commitSettings"
 	| "dataDir"
 	| "dispatch"
@@ -72,7 +71,6 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "stateDir"
 	| "supersedeDecision"
 	| "toolRegistry"
-	| "writeSettings"
 >;
 
 /** Pending proposals from the report this process already holds; the picker never probes. */
@@ -719,9 +717,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		notify,
 		closeOverlay,
 		...(deps.app.getSettings ? { getSettings: deps.app.getSettings } : {}),
-		...(deps.app.writeSettings ? { writeSettings: deps.app.writeSettings } : {}),
-		...(deps.app.commitSetting ? { commitSetting: deps.app.commitSetting } : {}),
-		...(deps.app.commitSettings ? { commitSettings: deps.app.commitSettings } : {}),
+		commitSettings: deps.app.commitSettings,
 		...(deps.app.settingOrigin ? { settingOrigin: deps.app.settingOrigin } : {}),
 		...(deps.app.onSelectModel ? { onSelectModel: deps.app.onSelectModel } : {}),
 		isTurnInFlight: () => deps.app.chat.turnPhase().kind !== "idle",
