@@ -9,7 +9,7 @@ import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-a
 import { skillActivationFromToolDetails, withModelSkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import { yieldToInput } from "../../core/timers.js";
-import { ToolNames } from "../../core/tool-names.js";
+import { ALL_TOOL_NAMES, ToolNames } from "../../core/tool-names.js";
 import {
 	narrowTurnConstraints,
 	routeScopedTurnConstraints,
@@ -280,6 +280,16 @@ export async function prepareSubmittedTurn(
 		state.currentTurnConstraints,
 		agentRuntime.runtimeResolution,
 	);
+	// A template may name a built-in this run never registers (ask_user in a headless run); its scope must not offer it.
+	const { toolRegistry } = deps;
+	const scoped = state.currentTurnConstraints;
+	if (toolRegistry && scoped?.allowedTools) {
+		const absent: readonly string[] = ALL_TOOL_NAMES.filter((name) => toolRegistry.get(name) === undefined);
+		state.currentTurnConstraints = {
+			...scoped,
+			allowedTools: scoped.allowedTools.filter((name) => !absent.includes(name)),
+		};
+	}
 	if (options.machineTurn?.preparationToken === state.machinePreparation?.token && state.machinePreparation !== null)
 		state.machinePreparation.runtime = agentRuntime;
 	if (refuseSkillRequests(options.pendingSkillRequests ?? [], options.workingContextPaths ?? [])) return null;
