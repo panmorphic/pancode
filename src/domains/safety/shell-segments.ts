@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, wrappersThrough } from "../../core/command-token.js";
 import { RAW_SEPARATORS } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
@@ -31,7 +31,7 @@ export const INNER_SHELL_MAX_DEPTH = 3;
  * /etc/foo'` exposed no redirect target at all, which is how a recorded drive
  * got a write past the gate that refused the same redirect written plainly
  * (REPORT-dispatch-drive-1.md S1). Flag clusters (`-lc`, `-ec`) count, since
- * the shell reads them the same way.
+ * the shell reads them the same way, and so does the string `watch` or `flock FILE -c` hands one.
  */
 export function segmentShellScript(segment: ReadonlyArray<string>): string | null | undefined {
 	const invocation = segmentShellInvocation(segment);
@@ -130,7 +130,10 @@ export function segmentShellInvocation(segment: ReadonlyArray<string>): ShellInv
 	const commandIndex = commandTokenIndex(segment);
 	if (commandIndex === null) return { kind: "none" };
 	const shell = shellName(segment[commandIndex]);
-	if (!INNER_SHELLS.has(shell)) return { kind: "none" };
+	if (!INNER_SHELLS.has(shell)) {
+		const script = wrappersThrough(segment, commandIndex).find((wrapper) => wrapper.script !== undefined)?.script;
+		return script === undefined ? { kind: "none" } : { kind: "inline", script };
+	}
 	const nextWordOptions = NEXT_WORD_OPTION_SHELLS.has(shell);
 	for (let index = commandIndex + 1; index < segment.length; index += 1) {
 		const token = segment[index];

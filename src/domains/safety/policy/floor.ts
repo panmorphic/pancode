@@ -4,7 +4,7 @@ import type { Dirent } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { braceExpand, Minimatch } from "minimatch";
-import { wrapperMoves } from "../../../core/command-token.js";
+import { wrappersThrough } from "../../../core/command-token.js";
 import {
 	canonicalizePath,
 	canonicalizeRawPath,
@@ -438,7 +438,7 @@ function unsafeStepInsideConfigDir(
 	const allowedMoveTarget = (target: string): boolean => isConfigDirTarget(target) || isSafeOutsideConfigOperand(target);
 	for (const { argv, index, executable, args, commandPath } of steps) {
 		// `env -C DIR` before the command moves it too, and `env -S` hides it.
-		for (const { option, value } of wrapperMoves(argv, index ?? 0)) {
+		for (const { option, value } of wrappersThrough(argv, index ?? 0).flatMap((wrapper) => wrapper.moves)) {
 			if (option === "-S" || option === "--split-string" || !allowedMoveTarget(value)) return true;
 		}
 		if (executable === "" || executable === "env") continue;

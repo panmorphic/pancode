@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { WrapperReading } from "../../core/command-token.js";
-import { basenameToken, commandTokenIndex, isRelativeCommandPath } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, isRelativeCommandPath, wrappersThrough } from "../../core/command-token.js";
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { classifyBashGit } from "./git-policy.js";
@@ -205,8 +205,9 @@ function nameOutwardReason(name: string, args: ReadonlyArray<string>): string | 
  * R2-safety-secrets-09: a predicate for names this line may have pointed at
  * something other than the CLI on PATH. A PATH assignment, a sourced file or a
  * `command_not_found_handle` can rebind every name; a function, an alias or a
- * hash entry rebinds the name it defines. Such a name is not read as that CLI,
- * so at default and contained yolo the line stays sandboxed.
+ * hash entry rebinds the name it defines, and a workspace file named `watch` can
+ * run its string any way it likes. Such a name is not read as that CLI, so at
+ * default and contained yolo the line stays sandboxed.
  */
 function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>): (name: string) => boolean {
 	if (
@@ -214,7 +215,11 @@ function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>)
 		LOADER_ASSIGNMENT.test(command) ||
 		GIT_COMMAND_CONFIG.test(command) ||
 		/\bcommand_not_found_handle\b/u.test(command) ||
-		steps.some((step) => step.executable === "source" || step.executable === ".")
+		steps.some(({ argv, executable, index }) => {
+			const wrappers = wrappersThrough(argv, index ?? 0);
+			const handsString = wrappers.some((wrapper) => wrapper.script !== undefined);
+			return executable === "source" || executable === "." || (handsString && !wrappers.every(systemWrapper));
+		})
 	) {
 		return () => true;
 	}

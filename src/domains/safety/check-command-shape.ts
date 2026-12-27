@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { basenameToken, commandTokenIndex, wrapperMoves } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, wrappersThrough } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
 import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
@@ -515,7 +515,7 @@ function someCheckStep(
 		const target = cdTarget(step.argv);
 		if (isCheckStep(step)) {
 			// `env -C dir`, `env -S '...'` or `sudo -D dir` before it: where the check ran is unknown (SF-2).
-			const moved = wrapperMoves(step.argv, (step.check ?? 0) - 1).length > 0;
+			const moved = wrappersThrough(step.argv, (step.check ?? 0) - 1).some((wrapper) => wrapper.moves.length > 0);
 			if (test(step.argv.slice(step.check ?? 0), moved ? null : directory)) return true;
 		} else if (executable === "popd")
 			directory = step.argv.length > (step.index ?? 0) + 1 ? null : (pushed.pop() ?? null);
