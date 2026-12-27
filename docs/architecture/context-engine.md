@@ -185,7 +185,7 @@ Compaction settings live under `context.compaction.*` in `settings.yaml`. `maxTo
 | `context.compaction.provider` | `off` | `native` uses Codex checkpoints on `openai-codex`. |
 | `context.compaction.systemPrompt` | unset | File (UTF-8, at most 64 KiB) that replaces the summarizer's prompt; relative to the workspace. |
 
-`context.workingSet.*` is in [Working set](context-working-set.md#settings), `context.memory.*` in [Proactive memory](../guide/proactive-memory.md), `context.homeMap.*` and `context.wiki.autoUpdate` in [Project context](project-context.md).
+`context.workingSet.*` is in [Working set](context-working-set.md#working-set-settings), `context.memory.*` in [Proactive memory](../guide/proactive-memory.md), `context.homeMap.*` and `context.wiki.autoUpdate` in [Project context](project-context.md).
 
 ## Project handbooks & preload hierarchy
 
