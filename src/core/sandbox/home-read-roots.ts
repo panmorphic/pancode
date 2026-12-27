@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** `safety.homeReads` roots and toolchain paths, pure so settings validation can load them. */
 import { homedir } from "node:os";

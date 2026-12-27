@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Contests: compete rounds in a row over one task. An arena starts every round from the same commit, and the judge, a

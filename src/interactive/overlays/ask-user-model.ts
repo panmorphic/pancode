@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The ask_user interview's model: each question's state, the option items and the answer recorded from them, and

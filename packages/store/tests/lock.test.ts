@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Inputs are constructed: hand-written owner files for this host and another host ("other-node").
 import { ok, rejects, strictEqual } from "node:assert/strict";

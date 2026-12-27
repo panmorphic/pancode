@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Types only. `@anthropic-ai/claude-agent-sdk` is an optional dependency, so
 // nothing here may reach it at module scope; the one value this runtime calls

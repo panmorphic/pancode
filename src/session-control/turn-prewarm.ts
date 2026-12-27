@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";

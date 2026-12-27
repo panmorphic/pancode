@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The permission card, in its two surfaces. Every decision it makes lives in ./approval-model.ts; this
 // file is the declarative half plus the four side effects that reach outside React: the tab title

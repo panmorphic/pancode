@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // `pnpm run doctor:dev` (or `node scripts/maint/doctor-dev.mjs` before pnpm exists): checks
 // that this machine can build and test the checkout and names each missing tool with

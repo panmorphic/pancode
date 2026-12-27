@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { prepareListedModelCapabilities } from "../providers/background-model-metadata.js";
 import { PROVIDER_PROBE_TIMEOUT_MS, type ProvidersContract } from "../providers/contract.js";

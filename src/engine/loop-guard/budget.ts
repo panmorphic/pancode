@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolveTemplateCeiling, templateBudgetLimit } from "../../core/guardrails.js";
 import type { ToolBudgetExceededPayload } from "../../core/telemetry/live-events.js";

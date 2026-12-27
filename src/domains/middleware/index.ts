@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { MiddlewareContract, MiddlewareHost, MiddlewareRegistrar } from "./contract.js";
 export { dialectToolNames, isUserHookDialect, type UserHookDialect } from "./hook-dialect.js";

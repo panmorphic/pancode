@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
 """`gzip -n -9` on every core: pgzip.py <in >out. gzip itself needs 23 s for one bundle.
 

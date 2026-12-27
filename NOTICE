@@ -1,7 +1,7 @@
 PanCode
 Copyright 2026 Anthony Kougkas
 
-PanCode is licensed under the PanCode License 1.0 in the LICENSE file, which
+PanCode is licensed under the Panmorphic License 1.0 in the LICENSE file, which
 is the Apache License, Version 2.0 with Additional Conditions, including the
 Commons Clause License Condition v1.0 (Software: PanCode; License: Apache
 License, Version 2.0, with these Additional Conditions; Licensor: Anthony
@@ -14,7 +14,7 @@ Conditions. The npm package carries one license file: the Apache License,
 Version 2.0 is the part of LICENSE headed "APACHE LICENSE, VERSION 2.0", and
 the source repository also keeps it alone in packages/sdk/LICENSE. The store
 and the scientific-data readers (packages/store/ and packages/scidata/),
-shipped in the same package, are under the PanCode License 1.0 with the rest
+shipped in the same package, are under the Panmorphic License 1.0 with the rest
 of PanCode.
 
 --------------------------------------------------------------------

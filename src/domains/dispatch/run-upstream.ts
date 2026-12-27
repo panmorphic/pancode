@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { responseModelIdObservationFromRecord } from "../../core/response-model-id.js";

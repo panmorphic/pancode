@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The hub's components, in the operator's words: what an agent may spend and where it
 // stops, and whether the model can ever reach a skill. The agent's `configuration` is an open record

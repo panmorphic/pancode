@@ -1,7 +1,7 @@
 ---
 name: map-codebase
 description: "Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: bash read write edit code_nav verify context
 metadata:
   pancode-triggers: "map this repository; map codebase; visualize repo; codebase overview; architecture diagram"

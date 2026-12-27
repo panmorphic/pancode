@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Opening a project and starting a task in it, one launch at a time. The rail, the project task list
 // and the Open workspace dialog all start tasks through this hook.

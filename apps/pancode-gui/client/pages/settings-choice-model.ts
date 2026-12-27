@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Choice-list and open-value wording for the settings page. Kept apart from settings-control-model.ts, which the
 // session route's budget banner imports, so value-formatting tables stay in the Settings route bundle.

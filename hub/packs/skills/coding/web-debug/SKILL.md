@@ -1,7 +1,7 @@
 ---
 name: web-debug
 description: "Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: bash run_script read write edit grep find ls vision browser
 metadata:
   pancode-triggers: "page throws on load; console error in the browser; failing request in the web app; layout broken at mobile width; check the page in a browser; playwright step file; screenshot the web app"

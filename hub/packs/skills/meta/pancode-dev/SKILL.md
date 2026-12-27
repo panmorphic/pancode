@@ -1,7 +1,7 @@
 ---
 name: pancode-dev
 description: Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 metadata:
   pancode-triggers: "fix a bug in PanCode itself; change the PanCode turn loop; update a PanHub pack; work a PanCode lane brief"
   pancode-model-size: "any"

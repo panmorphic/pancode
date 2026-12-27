@@ -3,7 +3,7 @@
 The maintainer reviews this text before the contributor check is enabled, and until then nobody is asked to sign it.
 
 This agreement is between you, the person submitting a contribution, and Anthony Kougkas, who maintains PanCode and
-is the Licensor named in [LICENSE](LICENSE). It lets him keep offering PanCode under the PanCode License 1.0 and under
+is the Licensor named in [LICENSE](LICENSE). It lets him keep offering PanCode under the Panmorphic License 1.0 and under
 the separate commercial license that Additional Condition 2 of LICENSE describes, with your work included. You sign it
 once, and it then covers everything you contribute.
 
@@ -24,7 +24,7 @@ You keep the copyright in your Contributions. This agreement grants licenses; it
 You grant the Maintainer a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, reproduce,
 modify, adapt, publicly display, publicly perform, distribute and sublicense each Contribution and works based on it,
 in source or compiled form. The license lets the Maintainer offer your Contribution, as part of PanCode or otherwise,
-under any terms he chooses: the PanCode License 1.0, a commercial license as in Additional Condition 2 of LICENSE, an
+under any terms he chooses: the Panmorphic License 1.0, a commercial license as in Additional Condition 2 of LICENSE, an
 open source license, or other terms. No payment is owed to you for any of this.
 
 ## 4. Patent license

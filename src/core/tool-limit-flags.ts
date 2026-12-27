@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { levenshtein } from "./settings-issues.js";
 import { ALL_TOOL_NAMES, isHarnessExtensionToolName, isMcpToolName } from "./tool-names.js";

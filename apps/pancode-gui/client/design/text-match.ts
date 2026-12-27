@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Every whitespace-separated query term appears somewhere in the values, case-insensitively. */
 export function matchesText(query: string, values: readonly (string | null | undefined)[]): boolean {

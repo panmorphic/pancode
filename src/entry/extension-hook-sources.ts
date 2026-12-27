@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ExtensionSnapshot } from "../domains/extensions/index.js";
 import type { CapturedHookSourceSet } from "../domains/middleware/index.js";

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Builds and checks the native Windows launcher in assets/windows-launcher/,
 // installed as the managed shim's git.exe and as the installer's pancode.exe.

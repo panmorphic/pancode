@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The two drawings PanHub makes from the mark. cells() cuts the mark into one piece per package, area by area, for the scene
 // and for a browser without WebGL. emblem() draws a package's face: its kind is the outline, its name is where the mark's

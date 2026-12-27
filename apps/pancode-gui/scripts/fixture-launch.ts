@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The launcher exchange the browser scripts need against a fixture listener. The server's ticket helper refuses the
 // fixture's short "test-token" (identity() wants 32+ characters, a product safety check), so this proves

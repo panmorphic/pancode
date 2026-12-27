@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // `pnpm run typecheck`: checks source, tests and scripts with `tsrs --fast`,
 // the Rust port of the TypeScript 7 checker. Where tsrs cannot run (no native

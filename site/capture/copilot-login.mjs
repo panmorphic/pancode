@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The GitHub Copilot login the captures run on. The copilot-sdk runtime passes
 // no token: it reads the official `copilot login` store under COPILOT_HOME

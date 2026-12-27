@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // One way to print a shortcut, everywhere one is printed: the palette, Help and Settings. Each key
 // is a keycap; a chord's keys sit together, while a sequence (`Esc, Esc`) or a choice (`Up / Down`)

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRoute, RoutedModel } from "../../domains/providers/types/model-route.js";

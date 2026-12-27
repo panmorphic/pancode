@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { DEFAULT_SETTINGS, type MemoryDeliveryMode, type MemoryLessonsMode } from "../../core/defaults.js";
 import { unboundTelemetrySession } from "../../core/telemetry/producer.js";

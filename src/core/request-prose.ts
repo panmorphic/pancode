@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Says of each line, asked in order, whether it belongs to a fenced block; an unfinished one runs to the end. */
 export function fenceTracker(): (line: string) => boolean {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint, after theme.js has asked for the scene. Whoever wants less motion gets the same walls as
 // pictures, and so does a window too low to hold a wall and its text.

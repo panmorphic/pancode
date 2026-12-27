@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Every decision the conversation view makes, as plain functions. The app has no DOM test
 // environment, so `ChatTurn.tsx` and `ActivityGroup.tsx` stay declarative and everything that can be

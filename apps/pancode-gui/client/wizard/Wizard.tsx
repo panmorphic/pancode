@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The setup wizard: a full-window, graphical front for `pancode configure`. The child process owns
 // every question and what each answer means; this component draws them (wizard-model.ts), sends the

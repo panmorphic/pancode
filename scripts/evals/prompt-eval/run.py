@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
 """Run the prompt-profile matrix for one model and print the report.
 

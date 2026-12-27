@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The tool rows' small output decisions; the rest of a row's presentation lives in tool-presentation.ts.
 import type { AnsiSpan } from "../render/ansi.js";

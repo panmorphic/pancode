@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -1681,7 +1681,7 @@ The authors of the Pi agent framework, Big Shoulders, Commissioner, IBM Plex Mon
 Publisher: ${publisher.name}
 Product: ${product.name}, ${product.tagline.charAt(0).toLowerCase()}${product.tagline.slice(1)}
 Source: ${repository}
-License: PanCode License 1.0 (source-available)
+License: Panmorphic License 1.0 (source-available)
 Language: English
 Standards: HTML, CSS, JSON-LD, llms.txt
 Software: static pages built with Node.js and served by GitHub Pages
@@ -1780,13 +1780,13 @@ const llmsSummary = `# PanCode
 
 PanCode is a harness for development work. Panos, its orchestrator agent, plans a task, runs it on the models you connect and hands parts of it to workers, including the coding agents you already have. It routes across providers, sandboxes commands, checks finished work against what ran and keeps memory, in the terminal, in scripts and CI, in ACP editors or on the desktop. PanHub packs cover HPC and scientific software.
 
-PanCode is a product of ${publisher.name}. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the PanCode License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from ${publisher.name}.
+PanCode is a product of ${publisher.name}. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the Panmorphic License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from ${publisher.name}.
 
 - Install on macOS, Linux, or WSL 2: \`curl -fsSL ${product.origin}/install.sh | sh\`
 - Install on native Windows in PowerShell: \`irm ${product.origin}/install.ps1 | iex\`
 - Install with npm (Node.js 24.7 or newer): \`npm install -g @panmorphic/pancode\`
 - Connect a model in a project: \`pancode configure\`; open PanCode from your app menu for the PanCode window, run \`pancode\` in any terminal, run \`/web\` inside a session to open that session in your browser (or print its address where no browser can open), or run \`pancode gui --open\` for the web workspace.
-- ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: PanCode License 1.0.`;
+- ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: Panmorphic License 1.0.`;
 const hubMarkdown = () =>
 	[
 		`The ${hubCatalog.rows.length} installable packages listed in the index bundled with PanCode v${product.version}, from \`${hubCatalog.source.path}\` (sha256 ${hubCatalog.source.sha256}). A skill, plugin or extension installs with the command on its row, for your user; add \`--project\` to install it into the current project. A listing at any tier is not an endorsement.`,
@@ -1831,7 +1831,7 @@ await writeFile(
 			...listedPages.map((page) => llmsLink(page.title.replace(titleSuffix, ""), page.path, page.description)),
 			llmsLink("Source repository", repository, "code, issues, and the full upstream guides"),
 			llmsLink("npm package", "https://www.npmjs.com/package/@panmorphic/pancode"),
-			llmsLink("License", `${repository}/blob/main/LICENSE`, "PanCode License 1.0"),
+			llmsLink("License", `${repository}/blob/main/LICENSE`, "Panmorphic License 1.0"),
 		].join("\n")}`,
 	].join("\n\n")}\n`,
 );

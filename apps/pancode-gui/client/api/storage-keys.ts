@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Browser storage keys shared between chat draft modules and browser sign-out. */
 export const PROMPT_HISTORY_KEY = "pancode-prompt-history";

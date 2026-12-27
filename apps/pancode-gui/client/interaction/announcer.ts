@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The three out-of-band channels for facts an operator must not miss: a screen-reader announcement,
 // a marker in the tab title, and an optional desktop notification. The store lives outside React

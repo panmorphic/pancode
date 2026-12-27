@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readPancodeVersion } from "../../../../../src/core/package-root.js";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";

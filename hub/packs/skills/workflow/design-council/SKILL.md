@@ -1,7 +1,7 @@
 ---
 name: design-council
 description: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: dispatch read grep find ls context code_nav ask_user
 metadata:
   pancode-triggers: "convene a design council; debate this design; get multiple expert perspectives; weigh the architecture options; what would experts say"

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionSnapshot, TimelineItem } from "../../contracts/sessions.js";
 import { formatDuration } from "../api/clock.js";

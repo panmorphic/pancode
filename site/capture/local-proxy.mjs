@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Local loopback reverse proxy for site captures using a local AI gateway via
 // an operator-supplied scratch-home helper script and alias-to-model map JSON.

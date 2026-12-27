@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Whether the pane is open and which view it shows. Docked, it is the shell's right sidebar and its
 // open state is the shell's per-browser preference; as a slide-over on a narrow screen it opens only

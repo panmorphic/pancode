@@ -1,7 +1,7 @@
 ---
 name: tech-spec
 description: "Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 disable-model-invocation: true
 allowed-tools: read grep find ls git context code_nav write ask_user
 metadata:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What the conversation composer and the new-task screen share about their field: what Enter does,
 // the stored Enter preference, and how the field grows. It is kept apart from `composer-model.ts`

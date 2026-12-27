@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { trackCallFetch } from "../core/call-failure.js";
 import { requestedThinking } from "../core/telemetry/call-effort.js";

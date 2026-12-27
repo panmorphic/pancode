@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Receipt reason for a task worktree whose HEAD no longer names its own task branch (F5). */
 export const WORKTREE_HEAD_MOVED = "worktree_head_moved";

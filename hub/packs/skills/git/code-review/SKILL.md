@@ -1,7 +1,7 @@
 ---
 name: code-review
 description: "Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls git code_nav context bash verify dispatch monitor ask_user
 metadata:
   pancode-triggers: "review this change; review my branch; code review since main; review this PR; check this diff against the issue"

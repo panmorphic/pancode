@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { createLoopState, hashToolCall, observe } from "../../src/domains/safety/loop-detector.js";

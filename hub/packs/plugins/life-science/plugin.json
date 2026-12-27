@@ -1,9 +1,9 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "life-science",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"description": "Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable.",
-	"license": "LicenseRef-PanCode-1.0",
+	"license": "LicenseRef-Panmorphic-1.0",
 	"author": {
 		"name": "PanCode"
 	},

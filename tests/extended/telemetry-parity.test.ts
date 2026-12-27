@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The parity fixture on disk, read live the way the TUI and ACP read it: every DTO passes the §13.1 lie detectors. */
 import { deepStrictEqual, ok } from "node:assert/strict";

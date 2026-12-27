@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink } from "node:fs/promises";

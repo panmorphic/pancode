@@ -1,7 +1,7 @@
 ---
 name: team-lead
 description: "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 metadata:
   pancode-triggers: "run parallel lanes; lead a multi-lane effort; coordinate peer sessions in worktrees; orchestrate implement and review lanes"
   pancode-model-size: "any"

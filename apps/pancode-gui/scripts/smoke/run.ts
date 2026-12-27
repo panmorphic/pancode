@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import type { harness } from "../../tests/harness/app.js";

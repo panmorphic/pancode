@@ -1,7 +1,7 @@
 ---
 name: extension-authoring
 description: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep write edit bash
 metadata:
   pancode-triggers: "build a PanCode extension; add an extension hook; create an extension workspace; debug extension reload"

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Derives site/content/hub-catalog.json from the bundled hub/index.yaml, through the same row validator PanCode
 // applies to that file. --check re-derives it and fails on any byte difference. Any refusal prints one line.

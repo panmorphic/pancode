@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The replay region supports scoped keyboard playback and has a visible focus ring.
 import type { KeyboardEvent } from "react";

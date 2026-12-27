@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // One resolution label per pinned tool. The split is deliberate: a platform that was never
 // supported, a copy found on PATH, the vendored pin, and nothing at all are four different facts,

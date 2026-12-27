@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH, pancodeTheme } from "../theme/index.js";

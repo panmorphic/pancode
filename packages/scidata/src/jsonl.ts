@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { JSON_PRECISION_FIRST_CAP, JSON_SAMPLE_BUDGET_CHARS, type JsonPrecisionReport, scanJsonText } from "./json.js";
 import type { JsonValueType } from "./json-stream-parser.js";

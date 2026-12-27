@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
 /* Usage: the conversation's totals as one row of figures, spend per model, then each provider's
    windows as slim bars. A bar keeps meter semantics through role="meter", so its fill is announced

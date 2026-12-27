@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Where focus goes after an action that removes the control that had it. Both helpers only ever move
 // focus that has nowhere to be (`<body>`, or the page region the route change parks it on); focus the

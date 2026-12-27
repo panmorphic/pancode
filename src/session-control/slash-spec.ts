@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { flagValuePlaceholder, renderArgsSpec } from "../core/views/slash-words.js";
 import type { SlashCommand } from "./slash-command-types.js";

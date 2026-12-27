@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What a handoff says at each step, before any of it is drawn. Refusal codes come from the shared
 // session service; the words here tell a person what happened and what, if anything, was written.

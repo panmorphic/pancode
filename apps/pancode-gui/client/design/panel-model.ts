@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The words an inspector panel is made of. Every panel opens with an eyebrow that says whose data
 // this is and what the panel may do to it, and closes with a sentence naming what stays on this

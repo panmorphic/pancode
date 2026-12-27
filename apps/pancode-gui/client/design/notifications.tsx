@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The notification channel: four tones, dismissal, and a success and information path the old
 // problem-only toast had no way to express. The store is a module singleton rather than React state

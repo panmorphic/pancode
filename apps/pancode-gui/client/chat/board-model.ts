@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What the session board says, before any of it is drawn. The operator's tasks carry the actions
 // the `tasks` command family accepts for their state; the plan and the decisions are PanCode's

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The agent ledger's files (spec 7.1): `<state>/agentives/<ledgerId>/<n>.seg`, each a run of framed canonical JSON lines

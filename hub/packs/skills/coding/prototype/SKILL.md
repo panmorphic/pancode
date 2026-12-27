@@ -1,7 +1,7 @@
 ---
 name: prototype
 description: "Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for production implementation."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls git bash write edit
 metadata:
   pancode-triggers: "throwaway prototype; mock up this UI; prototype this state model; sanity-check this logic; what should this UI look like"

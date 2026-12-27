@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Every address the client router owns. The server answers each one with index.html so a reload or a
 // pasted link lands on the page; anything else is an asset or a 404. One list, because two lists

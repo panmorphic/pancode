@@ -14,7 +14,7 @@ change.
 PanCode is [source-available](LICENSE) from Panmorphic.
 
 <p align="center">
-  <a href="LICENSE"><img alt="PanCode License 1.0" src="https://img.shields.io/badge/license-PanCode%201.0-07e4b4?labelColor=000000&amp;style=flat-square" /></a>
+  <a href="LICENSE"><img alt="Panmorphic License 1.0" src="https://img.shields.io/badge/license-Panmorphic%201.0-07e4b4?labelColor=000000&amp;style=flat-square" /></a>
   <a href="https://pancode.dev"><img alt="Website: pancode.dev" src="https://img.shields.io/badge/docs-pancode.dev-4aa8ff?labelColor=000000&amp;style=flat-square" /></a>
 </p>
 
@@ -277,7 +277,7 @@ or sent together with `/report send --all` or `pancode report send --all`.
 
 ## License
 
-PanCode is source-available under the PanCode License 1.0. In plain words:
+PanCode is source-available under the Panmorphic License 1.0. In plain words:
 
 - PanCode is free to use for individuals, for small organizations (fewer than
   100 people and under 1,000,000 USD in yearly revenue), and for

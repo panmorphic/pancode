@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /*
  * `node --import tsx scripts/ci/warm-tsx.mjs` compiles every TypeScript file the tests load into tsx's own cache, once.

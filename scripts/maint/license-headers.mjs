@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * SPDX license headers on PanCode's own source files.
@@ -8,12 +8,12 @@
  * scope opens with two comment lines, after a shebang, a Python coding cookie
  * or a CSS @charset:
  *
- *   // SPDX-License-Identifier: LicenseRef-PanCode-1.0
+ *   // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
  *   // SPDX-FileCopyrightText: 2026 Anthony Kougkas
  *
  * Python and shell use `#`, CSS a pair of one-line block comments. A file
  * adapted from MIT-licensed upstream code keeps its upstream notice and
- * declares `LicenseRef-PanCode-1.0 AND MIT` (ADAPTED_MIT). Files under
+ * declares `LicenseRef-Panmorphic-1.0 AND MIT` (ADAPTED_MIT). Files under
  * packages/sdk/ declare `Apache-2.0`, the SDK package's license.
  *
  * Out of scope (EXCLUDED): vendored and generated files, fixtures, files whose
@@ -35,7 +35,7 @@ import { parseArgs } from "node:util";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
-const LICENSE_ID = "LicenseRef-PanCode-1.0";
+const LICENSE_ID = "LicenseRef-Panmorphic-1.0";
 const COPYRIGHT_TEXT = "2026 Anthony Kougkas";
 const EXTENSIONS = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|py|sh|css)$/u;
 

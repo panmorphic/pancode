@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
 /* The offline page loads without the Vite bundle or the token layer, so it restates the brand paper, ink,
    muted ink, accent, secondary, on-accent and focus exactly as client/design/brand.css generates them, for the

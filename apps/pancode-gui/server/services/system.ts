@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Interop, InteropDecided, SystemReport } from "../../contracts/system.js";
 import { WindowSurfaces } from "../../contracts/window-surfaces.js";

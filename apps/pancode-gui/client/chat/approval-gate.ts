@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What the task screen asks of a session's permissions before it draws anything: which request waits, which call it
 // gates and how each call's last request settled. Kept apart from the card and its model, which load on their own.

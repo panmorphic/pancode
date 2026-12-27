@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createS3StoreBackend as createPackageS3Backend, type StoreBackend, StoreRefusal } from "@pancode/store";
 import type { StoreS3Setting } from "../../../core/defaults.js";

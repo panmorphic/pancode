@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Rasterize the hand-written brand SVGs with Chrome and encode them with the
 // pinned Pillow 12.1.0 and libwebp 1.6.0. Colours come from the palette in

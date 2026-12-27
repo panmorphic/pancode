@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The verbs behind the sidebar: start a task, resume a saved one, close a running one, and remember
 // which project the operator was last in. Every call goes through a route the old Sessions pages

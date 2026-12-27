@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The drafts this window created, so "New task" reuses only its own (#420). sessionStorage is the
 // narrowest identity that survives reload without sharing writes between normal new tabs or windows

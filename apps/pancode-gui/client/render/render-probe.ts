@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // A render counter for `scripts/perf-workload.ts`, which proves the composer and settled turns are
 // not rendered by streamed deltas. The workload defines `__pancodeRenderCounts` before the app loads;

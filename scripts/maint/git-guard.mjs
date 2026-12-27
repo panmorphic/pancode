@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Refuses commits and pushes that carry a path .gitignore excludes. The ignore
 // file alone cannot: `git add -f` stages an ignored path, and agents used it to

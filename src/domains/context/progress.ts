@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { BootstrapProgressSink } from "./bootstrap-types.js";
 import type { CodewikiBuildProgress } from "./codewiki/build-worker-protocol.js";

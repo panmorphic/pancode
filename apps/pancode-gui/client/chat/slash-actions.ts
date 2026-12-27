@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The session actions a dialog over the conversation hosts, and what each needs from the agent. The slash list,
 // the Task actions menu and the Ctrl+K palette all offer them from this one table, so a capability the task lacks

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Derived from pi-coding-agent packages/coding-agent/src/core/prompt-templates.ts at v1.0.0 (MIT license),
 // with the v1.3.0 empty-argument fix (upstream #10867) and v1.5.0 apostrophe/unclosed-quote fix (#11873).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { JsonScalarEvent, JsonValueType } from "./json-stream-parser.js";
 import { numberLiteralPrecision, type PrecisionIssue } from "./shared.js";

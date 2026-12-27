@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { OBSERVED_COMMAND_PREFIX, type TRUST_STATUS_STATES } from "../../core/telemetry/trust-vocabulary.js";
 import {

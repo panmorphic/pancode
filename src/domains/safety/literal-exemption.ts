@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { wrappedCommand } from "../../core/command-token.js";
 import { awkOnlyPrints, commandName, pythonOnlyComputes, sedOnlyPrints } from "../../core/command-words.js";

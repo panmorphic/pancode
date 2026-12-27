@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Only a request for a plan arms (287); a false arm contradicts the operator, a miss only loses the card. Linear.
 const PLAN_REQUEST =

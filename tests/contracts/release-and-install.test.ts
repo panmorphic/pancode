@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, doesNotThrow, match, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";

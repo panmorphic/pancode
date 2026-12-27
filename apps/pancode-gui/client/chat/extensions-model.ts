@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What the session's extensions and a reload say, before any of it is drawn. The state words are
 // the terminal overlay's; a rejected reload names the generation that stays live.

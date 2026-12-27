@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The live status chip. The whole liveness signal today is the string " · PanCode is working…"
 // appended to a status line, which tells the operator nothing during a silent five-minute run. Nine

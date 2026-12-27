@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type WithheldCapability, withheldLines } from "./envelope.js";
 import { EVIDENCE_PACKET_GUIDE, type EvidencePacket, packetVerdictInstruction } from "./evidence-packet.js";

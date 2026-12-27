@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ColorDepth } from "../../core/terminal-preferences.js";
 import { rgbXterm } from "../../core/theme-sgr.js";

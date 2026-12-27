@@ -1,7 +1,7 @@
 ---
 name: skill-authoring
 description: "Writes, reviews or prunes a SKILL.md, or captures a workflow that just ran in this session as a new skill, judging whether its description, body and length earn their cost and keeping it portable across agents. Not for building a PanCode extension; use extension-authoring."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls context write edit bash ask_user
 metadata:
   pancode-triggers: "write a SKILL.md; create a new skill; improve this skill; why isn't this skill firing; prune a skill body; make this workflow a skill; package what we just did"

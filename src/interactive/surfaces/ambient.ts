@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ExtensionOutputV2, ExtensionPanelV2, View } from "@pancode/sdk/extension";
 import type { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";

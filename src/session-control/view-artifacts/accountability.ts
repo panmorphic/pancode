@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { runEvidence } from "../../domains/evidence/run-evidence.js";
 import { readRunGateIndex } from "../../domains/evidence/run-trust.js";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What a task changed on disk, as far as the transcript can honestly say. Every number here comes
 // from the edit and write calls the agent made and the diffs those calls carried. The browser never

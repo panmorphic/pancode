@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { EventPayload } from "../../core/telemetry/events.js";

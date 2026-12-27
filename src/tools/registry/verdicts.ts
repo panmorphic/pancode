@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { HEADLESS_PERMISSION_DENIED_MARKER } from "../../core/headless-permission.js";
 import type { SkillToolSurfaceViolation } from "../../core/skill-activation.js";

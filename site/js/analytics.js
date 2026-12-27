@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Google Analytics 4 with Consent Mode v2. Every storage type starts denied; the
 // visitor's Accept grants analytics storage only. The build includes this file

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Hard-wrapped handbooks produced fragments such as "pancode MUST NOT decide routing,".
 // Both adoption and authored policy need the same complete Markdown units.

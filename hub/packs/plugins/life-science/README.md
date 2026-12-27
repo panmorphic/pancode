@@ -33,4 +33,4 @@ on disk, with its sha256 and the entry revision recorded beside it.
 | UniProt (`rest.uniprot.org`) | CC BY 4.0 "to all copyrightable parts of our databases"; cite UniProt as its help pages describe. UniProt makes no warranty of correctness and cannot grant rights that patents or other claims cover; medical or genetic information is for research and education only. See https://www.uniprot.org/help/license. |
 | PubChem (`pubchem.ncbi.nlm.nih.gov`) | PubChem's usage policy for programmatic access: no more than five requests per second, 400 per minute, and 300 seconds of running time per minute. Violations can block access temporarily (Kim et al., "An update on PUG-REST", Nucleic Acids Res. 2018, PMC6030920). NCBI "places no restrictions on the use or distribution of the data", but submitters may hold intellectual property claims that NCBI cannot assess. NCBI's scripting guideline asks for at most three requests per second. See https://www.ncbi.nlm.nih.gov/home/about/policies/. |
 
-The pack itself is under the PanCode License 1.0 and bundles no third-party code or data.
+The pack itself is under the Panmorphic License 1.0 and bundles no third-party code or data.

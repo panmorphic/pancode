@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs PanCode inside the real Linux PanTerm window under Xvfb, drives input
 // through PanTerm's control channel v2 (PANTERM_CONTROL), mirrors terminal text

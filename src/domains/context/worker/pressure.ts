@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { assistantMessageNeverSent } from "../../../core/assistant-model.js";
 import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../../core/defaults.js";

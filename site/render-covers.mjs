@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The pictures of the Research pages, taken from js/research-covers.js: each article's cover in both themes and two sizes, its
 // share picture, and the open mark for a browser without WebGL. Offline; run it after a change to a cover, a title or the engraving.

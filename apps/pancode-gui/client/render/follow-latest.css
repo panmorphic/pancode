@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
 /* A region the reader has scrolled away from gives up a strip at its foot, and the jump control
    sits in that strip, so it never covers a line of the transcript. The region keeps its scroll

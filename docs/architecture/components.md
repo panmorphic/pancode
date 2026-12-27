@@ -15,7 +15,7 @@ PanCode reaches the packages under `packages/` through `openStoreBackend` in [st
 
 `packages/scidata` (`@pancode/scidata`) holds the scientific file readers (HDF5, NetCDF, Parquet, Zarr, ADIOS2 metadata, CSV, JSON) with their worker thread, timeout and pinned reader downloads. PanCode's `data` tool uses it. Under `apps/`, `apps/pancode-gui` holds the desktop application workspace package (bundled into `dist/gui/`), and `apps/panterm` holds PanTerm (`0.5.32-22`), PanCode's bundled terminal window built apart as a 13-patch Rust queue over Rio `v0.5.32` so Rust never enters PanCode's TypeScript build.
 
-The licences are each package's `license` field: `Apache-2.0` for `@pancode/sdk`, and `SEE LICENSE IN LICENSE` (the PanCode License 1.0 in the repository's `LICENSE`) for the others. A hub pack carries its own licence in its row.
+The licences are each package's `license` field: `Apache-2.0` for `@pancode/sdk`, and `SEE LICENSE IN LICENSE` (the Panmorphic License 1.0 in the repository's `LICENSE`) for the others. A hub pack carries its own licence in its row.
 
 ## What depends on what
 
