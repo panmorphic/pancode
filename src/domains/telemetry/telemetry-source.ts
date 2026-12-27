@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { lstatSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { isOwnerIdentity, type SessionOwner } from "../../core/process-identity.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import {
 	listStateDirectory,
@@ -31,7 +33,7 @@ import { isRecord } from "../../core/type-guards.js";
 import type { CallJournalRead, JournalPosition } from "./call-journal.js";
 import { readCallJournal, readCallJournalSync } from "./call-journal.js";
 import { readTelemetryObjectSync } from "./objects.js";
-import type { JournalSource, ProcessIdentity, SessionSource } from "./read-model-sources.js";
+import type { JournalSource, SessionSource } from "./read-model-sources.js";
 import {
 	journalSourceFromRead,
 	sessionAccountQuotaWindow,
@@ -260,7 +262,7 @@ function* findSessionDirectory(stateDir: string, sessionId: string): Load<string
 function* readLifecycle(directory: string): Load<SessionSource["ledger"] | undefined> {
 	const raw = yield* text(join(directory, "meta.json"));
 	if (raw === null) return undefined;
-	let meta: { endedAt?: unknown; owner?: { host?: unknown; pid?: unknown; birth?: unknown } };
+	let meta: { endedAt?: unknown; owner?: Partial<SessionOwner> };
 	try {
 		meta = JSON.parse(raw) as typeof meta;
 	} catch {
@@ -268,15 +270,11 @@ function* readLifecycle(directory: string): Load<SessionSource["ledger"] | undef
 		return undefined;
 	}
 	const owner = meta.owner;
-	const identity: ProcessIdentity | null =
-		owner && typeof owner.host === "string" && owner.host.length > 0 && Number.isSafeInteger(owner.pid)
-			? {
-					host: owner.host,
-					pid: owner.pid as number,
-					birthToken: typeof owner.birth === "string" ? owner.birth : null,
-				}
-			: null;
-	return { endedAt: typeof meta.endedAt === "string" ? meta.endedAt : null, owner: identity };
+	const identity = { ...owner, birthToken: owner?.birth ?? null };
+	return {
+		endedAt: typeof meta.endedAt === "string" ? meta.endedAt : null,
+		owner: isOwnerIdentity(identity) ? identity : null,
+	};
 }
 
 function* loadRun(stateDir: string, runId: string): Load<JournalSource> {

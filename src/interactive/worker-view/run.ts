@@ -10,6 +10,7 @@
  */
 
 import { readSettings } from "../../core/config.js";
+import { sessionOwnerState } from "../../core/process-identity.js";
 import { runOutcomeView } from "../../core/views/run-lifecycle.js";
 import { runSurfaceState, type SurfaceState } from "../../core/views/surface-state.js";
 import { findPositiveRetry, type WorkerTransitionSegment } from "../../core/views/worker-view-model.js";
@@ -22,7 +23,6 @@ import { type LedgerSnapshot, openRunRegistry, readLedgerSnapshot } from "../../
 import type { RunEnvelope } from "../../domains/dispatch/types.js";
 import { Input, matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { PassiveProcessTerminal } from "../../engine/tui-primitives.js";
-import { hostOwnerState } from "../../lib/heartbeat/heartbeat.js";
 import { focusPantermTab } from "../../lib/panterm/control.js";
 import { createLaneAutoClose, laneSelected, resolveLaneMode } from "../../lib/panterm/lane-view.js";
 import { createTabMarkPump, type TabMarkPump } from "../../lib/panterm/tab-mark-pump.js";
@@ -617,7 +617,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			snapshot = loadWorkerSnapshot(activeRunId, rows, seesRun, stories, transitions);
 			if (snapshot !== null) {
 				awaitingStart = false;
-			} else if (awaitingStart && args.owner !== undefined && hostOwnerState(args.owner) === "gone") {
+			} else if (awaitingStart && args.owner !== undefined && sessionOwnerState(args.owner) === "gone") {
 				settleQueuedTerminal("ended");
 				return;
 			}

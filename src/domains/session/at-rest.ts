@@ -5,15 +5,16 @@
  * CLI process cannot see another process's open session through the session domain, so every mutation checks the
  * owner in meta.json and the live registry first and refuses one held elsewhere.
  */
+
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { SessionOwner } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	findSessionDir,
 	noteSessionDeleted,
-	type PancodeSessionOwner,
 	readSessionMeta,
 	SESSION_FILE_MODE,
 	sessionPaths,
@@ -57,7 +58,7 @@ function listSessionChildren(sessionId: string): string[] {
  * Name a session at rest under its state lock. Returns the owner and writes nothing when another process holds
  * the session open; the name lands in the ledger and in meta.json together (#443).
  */
-export function renameSessionAtRest(sessionId: string, name: string): PancodeSessionOwner | null {
+export function renameSessionAtRest(sessionId: string, name: string): SessionOwner | null {
 	const metaPath = sessionPaths(readSessionMeta(sessionId)).meta;
 	return withStateFileLockSync(metaPath, () => {
 		const meta = readSessionMeta(sessionId) as SessionMeta;
@@ -123,7 +124,7 @@ function writeSessionName(sessionId: string, metaPath: string, meta: SessionMeta
 }
 
 type SessionRemovalRefusal =
-	| { readonly kind: "live"; readonly owner: PancodeSessionOwner }
+	| { readonly kind: "live"; readonly owner: SessionOwner }
 	| { readonly kind: "children"; readonly children: ReadonlyArray<string> }
 	| { readonly kind: "unended" };
 

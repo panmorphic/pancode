@@ -25,7 +25,7 @@ import {
 	readFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { type OwnerIdentity, ownerIdentity, ownerState, processIdentityAlive } from "../../core/process-identity.js";
+import { ownerIdentity, ownerState } from "../../core/process-identity.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { yieldToEventLoop } from "../../core/timers.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -1360,22 +1360,6 @@ function readClaimFileSync(claimPath: string): DeliveryClaimRecord | null {
 	return parseClaimRecord(parsed, "recovery.claim");
 }
 
-function claimOwnerIsProvenDead(claim: DeliveryClaimRecord): boolean {
-	const identity: OwnerIdentity = {
-		host: claim.host,
-		env: claim.env,
-		pid: claim.pid,
-		birthToken: claim.birthToken,
-		pidNs: claim.pidNs,
-		bootId: claim.bootId,
-	};
-	const state = ownerState(identity);
-	if (state === "gone") return true;
-	if (state === "unknown") return false;
-	const alive = processIdentityAlive({ host: claim.host, pid: claim.pid, birthToken: claim.birthToken });
-	return alive === false;
-}
-
 /**
  * Acquire the exclusive `runs/<runId>/recovery.claim` under `withStateFileLockSync`.
  * Reclaims ONLY when the recorded owner is proven dead and its nonce matches on re-read;
@@ -1449,7 +1433,7 @@ export function acquireDeliveryClaim(input: {
 				if (existing === null) {
 					if (!tryCreate()) return { acquired: false, reason: "busy", holder: null };
 				} else {
-					if (!claimOwnerIsProvenDead(existing)) {
+					if (ownerState(existing) !== "gone") {
 						return { acquired: false, reason: "busy", holder: existing };
 					}
 					// Re-read to confirm nonce still matches before unlinking a dead owner's claim.

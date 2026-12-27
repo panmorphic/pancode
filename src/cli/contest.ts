@@ -7,6 +7,7 @@
  * Until the operator has voted on a round, nothing here says who built what: its coders are A, B, C and D.
  */
 import { noRepository } from "../core/internal-git-run.js";
+import { ownerState } from "../core/process-identity.js";
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
@@ -15,7 +16,6 @@ import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { isGitRepository } from "../tools/compete-worktrees.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "../tools/dispatch-call.js";
 import { type ContestInput, resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
-import { ownerIsAlive } from "../tools/process-lease.js";
 import { formatGain, type PairedGain } from "../tools/verify/paired-grade.js";
 import { git } from "../tools/worktree-git.js";
 import { contestAnswer, hasPassed } from "./contest-answer.js";
@@ -147,7 +147,7 @@ export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 	const { form, task, pick, score, holdout, gates, owner, deadlineAt, costCapUsd } = settings;
 	const rounds = view.rounds.map((round) => roundFacts(view, round, runsOf));
 	const branch = form === "climb" ? rounds.find((round) => round.branch !== undefined)?.branch : undefined;
-	const alive = stop === undefined && (running.has(id) || ownerIsAlive(owner));
+	const alive = stop === undefined && (running.has(id) || ownerState(owner) !== "gone");
 	const answer = alive ? undefined : contestAnswer(view, rounds);
 	const last = view.collectives.at(-1);
 	// A resumed contest's interrupted round is closed as canceled and plays again under a new collective.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { OwnerIdentity } from "./process-identity.js";
 import type { TurnConstraints } from "./turn-constraints.js";
 import type { JobControlAction } from "./views/job-words.js";
 
@@ -156,7 +157,8 @@ export interface JobRecord {
 	specHash: string;
 	owner: JobOwner;
 	generation: number;
-	process: { pid: number; birthToken: string | null; instanceId: string };
+	/** The process that runs the job. One that names no host is never judged. */
+	process: Partial<OwnerIdentity> & { pid: number; birthToken: string | null; instanceId: string };
 	createdAt: number;
 	updatedAt: number;
 	state: "active" | "paused" | "terminal";

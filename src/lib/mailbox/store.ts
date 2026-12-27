@@ -43,11 +43,12 @@ import { connect, createServer, type Server } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { processAlive, processBirthToken } from "../../core/process-identity.js";
+import { type SessionOwner, sessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { sessionOwnerRuns } from "../heartbeat/heartbeat.js";
 import {
 	addressedSession,
 	ENVELOPE_MAX_BYTES,
@@ -91,12 +92,9 @@ export const UNCONFIRMED_DELIVERY_REASON = "delivery unconfirmed; retries stoppe
 export type MailRouteSide = "lead" | "return";
 const ROUTE_SIDES: readonly MailRouteSide[] = ["lead", "return"];
 
-export interface MailboxOwner {
+export interface MailboxOwner extends SessionOwner {
 	v: 1;
 	sessionId: string;
-	pid: number;
-	birth: string | null;
-	host: string;
 	openedAt: string;
 	token: string;
 }
@@ -230,11 +228,9 @@ export function readMailboxOwner(sessionId: string, root: string = mailboxRoot()
 	return readOwnerFromDir(join(root, sessionId));
 }
 
-/** An owner on this host whose process still runs with the birth token it recorded. */
+/** An owner on this host whose session still runs. */
 export function isMailboxOwnerAlive(owner: MailboxOwner): boolean {
-	if (owner.host !== hostname() || !processAlive(owner.pid)) return false;
-	const birth = processBirthToken(owner.pid);
-	return owner.birth === null || birth === null || birth === owner.birth;
+	return owner.host === hostname() && sessionOwnerRuns(owner.sessionId, owner);
 }
 
 function entryNames(dir: string): string[] {
@@ -348,11 +344,9 @@ export function openMailbox(
 		ownerOnlyDir(join(dir, part));
 	}
 	const owner: MailboxOwner = {
+		...sessionOwner(),
 		v: 1,
 		sessionId,
-		pid: process.pid,
-		birth: processBirthToken(),
-		host: hostname(),
 		openedAt: new Date().toISOString(),
 		token: randomBytes(8).toString("hex"),
 	};
@@ -1414,7 +1408,7 @@ export function sweepMailboxes(root: string = mailboxRoot()): void {
 			}
 			continue;
 		}
-		if (owner.host !== hostname() || isMailboxOwnerAlive(owner)) continue;
+		if (sessionOwnerState(owner) !== "gone") continue;
 		if (process.platform !== "win32") removeQuietly(join(root, `${name}.sock`));
 		if (hasUnreadMail(dir)) {
 			try {

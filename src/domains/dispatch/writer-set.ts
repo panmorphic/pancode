@@ -26,12 +26,6 @@ import { sha256Hex } from "../../core/hash.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import {
-	BIRTH_TOKEN_SOURCE_AVAILABLE,
-	processAlive,
-	processBirthToken,
-	processIsZombie,
-} from "../../core/process-identity.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import {
 	tryWithStateFileLockSync,
@@ -47,7 +41,15 @@ import type { DispatchRequest } from "./contract.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { withDispatchIntentWriteRoots } from "./intent.js";
 import { isSelectableArchitectPlan } from "./intent-compatibility.js";
-import { isLeaseInstant, LEASE_HEARTBEAT_MS, leaseLapsed, leaseRenewal } from "./lease-clock.js";
+import {
+	isLeaseInstant,
+	LEASE_HEARTBEAT_MS,
+	type LeaseOwner,
+	leaseHeld,
+	leaseOwner,
+	leaseRenewal,
+	sameLeaseOwner,
+} from "./lease-clock.js";
 import { isReadOnlyReviewRecipe } from "./obligation.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -233,12 +235,10 @@ export function writerSetConflict(
 // ---------------------------------------------------------------------------------------------------------------------
 // The checkout's writer set
 
-interface WriterSetRecord {
+interface WriterSetRecord extends Omit<LeaseOwner, "ownerPid"> {
 	version: 2;
 	checkout: string;
-	host: string;
 	pid: number;
-	processBirthToken: string;
 	acquiredAt: string;
 	/** The owner's last renewal and how long it holds, by the owner's wall clock (`lease-clock.ts`). */
 	heartbeatAt: string;
@@ -273,16 +273,6 @@ export interface WriterSetLease {
 	/** Name the run that holds this membership once dispatch has assigned its id. */
 	bindRun(runId: string): void;
 	release(): void;
-}
-
-interface WriterSetProbe {
-	birthToken(pid: number): string | null;
-	tokenProvesDeath?: boolean;
-	alive?(pid: number): boolean;
-	/** True when the pid exited but was not reaped, so it holds nothing despite answering signals. */
-	zombie?(pid: number): boolean;
-	/** This host's name; defaults to os.hostname(). */
-	host?: string;
 }
 
 /** A join that waited for the checkout's writer set until its run's deadline passed or its caller stopped it. */
@@ -352,34 +342,22 @@ function readRecord(path: string): WriterSetRecord | null {
 	}
 }
 
-function ownerAlive(record: WriterSetRecord, probe: WriterSetProbe, nowMs: number): boolean {
-	// Another host's pid cannot be probed from here: its owner stays live until its lease lapses (#439).
-	if (record.host !== (probe.host ?? hostname())) return !leaseLapsed(record.expiresAt, nowMs, true);
-	if (probe.zombie?.(record.pid) === true) return false;
-	const current = probe.birthToken(record.pid);
-	// A different birth token is a different process on a reused pid.
-	if (current === null || current !== record.processBirthToken) return false;
-	// Where the token cannot tell a reused pid from the owner, only a live pid with an unlapsed lease holds.
-	if (probe.tokenProvesDeath === false)
-		return (probe.alive?.(record.pid) ?? false) && !leaseLapsed(record.expiresAt, nowMs, false);
-	return true;
+/** The record with its pid under the name every dispatch record's owner has. */
+function recordLease(record: WriterSetRecord): LeaseOwner & { expiresAt: string } {
+	return { ...record, ownerPid: record.pid };
 }
 
-const defaultProbe: WriterSetProbe = {
-	birthToken: processBirthToken,
-	tokenProvesDeath: BIRTH_TOKEN_SOURCE_AVAILABLE,
-	alive: processAlive,
-	zombie: processIsZombie,
-};
+function ownedHere(record: WriterSetRecord | null, checkout: string): record is WriterSetRecord {
+	return record?.checkout === checkout && sameLeaseOwner(recordLease(record), leaseOwner());
+}
 
 /** Renew the record while this process owns it; a contended beat is skipped and the next lands inside the TTL. */
-function startHeartbeat(path: string, checkout: string, pid: number, token: string): () => void {
+function startHeartbeat(path: string, checkout: string): () => void {
 	const timer = setInterval(() => {
 		try {
 			tryWithStateFileLockSync(path, () => {
 				const record = readRecord(path);
-				if (record?.checkout !== checkout || record.pid !== pid || record.processBirthToken !== token) return;
-				if (record.host !== hostname()) return;
+				if (!ownedHere(record, checkout)) return;
 				safeResourceWrite(path, JSON.stringify({ ...record, ...leaseRenewal(Date.now()) }, null, 2), {
 					durable: false,
 				});
@@ -396,10 +374,7 @@ function releaseAllOnExit(): void {
 	for (const [checkout, entry] of held) {
 		entry.stopHeartbeat();
 		try {
-			withStateFileLockSync(entry.path, () => {
-				const record = readRecord(entry.path);
-				if (record?.checkout === checkout && record.pid === process.pid) unlinkSync(entry.path);
-			});
+			releaseRecord(entry.path, checkout);
 		} catch {
 			// Process exit is best effort. A stale record is taken over by the next join.
 		}
@@ -427,10 +402,9 @@ function describeMember(member: WriterSetMember): string {
 		: `run ${member.runId ?? "unknown"} (${member.agentId}, ${roots})`;
 }
 
-function releaseRecord(path: string, checkout: string, pid: number, token: string): void {
+function releaseRecord(path: string, checkout: string): void {
 	withStateFileLockSync(path, () => {
-		const record = readRecord(path);
-		if (record?.checkout === checkout && record.pid === pid && record.processBirthToken === token) unlinkSync(path);
+		if (ownedHere(readRecord(path), checkout)) unlinkSync(path);
 	});
 }
 
@@ -441,9 +415,8 @@ function releaseMembership(checkout: string): void {
 	if (entry.count > 0) return;
 	held.delete(checkout);
 	entry.stopHeartbeat();
-	const token = processBirthToken(process.pid);
 	try {
-		if (token !== null) releaseRecord(entry.path, checkout, process.pid, token);
+		releaseRecord(entry.path, checkout);
 	} finally {
 		wakeWaiters();
 	}
@@ -452,9 +425,6 @@ function releaseMembership(checkout: string): void {
 interface JoinInput {
 	checkout: string;
 	member?: WriterSetMember;
-	pid?: number;
-	processBirthToken?: string;
-	probe?: WriterSetProbe;
 }
 
 type JoinAttempt = { lease: WriterSetLease } | { waitingOn: string };
@@ -481,15 +451,12 @@ async function tryJoin(input: JoinInput, checkout: string, path: string, signal?
 			},
 		};
 	};
-	const ownerPid = input.pid ?? process.pid;
-	const localOwner = ownerPid === process.pid;
-	const token = input.processBirthToken ?? processBirthToken(ownerPid);
-	if (token === null) throw new Error("dispatch: cannot establish the writer set owner's process birth token");
+	const { ownerPid: pid, ...owner } = leaseOwner();
 	const readRaw = (): string | null => (existsSync(path) ? readFileSync(path, "utf8") : null);
 	const conflict = Symbol("writer-set snapshot changed");
 	for (let attempt = 0; attempt < 32; attempt += 1) {
 		const local = held.get(checkout);
-		if (local !== undefined && localOwner) {
+		if (local !== undefined) {
 			// The attempt that asked is over. Its assignment gives its roots up while the wider ones wait, or two siblings
 			// that asked for each other's roots would wait on each other, and holds the wider ones until it ends.
 			const own = member.widened ? [...local.members].find((entry) => entry.runId === member.group) : undefined;
@@ -508,18 +475,16 @@ async function tryJoin(input: JoinInput, checkout: string, path: string, signal?
 			});
 		}
 		await makeDirectory(dirname(path));
-		let stopHeartbeat: (() => void) | undefined;
-		let entry: { count: number; path: string; members: Set<WriterSetMember>; stopHeartbeat: () => void } | undefined;
 		try {
 			const lockOptions = signal !== undefined ? { signal } : undefined;
 			const prepared = await withStateFileLockSection(
 				path,
 				(): { waitingOn: string } | { before: string | null; contents: string } => {
-					if (localOwner && held.has(checkout)) throw conflict;
+					if (held.has(checkout)) throw conflict;
 					const nowMs = Date.now();
 					const before = readRaw();
 					const existing = readRecord(path);
-					if (existing !== null && ownerAlive(existing, input.probe ?? defaultProbe, nowMs)) {
+					if (existing !== null && leaseHeld(recordLease(existing), nowMs)) {
 						const where = existing.host !== hostname() ? ` on host ${existing.host}` : "";
 						return { waitingOn: `the writer set of pid ${existing.pid}${where}` };
 					}
@@ -527,9 +492,8 @@ async function tryJoin(input: JoinInput, checkout: string, path: string, signal?
 					const record: WriterSetRecord = {
 						version: 2,
 						checkout,
-						host: hostname(),
-						pid: ownerPid,
-						processBirthToken: token,
+						...owner,
+						pid,
 						acquiredAt: renewal.heartbeatAt,
 						...renewal,
 					};
@@ -544,14 +508,11 @@ async function tryJoin(input: JoinInput, checkout: string, path: string, signal?
 					withStateFileLockSection(
 						path,
 						() => {
-							if ((localOwner && held.has(checkout)) || readRaw() !== prepared.before) throw conflict;
+							if (held.has(checkout) || readRaw() !== prepared.before) throw conflict;
 							commit();
-							stopHeartbeat = startHeartbeat(path, checkout, ownerPid, token);
-							if (localOwner) {
-								entry = { count: 1, path, members: new Set<WriterSetMember>([member]), stopHeartbeat };
-								held.set(checkout, entry);
-								installExitHooks();
-							}
+							const stopHeartbeat = startHeartbeat(path, checkout);
+							held.set(checkout, { count: 1, path, members: new Set<WriterSetMember>([member]), stopHeartbeat });
+							installExitHooks();
 						},
 						lockOptions,
 					),
@@ -561,12 +522,8 @@ async function tryJoin(input: JoinInput, checkout: string, path: string, signal?
 			throw error;
 		}
 		return makeLease(() => {
-			entry?.members.delete(member);
-			if (localOwner) releaseMembership(checkout);
-			else {
-				stopHeartbeat?.();
-				releaseRecord(path, checkout, ownerPid, token);
-			}
+			held.get(checkout)?.members.delete(member);
+			releaseMembership(checkout);
 		});
 	}
 	throw new Error(`writer set join failed after 32 concurrent snapshot changes at ${checkout}`);
