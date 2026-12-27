@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { anyWrapper, commandTokenIndex } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import { readCommand } from "./command-reading.js";
 import type { GitArgv } from "./git-command-normalization.js";
 import {
-	commandWordIndex,
 	GIT_NORMALIZED_SUBCOMMANDS,
 	isGitExecutable,
 	KNOWN_GIT_BUILTINS,
@@ -466,7 +466,7 @@ function walkGitNest(
 			}
 		}
 		const words = shellCommandArguments(segment);
-		const start = commandWordIndex(words);
+		const start = commandTokenIndex(words, 0, anyWrapper) ?? words.length;
 		const commandWords = words.slice(start);
 		const nested = segmentShellScript(commandWords);
 		if (typeof nested === "string" && nested.trim().length > 0) {

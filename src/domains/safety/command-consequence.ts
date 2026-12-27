@@ -135,11 +135,7 @@ function describeCommandConsequences(command: string, options: CommandConsequenc
 	}
 	const rawHome = typeof options.home === "function" ? options.home() : options.home;
 	const home = rawHome !== undefined && !HOME_WORD.test(command) && !PRIVILEGE_WORD.test(command) ? rawHome : undefined;
-	const steps: CommandStepReading[] = [];
-	for (const step of readCommand(command).steps(home)) {
-		const unwrapped = unwrapStep(step);
-		if (unwrapped !== null) steps.push(unwrapped);
-	}
+	const steps = readCommand(command).steps(home);
 	// After a `cd` a relative path means another file, and the order a loop or a
 	// subshell runs it in is not modeled, so a command that changes directory
 	// anywhere makes no claim about what exists or what `.` is.
@@ -207,72 +203,6 @@ export function describeBashCallConsequences(
 		// The card renders without the line; nothing waits on it.
 		return [];
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Wrappers
-// ---------------------------------------------------------------------------
-
-interface WrapperShape {
-	/** Options that take the next word as their value. */
-	values: ReadonlyArray<string>;
-	/** Positional words before the wrapped command (`timeout 60 cmd`). */
-	positional: number;
-	/** Options that mean there is no wrapped command to describe. */
-	refuse?: ReadonlyArray<string>;
-}
-
-/** Commands that run the command after them, so their consequence is the wrapped command's. */
-const WRAPPERS: Readonly<Record<string, WrapperShape>> = {
-	exec: { values: ["-a"], positional: 0 },
-	nohup: { values: [], positional: 0 },
-	timeout: { values: ["-k", "-s", "--kill-after", "--signal"], positional: 1 },
-	nice: { values: ["-n", "--adjustment"], positional: 0 },
-	ionice: {
-		values: ["-c", "-n", "--class", "--classdata"],
-		positional: 0,
-		refuse: ["-p", "-P", "-u", "--pid", "--pgid", "--uid"],
-	},
-	stdbuf: { values: ["-i", "-o", "-e", "--input", "--output", "--error"], positional: 0 },
-	setsid: { values: [], positional: 0 },
-	busybox: { values: [], positional: 0 },
-	env: { values: ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"], positional: 0 },
-	chrt: { values: [], positional: 1, refuse: ["-p", "--pid"] },
-	flock: { values: ["-w", "--timeout", "-E", "--conflict-exit-code"], positional: 1, refuse: ["-c", "--command"] },
-};
-
-/** The step a wrapper runs, or null when it runs nothing this module can name. */
-function unwrapStep(input: CommandStepReading): CommandStepReading | null {
-	let step = input;
-	for (let depth = 0; depth < 8; depth += 1) {
-		const shape = WRAPPERS[step.executable];
-		if (shape === undefined) return step;
-		let index = 0;
-		while (index < step.args.length) {
-			const word = step.args[index] ?? "";
-			if (word === "--") {
-				index += 1;
-				break;
-			}
-			if (word.startsWith("-") && word.length > 1) {
-				if (shape.refuse?.includes(word)) return null;
-				index += shape.values.includes(word) ? 2 : 1;
-			} else if (step.executable === "env" && /^[A-Za-z_]\w*=/u.test(word)) {
-				index += 1;
-			} else {
-				break;
-			}
-		}
-		index += shape.positional;
-		const command = step.args[index];
-		if (command === undefined) return null;
-		step = {
-			...step,
-			executable: command.slice(command.lastIndexOf("/") + 1).toLowerCase(),
-			args: step.args.slice(index + 1),
-		};
-	}
-	return null;
 }
 
 // ---------------------------------------------------------------------------
