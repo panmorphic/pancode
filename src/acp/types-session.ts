@@ -328,6 +328,8 @@ export const AcpSnapshotListSchema = Type.Object(
 			{ maxItems: ACP_SNAPSHOT_LIST_MAX },
 		),
 		truncated: Type.Boolean(),
+		/** With no snapshots, in a fork: the session it came from that holds the ones from before the fork. */
+		original: Type.Optional(sessionId),
 	},
 	closed,
 );
@@ -341,6 +343,8 @@ export const AcpSnapshotPlanSchema = Type.Union([
 			restore: wireSnapshotPaths,
 			remove: wireSnapshotPaths,
 			kept: wireSnapshotKept,
+			/** Those of `restore` and `remove` that the person or another program changed while no tool ran. */
+			outside: Type.Optional(wireSnapshotPaths),
 			refs: wireSnapshotRefs,
 			truncated: Type.Boolean(),
 		},

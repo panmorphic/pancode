@@ -497,8 +497,8 @@ A terminal fleet frame carries `_meta["pancode/run-result"]`, the compact facts 
 
 Before a turn first changes files, and before every destructive command, PanCode snapshots the task's files when the project is a Git work tree and safety snapshots are on. **Restore files…** in the task actions menu, the palette row **Restore files from a snapshot**, or typing `/rewind` or `/undo` opens **Restore workspace files**, the terminal's `/rewind`. It reads the snapshots through `_pancode/session/snapshots`, available when the agent announces `_meta["pancode/snapshots"]`; otherwise it says `File snapshots are not available for this session.`
 
-- **List.** The newest 100 snapshots, newest first: time, why it was taken, the tool that triggered it, a `Turn <n>` link when the turn is in this window, and how many files differ from now.
-- **Preview.** Choosing one lists what it would restore, remove and keep (each kept file with its reason) and Git refs to fix by hand. Each list shows at most 500 paths. Gitignored files, the Git index, HEAD and branches are never changed.
+- **List.** The newest 100 snapshots, newest first: time, why it was taken, the tool that triggered it, a `Turn <n>` link when the turn is in this window, and how many files differ from now. A fork without snapshots of its own links to the session it came from that has them.
+- **Preview.** Choosing one lists what it would restore, remove and keep (each kept file with its reason) and Git refs to fix by hand. A file that you or another program changed while no tool ran comes first in its list and is marked `! changed by you or another program`. Each list shows at most 500 paths. Gitignored files, the Git index, HEAD and branches are never changed.
 - **Restore.** `Restore files`, then `Confirm restore`. PanCode first snapshots the current files, so the result names the undo point. Restoring is refused while a turn runs or an approval waits; the list and preview stay readable. A parked or closed task says `Resume the task to use this.`
 
 ### Downloading a transcript

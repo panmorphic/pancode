@@ -31399,6 +31399,11 @@
 										},
 										"truncated": {
 											"type": "boolean"
+										},
+										"original": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
 										}
 									},
 									"additionalProperties": false
@@ -31489,6 +31494,9 @@
 												},
 												"kept": {
 													"$ref": "#/components/schemas/Array_d390febe"
+												},
+												"outside": {
+													"$ref": "#/components/schemas/Array_dccae6b5"
 												},
 												"refs": {
 													"type": "array",
