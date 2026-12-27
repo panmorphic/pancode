@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Semantic context · PanCode</title><meta name="description" content="Search your project by meaning with a local embedding route: configure the model, index code and notes, and ask PanCode in plain words."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/semantic-context.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/semantic-context.html"><meta property="og:title" content="Semantic context · PanCode"><meta property="og:description" content="Search your project by meaning with a local embedding route: configure the model, index code and notes, and ask PanCode in plain words."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/semantic-context.html"><meta property="og:title" content="Semantic context · PanCode"><meta property="og:description" content="Search your project by meaning with a local embedding route: configure the model, index code and notes, and ask PanCode in plain words."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Semantic context · PanCode"><meta name="twitter:description" content="Search your project by meaning with a local embedding route: configure the model, index code and notes, and ask PanCode in plain words."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/semantic-context.html#page","name":"Semantic context · PanCode","description":"Search your project by meaning with a local embedding route: configure the model, index code and notes, and ask PanCode in plain words.","url":"https://pancode.dev/docs/guide/semantic-context.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Semantic context","mainEntityOfPage":"https://pancode.dev/docs/guide/semantic-context.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/semantic-context.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/semantic-context.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Semantic context","item":"https://pancode.dev/docs/guide/semantic-context.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/semantic-context.html#page","name":"Semantic context · PanCode","description":"Search your project by meaning with a local embedding route: configure the model, index code and notes, and ask PanCode in plain words.","url":"https://pancode.dev/docs/guide/semantic-context.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Semantic context","mainEntityOfPage":"https://pancode.dev/docs/guide/semantic-context.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/semantic-context.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/semantic-context.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Semantic context","item":"https://pancode.dev/docs/guide/semantic-context.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,35 +58,35 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
-<details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
+<details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html" aria-current="page">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group" open><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html" aria-current="page">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
@@ -94,60 +94,83 @@
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/semantic-context.md">
       <header class="doc-head"><h1 id="semantic-context">Semantic context</h1>
 <p>Search your project by meaning with a local embedding route.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#choose-what-to-index">Choose what to index</a>
-<a href="#configure-the-embedding-model">Configure the embedding model</a>
-<a href="#register-inboxes">Register inboxes</a>
-<a href="#search-and-ask">Search and ask</a>
-<a href="#change-the-model">Change the model</a>
-<a href="#when-something-fails">When something fails</a>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#what-it-adds">What it adds</a>
+<a href="#before-you-start">Before you start</a>
+<a href="#turn-it-on">Turn it on</a>
+<a href="#index-a-folder-and-search">Index a folder and search</a>
+<a href="#narrow-a-search">Narrow a search</a>
+<a href="#keep-it-current">Keep it current</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></details>
-<h2 id="choose-what-to-index">Choose what to index</h2>
-<p>Use a local embedding connection to search code, wiki pages, approved memory, run records and folders you register. This beta feature is off by default. Set up the server first. PanCode does not start it for you.</p>
-<h2 id="configure-the-embedding-model">Configure the embedding model</h2>
-<p><code>configure</code> pins a connection, model, and asset identity. Prefer a <code>sha256:&lt;hash&gt;</code> of the model file; a plain label is reported as unverified.</p>
+<h2 id="what-it-adds">What it adds</h2>
+<p><code>grep</code> finds the word you typed. Semantic context finds the passage that means the same, in code, notes, PDF text, run records and folders of results. Ask &quot;which run produced the delayed oscillation&quot; and get the note that says so, in other words.</p>
+<p>It is a beta feature and off by default. You need it when you do not know the word to search for. For an exact name or error message, Panos already has faster tools.</p>
+<h2 id="before-you-start">Before you start</h2>
+<p>You need a server for one embedding model, EmbeddingGemma 2 at Q8. PanCode supports this model only, does not start a server for it, and reaches it through a llama.cpp embedding server or a LiteLLM gateway.</p>
+<p>With llama.cpp, start the server and add it as a connection:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">llama-server -m embeddinggemma-2-q8.gguf --embedding --port 8081
+
+pancode configure --id local-embed --runtime llamacpp-embed \
+  --url http://127.0.0.1:8081 --model embeddinggemma-2-q8</code></pre></div>
+<p>The runtime must be <code>llamacpp-embed</code>. The ordinary <code>llamacpp</code> runtime is for chat models and is refused here.</p>
+<h2 id="turn-it-on">Turn it on</h2>
+<p>Run this once in your project, with the hash of the model file from <code>sha256sum</code>:</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode semantic configure \
   --connection local-embed --model embeddinggemma-2-q8 \
-  --asset-identity sha256:&lt;gguf-sha256&gt; \
-  --modality text \
-  --qualify</code></pre></div>
-<p><code>--background</code>, off by default, allows refreshes at session start and after code map changes. Run <code>pancode semantic qualify</code> again after changing the serving build or model.</p>
-<h2 id="register-inboxes">Register inboxes</h2>
+  --asset-identity sha256:&lt;hash-of-the-model-file&gt; \
+  --modality text --qualify</code></pre></div>
+<p><code>--qualify</code> sends a small test request and saves the result. The hash ties the index to the model, because vectors of two models cannot be compared. After you change the model or the server&#39;s build, run <code>pancode semantic qualify</code> again.</p>
+<h2 id="index-a-folder-and-search">Index a folder and search</h2>
+<p>PanCode never indexes a folder you did not name. Look first, then add it and build the index:</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode semantic inbox preview ./experiment-data
 pancode semantic inbox add ./experiment-data --id experiments
 pancode semantic refresh
-pancode semantic status
 pancode semantic search &quot;Which run produced the delayed oscillation?&quot; --limit 5</code></pre></div>
-<p><code>inbox add</code> previews the work before saving a folder, which stays private to its project unless you pass <code>--scope user</code>. Ignore files and the project&#39;s read policy apply, and symlinks and credential-shaped files are refused. <code>inbox list</code> and <code>inbox remove &lt;id&gt;</code> manage them. An interrupted <code>refresh</code> keeps the last complete generation.</p>
-<h2 id="search-and-ask">Search and ask</h2>
+<p><code>preview</code> lists the files and saves nothing. <code>refresh</code> reads the folder together with the project&#39;s code map, wiki pages, approved memory and run records. Each hit carries the file, the line or page, and a short excerpt.</p>
+<p>In the next session, ask Panos the same question in plain words. Panos searches this index, then opens the original file before relying on it.</p>
+<h2 id="narrow-a-search">Narrow a search</h2>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
 <tr>
-<th>Filter</th>
-<th>Narrows to</th>
+<th>Option</th>
+<th>Keeps only</th>
 </tr>
 </thead>
 <tbody><tr>
 <td><code>--kind</code></td>
-<td><code>code</code>, <code>wiki</code>, <code>memory</code>, <code>evidence</code>, <code>inbox</code>, or <code>recording</code>; repeatable</td>
+<td><code>code</code>, <code>wiki</code>, <code>memory</code>, <code>evidence</code>, <code>inbox</code> or <code>recording</code>; repeat it for several</td>
 </tr>
 <tr>
 <td><code>--run &lt;id&gt;</code></td>
-<td>One parent run</td>
+<td>One run and what belongs to it</td>
 </tr>
 <tr>
 <td><code>--since</code>, <code>--until</code></td>
-<td>Source dates, inclusive</td>
+<td>Sources from these dates, both included</td>
 </tr>
 <tr>
-<td><code>--media-type &lt;MIME&gt;</code></td>
-<td>One media type</td>
+<td><code>--media-type &lt;type&gt;</code></td>
+<td>One file type, such as <code>application/pdf</code></td>
+</tr>
+<tr>
+<td><code>--limit</code></td>
+<td>Five hits without it, twenty at most</td>
 </tr>
 </tbody></table></div>
-<p>Search returns five results by default and at most 20, each with a path and a line, page, or timestamp. In a session, ask a specific question; the agent searches the same index, then reads the source. Worker output saved with <code>pancode run --agent &lt;id&gt; --record</code> is searchable as <code>recording</code>.</p>
-<h2 id="change-the-model">Change the model</h2>
-<p>A new profile gets its own index. <code>pancode semantic reembed --profile &lt;id&gt;</code> rebuilds it; add <code>--from &lt;old-profile-sha256&gt;</code> to embed the previous profile&#39;s records. Old vectors are never copied.</p>
-<h2 id="when-something-fails">When something fails</h2>
-<p>If the embedding route is down, search returns lexical candidates from the last complete generation. Video frames need a qualified image route and <code>ffmpeg</code> on PATH. Scanned PDFs, raw video, and audio other than mono 16 kHz WAV are not indexed.</p>
+<p><code>recording</code> is the output of a worker started with <code>pancode run --agent &lt;id&gt; --record &quot;&lt;task&gt;&quot;</code>.</p>
+<h2 id="keep-it-current">Keep it current</h2>
+<p>Run <code>pancode semantic refresh</code> after you add files. Unchanged files keep their vectors, and an interrupted refresh leaves the last complete index in use. <code>pancode semantic status</code> shows when the index was built and what is pending.</p>
+<p>To refresh by itself at the start of a session and after the code map changes, add <code>--background</code> when you run <code>configure</code>. Leave it off when the same server also holds your chat model.</p>
+<p><code>pancode semantic inbox list</code> and <code>inbox remove &lt;id&gt;</code> manage the folders. Add <code>--scope user</code> to <code>inbox add</code> for a folder that every project may search.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>A hit is a place to look, not proof. Similar words can describe a different run.</li>
+<li>Symbolic links and files that look like credentials are refused, and ignore files are respected.</li>
+<li>Images and audio need <code>--modality image</code> or <code>--modality audio</code>, and the hash of the model&#39;s projector file. Audio must be mono 16 kHz WAV.</li>
+<li>Video is read as still frames and needs <code>ffmpeg</code>. Scanned PDFs are not read.</li>
+<li>When the server is down, a search still answers from the last index by matching words, and says so.</li>
+</ul>
+<p><a href="/tutorials/semantic-context-and-recordings.html">Search by meaning and record a worker run</a> goes through images, audio and recordings.</p>
 <h2 id="related-tutorials-and-research">Related tutorials and research</h2>
 <nav class="guide-next" aria-label="Related tutorials and research"><ul>
 <li><a href="/tutorials/semantic-context-and-recordings.html">Search by meaning and record worker runs</a></li>
@@ -157,21 +180,22 @@ pancode semantic search &quot;Which run produced the delayed oscillation?&quot; 
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/panhub.html">Packs from PanHub</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/semantic-context.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/semantic-context.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#choose-what-to-index">Choose what to index</a>
-<a href="#configure-the-embedding-model">Configure the embedding model</a>
-<a href="#register-inboxes">Register inboxes</a>
-<a href="#search-and-ask">Search and ask</a>
-<a href="#change-the-model">Change the model</a>
-<a href="#when-something-fails">When something fails</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#what-it-adds">What it adds</a>
+<a href="#before-you-start">Before you start</a>
+<a href="#turn-it-on">Turn it on</a>
+<a href="#index-a-folder-and-search">Index a folder and search</a>
+<a href="#narrow-a-search">Narrow a search</a>
+<a href="#keep-it-current">Keep it current</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

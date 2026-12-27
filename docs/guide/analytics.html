@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Data analytics with PanCode</title><meta name="description" content="Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode&#39;s data tool, use the data-analytics pack, and review outputs on the board."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/analytics.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/analytics.html"><meta property="og:title" content="Data analytics with PanCode"><meta property="og:description" content="Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode&#39;s data tool, use the data-analytics pack, and review outputs on the board."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-30T15:25:08-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/analytics.html"><meta property="og:title" content="Data analytics with PanCode"><meta property="og:description" content="Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode&#39;s data tool, use the data-analytics pack, and review outputs on the board."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-30T15:25:08-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Data analytics with PanCode"><meta name="twitter:description" content="Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode&#39;s data tool, use the data-analytics pack, and review outputs on the board."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/analytics.html#page","name":"Data analytics with PanCode","description":"Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode's data tool, use the data-analytics pack, and review outputs on the board.","url":"https://pancode.dev/docs/guide/analytics.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-30T15:25:08-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Data analytics with PanCode","mainEntityOfPage":"https://pancode.dev/docs/guide/analytics.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/analytics.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/analytics.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Data analytics with PanCode","item":"https://pancode.dev/docs/guide/analytics.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/analytics.html#page","name":"Data analytics with PanCode","description":"Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode's data tool, use the data-analytics pack, and review outputs on the board.","url":"https://pancode.dev/docs/guide/analytics.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-30T15:25:08-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Data analytics with PanCode","mainEntityOfPage":"https://pancode.dev/docs/guide/analytics.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/analytics.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/analytics.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Data analytics with PanCode","item":"https://pancode.dev/docs/guide/analytics.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,35 +58,35 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
-<details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
+<details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html" aria-current="page">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group" open><summary>Data and results</summary><a href="/docs/guide/analytics.html" aria-current="page">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
@@ -94,39 +94,111 @@
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/analytics.md">
       <header class="doc-head"><h1 id="data-analytics-with-pancode">Data analytics with PanCode</h1>
 <p>Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#query-tables-directly">Query tables directly</a>
-<a href="#start-a-project-with-the-data-analytics-pack">Start a project with the data-analytics pack</a>
-<a href="#ask-pancode-to-analyse-a-dataset">Ask PanCode to analyse a dataset</a>
-<a href="#review-results-on-the-board">Review results on the Board</a>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#ask-about-a-table">Ask about a table</a>
+<a href="#start-an-analysis-project">Start an analysis project</a>
+<a href="#add-sql-and-workbook-tools">Add SQL and workbook tools</a>
+<a href="#see-the-results">See the results</a>
+<a href="#get-answers-in-your-language">Get answers in your language</a>
 <a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="query-tables-directly">Query tables directly</h2>
-<p>Use the built-in <code>data</code> tool on CSV, TSV, <code>.xlsx</code> or Parquet without loading the whole file or running Python. <code>inspect</code> shows the schema or workbook sheets. <code>stats</code> profiles columns, filters rows with <code>where</code> and computes <code>group_by</code> counts, distinct counts, sums, means, extrema and <code>A*B</code> products with a reconciled <code>total</code>.</p>
-<p>Sums, means and standard deviations use exact decimal arithmetic, including Parquet <code>DECIMAL</code> columns. Missing-value sentinels (such as <code>NA</code>, <code>N/A</code>, <code>null</code>, <code>None</code>, <code>-</code> and <code>.xlsx</code> error cells) are counted apart from empty cells.</p>
-<p>If a profile flags dates that could start with either the day or the month, set <code>date_format</code> before you use <code>where</code>, <code>min</code> or <code>max</code>.</p>
-<h2 id="start-a-project-with-the-data-analytics-pack">Start a project with the data-analytics pack</h2>
+<h2 id="ask-about-a-table">Ask about a table</h2>
+<p>PanCode reads tables itself. Put a CSV, TSV, <code>.xlsx</code> or Parquet file in a folder, start <code>pancode</code> there and ask:</p>
+<blockquote>
+<p>Profile data/orders.csv. What does one row stand for? Then give me sales and order counts by region, and check that they add up to the total.</p>
+</blockquote>
+<p>Panos uses the built-in <code>data</code> tool for this. You install nothing and write no script, and the file is never changed. The totals come from the whole file, not from a sample that the model saw.</p>
+<p>The tool answers four kinds of questions:</p>
+<div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>What comes back</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>What is in this file?</td>
+<td>Columns, types, sheet names and a few rows</td>
+</tr>
+<tr>
+<td>How clean is it?</td>
+<td>Per column: how many values, empty cells, stand-ins such as <code>NA</code> or <code>-</code>, distinct values, smallest and largest</td>
+</tr>
+<tr>
+<td>How much, by group?</td>
+<td>Counts, sums, means and extremes per group, with a total row to check them against</td>
+</tr>
+<tr>
+<td>Which rows?</td>
+<td>The rows that match a condition, page by page</td>
+</tr>
+</tbody></table></div>
+<p>A date such as <code>03/04/2026</code> can mean two things. When the column does not settle it, the tool refuses to guess and shows both readings. Tell Panos which one is right.</p>
+<h3 id="other-formats">Other formats</h3>
+<p>The same tool opens more than tables:</p>
+<div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
+<thead>
+<tr>
+<th>Format</th>
+<th>What Panos can ask it</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>SQLite</td>
+<td>Its tables, and any read-only SQL query</td>
+</tr>
+<tr>
+<td>HDF5, NetCDF, Zarr</td>
+<td>The variables with their shape and units, a slice, or the smallest, largest and mean value</td>
+</tr>
+<tr>
+<td>JSON, JSON Lines</td>
+<td>The structure, a selection, and whether every line can be read</td>
+</tr>
+<tr>
+<td>ADIOS2 output</td>
+<td>Its variables, without their values</td>
+</tr>
+</tbody></table></div>
+<blockquote>
+<p>Open run-042.h5. Which variables does it hold, and is there a NaN in the temperature field?</p>
+</blockquote>
+<h2 id="start-an-analysis-project">Start an analysis project</h2>
+<p>For charts, models and dashboards, add the data-analytics plugin. It needs <a href="https://docs.astral.sh/uv/">uv</a> for Python:</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">mkdir my-analysis
 cd my-analysis
 pancode hub install plugin:data-analytics --project
 pancode</code></pre></div>
-<p>Run <code>pancode hub components --kind skill --source package</code> to see which skills are available. Use <code>analysis-project</code> for setup and <code>grain-check</code> to establish what each row represents.</p>
-<p>Ask PanCode to start an analysis project in the folder. The <code>analysis-project</code> skill copies a pinned <code>uv</code> project (<code>pyproject.toml</code>, <code>uv.lock</code>, <code>.python-version</code> for Python 3.12), a <code>PANCODE.md</code> handbook and an empty <code>data/</code> directory, running <code>uv sync</code> only when you approve.</p>
-<h2 id="ask-pancode-to-analyse-a-dataset">Ask PanCode to analyse a dataset</h2>
+<p>Then say:</p>
 <blockquote>
-<p>Profile <code>data/orders.csv</code>, check the grain, and reconcile sales and order counts by region against the grand total.</p>
+<p>Start an analysis project in this folder.</p>
 </blockquote>
-<p>The pack&#39;s skills and agents query tables with the <code>data</code> tool first, then use pandas, Plotly and Streamlit through <code>uv run</code> for joins, models, figures, notebooks and dashboards. To reply in another language while keeping code, file names and column names as written, set <code>chat.replyLanguage</code> in <a href="/docs/guide/configuration-and-connections.html">Settings</a>.</p>
-<h2 id="review-results-on-the-board">Review results on the Board</h2>
-<p>Press <code>Alt+4</code> or run <code>/board</code> in any terminal to open the Board panel (or <code>/views board</code>, and the Board drill-in in <a href="/docs/guide/gui.html">the desktop app</a>). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.</p>
-<p>In VS Code, Cursor, Windsurf and VSCodium integrated terminals, enabling <code>terminal.integrated.enableImages</code> with the WebGL renderer draws figures inline, and pressing <code>o</code> in <code>/views</code> opens an artifact in the running editor window.</p>
+<p>Panos copies a Python project with pinned packages, a <code>PANCODE.md</code> with working rules and an empty <code>data/</code> folder. It asks before it downloads the packages with <code>uv sync</code>.</p>
+<p>The plugin brings skills for checking what a row stands for, summary tables, spreadsheets, charts, Streamlit dashboards, models and customer analysis. It also brings workers, such as <code>data-analyst</code> for a whole analysis and <code>data-quality</code> for an audit. You name none of them: describe the work, and Panos picks.</p>
+<h2 id="add-sql-and-workbook-tools">Add SQL and workbook tools</h2>
+<p>The plugin also carries two MCP servers, <code>duckdb</code> for SQL over your files and <code>excel</code> for writing workbooks. They start programs from outside, so they stay off until you approve them in this folder:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode mcp trust duckdb
+pancode mcp trust duckdb --surface</code></pre></div>
+<p>The second command starts the server, shows its tools and prints the command that approves them. Do the same for <code>excel</code>. The first start downloads the server.</p>
+<h2 id="see-the-results">See the results</h2>
+<p>Press <code>Alt+4</code> or type <code>/board</code>. The Board shows what the session produced:</p>
+<ul>
+<li><strong>Data</strong> lists each table with its shape and what one row stands for.</li>
+<li><strong>Chart</strong> shows the figures.</li>
+<li><strong>Experiment</strong> compares model runs with their baselines.</li>
+</ul>
+<p>PanCode records for the Board from the turn after you first open it, so open it early. The same views are in <a href="/docs/guide/gui.html">the web app</a>.</p>
+<p>In the terminal of VS Code or Cursor, turn on <code>terminal.integrated.enableImages</code> to see figures in place. In <code>/views</code>, <code>o</code> opens a file in the editor.</p>
+<h2 id="get-answers-in-your-language">Get answers in your language</h2>
+<p>Set <code>chat.replyLanguage</code>, for example to <code>el</code> or <code>de</code>. Code, file names and column names stay as they are:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode config set chat.replyLanguage de</code></pre></div>
 <h2 id="limits">Limits</h2>
 <ul>
-<li><code>data</code> passes stream up to <code>max_bytes</code> (default 256 MiB) or 60 s; check <code>complete: true</code> before treating results as whole-table totals.</li>
-<li><code>select</code> with <code>where</code> stops early at <code>limit</code> with <code>rowsMatched: null</code>; use <code>stats</code> with <code>aggregates: [&quot;count&quot;]</code> for exact counts.</li>
-<li>Distinct counts are exact up to 100,000 per column or group (then a flagged HyperLogLog estimate), and <code>group_by</code> caps at 100,000 groups.</li>
-<li>Running <code>uv sync</code> and the first <code>uvx</code> launch of the DuckDB or Excel server need network access and <code>uv</code> on <code>PATH</code>; the pack declares the <code>pypi</code> egress preset, which user installs review before adding to <code>safety.egress.main.presets</code> and project installs never apply to user settings.</li>
-<li>Session board recording starts once the board opens in a session; analysis scripts writing to <code>PANCODE_BOARD_FACTS</code> record facts either way.</li>
+<li>One pass over a table stops at 256 MiB or 60 seconds and then says it is not complete. Ask Panos to raise the limit before you use such a total.</li>
+<li>Counts of distinct values are exact up to 100,000 per column, and marked as an estimate beyond that.</li>
+<li>Parquet, HDF5 and NetCDF-4 files need a reader that PanCode downloads at first use.</li>
+<li>Correct arithmetic does not make the question right. Check what a row stands for before you trust a sum.</li>
 </ul>
+<p><a href="/tutorials/spreadsheet-to-chart-and-report.html">From a spreadsheet to a chart and a short report</a> works through one file from start to end.</p>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/spreadsheet-to-chart-and-report.html">From a spreadsheet to a chart and a short report</a></li>
@@ -135,20 +207,21 @@ pancode</code></pre></div>
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/panstore.html">Keep results in PanStore</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/analytics.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/analytics.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#query-tables-directly">Query tables directly</a>
-<a href="#start-a-project-with-the-data-analytics-pack">Start a project with the data-analytics pack</a>
-<a href="#ask-pancode-to-analyse-a-dataset">Ask PanCode to analyse a dataset</a>
-<a href="#review-results-on-the-board">Review results on the Board</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#ask-about-a-table">Ask about a table</a>
+<a href="#start-an-analysis-project">Start an analysis project</a>
+<a href="#add-sql-and-workbook-tools">Add SQL and workbook tools</a>
+<a href="#see-the-results">See the results</a>
+<a href="#get-answers-in-your-language">Get answers in your language</a>
 <a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

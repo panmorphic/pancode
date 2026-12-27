@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>The desktop app · PanCode</title><meta name="description" content="Open the desktop alpha, keep tasks in one window, and read the Session column."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<title>PanCode on the web and from a phone</title><meta name="description" content="Open PanCode in the browser, follow several tasks, and reach it from another device. This opens your projects and sessions in the browser."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/gui.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/gui.html"><meta property="og:title" content="The desktop app · PanCode"><meta property="og:description" content="Open the desktop alpha, keep tasks in one window, and read the Session column."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="The desktop app · PanCode"><meta name="twitter:description" content="Open the desktop alpha, keep tasks in one window, and read the Session column."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/gui.html#page","name":"The desktop app · PanCode","description":"Open the desktop alpha, keep tasks in one window, and read the Session column.","url":"https://pancode.dev/docs/guide/gui.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"The desktop app","mainEntityOfPage":"https://pancode.dev/docs/guide/gui.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/gui.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/gui.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"The desktop app","item":"https://pancode.dev/docs/guide/gui.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/gui.html"><meta property="og:title" content="PanCode on the web and from a phone"><meta property="og:description" content="Open PanCode in the browser, follow several tasks, and reach it from another device. This opens your projects and sessions in the browser."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="PanCode on the web and from a phone"><meta name="twitter:description" content="Open PanCode in the browser, follow several tasks, and reach it from another device. This opens your projects and sessions in the browser."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/gui.html#page","name":"PanCode on the web and from a phone","description":"Open PanCode in the browser, follow several tasks, and reach it from another device. This opens your projects and sessions in the browser.","url":"https://pancode.dev/docs/guide/gui.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"PanCode on the web and from a phone","mainEntityOfPage":"https://pancode.dev/docs/guide/gui.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/gui.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/gui.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"PanCode on the web and from a phone","item":"https://pancode.dev/docs/guide/gui.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,89 +58,139 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
 <details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html" aria-current="page">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html" aria-current="page">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
   <article class="doc-article">
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/gui.md">
-      <header class="doc-head"><h1 id="the-desktop-app">The desktop app</h1>
-<p>Open the desktop alpha, keep tasks in one window, and read the Session column.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#open-pancode-on-the-web">Open PanCode on the web</a>
-<a href="#one-window-many-tasks">One window, many tasks</a>
-<a href="#read-the-session-column">Read the Session column</a>
+      <header class="doc-head"><h1 id="pancode-on-the-web-and-from-a-phone">PanCode on the web and from a phone</h1>
+<p>Open PanCode in the browser, follow several tasks, and reach it from another device.</p></header>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#open-it">Open it</a>
+<a href="#work-in-it">Work in it</a>
+<a href="#the-session-column">The Session column</a>
 <a href="#approvals">Approvals</a>
+<a href="#from-a-phone-or-another-computer">From a phone or another computer</a>
+<a href="#when-it-does-not-connect">When it does not connect</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="open-pancode-on-the-web">Open PanCode on the web</h2>
-<p>Run <code>/web</code> inside a session to open that session in your browser (or print its address where no browser can open), or run <code>pancode gui --open</code> to open the web workspace. PanCode serves it from <code>127.0.0.1</code> on your machine; it shares your saved connections and settings, and also connects to remote PanCode hosts.</p>
+<h2 id="open-it">Open it</h2>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode gui --open</code></pre></div>
-<p><code>pancode gui --open</code> connects to an existing foreground or background service when one is running, or starts a server; pass <code>--foreground</code> when you want a private server tied to the current terminal. On Linux with a systemd user session, including WSL, you can install the background service directly:</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode gui background install --open</code></pre></div>
-<p>The installer attempts to set up the background service on interactive desktop sessions (on Linux and WSL, this requires a running systemd user session). The service listens on port 4343, or 7373 when another program holds 4343. It uses saved credentials, so store a key that lives only in your shell with <code>pancode auth login &lt;connection&gt;</code>.</p>
-<p><code>pancode gui</code> prints one link ending in <code>#ticket=</code>. The ticket opens one browser window once, within 60 seconds, and the browser then keeps its own short-lived sign-in.</p>
-<p>Live status distinguishes <strong>Not connected</strong> from <strong>Reconnecting</strong>. <strong>Not connected</strong> means authentication was rejected and retrying stopped; run <code>pancode gui</code> again or paste a fresh link into <strong>Launch link</strong>. <strong>Reconnecting</strong> means the event stream dropped and the app is retrying automatically.</p>
-<h2 id="one-window-many-tasks">One window, many tasks</h2>
-<p>Launching again brings the open PanCode window forward under WSL, when the app is installed through Chrome or Edge, and on a Linux desktop with <code>wmctrl</code>, <code>xdotool</code> or sway when the background app is running. Otherwise it opens a new browser tab. Open a second window on purpose with <strong>Open in new window</strong> in a task&#39;s menu.</p>
-<p>Any number of tasks can be open. Up to four turns run at once by default, and the <code>interface.guiTurnCapacity</code> setting allows 1 to 16. A further turn shows <strong>Waiting for a slot</strong> and starts when one frees.</p>
-<p>A task with no running turn that no window has shown for five minutes is paused. Its conversation stays readable, and <strong>Resume task</strong> continues it.</p>
-<p>Use the workspace menu to switch projects. In the sidebar, look for an approval or a question beside a session that needs your input.</p>
-<h2 id="read-the-session-column">Read the Session column</h2>
-<p>Beside each conversation, the Session column shows the workspace&#39;s path, branch and Git state, the model and its health, context, tokens and cost, the plan, artifacts, changed files, branches, agents, and evidence from run records. It updates as the task runs. <strong>App activity</strong> counts working, queued, and approval-waiting tasks across workspaces.</p>
-<p>Type <code>/</code> in the composer for session commands such as <code>/context</code>, <code>/usage</code>, <code>/tree</code>, <code>/fork</code>, and <code>/handoff</code>.</p>
-<p>Expand a file under <strong>Changes</strong> to review its diff. To change which models work on the task, open <strong>Settings</strong>, <strong>Models</strong>, then <strong>Who does what</strong>.</p>
+<p>This opens your projects and sessions in the browser. It is an alpha: useful every day, and still changing. In a terminal session, <code>/web</code> opens that one session there, or prints its address where no browser can open.</p>
+<p>PanCode itself serves the page, from your machine and only to it. It uses the same connections, settings and sessions as the terminal, so a task you began in one can go on in the other. On a desktop, the installer also sets up a background service, so that the page works without a terminal. If yours has none:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode gui background install --open
+pancode gui background status</code></pre></div>
+<p>The service knows only saved credentials. Store a key that lives in your shell with <code>pancode auth login &lt;connection&gt;</code>.</p>
+<h2 id="work-in-it">Work in it</h2>
+<p>Choose a project, start a task and type as you would in the terminal, with <code>/</code> for commands and <code>@</code> for files. Several tasks can be open. Four turns run at once by default; the next one shows <strong>Waiting for a slot</strong>. <code>interface.guiTurnCapacity</code> changes that number.</p>
+<p>A mark in the sidebar shows which session needs an answer. A task that nothing runs in and nobody looks at pauses after a while. Its text stays readable, and you can resume it.</p>
+<h2 id="the-session-column">The Session column</h2>
+<p>Beside the conversation stands what the task has done:</p>
+<ul>
+<li>the folder, the branch and the state of Git</li>
+<li>the model, the context it holds, tokens and cost</li>
+<li>the plan, the workers and the branches of the conversation</li>
+<li><strong>Changes</strong>, where each file opens as a diff</li>
+<li><strong>Artifacts</strong>, with the output of each step and the run records</li>
+</ul>
+<p>Look at <strong>Changes</strong> before you commit.</p>
 <h2 id="approvals">Approvals</h2>
-<p>With <strong>Ask first</strong>, Panos can read and edit workspace files. On Linux and WSL 2 with a working sandbox, contained shell commands can run without a prompt. The safety judge reviews commands that need to leave the sandbox. If it cannot decide, check the command and folder before you choose <strong>Allow once</strong> or <strong>Reject</strong>.</p>
-<p><strong>Run without approvals</strong> takes a second confirmation. With the default confinement, PanCode declines calls that need your approval. The choice lasts until the task closes or pauses.</p>
-<p>If a project carries settings, hooks, safety rules, extensions, or plugins you have not approved, the app lists the ignored files above the conversation with the command that reviews them.</p>
+<p>The card shows the command and its folder. <strong>Approve once</strong> covers this call; some cards also offer the same thing for this session. The two autonomy levels are those of the terminal, with the same <a href="/docs/guide/tool-usage.html">rules</a>: <code>default</code> asks when it has to, and contained <code>yolo</code> never asks and refuses instead.</p>
+<p>When a project brings its own hooks, settings or packs that you have not approved, a notice above the conversation names them and the command that shows them.</p>
+<h2 id="from-a-phone-or-another-computer">From a phone or another computer</h2>
+<p>The page listens only on your own machine at first. With <a href="https://tailscale.com">Tailscale</a> on both devices, publish it inside your private network:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode gui --tailnet</code></pre></div>
+<p>It accepts only your own Tailscale login. <code>pancode configure</code> has the same under <strong>Workspace</strong>, <strong>Use PanCode from a phone</strong>, with a code to scan. Sign-ins can be revoked in Settings.</p>
+<p><code>--listen &lt;ip&gt;</code> serves the page on one address of this machine instead, for example in a home network. That connection is plain HTTP, so use it only in a network you trust, and prefer the first way.</p>
+<p>For a machine you reach over SSH, add it with <code>pancode fleet hosts add &lt;id&gt; --host &lt;address&gt;</code> and choose it in the machine switcher. Its sessions stay there; your browser only shows them.</p>
+<h2 id="when-it-does-not-connect">When it does not connect</h2>
+<div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
+<thead>
+<tr>
+<th>You see</th>
+<th>Do this</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Reconnecting</strong></td>
+<td>Wait. The connection dropped, and the page tries again by itself</td>
+</tr>
+<tr>
+<td><strong>Not connected</strong></td>
+<td>Your sign-in is no longer valid. Run <code>pancode gui</code> and open the new link, or paste it into <strong>Launch link</strong></td>
+</tr>
+<tr>
+<td>The link does nothing</td>
+<td>It works once, for one minute, or for ten when it is for another device. Ask for a new one</td>
+</tr>
+<tr>
+<td>A model is missing</td>
+<td>The key lives only in your shell. Save it with <code>pancode auth login &lt;connection&gt;</code></td>
+</tr>
+<tr>
+<td>No page at all</td>
+<td><code>pancode gui background status</code>, then <code>pancode gui background restart</code></td>
+</tr>
+</tbody></table></div>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Dictation, tabs and splits belong to the terminal and <a href="/docs/guide/panes-and-files.html">the PanCode window</a>.</li>
+<li>The link that <code>pancode gui</code> prints lets its reader into your sessions. Do not share it.</li>
+<li>Closing the browser does not stop a task that is running.</li>
+</ul>
+<p><a href="/tutorials/desktop-and-terminal.html">The PanCode window, any terminal, or the web</a> opens one project in all three.</p>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/desktop-and-terminal.html">The PanCode window, any terminal, or the web</a></li>
 </ul>
 </nav>
     </div>
-    <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/analytics.html">Data analytics with PanCode</a></nav>
+    <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/gui.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/gui.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#open-pancode-on-the-web">Open PanCode on the web</a>
-<a href="#one-window-many-tasks">One window, many tasks</a>
-<a href="#read-the-session-column">Read the Session column</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#open-it">Open it</a>
+<a href="#work-in-it">Work in it</a>
+<a href="#the-session-column">The Session column</a>
 <a href="#approvals">Approvals</a>
+<a href="#from-a-phone-or-another-computer">From a phone or another computer</a>
+<a href="#when-it-does-not-connect">When it does not connect</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

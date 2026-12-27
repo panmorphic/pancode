@@ -19,29 +19,15 @@
     "url": "/docs/install.html"
   },
   {
-    "path": "guide/hpc-clusters.md",
-    "title": "Install on a cluster",
-    "group": "Start",
-    "excerpt": "Install PanCode on a login node with an old glibc, a proxy, or no internet.",
-    "headings": [
-      "Install without root",
-      "Work on the cluster",
-      "Old glibc, proxies, and quotas",
-      "Verified downloads",
-      "Install offline or use a system runtime"
-    ],
-    "url": "/docs/guide/hpc-clusters.html"
-  },
-  {
     "path": "guide/configuration-and-connections.md",
     "title": "Connect a model",
     "group": "Start",
-    "excerpt": "Set up local models, institutional endpoints, and cloud connections.",
+    "excerpt": "Use a subscription, an API key or a model on your own machine, and choose which model does which job.",
     "headings": [
+      "What you need",
       "Add a connection",
       "Use a local model server",
       "Routes and route sets",
-      "Settings",
       "Check the connection",
       "Servers without a built-in runtime"
     ],
@@ -53,21 +39,45 @@
     "group": "Start",
     "excerpt": "Ask PanCode to walk you through itself, one stop at a time.",
     "headings": [
-      "Ask in your own words",
-      "What happens",
-      "Stops"
+      "Two ways to be shown around",
+      "What the conversation does",
+      "Ask about your own machine",
+      "The stops"
     ],
     "url": "/docs/guide/show-me-around.html"
+  },
+  {
+    "path": "guide/hpc-clusters.md",
+    "title": "Install on a cluster",
+    "group": "Start",
+    "excerpt": "Install PanCode on a login node with an old glibc, a proxy, or no internet.",
+    "headings": [
+      "Install on the login node",
+      "Connect a model",
+      "Send a job through the scheduler",
+      "Let it write to scratch",
+      "On a login node other people use",
+      "Older systems and ARM",
+      "No internet at all",
+      "Skills for cluster work",
+      "Limits"
+    ],
+    "url": "/docs/guide/hpc-clusters.html"
   },
   {
     "path": "guide/commands-and-modes.md",
     "title": "Commands and shortcuts",
     "group": "Everyday use",
-    "excerpt": "Navigate the terminal, choose models, and control a session.",
+    "excerpt": "What the terminal shows, which command does what, and the keys to learn first.",
     "headings": [
-      "Launch and inspect",
-      "Everyday terminal commands",
-      "A few keys to remember"
+      "Start it",
+      "The screen",
+      "A short session",
+      "Commands by what you want",
+      "Keys worth learning first",
+      "Output detail",
+      "Leave",
+      "Limits"
     ],
     "url": "/docs/guide/commands-and-modes.html"
   },
@@ -77,13 +87,15 @@
     "group": "Everyday use",
     "excerpt": "Read, search, edit, and run commands with PanCode's repository tools.",
     "headings": [
-      "Ask for a bounded change",
-      "Understand permission requests",
-      "Metered API calls",
-      "What the sandbox hides",
-      "Verify using your project's checks",
-      "How tools reach the model",
-      "Limit what the agent may use"
+      "Say what you want done, and what you allow",
+      "What runs, and what asks",
+      "Answer an approval card",
+      "Work without questions",
+      "Models that bill per token",
+      "Set a hard limit",
+      "Teach the judge your environment",
+      "Check the result",
+      "Limits"
     ],
     "url": "/docs/guide/tool-usage.html"
   },
@@ -93,13 +105,15 @@
     "group": "Everyday use",
     "excerpt": "What a sandboxed command may do, what it hides, and when PanCode asks you.",
     "headings": [
-      "Check your machine first",
-      "What a sandboxed command may do",
-      "What the sandbox hides",
+      "Does my machine have one?",
+      "What a sandboxed command can do",
+      "What it cannot see",
+      "Example: a build that needs more",
       "Commands that leave the sandbox",
-      "Set a sandbox policy",
-      "Metered API call approval",
-      "Project configuration and /trust"
+      "Undo",
+      "Stricter",
+      "A repository you did not write",
+      "Limits"
     ],
     "url": "/docs/guide/sandbox-and-safety.html"
   },
@@ -109,11 +123,13 @@
     "group": "Everyday use",
     "excerpt": "Resume conversations, manage context, and prepare a handoff.",
     "headings": [
-      "Pick up a conversation",
-      "Find sessions from the shell",
-      "Keep long work focused",
-      "Cross-session recall and Home map",
-      "Recover an interrupted handoff"
+      "Come back tomorrow",
+      "Go back, or try a second way",
+      "When the conversation gets long",
+      "Move the work to a fresh session",
+      "From the shell",
+      "Keep a session running after you disconnect",
+      "Limits"
     ],
     "url": "/docs/guide/context-continuity.html"
   },
@@ -121,59 +137,177 @@
     "path": "guide/proactive-memory.md",
     "title": "Memory and lessons",
     "group": "Everyday use",
-    "excerpt": "See what PanCode remembers, approve lessons, or turn memory off.",
+    "excerpt": "Teach PanCode your project: the handbook, what you tell it, and what it learns by itself.",
     "headings": [
-      "What memory does",
-      "Notes have to be demonstrated",
-      "See and approve lessons",
-      "Turn it off or route it elsewhere",
-      "Settings",
-      "Undo a forgotten note",
-      "Choose a cheap or local background model",
-      "Cost and budget"
+      "Three places for what should last",
+      "The project handbook",
+      "Tell it something",
+      "What it learns by itself",
+      "See and correct it",
+      "Choose the model, or turn it off",
+      "Limits"
     ],
     "url": "/docs/guide/proactive-memory.html"
   },
   {
     "path": "guide/panes-and-files.md",
-    "title": "The PanCode window, panels, files and the Board",
+    "title": "The PanCode window, panels and the Board",
     "group": "Everyday use",
-    "excerpt": "Use the PanCode window native sidebar, Home, agent tabs and panes, mux leads, attach, files and the Board.",
+    "excerpt": "Tabs, panes and panels, reading a file, the Board, and answering from a second terminal.",
     "headings": [
-      "The PanCode window",
-      "Panos at home and the native sidebar",
-      "Agent tabs, panes and multiplexers",
-      "The window folder hook",
-      "Attach to a running session",
-      "Move between panels",
-      "Look at a file from the composer",
-      "Follow results on the Board"
+      "Terminal, window or browser",
+      "The window",
+      "Panels in every terminal",
+      "Example: work with a file and a result",
+      "Watch or answer from a second terminal",
+      "Limits"
     ],
     "url": "/docs/guide/panes-and-files.html"
   },
   {
     "path": "guide/gui.md",
-    "title": "The desktop app",
+    "title": "PanCode on the web and from a phone",
     "group": "Everyday use",
-    "excerpt": "Open the desktop alpha, keep tasks in one window, and read the Session column.",
+    "excerpt": "Open PanCode in the browser, follow several tasks, and reach it from another device.",
     "headings": [
-      "Open PanCode on the web",
-      "One window, many tasks",
-      "Read the Session column",
-      "Approvals"
+      "Open it",
+      "Work in it",
+      "The Session column",
+      "Approvals",
+      "From a phone or another computer",
+      "When it does not connect",
+      "Limits"
     ],
     "url": "/docs/guide/gui.html"
   },
   {
+    "path": "guide/keyboard-and-terminals.md",
+    "title": "Keyboard and terminals",
+    "group": "Everyday use",
+    "excerpt": "Fix shortcuts that do nothing, on a Mac, in VS Code, in tmux and on other keyboard layouts.",
+    "headings": [
+      "When a shortcut does nothing",
+      "Example: Option on a Mac",
+      "New lines",
+      "Settings by terminal",
+      "Change a key",
+      "Other keyboard layouts",
+      "Links",
+      "Limits"
+    ],
+    "url": "/docs/guide/keyboard-and-terminals.html"
+  },
+  {
+    "path": "guide/quality-policy.md",
+    "title": "Require project checks",
+    "group": "Checks and automation",
+    "excerpt": "Choose the declared checks a change requires and inspect verification freshness.",
+    "headings": [
+      "The problem it solves",
+      "Set it up",
+      "What happens in a session",
+      "When your project has no ready check",
+      "In scripts",
+      "Limits"
+    ],
+    "url": "/docs/guide/quality-policy.html"
+  },
+  {
+    "path": "guide/exit-codes-and-output.md",
+    "title": "Automate with pancode run",
+    "group": "Checks and automation",
+    "excerpt": "Run one task from a script or CI job, read its exit code, and parse its JSON output.",
+    "headings": [
+      "Run one task from a script",
+      "See it before you pay for it",
+      "Choose the model",
+      "Bound the run",
+      "Make the result count",
+      "Exit codes",
+      "Read the output in a program",
+      "Input, sessions and retries",
+      "Limits"
+    ],
+    "url": "/docs/guide/exit-codes-and-output.html"
+  },
+  {
+    "path": "guide/arena-and-climb.md",
+    "title": "Arena and climb",
+    "group": "Checks and automation",
+    "excerpt": "Give several models one task and vote blind, test whether a rule helps, or improve one measured number.",
+    "headings": [
+      "Which one do you need?",
+      "Declare the checks",
+      "Compare models blind",
+      "Does this rule help?",
+      "Improve a metric over several rounds",
+      "Limits, cancel and resume",
+      "Take the result"
+    ],
+    "url": "/docs/guide/arena-and-climb.html"
+  },
+  {
+    "path": "guide/fleet-dispatch.md",
+    "title": "Workers and fleets",
+    "group": "Workers and other agents",
+    "excerpt": "Send one task to a second agent, take over its change, follow a playbook, and use another machine.",
+    "headings": [
+      "What a worker is",
+      "Send one task",
+      "Watch and steer",
+      "Take over a change",
+      "Follow a plan with several workers",
+      "Ask several at once",
+      "Which model does the work",
+      "What a worker may do",
+      "Run workers on another machine",
+      "When a worker stops or fails",
+      "Limits"
+    ],
+    "url": "/docs/guide/fleet-dispatch.html"
+  },
+  {
+    "path": "guide/built-in-agents.md",
+    "title": "Built-in and custom agents",
+    "group": "Workers and other agents",
+    "excerpt": "Which agent does what, and how to write your own in one Markdown file.",
+    "headings": [
+      "Choose an agent",
+      "Write your own",
+      "The fields that matter",
+      "Good instructions are short",
+      "Limits"
+    ],
+    "url": "/docs/guide/built-in-agents.html"
+  },
+  {
+    "path": "guide/interop.md",
+    "title": "Other agents, editors and MCP servers",
+    "group": "Workers and other agents",
+    "excerpt": "Send work to Claude Code or Codex, use PanCode inside an editor, and add tools with an MCP server.",
+    "headings": [
+      "Three directions",
+      "Give work to an agent you already have",
+      "What it may do",
+      "Bring over skills and settings",
+      "Use PanCode in an editor",
+      "Add tools with an MCP server",
+      "Limits"
+    ],
+    "url": "/docs/guide/interop.html"
+  },
+  {
     "path": "guide/analytics.md",
     "title": "Data analytics with PanCode",
-    "group": "Everyday use",
+    "group": "Data and results",
     "excerpt": "Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.",
     "headings": [
-      "Query tables directly",
-      "Start a project with the data-analytics pack",
-      "Ask PanCode to analyse a dataset",
-      "Review results on the Board",
+      "Ask about a table",
+      "Other formats",
+      "Start an analysis project",
+      "Add SQL and workbook tools",
+      "See the results",
+      "Get answers in your language",
       "Limits"
     ],
     "url": "/docs/guide/analytics.html"
@@ -181,115 +315,94 @@
   {
     "path": "guide/panstore.md",
     "title": "Keep results in PanStore",
-    "group": "Everyday use",
+    "group": "Data and results",
     "excerpt": "Keep datasets and results outside the working tree, with a record of where each came from.",
     "headings": [
-      "Keep results out of your working tree",
-      "Store a file from your shell",
-      "Ask PanCode to use it",
-      "Let workers write",
+      "Keep a result without committing it",
+      "Save, check, read",
+      "Ask Panos to use it",
+      "Let a worker save results",
+      "Share one store between machines",
       "Limits"
     ],
     "url": "/docs/guide/panstore.html"
   },
   {
+    "path": "guide/semantic-context.md",
+    "title": "Semantic context",
+    "group": "Data and results",
+    "excerpt": "Search your project by meaning with a local embedding route.",
+    "headings": [
+      "What it adds",
+      "Before you start",
+      "Turn it on",
+      "Index a folder and search",
+      "Narrow a search",
+      "Keep it current",
+      "Limits"
+    ],
+    "url": "/docs/guide/semantic-context.html"
+  },
+  {
     "path": "guide/panhub.md",
     "title": "Packs from PanHub",
-    "group": "Working with PanHub",
+    "group": "Packs and extensions",
     "excerpt": "Find, install and manage skills, plugins, extensions and other packs.",
     "headings": [
-      "Find a useful skill",
-      "Write your own prompts and skills",
-      "Command reference",
-      "Review before installing",
-      "Verify the remote index",
-      "Trust project packages",
-      "Refresh a running session"
+      "What a pack is",
+      "Install one",
+      "Do it in the terminal",
+      "Keep it in order",
+      "Packs that come with a repository",
+      "Your own prompts and skills",
+      "Where the catalog comes from",
+      "Limits"
     ],
     "url": "/docs/guide/panhub.html"
   },
   {
-    "path": "guide/fleet-dispatch.md",
-    "title": "Workers and fleets",
-    "group": "Extend PanCode",
-    "excerpt": "Assign focused tasks and combine workers into a workflow.",
-    "headings": [
-      "Delegate a focused task",
-      "Follow the work",
-      "Check capacity and choose a route",
-      "Permissions, sandbox, and merges",
-      "Run a playbook when you need one",
-      "Compete, score and share a budget",
-      "Give workers MCP tools",
-      "Run workers on another machine",
-      "When a worker stops or fails"
-    ],
-    "url": "/docs/guide/fleet-dispatch.html"
-  },
-  {
-    "path": "guide/plugins.md",
-    "title": "Install plugins",
-    "group": "Extend PanCode",
-    "excerpt": "Add reusable resources to your PanCode installation.",
-    "headings": [
-      "Install a bundle of resources",
-      "Keep the installed copy under control",
-      "Choose the right kind of extension"
-    ],
-    "url": "/docs/guide/plugins.html"
-  },
-  {
     "path": "guide/harness-extensions.md",
     "title": "Write and install extensions",
-    "group": "Extend PanCode",
-    "excerpt": "Install and write extensions that declare what they may do.",
+    "group": "Packs and extensions",
+    "excerpt": "Make a working extension in four commands, and read what a stranger's extension may do.",
     "headings": [
-      "Plugin or extension",
-      "Manage extensions",
-      "Where packages live",
-      "What an extension can add",
-      "Write one"
+      "Do you need one?",
+      "Make a first one",
+      "What it declares",
+      "Choose a template",
+      "Read a stranger's extension",
+      "Manage them",
+      "Limits"
     ],
     "url": "/docs/guide/harness-extensions.html"
   },
   {
     "path": "guide/sdk.md",
-    "title": "Extension API (unstable)",
-    "group": "Extend PanCode",
+    "title": "Extension API",
+    "group": "Packs and extensions",
     "excerpt": "Scaffold, validate and test extensions, and write MCP tool servers.",
     "headings": [
-      "Choose an import",
+      "Which part you need",
       "Start an extension",
       "Write a tool server",
+      "Use it from PanCode",
+      "All imports",
       "Limits"
     ],
     "url": "/docs/guide/sdk.html"
   },
   {
-    "path": "guide/interop.md",
-    "title": "Editors and other agents",
-    "group": "Extend PanCode",
-    "excerpt": "Use supported agent connections and editor integrations.",
-    "headings": [
-      "Bring an installed coding agent",
-      "Delegate through a local sign-in",
-      "Review resources from another agent",
-      "Connect an ACP frontend",
-      "Use a headless worker"
-    ],
-    "url": "/docs/guide/interop.html"
-  },
-  {
     "path": "guide/doctor.md",
     "title": "Check your installation",
     "group": "Reference",
-    "excerpt": "Diagnose installation and connection problems with doctor.",
+    "excerpt": "Find out why PanCode does not start, connect or contain commands.",
     "headings": [
-      "Start with the standard check",
-      "Read the findings",
-      "Common rows and their fix",
-      "HPC toolchain rows",
-      "Repair or investigate further"
+      "Run it first",
+      "Read a row",
+      "Repair",
+      "Ask whether the model can use tools",
+      "Use it in a script",
+      "Limits"
     ],
     "url": "/docs/guide/doctor.html"
   },
@@ -303,6 +416,7 @@
       "A connection is unavailable",
       "Settings fail to load",
       "A terminal shortcut does not arrive",
+      "The answer goes wrong",
       "Work stopped or a check failed",
       "Report a problem to the maintainers",
       "Exit codes"
@@ -310,86 +424,37 @@
     "url": "/docs/guide/troubleshooting.html"
   },
   {
-    "path": "guide/quality-policy.md",
-    "title": "Require project checks",
-    "group": "Everyday use",
-    "excerpt": "Choose the declared checks a change requires and inspect verification freshness.",
-    "headings": [
-      "Require a check for specific files",
-      "Run the declared checks",
-      "Review freshness"
-    ],
-    "url": "/docs/guide/quality-policy.html"
-  },
-  {
-    "path": "guide/arena-and-climb.md",
-    "title": "Arena and climb",
-    "group": "Everyday use",
-    "excerpt": "Give several models one task and vote blind, or improve one measured number and keep only real gains.",
-    "headings": [
-      "Declare the checks",
-      "Compare models blind",
-      "Improve a metric over several rounds",
-      "Limits, cancel and resume",
-      "Take the result"
-    ],
-    "url": "/docs/guide/arena-and-climb.html"
-  },
-  {
-    "path": "guide/exit-codes-and-output.md",
-    "title": "Automate with pancode run",
-    "group": "Everyday use",
-    "excerpt": "Run one task from a script or CI job, read its exit code, and parse its JSON output.",
-    "headings": [
-      "Run one task from a script",
-      "Read the exit code",
-      "Bound the run",
-      "Read structured output"
-    ],
-    "url": "/docs/guide/exit-codes-and-output.html"
-  },
-  {
     "path": "guide/configuration-reference.md",
-    "title": "Configuration essentials",
+    "title": "Settings and where they live",
     "group": "Reference",
-    "excerpt": "Find settings layers, save scopes, and the full configuration reference.",
+    "excerpt": "Change a setting, know which file it lands in, and repair a file that does not load.",
     "headings": [
-      "Open settings",
-      "Know where a change is saved",
-      "Notable user and context keys",
-      "Look up an exact key"
+      "Change a setting",
+      "Where settings live",
+      "Example: one project on a local model",
+      "What a project may not decide",
+      "Settings people look for",
+      "When the file does not load",
+      "What to commit"
     ],
     "url": "/docs/guide/configuration-reference.html"
   },
   {
     "path": "guide/environment-variables.md",
-    "title": "Environment essentials",
+    "title": "Environment variables",
     "group": "Reference",
-    "excerpt": "Use directory overrides and existing provider credentials when needed.",
+    "excerpt": "Move PanCode's directories, pass keys and proxies in CI, and record a trace.",
     "headings": [
-      "Use settings for ordinary preferences",
-      "Locate or separate installation state",
-      "How each directory is resolved",
-      "Credentials and terminal behavior",
-      "Collect a trace"
+      "When to use a variable",
+      "Pass a key in CI",
+      "Keep a second PanCode apart",
+      "Go through a proxy",
+      "Adjust the terminal",
+      "Install and update",
+      "Find out what is slow",
+      "Limits"
     ],
     "url": "/docs/guide/environment-variables.html"
-  },
-  {
-    "path": "guide/system-one.md",
-    "title": "System One decision models",
-    "group": "Reference",
-    "excerpt": "Bring a decision model, name a route, and read its limits.",
-    "headings": [
-      "Give Panos a decision tool",
-      "Name a route",
-      "The two consult forms",
-      "The judge screen",
-      "Declare an engine",
-      "When it fails",
-      "What to expect"
-    ],
-    "url": "/docs/guide/system-one.html"
   },
   {
     "path": "guide/information-flow.md",
@@ -397,13 +462,31 @@
     "group": "Reference",
     "excerpt": "Keep named files away from destinations you did not choose.",
     "headings": [
-      "Restrict a destination",
-      "Declare and approve",
-      "Example policy",
-      "What acquires a label",
-      "Read a refusal and recover"
+      "The problem it solves",
+      "Write a rule",
+      "Approve it",
+      "See it work",
+      "Other places a rule can name",
+      "When a request is refused",
+      "Limits"
     ],
     "url": "/docs/guide/information-flow.html"
+  },
+  {
+    "path": "guide/system-one.md",
+    "title": "System One decision models",
+    "group": "Reference",
+    "excerpt": "Let a second model narrow a long list for Panos, and know what it cannot do.",
+    "headings": [
+      "What it is for",
+      "Try it with the model you have",
+      "Choose what answers",
+      "Connect a decision server",
+      "The extra screen for web content",
+      "What consult can carry",
+      "Limits"
+    ],
+    "url": "/docs/guide/system-one.html"
   },
   {
     "path": "guide/glossary.md",
@@ -411,40 +494,12 @@
     "group": "Reference",
     "excerpt": "Plain-language meanings of the words PanCode uses, from target to worktree.",
     "headings": [
+      "The words in one story",
       "Sessions and models",
       "Safety",
       "Workers and results",
       "Packages"
     ],
     "url": "/docs/guide/glossary.html"
-  },
-  {
-    "path": "guide/semantic-context.md",
-    "title": "Semantic context",
-    "group": "Everyday use",
-    "excerpt": "Search your project by meaning with a local embedding route.",
-    "headings": [
-      "Choose what to index",
-      "Configure the embedding model",
-      "Register inboxes",
-      "Search and ask",
-      "Change the model",
-      "When something fails"
-    ],
-    "url": "/docs/guide/semantic-context.html"
-  },
-  {
-    "path": "guide/built-in-agents.md",
-    "title": "Built-in and custom agents",
-    "group": "Everyday use",
-    "excerpt": "See the agents you can dispatch and add your own.",
-    "headings": [
-      "See the agents",
-      "Shipped agents",
-      "Coordinate parallel agents",
-      "Add your own",
-      "What validation rejects"
-    ],
-    "url": "/docs/guide/built-in-agents.html"
   }
 ]

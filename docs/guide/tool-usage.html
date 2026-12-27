@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Tools and permissions · PanCode</title><meta name="description" content="Read, search, edit, and run commands with PanCode&#39;s repository tools, and decide which permission requests to approve."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/tool-usage.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/tool-usage.html"><meta property="og:title" content="Tools and permissions · PanCode"><meta property="og:description" content="Read, search, edit, and run commands with PanCode&#39;s repository tools, and decide which permission requests to approve."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/tool-usage.html"><meta property="og:title" content="Tools and permissions · PanCode"><meta property="og:description" content="Read, search, edit, and run commands with PanCode&#39;s repository tools, and decide which permission requests to approve."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Tools and permissions · PanCode"><meta name="twitter:description" content="Read, search, edit, and run commands with PanCode&#39;s repository tools, and decide which permission requests to approve."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/tool-usage.html#page","name":"Tools and permissions · PanCode","description":"Read, search, edit, and run commands with PanCode's repository tools, and decide which permission requests to approve.","url":"https://pancode.dev/docs/guide/tool-usage.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Tools and permissions","mainEntityOfPage":"https://pancode.dev/docs/guide/tool-usage.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/tool-usage.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/tool-usage.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Tools and permissions","item":"https://pancode.dev/docs/guide/tool-usage.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/tool-usage.html#page","name":"Tools and permissions · PanCode","description":"Read, search, edit, and run commands with PanCode's repository tools, and decide which permission requests to approve.","url":"https://pancode.dev/docs/guide/tool-usage.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Tools and permissions","mainEntityOfPage":"https://pancode.dev/docs/guide/tool-usage.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/tool-usage.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/tool-usage.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Tools and permissions","item":"https://pancode.dev/docs/guide/tool-usage.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,35 +58,35 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
 <details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html" aria-current="page">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
@@ -94,51 +94,97 @@
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/tool-usage.md">
       <header class="doc-head"><h1 id="tools-and-permissions">Tools and permissions</h1>
 <p>Read, search, edit, and run commands with PanCode&#39;s repository tools.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#ask-for-a-bounded-change">Ask for a bounded change</a>
-<a href="#understand-permission-requests">Understand permission requests</a>
-<a href="#metered-api-calls">Metered API calls</a>
-<a href="#what-the-sandbox-hides">What the sandbox hides</a>
-<a href="#verify-using-your-projects-checks">Verify using your project&#39;s checks</a>
-<a href="#how-tools-reach-the-model">How tools reach the model</a>
-<a href="#limit-what-the-agent-may-use">Limit what the agent may use</a>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#say-what-you-want-done-and-what-you-allow">Say what you want done, and what you allow</a>
+<a href="#what-runs-and-what-asks">What runs, and what asks</a>
+<a href="#answer-an-approval-card">Answer an approval card</a>
+<a href="#work-without-questions">Work without questions</a>
+<a href="#models-that-bill-per-token">Models that bill per token</a>
+<a href="#set-a-hard-limit">Set a hard limit</a>
+<a href="#teach-the-judge-your-environment">Teach the judge your environment</a>
+<a href="#check-the-result">Check the result</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="ask-for-a-bounded-change">Ask for a bounded change</h2>
-<p>Name the files or behavior to change, what must stay the same and the project check that should pass:</p>
+<h2 id="say-what-you-want-done-and-what-you-allow">Say what you want done, and what you allow</h2>
+<p>Panos has tools to read, search, edit, run commands, browse the web, use Git and call other agents. You do not name them. Name the result, what must stay the same, and the check that should pass:</p>
 <blockquote>
-<p>Fix the parser&#39;s handling of empty input. Keep the public API unchanged, add the relevant regression test, and run the project&#39;s test check. Show the diff and result.</p>
+<p>Fix the parser&#39;s handling of empty input. Keep the public API unchanged, add a regression test, and run the project&#39;s test check. Commit the fix. Do not push.</p>
 </blockquote>
-<p>Open <code>/views</code> to check what ran. Review the diff before you commit. The <code>git</code> tool follows the same approval rules as the corresponding shell command.</p>
-<h2 id="understand-permission-requests">Understand permission requests</h2>
-<p><code>default</code> lets Panos edit workspace files. In a Git work tree PanCode takes a snapshot before the first change of a turn. Use <code>/rewind</code> to preview a restore. On Linux and WSL 2, check <code>pancode doctor --verbose</code> for a working shell sandbox.</p>
-<p>Before asking you to approve a command, the safety judge compares it with your request. PanCode asks you if the judge cannot decide or the decision is yours alone.</p>
-<p>Use <code>yolo</code> for unattended work. It is contained by default, so the sandbox, snapshots, and safety judge work as at <code>default</code>, and a call that would have asked you is refused back to PanCode. It needs a one-time acceptance. Set the level in Settings, with <code>--autonomy</code>, or with the leader key.</p>
-<p>Unconfined yolo is the skip-permissions mode for a container or another disposable environment. Commands run unsandboxed as you, and only the built-in prohibitions, approved project rules and run limits still apply. It takes effect only with <code>safety.yoloConfinement: unconfined</code> in your user settings and its own one-time acceptance. See <a href="/tutorials/let-it-work-with-containment-and-rewind.html">the containment tutorial</a>.</p>
-<p>Check the command and working directory before approving. <strong>Effect</strong> explains what the command does. If you leave the card unanswered for <code>safety.unattendedAfterMs</code> (5 minutes by default), PanCode denies the request and continues the turn.</p>
-<p>Asking for a plan or saying “do not edit” guides the task; it does not establish a technical read-only boundary. Use the explicit tool restrictions or read-only dispatch options when you need that boundary.</p>
-<h2 id="metered-api-calls">Metered API calls</h2>
-<p><code>safety.meteredCalls</code> (<code>ask</code> by default, <code>allow</code>, or <code>deny</code>) guards spend on metered pay-per-token connections. Attended sessions prompt with <strong>Allow once</strong>, <strong>Allow for this session</strong>, or <strong>Deny</strong>, including under <code>yolo</code>. <strong>Allow once</strong> covers one request or worker attempt and prompts again next time; <strong>Allow for this session</strong> approves that connection for the rest of the session.</p>
-<p>Headless and unattended runs deny metered calls unless you set <code>safety.meteredCalls: allow</code> in user settings; project layers are ignored. View priced spend by connection and model in the <code>/usage</code> Session tab, <code>/usage session</code>, and stop notices.</p>
-<p>Subscriptions are not metered. Local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.</p>
-<h2 id="what-the-sandbox-hides">What the sandbox hides</h2>
-<p>A sandboxed command writes only to your project, the temp directories, your scratch roots, a private tool cache and the repository&#39;s Git data.</p>
-<p>In a task worktree, checks can only read the shared Git directory. A check that runs <code>git fetch</code> there will fail.</p>
-<p>The sandbox hides SSH keys, cloud and code-host logins, registry tokens and untracked secrets such as <code>.env</code>. It removes credential variables. Never commit a secret: the sandbox can read files already in Git.</p>
-<p>A push or a publish needs those credentials, and a cluster scheduler command needs a host daemon the sandbox blocks. Each leaves the sandbox only once the safety judge or you allow it.</p>
-<h2 id="verify-using-your-projects-checks">Verify using your project&#39;s checks</h2>
-<p>Ask PanCode to discover available checks, then run the relevant one with <code>verify</code>. It uses declared scripts and supported build/CI definitions rather than treating arbitrary output as a test result.</p>
-<blockquote>
-<p>Discover this project&#39;s verification checks. Run the test check through verify and report the exit status, failures, and anything you could not check.</p>
-</blockquote>
-<p>The agent can end a turn by declaring <code>done</code>, <code>partly_done</code> or <code>not_done</code> with <code>finish</code>, alongside its limitations. PanCode records that claim beside its own assessment. A <code>done</code> with unvalidated changes, a failing check or an open task is assessed as partly done, shown as <code>declared done, assessed partly done</code>.</p>
-<p>On the desktop, the Session column&#39;s <strong>Artifacts</strong> card lists tool output and session records, and <strong>Changes</strong> lists the files a turn changed. In the terminal, use <code>/views</code> to browse artifacts and run records.</p>
-<p>For checks that must accompany specific changes, add a <a href="/docs/guide/quality-policy.html">project quality policy</a>. For a worked example, follow <a href="/tutorials/temperature-calibration.html">the temperature-calibration tutorial</a>.</p>
-<h2 id="how-tools-reach-the-model">How tools reach the model</h2>
-<p>Panos can call tools such as <code>read</code>, <code>edit</code>, <code>bash</code> and <code>verify</code> directly. For other tools, <code>gateway</code> lets Panos look up the arguments and make the call. A worker gets only the tools its agent definition allows.</p>
-<p>Reading tools limit each result and share a budget for the turn. A cut result ends with one notice line showing how much was returned and the exact argument for the next page.</p>
-<p>When the cap cut content that was already collected, the notice also names a read-only overflow copy in PanCode&#39;s state directory, outside your workspace. The permission rules above apply to every tool, whether it is attached or reached through <code>gateway</code>.</p>
-<h2 id="limit-what-the-agent-may-use">Limit what the agent may use</h2>
-<p>Run <code>pancode --allow-tools read,grep,find,ls</code> to limit the main agent to those tools, and <code>--delegate-tools</code> to limit its workers. Both take a comma-separated list or <code>none</code>. A prompt, skill or worker recipe can narrow these limits but never widen them. <code>/views</code> shows what the tools produced, including the full output when PanCode saved a copy.</p>
-<p>The full guide lists every tool and its limits. Developers can read <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/architecture/prompt-envelope-and-tools.md">how the prompt and tool surface are assembled</a>.</p>
+<p>The last two sentences matter. Before a command that reaches beyond your project runs, a model called the safety judge compares it with your messages. &quot;Commit the fix. Do not push&quot; settles both questions before they come up.</p>
+<h2 id="what-runs-and-what-asks">What runs, and what asks</h2>
+<p>At the <code>default</code> autonomy level:</p>
+<div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Read and search the project, edit its files</td>
+<td>Runs. In a Git repository a snapshot comes first, so <code>/rewind</code> can restore the files</td>
+</tr>
+<tr>
+<td>A shell command that stays in the sandbox</td>
+<td>Runs, without your logins. A host it has not contacted before asks you once per session</td>
+</tr>
+<tr>
+<td><code>git push</code>, <code>gh</code>, cloud tools, <code>ssh</code>, publishing, cluster jobs</td>
+<td>The safety judge decides from your words. You are asked when it cannot</td>
+</tr>
+<tr>
+<td>Running a command again without the sandbox</td>
+<td>Always asks you</td>
+</tr>
+<tr>
+<td>A plan with several workers that write, a poll or council, or work on another machine</td>
+<td>Asks you once, for the whole plan</td>
+</tr>
+<tr>
+<td>A model that bills per token</td>
+<td>Asks you, see below</td>
+</tr>
+<tr>
+<td>Wiping your home folder or a disk, changing PanCode&#39;s own credentials</td>
+<td>Refused at every level</td>
+</tr>
+</tbody></table></div>
+<p>On a machine without a sandbox, more commands go to the judge or to you. <code>pancode doctor --verbose</code> shows in its <code>shell sandbox</code> row which case is yours.</p>
+<h2 id="answer-an-approval-card">Answer an approval card</h2>
+<p>The card shows the command, the folder it runs in, and an <strong>Effect</strong> line that says what it does. When the agent asks to leave the sandbox, its reason stands there too, marked as the agent&#39;s own words.</p>
+<ul>
+<li><strong>Enter</strong> allows this one call.</li>
+<li><strong>Esc</strong> denies it. The turn goes on, and Panos looks for another way.</li>
+<li>Typing steers: tell Panos what to do instead, such as &quot;use the staging bucket&quot;.</li>
+<li>Some cards offer to approve the same thing for this session. That covers exactly what the card names, and an edited script asks again.</li>
+</ul>
+<p>A card waits five minutes for you, then the call is denied and the work continues. Any key holds the card open. Set <code>safety.unattendedAfterMs: 0</code> to let it wait for as long as you are away.</p>
+<h2 id="work-without-questions">Work without questions</h2>
+<p><code>yolo</code> is for long jobs you leave running. Nothing waits for you. It is contained by default: the sandbox, the snapshots and the judge work as before, and what would have asked you is refused, so Panos continues without it. Turn it on in <code>/settings</code>, with <code>pancode --autonomy yolo</code>, or with Ctrl+G and <code>y</code>. The first time asks you to accept it.</p>
+<p>Unconfined yolo removes the sandbox and the judge as well. It is meant for a container or another machine you can throw away. It needs <code>safety.yoloConfinement: unconfined</code> in your user settings and an acceptance of its own.</p>
+<h2 id="models-that-bill-per-token">Models that bill per token</h2>
+<p><code>safety.meteredCalls</code> is <code>ask</code> by default. In a session, a call to a metered connection offers <strong>Allow once</strong>, <strong>Allow for this session</strong> or <strong>Deny</strong>. Contained yolo and a run nobody watches cannot ask, so the call is refused, unless you allowed that connection earlier in the session or your user settings say <code>allow</code>. A project&#39;s settings cannot change this.</p>
+<p>Subscriptions, local servers and routes declared free do not count as metered, unless you gave the connection a price. <code>/usage</code> shows what priced calls have cost.</p>
+<h2 id="set-a-hard-limit">Set a hard limit</h2>
+<p>&quot;Do not edit&quot; in a request guides the work, but it is not a lock. These are:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --read-only &quot;Explain how sessions are stored.&quot;
+pancode --allow-tools read,grep,find,ls</code></pre></div>
+<p>The first refuses every write. The second starts a session in which Panos has only those tools. <code>--deny-tools</code> removes tools instead, and <code>--delegate-tools</code> sets what workers may hold. A prompt, a skill or an agent can narrow these limits and never widen them.</p>
+<h2 id="teach-the-judge-your-environment">Teach the judge your environment</h2>
+<p>In your user settings you can tell the judge facts it cannot know, and kinds of call to let through or to block:</p>
+<div class="code-block"><p class="code-label">YAML</p><pre tabindex="0"><code class="language-yaml">safety:
+  judge:
+    environment: [&quot;/scratch/alice is mine; the queue &#39;debug&#39; is free to use&quot;]
+    deny: [&quot;any change to the production database&quot;]</code></pre></div>
+<p>A project cannot set these.</p>
+<h2 id="check-the-result">Check the result</h2>
+<p>Ask Panos to run the project&#39;s checks through <code>verify</code>. It uses the checks your project declares, so the result names a real command and its exit code. At the end Panos states whether the work is done, partly done or not done. PanCode compares that with what it saw: &quot;done&quot; with a failing check is shown as <code>declared done, assessed partly done</code>.</p>
+<p><code>/views</code> holds the full output, also where a long result was cut in the conversation. To require certain checks for certain files, add a <a href="/docs/guide/quality-policy.html">quality policy</a>.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>The judge is a model and can be wrong in both directions. Turn on branch protection and use narrow tokens where a mistake would be expensive.</li>
+<li>An external coding agent, such as Claude Code or Codex, applies its own permission rules when you send it work.</li>
+<li><a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a> says what a sandboxed command can still reach.</li>
+</ul>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/check-a-change-against-your-repository.html">Check a change against your repository</a></li>
@@ -151,22 +197,24 @@
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/tool-usage.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/tool-usage.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#ask-for-a-bounded-change">Ask for a bounded change</a>
-<a href="#understand-permission-requests">Understand permission requests</a>
-<a href="#metered-api-calls">Metered API calls</a>
-<a href="#what-the-sandbox-hides">What the sandbox hides</a>
-<a href="#verify-using-your-projects-checks">Verify using your project&#39;s checks</a>
-<a href="#how-tools-reach-the-model">How tools reach the model</a>
-<a href="#limit-what-the-agent-may-use">Limit what the agent may use</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#say-what-you-want-done-and-what-you-allow">Say what you want done, and what you allow</a>
+<a href="#what-runs-and-what-asks">What runs, and what asks</a>
+<a href="#answer-an-approval-card">Answer an approval card</a>
+<a href="#work-without-questions">Work without questions</a>
+<a href="#models-that-bill-per-token">Models that bill per token</a>
+<a href="#set-a-hard-limit">Set a hard limit</a>
+<a href="#teach-the-judge-your-environment">Teach the judge your environment</a>
+<a href="#check-the-result">Check the result</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

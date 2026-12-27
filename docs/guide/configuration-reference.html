@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Configuration essentials · PanCode</title><meta name="description" content="Find settings layers, save scopes, and the full configuration reference."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Settings and where they live · PanCode</title><meta name="description" content="Change a setting, know which file it lands in, and repair a file that does not load. Open /settings in a session, or pancode configure --settings in a shell."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/configuration-reference.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/configuration-reference.html"><meta property="og:title" content="Configuration essentials · PanCode"><meta property="og:description" content="Find settings layers, save scopes, and the full configuration reference."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Configuration essentials · PanCode"><meta name="twitter:description" content="Find settings layers, save scopes, and the full configuration reference."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/configuration-reference.html#page","name":"Configuration essentials · PanCode","description":"Find settings layers, save scopes, and the full configuration reference.","url":"https://pancode.dev/docs/guide/configuration-reference.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Configuration essentials","mainEntityOfPage":"https://pancode.dev/docs/guide/configuration-reference.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/configuration-reference.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/configuration-reference.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Configuration essentials","item":"https://pancode.dev/docs/guide/configuration-reference.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/configuration-reference.html"><meta property="og:title" content="Settings and where they live · PanCode"><meta property="og:description" content="Change a setting, know which file it lands in, and repair a file that does not load. Open /settings in a session, or pancode configure --settings in a shell."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Settings and where they live · PanCode"><meta name="twitter:description" content="Change a setting, know which file it lands in, and repair a file that does not load. Open /settings in a session, or pancode configure --settings in a shell."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/configuration-reference.html#page","name":"Settings and where they live · PanCode","description":"Change a setting, know which file it lands in, and repair a file that does not load. Open /settings in a session, or pancode configure --settings in a shell.","url":"https://pancode.dev/docs/guide/configuration-reference.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Settings and where they live","mainEntityOfPage":"https://pancode.dev/docs/guide/configuration-reference.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/configuration-reference.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/configuration-reference.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Settings and where they live","item":"https://pancode.dev/docs/guide/configuration-reference.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,121 +58,166 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
 <details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group" open><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html" aria-current="page">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html" aria-current="page">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
   <article class="doc-article">
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/configuration-reference.md">
-      <header class="doc-head"><h1 id="configuration-essentials">Configuration essentials</h1>
-<p>Find settings layers, save scopes, and the full configuration reference.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#open-settings">Open settings</a>
-<a href="#know-where-a-change-is-saved">Know where a change is saved</a>
-<a href="#notable-user-and-context-keys">Notable user and context keys</a>
-<a href="#look-up-an-exact-key">Look up an exact key</a>
+      <header class="doc-head"><h1 id="settings-and-where-they-live">Settings and where they live</h1>
+<p>Change a setting, know which file it lands in, and repair a file that does not load.</p></header>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#change-a-setting">Change a setting</a>
+<a href="#where-settings-live">Where settings live</a>
+<a href="#example-one-project-on-a-local-model">Example: one project on a local model</a>
+<a href="#what-a-project-may-not-decide">What a project may not decide</a>
+<a href="#settings-people-look-for">Settings people look for</a>
+<a href="#when-the-file-does-not-load">When the file does not load</a>
+<a href="#what-to-commit">What to commit</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="open-settings">Open settings</h2>
-<p>Open <code>/settings</code> in a session, choose <strong>Settings</strong> on the desktop, or launch the settings screen from a shell:</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode configure --settings</code></pre></div>
-<p>Use <strong>Models</strong> to manage connections. Open <code>/routes</code> to assign jobs to models. To change a default by hand, edit <code>settings.yaml</code>. See <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>.</p>
-<h2 id="know-where-a-change-is-saved">Know where a change is saved</h2>
+<h2 id="change-a-setting">Change a setting</h2>
+<p>Open <code>/settings</code> in a session, or <code>pancode configure --settings</code> in a shell. Both show the same areas in words, with what each choice does. From a script, or when you know the name:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode config get context.compaction.threshold
+pancode config set context.compaction.threshold 0.7
+pancode config unset context.compaction.threshold</code></pre></div>
+<p><code>get</code> also says which file the value came from. Lists and maps, such as key bindings, are edited in <code>/settings</code> or in the file. <code>/reload</code> brings a hand-edited file into a running session.</p>
+<h2 id="where-settings-live">Where settings live</h2>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
 <tr>
 <th>Layer</th>
-<th>File or scope</th>
+<th>File</th>
+<th>For</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>User defaults</td>
-<td><code>settings.yaml</code> in PanCode&#39;s configuration directory</td>
+<td>Yours</td>
+<td><code>settings.yaml</code> in the configuration directory</td>
+<td>All your projects</td>
 </tr>
 <tr>
-<td>Shared project settings</td>
+<td>The project&#39;s</td>
 <td><code>.pancode/settings.yaml</code></td>
+<td>Everyone who works in the repository. Commit it</td>
 </tr>
 <tr>
-<td>Local project settings</td>
+<td>Yours in this project</td>
 <td><code>.pancode/settings.local.yaml</code></td>
+<td>You, here. Git ignores it</td>
 </tr>
 <tr>
-<td>Active session</td>
-<td>Choose <strong>This session</strong> in <code>/routes</code> to avoid changing a file</td>
+<td>This session</td>
+<td>No file</td>
+<td>A choice made with <strong>This session</strong> in <code>/routes</code> or <code>/model</code></td>
 </tr>
 </tbody></table></div>
-<p>Find the resolved locations on your machine:</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode paths --json</code></pre></div>
-<p><code>safety.sandbox</code> (<code>auto</code>, <code>required</code>, <code>off</code>) controls the OS sandbox for dispatched native workers&#39; commands and for your own session&#39;s shell commands at <code>default</code>. <code>safety.egress.main</code> (<code>proxied</code> by default) and <code>safety.egress.workers</code> (<code>off</code> by default) control shell network egress.</p>
-<p>Objects merge by key; arrays and scalars replace the lower layer. Credential-bearing keys in project settings are ignored, and project saves require trusted project settings.</p>
-<h2 id="notable-user-and-context-keys">Notable user and context keys</h2>
+<p>A lower row wins over a higher one. Maps are merged key by key; a list or a single value replaces the one above. <code>pancode paths</code> prints the configuration directory, and <code>pancode config inspect</code> shows the result of all layers.</p>
+<h2 id="example-one-project-on-a-local-model">Example: one project on a local model</h2>
+<p>Your default is a subscription, but this repository must stay on your own server. In the repository, write <code>.pancode/settings.local.yaml</code>:</p>
+<div class="code-block"><p class="code-label">YAML</p><pre tabindex="0"><code class="language-yaml">version: 2
+routes:
+  main: workstation/qwen3-coder
+  agents: workstation/qwen3-coder
+  side: workstation/qwen3-coder</code></pre></div>
+<p><code>workstation</code> is a connection from your user settings. Start PanCode there and check who answers:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode routes</code></pre></div>
+<p>The other projects are unchanged.</p>
+<h2 id="what-a-project-may-not-decide">What a project may not decide</h2>
+<p>PanCode uses a project&#39;s own settings only after you have approved them with <code>/trust</code>, and asks again when they change. Some keys count only in your user settings, whatever a project says: those that spend money, widen permissions, open the sandbox or hold credentials. A project cannot turn on yolo, allow metered calls or add a login.</p>
+<h2 id="settings-people-look-for">Settings people look for</h2>
 <div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
 <thead>
 <tr>
+<th>You want</th>
 <th>Key</th>
 <th>Default</th>
-<th>Scope and effect</th>
 </tr>
 </thead>
 <tbody><tr>
+<td>A limit on what a session spends on priced models</td>
+<td><code>safety.limits.sessionCostUsd</code></td>
+<td><code>5</code></td>
+</tr>
+<tr>
+<td>No questions during a long job</td>
+<td><code>safety.autonomy</code></td>
+<td><code>default</code></td>
+</tr>
+<tr>
+<td>A question to wait for you</td>
+<td><code>safety.unattendedAfterMs</code> (<code>0</code> waits)</td>
+<td><code>300000</code></td>
+</tr>
+<tr>
+<td>Less or more on the screen</td>
+<td><code>interface.outputDetail</code></td>
+<td><code>standard</code></td>
+</tr>
+<tr>
+<td>Light or dark by hand</td>
+<td><code>interface.theme</code></td>
+<td><code>auto</code></td>
+</tr>
+<tr>
+<td>Answers in your language</td>
+<td><code>chat.replyLanguage</code></td>
+<td>unset</td>
+</tr>
+<tr>
+<td>No update in the background</td>
+<td><code>interface.autoUpdate</code></td>
+<td><code>true</code></td>
+</tr>
+<tr>
+<td>Your tabs back after a restart of the window</td>
 <td><code>window.restoreOnLaunch</code></td>
 <td><code>false</code></td>
-<td>User layer only; reopens and resumes the previous PanCode window&#39;s saved tabs, sessions, and fleet host tabs on launch</td>
 </tr>
 <tr>
-<td><code>safety.meteredCalls</code></td>
-<td><code>ask</code></td>
-<td>User layer only (<code>ask</code>, <code>allow</code>, <code>deny</code>); prompts on metered calls even under <code>yolo</code> (<strong>Allow once</strong> covers one request or worker attempt and re-prompts next time; <strong>Allow for this session</strong> approves that connection for the session), and denies headless metered calls unless <code>allow</code></td>
-</tr>
-<tr>
+<td>Folder names completed in <code>/cwd</code></td>
 <td><code>context.homeMap.enabled</code></td>
 <td><code>false</code></td>
-<td>Builds a bounded per-machine folder map under home and <code>context.homeMap.extraRoots</code> (skipping <code>context.homeMap.ignore</code>) for orientation, start-screen suggestions, and <code>/cwd</code> completion</td>
 </tr>
 <tr>
-<td><code>context.memory.surfaces.history</code></td>
-<td><code>off</code></td>
-<td>Set <code>on</code> to enable idle Look back across opted-in earlier sessions in this repository for grounded lessons</td>
-</tr>
-<tr>
-<td><code>routeSets.&lt;name&gt;.description</code></td>
-<td>unset</td>
-<td>Optional string shown in route set picker previews</td>
+<td>No credit line for PanCode in commits</td>
+<td><code>integrations.git.commitAttribution</code> (<code>false</code> leaves it out)</td>
+<td><code>true</code></td>
 </tr>
 </tbody></table></div>
-<p>User-layer-only keys (<code>window.restoreOnLaunch</code> and <code>safety.meteredCalls</code>) ignore project overrides so repository settings cannot reopen tabs or authorize paid API spend without your consent. Subscriptions are not metered, and local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.</p>
-<p>Saved routes seed a new session. A settings write from another process does not redirect a conversation already running; use that session&#39;s model controls.</p>
-<h2 id="look-up-an-exact-key">Look up an exact key</h2>
-<p>Ask Panos to look up the key in the bundled documentation. Use <code>pancode config get &lt;path&gt;</code> to check its current value.</p>
-<p>Settings validation is strict. If you have a version-1 file, move <code>settings.yaml</code> aside so the next <code>pancode</code> run writes a fresh version-2 file; for unknown keys in a version-2 file, run <code>pancode doctor --fix</code>. For connection and installation diagnostics, use <a href="/docs/guide/doctor.html">doctor</a>.</p>
-<p>A session started in a repository subdirectory reads the repository&#39;s <code>.pancode/</code> settings, agents, skills, rules, hooks, and MCP servers. PanCode writes an allow-list <code>.pancode/.gitignore</code>, so authored files can be committed while generated files stay out. A blanket <code>.pancode/</code> rule in your own <code>.gitignore</code> still hides them.</p>
+<p>For any other, ask Panos: &quot;Which setting controls how many workers run at once?&quot; The full reference ships with PanCode, and Panos can read it.</p>
+<h2 id="when-the-file-does-not-load">When the file does not load</h2>
+<p>PanCode reads settings strictly. A wrong key or value stops with the file, the line and the name of the key. <code>pancode doctor</code> shows what is wrong and what it could repair; <code>pancode doctor --fix</code> does it. To replace one bad value, use <code>pancode config set</code>. <code>pancode configure --edit</code> opens the file in your editor and checks it before it saves.</p>
+<p>To begin again, <code>pancode reset --settings</code> deletes the settings file and keeps credentials and sessions.</p>
+<h2 id="what-to-commit">What to commit</h2>
+<p>PanCode keeps its own generated files in <code>.pancode/</code> out of Git with a <code>.gitignore</code> there. What you write, such as settings, agents, prompts, rules and checks, can be committed. If your repository ignores all of <code>.pancode/</code>, remove that line first.</p>
+<p>To set something for one process only, such as a key in CI, see <a href="/docs/guide/environment-variables.html">Environment variables</a>.</p>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/switch-models-with-route-sets.html">Switch model setups during a session</a></li>
@@ -180,21 +225,24 @@
 </ul>
 </nav>
     </div>
-    <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/environment-variables.html">Environment essentials</a></nav>
+    <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/environment-variables.html">Environment variables</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/configuration-reference.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/configuration-reference.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#open-settings">Open settings</a>
-<a href="#know-where-a-change-is-saved">Know where a change is saved</a>
-<a href="#notable-user-and-context-keys">Notable user and context keys</a>
-<a href="#look-up-an-exact-key">Look up an exact key</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#change-a-setting">Change a setting</a>
+<a href="#where-settings-live">Where settings live</a>
+<a href="#example-one-project-on-a-local-model">Example: one project on a local model</a>
+<a href="#what-a-project-may-not-decide">What a project may not decide</a>
+<a href="#settings-people-look-for">Settings people look for</a>
+<a href="#when-the-file-does-not-load">When the file does not load</a>
+<a href="#what-to-commit">What to commit</a>
 <a href="#related-tutorials">Related tutorials</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

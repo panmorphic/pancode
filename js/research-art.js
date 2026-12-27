@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The mark as engraved enamel: four facets and the sign between them, each a stack of thin plates. createEnamel(canvas) draws any
 // set of plates with one light, their shadows on each other and, tinted by the enamel, on the page behind. research-home.js opens
 // the mark with it, research-covers.js sets the covers. The outlines are the numbers of assets/brand/pancode-mark.svg.
-import { clamp, FACETS, mix } from "./docs-scene.js?v=2e4087dd98";
-import { context, programs } from "./gl.js?v=a58351db83";
+import { clamp, FACETS, mix } from "./docs-scene.js?v=ad5ed7adda";
+import { context, programs } from "./gl.js?v=09e0931911";
 
 export const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 const norm = (a) => a.map((x) => x / (Math.hypot(...a) || 1));

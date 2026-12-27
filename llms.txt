@@ -4,58 +4,66 @@
 
 PanCode is a harness for development work. Panos, its orchestrator agent, plans a task, runs it on the models you connect and hands parts of it to workers, including the coding agents you already have. It routes across providers, sandboxes commands, checks finished work against what ran and keeps memory, in the terminal, in scripts and CI, in ACP editors or on the desktop. PanHub packs cover HPC and scientific software.
 
-PanCode is a product of Panmorphic. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the PanCode License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from Panmorphic.
+PanCode is a product of Panmorphic. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the Panmorphic License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from Panmorphic.
 
 - Install on macOS, Linux, or WSL 2: `curl -fsSL https://pancode.dev/install.sh | sh`
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
-- Install with npm (Node.js 24.7 or newer): `npm install -g @panmorphic/pancode`
+- Install with npm (Node.js 24.7.0 to <26, or 26.15.1 or newer; 26.0.0 to 26.15.0 is refused): `npm install -g @panmorphic/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.17. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
+- For an agent that runs PanCode: `pancode run "<task>" --output-format json` does one task and prints one JSON document; `pancode help --json` lists every command, flag and exit code; `pancode schema run-result` prints the result schema. Nobody can approve anything in such a run, so name the allowed actions in the task. A connection that bills per token is refused until the user settings hold `safety.meteredCalls: allow`. See https://pancode.dev/docs/guide/exit-codes-and-output.html.
+- For an agent that works inside PanCode: ask the bundled documentation of the installed version first. These pages describe v0.9.18.
+- Current release: v0.9.18. Source: https://github.com/panmorphic/pancode. License: Panmorphic License 1.0.
 
 ## Start
 
 - [Install PanCode](https://pancode.dev/docs/install.html): Install, update, and launch PanCode on your machine.
-- [Install on a cluster](https://pancode.dev/docs/guide/hpc-clusters.html): Install PanCode on a login node with an old glibc, a proxy, or no internet.
-- [Connect a model](https://pancode.dev/docs/guide/configuration-and-connections.html): Set up local models, institutional endpoints, and cloud connections.
+- [Connect a model](https://pancode.dev/docs/guide/configuration-and-connections.html): Use a subscription, an API key or a model on your own machine, and choose which model does which job.
 - [Show me around](https://pancode.dev/docs/guide/show-me-around.html): Ask PanCode to walk you through itself, one stop at a time.
+- [Install on a cluster](https://pancode.dev/docs/guide/hpc-clusters.html): Install PanCode on a login node with an old glibc, a proxy, or no internet.
 
 ## Everyday use
 
-- [Commands and shortcuts](https://pancode.dev/docs/guide/commands-and-modes.html): Navigate the terminal, choose models, and control a session.
+- [Commands and shortcuts](https://pancode.dev/docs/guide/commands-and-modes.html): What the terminal shows, which command does what, and the keys to learn first.
 - [Tools and permissions](https://pancode.dev/docs/guide/tool-usage.html): Read, search, edit, and run commands with PanCode's repository tools.
 - [Sandbox and safety](https://pancode.dev/docs/guide/sandbox-and-safety.html): What a sandboxed command may do, what it hides, and when PanCode asks you.
 - [Save and resume work](https://pancode.dev/docs/guide/context-continuity.html): Resume conversations, manage context, and prepare a handoff.
-- [Memory and lessons](https://pancode.dev/docs/guide/proactive-memory.html): See what PanCode remembers, approve lessons, or turn memory off.
-- [The PanCode window, panels, files and the Board](https://pancode.dev/docs/guide/panes-and-files.html): Use the PanCode window native sidebar, Home, agent tabs and panes, mux leads, attach, files and the Board.
-- [The desktop app](https://pancode.dev/docs/guide/gui.html): Open the desktop alpha, keep tasks in one window, and read the Session column.
+- [Memory and lessons](https://pancode.dev/docs/guide/proactive-memory.html): Teach PanCode your project: the handbook, what you tell it, and what it learns by itself.
+- [The PanCode window, panels and the Board](https://pancode.dev/docs/guide/panes-and-files.html): Tabs, panes and panels, reading a file, the Board, and answering from a second terminal.
+- [PanCode on the web and from a phone](https://pancode.dev/docs/guide/gui.html): Open PanCode in the browser, follow several tasks, and reach it from another device.
+- [Keyboard and terminals](https://pancode.dev/docs/guide/keyboard-and-terminals.html): Fix shortcuts that do nothing, on a Mac, in VS Code, in tmux and on other keyboard layouts.
+
+## Checks and automation
+
+- [Require project checks](https://pancode.dev/docs/guide/quality-policy.html): Choose the declared checks a change requires and inspect verification freshness.
+- [Automate with pancode run](https://pancode.dev/docs/guide/exit-codes-and-output.html): Run one task from a script or CI job, read its exit code, and parse its JSON output.
+- [Arena and climb](https://pancode.dev/docs/guide/arena-and-climb.html): Give several models one task and vote blind, test whether a rule helps, or improve one measured number.
+
+## Workers and other agents
+
+- [Workers and fleets](https://pancode.dev/docs/guide/fleet-dispatch.html): Send one task to a second agent, take over its change, follow a playbook, and use another machine.
+- [Built-in and custom agents](https://pancode.dev/docs/guide/built-in-agents.html): Which agent does what, and how to write your own in one Markdown file.
+- [Other agents, editors and MCP servers](https://pancode.dev/docs/guide/interop.html): Send work to Claude Code or Codex, use PanCode inside an editor, and add tools with an MCP server.
+
+## Data and results
+
 - [Data analytics with PanCode](https://pancode.dev/docs/guide/analytics.html): Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.
 - [Keep results in PanStore](https://pancode.dev/docs/guide/panstore.html): Keep datasets and results outside the working tree, with a record of where each came from.
-- [Require project checks](https://pancode.dev/docs/guide/quality-policy.html): Choose the declared checks a change requires and inspect verification freshness.
-- [Arena and climb](https://pancode.dev/docs/guide/arena-and-climb.html): Give several models one task and vote blind, or improve one measured number and keep only real gains.
-- [Automate with pancode run](https://pancode.dev/docs/guide/exit-codes-and-output.html): Run one task from a script or CI job, read its exit code, and parse its JSON output.
 - [Semantic context](https://pancode.dev/docs/guide/semantic-context.html): Search your project by meaning with a local embedding route.
-- [Built-in and custom agents](https://pancode.dev/docs/guide/built-in-agents.html): See the agents you can dispatch and add your own.
 
-## Working with PanHub
+## Packs and extensions
 
 - [Packs from PanHub](https://pancode.dev/docs/guide/panhub.html): Find, install and manage skills, plugins, extensions and other packs.
-
-## Extend PanCode
-
-- [Workers and fleets](https://pancode.dev/docs/guide/fleet-dispatch.html): Assign focused tasks and combine workers into a workflow.
-- [Install plugins](https://pancode.dev/docs/guide/plugins.html): Add reusable resources to your PanCode installation.
-- [Write and install extensions](https://pancode.dev/docs/guide/harness-extensions.html): Install and write extensions that declare what they may do.
-- [Extension API (unstable)](https://pancode.dev/docs/guide/sdk.html): Scaffold, validate and test extensions, and write MCP tool servers.
-- [Editors and other agents](https://pancode.dev/docs/guide/interop.html): Use supported agent connections and editor integrations.
+- [Write and install extensions](https://pancode.dev/docs/guide/harness-extensions.html): Make a working extension in four commands, and read what a stranger's extension may do.
+- [Extension API](https://pancode.dev/docs/guide/sdk.html): Scaffold, validate and test extensions, and write MCP tool servers.
 
 ## Reference
 
-- [Check your installation](https://pancode.dev/docs/guide/doctor.html): Diagnose installation and connection problems with doctor.
+- [Check your installation](https://pancode.dev/docs/guide/doctor.html): Find out why PanCode does not start, connect or contain commands.
 - [Troubleshooting](https://pancode.dev/docs/guide/troubleshooting.html): Resolve common connection, terminal, and runtime problems.
-- [Configuration essentials](https://pancode.dev/docs/guide/configuration-reference.html): Find settings layers, save scopes, and the full configuration reference.
-- [Environment essentials](https://pancode.dev/docs/guide/environment-variables.html): Use directory overrides and existing provider credentials when needed.
-- [System One decision models](https://pancode.dev/docs/guide/system-one.html): Bring a decision model, name a route, and read its limits.
+- [Settings and where they live](https://pancode.dev/docs/guide/configuration-reference.html): Change a setting, know which file it lands in, and repair a file that does not load.
+- [Environment variables](https://pancode.dev/docs/guide/environment-variables.html): Move PanCode's directories, pass keys and proxies in CI, and record a trace.
 - [Information flow](https://pancode.dev/docs/guide/information-flow.html): Keep named files away from destinations you did not choose.
+- [System One decision models](https://pancode.dev/docs/guide/system-one.html): Let a second model narrow a long list for Panos, and know what it cannot do.
 - [Glossary](https://pancode.dev/docs/guide/glossary.html): Plain-language meanings of the words PanCode uses, from target to worktree.
 
 ## PanHub
@@ -96,25 +104,25 @@ PanCode is a product of Panmorphic. It needs no account and no root, and sends n
 
 ## Research
 
-- [Did tests run after the last edit?](https://pancode.dev/research/accounting.html): PanCode tracks writes after a check passes. If a script changes a file without PanCode noticing, the earlier result can look current.
-- [When is a separate reviewer worth it?](https://pancode.dev/research/scheduling.html): A reviewer can send a patch back to the coder. We don't know when that catches more bugs than giving the coder another try.
-- [Can a lesson prevent a repeat mistake?](https://pancode.dev/research/proactive-memory.html): PanCode records when a lesson reaches Panos and when later work supports it. Neither event tells you what Panos would have done without it.
-- [Which calls need your approval?](https://pancode.dev/research/protection.html): On Linux and WSL 2, PanCode can run tests in a sandbox without asking. For a push, the safety judge checks what you requested.
-- [What does a sealed run record prove?](https://pancode.dev/research/sealed-run-records.html): You can check a PanCode run archive offline. A valid seal doesn't tell you who ran the task or whether a second run would agree.
-- [Does a prompt cache cut costs?](https://pancode.dev/research/drivers.html): PanCode puts stable instructions first so a provider can reuse them. To check for savings, include the cost of keeping the cache warm.
-- [When should local workers compete?](https://pancode.dev/research/fleets-and-local-models.html): PanCode can run competing patches on local models. A judge picks a patch, but only a separate trial can tell you how a lone coder would do.
-- [Which tool results should Panos keep?](https://pancode.dev/research/memory.html): PanCode looks for obsolete tool output before it drops older results. We don't know whether that costs less than choosing by age alone.
-- [Can a check catch numerical drift?](https://pancode.dev/research/scientific-and-hpc-workflows.html): PanCode can compare solver output with a reference. A passing check says the values agree within your tolerance, not that the reference is right.
-- [Which facts survive a summary?](https://pancode.dev/research/context-and-retrieval.html): PanCode records file details alongside a context summary. Check separately whether Panos still follows a constraint you gave it early in the task.
-- [Can a small model pick the right files?](https://pancode.dev/research/system-one-decisions.html): Panos can ask a decision model to narrow a list of files. Earlier trials tell us little about whether that helps Panos fix a bug.
+- [Did tests run after the last edit?](https://pancode.dev/research/accounting.html): PanCode sets a passed check aside when a later change is recorded, compares claimed with observed, and says what it can't see. Source map, limits and commands.
+- [When is a separate reviewer worth it?](https://pancode.dev/research/scheduling.html): How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don't know about a separate reviewer.
+- [Can a lesson prevent a repeat mistake?](https://pancode.dev/research/proactive-memory.html): How a note becomes a lesson, what shown, used, held and contradicted mean in its record, and how to repeat a task without lessons. No trial has compared both.
+- [Which calls need your approval?](https://pancode.dev/research/protection.html): Fixed blocks, a sandbox, a safety judge and you decide in that order. Which source file does what, which setting turns it off, and what none of them can see.
+- [What does a sealed run record prove?](https://pancode.dev/research/sealed-run-records.html): How PanCode seals a run's journal, how to check one offline and share it without prompts or tool output, and why a valid seal does not prove who made it.
+- [Does a prompt cache cut costs?](https://pancode.dev/research/drivers.html): PanCode keeps the stable part of a prompt first and refreshes the cache in long waits. What each mechanism does, what turns it off and how to check your bill.
+- [When do several coders beat one?](https://pancode.dev/research/fleets-and-local-models.html): Use pancode arena to compare models, or one coder with and without a rule, on your own repository. We don't know yet when a team beats a lone coder.
+- [Which tool results should Panos keep?](https://pancode.dev/research/memory.html): How PanCode decides which old tool results leave the prompt, how to bring one back, and a replay bench that compares the rules without calling a model.
+- [Can a check catch numerical drift?](https://pancode.dev/research/scientific-and-hpc-workflows.html): Declare how far a result may drift, and PanCode compares solver output with your reference. A pass means agreement, not that the reference is right.
+- [Which facts survive a summary?](https://pancode.dev/research/context-and-retrieval.html): What PanCode keeps word for word when a model summarizes a long conversation, how to pin a constraint so it lasts, and how to test one you did not pin.
+- [Can a small model pick the right files?](https://pancode.dev/research/system-one-decisions.html): System One lets Panos ask a small decision model which files to read. It is off by default. What early trials showed, what they did not, and how to test it.
 
 ## Optional
 
 - [Full text](https://pancode.dev/llms-full.txt): every guide, the PanHub catalog, and every tutorial and research page above as Markdown in one file
 - [Overview](https://pancode.dev/): capabilities, models, installation, and common questions
-- [Is PanCode right for your project? Compare coding workflows](https://pancode.dev/compare.html): Compare the commands you use for model choice, patch review and CI with PanCode 0.9.14. Try the same bug in both setups and check the final diff.
+- [Is PanCode right for your project? Compare coding workflows](https://pancode.dev/compare.html): Compare the commands you use for model choice, patch review and CI with PanCode 0.9.18. Try the same bug in both setups and check the final diff.
 - [About Panmorphic, the publisher of PanCode](https://pancode.dev/about.html): Panmorphic publishes PanCode, a source-available coding agent. Anthony Kougkas founded the company and writes PanCode. Find its other tools and where to write.
 - [PanCode acknowledgments: research on task memory](https://pancode.dev/thanks.html): Read the paper that shaped task memory in PanCode and check the requirements and past attempts available to Panos with /memory.
 - [Source repository](https://github.com/panmorphic/pancode): code, issues, and the full upstream guides
 - [npm package](https://www.npmjs.com/package/@panmorphic/pancode)
-- [License](https://github.com/panmorphic/pancode/blob/main/LICENSE): PanCode License 1.0
+- [License](https://github.com/panmorphic/pancode/blob/main/LICENSE): Panmorphic License 1.0

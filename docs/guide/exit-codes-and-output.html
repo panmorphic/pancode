@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Automate with pancode run · PanCode</title><meta name="description" content="Run PanCode from scripts and CI with pancode run: bound the run, read the exit code, and parse the JSON event stream."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/exit-codes-and-output.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/exit-codes-and-output.html"><meta property="og:title" content="Automate with pancode run · PanCode"><meta property="og:description" content="Run PanCode from scripts and CI with pancode run: bound the run, read the exit code, and parse the JSON event stream."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/exit-codes-and-output.html"><meta property="og:title" content="Automate with pancode run · PanCode"><meta property="og:description" content="Run PanCode from scripts and CI with pancode run: bound the run, read the exit code, and parse the JSON event stream."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Automate with pancode run · PanCode"><meta name="twitter:description" content="Run PanCode from scripts and CI with pancode run: bound the run, read the exit code, and parse the JSON event stream."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/exit-codes-and-output.html#page","name":"Automate with pancode run · PanCode","description":"Run PanCode from scripts and CI with pancode run: bound the run, read the exit code, and parse the JSON event stream.","url":"https://pancode.dev/docs/guide/exit-codes-and-output.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Automate with pancode run","mainEntityOfPage":"https://pancode.dev/docs/guide/exit-codes-and-output.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/exit-codes-and-output.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/exit-codes-and-output.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Automate with pancode run","item":"https://pancode.dev/docs/guide/exit-codes-and-output.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/exit-codes-and-output.html#page","name":"Automate with pancode run · PanCode","description":"Run PanCode from scripts and CI with pancode run: bound the run, read the exit code, and parse the JSON event stream.","url":"https://pancode.dev/docs/guide/exit-codes-and-output.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Automate with pancode run","mainEntityOfPage":"https://pancode.dev/docs/guide/exit-codes-and-output.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/exit-codes-and-output.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/exit-codes-and-output.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Automate with pancode run","item":"https://pancode.dev/docs/guide/exit-codes-and-output.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,35 +58,35 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
-<details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
+<details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group" open><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html" aria-current="page">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
@@ -95,19 +95,80 @@
       <header class="doc-head"><h1 id="automate-with-pancode-run">Automate with pancode run</h1>
 <p>Run one task from a script or CI job, read its exit code, and parse its JSON output.</p></header>
       <details class="doc-toc-mobile"><summary>On this page</summary><a href="#run-one-task-from-a-script">Run one task from a script</a>
-<a href="#read-the-exit-code">Read the exit code</a>
+<a href="#see-it-before-you-pay-for-it">See it before you pay for it</a>
+<a href="#choose-the-model">Choose the model</a>
 <a href="#bound-the-run">Bound the run</a>
-<a href="#read-structured-output">Read structured output</a>
+<a href="#make-the-result-count">Make the result count</a>
+<a href="#exit-codes">Exit codes</a>
+<a href="#read-the-output-in-a-program">Read the output in a program</a>
+<a href="#input-sessions-and-retries">Input, sessions and retries</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></details>
 <h2 id="run-one-task-from-a-script">Run one task from a script</h2>
-<p>Use <code>pancode run</code> for one task without an interactive window. A script can capture stdout for the answer and keep stderr for progress, warnings and errors.</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --timeout 15m --max-cost-usd 2 &quot;Run the test check and fix the failing parser test.&quot;
+<p><code>pancode run</code> does one task and exits. The answer goes to stdout; progress, warnings and errors go to stderr.</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --timeout 15m --max-cost-usd 2 --exit-code \
+  &quot;The parser test fails. Make the smallest fix and run that test. Do not commit.&quot;
 echo &quot;exit $?&quot;</code></pre></div>
-<p>PanCode denies requests that would need your approval. Name the actions the job needs in the prompt, such as &quot;commit the fix&quot;, because the safety judge decides from your words.</p>
-<p>Because <code>pancode run</code> is unattended, metered pay-per-token connections are denied under the default <code>safety.meteredCalls: ask</code> policy. Set <code>safety.meteredCalls: allow</code> in user settings when a script needs a metered API key, or route the run to a subscription, or to a local-native or declared free route without positive connection pricing rates.</p>
-<p>Stdin is read only when you pass <code>-</code>. <code>pancode run -</code> takes the task from stdin, and <code>pancode run &quot;&lt;task&gt;&quot; -</code> appends stdin after the task.</p>
-<h2 id="read-the-exit-code">Read the exit code</h2>
+<p>Nobody can answer a question here, so what would need your approval is refused and the work goes on without it. Name the actions the job may take, such as &quot;commit the fix, do not push&quot;: the safety judge decides from those words.</p>
+<h2 id="see-it-before-you-pay-for-it">See it before you pay for it</h2>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --dry-run &quot;Summarize the open TODO comments.&quot;</code></pre></div>
+<p>This prints the model, the tools, the autonomy level, the sandbox and the limits of the run, and each part of the system prompt with its source. It calls no model.</p>
+<h2 id="choose-the-model">Choose the model</h2>
+<p>Without options the run uses your <code>main</code> route. <code>--model &lt;id&gt;</code> changes the model for this run, <code>--route main=&lt;connection&gt;/&lt;model&gt;</code> the connection too, and <code>--routes &lt;set&gt;</code> a whole saved set.</p>
+<p>A connection that bills per token is refused, because <code>safety.meteredCalls</code> is <code>ask</code> and nobody is there to ask. Use a subscription or a local model, or set <code>safety.meteredCalls: allow</code> in the user settings of the account that runs the job. A project&#39;s settings cannot allow it.</p>
+<h2 id="bound-the-run">Bound the run</h2>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>--timeout 15m</code></td>
+<td>Stops the run and exits 124. A bare number is seconds</td>
+</tr>
+<tr>
+<td><code>--max-cost-usd 2</code></td>
+<td>Stops when priced spend reaches the amount. Calls already on their way still count, and models without a price are not bounded</td>
+</tr>
+<tr>
+<td><code>--require-priced</code></td>
+<td>Refuses to start when a route has no price</td>
+</tr>
+<tr>
+<td><code>--max-requests</code>, <code>--max-tool-calls</code></td>
+<td>Cap the main agent&#39;s model requests and tool calls</td>
+</tr>
+<tr>
+<td><code>--read-only</code></td>
+<td>Refuses every write to your project</td>
+</tr>
+<tr>
+<td><code>--allow-tools</code>, <code>--deny-tools</code></td>
+<td>Say which tools exist for this run</td>
+</tr>
+<tr>
+<td><code>--no-delegate</code></td>
+<td>Starts no workers</td>
+</tr>
+<tr>
+<td><code>--on-permission fail</code></td>
+<td>Ends the run at the first request nobody can approve, with exit 3</td>
+</tr>
+<tr>
+<td><code>--autonomy yolo</code></td>
+<td>Does not end the turn to wait for you. Still contained by default</td>
+</tr>
+</tbody></table></div>
+<p>Without a flag, your settings apply. By default a session may spend 5 USD on priced models.</p>
+<h2 id="make-the-result-count">Make the result count</h2>
+<p>A finished run is not yet a correct one. Three flags turn a doubt into a failing job:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --exit-code --verify &quot;npm test&quot; --fail-on-verify --output report.md \
+  &quot;Fix the flaky login test and describe the cause in report.md.&quot;</code></pre></div>
+<p><code>--verify</code> runs your command after the turn, and <code>--fail-on-verify</code> makes its failure exit 1. <code>--exit-code</code> exits 1 when PanCode assesses the work as partly done or not done. <code>--output</code> names a file that must exist at the end. Without these flags such a run still exits 0.</p>
+<h2 id="exit-codes">Exit codes</h2>
+<div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
 <thead>
 <tr>
 <th>Code</th>
@@ -116,60 +177,64 @@ echo &quot;exit $?&quot;</code></pre></div>
 </thead>
 <tbody><tr>
 <td><code>0</code></td>
-<td>The run finished.</td>
+<td>The run finished</td>
 </tr>
 <tr>
 <td><code>1</code></td>
-<td>The task failed, including a run that changed nothing because its actions were refused. With <code>--fail-on-verify</code>, a failed check also exits 1, and with <code>--exit-code</code>, so does a run PanCode assessed as partly done or not done, with cause <code>incomplete</code>.</td>
+<td>It failed: no usable answer, no reachable model, refused actions and nothing changed, a failed <code>--verify</code>, or unfinished work with <code>--exit-code</code></td>
 </tr>
 <tr>
 <td><code>2</code></td>
-<td>Nothing started: an unknown flag, connection or agent, an empty task, a session open in another process, or a refused admission or capability request.</td>
+<td>Nothing started: an unknown flag, connection or agent, an empty task, or a session another process holds</td>
 </tr>
 <tr>
 <td><code>3</code></td>
-<td>A worker was stopped by permission refusals, the safety judge kept blocking, or <code>--on-permission fail</code> met a request nobody could approve.</td>
+<td>Permission: a worker or the safety judge stopped the run, or <code>--on-permission fail</code> applied</td>
 </tr>
 <tr>
 <td><code>4</code></td>
-<td>A limit stopped the run: a spend ceiling, <code>--max-requests</code>, <code>--max-tool-calls</code>, or a <code>yolo</code> run&#39;s autonomous tool-call, time, or token cap.</td>
+<td>A limit: spend, requests, tool calls, or the caps of an unattended yolo run</td>
 </tr>
 <tr>
 <td><code>5</code></td>
-<td>A <code>--answers</code> file did not script a question only the author may answer.</td>
+<td>An <code>--answers</code> file did not cover a question only the author may answer</td>
 </tr>
 <tr>
 <td><code>75</code></td>
-<td>A repeated keyed request or <code>--result</code> has no result yet.</td>
+<td>Try later: an upgrade is running, or a keyed run has no result yet</td>
 </tr>
 <tr>
 <td><code>124</code></td>
-<td><code>--timeout</code> ran out.</td>
+<td><code>--timeout</code> ran out</td>
 </tr>
 <tr>
 <td><code>129</code>, <code>130</code>, <code>143</code></td>
-<td>A signal stopped the run (SIGHUP, SIGINT, SIGTERM).</td>
+<td>A signal ended it</td>
 </tr>
 </tbody></table></div>
-<p>For safe retries of a main run, combine <code>--idempotency-key &lt;key&gt;</code> with <code>--output-format json</code>. Repeat only the same request. <code>pancode run --status key:&lt;key&gt;</code> returns its status. <code>pancode run --result handle:&lt;handle&gt;</code> reads the result without starting a run.</p>
-<h2 id="bound-the-run">Bound the run</h2>
+<h2 id="read-the-output-in-a-program">Read the output in a program</h2>
+<p><code>--output-format json</code> prints one document. The answer is in <code>result.text</code>; <code>exitCode</code>, <code>outcome</code> and <code>causes</code> say how it ended.</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --read-only --output-format json &quot;Which test command does this repo use?&quot; &gt; run.json
+jq -r &#39;.result.text&#39; run.json
+jq -r &#39;.outcome, .causes[]&#39; run.json</code></pre></div>
+<p><code>answerDelivery</code> says whether the answer arrived whole (<code>delivered</code>), was cut (<code>truncated</code>) or is missing (<code>none</code>). <code>-o &lt;file&gt;</code> also writes the answer to a file when the run exits 0, with every output format.</p>
+<p><code>--output-format stream-json</code> prints one event per line as it happens and the same document last. Read each line&#39;s <code>type</code> and skip the kinds you do not know, because new ones appear. <code>pancode schema run-result</code> prints the schema.</p>
+<p>To get data instead of prose, pass <code>--output-schema &lt;file.json&gt;</code>. The answer is then one JSON object checked against your schema, and a mismatch exits 1.</p>
+<h2 id="input-sessions-and-retries">Input, sessions and retries</h2>
 <ul>
-<li><code>--timeout &lt;duration&gt;</code> stops the run and exits 124. It takes <code>90</code>, <code>90s</code>, <code>15m</code> or <code>2h</code>, and a bare number is seconds.</li>
-<li><code>--max-cost-usd &lt;n&gt;</code> caps what the run may spend on priced models, and <code>--require-priced</code> refuses routes with no price.</li>
-<li><code>--max-requests &lt;n&gt;</code> and <code>--max-tool-calls &lt;n&gt;</code> cap the main agent&#39;s model requests and tool calls.</li>
-<li><code>--verify &quot;&lt;cmd&gt;&quot;</code> runs an acceptance check after the turn, and <code>--fail-on-verify</code> turns a failed check into exit 1.</li>
-<li><code>--dry-run</code> prints what the run would do and exits 0 without calling a model.</li>
-<li><code>--read-only</code> leaves every file outside PanCode&#39;s own folders unchanged.</li>
-<li><code>--answers &lt;file.yaml&gt;</code> answers the questions only the author may answer, such as extension interview steps; any other question is still refused.</li>
-<li><code>--autonomy yolo</code> lets an unattended job continue without waiting. It stays contained by default, and a call that would ask you is refused back to PanCode, which continues without it.</li>
+<li><code>pancode run -</code> reads the task from stdin. <code>pancode run &quot;&lt;task&gt;&quot; -</code> adds stdin after the task. A pipe without <code>-</code> is ignored.</li>
+<li><code>--continue</code> adds a turn to the last session of the folder, <code>--resume &lt;id&gt;</code> to a certain one. <code>--fork</code> leaves the original as it is.</li>
+<li><code>--idempotency-key &lt;key&gt;</code> with <code>--output-format json</code> makes a retry safe. The same key and the same request give back the first run instead of paying twice.</li>
+<li><code>--task-file &lt;file&gt;</code> reads the task and its options from one JSON file.</li>
+<li><code>--answers &lt;file.yaml&gt;</code> answers the questions only the author may answer.</li>
 </ul>
-<h2 id="read-structured-output">Read structured output</h2>
-<p><code>--output-format json</code> writes one JSON document on stdout: a <code>run_end</code> result with the answer in <code>result.text</code>, the <code>exitCode</code>, the <code>outcome</code>, the <code>causes</code> that ended the run, and usage.</p>
-<p>On a main run, <code>answerDelivery</code> tells you whether the answer arrived whole (<code>delivered</code>), was cut short (<code>truncated</code>) or never arrived (<code>none</code>). Check <code>completion</code> separately. <code>-o &lt;path&gt;</code> also saves the final answer to a file when the run exits 0.</p>
-<p><code>--output-format stream-json</code> writes one JSON event per line: the session, the model&#39;s text and each tool call, then the same <code>run_end</code> result as the last line. Dispatch on each frame&#39;s <code>type</code> and ignore kinds you do not know, because new ones are added.</p>
-<p>JSON output is chosen only with <code>--output-format json</code> or <code>--output-format stream-json</code>; <code>run --json</code> is refused as an unknown flag. <code>pancode schema run-result</code> prints the JSON Schema of the result, and <code>--output-schema &lt;file.json&gt;</code> makes the answer itself one JSON object checked against your schema.</p>
-<p>Continue an earlier session with <code>--resume &lt;id&gt;</code> or <code>--continue</code>. Add <code>--fork</code> to branch a new session and leave the original untouched.</p>
-<p><code>pancode doctor --json</code>, <code>pancode connections --json</code>, <code>pancode models --json</code> and other commands print one JSON document for scripts as well.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>A run cannot ask you anything. A task that depends on a decision belongs in a session.</li>
+<li>A spending limit counts models with a known price. A local model and a subscription add nothing to it.</li>
+<li>A model can state something wrong and exit 0. Add <code>--verify</code> with a check of your own.</li>
+</ul>
+<p><a href="/tutorials/script-pancode-in-ci.html">Script PanCode in CI</a> builds a whole job from these parts. <a href="/tutorials/run-it-unattended-within-limits.html">Run headless tasks within limits</a> shows recorded runs.</p>
 <h2 id="related-tutorials-and-research">Related tutorials and research</h2>
 <nav class="guide-next" aria-label="Related tutorials and research"><ul>
 <li><a href="/tutorials/script-pancode-in-ci.html">Script PanCode in CI</a></li>
@@ -182,19 +247,24 @@ echo &quot;exit $?&quot;</code></pre></div>
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/fleet-dispatch.html">Workers and fleets</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/exit-codes-and-output.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/exit-codes-and-output.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
   <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#run-one-task-from-a-script">Run one task from a script</a>
-<a href="#read-the-exit-code">Read the exit code</a>
+<a href="#see-it-before-you-pay-for-it">See it before you pay for it</a>
+<a href="#choose-the-model">Choose the model</a>
 <a href="#bound-the-run">Bound the run</a>
-<a href="#read-structured-output">Read structured output</a>
+<a href="#make-the-result-count">Make the result count</a>
+<a href="#exit-codes">Exit codes</a>
+<a href="#read-the-output-in-a-program">Read the output in a program</a>
+<a href="#input-sessions-and-retries">Input, sessions and retries</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

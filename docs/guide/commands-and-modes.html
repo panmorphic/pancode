@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Commands and shortcuts · PanCode</title><meta name="description" content="Navigate the terminal, choose models, and control a session: launch flags, everyday slash commands, and the keys worth learning first."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Commands and shortcuts · PanCode</title><meta name="description" content="Use the PanCode terminal: what the screen shows, slash commands by task, keys worth learning, how to steer a running turn, and how to leave."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/commands-and-modes.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/commands-and-modes.html"><meta property="og:title" content="Commands and shortcuts · PanCode"><meta property="og:description" content="Navigate the terminal, choose models, and control a session: launch flags, everyday slash commands, and the keys worth learning first."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Commands and shortcuts · PanCode"><meta name="twitter:description" content="Navigate the terminal, choose models, and control a session: launch flags, everyday slash commands, and the keys worth learning first."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/commands-and-modes.html#page","name":"Commands and shortcuts · PanCode","description":"Navigate the terminal, choose models, and control a session: launch flags, everyday slash commands, and the keys worth learning first.","url":"https://pancode.dev/docs/guide/commands-and-modes.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Commands and shortcuts","mainEntityOfPage":"https://pancode.dev/docs/guide/commands-and-modes.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/commands-and-modes.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/commands-and-modes.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Commands and shortcuts","item":"https://pancode.dev/docs/guide/commands-and-modes.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/commands-and-modes.html"><meta property="og:title" content="Commands and shortcuts · PanCode"><meta property="og:description" content="Use the PanCode terminal: what the screen shows, slash commands by task, keys worth learning, how to steer a running turn, and how to leave."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Commands and shortcuts · PanCode"><meta name="twitter:description" content="Use the PanCode terminal: what the screen shows, slash commands by task, keys worth learning, how to steer a running turn, and how to leave."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/commands-and-modes.html#page","name":"Commands and shortcuts · PanCode","description":"Use the PanCode terminal: what the screen shows, slash commands by task, keys worth learning, how to steer a running turn, and how to leave.","url":"https://pancode.dev/docs/guide/commands-and-modes.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Commands and shortcuts","mainEntityOfPage":"https://pancode.dev/docs/guide/commands-and-modes.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/commands-and-modes.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/commands-and-modes.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Commands and shortcuts","item":"https://pancode.dev/docs/guide/commands-and-modes.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,47 +58,52 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
 <details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html" aria-current="page">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
   <article class="doc-article">
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/commands-and-modes.md">
       <header class="doc-head"><h1 id="commands-and-shortcuts">Commands and shortcuts</h1>
-<p>Navigate the terminal, choose models, and control a session.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#launch-and-inspect">Launch and inspect</a>
-<a href="#everyday-terminal-commands">Everyday terminal commands</a>
-<a href="#a-few-keys-to-remember">A few keys to remember</a>
+<p>What the terminal shows, which command does what, and the keys to learn first.</p></header>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#start-it">Start it</a>
+<a href="#the-screen">The screen</a>
+<a href="#a-short-session">A short session</a>
+<a href="#commands-by-what-you-want">Commands by what you want</a>
+<a href="#keys-worth-learning-first">Keys worth learning first</a>
+<a href="#output-detail">Output detail</a>
+<a href="#leave">Leave</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="launch-and-inspect">Launch and inspect</h2>
+<h2 id="start-it">Start it</h2>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
 <tr>
@@ -108,224 +113,192 @@
 </thead>
 <tbody><tr>
 <td><code>pancode</code></td>
-<td>Open the terminal in your project</td>
+<td>Open the terminal in the project folder you are in</td>
+</tr>
+<tr>
+<td><code>pancode --continue</code></td>
+<td>Open the last session of this folder; <code>--resume</code> lets you pick one</td>
 </tr>
 <tr>
 <td><code>pancode configure</code></td>
 <td>Connect a model with Guided setup</td>
 </tr>
 <tr>
-<td><code>pancode routes</code></td>
-<td>Inspect, explain, edit, and plan model-role routes</td>
-</tr>
-<tr>
 <td><code>pancode doctor</code></td>
-<td>Check installation and connections</td>
+<td>Check the installation and the connections</td>
 </tr>
 <tr>
-<td><code>pancode upgrade</code></td>
-<td>Update PanCode</td>
-</tr>
-<tr>
-<td><code>pancode --help</code></td>
-<td>See installed commands; <code>--help --all</code> lists every command path</td>
-</tr>
-<tr>
-<td><code>pancode --resume</code></td>
-<td>Pick an earlier session to reopen; <code>--continue</code> opens the latest</td>
-</tr>
-<tr>
-<td><code>pancode session history</code></td>
-<td>List saved sessions from the shell</td>
+<td><code>pancode routes</code></td>
+<td>See and change which model does which job</td>
 </tr>
 <tr>
 <td><code>pancode config get &lt;path&gt;</code></td>
 <td>Read one setting; <code>config set</code> and <code>config unset</code> change it</td>
 </tr>
 <tr>
+<td><code>pancode run &quot;&lt;task&gt;&quot;</code></td>
+<td>Do one task without the terminal interface, for scripts and CI</td>
+</tr>
+<tr>
 <td><code>pancode gui --open</code></td>
 <td>Open the web workspace on this machine</td>
 </tr>
+<tr>
+<td><code>pancode upgrade</code></td>
+<td>Update PanCode</td>
+</tr>
 </tbody></table></div>
-<p>For a single task without the interactive interface:</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --read-only --cwd /path/to/project &quot;Explain this project&#39;s test setup.&quot;</code></pre></div>
-<p><code>--read-only</code> enforces the no-edit rule; a prompt alone does not. Add <code>--output-format json</code> for one result, <code>--output-format stream-json</code> for events, or <code>--allow-tools &lt;names&gt;</code> to limit the available tools.</p>
-<h2 id="everyday-terminal-commands">Everyday terminal commands</h2>
+<p><code>pancode --help</code> lists the commands of your version, <code>pancode --help --all</code> every command path, and <code>pancode &lt;command&gt; --help</code> explains one.</p>
+<h2 id="the-screen">The screen</h2>
+<p>The welcome shows the folder and, below it, one thing: what stops you from working and the command that solves it, or your last session here. Your first message replaces it with a header that names the folder and branch. The input box and the footer stay at the bottom. The footer says what is running, whether someone waits for you, which model answers and whether PanCode asks before it acts.</p>
+<p>In the input box, <code>/</code> lists commands, <code>@</code> attaches a file, <code>!</code> runs a shell command whose output Panos sees, and <code>!!</code> runs one it does not see. <code>?</code> on an empty box shows the keys. If you close the terminal with half a message typed, it is back when you open the session again, and it is never sent by itself.</p>
+<h2 id="a-short-session">A short session</h2>
+<div class="code-block"><pre tabindex="0"><code class="language-text">Why does the date parser reject two-digit years? Read only, change nothing.</code></pre></div>
+<p>While Panos reads, you remember a detail. Type it and press <strong>Enter</strong>. It waits in the queue and Panos reads it before its next step, without stopping the work:</p>
+<div class="code-block"><pre tabindex="0"><code class="language-text">The failing case is in tests/parse_test.py</code></pre></div>
+<p>If Panos goes the wrong way, type the correction and press <strong>Alt+S</strong>. That stops the current step and sends your text at once. <strong>Esc</strong> only stops. Then ask for the change, look at it, and take it back if you do not like it:</p>
+<div class="code-block"><pre tabindex="0"><code class="language-text">Fix it and run that one test.
+/views
+/rewind</code></pre></div>
+<p><code>/views</code> holds the full output of each step. <code>/rewind</code> lists every path it would restore or remove before it touches a file.</p>
+<h2 id="commands-by-what-you-want">Commands by what you want</h2>
 <div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
 <thead>
 <tr>
+<th>You want to</th>
 <th>Command</th>
-<th>What it opens or does</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>/help</code></td>
-<td>Commands and effective keybindings</td>
+<td>Choose who answers</td>
+<td><code>/model</code> for the chat, <code>/routes</code> for every job, <code>/thinking</code> for the effort</td>
 </tr>
 <tr>
-<td><code>/tour</code></td>
-<td>Replay the four-step onboarding tour (<code>Meet Panos</code>, <code>Models and routes</code>, <code>Approvals</code>, <code>Where to go next</code>; interactive terminal only)</td>
+<td>Look around in a session</td>
+<td><code>/views</code> for outputs, <code>/usage</code> for tokens and cost, <code>/context</code> for what the model holds</td>
 </tr>
 <tr>
-<td><code>/model</code></td>
-<td>Choose a chat model. Press <code>s</code> to assign it to other jobs too</td>
+<td>Go back</td>
+<td><code>/rewind</code> for files, <code>/tree</code> for the conversation, <code>/fork</code> to try a second way</td>
 </tr>
 <tr>
-<td><code>/routes</code></td>
-<td>Open <strong>Who does what</strong>. Use <strong>Tab</strong> for this session, this folder or everywhere. <code>/routes use &lt;set&gt;</code> changes the active Setup for this session</td>
+<td>Leave and return</td>
+<td><code>/rename</code> to give it a name, <code>/resume</code> to reopen it, <code>/new</code> for a fresh one, <code>/handoff &lt;goal&gt;</code> to continue in a fresh one</td>
 </tr>
 <tr>
-<td><code>/arena</code></td>
-<td>Give several models the same task and compare their changes without seeing their names</td>
+<td>Keep a list</td>
+<td><code>/tasks</code> for this session&#39;s tasks</td>
 </tr>
 <tr>
-<td><code>/climb</code></td>
-<td>Improve a number your check prints, starting each round from the last winner</td>
+<td>Ask without disturbing the work</td>
+<td><code>/btw &lt;question&gt;</code>, which never enters the conversation</td>
 </tr>
 <tr>
-<td><code>/cwd</code></td>
-<td>Change working folder; completes folders from the opt-in Home map (<code>context.homeMap.enabled</code>)</td>
+<td>Use other agents</td>
+<td><code>/run &lt;agent&gt; &lt;task&gt;</code>, <code>/fleet</code>, <code>/poll</code>, <code>/council</code>, <code>/arena</code>, <code>/climb</code></td>
 </tr>
 <tr>
-<td><code>/settings</code></td>
-<td>Settings, grouped by area</td>
+<td>Repeat something</td>
+<td><code>/loop &lt;interval&gt; &lt;task&gt;</code>, five times unless you add <code>--count &lt;n&gt;</code> or <code>--until-stopped</code>; <code>/loop</code> alone lists what runs</td>
 </tr>
 <tr>
-<td><code>/config</code></td>
-<td>Connections in Settings; <strong>Add a connection</strong> runs setup inside the session</td>
+<td>Remember or forget a fact</td>
+<td><code>/remember</code>, <code>/forget</code>, <code>/memory</code></td>
 </tr>
 <tr>
-<td><code>/hub</code></td>
-<td>PanHub: skills, prompts, agents, playbooks, plugins, and extensions</td>
+<td>Add skills and tools</td>
+<td><code>/hub</code>, <code>/skill &lt;name&gt;</code>, <code>/mcp</code></td>
 </tr>
 <tr>
-<td><code>/context</code></td>
-<td>Context usage, context board (<code>/context board</code>), and pending handoffs</td>
+<td>Change PanCode</td>
+<td><code>/settings</code>, <code>/reload</code> after editing a file, <code>/trust</code> for a project&#39;s own configuration</td>
 </tr>
 <tr>
-<td><code>/usage</code></td>
-<td>Session usage and supported subscription quotas</td>
+<td>Speak instead of typing</td>
+<td><code>/voice</code></td>
 </tr>
 <tr>
-<td><code>/memory</code></td>
-<td>Task memory bank, review queue, and diagnostics; <code>/remember</code> and <code>/forget</code> edit stored memory directly</td>
+<td>Continue in the browser</td>
+<td><code>/web</code></td>
 </tr>
 <tr>
-<td><code>/rewind</code></td>
-<td>Preview and restore this session&#39;s file snapshots</td>
-</tr>
-<tr>
-<td><code>/rename [name]</code></td>
-<td>Name the session so <code>/resume</code> can find it</td>
-</tr>
-<tr>
-<td><code>/fork [name]</code></td>
-<td>Fork from an assistant turn into a new session, optionally named</td>
-</tr>
-<tr>
-<td><code>/loop &lt;interval&gt; &lt;task&gt;</code></td>
-<td>Repeat a task on an interval as a bounded job; bare <code>/loop</code> lists jobs and <code>/loop cancel</code> ends one, or the only one running</td>
-</tr>
-<tr>
-<td><code>/reload</code></td>
-<td>Reload settings, PanHub packs, and extension runtimes</td>
-</tr>
-<tr>
-<td><code>/restart</code></td>
-<td>Save the session and restart into it</td>
-</tr>
-<tr>
-<td><code>/resume</code></td>
-<td>Previous conversations; <code>/resume &lt;id&gt;</code> reopens one directly</td>
-</tr>
-<tr>
-<td><code>/tree</code></td>
-<td>Conversation history and branches</td>
-</tr>
-<tr>
-<td><code>/new</code></td>
-<td>A fresh conversation</td>
-</tr>
-<tr>
-<td><code>/views</code></td>
-<td>Artifacts and recorded results</td>
-</tr>
-<tr>
-<td><code>/trust</code></td>
-<td>Review the project&#39;s own PanCode configuration and decide whether to activate it</td>
-</tr>
-<tr>
-<td><code>/poll &lt;n&gt; &lt;question&gt;</code></td>
-<td>Ask 2 to 5 independent agents the same question and see how they vote</td>
-</tr>
-<tr>
-<td><code>/report</code></td>
-<td>Draft one or more reports; <code>/report send &lt;id...&gt;</code>, <code>/report send --all</code>, or bare <code>/report send</code> opens batch review (<code>pancode report send --all</code> from the shell)</td>
+<td>Save or report</td>
+<td><code>/export</code> writes the conversation to a file, <code>/report</code> drafts a bug report</td>
 </tr>
 </tbody></table></div>
-<p>Familiar names work as aliases: <code>/clear</code> is <code>/new</code>, <code>/exit</code> is <code>/quit</code>, <code>/undo</code> is <code>/rewind</code>, <code>/cost</code> and <code>/status</code> open <code>/usage</code>, <code>/login</code> opens connections, and <code>/init</code> writes a project handbook. A mistyped command names the closest one and keeps your draft.</p>
-<h2 id="a-few-keys-to-remember">A few keys to remember</h2>
-<p>Alt+letter runs a PanCode action, and <strong>Ctrl+G</strong> then the same letter runs it in any terminal, including ones that intercept Alt. The menu also lists a few actions with no Alt key; arrows and Enter work too, and Esc closes it. On an empty composer, <code>?</code> shows the keys; <code>/help</code> shows every binding, custom ones included.</p>
+<p>Familiar names work too: <code>/clear</code> is <code>/new</code>, <code>/exit</code> is <code>/quit</code>, <code>/undo</code> is <code>/rewind</code>, <code>/cost</code> and <code>/status</code> open <code>/usage</code>, <code>/config</code> and <code>/login</code> open settings, and <code>/init</code> writes a project handbook. A mistyped command names the closest one and keeps your text. <code>/help</code> searches all of them.</p>
+<h2 id="keys-worth-learning-first">Keys worth learning first</h2>
 <div class="doc-table" role="region" aria-label="Reference table 3" tabindex="0"><table>
 <thead>
 <tr>
-<th>Default key</th>
+<th>Key</th>
 <th>Action</th>
 </tr>
 </thead>
 <tbody><tr>
 <td>Enter</td>
-<td>Send; while running, queue the message for the next pause between tool calls</td>
-</tr>
-<tr>
-<td>Ctrl+J</td>
-<td>Insert a newline</td>
+<td>Send. While Panos works, the message waits for the next pause between steps</td>
 </tr>
 <tr>
 <td>Alt+S</td>
-<td>Send now: interrupt the run and submit the draft</td>
+<td>Send now: stop the current step and send the text</td>
+</tr>
+<tr>
+<td>Esc</td>
+<td>Close what is open, or stop the running turn. On an approval card, deny that one call</td>
+</tr>
+<tr>
+<td>Ctrl+J</td>
+<td>New line, in every terminal. Shift+Enter works in many</td>
 </tr>
 <tr>
 <td>Alt+Q</td>
-<td>Open the queue to reorder, edit, or remove waiting messages; <code>a</code> puts them all back in the draft</td>
+<td>The queue: reorder, edit, send or remove waiting messages</td>
 </tr>
 <tr>
 <td>Alt+M</td>
-<td>Open the model picker</td>
+<td>Choose a model</td>
 </tr>
 <tr>
-<td>Alt+L</td>
-<td>Open PanHub</td>
-</tr>
-<tr>
-<td>Ctrl+Shift+B</td>
-<td>Show or hide the sidebar in the PanCode window</td>
-</tr>
-<tr>
-<td>Alt+I</td>
-<td>Open the Panes &amp; Tabs manager in the PanCode window</td>
-</tr>
-<tr>
-<td>Ctrl+click</td>
-<td>Open OSC 8 hyperlinks and plain <code>http://</code>/<code>https://</code> URLs in fullscreen chat (rejoins wrapped URLs; refuses unsafe schemes)</td>
+<td>Shift+Tab</td>
+<td>Change how long the model thinks</td>
 </tr>
 <tr>
 <td>Alt+O</td>
-<td>Cycle the output detail level</td>
-</tr>
-<tr>
-<td>Alt+1 to Alt+5</td>
-<td>Switch to the Chat, Agents, Tasks, Board, or Views panel; the open panel&#39;s own key returns to Chat</td>
+<td>Change the output detail: compact, standard or detailed</td>
 </tr>
 <tr>
 <td>Alt+U</td>
-<td>Open or close the one-page dashboard</td>
+<td>Open the footer: what runs, with the keys to open or stop it</td>
+</tr>
+<tr>
+<td>Alt+1 to Alt+5</td>
+<td>Chat, workers, tasks, Board and views</td>
+</tr>
+<tr>
+<td>Alt+L</td>
+<td>PanHub</td>
+</tr>
+<tr>
+<td>Alt+B</td>
+<td>Send the running command or worker to the background</td>
+</tr>
+<tr>
+<td>Ctrl+R</td>
+<td>Search the conversation</td>
 </tr>
 </tbody></table></div>
-<p>Ctrl+C closes an active overlay or cancels a running turn. When idle with no queued messages, two presses within 3 seconds exit; the first press keeps your draft.</p>
-<p>To change when a queued message arrives, open the queue with <strong>Alt+Q</strong>. Press <code>t</code> to switch between the next pause and the end of the turn.</p>
-<p>For an immediate course correction, type it in the composer and press <strong>Alt+S</strong> (or <strong>Ctrl+G s</strong>). Work already completed remains in the session record.</p>
-<p>A clean exit prints a summary of the session and the <code>pancode --resume &lt;id&gt;</code> line that reopens it. Inside the app, <code>/resume</code> does the same.</p>
+<p><strong>Ctrl+G</strong> and then the letter does the same as Alt and the letter, also in terminals that keep Alt for themselves. Change a key under <code>interface.keybindings</code> in your settings. <a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a> covers terminals and keyboard layouts that need help.</p>
+<h2 id="output-detail">Output detail</h2>
+<p>Compact shows each step in one row and leaves out the model&#39;s thinking. Standard adds the thinking and the end of each command&#39;s output. Detailed adds times, tokens and more of every result. Alt+O changes the whole screen at once, earlier messages included. It never changes what happened or what PanCode asks you.</p>
+<h2 id="leave">Leave</h2>
+<p>Ctrl+C first clears the text you typed, then stops the turn. Two presses within three seconds on an idle screen leave, and so do <code>/quit</code> and Ctrl+D on an empty box. PanCode prints what the visit did and the exact <code>pancode --resume &lt;id&gt;</code> line that brings it back.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>The commands and keys are those of the terminal. The <a href="/docs/guide/gui.html">web app</a> and <a href="/docs/guide/interop.html">editors</a> offer part of them.</li>
+<li><code>/help</code> shows your keys, with your own changes and the ones your terminal takes away. This page shows the defaults.</li>
+<li>A slash command is not a permission. What Panos may do without asking is set by the <a href="/docs/guide/tool-usage.html">autonomy level</a>.</li>
+</ul>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/first-session.html">Your first session with PanCode</a></li>
@@ -337,18 +310,23 @@
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/configuration-and-connections.html">Connect a model</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/commands-and-modes.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/commands-and-modes.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#launch-and-inspect">Launch and inspect</a>
-<a href="#everyday-terminal-commands">Everyday terminal commands</a>
-<a href="#a-few-keys-to-remember">A few keys to remember</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#start-it">Start it</a>
+<a href="#the-screen">The screen</a>
+<a href="#a-short-session">A short session</a>
+<a href="#commands-by-what-you-want">Commands by what you want</a>
+<a href="#keys-worth-learning-first">Keys worth learning first</a>
+<a href="#output-detail">Output detail</a>
+<a href="#leave">Leave</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

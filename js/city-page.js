@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { createCity, jobsAt, light, screensFor, WALL_OF } from "./city.js?v=4917ad5a09";
-import { AT, blend, cameraAt, LAST, stopCam, TALL, WIDE } from "./city-path.js?v=7ab8d2d582";
+import { createCity, jobsAt, light, screensFor, WALL_OF } from "./city.js?v=af21eefe26";
+import { AT, blend, cameraAt, LAST, stopCam, TALL, WIDE } from "./city-path.js?v=93ce6b7fbf";
 
 const root = document.documentElement,
 	$ = (s) => document.querySelector(s);
@@ -256,7 +256,7 @@ async function start() {
 		scrollAlong(to / turn.LAST);
 	};
 	const turnOff = async () => {
-		const way = await import("./city-turn.js?v=bc6f405bcb"),
+		const way = await import("./city-turn.js?v=b2cf1c2a20"),
 			wall = AT[way.FROM];
 		if (turn) {
 			turn.leaving = false; // asked for again on the way back

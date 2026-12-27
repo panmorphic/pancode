@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Require project checks · PanCode</title><meta name="description" content="Name the declared checks a change requires in PanCode, run them, and see whether passing results still match the files."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/quality-policy.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/quality-policy.html"><meta property="og:title" content="Require project checks · PanCode"><meta property="og:description" content="Name the declared checks a change requires in PanCode, run them, and see whether passing results still match the files."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/quality-policy.html"><meta property="og:title" content="Require project checks · PanCode"><meta property="og:description" content="Name the declared checks a change requires in PanCode, run them, and see whether passing results still match the files."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Require project checks · PanCode"><meta name="twitter:description" content="Name the declared checks a change requires in PanCode, run them, and see whether passing results still match the files."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/quality-policy.html#page","name":"Require project checks · PanCode","description":"Name the declared checks a change requires in PanCode, run them, and see whether passing results still match the files.","url":"https://pancode.dev/docs/guide/quality-policy.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Require project checks","mainEntityOfPage":"https://pancode.dev/docs/guide/quality-policy.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/quality-policy.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/quality-policy.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Require project checks","item":"https://pancode.dev/docs/guide/quality-policy.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/quality-policy.html#page","name":"Require project checks · PanCode","description":"Name the declared checks a change requires in PanCode, run them, and see whether passing results still match the files.","url":"https://pancode.dev/docs/guide/quality-policy.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Require project checks","mainEntityOfPage":"https://pancode.dev/docs/guide/quality-policy.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/quality-policy.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/quality-policy.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Require project checks","item":"https://pancode.dev/docs/guide/quality-policy.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,35 +58,35 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
-<details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
+<details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html" aria-current="page">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group" open><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html" aria-current="page">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
@@ -94,13 +94,19 @@
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/quality-policy.md">
       <header class="doc-head"><h1 id="require-project-checks">Require project checks</h1>
 <p>Choose the declared checks a change requires and inspect verification freshness.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#require-a-check-for-specific-files">Require a check for specific files</a>
-<a href="#run-the-declared-checks">Run the declared checks</a>
-<a href="#review-freshness">Review freshness</a>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#the-problem-it-solves">The problem it solves</a>
+<a href="#set-it-up">Set it up</a>
+<a href="#what-happens-in-a-session">What happens in a session</a>
+<a href="#when-your-project-has-no-ready-check">When your project has no ready check</a>
+<a href="#in-scripts">In scripts</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></details>
-<h2 id="require-a-check-for-specific-files">Require a check for specific files</h2>
-<p>Name the check a change requires. For example, require <code>test</code> when a worker edits <code>src/</code> or <code>tests/</code>. PanCode tracks whether its last result still matches those inputs.</p>
-<p>At a Git workspace root, create <code>.pancode/quality.yaml</code>:</p>
+<h2 id="the-problem-it-solves">The problem it solves</h2>
+<p>A model says &quot;the tests pass&quot;. Did it run them after the last edit, all of them, from the right folder? A quality policy answers that without your attention. You name the check that certain files need, and PanCode compares every change with the last real run of that check.</p>
+<h2 id="set-it-up">Set it up</h2>
+<p>You need a Git repository and a check the project already declares, such as a <code>test</code> script in <code>package.json</code>. Ask PanCode what it can run:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode verifiers discover</code></pre></div>
+<p>Each entry shows the check&#39;s name, the command behind it and the file that declares it. Then write <code>.pancode/quality.yaml</code> in the repository&#39;s root:</p>
 <div class="code-block"><p class="code-label">YAML</p><pre tabindex="0"><code class="language-yaml">version: 1
 rules:
   - id: source
@@ -108,15 +114,76 @@ rules:
     inputs: [&quot;src/**&quot;, &quot;tests/**&quot;, &quot;package.json&quot;, &quot;package-lock.json&quot;]
     checks: [test]
     allowLimitations: false</code></pre></div>
-<p>This example assumes the root <code>package.json</code> declares a <code>test</code> script. Adapt the paths, lockfile, and check IDs to your project. Include configuration, fixtures, and helper files that affect the result. PanCode does not create or modify this policy automatically.</p>
-<h2 id="run-the-declared-checks">Run the declared checks</h2>
-<p>Ask PanCode to discover verification checks, then run each required ID through <code>verify</code> without argument or working-directory overrides. For a subproject, declare a root script or a verifier-catalog entry with its working directory.</p>
-<p>The policy names existing checks; it cannot introduce shell commands or bypass approval. A narrowed test run or an unrelated passing command cannot satisfy a required full check.</p>
-<h2 id="review-freshness">Review freshness</h2>
-<p>PanCode compares the inputs, the check definition and the policy with the copies it saw at the last run. Edits after a passing run can make the result <strong>stale</strong>; a later failing run supersedes an earlier pass. If a required program is missing, the check is unavailable, not a failed test. Install the missing program and rerun the check.</p>
-<p>A valid policy selects high rigor by default, which requests continuation for outstanding checks when recovery is possible. Setting <code>PANCODE_RIGOR=normal</code> makes the assessment advisory. Neither mode grants additional execution authority. A turn the agent declared <code>partly_done</code> or <code>not_done</code> through <code>finish</code> settles as declared, and a declared <code>done</code> with a required check still open is assessed as partly done.</p>
-<p>Snapshots need Git and a workspace at the repository root. They cover tracked and nonignored untracked source, not external datasets, installed dependencies, or running services. Use domain-specific checks for those requirements. The full guide explains bounded snapshots and permitted limitations.</p>
-<p>Try <a href="/tutorials/temperature-calibration.html">the calibration example</a> to see a declared check and its actual result.</p>
+<div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>paths</code></td>
+<td>A change to one of these files makes the rule apply</td>
+</tr>
+<tr>
+<td><code>inputs</code></td>
+<td>Files that can change the result. Add configuration, lockfiles, fixtures and helper scripts. Without it, the <code>paths</code> count</td>
+</tr>
+<tr>
+<td><code>checks</code></td>
+<td>The names of the checks, as <code>verifiers discover</code> prints them</td>
+</tr>
+<tr>
+<td><code>allowLimitations</code></td>
+<td>Whether the agent may finish by stating why the check could not run</td>
+</tr>
+</tbody></table></div>
+<p>Commit the file, so that everyone who works in the repository has the same rule. PanCode never writes or changes it by itself.</p>
+<h2 id="what-happens-in-a-session">What happens in a session</h2>
+<p>Ask for a change under <code>src/</code>. When Panos wants to finish and <code>test</code> has not run since its last edit, PanCode tells it so, and Panos goes back to run the check. You can also ask for it yourself:</p>
+<blockquote>
+<p>Run every check that the quality policy requires for these changes, and list its result.</p>
+</blockquote>
+<div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
+<thead>
+<tr>
+<th>State of the check</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Passed</td>
+<td>It ran on the files as they are now</td>
+</tr>
+<tr>
+<td>Stale</td>
+<td>It passed, and then one of its files, its definition or the policy changed. It has to run again</td>
+</tr>
+<tr>
+<td>Failed</td>
+<td>The newest run failed. It replaces an older pass</td>
+</tr>
+<tr>
+<td>Unavailable</td>
+<td>A program it needs is missing. Install it and run the check again</td>
+</tr>
+</tbody></table></div>
+<p>Only the full, declared check counts. A single test file, the same command typed into a shell, or a passing check of another package does not satisfy the rule. Work that ends with an open check is shown as <code>declared done, assessed partly done</code>.</p>
+<h2 id="when-your-project-has-no-ready-check">When your project has no ready check</h2>
+<p>A project without a script for it can declare a check of its own:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode verifiers add --id unit --description &quot;Unit tests&quot; --command &#39;[&quot;pytest&quot;,&quot;-q&quot;]&#39;
+pancode verifiers dry-run unit</code></pre></div>
+<p>The second command runs it once and prints the result. Other kinds of check compare numbers with a reference file (<code>numeric-compare</code>), hold a time limit (<code>perf-budget</code>) or repeat a computation in a clean environment (<code>reproduce</code>). <code>pancode verifiers --help</code> lists them. For a check in a subfolder, add <code>--check-cwd &lt;path&gt;</code>.</p>
+<h2 id="in-scripts">In scripts</h2>
+<p>With <code>pancode run --exit-code</code>, a run that ends with an open required check exits 1. See <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>The policy names checks. It cannot bring a new command, and it approves nothing: a check asks for permission like any other command.</li>
+<li>It covers files Git knows or would add. Ignored files, external data, installed packages and running services can change a result without making it stale.</li>
+<li>A passing check shows that the check passed. Whether it tests the right thing is your decision.</li>
+<li><code>PANCODE_RIGOR=normal</code> turns the demand into advice.</li>
+</ul>
+<p><a href="/tutorials/check-a-change-against-your-repository.html">Check a change against your repository</a> goes through this step by step, and <a href="/tutorials/temperature-calibration.html">Verify a numerical change</a> uses a tolerance instead of a test suite.</p>
 <h2 id="related-tutorials-and-research">Related tutorials and research</h2>
 <nav class="guide-next" aria-label="Related tutorials and research"><ul>
 <li><a href="/tutorials/check-a-change-against-your-repository.html">Check a change against your repository</a></li>
@@ -129,18 +196,21 @@ rules:
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/tool-usage.html">Tools and permissions</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/quality-policy.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/quality-policy.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#require-a-check-for-specific-files">Require a check for specific files</a>
-<a href="#run-the-declared-checks">Run the declared checks</a>
-<a href="#review-freshness">Review freshness</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#the-problem-it-solves">The problem it solves</a>
+<a href="#set-it-up">Set it up</a>
+<a href="#what-happens-in-a-session">What happens in a session</a>
+<a href="#when-your-project-has-no-ready-check">When your project has no ready check</a>
+<a href="#in-scripts">In scripts</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
 # PanCode installer: one verified archive holding PanCode and the Node.js it
 # runs on, unpacked in your home directory, with no root and no system Node.

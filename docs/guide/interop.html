@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Editors and other agents · PanCode</title><meta name="description" content="Use supported agent connections and editor integrations. Install and sign in to the coding agent&#39;s own CLI first."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Other agents, editors and MCP servers · PanCode</title><meta name="description" content="Send work to Claude Code, Codex and other coding agents, use PanCode inside an editor that speaks ACP, and add tools with an MCP server."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/interop.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/interop.html"><meta property="og:title" content="Editors and other agents · PanCode"><meta property="og:description" content="Use supported agent connections and editor integrations. Install and sign in to the coding agent&#39;s own CLI first."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Editors and other agents · PanCode"><meta name="twitter:description" content="Use supported agent connections and editor integrations. Install and sign in to the coding agent&#39;s own CLI first."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/interop.html#page","name":"Editors and other agents · PanCode","description":"Use supported agent connections and editor integrations. Install and sign in to the coding agent's own CLI first.","url":"https://pancode.dev/docs/guide/interop.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Editors and other agents","mainEntityOfPage":"https://pancode.dev/docs/guide/interop.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/interop.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/interop.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Editors and other agents","item":"https://pancode.dev/docs/guide/interop.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/interop.html"><meta property="og:title" content="Other agents, editors and MCP servers · PanCode"><meta property="og:description" content="Send work to Claude Code, Codex and other coding agents, use PanCode inside an editor that speaks ACP, and add tools with an MCP server."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Other agents, editors and MCP servers · PanCode"><meta name="twitter:description" content="Send work to Claude Code, Codex and other coding agents, use PanCode inside an editor that speaks ACP, and add tools with an MCP server."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/interop.html#page","name":"Other agents, editors and MCP servers · PanCode","description":"Send work to Claude Code, Codex and other coding agents, use PanCode inside an editor that speaks ACP, and add tools with an MCP server.","url":"https://pancode.dev/docs/guide/interop.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Other agents, editors and MCP servers","mainEntityOfPage":"https://pancode.dev/docs/guide/interop.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/interop.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/interop.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Other agents, editors and MCP servers","item":"https://pancode.dev/docs/guide/interop.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,108 +58,122 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
 <details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group" open><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group" open><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html" aria-current="page">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html" aria-current="page">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
   <article class="doc-article">
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/interop.md">
-      <header class="doc-head"><h1 id="editors-and-other-agents">Editors and other agents</h1>
-<p>Use supported agent connections and editor integrations.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#bring-an-installed-coding-agent">Bring an installed coding agent</a>
-<a href="#delegate-through-a-local-sign-in">Delegate through a local sign-in</a>
-<a href="#review-resources-from-another-agent">Review resources from another agent</a>
-<a href="#connect-an-acp-frontend">Connect an ACP frontend</a>
-<a href="#use-a-headless-worker">Use a headless worker</a>
+      <header class="doc-head"><h1 id="other-agents-editors-and-mcp-servers">Other agents, editors and MCP servers</h1>
+<p>Send work to Claude Code or Codex, use PanCode inside an editor, and add tools with an MCP server.</p></header>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#three-directions">Three directions</a>
+<a href="#give-work-to-an-agent-you-already-have">Give work to an agent you already have</a>
+<a href="#bring-over-skills-and-settings">Bring over skills and settings</a>
+<a href="#use-pancode-in-an-editor">Use PanCode in an editor</a>
+<a href="#add-tools-with-an-mcp-server">Add tools with an MCP server</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="bring-an-installed-coding-agent">Bring an installed coding agent</h2>
-<p>Install and sign in to the coding agent&#39;s own CLI first. Then check whether PanCode can dispatch work to it:</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode interop inspect --json
-pancode configure --interop</code></pre></div>
-<p>In the terminal, <code>/hub interop</code> shows available connections. Supported managed modes vary by peer: Claude Code, Codex, OpenCode, GitHub Copilot, and the Antigravity CLI have ACP recipes; other peers may use a headless CLI.</p>
+<h2 id="three-directions">Three directions</h2>
+<p>This page covers how PanCode works together with other programs:</p>
 <ul>
-<li><code>/run &lt;agent-id&gt; &lt;task&gt;</code> uses a configured ACP connection; <code>/run acp:&lt;id&gt; &lt;task&gt;</code> names one explicitly.</li>
-<li><code>/run --route &lt;connection&gt; &lt;agent&gt; &lt;task&gt;</code> uses a configured headless connection.</li>
+<li>You give work to a coding agent you already have, such as Claude Code or Codex.</li>
+<li>You use PanCode inside an editor that speaks the Agent Client Protocol (ACP).</li>
+<li>You give Panos more tools through an MCP server.</li>
 </ul>
-<p>Managed ACP and headless runs record results in sealed run records. For a headless task, <code>--worktree</code> preserves a Git task branch for review; it does not confine the peer&#39;s filesystem or network access.</p>
-<p>Check your user <code>settings.yaml</code> before you delegate edits. PanCode trusts user-defined <code>claude-code</code> and <code>codex-cli</code> connections to run their own tools by default. Set <code>trustedUnmediated: false</code> to refuse writes. For <code>opencode-cli</code> and <code>pi-cli</code>, writes require <code>trustedUnmediated: true</code>. Project settings cannot grant this trust.</p>
-<h2 id="delegate-through-a-local-sign-in">Delegate through a local sign-in</h2>
-<p>The Antigravity CLI (<code>agy</code>) is a built-in ACP peer with the id <code>antigravity</code>. Sign in with <code>agy</code>, add the connection with <code>pancode configure --interop</code>, then run <code>/run antigravity &lt;task&gt;</code>. PanCode uses the <code>agy</code> login already on the machine and needs <code>agy</code> 1.5.1 or later.</p>
-<p><code>agy</code> is also a fleet connection beside Copilot, Claude and Codex. Add it with <code>pancode configure</code>, <strong>Add a connection</strong>. Its models come live from your signed-in <code>agy</code>.</p>
-<p>A read-only run needs <code>pancode-policy</code> or <code>deny-all</code> governance: <code>agy</code> stays in its default mode, PanCode denies every write and command, and the run stops immediately if <code>agy</code> switches modes. Panos chat on <code>agy</code> is not supported, and <code>agy</code> never runs on a remote fleet host.</p>
-<p>A dispatch can name a model and a thinking level, and a <code>&lt;model&gt;-&lt;level&gt;</code> id selects both. When <code>agy</code> does not offer the choice, the run fails and lists the values it does offer. A question from <code>agy</code> appears as a card headed &quot;Delegated agent&quot;; with no operator attached, it is cancelled.</p>
-<p>A steer reaches <code>agy</code> as its own prompt while the turn keeps running. When the <code>agy</code> quota runs out, the run fails with the reset time and the retry moves to another connection. PanCode judges each <code>run_command</code> and <code>run_workflow</code> call by the command it runs.</p>
-<h2 id="review-resources-from-another-agent">Review resources from another agent</h2>
-<p>Check what PanHub can import before adopting a plugin from another agent. Unsupported components stay out of the import.</p>
-<p>Run <code>pancode interop adopt &lt;host&gt; --dry-run</code>, for example with <code>claude-code</code>, <code>codex</code>, or <code>copilot</code>, to see the plan. Run it again without <code>--dry-run</code> to approve it into user scope, or add <code>--project</code>. In the terminal, <code>o</code> in <code>/hub</code> opens the same review.</p>
-<h2 id="connect-an-acp-frontend">Connect an ACP frontend</h2>
-<p>To use PanCode from an editor that speaks the Agent Client Protocol (ACP), point the editor&#39;s ACP agent entry at <code>pancode acp</code>. The editor then exchanges JSON-RPC with that process over stdio, with session listing, resume, fork, modes, and model selection.</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode acp --cwd /path/to/project</code></pre></div>
-<p>These launch options are the operator&#39;s limits; a client can narrow them but never widen them:</p>
+<h2 id="give-work-to-an-agent-you-already-have">Give work to an agent you already have</h2>
+<p>Install and sign in to the other agent&#39;s own program first. Then let PanCode look for it:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode interop inspect
+pancode configure --interop</code></pre></div>
+<p>The first lists what it found and changes nothing. The second lets you add an agent as a peer. After that, send it a task from a session:</p>
+<div class="code-block"><pre tabindex="0"><code class="language-text">/run codex Find out why the login test fails on every second run. Do not change files.</code></pre></div>
+<p>Claude Code, Codex, OpenCode, GitHub Copilot and the Antigravity CLI connect through ACP. For others, and for a second way to use some of these, add the program as a connection and name it: <code>/run --route &lt;connection&gt; coder &lt;task&gt;</code>.</p>
+<p>The peer runs under your login and spends that subscription. PanCode records what it was asked, what it answered and which files changed. With <code>--worktree</code> its edits land on a branch of their own.</p>
+<h3 id="what-it-may-do">What it may do</h3>
+<p>An outside agent runs its own tools, so PanCode&#39;s sandbox does not hold it. A worktree separates its edits from yours; it does not limit its files or its network. PanCode trusts the <code>claude-code</code> and <code>codex-cli</code> connections in your user settings with that. Set <code>trustedUnmediated: false</code> on a connection to refuse work that writes. <code>opencode-cli</code> and <code>pi-cli</code> need <code>trustedUnmediated: true</code> before they may write. A project&#39;s settings cannot grant it.</p>
+<p>The Antigravity CLI (<code>agy</code>) can also be added as an ordinary connection for workers. It answers neither the main chat nor work on a remote host.</p>
+<h2 id="bring-over-skills-and-settings">Bring over skills and settings</h2>
+<p>Skills and prompts in the home folders of Claude Code, Codex and OpenCode are found without copying. To take over more, such as plugins, look at the plan first:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode interop adopt claude-code --dry-run
+pancode interop adopt claude-code</code></pre></div>
+<p>Hooks, MCP servers and handbooks are never taken along silently; each needs its own yes. Add <code>--project</code> to put the result into the current project.</p>
+<div id="connect-an-acp-frontend"></div><h2 id="use-pancode-in-an-editor">Use PanCode in an editor</h2>
+<p>An editor with ACP support starts PanCode by itself and talks to it. In the editor&#39;s settings for external agents, enter the command <code>pancode</code> with the argument <code>acp</code>. Connect a model first with <code>pancode configure</code> in a terminal; the editor uses the same settings and sessions.</p>
+<p>You can narrow what the editor&#39;s sessions may do. The editor cannot widen it:</p>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
 <tr>
-<th>Option</th>
+<th>Option after <code>acp</code></th>
 <th>Effect</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>--cwd PATH</code></td>
-<td>Pins the workspace. Without it, the editor&#39;s first session request selects it.</td>
-</tr>
-<tr>
-<td><code>--permission-timeout MS</code></td>
-<td>Longest wait, in milliseconds, for one permission answer from the editor; defaults to <code>integrations.externalAgents.defaults.permissionTimeoutMs</code>, 120000.</td>
-</tr>
-<tr>
-<td><code>--autonomy LEVEL</code></td>
-<td>The highest autonomy any session may use, <code>default</code> or <code>yolo</code>; it never raises your configured level.</td>
-</tr>
-<tr>
-<td><code>--allow-tools NAMES</code></td>
-<td>Limits the session&#39;s tools to these comma-separated names, as <code>pancode run</code> does; <code>none</code> disables all.</td>
-</tr>
-<tr>
-<td><code>--delegate-tools NAMES</code></td>
-<td>Limits the tools the session&#39;s dispatched workers may hold.</td>
+<td><code>--cwd &lt;path&gt;</code></td>
+<td>Accept this project only</td>
 </tr>
 <tr>
 <td><code>--read-only</code></td>
-<td>Holds every session at the read-only ceiling. No file outside PanCode&#39;s own home changes.</td>
+<td>Change no file</td>
+</tr>
+<tr>
+<td><code>--autonomy default</code></td>
+<td>Never run as yolo, whatever the editor asks for</td>
+</tr>
+<tr>
+<td><code>--allow-tools &lt;names&gt;</code>, <code>--deny-tools &lt;names&gt;</code></td>
+<td>Choose the tools</td>
+</tr>
+<tr>
+<td><code>--permission-timeout 5m</code></td>
+<td>How long a question may wait for you</td>
 </tr>
 </tbody></table></div>
-<p><code>pancode acp auth login</code> opens the interactive Quick Connect setup, so an editor&#39;s terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr.</p>
-<p>For a read-only account of session and run states, use <code>pancode acp --guardian --grant-file &lt;path&gt;</code>. The observer receives no task text and cannot control the sessions. Delete the grant file to stop access.</p>
-<div id="pi-libraries-and-the-optional-cli"></div><h2 id="use-a-headless-worker">Use a headless worker</h2>
-<p>PanCode uses <code>@earendil-works/pi-ai</code> for provider adapters and <code>@earendil-works/pi-tui</code> to render the terminal. Neither gives you the separate <code>pi</code> command. To use it as a worker, install the CLI, sign in and configure a <code>pi-cli</code> connection.</p>
+<p>If nothing happens, run <code>pancode acp</code> in a terminal. It should wait silently. An error there names what is missing.</p>
+<h2 id="add-tools-with-an-mcp-server">Add tools with an MCP server</h2>
+<p>An MCP server is a small program or web service that offers tools, such as a database or an issue tracker. Add it, look at what it offers, and approve that:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode mcp add notes -- node /home/me/notes/server.mjs
+pancode mcp test notes
+pancode mcp trust notes --surface</code></pre></div>
+<p><code>test</code> starts the server and lists its tools. <code>trust --surface</code> prints the same list with a fingerprint and the exact command that approves it. When the server later offers other tools, it needs a new approval. Then ask in plain words, &quot;look up my notes about the parser&quot;, and Panos finds the tool.</p>
+<p>For a server on the web, use <code>pancode mcp add tracker --url https://mcp.example.org</code>. If it uses a sign-in, <code>pancode mcp login tracker</code> opens the browser. If it needs a key instead, name the header with <code>--header</code> when you add it; the same <code>login</code> command then stores its value.</p>
+<p>In a session, <code>/mcp</code> lists the servers. <code>--scope project</code> writes the server into the project, for everyone who works there. Such a server starts only after <code>pancode mcp trust &lt;id&gt;</code> on each machine.</p>
+<p>Servers run on your machine as you. To put one into PanCode&#39;s sandbox, add <code>mcp:&lt;id&gt;</code> to <code>safety.confine</code>.</p>
+<p>A worker gets a server&#39;s tool only when its agent file names it, such as <code>mcp_notes__find</code>, and you have approved the server&#39;s list. For a server on the web it also needs network access: put <code>network: true</code> on your own entry in <code>mcp.yaml</code>, or run <code>pancode mcp trust &lt;id&gt; --network</code> for a server the project brings.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>PanCode cannot see inside an outside agent. It records the result and the files, not each thought and call.</li>
+<li>An outside agent that ends without an answer may have changed files. Look at the branch.</li>
+<li>A server says itself whether a tool only reads. In a read-only session PanCode does not take its word for it.</li>
+</ul>
+<p><a href="/tutorials/coordinate-your-coding-agents.html">Delegate to the coding agents you already use</a> gives one task to such an agent and checks the answer.</p>
+<div id="pi-libraries-and-the-optional-cli"></div><p>PanCode is built on the libraries <code>@earendil-works/pi-ai</code> and <code>@earendil-works/pi-tui</code>. They do not bring the separate <code>pi</code> program. To use <code>pi</code> as a worker, install it, sign in, and add a <code>pi-cli</code> connection.</p>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/coordinate-your-coding-agents.html">Delegate to the coding agents you already use</a></li>
@@ -170,20 +184,21 @@ pancode configure --interop</code></pre></div>
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/interop.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/interop.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#bring-an-installed-coding-agent">Bring an installed coding agent</a>
-<a href="#delegate-through-a-local-sign-in">Delegate through a local sign-in</a>
-<a href="#review-resources-from-another-agent">Review resources from another agent</a>
-<a href="#connect-an-acp-frontend">Connect an ACP frontend</a>
-<a href="#use-a-headless-worker">Use a headless worker</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#three-directions">Three directions</a>
+<a href="#give-work-to-an-agent-you-already-have">Give work to an agent you already have</a>
+<a href="#bring-over-skills-and-settings">Bring over skills and settings</a>
+<a href="#use-pancode-in-an-editor">Use PanCode in an editor</a>
+<a href="#add-tools-with-an-mcp-server">Add tools with an MCP server</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The PanCode mark as a relief: one solid block for every package in PanHub, standing on the page. The page is the ground, one unit
 // is one CSS pixel, so a block at height 0 lies exactly where the mark's drawing puts it. No library. hub.js says where the blocks go.
-import { clamp, FACETS } from "./docs-scene.js?v=2e4087dd98";
-import { context, programs } from "./gl.js?v=a58351db83";
-import { inset, room } from "./hub-mark.js?v=1d407beb26";
+import { clamp, FACETS } from "./docs-scene.js?v=ad5ed7adda";
+import { context, programs } from "./gl.js?v=09e0931911";
+import { inset, room } from "./hub-mark.js?v=e64017b8d9";
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 const HEAD = `#version 300 es

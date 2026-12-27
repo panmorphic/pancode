@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Where the blocks of the relief stand: together as the mark at the top of the page, then area by area on the tiles below it.
 // The pointer raises what is under it, a search raises what it finds. hub-scene.js draws; hub.js says what was found.
-import { clamp, mix, smooth } from "./docs-scene.js?v=2e4087dd98";
-import { cells, emblem } from "./hub-mark.js?v=1d407beb26";
-import { createRelief } from "./hub-scene.js?v=26f2ca89b9";
+import { clamp, mix, smooth } from "./docs-scene.js?v=ad5ed7adda";
+import { cells, emblem } from "./hub-mark.js?v=e64017b8d9";
+import { createRelief } from "./hub-scene.js?v=a34a972128";
 
 const root = document.documentElement;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");

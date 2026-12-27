@@ -1,7 +1,7 @@
 {
-  "site": "0.9.17",
-  "publishedVersion": "0.9.17",
+  "site": "0.9.18",
+  "publishedVersion": "0.9.18",
   "releaseCandidate": false,
-  "docsCommit": "c2d030803fe804ef4aaa57cc3e1726db076c08c3",
-  "revision": "c2d030803fe804ef4aaa57cc3e1726db076c08c3"
+  "docsCommit": "902a74413683dafbe8c8542c736eead237af19a2",
+  "revision": "902a74413683dafbe8c8542c736eead237af19a2"
 }

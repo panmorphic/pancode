@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The mark as a place. Its four facets are blocks, the channel between them is water.
 // Raw WebGL2, no library. Bounced light comes from light.webp, baked by tools/bake.c.
-import { context, programs } from "./gl.js?v=a58351db83";
+import { context, programs } from "./gl.js?v=09e0931911";
 
 const D = Math.PI / 180;
 const SUNS = [

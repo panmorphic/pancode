@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Install on a cluster · PanCode</title><meta name="description" content="Install PanCode on a cluster login node with old glibc, a proxy, or no internet. The installer brings its own Node.js and needs no root."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/hpc-clusters.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/hpc-clusters.html"><meta property="og:title" content="Install on a cluster · PanCode"><meta property="og:description" content="Install PanCode on a cluster login node with old glibc, a proxy, or no internet. The installer brings its own Node.js and needs no root."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-23T09:28:40-06:00">
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/hpc-clusters.html"><meta property="og:title" content="Install on a cluster · PanCode"><meta property="og:description" content="Install PanCode on a cluster login node with old glibc, a proxy, or no internet. The installer brings its own Node.js and needs no root."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Install on a cluster · PanCode"><meta name="twitter:description" content="Install PanCode on a cluster login node with old glibc, a proxy, or no internet. The installer brings its own Node.js and needs no root."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/hpc-clusters.html#page","name":"Install on a cluster · PanCode","description":"Install PanCode on a cluster login node with old glibc, a proxy, or no internet. The installer brings its own Node.js and needs no root.","url":"https://pancode.dev/docs/guide/hpc-clusters.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-23T09:28:40-06:00","headline":"Install on a cluster","mainEntityOfPage":"https://pancode.dev/docs/guide/hpc-clusters.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/hpc-clusters.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/hpc-clusters.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Install on a cluster","item":"https://pancode.dev/docs/guide/hpc-clusters.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/hpc-clusters.html#page","name":"Install on a cluster · PanCode","description":"Install PanCode on a cluster login node with old glibc, a proxy, or no internet. The installer brings its own Node.js and needs no root.","url":"https://pancode.dev/docs/guide/hpc-clusters.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Install on a cluster","mainEntityOfPage":"https://pancode.dev/docs/guide/hpc-clusters.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/hpc-clusters.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/hpc-clusters.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Install on a cluster","item":"https://pancode.dev/docs/guide/hpc-clusters.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,35 +58,35 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group" open><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html" aria-current="page">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html" aria-current="page">Install on a cluster</a></details>
 <details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
@@ -94,36 +94,80 @@
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/hpc-clusters.md">
       <header class="doc-head"><h1 id="install-on-a-cluster">Install on a cluster</h1>
 <p>Install PanCode on a login node with an old glibc, a proxy, or no internet.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#install-without-root">Install without root</a>
-<a href="#work-on-the-cluster">Work on the cluster</a>
-<a href="#old-glibc-proxies-and-quotas">Old glibc, proxies, and quotas</a>
-<a href="#verified-downloads">Verified downloads</a>
-<a href="#install-offline-or-use-a-system-runtime">Install offline or use a system runtime</a>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#install-on-the-login-node">Install on the login node</a>
+<a href="#connect-a-model">Connect a model</a>
+<a href="#send-a-job-through-the-scheduler">Send a job through the scheduler</a>
+<a href="#let-it-write-to-scratch">Let it write to scratch</a>
+<a href="#on-a-login-node-other-people-use">On a login node other people use</a>
+<a href="#older-systems-and-arm">Older systems and ARM</a>
+<a href="#no-internet-at-all">No internet at all</a>
+<a href="#skills-for-cluster-work">Skills for cluster work</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></details>
-<h2 id="install-without-root">Install without root</h2>
-<p>On Linux x64 with glibc 2.28 or newer, run the installer as your login user, not with <code>sudo</code>. For older systems, use the package manager instructions below. The bundle includes Node.js and its dependencies; there is no module to load or package registry to reach.</p>
+<h2 id="install-on-the-login-node">Install on the login node</h2>
+<p>You need no root and no module. On Linux x64 with glibc 2.28 or newer, run the installer as yourself:</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">curl -fsSL https://pancode.dev/install.sh | sh
 export PATH=&quot;$HOME/.local/bin:$PATH&quot;
 pancode doctor</code></pre></div>
-<p>It needs <code>curl</code> or <code>wget</code>, <code>tar</code>, <code>gzip</code> and a SHA-256 tool. The installed versions go under <code>~/.local/share/pancode-install</code> and the launcher under <code>~/.local/bin</code>. Compute nodes that mount the same home directory run the same launcher.</p>
-<h2 id="work-on-the-cluster">Work on the cluster</h2>
-<p>Ask for scheduler work in words, such as &quot;submit job.sh and tell me when it starts&quot;. <code>sbatch</code>, <code>squeue</code> and the other Slurm, PBS, LSF and Flux clients run outside the sandbox with the same review as <code>ssh</code>.</p>
-<p>The safety judge decides first and asks you when it has no verdict, so name the action you want. Call the scheduler client directly. A wrapper script stays inside the sandbox and may not reach the scheduler.</p>
-<p>To let a sandboxed command write outside the project and temporary directories, add an absolute path in your user <code>settings.yaml</code>:</p>
+<p>It needs <code>curl</code> or <code>wget</code>, <code>tar</code>, <code>gzip</code> and a SHA-256 tool, and brings its own Node.js. The versions go under <code>~/.local/share/pancode-install</code>, the command under <code>~/.local/bin</code>. Compute nodes that mount the same home run the same command.</p>
+<p>Behind a proxy, export it first. PanCode reads the same variables when it runs, so also name the cluster hosts it should reach directly:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">export https_proxy=http://proxy.example.org:3128
+export NO_PROXY=gpu-node-07</code></pre></div>
+<p>On a small home quota, install elsewhere:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">curl -fsSL https://pancode.dev/install.sh | sh -s -- --install-dir /project/$USER/pancode</code></pre></div>
+<h2 id="connect-a-model">Connect a model</h2>
+<p>If your site publishes a setup file, import it. PanCode shows each address and asks once:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode configure --import https://hpc.example.edu/pancode/setup.yaml</code></pre></div>
+<p>A subscription works without a display: <code>pancode auth login openai-codex --method device</code> prints a link and a code for your own computer.</p>
+<p>You can also serve a model on a compute node. Start the server in a job, forward its port to the login node, and point PanCode at it:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh"># in the job on gpu-node-07
+vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct --port 18000
+
+# on the login node
+ssh -N -f -L 18000:localhost:18000 gpu-node-07
+pancode configure --id gpu --runtime vllm --url http://127.0.0.1:18000 \
+  --model Qwen/Qwen3-Coder-30B-A3B-Instruct
+pancode routes set main gpu
+pancode routes set agents gpu</code></pre></div>
+<p>An address that does not answer yet is saved with a warning, so you can configure before the job starts. <code>pancode doctor</code> then says whether the server answers. Pick a port other users are unlikely to take.</p>
+<h2 id="send-a-job-through-the-scheduler">Send a job through the scheduler</h2>
+<p>Ask in words and name the action:</p>
+<blockquote>
+<p>Submit job.sh to the short queue, tell me when it starts, and show me the last lines of its log when it ends.</p>
+</blockquote>
+<p><code>sbatch</code>, <code>squeue</code> and the other Slurm, PBS, LSF and Flux commands run outside the sandbox, because they must reach the scheduler. Before one runs, the safety judge compares it with your request, and it asks you when it cannot decide.</p>
+<p>Panos has to call the scheduler command itself. A script that calls <code>sbatch</code> stays in the sandbox and cannot reach the scheduler.</p>
+<h2 id="let-it-write-to-scratch">Let it write to scratch</h2>
+<p>A sandboxed command writes only to the project and the temporary folders. Add your scratch space to your user settings, with an absolute path:</p>
 <div class="code-block"><p class="code-label">YAML</p><pre tabindex="0"><code class="language-yaml">safety:
   scratchRoots: [/scratch/alice]</code></pre></div>
-<p>Keep results out of Git with <code>pancode store put results run-042.h5</code>; every checkout of the project on this host sees them.</p>
-<h2 id="old-glibc-proxies-and-quotas">Old glibc, proxies, and quotas</h2>
-<p>If the login node has glibc older than 2.28, use a compatible Node.js build from conda-forge and install PanCode with <code>npm install -g @panmorphic/pancode</code>. Forcing <code>PANCODE_TARGET=linux-x64</code> does not change the glibc requirement.</p>
-<p>Export <code>https_proxy</code> before running the installer behind a proxy. The installer checks free space at the install root before unpacking, and the optional Claude Agent SDK is downloaded only with <code>--include-claude-sdk</code>. On a small home quota, move the install root:</p>
-<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">curl -fsSL https://pancode.dev/install.sh | sh -s -- --install-dir /project/$USER/pancode</code></pre></div>
-<h2 id="verified-downloads">Verified downloads</h2>
-<p>The installer compares the bundle&#39;s SHA-256 with the release&#39;s <code>SHA256SUMS</code>, and a mismatch stops the install. Every release file also has a GitHub build attestation, which <code>gh attestation verify &lt;file&gt; --repo panmorphic/pancode</code> checks on a machine with the GitHub CLI.</p>
-<h2 id="install-offline-or-use-a-system-runtime">Install offline or use a system runtime</h2>
-<p>With no route out, download the bundle for the cluster and <code>install.sh</code> from the GitHub release on a connected machine. Copy both over and run <code>sh install.sh --bundle pancode-&lt;version&gt;-&lt;target&gt;.tar.gz</code>. Nothing else is fetched.</p>
-<p>A site that mirrors the releases sets <code>PANCODE_RELEASE_MIRROR</code> to the mirror&#39;s base URL, which can be a <code>file://</code> URL on a shared filesystem.</p>
-<p>If the site already provides Node.js 24.7.0 to &lt;26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused), you can install with its npm instead: <code>npm install -g @panmorphic/pancode</code>. When an older <code>node</code> comes first on <code>PATH</code>, set <code>PANCODE_NODE</code> to the newer binary.</p>
-<p>Pin an installer version with <code>--version</code>. Run <code>pancode upgrade --rollback</code> to return to the previous installed version.</p>
+<p>Keep results out of Git with <code>pancode store put results run-042.h5</code>. Every checkout of the project on this host sees them; <a href="/docs/guide/panstore.html">PanStore</a> says how several hosts share one store.</p>
+<h2 id="on-a-login-node-other-people-use">On a login node other people use</h2>
+<ul>
+<li>When PanCode finds a model server on a local port, it names the account that runs it and asks first. Say no to a server that is not yours, because its owner can read your prompts.</li>
+<li>Conversations are written for you alone. <code>pancode doctor</code> warns when the folder that holds them is open to others, and <code>pancode doctor --fix</code> closes it.</li>
+<li>A login node is no place for a long build. Let Panos submit it as a job.</li>
+</ul>
+<h2 id="older-systems-and-arm">Older systems and ARM</h2>
+<p>Without a bundle for your machine the installer stops and names the other way. Get a supported Node.js, for example <code>nodejs</code> from conda-forge, which runs on an older glibc and on ARM. It must be 24.7.0 to &lt;26, or 26.15.1+. Then:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">npm install -g @panmorphic/pancode</code></pre></div>
+<p>If an older <code>node</code> comes first on <code>PATH</code>, set <code>PANCODE_NODE</code> to the newer one.</p>
+<h2 id="no-internet-at-all">No internet at all</h2>
+<p>On a connected machine, download <code>install.sh</code> and the bundle for the cluster from the GitHub release. Copy both over and run:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">sh install.sh --bundle pancode-&lt;version&gt;-linux-x64.tar.gz</code></pre></div>
+<p>Nothing else is fetched. Such an install stays at its version, so update it the same way. A site that mirrors the releases sets <code>PANCODE_RELEASE_MIRROR</code> to the mirror&#39;s address, which may be a <code>file://</code> path on a shared filesystem.</p>
+<p>The installer compares every download with the release&#39;s checksums and stops on a mismatch. <code>gh attestation verify &lt;file&gt; --repo panmorphic/pancode</code> also checks where a file was built.</p>
+<h2 id="skills-for-cluster-work">Skills for cluster work</h2>
+<p>The <code>hpc</code> plugin adds skills for modules and Spack, parallel HDF5 and MPI-IO, and Darshan logs:</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode hub install plugin:hpc --project</code></pre></div>
+<p><code>pancode doctor --verbose</code> lists the compilers, MPI launchers and <code>sbatch</code> it finds on <code>PATH</code>.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>The bundle covers Linux x64. ARM and musl systems use the npm way.</li>
+<li>Without internet the code map reads Ruby and C# less exactly, and the <code>data</code> tool needs its HDF5, NetCDF and Parquet readers placed by hand. It names the file.</li>
+<li>The plugin&#39;s module skill has been tried against stand-ins, not on a live cluster.</li>
+</ul>
+<p>To run workers on the cluster while your conversation stays on your laptop, follow <a href="/tutorials/run-workers-on-another-machine.html">Run workers on another machine</a>.</p>
 <h2 id="related-tutorials-and-research">Related tutorials and research</h2>
 <nav class="guide-next" aria-label="Related tutorials and research"><ul>
 <li><a href="/tutorials/run-workers-on-another-machine.html">Dispatch workers to remote SSH hosts</a></li>
@@ -133,22 +177,26 @@ pancode doctor</code></pre></div>
 </ul>
 </nav>
     </div>
-    <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a></nav>
+    <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/hpc-clusters.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-23T09:28:40-06:00">December 23, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/hpc-clusters.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#install-without-root">Install without root</a>
-<a href="#work-on-the-cluster">Work on the cluster</a>
-<a href="#old-glibc-proxies-and-quotas">Old glibc, proxies, and quotas</a>
-<a href="#verified-downloads">Verified downloads</a>
-<a href="#install-offline-or-use-a-system-runtime">Install offline or use a system runtime</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#install-on-the-login-node">Install on the login node</a>
+<a href="#connect-a-model">Connect a model</a>
+<a href="#send-a-job-through-the-scheduler">Send a job through the scheduler</a>
+<a href="#let-it-write-to-scratch">Let it write to scratch</a>
+<a href="#on-a-login-node-other-people-use">On a login node other people use</a>
+<a href="#older-systems-and-arm">Older systems and ARM</a>
+<a href="#no-internet-at-all">No internet at all</a>
+<a href="#skills-for-cluster-work">Skills for cluster work</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials-and-research">Related tutorials and research</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>

@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-um18efF5fI60LbcSRYnmaCkb5PyvSWgH7lL3XxTH9KA=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Check your installation · PanCode</title><meta name="description" content="Diagnose installation and connection problems with pancode doctor: read each finding, apply the suggested repair, or run a deeper check."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/docs/guide/doctor.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
 <link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="stylesheet" href="/css/site.css?v=90a4ce5fd8"><script>// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -35,10 +35,10 @@
 	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-})();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/doctor.html"><meta property="og:title" content="Check your installation · PanCode"><meta property="og:description" content="Diagnose installation and connection problems with pancode doctor: read each finding, apply the suggested repair, or run a deeper check."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T20:25:22-06:00">
+})();</script><script src="/js/analytics.js?v=bf71b86668" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/doctor.html"><meta property="og:title" content="Check your installation · PanCode"><meta property="og:description" content="Diagnose installation and connection problems with pancode doctor: read each finding, apply the suggested repair, or run a deeper check."><meta property="og:image" content="https://pancode.dev/assets/social-docs.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode: Guides and tutorials"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T07:44:02-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Check your installation · PanCode"><meta name="twitter:description" content="Diagnose installation and connection problems with pancode doctor: read each finding, apply the suggested repair, or run a deeper check."><meta name="twitter:image" content="https://pancode.dev/assets/social-docs.png"><meta name="twitter:image:alt" content="PanCode: Guides and tutorials">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/doctor.html#page","name":"Check your installation · PanCode","description":"Diagnose installation and connection problems with pancode doctor: read each finding, apply the suggested repair, or run a deeper check.","url":"https://pancode.dev/docs/guide/doctor.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T20:25:22-06:00","headline":"Check your installation","mainEntityOfPage":"https://pancode.dev/docs/guide/doctor.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/doctor.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/doctor.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Check your installation","item":"https://pancode.dev/docs/guide/doctor.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/doctor.html#page","name":"Check your installation · PanCode","description":"Diagnose installation and connection problems with pancode doctor: read each finding, apply the suggested repair, or run a deeper check.","url":"https://pancode.dev/docs/guide/doctor.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social-docs.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T07:44:02-06:00","headline":"Check your installation","mainEntityOfPage":"https://pancode.dev/docs/guide/doctor.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social-docs.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/doctor.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/doctor.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Check your installation","item":"https://pancode.dev/docs/guide/doctor.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#doc">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -58,155 +58,149 @@
         <p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul>
       </div>
       <nav id="all-docs" aria-label="Guides"><details class="doc-nav-group"><summary>Start</summary><a href="/docs/install.html">Install PanCode</a>
-<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
 <a href="/docs/guide/configuration-and-connections.html">Connect a model</a>
-<a href="/docs/guide/show-me-around.html">Show me around</a></details>
+<a href="/docs/guide/show-me-around.html">Show me around</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a></details>
 <details class="doc-nav-group"><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
 <a href="/docs/guide/tool-usage.html">Tools and permissions</a>
 <a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
 <a href="/docs/guide/context-continuity.html">Save and resume work</a>
 <a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
-<a href="/docs/guide/panes-and-files.html">The PanCode window, panels, files and the Board</a>
-<a href="/docs/guide/gui.html">The desktop app</a>
-<a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
-<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
-<a href="/docs/guide/quality-policy.html">Require project checks</a>
-<a href="/docs/guide/arena-and-climb.html">Arena and climb</a>
+<a href="/docs/guide/panes-and-files.html">The PanCode window, panels and the Board</a>
+<a href="/docs/guide/gui.html">PanCode on the web and from a phone</a>
+<a href="/docs/guide/keyboard-and-terminals.html">Keyboard and terminals</a></details>
+<details class="doc-nav-group"><summary>Checks and automation</summary><a href="/docs/guide/quality-policy.html">Require project checks</a>
 <a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
-<a href="/docs/guide/semantic-context.html">Semantic context</a>
-<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
-<details class="doc-nav-group"><summary>Working with PanHub</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
-<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
-<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/arena-and-climb.html">Arena and climb</a></details>
+<details class="doc-nav-group"><summary>Workers and other agents</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a>
+<a href="/docs/guide/interop.html">Other agents, editors and MCP servers</a></details>
+<details class="doc-nav-group"><summary>Data and results</summary><a href="/docs/guide/analytics.html">Data analytics with PanCode</a>
+<a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a></details>
+<details class="doc-nav-group"><summary>Packs and extensions</summary><a href="/docs/guide/panhub.html">Packs from PanHub</a>
 <a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
-<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
-<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<a href="/docs/guide/sdk.html">Extension API</a></details>
 <details class="doc-nav-group" open><summary>Reference</summary><a href="/docs/guide/doctor.html" aria-current="page">Check your installation</a>
 <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
-<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
-<a href="/docs/guide/environment-variables.html">Environment essentials</a>
-<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/configuration-reference.html">Settings and where they live</a>
+<a href="/docs/guide/environment-variables.html">Environment variables</a>
 <a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
 <a href="/docs/guide/glossary.html">Glossary</a></details></nav>
     </div></details>
   </aside>
   <article class="doc-article">
     <div class="doc" id="doc" tabindex="-1" data-doc="guide/doctor.md">
       <header class="doc-head"><h1 id="check-your-installation">Check your installation</h1>
-<p>Diagnose installation and connection problems with doctor.</p></header>
-      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#start-with-the-standard-check">Start with the standard check</a>
-<a href="#read-the-findings">Read the findings</a>
-<a href="#common-rows-and-their-fix">Common rows and their fix</a>
-<a href="#hpc-toolchain-rows">HPC toolchain rows</a>
-<a href="#repair-or-investigate-further">Repair or investigate further</a>
+<p>Find out why PanCode does not start, connect or contain commands.</p></header>
+      <details class="doc-toc-mobile"><summary>On this page</summary><a href="#run-it-first">Run it first</a>
+<a href="#read-a-row">Read a row</a>
+<a href="#repair">Repair</a>
+<a href="#ask-whether-the-model-can-use-tools">Ask whether the model can use tools</a>
+<a href="#use-it-in-a-script">Use it in a script</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></details>
-<h2 id="start-with-the-standard-check">Start with the standard check</h2>
-<p>From the repository where the problem occurs, run:</p>
+<h2 id="run-it-first">Run it first</h2>
+<p>When something does not work, run this in the folder where it happens:</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode doctor</code></pre></div>
-<p>The default check reads your installation, connections, model lists, local worker capacity and tools. It sends no model generation request. Use <code>/doctor</code> to see the findings inside a session.</p>
-<p>Fix <code>!!</code> rows first; a <code>WARN</code> still lets PanCode work. Add <code>--verbose</code> to see healthy rows too. Read <code>chat</code> for the active route, <code>connection &lt;id&gt;</code> for credentials and reachability, and <code>shell sandbox</code> for command containment.</p>
+<p>It checks the installation, your connections, the models you chose, the sandbox and the programs PanCode uses. It changes nothing and sends nothing to a model. Inside a session, <code>/doctor</code> gives the short form.</p>
+<p>The first row, <code>chat</code>, answers the main question: can you talk to a model now? If not, it says what to run.</p>
+<h2 id="read-a-row">Read a row</h2>
+<div class="code-block"><pre tabindex="0"><code class="language-text">!!   chat                   connection &#39;gpu&#39;, model &#39;qwen3-coder&#39;; gpu at http://127.0.0.1:8000 did not answer. Start the server, or change the address. Run: pancode configure
+OK   PanCode version        0.9.18</code></pre></div>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
 <tr>
-<th>Flag</th>
-<th>Effect</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>--verbose</code></td>
-<td>Print every row, including the checks that passed</td>
-</tr>
-<tr>
-<td><code>--json</code></td>
-<td>Emit findings as JSON on stdout</td>
-</tr>
-<tr>
-<td><code>--deep</code></td>
-<td>Add the live tool probe and validation dry run</td>
-</tr>
-<tr>
-<td><code>--tools-timeout &lt;seconds&gt;</code></td>
-<td>Bound each tool probe; default 120, needs <code>--deep</code></td>
-</tr>
-</tbody></table></div>
-<p>Doctor exits 0 when no row is an error, 1 when one is, and 2 on a usage error.</p>
-<h2 id="read-the-findings">Read the findings</h2>
-<div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
-<thead>
-<tr>
-<th>Badge</th>
+<th>Mark</th>
 <th>Meaning</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>OK</td>
-<td>The check passed</td>
+<td><code>!!</code></td>
+<td>Broken. Start here, from the top</td>
 </tr>
 <tr>
-<td>INFO</td>
-<td>A fact that usually needs no action, such as an HPC compiler that is not on <code>PATH</code></td>
+<td><code>WARN</code></td>
+<td>PanCode works, but something is worth a look</td>
 </tr>
 <tr>
-<td>WARN</td>
-<td>Worth attention; PanCode can still work</td>
+<td><code>INFO</code></td>
+<td>A fact, such as a compiler you do not have</td>
 </tr>
 <tr>
-<td>!!</td>
-<td>A broken requirement; doctor exits with an error</td>
+<td><code>OK</code></td>
+<td>Fine</td>
 </tr>
 </tbody></table></div>
-<p>Check whether the model list came from the live endpoint, the cache or a catalog. A reachable endpoint does not prove that a model can use tools. Run <code>pancode doctor --deep</code> to test a tool call or <code>pancode fleet capacity</code> to check whether a job fits.</p>
-<h2 id="common-rows-and-their-fix">Common rows and their fix</h2>
-<p>The first row, <code>chat</code>, says whether chat can run and what to run when it cannot.</p>
-<div class="doc-table" role="region" aria-label="Reference table 3" tabindex="0"><table>
+<p>You see only the rows that need attention, and a count of the rest. <code>--verbose</code> prints them all.</p>
+<p>One broken connection can cause many rows, because every job that uses it is listed. In the example, starting the server clears them together.</p>
+<h2 id="repair">Repair</h2>
+<div class="doc-table" role="region" aria-label="Reference table 2" tabindex="0"><table>
 <thead>
 <tr>
 <th>Row</th>
 <th>Usual cause</th>
-<th>Fix</th>
+<th>What to do</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>node version</code></td>
-<td>Unsupported or refused Node.js</td>
-<td>Use Node.js 24.7.0 to &lt;26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused), or set <code>PANCODE_NODE</code></td>
-</tr>
-<tr>
-<td><code>settings.yaml</code></td>
-<td>Invalid keys, named in the row</td>
-<td>Edit those keys</td>
-</tr>
-<tr>
-<td><code>credentials</code></td>
-<td><code>credentials.yaml</code> is missing or not <code>0600</code></td>
-<td><code>pancode doctor --fix</code></td>
-</tr>
-<tr>
 <td><code>connection &lt;id&gt;</code></td>
-<td>Missing credential or no endpoint answer</td>
-<td>Check the connection and sign-in</td>
+<td>The server is down, or no key was found</td>
+<td>Start the server, or run <code>pancode auth login &lt;id&gt;</code></td>
 </tr>
 <tr>
 <td><code>model &lt;id&gt;</code></td>
-<td>The role model is missing from a live list</td>
-<td>Pick a listed model</td>
+<td>The server does not offer the model you chose</td>
+<td>Pick another with <code>/model</code></td>
+</tr>
+<tr>
+<td><code>route &lt;job&gt;</code></td>
+<td>No model can do this job</td>
+<td><code>pancode routes plan</code> shows a proposal, <code>--apply</code> saves it</td>
+</tr>
+<tr>
+<td><code>settings.yaml</code></td>
+<td>A wrong key or value, named in the row</td>
+<td><code>pancode config set</code>, or edit the file</td>
+</tr>
+<tr>
+<td><code>credentials</code></td>
+<td>The file is unreadable or open to other users</td>
+<td><code>pancode doctor --fix</code></td>
+</tr>
+<tr>
+<td><code>node version</code></td>
+<td>An npm install found an unsupported Node.js</td>
+<td>Use 24.7.0 to &lt;26, or 26.15.1+, or set <code>PANCODE_NODE</code></td>
+</tr>
+<tr>
+<td><code>shell sandbox</code></td>
+<td>Commands are not contained on this machine</td>
+<td>On Linux, install <code>bubblewrap</code></td>
 </tr>
 <tr>
 <td><code>external tool &lt;id&gt;</code></td>
-<td>A pinned helper is missing</td>
+<td>An optional helper is missing</td>
 <td><code>pancode programs install &lt;id&gt;</code></td>
 </tr>
 </tbody></table></div>
-<h2 id="hpc-toolchain-rows">HPC toolchain rows</h2>
-<p><code>toolchain &lt;name&gt;</code> rows cover compilers, MPI, <code>nvcc</code>, build tools, <code>python3</code>, and <code>sbatch</code>. An absent tool is <code>INFO</code>. It is <code>WARN</code> when your validation contract&#39;s validators need it, or when a tool&#39;s <code>--version</code> fails, as with an unconfigured Slurm client.</p>
-<h2 id="repair-or-investigate-further">Repair or investigate further</h2>
-<p><code>pancode doctor --fix</code> creates missing directories and template files, makes <code>settings.yaml</code> and <code>credentials.yaml</code> owner-only, rewrites YAML 1.1 <code>on</code> and <code>off</code> booleans while keeping your comments, and records fleet preflight results. Plain <code>doctor</code> previews the settings rewrite.</p>
-<p>The <code>shell sandbox</code> row says whether this host contains your commands and where they may write.</p>
-<p>For a live tool-use probe and validation-contract dry run:</p>
+<p><code>pancode doctor --fix</code> does the safe repairs itself: missing folders, file permissions, old records of plugins it cannot read. It asks before it changes a model name or an unknown setting. It cannot sign in for you.</p>
+<h2 id="ask-whether-the-model-can-use-tools">Ask whether the model can use tools</h2>
+<p>A server that answers is not yet a model that can work. This check asks each connection to call one tool:</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode doctor --deep</code></pre></div>
-<p>Deep checks send model requests and may consume tokens. Allow more time for a cold local model with <code>--tools-timeout &lt;seconds&gt;</code>. Use <code>--json</code> for structured findings.</p>
-<p>A <code>tools &lt;connection&gt;</code> row is <code>OK</code> when the model streamed a valid tool call and <code>WARN</code> when the call was malformed or the connection did not answer. A <code>validator &lt;n&gt;</code> row says whether each validator command would run without asking for approval; nothing is executed. In a session, use <code>/doctor --deep</code>.</p>
-<p>If a connection remains unavailable, follow <a href="/docs/guide/troubleshooting.html">troubleshooting</a>.</p>
+<p>A <code>tools &lt;connection&gt;</code> row is <code>OK</code> when the call came back valid. It sends real requests, so it may cost something, and a local model may have to load first. Give a slow one more time with <code>--tools-timeout 5m</code>.</p>
+<p>If your project declares validators, <code>--deep</code> also says whether each one could run without asking you. It runs none of them.</p>
+<h2 id="use-it-in-a-script">Use it in a script</h2>
+<p><code>pancode doctor --json</code> prints every row. The exit code is 0 when nothing is broken, 1 when a row is <code>!!</code>, and 2 for a wrong option. A <code>WARN</code> does not fail the script.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>A row says what was true when you ran it. A server can stop a minute later.</li>
+<li>For some providers doctor can only see that a key exists. Whether it is valid shows at the first request.</li>
+<li>A model found in a catalog is not proof that your account may use it.</li>
+<li>Doctor does not test whether a model is good at your work. <a href="/docs/guide/configuration-and-connections.html">Connect a model</a> helps you choose.</li>
+</ul>
+<p>If a row does not explain your problem, go on with <a href="/docs/guide/troubleshooting.html">Troubleshooting</a>. To send a report, <code>pancode report bug --last</code> drafts one without your private names.</p>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/run-on-a-local-model.html">Run PanCode on a local model</a></li>
@@ -216,20 +210,21 @@
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/troubleshooting.html">Troubleshooting</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/guide/doctor.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-version="0.9.17" data-source-ref="c2d030803fe804ef4aaa57cc3e1726db076c08c3" data-source-commit="c2d030803fe804ef4aaa57cc3e1726db076c08c3">Guide to v0.9.17</a>
-      <span>Updated <time datetime="2026-12-22T20:25:22-06:00">December 22, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/guide/doctor.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/902a74413683dafbe8c8542c736eead237af19a2" data-source-version="0.9.18" data-source-ref="902a74413683dafbe8c8542c736eead237af19a2" data-source-commit="902a74413683dafbe8c8542c736eead237af19a2">Guide to v0.9.18</a>
+      <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
-  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#start-with-the-standard-check">Start with the standard check</a>
-<a href="#read-the-findings">Read the findings</a>
-<a href="#common-rows-and-their-fix">Common rows and their fix</a>
-<a href="#hpc-toolchain-rows">HPC toolchain rows</a>
-<a href="#repair-or-investigate-further">Repair or investigate further</a>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#run-it-first">Run it first</a>
+<a href="#read-a-row">Read a row</a>
+<a href="#repair">Repair</a>
+<a href="#ask-whether-the-model-can-use-tools">Ask whether the model can use tools</a>
+<a href="#use-it-in-a-script">Use it in a script</a>
+<a href="#limits">Limits</a>
 <a href="#related-tutorials">Related tutorials</a></nav>
 </main><footer class="foot">
-  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/#engineering">Engineering</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/panmorphic/pancode">GitHub</a><a href="https://github.com/panmorphic/pancode/issues">Feedback</a><a href="mailto:contact@pancode.dev">Contact</a><a href="https://github.com/panmorphic/pancode/blob/main/LICENSE">Panmorphic License 1.0</a><a href="https://github.com/panmorphic/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
   <p>© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a></p>
   <p class="publisher">Published by <a href="https://panmorphic.io/">Panmorphic</a> <a href="/about.html">About Panmorphic</a></p>
-</footer><script src="/js/site.js?v=b721ed9ebf" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
+</footer><script src="/js/site.js?v=970b2fa77b" defer></script><script src="/js/docs.js?v=6fbdea66c4" defer></script>
 </body></html>
