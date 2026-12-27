@@ -37,6 +37,8 @@ export function looserThan(path: string, current: unknown, next: unknown): boole
 	const leaf = settingsLeaf(path);
 	const rule = settingsProjectRule(path);
 	if (leaf === undefined || (leaf.strictness === undefined && rule !== "stricter")) return false;
+	// A value the setting does not take is no stricter than any it does.
+	if (checkSetting(leaf, path, next ?? null).problem !== undefined) return true;
 	if (leaf.strictness === "fewer")
 		return Array.isArray(next) && next.some((entry) => !(Array.isArray(current) && current.includes(entry)));
 	return looseness(leaf, next ?? null) > looseness(leaf, current ?? null);
@@ -68,10 +70,12 @@ export function applyProjectRules(
 			if (looseness(leaf, parsed) === 0) return value;
 			return void refuse(path, `a project may only set this to ${describe((leaf.strictness as readonly unknown[])[0])}`);
 		}
-		const own = checkSetting(leaf, path, getAtPath(user, path));
-		const current = own.problem === undefined ? own.parsed : (leaf.default ?? null);
-		if (parsed !== leaf.limitless && !looserThan(path, current, parsed)) return value;
-		return void refuse(path, `a project may only tighten your own setting, which is ${describe(current)}`);
+		const own = checkSetting(leaf, path, getAtPath(user, path) ?? leaf.default ?? null);
+		if (own.problem !== undefined)
+			return void refuse(path, "your own setting is not valid, so nothing counts as tighter");
+		if (parsed === leaf.limitless) return void refuse(path, "a project may not turn a limit off");
+		if (!looserThan(path, own.parsed, parsed)) return value;
+		return void refuse(path, `a project may only tighten your own setting, which is ${describe(own.parsed)}`);
 	};
 	const keepMap = (node: SettingsMapNode, path: string, value: unknown, inherited?: ProjectRule): unknown => {
 		if (!isRecord(value)) {
@@ -84,7 +88,7 @@ export function applyProjectRules(
 			const at = path ? `${path}.${key}` : key;
 			const rule = child.project ?? inherited;
 			let next: unknown;
-			if (rule === "user") refuse(at, "set only in user settings");
+			if (rule === "user") refuse(at, `${key} is set only in user settings`);
 			else if (rule === "tracked" && origin !== "project") refuse(at, STORE_PROJECT_ID_USER_MESSAGE);
 			else next = "fields" in child ? keepMap(child, at, value[key], rule) : keepLeaf(child, at, value[key], rule);
 			if (next === undefined) delete kept[key];
@@ -104,7 +108,7 @@ const entryWithout =
 		const own = { ...entry };
 		for (const key of keys) {
 			if (!Object.hasOwn(own, key)) continue;
-			refuse(`${path}[${index}].${key}`, "set only in user settings");
+			refuse(`${path}[${index}].${key}`, `${key} is set only in user settings`);
 			delete own[key];
 		}
 		return own;
