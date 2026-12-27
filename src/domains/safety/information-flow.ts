@@ -160,7 +160,8 @@ export function workerFlowPolicyInput(policy: InformationFlowPolicy): WorkerFlow
 			const paths = rule.paths?.() ?? null;
 			return {
 				...rule,
-				paths: paths === null ? null : { root: paths.root, sources: paths.entries.map((entry) => entry.source) },
+				paths:
+					paths === null ? null : { root: paths.root, sources: [...new Set(paths.entries.map((entry) => entry.source))] },
 			};
 		}),
 	});
@@ -188,15 +189,16 @@ export function compileWorkerFlowPolicy(
  * because a link on the way to one may have been made, moved or taken away since the last.
  */
 function sourcePaths(sources: ReadonlyArray<string>, root: string, worktree?: string): () => CompiledPathPolicy {
-	const compile = (): CompiledPathPolicy => {
-		const paths = compilePathPolicy({ zeroAccessPaths: sources }, root);
+	const compile = (start?: CompiledPathPolicy): CompiledPathPolicy => {
+		const paths = compilePathPolicy({ zeroAccessPaths: sources }, root, start);
 		if (worktree === undefined) return paths;
-		const own = compilePathPolicy({ zeroAccessPaths: sources }, worktree);
+		const own = compilePathPolicy({ zeroAccessPaths: sources }, worktree, start);
 		return { ...paths, entries: [...paths.entries, ...own.entries], ways: new Map([...paths.ways, ...own.ways]) };
 	};
-	let compiled = compile();
+	const start = compile();
+	let compiled = start;
 	return () => {
-		if (linksMoved(compiled, true)) compiled = compile();
+		if (linksMoved(compiled, true)) compiled = compile(start);
 		return compiled;
 	};
 }

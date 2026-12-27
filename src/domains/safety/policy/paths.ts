@@ -67,10 +67,13 @@ export function createEnginePathPolicies(
 				workspaceTrustDirectory(),
 			],
 		});
-		return compilePathPolicy(expandedDefaults, projectPolicyRoot);
+		return compilePathPolicy(expandedDefaults, projectPolicyRoot, start);
 	};
 	let configSecrets = conditionalSecretPaths();
+	// Holds every entry the policies below are made of, so one compiled on first use knows the session's start as well.
+	let start: CompiledPathPolicy | undefined;
 	let pathPolicy = compileEnginePathPolicy(DEFAULT_DAMAGE_CONTROL_PATH_POLICY);
+	start = pathPolicy;
 	// The operator's own session deletes build outputs and never hand-edits them
 	// (#419), so its deletes are judged without the default build-output
 	// entries, at default and at yolo alike. A project's own entries still
@@ -123,6 +126,7 @@ export function createEnginePathPolicies(
 		operatorPathPolicy = compilePathPolicy(
 			authored && projectPolicy.path !== null ? mergePathPolicyInputs(own, { readOnlyPaths: [projectPolicy.path] }) : own,
 			projectPolicyRoot,
+			start,
 		);
 		return operatorPathPolicy;
 	};
