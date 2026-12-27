@@ -274,18 +274,16 @@ home is on.
   sending heartbeats.
 - **Apptainer with its own pid namespace.** An instance started with `--pid`
   or `--containall` keeps the host's name but numbers its processes on its
-  own. The lock PanCode takes on its state files (`settings.yaml`,
-  `credentials.yaml`, the dispatch admission state) records the holder's pid
-  namespace and boot, so a PanCode process on the host never takes a container
-  holder's lock by mistaking it for a host process, and the reverse. A lock left by a container that has exited, or held where the kernel
-  does not report namespace pids (before Linux 4.1, as on EL7), is taken
-  over once it is 30 seconds old. Other records PanCode keeps on the home
-  (the store lock, update and build
-  locks) still compare plain pids,
-  so do not share one home between the host and such a container: give the
-  container its own `PANCODE_HOME`, or run it without `--pid` and
-  `--containall` (the Apptainer default shares the host's pid namespace,
-  which needs nothing).
+  own. Every lock, session, mailbox, worker slot, run and worktree PanCode
+  records names its holder's pid namespace and boot, so PanCode on the host
+  never takes over what a running container holds by mistaking it for a host
+  process, and the reverse. A holder that cannot be looked up, because its
+  container has exited or the kernel does not report namespace pids (before
+  Linux 4.1, as on EL7), keeps a lock until it is 30 seconds old, a worker slot
+  until its lease runs out and a session until its heartbeat is three minutes
+  old. Its task worktree stays, and `pancode doctor` names it. The store's lock
+  and the installer's lock still compare plain pids: do not write to one store,
+  or install, from the host and such a container at the same time.
 - **Workers on other hosts.** To run dispatched workers on another login
   node or a workstation reachable over key-based SSH, register it with
   `pancode fleet hosts setup <id> --host <host>`; see
