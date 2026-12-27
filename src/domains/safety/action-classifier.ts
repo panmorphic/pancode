@@ -1318,6 +1318,9 @@ function classifyCall(rawCall: ClassifierCall, memo: PathWalkMemo | undefined): 
 		if (sysHit) {
 			return { actionClass: "system_modify", reasons: [`pattern:${sysHit.name}`] };
 		}
+		// The string `su -c` runs reads as `sudo` of it, which the text does not show.
+		if (readCommand(commandText).nest.some(({ via, tokens }) => via === "script" && tokens[0]?.value === "sudo"))
+			return { actionClass: "system_modify", reasons: ["pattern:sudo-or-doas"] };
 		// Apply the same path-class gate we use for the write tool to every
 		// shell write-target the command exposes (redirects, tee, cp/mv
 		// destinations). Without this the model can dodge the write tool's

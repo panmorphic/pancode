@@ -31,8 +31,8 @@ export const INNER_SHELL_MAX_DEPTH = 3;
  * /etc/foo'` exposed no redirect target at all, which is how a recorded drive
  * got a write past the gate that refused the same redirect written plainly
  * (REPORT-dispatch-drive-1.md S1). Flag clusters (`-lc`, `-ec`) count, since
- * the shell reads them the same way, and so does the string `watch` or `flock FILE -c` hands one, and one
- * behind `xargs` or `find -exec`.
+ * the shell reads them the same way, and so does the string a wrapper such as `watch`, `eval` or `su -c` hands one, and
+ * one behind `xargs` or `find -exec`.
  */
 export function segmentShellScript(segment: ReadonlyArray<string>): string | null | undefined {
 	const invocation = segmentShellInvocation(segment);
@@ -140,7 +140,7 @@ export function segmentShellInvocation(segment: ReadonlyArray<string>): ShellInv
 			: { kind: "inline", script: handed };
 	if (!fromInput || invocation.kind === "opaque") return invocation;
 	if (invocation.kind !== "inline") return { kind: "none" };
-	// What xargs or find fills in is as unknown as `$1`.
+	// What xargs, find or parallel fills in is as unknown as `$1`.
 	let script = invocation.script;
 	for (const mark of ["{}", ...passed.flatMap(({ fills }) => fills || [])]) script = script?.replaceAll(mark, "$$1");
 	return { kind: "inline", script };

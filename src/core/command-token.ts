@@ -14,8 +14,12 @@ interface Wrapper {
 	readonly other?: string;
 	/** Options that run the command in another directory, or from a string split again. */
 	readonly moves?: string;
+	/** Options whose value a shell runs. A row that has them runs nothing else, and reads options after its operands. */
+	readonly script?: string;
 	/** Options that name the text the words from input replace, `{}` when none does. */
 	readonly fills?: string;
+	/** A shell runs its words joined. */
+	readonly joins?: true;
 	/** The word between the options and the command: a duration, a CPU mask, a priority, a lock file. */
 	readonly operand?: RegExp;
 	/** `NAME=value` words may stand before the command. */
@@ -24,10 +28,19 @@ interface Wrapper {
 	readonly changes?: "user" | "input" | "effect";
 }
 
+/** `su` and `runuser` hand the other user's shell the string after `-c`. */
+const SWITCH_USER: Wrapper = {
+	other:
+		"- -l --login -m -p --preserve-environment -P --pty -f --fast -g: --group: -G: --supp-group: -s: --shell: -u: --user: -w: --whitelist-environment: -h --help -V --version",
+	script: "-c: --command: --session-command:",
+	changes: "user",
+};
+
 const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
 	["command", { plain: "-p", other: "-v -V" }],
 	["builtin", {}],
 	["exec", { other: "-c -l -a:" }],
+	["eval", { joins: true, changes: "effect" }],
 	["time", { plain: "-p --portability -v --verbose -q --quiet -f: --format:", other: "-o: --output: -a --append" }],
 	[
 		"env",
@@ -82,6 +95,16 @@ const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
 		{
 			other:
 				"-b --beep -c --color -C --no-color -d --differences -e --errexit -g --chgexit -p --precise -r --no-rerun -t --no-title -w --no-wrap -x --exec -n: --interval: -q: --equexit: -s: --shotsdir:",
+			joins: true,
+			changes: "effect",
+		},
+	],
+	[
+		"script",
+		{
+			other:
+				"-a --append -e --return -f --flush --force -q --quiet -t? --timing -B: --log-io: -I: --log-in: -O: --log-out: -T: --log-timing: -m: --logging-format: -E: --echo: -o: --output-limit: -h --help -V --version",
+			script: "-c: --command:",
 			changes: "effect",
 		},
 	],
@@ -100,6 +123,8 @@ const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
 		},
 	],
 	["doas", { plain: "-n -u:", other: "-a: -C: -L -s", changes: "user" }],
+	["su", SWITCH_USER],
+	["runuser", SWITCH_USER],
 	[
 		"xargs",
 		{
@@ -107,6 +132,16 @@ const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
 				"-0 --null -r --no-run-if-empty -t --verbose -x --exit -o --open-tty -n: --max-args: -L: --max-lines -s: --max-chars: -P: --max-procs: -d: --delimiter: -E: --eof -a: --arg-file:",
 			fills: "-I: -i? --replace",
 			other: "-e? -l? -p --interactive --process-slot-var: --show-limits -J: -R:",
+			changes: "input",
+		},
+	],
+	[
+		"parallel",
+		{
+			other:
+				"-0 --null -k --keep-order -m -X --xargs -q --quote -r --no-run-if-empty -t --verbose -v -u --ungroup -x --exit --bar --eta --progress --dry-run --dryrun --lb --line-buffer --linebuffer --tag --ctag --group --files --pipe --spreadstdin --pipepart --cat --fifo --round-robin --link --xapply --plain --resume --resume-failed --retry-failed --shuf --silent --will-cite --citation --compress --tmux --fg --bg --wait --sem --semaphore --transfer --cleanup -M --controlmaster --nonall --onall --number-of-cores --number-of-cpus --number-of-sockets --number-of-threads --record-env --show-limits -h --help --version -a: --arg-file: --arg-file-sep: --arg-sep: --basefile: --bf: --block: --block-size: -C: --colsep: -d: --delimiter: --delay: --env: -E: --halt: --halt-on-error: --header: --id: --semaphorename: -J: --profile: -j: --jobs: -P: --max-procs: --joblog: -L: --max-lines: -l? --load: --memfree: --memsuspend: -N: --max-replace-args: -n: --max-args: --nice: --recend: --recstart: --results: --retries: --return: --rpl: -S: --sshlogin: --slf: --sshloginfile: --ssh: --sshdelay: -s: --max-chars: --st: --semaphoretimeout: --tagstring: --tempdir: --tmpdir: --termseq: --tf: --transferfile: --timeout: --trc: --trim: --wd: --workdir:",
+			fills: "-I: -i? --replace",
+			joins: true,
 			changes: "input",
 		},
 	],
@@ -119,7 +154,7 @@ const OPTIONS: ReadonlyMap<string, ReadonlyMap<string, { value: string; kind: st
 	[...WRAPPERS].map(([name, row]) => [
 		name,
 		new Map(
-			(["plain", "other", "moves", "fills"] as const).flatMap((kind) =>
+			(["plain", "other", "moves", "script", "fills"] as const).flatMap((kind) =>
 				(row[kind]?.split(" ") ?? []).map((option) => {
 					const value = /[:?]$/u.exec(option)?.[0] ?? "";
 					return [value === "" ? option : option.slice(0, -1), { value, kind }] as const;
@@ -147,7 +182,7 @@ export interface WrapperReading {
 	readonly operands: 0 | 1;
 	/** Values of the options that move the command, with the word that holds each and where in it the value starts. */
 	readonly moves: ReadonlyArray<{ option: string; value: string; index: number; prefix: number }>;
-	/** The string it hands `sh -c`: what follows `flock FILE -c`, or the words `watch` joins. */
+	/** The string it hands `sh -c`; one it runs as another user is read as `sudo` of it. */
 	readonly script: string | undefined;
 	/** The text the words from input replace, when an option names it. */
 	readonly fills: string | undefined;
@@ -155,6 +190,15 @@ export interface WrapperReading {
 
 /** A word a shell reads back as it stands. */
 const PLAIN_WORD = /^[\w@%+=:,./-]+$/u;
+
+/** What GNU parallel hands a shell: its words up to `:::`, with a place for its input at the end when none is named. */
+function parallelScript(words: ReadonlyArray<string>): string | undefined {
+	const inputs = words.findIndex((word) => /^::::?\+?$/u.test(word));
+	const script = words.slice(0, inputs === -1 ? words.length : inputs).join(" ");
+	if (script === "") return undefined;
+	const placed = script.replace(/\{[\d./#%+-]+\}/gu, "{}");
+	return placed.includes("{}") ? placed : `${placed} {}`;
+}
 
 /** Reads the wrapper standing at `at`, named bare or by path; undefined when the word there is none. */
 export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperReading | undefined {
@@ -166,7 +210,8 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 	let plain = true;
 	let readable = true;
 	let split = false;
-	let joins = name === "watch";
+	let joins = row.joins === true;
+	let script: string | undefined;
 	let fills: string | undefined;
 	let index = at + 1;
 	for (; !split; index += 1) {
@@ -175,7 +220,10 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 			index += 1;
 			break;
 		}
-		if (!word.startsWith("-") || (word === "-" && !options.has("-"))) break;
+		if (!word.startsWith("-") || (word === "-" && !options.has("-"))) {
+			if (row.script === undefined || index >= argv.length) break;
+			continue;
+		}
 		// `nice -5` and `nice --5` name the adjustment itself.
 		if (name === "nice" && /^--?\d+$/u.test(word)) continue;
 		const long = word.startsWith("--") || word === "-";
@@ -183,7 +231,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 			const equals = long ? word.indexOf("=") : -1;
 			const option = long ? word.slice(0, equals === -1 ? undefined : equals) : `-${word[letter]}`;
 			const known = options.get(option);
-			if (option === "-x" || option === "--exec") joins = false;
+			if (name === "watch" && (option === "-x" || option === "--exec")) joins = false;
 			if (known?.kind !== "plain" && known?.kind !== "fills") plain = false;
 			if (known === undefined) {
 				readable = false;
@@ -198,6 +246,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 			const value = argv[index]?.slice(attached);
 			if (value === undefined) plain = false;
 			else if (known.kind === "moves") moves.push({ option, value, index, prefix: attached });
+			else if (known.kind === "script") script = value;
 			else if (known.kind === "fills") fills = value;
 			// What follows `env -S STR` belongs to the command STR starts.
 			split = option === "-S" || option === "--split-string";
@@ -210,11 +259,14 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 		index += 1;
 	}
 	const words = argv.slice(index);
-	let script: string | undefined;
-	if (joins && !words.every((word) => PLAIN_WORD.test(word))) script = words.join(" ");
-	else if (name === "flock" && /^(?:-c|--command)$/u.test(words[0] ?? "")) script = words[1];
+	if (name === "parallel") script = parallelScript(words);
+	// `watch` of plain words is read as the command they are.
+	else if (joins && (name !== "watch" || !words.every((word) => PLAIN_WORD.test(word)))) script = words.join(" ");
+	else if (/^(?:-c|--command)$/u.test(words[0] ?? "")) script ??= words[1];
 	// A dash word after the operand is no command, and a quoted first word of `watch` is more than one.
 	const describes =
+		row.script !== undefined ||
+		name === "eval" ||
 		(row.operand !== undefined && words[0]?.startsWith("-") === true) ||
 		(script !== undefined && !PLAIN_WORD.test(words[0] ?? "")) ||
 		(name === "command" && argv.slice(at + 1, index).some((word) => /^-[a-zA-Z]*[vV]/u.test(word))) ||
@@ -228,7 +280,7 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 		readable,
 		operands: row.operand === undefined ? 0 : 1,
 		moves,
-		script,
+		script: script !== undefined && row.changes === "user" ? `sudo ${script}` : script,
 		fills,
 	};
 }
@@ -236,13 +288,13 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 /**
  * The command a wrapper runs and whose exit status it returns: `[]` when it runs none, null when its options do more
  * than that or cannot be read with certainty (`env -S`, `env -C`, `command -v`, `sudo -b`, `ionice -p`, any option
- * outside the table), undefined when the program is no wrapper or has an effect of its own (`flock`, `watch`). Callers
- * that grant something on the inner command hold a privilege wrapper, or one that takes its arguments from input,
- * against it by name.
+ * outside the table), undefined when the program is no wrapper, has an effect of its own (`flock`, `watch`) or hands a
+ * shell a string. Callers that grant something on the inner command hold a privilege wrapper, or one that takes its
+ * arguments from input, against it by name.
  */
 export function wrappedCommand(argv: ReadonlyArray<string>): ReadonlyArray<string> | null | undefined {
 	const reading = readWrapper(argv, 0);
-	if (reading === undefined || reading.changes === "effect") return undefined;
+	if (reading === undefined || reading.changes === "effect" || reading.script !== undefined) return undefined;
 	return reading.plain ? argv.slice(reading.next ?? argv.length) : null;
 }
 

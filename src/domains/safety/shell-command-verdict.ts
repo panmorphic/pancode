@@ -177,8 +177,8 @@ export function stepVerdict(
 	return writerStep(basenameToken(first), argv.slice(1)) ? "mutation" : "unknown";
 }
 
-/** Programs that do more than run the string they hand a shell: they act on input. */
-const ACTS_BESIDE_STRING = /^(?:find|xargs)$/u;
+/** Programs that do more than run the string they hand a shell: they act on input or write a file. */
+const ACTS_BESIDE_STRING = /^(?:find|xargs|parallel|script)$/u;
 
 /**
  * The verdict of one shell command, the bash half of the call classifier: `check` when any step runs a recognized
