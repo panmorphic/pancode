@@ -58,7 +58,6 @@ interface BoardPanelControllerDeps {
 	bus: TelemetryHub;
 	getCwd: () => string;
 	sources: () => ReadonlyArray<BoardViewSource>;
-	showOverlayFrame?: typeof showPancodeOverlayFrame;
 	onClose: () => void;
 	requestRender: () => void;
 }
@@ -433,7 +432,6 @@ class BoardPanelBody implements Component, RowBudgetedBody, KeyboardOwner {
 }
 
 export function createBoardPanelController(deps: BoardPanelControllerDeps): BoardPanelController {
-	const showFrame = deps.showOverlayFrame ?? showPancodeOverlayFrame;
 	let disposed = false;
 	let sources: ReadonlyArray<BoardViewSource> = [];
 	let sourcesVersion = 0;
@@ -607,7 +605,7 @@ export function createBoardPanelController(deps: BoardPanelControllerDeps): Boar
 			const body = new BoardPanelBody(bodyHost);
 			activeView = body;
 			showView(targetId);
-			const handle = showFrame(deps.tui, body, {
+			const handle = showPancodeOverlayFrame(deps.tui, body, {
 				markerId: "board",
 				title: () => body.getTitle(),
 				footerHint: (innerWidth) => body.getHint(innerWidth),

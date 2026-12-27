@@ -28,7 +28,7 @@ import { PERMISSION_SETTLE_MS } from "../permission-settle.js";
 import { dotSep, type PancodeTheme, pancodeTheme } from "../theme/index.js";
 import type { StoneAsk } from "../theme/stone.js";
 import { skinEpoch } from "../theme/tokens.js";
-import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
+import { startUnattendedCountdown, type UnattendedCountdown } from "../unattended-countdown.js";
 import { renderBody, textCaption, verdictFacts } from "./ask-user/body-layout.js";
 import { askKeys, keyRow, ledgerEntries } from "./ask-user/hints.js";
 import { DEFAULT_ASK_USER_PRESENTATION, requestFactsShown, timeoutWord } from "./ask-user/presentation.js";
@@ -77,7 +77,7 @@ export interface AskUserRoundOptions {
 	 * Close the round as `timedOut` after this window unless a key arrives
 	 * first (#421). Only a model's ask_user round carries it.
 	 */
-	unattended?: { windowMs: number; timers?: UnattendedTimers };
+	unattended?: { windowMs: number };
 	/**
 	 * A choice the operator's own action raised (send now, a settings switch),
 	 * not the model's interview: the card says confirm, and Esc cancels the action.
@@ -195,7 +195,6 @@ class AskUserOverlayView implements Component {
 		const afterSeconds = Math.round(unattended.windowMs / 1000);
 		this.countdown = startUnattendedCountdown({
 			windowMs: unattended.windowMs,
-			...(unattended.timers !== undefined ? { timers: unattended.timers } : {}),
 			...(this.deps.tui !== undefined ? { motion: motionClockFor(this.deps.tui) } : {}),
 			// Whatever the operator committed stays theirs; the tool chooses for the rest.
 			onExpire: () => {

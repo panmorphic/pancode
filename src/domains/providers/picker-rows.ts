@@ -169,7 +169,7 @@ const splitModelLabel = (value: string): string[] =>
 		.filter(Boolean);
 
 /** Display name when it adds words the model id does not already carry, or undefined when it only restates the id. */
-function getDistinctModelName(id: string, name?: string): string | undefined {
+export function getDistinctModelName(id: string, name?: string): string | undefined {
 	const trimmed = name?.trim();
 	if (!trimmed) return undefined;
 	const idWords = splitModelLabel(id);

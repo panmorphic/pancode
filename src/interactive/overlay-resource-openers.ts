@@ -28,10 +28,6 @@ interface OverlayResourceOpenersDeps {
 	resources?: Pick<HubContract, "skills">;
 	closeOverlay: () => void;
 	commandHidden?: (command: string) => boolean;
-	openHelpOverlay?: typeof openHelpOverlay;
-	openSkillsHub?: typeof openHubOverlay;
-	openExtensionsOverlay?: typeof openExtensionsOverlay;
-	openInteropOverlay?: typeof openInteropOverlay;
 }
 
 export interface OverlayResourceOpeners {
@@ -78,17 +74,12 @@ function sessionReload(ctx: SlashCommandContext): HubSessionReload {
 }
 
 export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): OverlayResourceOpeners {
-	const openHelp = deps.openHelpOverlay ?? openHelpOverlay;
-	const openHub = deps.openSkillsHub ?? openHubOverlay;
-	const openExtensions = deps.openExtensionsOverlay ?? openExtensionsOverlay;
-	const openInterop = deps.openInteropOverlay ?? openInteropOverlay;
-
 	const openHelpOverlayState = (query?: string): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "help";
 		const ctx = deps.getSlashContext();
 		const prompts = (ctx.listPromptsForDisplay ?? ctx.listPrompts)?.().items ?? [];
-		deps.transitions.handle = openHelp(
+		deps.transitions.handle = openHelpOverlay(
 			deps.tui,
 			deps.keybindings,
 			deps.closeOverlay,
@@ -110,7 +101,7 @@ export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): 
 	const openInteropOverlayState = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "interop";
-		deps.transitions.handle = openInterop(deps.tui, deps.getSlashContext(), deps.closeOverlay);
+		deps.transitions.handle = openInteropOverlay(deps.tui, deps.getSlashContext(), deps.closeOverlay);
 		deps.tui.requestRender();
 	};
 
@@ -119,7 +110,7 @@ export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): 
 		const open: HubBrowseRequest = request ?? {};
 		deps.transitions.state = "skills-hub";
 		const ctx = deps.getSlashContext();
-		deps.transitions.handle = openHub(deps.tui, {
+		deps.transitions.handle = openHubOverlay(deps.tui, {
 			...(open.mode ? { initialMode: open.mode } : {}),
 			...(open.selector ? { initialSelector: open.selector } : {}),
 			...(open.domain ? { initialDomain: open.domain } : {}),
@@ -158,7 +149,12 @@ export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): 
 	const openExtensionsOverlayState = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "extensions";
-		deps.transitions.handle = openExtensions(deps.tui, deps.getSlashContext(), deps.closeOverlay, deps.keybindings);
+		deps.transitions.handle = openExtensionsOverlay(
+			deps.tui,
+			deps.getSlashContext(),
+			deps.closeOverlay,
+			deps.keybindings,
+		);
 		deps.tui.requestRender();
 	};
 

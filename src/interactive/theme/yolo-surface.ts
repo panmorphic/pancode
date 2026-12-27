@@ -73,13 +73,6 @@ export function paintRaisedSurfaceSpan(theme: PancodeTheme, line: string, width:
 	return `${out}${SGR_RESET}`;
 }
 
-/** Paint a full-width `raisedSurface` bar with 1-cell side padding, preserving inline foreground colors across resets. */
-export function paintRaisedSurfaceRow(theme: PancodeTheme, inner: string, width: number, ellipsis = ""): string {
-	const safeWidth = Math.max(1, Math.floor(width));
-	const padded = safeWidth >= 4 ? ` ${padAnsi(inner, safeWidth - 2, ellipsis)} ` : padAnsi(inner, safeWidth, ellipsis);
-	return paintRaisedSurfaceSpan(theme, padded, safeWidth, ellipsis);
-}
-
 /** Cells the text of an edge row keeps from each side of the screen: the grid of the chat's own text. */
 const EDGE_PAD = 2;
 

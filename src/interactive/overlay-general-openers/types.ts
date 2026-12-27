@@ -29,19 +29,15 @@ import type { ArtifactProviderDeps } from "../../session-control/view-artifacts.
 import type { BackgroundWork } from "../../tools/background-work.js";
 import type { JobOperations } from "../../tools/job-types.js";
 import type { CommandNotice } from "../command-fallbacks.js";
-import type { OpenContextOverlayOptions, openContextOverlay } from "../context-overlay.js";
+import type { OpenContextOverlayOptions } from "../context-overlay.js";
 import type { createDispatchBoardView } from "../dispatch-board.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import type { FleetPlanRuns } from "../fleet-plan-runs.js";
 import type { openMemoryOverlay } from "../memory-overlay.js";
-import type { showPancodeOverlayFrame } from "../overlay-frame.js";
 import type { OverlayTransitions } from "../overlay-transitions.js";
-import type { openContextResetOverlay } from "../overlays/context-reset.js";
 import type { openDecisionsOverlay } from "../overlays/decisions.js";
 import type { ThinkingLevelChoice } from "../overlays/thinking-level.js";
 import type { openTasksOverlay } from "../tasks-overlay.js";
-import type { openUsageOverlay } from "../usage-overlay.js";
-import type { openViewOverlay } from "../view/view-overlay.js";
 
 export interface OverlayGeneralOpenersDeps {
 	readTranscript?: ArtifactProviderDeps["readTranscript"];
@@ -97,14 +93,6 @@ export interface OverlayGeneralOpenersDeps {
 	dispatchBoard: ReturnType<typeof createDispatchBoardView>;
 	startDispatchBoardTicker: () => void;
 	closeOverlay: () => void;
-	showOverlayFrame?: typeof showPancodeOverlayFrame;
-	openUsageOverlay?: typeof openUsageOverlay;
-	openContextOverlay?: typeof openContextOverlay;
-	openContextResetOverlay?: typeof openContextResetOverlay;
-	openTasksOverlay?: typeof openTasksOverlay;
-	openDecisionsOverlay?: typeof openDecisionsOverlay;
-	openMemoryOverlay?: typeof openMemoryOverlay;
-	openViewOverlay?: typeof openViewOverlay;
 	/**
 	 * The steering queue the navigator works on, and the editor-side actions
 	 * only the application can perform. Absent, the navigator is unavailable.

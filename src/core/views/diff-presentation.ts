@@ -34,7 +34,7 @@ const DEFAULT_STANDARD_CONTEXT = 2;
 const PLAIN_MIN_HANGING_CONTENT = 12;
 const PLAIN_ELLIPSIS = "…";
 const PLAIN_WRAP_GLYPH = "↪";
-const PLAIN_NUMERIC_GUTTER_RE = /^([+\- ~])(\d+)$/u;
+const NUMERIC_GUTTER_RE = /^([+\- ~])(\d+)$/u;
 const PLAIN_ESC = "\u001B";
 const PLAIN_ANSI_ESCAPE_RE = new RegExp(
 	`${PLAIN_ESC}(?:\\[[0-?]*[ -/]*(?:[@-~]|$)|[\\]P^_X][^${PLAIN_ESC}\\u0007]*(?:\\u0007|${PLAIN_ESC}\\\\|$)|[ -/]*[0-~]?)`,
@@ -739,7 +739,8 @@ function truncatePlain(text: string, maxWidth: number): string {
 	return `${out}${PLAIN_ELLIPSIS}`;
 }
 
-function semanticSignPlain(kind: DiffViewRowKind): string {
+/** The mark a changed row carries; the other rows draw no gutter. */
+export function semanticSign(kind: DiffViewRowKind): string {
 	switch (kind) {
 		case "add":
 			return "+";
@@ -751,21 +752,21 @@ function semanticSignPlain(kind: DiffViewRowKind): string {
 			return "<-";
 		case "moved-in":
 			return "->";
-		case "elision":
-			return PLAIN_ELLIPSIS;
 		case "context":
 			return " ";
+		case "elision":
 		case "header":
 		case "notice":
 			return "";
 	}
 }
 
-function computeMaxGutterDigitsPlain(rows: readonly DiffViewRow[]): number {
+/** The widest line number in the rows' gutters; every gutter pads to it. */
+export function maxGutterDigits(rows: readonly DiffViewRow[]): number {
 	let maxDigits = 0;
 	for (const row of rows) {
 		if (row.gutter === undefined) continue;
-		const match = PLAIN_NUMERIC_GUTTER_RE.exec(row.gutter);
+		const match = NUMERIC_GUTTER_RE.exec(row.gutter);
 		if (match !== null) {
 			const digits = match[2]?.length ?? 0;
 			if (digits > maxDigits) maxDigits = digits;
@@ -774,15 +775,15 @@ function computeMaxGutterDigitsPlain(rows: readonly DiffViewRow[]): number {
 	return maxDigits;
 }
 
-function formatPlainGutter(row: DiffViewRow, maxDigits: number): string {
+export function formatGutter(row: DiffViewRow, maxDigits: number): string {
 	if (row.kind === "elision" || row.kind === "header") return "";
 	if (row.gutter === undefined) {
 		if (row.kind === "notice") return "";
-		const sign = semanticSignPlain(row.kind);
+		const sign = semanticSign(row.kind);
 		return sign.length > 0 ? `${sign} ` : "";
 	}
-	const sign = semanticSignPlain(row.kind);
-	const match = PLAIN_NUMERIC_GUTTER_RE.exec(row.gutter);
+	const sign = semanticSign(row.kind);
+	const match = NUMERIC_GUTTER_RE.exec(row.gutter);
 	if (match !== null) {
 		const digits = (match[2] ?? "").padStart(maxDigits, " ");
 		const effectiveSign = sign.length > 0 ? sign : (match[1] ?? " ");
@@ -791,7 +792,7 @@ function formatPlainGutter(row: DiffViewRow, maxDigits: number): string {
 	if (row.kind === "moved-out" || row.kind === "moved-in") {
 		return `${sign} `;
 	}
-	const raw = expandTabsPlain(row.gutter).trimEnd();
+	const raw = row.gutter.trimEnd();
 	return raw.length > 0 ? `${raw} ` : `${sign} `;
 }
 
@@ -913,7 +914,7 @@ function wrapPlainDiffRow(plainGutter: string, plainContent: string, kind: DiffV
 	if (gutterWidth === 0 || bounded - gutterWidth < PLAIN_MIN_HANGING_CONTENT) {
 		return wrapPlainText(`${plainGutter}${plainContent}`, bounded);
 	}
-	const hangSign = semanticSignPlain(kind);
+	const hangSign = semanticSign(kind);
 	const pad = Math.max(0, gutterWidth - plainDisplayWidth(hangSign) - plainDisplayWidth(PLAIN_WRAP_GLYPH) - 1);
 	const plainHang = `${hangSign}${" ".repeat(pad)}${PLAIN_WRAP_GLYPH} `;
 	const effectiveGutterWidth = Math.max(gutterWidth, plainDisplayWidth(plainHang));
@@ -971,10 +972,10 @@ export function renderDiffViewModelPlain(view: DiffViewModel, width: number): st
 		return out;
 	}
 
-	const maxDigits = computeMaxGutterDigitsPlain(view.rows);
+	const maxDigits = maxGutterDigits(view.rows);
 	const out: string[] = [];
 	for (const row of view.rows) {
-		const plainGutter = formatPlainGutter(row, maxDigits);
+		const plainGutter = formatGutter(row, maxDigits);
 		const plainContent = formatPlainRowContent(row);
 		out.push(...wrapPlainDiffRow(plainGutter, plainContent, row.kind, bounded));
 	}

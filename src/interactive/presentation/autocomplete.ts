@@ -17,10 +17,10 @@ import type { FileReferenceCompletionSource } from "../file-reference-completion
 import { createFileReferenceCompletionSource } from "../file-reference-completion.js";
 import { resolveThinkingCapability } from "../interactive-slash-runtime.js";
 import { mcpPromptArgumentSource, mcpReferenceSource } from "../mcp-completion.js";
-import type {
-	CompletionValue,
+import {
+	type CompletionValue,
 	createSlashCommandAutocompleteProvider,
-	PromptCommandTemplate,
+	type PromptCommandTemplate,
 } from "../slash-autocomplete.js";
 import { GLYPH } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
@@ -37,10 +37,8 @@ function runAge(settledAtMs: number | undefined): string {
 	return hours < 48 ? ` ${GLYPH.sep} ${hours}h ago` : ` ${GLYPH.sep} ${Math.round(hours / 24)}d ago`;
 }
 
-type AutocompleteProvider = ReturnType<typeof createSlashCommandAutocompleteProvider>;
-
 export function createPresentationAutocomplete(scope: PresentationScope) {
-	const { deps, factories, getCwd } = scope;
+	const { deps } = scope;
 	const { dispatchBoardStore } = scope.panelsStage;
 	const { notify } = scope.factsStage;
 	const { editor } = scope.editorStage;
@@ -71,14 +69,14 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				label: row.runId,
 				description: `${row.agentId} ${GLYPH.sep} ${row.status}${runAge(row.settledAtMs)}`,
 			}));
-	const autocomplete: AutocompleteProvider = factories.createAutocomplete({
+	const autocomplete = createSlashCommandAutocompleteProvider({
 		isTurnInFlight: () => deps.chat.turnInFlight(),
 		commandCounts: () => peekHarnessProfile().features,
 		// Completion runs per keystroke and only names templates, so it reads the
 		// committed plugin snapshot with the same short memo as skills and playbooks;
 		// submitting one verifies its tree first.
 		promptTemplates: () => {
-			const cwd = getCwd();
+			const cwd = process.cwd();
 			const now = Date.now();
 			let templates: ReadonlyArray<PromptCommandTemplate>;
 			if (promptCompletions?.cwd === cwd && now - promptCompletions.at < COMPLETION_CACHE_TTL_MS) {
@@ -150,7 +148,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 			// it skips the tree digest, and the short memo spares a large catalog a rescan
 			// per key. A skill added or reloaded shows within COMPLETION_CACHE_TTL_MS.
 			skills: async () => {
-				const cwd = getCwd();
+				const cwd = process.cwd();
 				const now = Date.now();
 				if (skillCompletions?.cwd === cwd && now - skillCompletions.at < COMPLETION_CACHE_TTL_MS)
 					return skillCompletions.items;
@@ -200,7 +198,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 			},
 			// Parses every playbook file, so it shares the skills memo's window.
 			playbooks: async () => {
-				const cwd = getCwd();
+				const cwd = process.cwd();
 				const now = Date.now();
 				if (playbookCompletions?.cwd === cwd && now - playbookCompletions.at < COMPLETION_CACHE_TTL_MS)
 					return playbookCompletions.items;
@@ -229,7 +227,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 			"shareable-runs": async () => runValues(true),
 			runs: async () => runValues(false),
 			paths: async ({ prefix, signal }) => {
-				const cwd = getCwd();
+				const cwd = process.cwd();
 				if (pathSource?.cwd !== cwd) pathSource = { cwd, source: createFileReferenceCompletionSource({ basePath: cwd }) };
 				const values = await pathSource.source({ query: prefix, signal });
 				return values.map((value) => {
@@ -242,7 +240,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 					return { id: value.id, value: path, label: path, description };
 				});
 			},
-			folders: async ({ prefix }) => homeMapFolderCompletions(deps.getSettings?.().context.homeMap, prefix, getCwd()),
+			folders: async ({ prefix }) => homeMapFolderCompletions(deps.getSettings?.().context.homeMap, prefix, process.cwd()),
 		},
 	});
 	editor.setAutocompleteProvider(autocomplete);

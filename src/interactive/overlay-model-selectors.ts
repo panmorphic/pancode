@@ -87,8 +87,6 @@ interface OverlayModelSelectorsDeps {
 	/** Settings → Advanced offers detected agents on the delegation.agents row. */
 	getInteropProposals?: () => ReadonlyArray<InteropProposal>;
 	openModelOverlay?: typeof openModelOverlay;
-	openJobCard?: typeof openJobCard;
-	openSettingsOverlay?: typeof openSettingsOverlay;
 	/** Settings' "Check setup" row: runs the doctor after settings closes. */
 	checkSetup?: () => void;
 	suspendTerminal?: <T>(run: () => T) => T;
@@ -152,8 +150,6 @@ function moveOutcomeClause(result: RouteMoveResult): string {
 
 export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): OverlayModelSelectors {
 	const openModel = deps.openModelOverlay ?? openModelOverlay;
-	const openCard = deps.openJobCard ?? openJobCard;
-	const openSettings = deps.openSettingsOverlay ?? openSettingsOverlay;
 	let settingsOverlayRefresh: (() => void) | null = null;
 
 	const warmCache = (): void => {
@@ -395,7 +391,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		const member = table.jobs.flatMap((job) => job.members).find((job) => job.id === ticked);
 		const jobs = member ? [member, ...table.jobs] : table.jobs;
 		const { fitOf } = pickerRowsForJobs(planSources(getSettings), jobs);
-		deps.transitions.handle = openCard(deps.tui, {
+		deps.transitions.handle = openJobCard(deps.tui, {
 			ref,
 			jobs,
 			ticked,
@@ -481,7 +477,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	const openSettingsOverlayState = (section?: SettingsSectionId, rowId?: SettingsCenterRowId): void => {
 		if (deps.transitions.state !== "closed" || !deps.getSettings || !deps.writeSettings) return;
 		deps.transitions.state = "settings";
-		const handle = openSettings(deps.tui, {
+		const handle = openSettingsOverlay(deps.tui, {
 			getSettings: deps.getSettings,
 			providers: deps.providers,
 			...(section ? { section } : {}),

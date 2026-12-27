@@ -7,12 +7,11 @@
 
 import { formatCount } from "../../core/format-time.js";
 import type { PickerMatchField } from "../../core/views/model-picker.js";
-import type { ConnectionHealthStatus } from "../../domains/providers/index.js";
+import { type ConnectionHealthStatus, getDistinctModelName } from "../../domains/providers/index.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { PancodeToken, TableCell, TableColumn } from "../theme/index.js";
 import { chip, fitIdentityLabel, GLYPH, padAnsi, pancodeTheme, tableRows } from "../theme/index.js";
 import type { ModelRow } from "./model-selector-model.js";
-import { getDistinctModelName } from "./model-selector-model.js";
 
 const MODEL_MIN_WIDTH = 14;
 /**

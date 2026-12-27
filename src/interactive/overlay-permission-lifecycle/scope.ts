@@ -19,7 +19,6 @@ import type {
 	PermissionWindowReader,
 	WorkerWindowReader,
 } from "../permission-overlay.js";
-import type { UnattendedTimers } from "../unattended-countdown.js";
 
 type PermissionToolRegistry = Pick<
 	ToolRegistry,
@@ -121,8 +120,6 @@ export interface OverlayPermissionLifecycleDeps {
 	 * Worker escalations keep their own `fleet.permissions.escalation.timeoutMs`.
 	 */
 	getUnattendedWindowMs?(): number;
-	/** Monotonic timers for the countdowns; tests inject a manual clock. */
-	unattendedTimers?: UnattendedTimers;
 	/** Drains the card's timer bar on every frame. */
 	motion?: MotionClock;
 	/** Host control check before local TUI keyboard approval/denial/stop commits. */

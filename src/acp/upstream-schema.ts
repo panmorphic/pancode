@@ -11,56 +11,6 @@ export const ACP_UPSTREAM_V1 = {
 	schemaSha256: "79fbeccc5cb5668259ee35ff7440ffd79eaf813742366ac06f707b98bbf789db",
 } as const;
 
-/** Methods a v1 agent serves (`session/resume` among them) and a v1 client serves, as upstream lists them. */
-export const ACP_V1_AGENT_METHODS = [
-	"initialize",
-	"authenticate",
-	"session/new",
-	"session/load",
-	"session/set_mode",
-	"session/set_config_option",
-	"session/prompt",
-	"session/cancel",
-	"session/list",
-	"session/delete",
-	"session/resume",
-	"session/close",
-	"logout",
-] as const;
-export const ACP_V1_CLIENT_METHODS = [
-	"session/request_permission",
-	"session/update",
-	"fs/write_text_file",
-	"fs/read_text_file",
-	"terminal/create",
-	"terminal/output",
-	"terminal/release",
-	"terminal/wait_for_exit",
-	"terminal/kill",
-	"elicitation/create",
-	"elicitation/complete",
-] as const;
-export const ACP_V1_SESSION_UPDATE_KINDS = [
-	"user_message_chunk",
-	"agent_message_chunk",
-	"agent_thought_chunk",
-	"tool_call",
-	"tool_call_update",
-	"plan",
-	"plan_update",
-	"plan_removed",
-	"available_commands_update",
-	"current_mode_update",
-	"config_option_update",
-	"session_info_update",
-	"usage_update",
-	"notice",
-	"compaction_update",
-	"compaction_summary_chunk",
-	"subagent_update",
-	"session_message",
-	"session_message_chunk",
-] as const;
 export const ACP_V1_TOOL_CALL_STATUSES = ["pending", "in_progress", "completed", "failed"] as const;
 
 const V1SessionConfigBoolean = Type.Object({ currentValue: Type.Boolean() });

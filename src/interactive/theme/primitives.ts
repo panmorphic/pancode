@@ -413,12 +413,6 @@ export function sectionRule(
 	});
 }
 
-/** A bold section label with an optional dim count, for a region that needs no rule. */
-export function sectionLabel(theme: PancodeTheme, label: string, count?: number | string): string {
-	const heading = theme.style("sectionHeading", label, { bold: true });
-	return count === undefined ? heading : `${heading} ${theme.fg("annotation", String(count))}`;
-}
-
 export interface TitleRowOptions {
 	/** Dim right-aligned metadata; dropped before the title is clipped. */
 	meta?: string;

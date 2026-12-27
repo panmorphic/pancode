@@ -9,6 +9,7 @@
  * tool arguments. The plain mode is used for replay and export.
  */
 import type { DiffViewModel, DiffViewRow, DiffViewRowKind, InlineSpan } from "../../core/views/diff-model.js";
+import { formatGutter, maxGutterDigits, semanticSign } from "../../core/views/diff-presentation.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { GLYPH, type PancodeTheme, pancodeTheme, type SemanticRole } from "../theme/index.js";
 import { type CodeInkCarry, type CodeInkSpan, codeInkLangForPath, codeInkSpans } from "./code-ink.js";
@@ -21,32 +22,9 @@ export interface DiffRenderOptions {
 /** Narrower than this, a hanging diff row would leave too little room for its content. */
 const MIN_HANGING_CONTENT = 12;
 const START_CARRY: CodeInkCarry = { kind: "none" };
-const NUMERIC_GUTTER_RE = /^([+\- ~])(\d+)$/u;
 
 function expandTabs(text: string): string {
 	return text.replace(/\t/gu, "   ");
-}
-
-function semanticSign(kind: DiffViewRowKind): string {
-	switch (kind) {
-		case "add":
-			return "+";
-		case "del":
-			return "-";
-		case "change":
-			return "~";
-		case "moved-out":
-			return "<-";
-		case "moved-in":
-			return "->";
-		case "elision":
-			return GLYPH.ellipsis;
-		case "context":
-			return " ";
-		case "header":
-		case "notice":
-			return "";
-	}
 }
 
 function gutterRole(kind: DiffViewRowKind): SemanticRole {
@@ -84,40 +62,6 @@ function defaultTextRole(kind: DiffViewRowKind): SemanticRole | undefined {
 		case "change":
 			return undefined;
 	}
-}
-
-function computeMaxGutterDigits(rows: readonly DiffViewRow[]): number {
-	let maxDigits = 0;
-	for (const row of rows) {
-		if (row.gutter === undefined) continue;
-		const match = NUMERIC_GUTTER_RE.exec(row.gutter);
-		if (match !== null) {
-			const digits = match[2]?.length ?? 0;
-			if (digits > maxDigits) maxDigits = digits;
-		}
-	}
-	return maxDigits;
-}
-
-function formatGutter(row: DiffViewRow, maxDigits: number): string {
-	if (row.kind === "elision" || row.kind === "header") return "";
-	if (row.gutter === undefined) {
-		if (row.kind === "notice") return "";
-		const sign = semanticSign(row.kind);
-		return sign.length > 0 ? `${sign} ` : "";
-	}
-	const sign = semanticSign(row.kind);
-	const match = NUMERIC_GUTTER_RE.exec(row.gutter);
-	if (match !== null) {
-		const digits = (match[2] ?? "").padStart(maxDigits, " ");
-		const effectiveSign = sign.length > 0 ? sign : (match[1] ?? " ");
-		return `${effectiveSign}${digits} `;
-	}
-	if (row.kind === "moved-out" || row.kind === "moved-in") {
-		return `${sign} `;
-	}
-	const raw = row.gutter.trimEnd();
-	return raw.length > 0 ? `${raw} ` : `${sign} `;
 }
 
 function styleGutter(gutter: string, kind: DiffViewRowKind, color: boolean, theme: PancodeTheme): string {
@@ -465,7 +409,7 @@ export function renderDiffViewModel(view: DiffViewModel, width: number, options:
 
 	if (view.rows.length === 0) return [];
 
-	const maxDigits = computeMaxGutterDigits(view.rows);
+	const maxDigits = maxGutterDigits(view.rows);
 	const codeLanguage =
 		view.kind === "code"
 			? (view.language ?? (view.filePath !== undefined ? codeInkLangForPath(view.filePath) : undefined))

@@ -121,7 +121,6 @@ export function createMainCountdowns(
 		if (!(windowMs > 0)) return;
 		const countdown = startUnattendedCountdown({
 			windowMs,
-			...(deps.unattendedTimers !== undefined ? { timers: deps.unattendedTimers } : {}),
 			...(deps.motion !== undefined ? { motion: deps.motion } : {}),
 			onExpire: () => expireUnattended(requestId),
 			onTick: () => {
