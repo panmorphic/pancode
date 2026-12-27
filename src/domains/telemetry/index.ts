@@ -25,12 +25,14 @@ export type {
 	TokenThroughputSnapshot,
 } from "./contract.js";
 export { publishGateDecision } from "./gate-publication.js";
+export type { FleetHostStateRecord } from "./machine-records.js";
 export { readTaskMemorySpendSummary } from "./memory-spend.js";
+export type { HealthWindow } from "./process-records.js";
 export { READ_MODEL_FOLD } from "./read-model/primitives.js";
 export { explain } from "./read-model.js";
 export { cacheReport } from "./read-model-cache.js";
-export { costReport, describePricedSpend, runCostReport } from "./read-model-cost.js";
-export { callsReport, sessionTelemetry } from "./read-model-reports.js";
+export { costReport, describePricedSpend, runAggregateModel, runCostReport } from "./read-model-cost.js";
+export { callsReport, runCallsReport, sessionTelemetry } from "./read-model-reports.js";
 export { type EnqueuedRun, runRowTelemetry, runTelemetry } from "./read-model-runs.js";
 export type { TaskMemorySpendSummary } from "./read-model-side-surfaces.js";
 export { runTimeline, timeline } from "./read-model-timeline.js";
@@ -62,7 +64,6 @@ export {
 } from "./share.js";
 export { packTelemetryArchive, type ShareArchiveEntry, unpackTelemetryArchive } from "./share-archive.js";
 export { carriesPath, isBuiltinRuntimeId, RUNTIME_VOCABULARY } from "./share-projection.js";
-export type { FleetHostStateRecord } from "./telemetry-source.js";
 export {
 	listRunTelemetryIds,
 	listRunTelemetrySources,

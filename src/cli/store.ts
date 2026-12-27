@@ -23,7 +23,9 @@ import { openStoreBackend, type StoreBackend } from "../domains/store/index.js";
 import { buildPutRecord, putHashObservation } from "../domains/store/provenance.js";
 import { printError, printOk } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
+import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as storeLeaves } from "./specs/store.js";
 
 /** A command run from a shell writes its records as `standalone`, whoever runs it. */
@@ -69,10 +71,10 @@ export function storeTags(cwd: string) {
 
 const CREDENTIAL_HELP = `
 Credentials for an s3 store (store.backend: s3):
-  pancode ${leafUsage(storeLeaves, "store login")}     read the secret key of store.s3.accessKeyId from a
+  pancode ${leafSpec(storeLeaves, "store login").usage}     read the secret key of store.s3.accessKeyId from a
                           prompt or stdin, check it against the bucket, and
                           keep it in PanCode's credential store
-  pancode ${leafUsage(storeLeaves, "store logout")}    remove the stored secret key
+  pancode ${leafSpec(storeLeaves, "store logout").usage}    remove the stored secret key
 `;
 
 /** `pancode store login`: check the secret key against the configured bucket, then store it. */
@@ -143,17 +145,30 @@ async function storeLogout(): Promise<number> {
 
 export async function runStoreCommand(argv: ReadonlyArray<string>): Promise<number> {
 	const cwd = process.cwd();
-	if (argv.includes("--help") || argv.includes("-h") || argv.length === 0) {
-		const stream = argv.length === 0 ? process.stderr : process.stdout;
-		stream.write(`${storeCliHelp("pancode store")}${CREDENTIAL_HELP}`);
-		return argv.length === 0 ? 2 : 0;
-	}
-	if (argv[0] === "login" || argv[0] === "logout") {
-		if (argv.length > 1) {
-			process.stderr.write(`usage: pancode store ${argv[0]}\n`);
-			return 2;
+	const help = `${storeCliHelp("pancode store")}${CREDENTIAL_HELP}`;
+	// `store locks break` is under `store locks`, so the longest path that fits is the command.
+	const spec = storeLeaves
+		.filter((leaf) => leaf.path.slice(1).every((word, at) => argv[at] === word))
+		.sort((a, b) => b.path.length - a.path.length)[0];
+	if (spec === undefined) {
+		if (helpRequested(argv)) {
+			process.stdout.write(help);
+			return 0;
 		}
-		return argv[0] === "login" ? storeLogin(cwd) : storeLogout();
+		if (argv.length === 0) process.stderr.write(help);
+		else {
+			const [json, message] = [argv.includes("--json"), `unknown store command '${argv[0]}'`];
+			writeCliFailure({ path: ["store"], slug: "unknown_command", message, json });
+		}
+		return 2;
 	}
-	return runStoreCli(argv, storeCliContext(cwd));
+	const command = readCommand(spec, argv.slice(spec.path.length - 1), help);
+	if (typeof command === "number") return command;
+	const [, verb, ...words] = spec.path;
+	if (verb === "login") return storeLogin(cwd);
+	if (verb === "logout") return storeLogout();
+	return runStoreCli(
+		{ verb, operands: [...words, ...command.positional].filter((word) => word !== undefined), flags: command.flags },
+		storeCliContext(cwd),
+	);
 }

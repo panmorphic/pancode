@@ -21,9 +21,8 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join } from "node:path";
-import { BIRTH_TOKEN_SOURCE_AVAILABLE, processAlive, processBirthToken } from "../../core/process-identity.js";
+import { isRealBirthToken, type OwnerIdentity, ownerIdentity, ownerState } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
@@ -34,12 +33,9 @@ interface PancodeLoadRecord {
 	loadedAt: string;
 }
 
-interface ModelLease {
+interface ModelLease extends OwnerIdentity {
 	id: string;
 	modelKey: string;
-	pid: number;
-	birthToken: string | null;
-	host: string;
 	at: string;
 }
 
@@ -49,8 +45,8 @@ interface OwnershipFile {
 	leases: ModelLease[];
 }
 
-/** Where a pid's birth token cannot be read, a lease this old no longer proves anything about pid reuse. */
-const SYNTHETIC_LEASE_MAX_AGE_MS = 6 * 60 * 60_000;
+/** A lease lasts one stream. One this old whose owner cannot be told from a reused pid, or not judged at all, holds nothing. */
+const UNPROVEN_LEASE_MAX_AGE_MS = 6 * 60 * 60_000;
 const LOCK_TIMEOUT_MS = 10_000;
 
 function ownershipPath(serverKey: string): string {
@@ -88,12 +84,11 @@ function isLease(value: unknown): value is ModelLease {
 
 /** Whether a lease's owner is still the process that took it. */
 function leaseHeld(lease: ModelLease, nowMs: number): boolean {
-	// A lease from another host is never adjudicated here: a local pid probe would inspect the wrong process.
-	if (lease.host !== hostname()) return true;
-	const current = processBirthToken(lease.pid);
-	if (current === null || current !== lease.birthToken) return false;
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE) return true;
-	return processAlive(lease.pid) && nowMs - Date.parse(lease.at) < SYNTHETIC_LEASE_MAX_AGE_MS;
+	const state = ownerState(lease);
+	if (state === "gone") return false;
+	return (
+		(state === "alive" && isRealBirthToken(lease.birthToken)) || nowMs - Date.parse(lease.at) < UNPROVEN_LEASE_MAX_AGE_MS
+	);
 }
 
 async function withOwnership<T>(serverKey: string, fn: (file: OwnershipFile) => T): Promise<T> {
@@ -162,11 +157,9 @@ export async function leasePancodeModel(serverKey: string, modelKey: string): Pr
 	await bestEffort(undefined, () =>
 		withOwnership(serverKey, (file) => {
 			file.leases.push({
+				...ownerIdentity(),
 				id,
 				modelKey,
-				pid: process.pid,
-				birthToken: processBirthToken(),
-				host: hostname(),
 				at: new Date().toISOString(),
 			});
 		}),

@@ -18,8 +18,7 @@ import type { FinalizingAttempt, VerifiedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { attendedMergeNeedsLandCard } from "./bundle-support.js";
 import { type ApplyIntentRecord, readApplyIntent, recordDeliveryLandingIntent } from "./delivery-return.js";
-import { type HomeDeliveryRecord, updateHomeDeliveryRecord } from "./delivery-state.js";
-import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
+import { updateHomeDeliveryRecord } from "./delivery-state.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { lifecycleMergeRoots } from "./envelope-stage.js";
 import { grade } from "./grading.js";
@@ -426,24 +425,14 @@ export async function landAttemptWorktree(
 			reportDispatchDiagnostic(`record delivery landing result ${attempt.envelope.id}`, intentErr);
 		}
 		try {
-			const checksState =
-				hostVerification?.status === "verified"
-					? ("passed" as const)
-					: hostVerification?.status === "rejected"
-						? ("failed" as const)
-						: ("not-run" as const);
-			updateHomeDeliveryRecord(sshDeliveryAfterLand.stateDir, attempt.envelope.id, (current) => {
-				const next: HomeDeliveryRecord = {
-					...current,
-					work: {
-						...current.work,
-						intentRef: "apply-intent.json",
-						state: finalWorkState,
-					},
-				};
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { checks: checksState });
-				return { ...next, status: snapshot };
-			});
+			updateHomeDeliveryRecord(sshDeliveryAfterLand.stateDir, attempt.envelope.id, (current) => ({
+				...current,
+				work: {
+					...current.work,
+					intentRef: "apply-intent.json",
+					state: finalWorkState,
+				},
+			}));
 		} catch (deliveryErr) {
 			reportDispatchDiagnostic(`sync delivery work state ${attempt.envelope.id}`, deliveryErr);
 		}

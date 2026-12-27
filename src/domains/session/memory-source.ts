@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { sha256Hex } from "../../core/hash.js";
 import type { ObservationSourceUnit } from "../memory/index.js";
 import type { SessionEntry } from "./entries.js";
 import { payloadObject, projectMessage } from "./message-projection.js";
 
-const digest = (value: unknown) => sha256Hex(JSON.stringify(value));
 const object = (value: unknown): Record<string, unknown> => payloadObject(value) ?? {};
 
 /**
@@ -28,7 +26,6 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 		const closed = complete && pending.size === 0 && calls.size === 1 && messages.length === refs.length;
 		units.push({
 			refs,
-			digest: digest(closed ? [refs, messages] : refs),
 			messages: closed ? messages : [],
 			toolCallIds: [...calls],
 			successfulResultRefs: successes,
@@ -47,23 +44,16 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 			continue;
 		}
 		if (entry.kind === "bashExecution" && entry.excludeFromContext) continue;
-		if (
-			entry.kind !== "message" &&
-			entry.kind !== "bashExecution" &&
-			entry.kind !== "branchSummary" &&
-			entry.kind !== "skillActivation"
-		)
-			continue;
+		if (entry.kind !== "message" && entry.kind !== "bashExecution" && entry.kind !== "skillActivation") continue;
 		if (entry.kind !== "message") {
-			// Skill and branch context is protected elsewhere and never observation-covered.
-			if (entry.kind === "skillActivation" || entry.kind === "branchSummary") complete = false;
+			// Skill context is protected elsewhere and never observation-covered.
+			if (entry.kind === "skillActivation") complete = false;
 			if (entry.kind === "bashExecution" && (entry.cancelled || entry.truncated)) complete = false;
 			refs.push(entry.turnId);
 			if (pending.size === 0) flush();
 			continue;
 		}
 		const projection = projectMessage(entry);
-		if (projection === null) continue;
 		const payload = object(entry.payload);
 		if (
 			(entry.role === "user" || entry.role === "assistant") &&
@@ -101,9 +91,4 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 	}
 	flush();
 	return units;
-}
-
-export function observationCheckpoint(entries: readonly SessionEntry[]): { id: string; digest: string } | null {
-	const entry = [...entries].reverse().find((entry) => entry.kind === "compactionSummary");
-	return entry?.kind === "compactionSummary" ? { id: entry.turnId, digest: digest(entry.summary) } : null;
 }

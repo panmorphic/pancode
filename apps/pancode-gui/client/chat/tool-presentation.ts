@@ -28,7 +28,6 @@ import {
 	diffPanel,
 	isDiffDocument,
 	type ProposalBaseline,
-	refusalResult,
 } from "./diff-model.js";
 import { type ChainStepStatus, readGateway, toolNameOf } from "./gateway-model.js";
 import type { OutputDetail } from "./output-detail-model.js";
@@ -128,13 +127,8 @@ export interface ToolPresentation {
 	readonly settled: boolean;
 	/** The time the engine measured for a settled call, or null before it settles or when unreported. */
 	readonly took: string | null;
+	/** The call broke or never ran, so its body is what it printed rather than a result. */
 	readonly failed: boolean;
-	/**
-	 * The call ended without breaking: it was not approved, it delegated a run that was stopped, or it was a verify in a
-	 * workspace that declares no check.
-	 * Its row reads that outcome in the neutral tone.
-	 */
-	readonly ended: boolean;
 	readonly facts: readonly ToolFact[];
 	/** A truthful sentence about a cap, a block or a skipped diff. Never model prose. */
 	readonly note: string | null;
@@ -341,17 +335,6 @@ export function readWire(item: Pick<TimelineItem, "rawInput" | "rawOutput">): To
 /* ------------------------------------------------------------ live output */
 
 /**
- * Whether the runtime settled this call at its approval gate. The sentence is the producer's own
- * (see refusalResult), so it holds for every tool, and it proves only that no approval arrived.
- */
-export function notApproved(
-	item: Pick<TimelineItem, "status">,
-	wire: Pick<ToolWire, "resultText" | "isError">,
-): boolean {
-	return (item.status === "failed" || wire.isError) && refusalResult(wire.resultText);
-}
-
-/**
  * Whether a `dispatch` call settled because its run was stopped, by the operator or with its turn.
  * The runtime reports the run's outcome in the result details (`src/tools/dispatch-output.ts`), spelt
  * `canceled`; the fleet event spells it `cancelled`, so both are accepted.
@@ -366,19 +349,13 @@ export function stoppedRun(
 	return (item.status === "failed" || wire.isError) && (outcome === "canceled" || outcome === "cancelled");
 }
 
-/**
- * Whether a `verify` call found no check declared or derivable in the workspace. Its result stays an error so it never
- * reads as a pass (`src/tools/verify/index.ts`), but nothing ran and nothing failed.
- */
-export function noChecksDeclared(name: string, wire: Pick<ToolWire, "details">): boolean {
-	return name === "verify" && wire.details?.noChecksDeclared === true;
-}
-
-/**
- * Spec 04's words for a call settled at its gate: "Rejected" when the operator pressed Reject, "Refused"
- * when the engine declined it without asking. Only the session's permissions can tell the two apart.
- */
-const declinedLabel = (decision: string | undefined): string => (decision === "rejected" ? "Denied" : "Refused");
+/** The row's word for a call that never ran. */
+const NOT_RUN_LABEL: Readonly<Record<NonNullable<TimelineItem["notRun"]>, string>> = {
+	denied: "Denied",
+	refused: "Refused",
+	output_limit: "Not run · output limit",
+	no_checks: "No checks declared",
+};
 
 interface DispatchTask {
 	readonly agent: string;
@@ -815,7 +792,7 @@ export interface PresentOptions {
 	readonly nowMs?: number;
 	/** When the call started, in ms. Only used to mark a long-running call. */
 	readonly startedAtMs?: number;
-	/** The operator's answer to this call's approval (`callDecisions`), which tells a Reject from a refusal. */
+	/** The state of this call's approval (`callDecisions`), which tells a held call from a running one. */
 	readonly decision?: string | undefined;
 	/** The file a whole-file write replaces, read before it lands, so the proposal counts real removals. */
 	readonly baseline?: ProposalBaseline;
@@ -900,8 +877,8 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 				);
 	const headline = truncateHeadline(presentable(rawHeadline, options.workspaceRoot)) || (fallback as string);
 	const settled = isSettledStatus(item.status);
-	const noChecks = noChecksDeclared(name, wire);
-	const failed = (item.status === "failed" || wire.isError) && !noChecks;
+	const { notRun } = item;
+	const failed = item.status === "failed" || wire.isError || notRun !== undefined;
 
 	const facts: ToolFact[] = [];
 	let note: string | null = null;
@@ -917,7 +894,7 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 				resultText: wire.resultText,
 				status: item.status,
 				isError: wire.isError,
-				decision: options.decision,
+				notRun,
 				baseline: options.baseline,
 			});
 			// The diff panel prints its own note and +/- counts. Repeating them as card facts said
@@ -988,19 +965,20 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 		facts.push({ label: "still running", value: formatDuration(elapsedSeconds * 1000), tone: "warn" });
 
 	const output = awaiting ? awaitingPane : outputPane(item, wire);
-	// A call that never got its approval did not break, so its row says that instead of echoing the
-	// last line of the refusal, which is an instruction to the model ("Do not retry the same call.").
-	const refused = notApproved(item, wire);
-	const stopped = stoppedRun(item, wire);
+	// A call that never ran did not break, so its row says why instead of echoing the last line of its
+	// result, which is an instruction to the model ("Do not retry the same call.").
+	const stopped = notRun === undefined && stoppedRun(item, wire);
 	// Use the same state for the word, shape and color. A stopped dispatch can report failure,
 	// an approval can hold an in-progress call, and a completed frame can contain an error.
 	const status = stopped ? "cancelled" : awaiting ? "escalated" : failed ? "failed" : item.status;
 	// A chain's output is the model's JSON digest of its steps; the step that
 	// failed says more than that digest's last line.
 	const excerpt =
-		failed && !refused && !stopped && (kind.body !== "chain" || steps.length === 0) ? failureExcerpt(output.text) : null;
+		failed && notRun === undefined && !stopped && (kind.body !== "chain" || steps.length === 0)
+			? failureExcerpt(output.text)
+			: null;
 	const digest =
-		refused || stopped || item.status === "unknown"
+		notRun !== undefined || stopped || item.status === "unknown"
 			? { text: null, tone: null }
 			: excerpt === null
 				? digestFor(kind.body, facts, diff, matches, settled)
@@ -1020,17 +998,12 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 		steps,
 		headline,
 		body: kind.body,
-		tone: refused || noChecks ? "neutral" : toneFor(status),
-		glyph: refused || noChecks ? "–" : statusGlyph(status),
-		statusLabel: refused
-			? declinedLabel(options.decision)
-			: noChecks
-				? "No checks declared"
-				: (STATUS_LABEL[status] ?? status),
+		tone: notRun !== undefined ? "neutral" : toneFor(status),
+		glyph: notRun !== undefined ? "–" : statusGlyph(status),
+		statusLabel: notRun !== undefined ? NOT_RUN_LABEL[notRun] : (STATUS_LABEL[status] ?? status),
 		settled,
 		took: settled && item.durationMs !== undefined ? formatDuration(item.durationMs) : null,
 		failed,
-		ended: refused || stopped || noChecks,
 		facts,
 		note,
 		locations: (item.locations ?? []).map((location) => ({

@@ -25,8 +25,7 @@ on without re-reading the transcript. It is the write side of
   be another agent, a person, or a later session without this ledger.
 - In PanCode, to keep going on the same task with less context, call
   `self_compact` with a `note_to_self`, alone, after outstanding tools settle,
-  and check `context(scope="budget")`. Recovering a paused handoff
-  (`/context recover <id> <reduce|deliver>`) is the operator's.
+  and check `context(scope="budget")`.
 - Everywhere else, the file is the handoff.
 
 Write it when a long session is ending, when context is about to be compacted

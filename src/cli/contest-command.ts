@@ -70,7 +70,7 @@ async function playInShell(request: PlayRequest): Promise<number> {
 		writeCliFailure({ path: [form], slug: "admission_refused", message, json });
 	} finally {
 		signals.dispose();
-		await host.stop({ exitCode: code });
+		await host.stop();
 	}
 	return code;
 }

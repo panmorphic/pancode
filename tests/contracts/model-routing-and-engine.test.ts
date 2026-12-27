@@ -77,8 +77,6 @@ import { modelIdStage } from "../../src/engine/apis/responses-model-id.js";
 import { transportStage } from "../../src/engine/apis/responses-transport.js";
 import { copyToSystemClipboard } from "../../src/engine/clipboard.js";
 import {
-	BRANCH_SUMMARY_PREFIX,
-	BRANCH_SUMMARY_SUFFIX,
 	bashExecutionToText,
 	COMPACTION_SUMMARY_PREFIX,
 	COMPACTION_SUMMARY_SUFFIX,
@@ -940,10 +938,7 @@ describe("engine utilities", () => {
 	});
 
 	test("summaries frame their payload and bash replay retains output, exit, cancellation and recovery metadata", () => {
-		for (const [prefix, suffix] of [
-			[COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX],
-			[BRANCH_SUMMARY_PREFIX, BRANCH_SUMMARY_SUFFIX],
-		])
+		for (const [prefix, suffix] of [[COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX]])
 			match(`${prefix}kept${suffix}`, /<summary>\nkept\n?<\/summary>$/u);
 		const message = {
 			role: "bashExecution" as const,

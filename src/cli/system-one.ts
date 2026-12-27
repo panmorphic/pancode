@@ -9,13 +9,14 @@ import {
 } from "../core/settings-layers.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
 import { printError } from "./argv.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { leaves as systemOneLeaves } from "./specs/systemone.js";
 
-const SYSTEM_ONE_HELP = `pancode ${leafUsage(systemOneLeaves, "systemone status")}
-pancode ${leafUsage(systemOneLeaves, "systemone use")}
-pancode ${leafUsage(systemOneLeaves, "systemone off")}
-pancode ${leafUsage(systemOneLeaves, "systemone check")}
+const SYSTEM_ONE_HELP = `pancode ${leafSpec(systemOneLeaves, "systemone status").usage}
+pancode ${leafSpec(systemOneLeaves, "systemone use").usage}
+pancode ${leafSpec(systemOneLeaves, "systemone off").usage}
+pancode ${leafSpec(systemOneLeaves, "systemone check").usage}
 
 System One is experimental and off until you set routes.decide to a target or
 ordered list of targets: a connection id (or connection/model), main, or off. From
@@ -35,57 +36,6 @@ Flags:
   --scope <scope>     user or project
   --live              required by check, because it sends a request
 `;
-
-interface ParsedArgs {
-	command?: string;
-	name?: string;
-	scope?: "user" | "project";
-	live?: boolean;
-	help: boolean;
-}
-
-function flagValue(argv: ReadonlyArray<string>, index: number, flag: string, what: string): string {
-	const value = argv[index + 1];
-	if (value === undefined || value.startsWith("-")) throw new Error(`${flag} requires ${what}`);
-	return value;
-}
-
-function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
-	const out: ParsedArgs = { help: false };
-	for (let i = 0; i < argv.length; i += 1) {
-		const arg = argv[i];
-		if (arg === undefined) continue;
-		if (out.command === undefined && !arg.startsWith("-")) {
-			out.command = arg;
-			continue;
-		}
-		if ((out.command === "use" || out.command === "check") && out.name === undefined && !arg.startsWith("-")) {
-			out.name = arg;
-			continue;
-		}
-		switch (arg) {
-			case "--help":
-			case "-h":
-				out.help = true;
-				break;
-			case "--live":
-				out.live = true;
-				break;
-			case "--scope": {
-				const scope = flagValue(argv, i, arg, "user or project");
-				if (scope === "task" || scope === "session")
-					throw new Error(`${scope} scope is gone: run --systemone sets one run`);
-				if (scope !== "user" && scope !== "project") throw new Error(`--scope expects user or project, got ${scope}`);
-				out.scope = scope;
-				i += 1;
-				break;
-			}
-			default:
-				throw new Error(arg.startsWith("-") ? `unknown flag: ${arg}` : `unexpected argument: ${arg}`);
-		}
-	}
-	return out;
-}
 
 async function runStatus(): Promise<number> {
 	const { settings } = readStrictLayeredSettings(process.cwd());
@@ -221,37 +171,25 @@ async function runCheck(name: string): Promise<number> {
 }
 
 export async function runSystemOneCommand(argv: ReadonlyArray<string>): Promise<number> {
-	let parsed: ParsedArgs;
+	const [verb, ...rest] = argv;
+	const spec = systemOneLeaves.find((leaf) => leaf.path[1] === verb);
+	if (spec === undefined) {
+		if (helpRequested(argv)) {
+			process.stdout.write(SYSTEM_ONE_HELP);
+			return 0;
+		}
+		if (verb !== undefined) printError(`unknown systemone command: ${verb}`);
+		process.stderr.write(SYSTEM_ONE_HELP);
+		return 2;
+	}
+	const command = readCommand(spec, rest, SYSTEM_ONE_HELP);
+	if (typeof command === "number") return command;
+	const [name = ""] = command.positional;
+	const scope = "scope" in command.flags ? (command.flags.scope ?? "user") : "user";
 	try {
-		parsed = parseArgs(argv);
-	} catch (error) {
-		printError(error instanceof Error ? error.message : String(error));
-		process.stderr.write(SYSTEM_ONE_HELP);
-		return 2;
-	}
-	if (parsed.help) {
-		process.stdout.write(SYSTEM_ONE_HELP);
-		return 0;
-	}
-	const known = ["status", "use", "off", "check"];
-	if (parsed.command === undefined || !known.includes(parsed.command)) {
-		if (parsed.command !== undefined) printError(`unknown systemone command: ${parsed.command}`);
-		process.stderr.write(SYSTEM_ONE_HELP);
-		return 2;
-	}
-	if ((parsed.command === "use" || parsed.command === "check") && parsed.name === undefined) {
-		printError(parsed.command === "use" ? "use requires a route" : "check requires an engine");
-		process.stderr.write(SYSTEM_ONE_HELP);
-		return 2;
-	}
-	if (parsed.command === "check" && parsed.live !== true) {
-		printError("check sends a request, so it requires --live");
-		return 2;
-	}
-	try {
-		if (parsed.command === "use") return await runUse(parsed.name as string, parsed.scope ?? "user");
-		if (parsed.command === "off") return await runUse("off", parsed.scope ?? "user");
-		if (parsed.command === "check") return await runCheck(parsed.name as string);
+		if (verb === "use") return await runUse(name, scope);
+		if (verb === "off") return await runUse("off", scope);
+		if (verb === "check") return await runCheck(name);
 		return await runStatus();
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));

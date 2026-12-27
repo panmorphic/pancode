@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
-import { hostname } from "node:os";
-import { processBirthToken, processIdentityAlive } from "../../core/process-identity.js";
 import {
 	tryWithStateFileLockSync,
 	withStateFileLockSection,
@@ -33,7 +31,14 @@ import {
 	withAdmissionLockSync,
 	writeCapacityStateUnsafe,
 } from "./capacity-lease.js";
-import { leaseInstant, leaseLapsed } from "./lease-clock.js";
+import {
+	type LeaseOwner,
+	leaseInstant,
+	leaseLapsed,
+	leaseOwner,
+	leaseOwnerState,
+	sameLeaseOwner,
+} from "./lease-clock.js";
 
 /** The last plans to settle are kept, so a late member of one still learns how it ended; they hold no capacity. */
 const MAX_SETTLED_RESERVATIONS = 64;
@@ -75,14 +80,9 @@ export interface ReservationMember extends ReservationPlanTask {
 	rolledBackBeforeStart?: true;
 }
 
-export interface DispatchReservationRecord {
+/** The {@link LeaseOwner} is the process that owns execution; startup cleanup preserves live sibling processes. */
+export interface DispatchReservationRecord extends LeaseOwner {
 	ownerId: string;
-	/** Process that owns execution; startup cleanup preserves live sibling processes. */
-	ownerPid: number;
-	/** Owner host. */
-	host: string;
-	/** Owner birth token; absent where the platform has no birth-token source. */
-	processBirthToken?: string;
 	topology: ReservationTopology;
 	status: ReservationStatus;
 	createdAt: string;
@@ -341,12 +341,9 @@ export function createDispatchReservation(input: {
 			);
 		}
 		const createdAt = leaseInstant(nowMs);
-		const birthToken = processBirthToken();
 		const record: DispatchReservationRecord = {
 			ownerId: `plan-${nowMs.toString(36)}-${randomBytes(6).toString("hex")}`,
-			ownerPid: process.pid,
-			host: hostname(),
-			...(birthToken !== null ? { processBirthToken: birthToken } : {}),
+			...leaseOwner(),
 			topology: input.topology,
 			status: "active",
 			createdAt,
@@ -659,15 +656,6 @@ export function rollbackUnconsumedDispatchReservation(
 	return rollbackDispatchReservation(ownerId, nowMs);
 }
 
-/** True or false for an owner on this host, null for one on another host. */
-function reservationOwnerAlive(record: DispatchReservationRecord): boolean | null {
-	return processIdentityAlive({
-		host: record.host,
-		pid: record.ownerPid,
-		birthToken: record.processBirthToken ?? null,
-	});
-}
-
 function expireRecord(record: DispatchReservationRecord, settledAt: string): void {
 	for (const member of record.members) {
 		if (member.status === "released") continue;
@@ -686,16 +674,15 @@ function expireRecords(
 	const settledAt = leaseInstant(nowMs);
 	for (const record of records) {
 		if (record.status !== "active") continue;
-		const alive = reservationOwnerAlive(record);
-		// On a shared state dir a local pid probe would inspect the wrong process, so neither it nor the
-		// startup sweep may judge another host's plan; only its expiry past the skew tolerance does. The owner
-		// pushes the expiry out as it consumes members and on every heartbeat of a running member's lease, so only
-		// a lost host's plan lapses.
-		if (alive === null) {
+		const state = leaseOwnerState(record);
+		// The startup sweep may not judge another host's plan, or one from a container not visible here; only its
+		// expiry past the skew tolerance does. The owner pushes the expiry out as it consumes members and on every
+		// heartbeat of a running member's lease, so only a lost owner's plan lapses.
+		if (state === "unknown") {
 			if (!leaseLapsed(record.expiresAt, nowMs, true)) continue;
 		} else if (
 			// A healthy collective may outlive its planning estimate. Reclaim only orphaned owners.
-			(alive && !(startup && record.ownerPid === process.pid)) ||
+			(state === "alive" && !(startup && record.ownerPid === process.pid)) ||
 			(!startup && !leaseLapsed(record.expiresAt, nowMs, false))
 		)
 			continue;
@@ -713,17 +700,12 @@ function expireRecords(
 export function expireDispatchReservationsOwnedBy(owner: { host: string; pid: number; birth: string | null }): number {
 	return withStateFileLockSync(capacityStateLockPath(), () => {
 		if (owner.birth === null) return 0;
+		const dead = { host: owner.host, ownerPid: owner.pid, processBirthToken: owner.birth };
 		const records = readStore();
 		const settledAt = leaseInstant(Date.now());
 		let expired = 0;
 		for (const record of records) {
-			if (
-				record.status !== "active" ||
-				record.host !== owner.host ||
-				record.ownerPid !== owner.pid ||
-				record.processBirthToken !== owner.birth
-			)
-				continue;
+			if (record.status !== "active" || !sameLeaseOwner(record, dead)) continue;
 			expireRecord(record, settledAt);
 			expired += 1;
 		}

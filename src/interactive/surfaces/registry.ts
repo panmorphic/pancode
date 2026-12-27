@@ -62,7 +62,7 @@ export interface WorkspaceSurfaces {
 	rail(width: number): string | null;
 	/** One footer line naming the workspace, its footer region and how to leave. */
 	footerLine(width: number): string | null;
-	/** Status facts of the extensions that draw no band, for footer row 2 and the Alt+U deck. */
+	/** Status facts of the extensions that draw no band, for the closed footer. */
 	statusFacts(): ReadonlyArray<ExtensionFact>;
 	/** The active workspace's leader entries: its declared keys, then how to leave. */
 	leaderTargets(): Array<{ key: string; label: string; run: () => void }>;
@@ -351,9 +351,7 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 			// repeating it here only crowds out the extensions that have no band.
 			const facts = deps.model.ids().flatMap((id) => {
 				const entry = deps.model.entry(id);
-				return entry?.status && !entry.band
-					? [{ id, owner: extensionOwnerLabel(id), text: entry.status.text, tone: entry.status.tone ?? "neutral" }]
-					: [];
+				return entry?.status && !entry.band ? [{ id, owner: extensionOwnerLabel(id), text: entry.status.text }] : [];
 			});
 			factsMemo = { version: deps.model.version, facts };
 			return facts;

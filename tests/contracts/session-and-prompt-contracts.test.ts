@@ -42,6 +42,7 @@ describe("session prompt", () => {
 			operatingContract: "operating.contract",
 			safety: "safety.default",
 			sessionInputs: {
+				promptProfile: "v2",
 				provider: "copilot",
 				model: "gpt-6-luna",
 				contextWindow: 128_000,

@@ -27,12 +27,13 @@ import {
 	parsePortableSettingsExport,
 	resolveBundledPresetPath,
 	type SafetyLoosening,
-	type TextSink,
 } from "./config-portable.js";
 import { confirmAction } from "./lib/confirm.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { jsonDocument, type TextSink, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { CONFIG_IMPORT_HELP, leaves } from "./specs/config.js";
 
 const IMPORT_PATH = ["config", "import"] as const;
 
@@ -76,18 +77,16 @@ export async function runConfigImportCommand(
 ): Promise<number> {
 	const stdout = options.stdout ?? process.stdout;
 	const stderr = options.stderr ?? process.stderr;
-	const jsonAsked = args.includes("--json");
+	const command = readCommand(leafSpec(leaves, "config import"), args, CONFIG_IMPORT_HELP, { stdout, stderr });
+	if (typeof command === "number") return command;
+	const json = command.flags.json === true;
 	const fail = (slug: ErrorSlug, message: string, code: number): number => {
-		writeCliFailure({ path: IMPORT_PATH, slug, message, json: jsonAsked }, { stdout, stderr });
+		writeCliFailure({ path: IMPORT_PATH, slug, message, json }, { stdout, stderr });
 		return code;
 	};
-	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
-	if (!parsed.ok) return fail(parsed.slug, parsed.message, EXIT_CODES.notStarted);
-	if (parsed.positional.length !== 1) return fail("usage", "expects one <file-or-preset>", EXIT_CODES.notStarted);
-
 	let source: { label: string; rawText: string };
 	try {
-		const resolved = resolveImportSource(parsed.positional[0] as string, options.cwd ?? process.cwd());
+		const resolved = resolveImportSource(command.positional[0], options.cwd ?? process.cwd());
 		if ("notFound" in resolved) return fail("not_found", resolved.notFound, EXIT_CODES.failed);
 		source = resolved;
 	} catch (error) {
@@ -125,7 +124,6 @@ export async function runConfigImportCommand(
 		return fail("usage", `imported settings are invalid: ${describeSettingsError(error)}`, EXIT_CODES.notStarted);
 	}
 
-	const json = parsed.flags.json === true;
 	const userSettingsFile = settingsPath();
 	const emitOutcome = (applied: boolean, text: string): number => {
 		if (json) {

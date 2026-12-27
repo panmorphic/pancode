@@ -3,12 +3,11 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { createStdioServerTransport } from "../acp/transport.js";
-import { parseDuration } from "../core/duration.js";
-import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
-import type { StartupAttach } from "../entry/boot-options.js";
-import { parseAttachFlag, printError } from "./argv.js";
+import { printError } from "./argv.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { restoreStdout, takeOverStdout, writeRawStdout } from "./output-guard.js";
 import { leaves as acpLeaves, spec as acpSpec } from "./specs/acp.js";
 
@@ -48,91 +47,17 @@ ACP frontends spawn this command; it is not meant to be run by hand. In the
 terminal, delegation runs through /hub agents, /run and the dispatch board.
 `;
 
-interface AcpFlags {
-	attach?: StartupAttach;
-	cwd?: string;
-	permissionTimeoutMs?: number;
-	autonomyCeiling?: "default" | "yolo";
-	toolLimits?: SessionToolLimits;
-	readOnly?: true;
-	guardian?: true;
-	grantFile?: string;
-}
-
-/** Parsed flags, or the message explaining why the invocation is not usable. */
-function parseAcpFlags(args: ReadonlyArray<string>): AcpFlags | string {
-	const flags: AcpFlags = {};
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		const value = args[index + 1];
-		const admission = parseAttachFlag(args, index, flags.attach);
-		if (admission) {
-			if ("error" in admission) return admission.error;
-			flags.attach = admission.value;
-			index = admission.index;
-			continue;
-		}
-		if (arg === "--cwd") {
-			if (value === undefined) return "--cwd needs a directory";
-			flags.cwd = path.resolve(value);
-			index += 1;
-			continue;
-		}
-		if (arg === "--permission-timeout") {
-			if (value === undefined) return "--permission-timeout requires a duration";
-			const parsed = parseDuration(value, { bareUnit: "ms" });
-			if (!parsed.ok) return `--permission-timeout: ${parsed.message}`;
-			if (parsed.ms > MAX_TIMER_DELAY_MS) {
-				return `--permission-timeout must be at most ${MAX_TIMER_DELAY_MS}ms`;
-			}
-			flags.permissionTimeoutMs = parsed.ms;
-			index += 1;
-			continue;
-		}
-		if (arg === "--autonomy") {
-			if (value !== "default" && value !== "yolo") return "--autonomy needs default or yolo";
-			flags.autonomyCeiling = value;
-			index += 1;
-			continue;
-		}
-		if (arg === "--read-only") {
-			flags.readOnly = true;
-			continue;
-		}
-		if (arg === "--guardian") {
-			flags.guardian = true;
-			continue;
-		}
-		if (arg === "--grant-file") {
-			if (value === undefined) return "--grant-file needs a path";
-			flags.grantFile = path.resolve(value);
-			index += 1;
-			continue;
-		}
-		if (arg === "--allow-tools" || arg === "--delegate-tools" || arg === "--deny-tools") {
-			if (value === undefined) return `${arg} needs comma-separated capability names, or none`;
-			const names = parseToolLimitList(arg, value);
-			if ("error" in names) return names.error;
-			flags.toolLimits = {
-				...flags.toolLimits,
-				...toolLimitConstraints(arg, names),
-			};
-			const conflict = toolLimitConflict(flags.toolLimits);
-			if (conflict !== undefined) return conflict;
-			index += 1;
-			continue;
-		}
-		return `unknown pancode acp option: ${arg ?? ""}`;
+/** The session's tool limits from the three `--*-tools` flags, or why they do not work. */
+function acpToolLimits(flags: CommandFlags<typeof acpSpec>): SessionToolLimits | string | undefined {
+	let limits: SessionToolLimits | undefined;
+	for (const name of ["allow-tools", "delegate-tools", "deny-tools"] as const) {
+		const value = flags[name];
+		if (value === undefined) continue;
+		const names = parseToolLimitList(`--${name}`, value);
+		if ("error" in names) return names.error;
+		limits = { ...limits, ...toolLimitConstraints(`--${name}`, names) };
 	}
-	return flags;
-}
-
-/** Why a `--guardian` or `--grant-file` invocation is not usable, or null. */
-function guardianFlagError(flags: AcpFlags, otherOptions: number): string | null {
-	const { guardian, grantFile, cwd: _cwd, ...others } = flags;
-	if (guardian === undefined) return grantFile === undefined ? null : "--grant-file applies only with --guardian";
-	if (grantFile === undefined) return "--guardian needs --grant-file PATH";
-	return Object.keys(others).length + otherOptions === 0 ? null : "--guardian takes only --cwd and --grant-file";
+	return limits === undefined ? undefined : (toolLimitConflict(limits) ?? limits);
 }
 
 /**
@@ -141,11 +66,16 @@ function guardianFlagError(flags: AcpFlags, otherOptions: number): string | null
  * reports the physical path after chdir, so a session request carrying the same
  * string the process was launched with used to be refused as a different
  * workspace. One canonical form on both sides removes that class of mismatch.
- * Throws when the path cannot be resolved, which the caller reports as an
- * unusable `--cwd`.
+ * False when the path cannot be entered, which is already reported.
  */
-function resolveAcpCwd(value: string): string {
-	return realpathSync(path.resolve(value));
+function enterAcpCwd(value: string): boolean {
+	try {
+		process.chdir(realpathSync(path.resolve(value)));
+		return true;
+	} catch {
+		printError(`--cwd is not a directory this process can enter: ${path.resolve(value)}`);
+		return false;
+	}
 }
 
 export async function runAcpCommand(
@@ -158,39 +88,30 @@ export async function runAcpCommand(
 		skillPaths?: ReadonlyArray<string>;
 	} = {},
 ): Promise<number> {
-	const terminalAuth = args.at(-2) === "auth" && args.at(-1) === "login";
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
+	if (args[0] === "auth" && args[1] === "login") {
+		const login = readCommand(leafSpec(acpLeaves, "acp auth login"), args.slice(2), HELP);
+		if (typeof login === "number") return login;
+		const { cwd } = login.flags;
+		if (cwd !== undefined && !enterAcpCwd(cwd)) return 2;
+		return (await import("./configure.js")).runConfigureCommand(["--quick"]);
 	}
-	const flags = parseAcpFlags(terminalAuth ? args.slice(0, -2) : args);
-	if (typeof flags === "string") {
-		printError(flags);
-		process.stderr.write(HELP);
-		return 2;
-	}
-	const guardianError = guardianFlagError(flags, Object.keys(options).length + (terminalAuth ? 1 : 0));
-	if (guardianError !== null) {
-		printError(guardianError);
-		return 2;
-	}
-	if (terminalAuth && flags.attach !== undefined) {
-		printError("--attach requires an ACP session, not auth login");
-		return 2;
+	const command = readCommand(acpSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { flags } = command;
+	const toolLimits = acpToolLimits(flags);
+	if (typeof toolLimits === "string") return command.usageError(toolLimits);
+	if (flags.guardian && flags["grant-file"] === undefined) return command.usageError("--guardian needs --grant-file");
+	if (flags.guardian && Object.keys(options).length > 0) {
+		return command.usageError("--guardian takes only --cwd and --grant-file");
 	}
 	// An explicit root is entered here and pinned on the front. Without one, the
 	// open transport selects the root at the first workspace request before any
 	// project graph loads. The guardian does not enter its root: failing here would
 	// tell a missing repository from one it was not granted (#103).
-	if (flags.cwd !== undefined && !flags.guardian) {
-		try {
-			process.chdir(resolveAcpCwd(flags.cwd));
-		} catch {
-			printError(`--cwd is not a directory this process can enter: ${flags.cwd}`);
-			return 2;
-		}
-	}
-	if (terminalAuth) return (await import("./configure.js")).runConfigureCommand(["--quick"]);
+	const cwd = flags.cwd === undefined ? undefined : path.resolve(flags.cwd);
+	if (cwd !== undefined && !flags.guardian && !enterAcpCwd(cwd)) return 2;
+	const permissionTimeoutMs = flags["permission-timeout"];
+	const readOnly = flags["read-only"] === true;
 	takeOverStdout();
 	try {
 		// Both launch forms serve through the deferred front, so initialize is
@@ -205,10 +126,14 @@ export async function runAcpCommand(
 		});
 		process.stdin.pause();
 		try {
-			if (flags.grantFile !== undefined) {
+			if (flags["grant-file"] !== undefined) {
 				const { loadGuardianAcpServer } = await import("../acp/server-handshake.js");
 				const { serveGuardianAcp } = await loadGuardianAcpServer();
-				const serving = serveGuardianAcp({ transport, cwd: flags.cwd ?? launchCwd, grantFile: flags.grantFile });
+				const serving = serveGuardianAcp({
+					transport,
+					cwd: cwd ?? launchCwd,
+					grantFile: path.resolve(flags["grant-file"]),
+				});
 				process.stdin.resume();
 				const granted = await serving;
 				// A client that keeps its end open would otherwise hold a refused process alive.
@@ -251,7 +176,7 @@ export async function runAcpCommand(
 				interviews: true,
 				elicitation: true,
 				workerPermissions: true,
-				...(flags.permissionTimeoutMs === undefined ? {} : { pinnedTimeoutMs: flags.permissionTimeoutMs }),
+				...(permissionTimeoutMs === undefined ? {} : { pinnedTimeoutMs: permissionTimeoutMs }),
 				shell: true,
 				queueEdit: true,
 				telemetry: true,
@@ -262,7 +187,7 @@ export async function runAcpCommand(
 				transport,
 				handshake,
 				launchCwd,
-				...(flags.cwd !== undefined ? { pinned: true } : {}),
+				...(cwd !== undefined ? { pinned: true } : {}),
 				diagnostic: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
 				boot: async (_cwd, ready) => {
 					const { runPancodeCommand } = await import("./pancode.js");
@@ -272,17 +197,17 @@ export async function runAcpCommand(
 						...(options.noSkills ? { noSkills: true } : {}),
 						...(options.noMcp ? { noMcp: true } : {}),
 						...(options.skillPaths && options.skillPaths.length > 0 ? { skillPaths: options.skillPaths } : {}),
-						...(flags.toolLimits === undefined && !flags.readOnly
+						...(toolLimits === undefined && !readOnly
 							? {}
-							: { toolLimits: { ...flags.toolLimits, ...(flags.readOnly ? { readOnly: true as const } : {}) } }),
+							: { toolLimits: { ...toolLimits, ...(readOnly ? { readOnly: true as const } : {}) } }),
 						...(flags.attach !== undefined ? { attach: flags.attach } : {}),
 						acp: {
 							transport,
 							handshake,
 							onReady: ready,
 							deferDispatchEngine: true,
-							...(flags.permissionTimeoutMs === undefined ? {} : { permissionTimeoutMs: flags.permissionTimeoutMs }),
-							...(flags.autonomyCeiling === undefined ? {} : { autonomyCeiling: flags.autonomyCeiling }),
+							...(permissionTimeoutMs === undefined ? {} : { permissionTimeoutMs }),
+							...(flags.autonomy === undefined ? {} : { autonomyCeiling: flags.autonomy }),
 						},
 					});
 				},

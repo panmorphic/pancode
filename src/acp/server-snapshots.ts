@@ -7,7 +7,7 @@
 
 import { pancodeStateDir } from "../core/xdg.js";
 import type { RewindKept, RewindRef } from "../domains/workspace-snapshots/index.js";
-import { createWorkspaceSnapshots } from "../domains/workspace-snapshots/index.js";
+import type { RewindSession } from "../session-control/rewind-session.js";
 import { AcpRequestError } from "./errors.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
@@ -15,9 +15,15 @@ import { ACP_SNAPSHOT_PATH_LIST_MAX } from "./types-session.js";
 
 // Workspace snapshots: the files the engine saved before it changed them, listed, previewed and restored as the
 // terminal's /rewind does. The store is keyed by the session id and the bound workspace, as the orchestrator keys it.
-export const snapshotStore = (options: PancodeAcpServerOptions, bound: AcpServerSession) => {
+export const rewindSession = (options: PancodeAcpServerOptions, bound: AcpServerSession): RewindSession => {
 	if (options.session === undefined) throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
-	return createWorkspaceSnapshots({ stateDir: pancodeStateDir(), sessionId: bound.id, cwd: bound.cwd });
+	return {
+		stateDir: pancodeStateDir(),
+		sessionId: bound.id,
+		parentSessionId: options.session.current()?.parentSessionId,
+		cwd: bound.cwd,
+		jobs: options.commands?.jobs?.() ?? [],
+	};
 };
 
 export const snapshotN = (value: unknown): number => {

@@ -303,9 +303,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 	// the dispatch stop's own allowance for its async durable writes (#428).
 	termination.onPersist(
 		(signal) => {
-			// The coordinator's status is set before any hook runs (130 on SIGINT, 143 on SIGTERM); process.exited
-			// records it (#434).
-			result.getContract("telemetry")?.setExitStatus?.(termination.getExitCode());
 			return result.stop(signal);
 		},
 		{

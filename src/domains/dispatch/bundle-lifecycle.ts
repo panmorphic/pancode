@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { formatRouteTarget, type RouteResolution } from "../../core/routes.js";
 import { workerBudgetFromEnvelope } from "../../core/run-budget-envelope.js";
@@ -409,6 +410,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			hasCanonicalContext && recipe.skills !== undefined && recipe.skills.length > 0 && req.noSkills !== true;
 		const sister = resolveSisterRepositoryContext(cwd, readOnly, req, emittedSisterNotices, context.bus);
 		const compiledWorkerPrompt = await prompts.compileWorkerPrompt({
+			promptProfile: (settings ?? DEFAULT_SETTINGS).prompts.profile,
 			// The handbook trust pins only the handbook files, so another repository's
 			// `.pancode/rules` and project profile never enter, trusted or not.
 			...(sister !== null ? { projectCustomization: "operator-only" as const } : {}),

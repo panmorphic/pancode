@@ -5,31 +5,26 @@ import { resolve } from "node:path";
 import type { PancodeSettings, updateSettings } from "../core/config.js";
 import { semanticEmbedTarget } from "../core/config.js";
 import type { SemanticModality } from "../core/defaults.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { detachRouteLayers } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SEMANTIC_MODALITIES } from "../core/settings-schema.js";
 import { SEMANTIC_SOURCE_KINDS, type SemanticSourceKind } from "../domains/semantic/types.js";
-import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
-import { helpRequested, leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
+import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as semanticLeaves } from "./specs/semantic.js";
 
-/** Look up one leaf's synopsis and strip the trailing `[--json]` that SEMANTIC_HELP factors into its footer note. */
-function semanticHelpLine(path: string): string {
-	return `pancode ${leafUsage(semanticLeaves, path).replace(/ \[--json\]$/u, "")}`;
-}
-
-const SEMANTIC_HELP = `pancode semantic configure --connection <id> --model <id> --asset-identity <identity>
-                            [--projector-identity <identity>] [--profile <id>] [--modality text|image|audio|mixed ...]
-                            [--qualify] [--background]
-${semanticHelpLine("semantic inbox add")}
-${semanticHelpLine("semantic inbox list")}
-${semanticHelpLine("semantic inbox remove")}
-${semanticHelpLine("semantic inbox preview")}
-${semanticHelpLine("semantic refresh")}
-${semanticHelpLine("semantic reembed")}
-pancode semantic search <query> [--limit <1..20>] [filters]
-${semanticHelpLine("semantic status")}
-${semanticHelpLine("semantic qualify")}
+const SEMANTIC_HELP = `pancode ${leafSpec(semanticLeaves, "semantic configure").usage}
+pancode ${leafSpec(semanticLeaves, "semantic inbox add").usage}
+pancode ${leafSpec(semanticLeaves, "semantic inbox list").usage}
+pancode ${leafSpec(semanticLeaves, "semantic inbox remove").usage}
+pancode ${leafSpec(semanticLeaves, "semantic inbox preview").usage}
+pancode ${leafSpec(semanticLeaves, "semantic refresh").usage}
+pancode ${leafSpec(semanticLeaves, "semantic reembed").usage}
+pancode ${leafSpec(semanticLeaves, "semantic search").usage}
+pancode ${leafSpec(semanticLeaves, "semantic status").usage}
+pancode ${leafSpec(semanticLeaves, "semantic qualify").usage}
 
 Opt-in semantic indexing beta. Configure pins an explicit connection, model and asset
 identity. Prefer sha256:<hash> for the GGUF/checkpoint and multimodal projector.
@@ -90,177 +85,126 @@ interface SemanticCliContext {
 	signal: AbortSignal;
 }
 type SemanticCliExecutor = (request: SemanticCliRequest, context: SemanticCliContext) => Promise<unknown>;
-interface Dependencies {
-	execute?: SemanticCliExecutor;
-	loadContext?: () => Promise<Omit<SemanticCliContext, "signal">>;
-	writeOut?: (text: string) => void;
-	writeError?: (text: string) => void;
+/** One end of the search range as the index compares it: canonical UTC, a date-only `until` with its whole day. */
+function dateBound(date: string, end: "since" | "until"): string | null {
+	const day = date.slice(0, 10);
+	if (
+		!/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(date) ||
+		!Number.isFinite(Date.parse(date)) ||
+		new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day
+	)
+		return null;
+	return end === "until" && !date.includes("T") ? `${date}T23:59:59.999Z` : new Date(date).toISOString();
 }
 
-const JSON_ONLY_FLAGS = { json: { kind: "boolean" } } as const satisfies FlagDeclarations;
-
-const COMMAND_FLAGS: Readonly<Record<SemanticCliRequest["command"], FlagDeclarations>> = {
-	configure: {
-		...JSON_ONLY_FLAGS,
-		connection: { kind: "value" },
-		model: { kind: "value" },
-		"asset-identity": { kind: "value" },
-		"projector-identity": { kind: "value" },
-		profile: { kind: "value" },
-		modality: { kind: "value", repeatable: true },
-		qualify: { kind: "boolean" },
-		background: { kind: "boolean" },
-	},
-	"inbox-add": {
-		...JSON_ONLY_FLAGS,
-		id: { kind: "value" },
-		scope: { kind: "value" },
-	},
-	"inbox-list": JSON_ONLY_FLAGS,
-	"inbox-remove": JSON_ONLY_FLAGS,
-	"inbox-preview": JSON_ONLY_FLAGS,
-	refresh: {
-		...JSON_ONLY_FLAGS,
-		rebuild: { kind: "boolean" },
-	},
-	reembed: {
-		...JSON_ONLY_FLAGS,
-		profile: { kind: "value" },
-		from: { kind: "value" },
-	},
-	search: {
-		...JSON_ONLY_FLAGS,
-		limit: { kind: "value" },
-		kind: { kind: "value", repeatable: true },
-		project: { kind: "value" },
-		run: { kind: "value" },
-		since: { kind: "value" },
-		until: { kind: "value" },
-		"media-type": { kind: "value" },
-	},
-	status: JSON_ONLY_FLAGS,
-	qualify: JSON_ONLY_FLAGS,
-};
-
-function parseSemanticArgs(argv: readonly string[], cwd: string): { request: SemanticCliRequest; json: boolean } {
-	const args = [...argv];
-	let command = args.shift() ?? "status";
-	// `inbox-<verb>` is the internal request name; the command line spells it `inbox <verb>`.
-	if (command.startsWith("inbox-")) throw new Error(`Unknown semantic command: ${command}`);
-	if (command === "inbox") command = `inbox-${args.shift() ?? "list"}`;
-	if (!Object.hasOwn(COMMAND_FLAGS, command)) throw new Error(`Unknown semantic command: ${command}`);
-	const parsed = parseCommandFlags(args, COMMAND_FLAGS[command as SemanticCliRequest["command"]]);
-	if (!parsed.ok) throw new Error(parsed.message);
-	const { flags, positional } = parsed;
-	for (const [key, value] of Object.entries(flags)) {
-		if (value === "" || (Array.isArray(value) && value.some((item) => item === ""))) {
-			throw new Error(`--${key} requires a value`);
-		}
-	}
-	const json = flags.json === true;
-	const rebuild = flags.rebuild === true;
-	const qualify = flags.qualify === true;
-	const background = flags.background === true;
-	const get = (key: string): string | undefined => {
-		const value = flags[key];
-		return typeof value === "string" ? value : undefined;
-	};
-	const list = (key: string): string[] | undefined => {
-		const value = flags[key];
-		return Array.isArray(value) ? value : undefined;
-	};
-	const required = (key: string) => {
-		const value = get(key);
-		if (!value?.trim()) throw new Error(`--${key} is required`);
-		return value;
-	};
-	const one = () => {
-		if (positional.length !== 1 || !positional[0]?.trim())
-			throw new Error(`${command} requires exactly one ${command === "search" ? "quoted query" : "argument"}`);
-		return positional[0];
-	};
-	const none = () => {
-		if (positional.length > 0) throw new Error(`${command} does not accept positional arguments`);
-	};
-	const modalities = list("modality");
-	if (modalities?.some((value) => !(SEMANTIC_MODALITIES as readonly string[]).includes(value)))
-		throw new Error("Unknown --modality; expected text, image, audio or mixed");
-	const kinds = list("kind");
-	if (kinds?.some((value) => !(SEMANTIC_SOURCE_KINDS as readonly string[]).includes(value)))
-		throw new Error("Unknown --kind; expected code, wiki, memory, evidence, inbox or recording");
-	let request: SemanticCliRequest;
-	switch (command) {
-		case "configure":
-			none();
-			request = {
-				command,
-				connection: required("connection"),
-				model: required("model"),
-				assetIdentity: required("asset-identity"),
-				qualify,
-				...(background ? { background } : {}),
-				...(modalities !== undefined ? { modalities: modalities as SemanticModality[] } : {}),
-				...(get("projector-identity") ? { projectorIdentity: get("projector-identity") as string } : {}),
-				...(get("profile") ? { profile: get("profile") as string } : {}),
+function parseSemanticArgs(argv: readonly string[]): { request: SemanticCliRequest; json: boolean } | number {
+	const [verb = "status", ...rest] = argv[0]?.startsWith("-") ? ["status", ...argv] : argv;
+	const cwd = process.cwd();
+	const read = <const P extends string>(path: P, args = rest) =>
+		readCommand(leafSpec(semanticLeaves, path), args, SEMANTIC_HELP);
+	switch (verb) {
+		case "configure": {
+			const command = read("semantic configure");
+			if (typeof command === "number") return command;
+			const { flags } = command;
+			const { connection, model, profile, qualify = false, background, modality } = flags;
+			const projectorIdentity = flags["projector-identity"];
+			return {
+				json: flags.json === true,
+				request: {
+					command: verb,
+					connection,
+					model,
+					assetIdentity: flags["asset-identity"],
+					qualify,
+					...(background ? { background } : {}),
+					...(modality !== undefined ? { modalities: modality } : {}),
+					...(projectorIdentity !== undefined ? { projectorIdentity } : {}),
+					...(profile !== undefined ? { profile } : {}),
+				},
 			};
-			break;
-		case "inbox-add": {
-			const scope = get("scope") ?? "project";
-			if (scope !== "project" && scope !== "user") throw new Error("--scope must be project or user");
-			request = { command, root: resolve(cwd, one()), id: required("id"), scope };
-			break;
 		}
-		case "inbox-remove":
-			request = { command, id: one() };
-			break;
-		case "inbox-preview":
-			request = { command, root: resolve(cwd, one()) };
-			break;
-		case "refresh":
-			none();
-			request = { command, rebuild };
-			break;
-		case "reembed":
-			none();
-			request = { command, profile: required("profile"), ...(get("from") ? { from: get("from") as string } : {}) };
-			break;
+		case "inbox": {
+			const [action = "list", ...args] = rest[0]?.startsWith("-") ? ["list", ...rest] : rest;
+			if (action === "add") {
+				const command = read("semantic inbox add", args);
+				if (typeof command === "number") return command;
+				const { id, scope = "project", json = false } = command.flags;
+				return { json, request: { command: "inbox-add", root: resolve(cwd, command.positional[0]), id, scope } };
+			}
+			if (action === "remove" || action === "preview") {
+				const command = read(`semantic inbox ${action}`, args);
+				if (typeof command === "number") return command;
+				const [target] = command.positional;
+				return {
+					json: command.flags.json === true,
+					request:
+						action === "remove"
+							? { command: "inbox-remove", id: target }
+							: { command: "inbox-preview", root: resolve(cwd, target) },
+				};
+			}
+			if (action !== "list") return unknownCommand(["semantic", "inbox"], action, args);
+			const command = read("semantic inbox list", args);
+			return typeof command === "number"
+				? command
+				: { json: command.flags.json === true, request: { command: "inbox-list" } };
+		}
+		case "refresh": {
+			const command = read("semantic refresh");
+			if (typeof command === "number") return command;
+			const { rebuild = false, json = false } = command.flags;
+			return { json, request: { command: verb, rebuild } };
+		}
+		case "reembed": {
+			const command = read("semantic reembed");
+			if (typeof command === "number") return command;
+			const { profile, from, json = false } = command.flags;
+			return { json, request: { command: verb, profile, ...(from !== undefined ? { from } : {}) } };
+		}
 		case "search": {
-			const rawLimit = get("limit") ?? "5";
-			if (!/^\d+$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 20)
-				throw new Error("--limit must be an integer from 1 to 20");
+			const command = read("semantic search");
+			if (typeof command === "number") return command;
+			const { limit = 5, kind, project, run, json = false } = command.flags;
+			const mediaType = command.flags["media-type"];
 			const dates: { since?: string; until?: string } = {};
-			for (const key of ["since", "until"] as const) {
-				const date = get(key);
-				if (date !== undefined) {
-					if (
-						!/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(date) ||
-						!Number.isFinite(Date.parse(date)) ||
-						new Date(`${date.slice(0, 10)}T00:00:00Z`).toISOString().slice(0, 10) !== date.slice(0, 10)
-					)
-						throw new Error(`--${key} requires a valid ISO date`);
-					// The index compares canonical UTC strings, and a date-only --until includes its whole UTC day.
-					dates[key] = key === "until" && !date.includes("T") ? `${date}T23:59:59.999Z` : new Date(date).toISOString();
-				}
+			for (const end of ["since", "until"] as const) {
+				const given = command.flags[end];
+				if (given === undefined) continue;
+				const bound = dateBound(given, end);
+				if (bound === null) return command.usageError(`--${end} requires a valid ISO date`);
+				dates[end] = bound;
 			}
 			if (dates.since && dates.until && Date.parse(dates.since) > Date.parse(dates.until))
-				throw new Error("--since must not be after --until");
-			request = {
-				command,
-				query: one(),
-				limit: Number(rawLimit),
-				...dates,
-				...(kinds !== undefined ? { kinds } : {}),
-				...(get("project") ? { project: get("project") as string } : {}),
-				...(get("run") ? { run: get("run") as string } : {}),
-				...(get("media-type") ? { mediaType: get("media-type") as string } : {}),
+				return command.usageError("--since must not be after --until");
+			return {
+				json,
+				request: {
+					command: verb,
+					query: command.positional[0],
+					limit,
+					...dates,
+					...(kind !== undefined ? { kinds: kind } : {}),
+					...(project !== undefined ? { project } : {}),
+					...(run !== undefined ? { run } : {}),
+					...(mediaType !== undefined ? { mediaType } : {}),
+				},
 			};
-			break;
+		}
+		case "status":
+		case "qualify": {
+			const command = read(`semantic ${verb}`);
+			return typeof command === "number" ? command : { json: command.flags.json === true, request: { command: verb } };
 		}
 		default:
-			none();
-			request = { command: command as "status" | "inbox-list" | "qualify" };
+			return unknownCommand(["semantic"], verb, rest);
 	}
-	return { request, json };
+}
+
+function unknownCommand(path: readonly string[], verb: string, args: readonly string[]): number {
+	const message = `unknown ${path.join(" ")} command: ${verb}`;
+	writeCliFailure({ path, slug: "unknown_command", message, json: args.includes("--json") });
+	return EXIT_CODES.notStarted;
 }
 
 async function defaultContext(): Promise<Omit<SemanticCliContext, "signal">> {
@@ -487,41 +431,34 @@ function semanticOperationIncomplete(result: unknown): boolean {
 	);
 }
 
-export async function runSemanticCommand(argv: readonly string[], dependencies: Dependencies = {}): Promise<number> {
-	const out = dependencies.writeOut ?? ((text: string) => process.stdout.write(text));
-	const errorOut = dependencies.writeError ?? ((text: string) => process.stderr.write(text));
+export async function runSemanticCommand(argv: readonly string[]): Promise<number> {
 	if (helpRequested(argv)) {
-		out(SEMANTIC_HELP);
-		return 0;
+		process.stdout.write(SEMANTIC_HELP);
+		return EXIT_CODES.success;
 	}
-	let parsed: ReturnType<typeof parseSemanticArgs>;
-	try {
-		parsed = parseSemanticArgs(argv, process.cwd());
-	} catch (error) {
-		errorOut(`error: ${error instanceof Error ? error.message : String(error)}\n${SEMANTIC_HELP}`);
-		return 2;
-	}
+	const parsed = parseSemanticArgs(argv);
+	if (typeof parsed === "number") return parsed;
 	const controller = new AbortController();
 	const cancel = () => controller.abort();
 	process.once("SIGINT", cancel);
 	process.once("SIGTERM", cancel);
 	try {
-		const context = await (dependencies.loadContext ?? defaultContext)();
-		const execute = dependencies.execute ?? (await defaultExecutor());
+		const context = await defaultContext();
+		const execute = await defaultExecutor();
 		controller.signal.throwIfAborted();
 		// A resolved execute already committed its effect, such as a saved configure, so only a
 		// rejection reports cancellation.
 		const result = await execute(parsed.request, { ...context, signal: controller.signal });
-		out(`${JSON.stringify(result ?? null, null, parsed.json ? undefined : 2)}\n`);
+		process.stdout.write(`${JSON.stringify(result ?? null, null, parsed.json ? undefined : 2)}\n`);
 		if (semanticOperationIncomplete(result)) {
-			errorOut(
+			process.stderr.write(
 				"error: Semantic indexing incomplete; inspect failed, pending and unsupported source states in the result.\n",
 			);
 			return 1;
 		}
 		return 0;
 	} catch (error) {
-		errorOut(
+		process.stderr.write(
 			`error: ${controller.signal.aborted ? "Semantic operation canceled" : error instanceof Error ? error.message : String(error)}\n`,
 		);
 		return controller.signal.aborted ? 130 : 1;

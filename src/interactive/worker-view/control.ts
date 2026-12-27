@@ -5,7 +5,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { type OwnerIdentity, ownerIdentity, ownerState } from "../../core/process-identity.js";
+import { ownerState } from "../../core/process-identity.js";
 import {
 	readAndRemoveWorkerControlReceipt,
 	unlinkOrphanedWorkerControlRequest,
@@ -40,24 +40,12 @@ type WorkerControlOutcome =
 	| { readonly kind: "timeout" }
 	| { readonly kind: "error"; readonly message: string };
 
-function toOwnerIdentity(viewOwner: ViewOwner): OwnerIdentity {
-	const self = ownerIdentity();
-	return {
-		host: viewOwner.host,
-		...(self.env !== undefined ? { env: self.env } : {}),
-		pid: viewOwner.pid,
-		birthToken: viewOwner.birth,
-		pidNs: self.pidNs,
-		bootId: self.bootId,
-	};
-}
-
 /**
  * Send one authenticated cancel or steer request to the owning session's worker-control mailbox
  * and wait for its receipt, owner exit, or timeout.
  */
 export async function sendWorkerControlAction(input: WorkerControlActionInput): Promise<WorkerControlOutcome> {
-	const owner = toOwnerIdentity(input.owner);
+	const owner = { ...input.owner, birthToken: input.owner.birth };
 	if (ownerState(owner) === "gone") return { kind: "owner_gone" };
 
 	const requestId = randomBytes(16).toString("hex");

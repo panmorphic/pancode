@@ -142,7 +142,6 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		...settingActions,
 		...(deps.onCompact ? { onCompact: deps.onCompact } : {}),
-		...(deps.onRecoverHandoff ? { onRecoverHandoff: deps.onRecoverHandoff } : {}),
 		...(deps.onInit ? { onInit: deps.onInit } : {}),
 		...(deps.onContextClear ? { onContextClear: deps.onContextClear } : {}),
 		...(deps.onContextRefresh ? { onContextRefresh: deps.onContextRefresh } : {}),

@@ -7,7 +7,6 @@ import type { MemoryInterventionRegistration } from "../domains/memory/intervent
 import { callRepeatsAsRead } from "../engine/loop-guard.js";
 import { effectiveCallIdentity } from "../engine/loop-guard-repeat.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import type { ContinuityReductionHooks } from "./continuity-controller.js";
 import type { MessageListDigests } from "./message-list-digest.js";
 import { createMessageListFold } from "./message-list-digest.js";
 import { livePostureInputs } from "./posture-policy.js";
@@ -30,12 +29,7 @@ import type { ToolName } from "../core/tool-names.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { BudgetInspection } from "../domains/context/budget/inspection.js";
-import {
-	createLiveBudgetProducer,
-	type LiveBudgetHandoffProjection,
-	type LiveBudgetOutcomeProjection,
-	type LiveBudgetView,
-} from "../domains/context/budget/live-view.js";
+import { createLiveBudgetProducer, type LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { planEviction } from "../domains/context/working-set/engine.js";
 import type { ClassifyCall } from "../domains/context/working-set/superseded.js";
 import { type PinnedContextBlock, pinnedContextDelta } from "../domains/extensions/pinned-context.js";
@@ -137,7 +131,6 @@ export interface TurnContextDeps {
 					| "signal"
 					| "beforeSummaryCall"
 					| "onSummaryOutput"
-					| "checkpointForSummary"
 					| "checkpointTokenFigures"
 					| "skipSummaryDigest"
 				> & {
@@ -163,14 +156,6 @@ export interface TurnContextDeps {
 	runLimits?: ((agentRuntime: AgentRuntime) => string) | undefined;
 	/** Live source of each active route for the attended prompt; absent for headless runs. */
 	getRouteSources?: (() => Readonly<Record<string, string>>) | undefined;
-	/**
-	 * Optional continuity projections carried into the live budget view. They
-	 * are injected interfaces: this module never reads, writes, or validates the
-	 * durable records behind them, and a throwing reader degrades to null rather
-	 * than failing a budget publication.
-	 */
-	getPendingHandoff?: (() => LiveBudgetHandoffProjection | null) | undefined;
-	getLastOutcome?: (() => LiveBudgetOutcomeProjection | null) | undefined;
 	middleware: TurnMiddleware;
 	/** `key` names the notice's kind; a context engine status line carries `CONTEXT_STATUS_NOTICE_KEY`. */
 	emitNotice: (text: string, level?: NotificationLevel, key?: string) => void;
@@ -212,15 +197,10 @@ export interface LiveContextEstimate {
  */
 export type ExpectedColdReason = CallSettled["cache"]["expectedColdReasons"][number];
 
-export type LiveContextUsage = ContextUsageSnapshot &
-	Pick<LiveBudgetView, "revision" | "inputSource" | "historical" | "breakdownSource">;
+export type LiveContextUsage = ContextUsageSnapshot & Pick<LiveBudgetView, "revision" | "inputSource" | "historical">;
 
 export interface TurnContext {
-	notifyMemoryCommit(
-		commitId: string,
-		kind: SuccessfulMemoryContextCommit["kind"],
-		outcome: SuccessfulMemoryContextCommit["outcome"],
-	): void;
+	notifyMemoryCommit(commitId: string, outcome: SuccessfulMemoryContextCommit["outcome"]): void;
 	/** `beforeTurnId` is the submitted user row the install renders ahead of; absent, it follows the newest row. */
 	installMemoryRestoration(runtime: AgentRuntime, pendingUserText?: string, beforeTurnId?: string): boolean;
 	/** Prepare an attempt before preflight; rejected attempts never freeze the next submit. */
@@ -327,7 +307,6 @@ export interface TurnContext {
 		pendingUserText?: string,
 		pendingSkillPolicy?: PendingSkillToolPolicy,
 		signal?: AbortSignal,
-		handoff?: ContinuityReductionHooks,
 		pendingUserIsOperator?: boolean,
 		providerFallbackReason?: string,
 		/** The id the pending prompt's user turn is reserved under, so this compaction is charged to that turn. */
@@ -410,9 +389,8 @@ export interface TurnContext {
 	notePrewarm(prewarm: PrewarmStats): void;
 	/**
 	 * Drop per-session accounting. `branchAnchorTurnId` is the leaf the incoming
-	 * session's next turn parents under; it becomes the advisory branch identity,
-	 * which is why it is supplied only here. Ordinary appends advance the leaf
-	 * without re-arming an advisory; real navigation re-arms it.
+	 * session's next turn parents under; ordinary appends advance the leaf without
+	 * moving the anchor, which is why it is supplied only here.
 	 */
 	resetForSession(branchAnchorTurnId?: string | null): void;
 	navigationRevision(): number;
@@ -489,10 +467,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		read: callRepeatsAsRead(name, args, (tool) => deps.toolRegistry?.get(tool as ToolName)?.metadata),
 	});
 
-	// The live budget view and the identity that decides when an advisory
-	// re-arms. `branchAnchorTurnId` moves only on real branch navigation, so two
-	// tool batches advancing `state.lastTurnId` under the same branch keep one
-	// advisory epoch; `navigationEpoch` separates two visits to the same leaf id.
 	const budgetProducer = createLiveBudgetProducer();
 
 	// Cache-disturbance honesty (T3.3). Accumulate every known local-runtime
@@ -521,7 +495,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		lastUnsuccessfulBackgroundKey: null,
 		disposed: false,
 		currentContextSnapshot: null,
-		promptDigest: null,
 		overflowInputPin: null,
 		reconciledAnchor: null,
 		lastCompactionNoGain: false,
@@ -558,7 +531,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		noGainSummaryDigest: null,
 		branchAnchorTurnId: null,
 		navigationEpoch: 0,
-		noUsefulCutBasisKey: null,
 		resumedBudget: null,
 		runExpectedColdReasons: [],
 		nextAssistantColdReasons: [],

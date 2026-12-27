@@ -29,7 +29,7 @@ import {
 	MESSAGE_MIN_CHARS,
 	serializeSummarySlice,
 	summaryHardInputLimit,
-} from "./offers.js";
+} from "./summary-input.js";
 import { buildUserMessage } from "./summary-stream.js";
 import type { CompactInput } from "./types.js";
 

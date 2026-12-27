@@ -384,7 +384,7 @@ export function sendingButtonLabel(situation: ComposerSituation): string | null 
 
 /**
  * The delivery switch takes the route's place in the row, and only once there is a message to
- * deliver: an empty field mid-turn offers Stop alone.
+ * deliver: an empty field mid-turn offers Cancel alone.
  */
 export function offersSteerChoice(running: boolean, modes: readonly SteerModeOffer[], text: string): boolean {
 	return running && modes.length > 1 && text.trim() !== "";
@@ -845,11 +845,8 @@ export interface TurnOutcomeView {
 	readonly stopReason: string | null;
 	/** The one line under a settled answer: time taken, tokens, a known cost and the tool calls. */
 	readonly facts: readonly string[];
-	/** Input and output together, in the short form the line has room for. Null when nothing was reported. */
-	readonly usageLabel: string | null;
 	/** Reported accounting, retained for the keyboard-reachable breakdown beside the outcome. */
 	readonly usage: Usage | null;
-	readonly usageTitle: string | null;
 	readonly finishedAt: string | null;
 	/** The second line the Detailed view adds: model, speed and cache, each only when it was reported. */
 	readonly nerd: readonly OutcomeFact[];
@@ -874,7 +871,7 @@ export interface TurnActivity {
 	readonly toolMs: number;
 	readonly slowest: { readonly name: string; readonly ms: number } | null;
 	readonly compactions: number;
-	/** Changes settled at their approval gate, rejected or refused, so nothing reached the file. */
+	/** Changes whose call never ran, so nothing reached the file. */
 	readonly notApplied: number;
 }
 
@@ -886,19 +883,6 @@ export const NO_ACTIVITY: TurnActivity = {
 	compactions: 0,
 	notApplied: 0,
 };
-
-export function usageSummary(usage: Usage): string {
-	return usage.quantities
-		? `${usageDisplay(usage.quantities.input)} in · ${usageDisplay(usage.quantities.output)} out`
-		: "not journaled";
-}
-export function usageTitle(usage: Usage): string {
-	return usage.quantities
-		? Object.entries(usage.quantities)
-				.map(([key, quantity]) => `${key} ${usageDisplay(quantity)}`)
-				.join(" · ")
-		: "not journaled";
-}
 
 /** Tokens per second as a reader says it: one decimal under ten, whole above. */
 export function tokenRate(perSecond: number): string {
@@ -1036,8 +1020,8 @@ export function turnOutcome(turn: Turn, activity: TurnActivity | number): TurnOu
 		nerd.push({ label: "Compactions", value: String(counted.compactions) });
 	}
 	// The line is a glance: each figure keeps its mark but not the read model's coverage clause, which the breakdown says.
-	const usageLabel = quantities ? `${usageFigure(quantities.prompt)} in · ${usageFigure(quantities.output)} out` : null;
-	if (usageLabel !== null && quantities && usageKnownAmount(quantities.output) !== null) facts.push(usageLabel);
+	if (quantities && usageKnownAmount(quantities.output) !== null)
+		facts.push(`${usageFigure(quantities.prompt)} in · ${usageFigure(quantities.output)} out`);
 	if (quantities && usageKnownAmount(quantities.usd) !== null) facts.push(quantities.usd.display);
 	if (toolCount > 0) facts.push(`${toolCount} tool ${toolCount === 1 ? "call" : "calls"}`);
 	const notApplied = counted.notApplied;
@@ -1056,9 +1040,7 @@ export function turnOutcome(turn: Turn, activity: TurnActivity | number): TurnOu
 					: (turn.problem?.detail ?? null),
 		stopReason: early || turn.status === "failed" ? turn.stopReason : null,
 		facts,
-		usageLabel,
 		usage: turn.usage,
-		usageTitle: turn.usage === null ? null : usageTitle(turn.usage),
 		finishedAt: turn.finishedAt,
 		nerd,
 		breakdown,
@@ -1144,7 +1126,7 @@ export function composerDelivery(
 		? { label: "After this turn", detail: "Send adds this message to the follow-up queue.", tone: "running" }
 		: {
 				label: "During this turn",
-				detail: "Send adds direction between tool calls. Stop ends the current turn.",
+				detail: "Send adds direction between tool calls. Cancel ends the current turn.",
 				tone: "running",
 			};
 }

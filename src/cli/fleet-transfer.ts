@@ -2,10 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { describeFleetTransfer, FleetTransferRefused, transferFleetPath } from "../domains/dispatch/fleet-transfer.js";
 import { parseFleetTransferEndpoint } from "../domains/dispatch/fleet-transfer-endpoint.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const HELP = `pancode ${leafUsage(fleetLeaves, "fleet transfer")}
+const TRANSFER = leafSpec(fleetLeaves, "fleet transfer");
+
+const HELP = `pancode ${TRANSFER.usage}
 
 Copy a file or directory between this machine and a registered fleet host, or
 straight from one host to another with rsync over SSH.
@@ -26,29 +29,18 @@ time, after checking that the destination holds the copy.
 `;
 
 export async function runFleetTransfer(args: ReadonlyArray<string>): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	const json = args.includes("--json");
-	const positional = args.filter((arg) => arg !== "--json");
-	const unknown = positional.find((arg) => arg.startsWith("--"));
-	if (unknown !== undefined || positional.length !== 2) {
-		process.stderr.write(
-			`pancode fleet transfer: ${unknown !== undefined ? `unknown flag: ${unknown}` : "needs <from> and <to>"}\n${HELP}`,
-		);
-		return 2;
-	}
+	const command = readCommand(TRANSFER, args, HELP);
+	if (typeof command === "number") return command;
+	const [from, to] = command.positional;
+	const { json = false } = command.flags;
 	const controller = new AbortController();
 	const abort = () => controller.abort();
 	process.once("SIGINT", abort);
 	process.once("SIGTERM", abort);
 	try {
-		const result = await transferFleetPath(
-			parseFleetTransferEndpoint(positional[0] as string),
-			parseFleetTransferEndpoint(positional[1] as string),
-			{ signal: controller.signal },
-		);
+		const result = await transferFleetPath(parseFleetTransferEndpoint(from), parseFleetTransferEndpoint(to), {
+			signal: controller.signal,
+		});
 		process.stdout.write(json ? `${JSON.stringify(result, null, 2)}\n` : `${describeFleetTransfer(result)}\n`);
 		return 0;
 	} catch (error) {

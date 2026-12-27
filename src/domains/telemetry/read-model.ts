@@ -64,7 +64,7 @@ export function select(view: View, ref: ParsedFactRef): Selection | null {
 			? selectRepo(view.repo, group, ref.scope)
 			: null;
 	if (ref.scope === "repo") return null;
-	// A process journal folds as a run's does: its calls are whole attempts with no session to split them by (#434).
+	// A process folds as a run does: its calls are whole attempts with no session to split them by (#434).
 	if ("process" in view || ref.scope === "process") {
 		if (!("process" in view) || ref.scope !== "process" || view.process.runId !== ref.owner) return null;
 		const owned = view.process;
@@ -75,7 +75,7 @@ export function select(view: View, ref: ParsedFactRef): Selection | null {
 		const attempts = group ? groupAttempts(owned.attempts, group) : owned.attempts;
 		return {
 			parts: [{ attempts, gap: owned.gap }],
-			describe: `the process journal's attempts${group ? ` where ${group.by}=${group.key}` : ""}`,
+			describe: `the process's attempts${group ? ` where ${group.by}=${group.key}` : ""}`,
 		};
 	}
 	if (ref.scope === "run") {

@@ -23,7 +23,6 @@ import { randomBytes } from "node:crypto";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
-import { parseDuration } from "../core/duration.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { enterAutonomousCommitScope } from "../core/git-commit-attribution.js";
 import { sha256Hex } from "../core/hash.js";
@@ -34,7 +33,6 @@ import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
 import { renderPricingSum, renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
-import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import {
 	loadPlaybook,
@@ -49,6 +47,7 @@ import { bindPlaybookTask, playbookTaskRefusal } from "../domains/agents/playboo
 import { clearRootCancelRequest, readRootCancelRequest } from "../domains/dispatch/cancel-requests.js";
 import { capacityDrain, fleetAdmissionRefusal, setCapacityDraining } from "../domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { rentedHostNotice } from "../domains/dispatch/delivery-status.js";
 import { bindExecutionPlanEndpoints, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import {
@@ -92,9 +91,9 @@ import { FLEET_HELP as HELP } from "./fleet-help.js";
 import { runFleetWithShutdown } from "./fleet-lifecycle.js";
 import { createFleetReporter } from "./fleet-reporting.js";
 import { admissionStatus, type FleetAdmissionStatus } from "./fleet-status.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
-import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { jsonDocument, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
 import { playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
 import { parsePlaybookVars } from "./playbook-vars.js";
@@ -177,7 +176,7 @@ type FleetOutputFormat = "text" | "json" | "stream-json";
 
 interface FleetRunOptions {
 	name: string;
-	vars: ReturnType<typeof parsePlaybookVars>["vars"];
+	vars: Record<string, string>;
 	/** The positional argument after the playbook name, bound to the playbook's `{{task}}`. */
 	task?: string;
 	resumeId?: string;
@@ -195,100 +194,45 @@ interface FleetRunOptions {
 	detachedRootId?: string;
 }
 
-const FLEET_RUN_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet run")}`;
-
 /** Parse `fleet run` arguments once, before anything reads the working directory `--cwd` may change. */
-function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { error: string } {
-	const { vars, rest, error } = parsePlaybookVars(args);
-	if (error !== undefined) return { error };
-	// A positional scan, so an option value is never read as the playbook name
-	// (`--resume <runId> <name>` used to run a playbook named after the run id)
-	// and an unknown flag is refused instead of running the playbook anyway.
-	let detach = false;
-	let name: string | undefined;
-	let task: string | undefined;
-	let routes: Record<string, string> | undefined;
-	const values = new Map<string, string>();
-	const VALUE_OPTIONS = new Set([
-		"--route",
-		"--resume",
-		"--output-format",
-		"--cwd",
-		"--timeout",
-		"--max-cost-usd",
-		DETACHED_ROOT_FLAG,
-	]);
-	for (let index = 0; index < rest.length; index += 1) {
-		const arg = rest[index];
-		if (arg === undefined) continue;
-		if (arg === "--detach") {
-			detach = true;
-			continue;
-		}
-		const equals = arg.startsWith("--") ? arg.indexOf("=") : -1;
-		const flag = equals === -1 ? arg : arg.slice(0, equals);
-		if (VALUE_OPTIONS.has(flag)) {
-			const value = equals === -1 ? rest[index + 1] : arg.slice(equals + 1);
-			if (value === undefined || (equals === -1 && value.startsWith("-")) || value.length === 0) {
-				return { error: flag === "--resume" ? "--resume requires a run id" : `${flag} requires a value` };
-			}
-			if (equals === -1) index += 1;
-			if (flag === "--route") {
-				const spec = parseRouteFlag(value);
-				if (typeof spec === "string") return { error: `--route: ${spec}` };
-				routes = { ...routes, [spec.role]: spec.target };
-				continue;
-			}
-			if (values.has(flag)) return { error: `${flag} given more than once` };
-			values.set(flag, value);
-		} else if (arg.startsWith("-")) return { error: `unknown fleet run option: ${arg}` };
-		else if (name === undefined) name = arg;
-		else if (task === undefined) task = arg;
-		else return { error: `fleet run takes one task argument, got another: '${arg}'; quote the whole task` };
-	}
-	if (!name) return { error: FLEET_RUN_USAGE };
+function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | number {
+	const command = readCommand(leafSpec(fleetLeaves, "fleet run"), args);
+	if (typeof command === "number") return command;
+	const { flags, usageError } = command;
+	const [name, task] = command.positional;
+	const vars = parsePlaybookVars(flags.var);
+	if (typeof vars === "string") return usageError(vars);
 	const bound = bindPlaybookTask(vars, task);
-	if ("error" in bound) return { error: bound.error };
-	const format = values.get("--output-format");
-	if (format !== undefined && format !== "text" && format !== "json" && format !== "stream-json") {
-		return { error: `--output-format takes text, json or stream-json, got '${format}'` };
+	if ("error" in bound) return usageError(bound.error);
+	let routes: Record<string, string> | undefined;
+	for (const value of flags.route ?? []) {
+		const spec = parseRouteFlag(value);
+		if (typeof spec === "string") return usageError(`--route: ${spec}`);
+		routes = { ...routes, [spec.role]: spec.target };
 	}
-	const detachedRootId = values.get(DETACHED_ROOT_FLAG);
-	if (detachedRootId !== undefined && (detach || !isFleetRootId(detachedRootId))) {
-		return { error: `${DETACHED_ROOT_FLAG} is internal to --detach` };
+	const detachedRootId = flags["detached-root"];
+	if (detachedRootId !== undefined && !isFleetRootId(detachedRootId)) {
+		return usageError(`${DETACHED_ROOT_FLAG} is internal to --detach`);
 	}
-	const options: FleetRunOptions = {
+	const cost = flags["max-cost-usd"];
+	const maxCostUsd = Number(cost);
+	if (cost !== undefined && (!/^\d+(\.\d+)?$/u.test(cost) || !Number.isFinite(maxCostUsd) || maxCostUsd <= 0)) {
+		return usageError(`--max-cost-usd takes a positive amount in USD, got '${cost}'`);
+	}
+	return {
 		name,
 		vars,
-		format: format ?? "text",
-		formatGiven: format !== undefined,
-		detach,
+		format: flags["output-format"] ?? "text",
+		formatGiven: flags["output-format"] !== undefined,
+		detach: flags.detach === true,
 		...(task !== undefined ? { task } : {}),
 		...(routes !== undefined ? { routes } : {}),
 		...(detachedRootId !== undefined ? { detachedRootId } : {}),
+		...(flags.resume !== undefined ? { resumeId: flags.resume } : {}),
+		...(flags.cwd !== undefined ? { cwd: flags.cwd } : {}),
+		...(flags.timeout !== undefined ? { timeoutMs: flags.timeout } : {}),
+		...(cost !== undefined ? { maxCostUsd } : {}),
 	};
-	const resumeId = values.get("--resume");
-	if (resumeId !== undefined) options.resumeId = resumeId;
-	const cwd = values.get("--cwd");
-	if (cwd !== undefined) options.cwd = cwd;
-	const timeout = values.get("--timeout");
-	if (timeout !== undefined) {
-		const parsed = parseDuration(timeout, { bareUnit: "s" });
-		if (!parsed.ok) return { error: `--timeout: ${parsed.message}` };
-		if (parsed.ms > MAX_TIMER_DELAY_MS) {
-			return { error: `--timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds` };
-		}
-		options.timeoutMs = parsed.ms;
-	}
-	const cost = values.get("--max-cost-usd");
-	if (cost !== undefined) {
-		const usd = Number(cost);
-		if (!/^\d+(\.\d+)?$/u.test(cost) || !Number.isFinite(usd) || usd <= 0) {
-			return { error: `--max-cost-usd takes a positive amount in USD, got '${cost}'` };
-		}
-		options.maxCostUsd = usd;
-	}
-	return options;
 }
 
 type FleetStepOutcome = "succeeded" | "failed" | "replayed";
@@ -450,9 +394,8 @@ async function runFleetTracked(
 	const config = loaded.getContract("config");
 	const safety = loaded.getContract("safety");
 	const scheduling = loaded.getContract("scheduling");
-	// The process journal records the status an early exit returns, as the settled run's exit does (#434).
 	const exitWith = async (code: number): Promise<number> => {
-		await host.stop({ exitCode: code });
+		await host.stop();
 		return code;
 	};
 	if (!dispatch || !agents || !safety) {
@@ -724,6 +667,8 @@ async function runFleetTracked(
 						}
 						const budgetStop = fleetCostCapStopMessage(track.spent, track.limits.maxCostUsd);
 						if (budgetStop !== null) stopFleet("max_cost_usd", budgetStop);
+						const hostNotice = stepRunId === null || step.replayed === true ? null : rentedHostNotice(stepRunId);
+						if (hostNotice !== null) reporter.stderr(`step ${step.stepId}: ${hostNotice}\n`);
 						if (structured) return;
 						if (step.replayed === true && step.result !== undefined) {
 							reporter.stdout(
@@ -757,16 +702,9 @@ async function runFleetTracked(
 					},
 				});
 			},
-			async (settled) => {
+			async () => {
 				await beginDispatchDrain();
-				// The process journal records the status this command returns (#434).
-				await host.stop({
-					exitCode: settled.ok
-						? settledExitCode(settled.value.cleanRun)
-						: runSignal?.aborted
-							? settledExitCode(false)
-							: fleetFailureExitCode(settled.error),
-				});
+				await host.stop();
 			},
 			dispatch.drainAllowanceMs?.(),
 			undefined,
@@ -906,26 +844,16 @@ function writeAdmissionText(admission: FleetAdmissionStatus): void {
  * `drain` and `open` change it.
  */
 function runAdmission(args: ReadonlyArray<string>): number {
-	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
-	const json = parsed.ok ? parsed.flags.json === true : args.includes("--json");
-	const path = ["fleet", "admission"];
-	if (!parsed.ok) {
-		writeCliFailure({ path, slug: parsed.slug, message: parsed.message, json });
-		return 2;
-	}
-	const [action = "status", extra] = parsed.positional;
-	if ((action !== "status" && action !== "drain" && action !== "open") || extra !== undefined) {
-		const message = `usage: pancode fleet admission [status|drain|open] [--json]`;
-		writeCliFailure({ path, slug: "usage", message, json });
-		return 2;
-	}
+	const command = readCommand(leafSpec(fleetLeaves, "fleet admission"), args);
+	if (typeof command === "number") return command;
+	const [action = "status"] = command.positional;
 	let admission: FleetAdmissionStatus;
 	if (action === "status") admission = admissionStatus(capacityDrain(Date.now()));
 	else {
 		ensurePancodeState();
 		admission = admissionStatus(setCapacityDraining(action === "drain"));
 	}
-	if (json) writeJson(process.stdout, jsonDocument({ admission }));
+	if (command.flags.json) writeJson(process.stdout, jsonDocument({ admission }));
 	else writeAdmissionText(admission);
 	return 0;
 }
@@ -1068,7 +996,7 @@ export async function runFleetCommand(args: ReadonlyArray<string>): Promise<numb
 	switch (sub) {
 		case "run": {
 			const options = parseFleetRunArgs(args.slice(1));
-			if ("error" in options) return fail(options.error);
+			if (typeof options === "number") return options;
 			if (options.detach) return runFleetDetached(args.slice(1), options);
 			if (options.cwd !== undefined) {
 				// Before workspace conversion and playbook lookup, which both read the working directory.

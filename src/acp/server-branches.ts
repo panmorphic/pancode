@@ -8,6 +8,7 @@ import type { SessionContract, SessionMeta } from "../domains/session/contract.j
 import type { TreeSnapshot } from "../domains/session/tree/navigator.js";
 import { branchTurnId } from "../domains/session/tree/navigator.js";
 import { replayCurrentSession } from "../session-control/index.js";
+import { ranBesideTheTurns, rewindOriginal, rewindSnapshots } from "../session-control/rewind-session.js";
 import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
 import { assertNoAdditionalDirectories, parseClientMcpServers } from "./client-mcp-servers.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
@@ -25,12 +26,12 @@ import { prepareAcpReplay, sessionResultMeta } from "./server-replay.js";
 import type { AcpServerScope } from "./server-scope.js";
 import {
 	clipSnapshotText,
+	rewindSession,
 	snapshotFailure,
 	snapshotKept,
 	snapshotN,
 	snapshotPaths,
 	snapshotRefs,
-	snapshotStore,
 } from "./server-snapshots.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import {
@@ -116,8 +117,10 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 		const request = assertParamKeys(params, new Set(["sessionId"]));
 		const bound = scope.guards.getSession(request);
 		try {
-			const store = snapshotStore(options, bound);
+			const session = rewindSession(options, bound);
+			const store = rewindSnapshots(session);
 			const records = store.list();
+			const original = records.length > 0 ? undefined : rewindOriginal(session);
 			const differences = records.length > 0 ? await store.differences() : null;
 			const counts = differences?.kind === "counts" ? differences.counts : null;
 			return {
@@ -133,6 +136,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 					skipped: record.skipped.length,
 				})),
 				truncated: records.length > ACP_SNAPSHOT_LIST_MAX,
+				...(original !== undefined ? { original } : {}),
 			};
 		} catch (error) {
 			return snapshotFailure(error);
@@ -145,10 +149,14 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 		const bound = scope.guards.getSession(request);
 		const n = snapshotN(request.n);
 		try {
-			const preview = await snapshotStore(options, bound).preview(n);
+			const session = rewindSession(options, bound);
+			const preview = await rewindSnapshots(session).preview(n, ranBesideTheTurns(session));
 			if (preview.kind === "unavailable") return { kind: "unavailable", reason: clipSnapshotText(preview.reason, 512) };
-			const restore = snapshotPaths(preview.plan.restore);
-			const remove = snapshotPaths(preview.plan.remove);
+			// Changes from outside lead their list, so the cap never cuts one off.
+			const outside = new Set(preview.plan.outside);
+			const outsideFirst = (paths: string[]) => paths.sort((a, b) => Number(outside.has(b)) - Number(outside.has(a)));
+			const restore = snapshotPaths(outsideFirst(preview.plan.restore));
+			const remove = snapshotPaths(outsideFirst(preview.plan.remove));
 			const kept = snapshotKept(preview.plan.kept);
 			return {
 				kind: "plan",
@@ -156,6 +164,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 				restore: restore.rows,
 				remove: remove.rows,
 				kept: kept.rows,
+				...(outside.size > 0 ? { outside: snapshotPaths([...outside]).rows } : {}),
 				refs: snapshotRefs(preview.plan.refs),
 				truncated: restore.cut || remove.cut || kept.cut,
 			};
@@ -171,7 +180,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 		const n = snapshotN(request.n);
 		scope.guards.requireIdle(bound, "rewind");
 		try {
-			const outcome = await snapshotStore(options, bound).restore(n);
+			const outcome = await rewindSnapshots(rewindSession(options, bound)).restore(n);
 			if (outcome.kind === "unavailable") return { kind: "unavailable", reason: clipSnapshotText(outcome.reason, 512) };
 			if (outcome.kind === "failed")
 				return { kind: "failed", reason: clipSnapshotText(outcome.reason, 512), undo: outcome.preRewind.n };

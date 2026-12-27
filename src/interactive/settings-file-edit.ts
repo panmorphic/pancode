@@ -11,7 +11,7 @@ import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { writeUserSettings } from "../core/settings-file-write.js";
-import { assertProjectSettingsLimits } from "../core/settings-layers.js";
+import { assertProjectSettingsApply } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
@@ -113,8 +113,7 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 			if (trustBefore && captureProjectSurface(deps.cwd, "settings").contentHash !== trustBefore.contentHash) {
 				throw new Error("project settings changed while the editor was open; edit it again");
 			}
-			if (scope === "project")
-				assertProjectSettingsLimits(checked.raw, "project", { ...readSettings() } as Record<string, unknown>);
+			if (scope === "project") assertProjectSettingsApply(checked.raw, { ...readSettings() });
 			makeDirectorySync(dirname(file));
 			if (scope === "user") writeUserSettings(file, next, { backup: original !== null });
 			else safeResourceWrite(file, next, { encoding: "utf8", mode: SETTINGS_FILE_MODE, backup: original !== null });

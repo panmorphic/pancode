@@ -40,7 +40,6 @@ export {
 } from "./compaction/summary-output.js";
 export { readCompactionSystemPrompt } from "./compaction/system-prompt.js";
 export {
-	type ContinuityNoteCost,
 	calculateContextTokens,
 	estimateTokens,
 	getLastAssistantUsage,
@@ -50,12 +49,6 @@ export {
 	estimateAgentContextTokens,
 	extractReasoningTokens,
 } from "./context-accounting.js";
-export { continuityPayloadFromFold } from "./continuity/carry.js";
-export {
-	type ContinuityProjectionInput,
-	continuityProjectionTokens,
-	resolveContinuityProjection,
-} from "./continuity/projection.js";
 export type { SessionContract, SessionEntryInput, SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 export type {
 	MessageEntry,
@@ -88,7 +81,7 @@ export {
 	operatorMessageText,
 } from "./listing-scan.js";
 export { readSessionLookbackMeta } from "./lookback.js";
-export { observationCheckpoint, observationSourceUnits } from "./memory-source.js";
+export { observationSourceUnits } from "./memory-source.js";
 export { projectMessage } from "./message-projection.js";
 export { protectedArtifactEntriesForCurrentSession } from "./protected-artifact-recording.js";
 export type { RecallTelemetry } from "./recall-telemetry.js";

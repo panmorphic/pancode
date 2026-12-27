@@ -980,6 +980,7 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		nested &&
 		outcomes &&
 		entry.council === undefined &&
+		entry.result?.hostNotice === undefined &&
 		layout.state.kind !== "failed" &&
 		layout.state.kind !== "waiting"
 	)
@@ -1031,6 +1032,7 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		...cancelLines(entry, width),
 		...(!outcomes && entry.result?.mergeDetail ? railLines(entry.result.mergeDetail, "success", width) : []),
 		...keptWorktreeLines(entry, width),
+		...(entry.result?.hostNotice ? railLines(entry.result.hostNotice, "success", width) : []),
 		...(presented ? railLines(presented, "body", width) : []),
 		...(entry.result?.abandonedDetail ? railLines(entry.result.abandonedDetail, "warning", width) : []),
 		...(entry.result?.resultUnavailable ? railLines("result unavailable", "warning", width) : []),

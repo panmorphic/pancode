@@ -75,10 +75,7 @@ import {
 	selectModel,
 } from "../session-control/index.js";
 import { subscribeLoopGuardStop } from "../session-control/loop-guard-interrupt.js";
-import {
-	buildModelReplayAgentMessagesFromTurns,
-	continuityContextFromSession,
-} from "../session-control/model-session-replay.js";
+import { buildModelReplayAgentMessagesFromTurns } from "../session-control/model-session-replay.js";
 import {
 	BUILTIN_SLASH_COMMANDS,
 	formatExtensionReloadNotice,
@@ -278,18 +275,14 @@ export function createProductionAutoCompact(
 }
 
 /** The session-control replay the compaction flow prices its before and after projections with. */
-const replayCompactionHistory: CompactionReplay = (session, history, activeLeafTurnId) =>
-	buildModelReplayAgentMessagesFromTurns(history, {
-		...(activeLeafTurnId === undefined ? {} : { activeLeafTurnId }),
-		continuity: continuityContextFromSession(session),
-	});
+const replayCompactionHistory: CompactionReplay = (_session, history, activeLeafTurnId) =>
+	buildModelReplayAgentMessagesFromTurns(history, activeLeafTurnId === undefined ? {} : { activeLeafTurnId });
 
 export async function bootOrchestrator(options: BootOptions = {}): Promise<BootResult> {
 	const seams: BootSurfaceSeams = {
 		answerExtensionLine,
 		bindBoardActions,
 		buildModelReplayAgentMessagesFromTurns,
-		continuityContextFromSession,
 		createHostToolEvents,
 		createStdioServerTransport,
 		followWorkerRuns,

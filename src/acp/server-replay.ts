@@ -45,6 +45,7 @@ import {
 	toolCallContent,
 	toolCallPresentation,
 	toolKind,
+	toolNotRun,
 	toolResultContent,
 	withoutImageData,
 } from "./server-tool-updates.js";
@@ -416,10 +417,10 @@ export function prepareAcpReplay(
 			if (toolCallId === null || ids.terminalToolCalls.has(toolCallId)) continue;
 			ids.openToolCalls.delete(toolCallId);
 			ids.terminalToolCalls.add(toolCallId);
-			const notRun = typeof engineId === "string" && cutOffToolCalls.has(engineId) ? "output_limit" : undefined;
+			const cutOff = engineId !== undefined && cutOffToolCalls.has(engineId);
+			const notRun = toolNotRun({ ...payload, ...(cutOff ? { notRun: "output_limit" } : {}) });
 			const failed =
-				notRun === undefined &&
-				(payload?.isError === true || payload?.outcome === "error" || payload?.outcome === "blocked");
+				!cutOff && (payload?.isError === true || payload?.outcome === "error" || payload?.outcome === "blocked");
 			const output = boundString(redactUrlCredentials(outputText(payload?.result)), ACP_MAX_CHUNK_BYTES);
 			const content = toolResultContent(output, payload?.result);
 			const name = safeStoredString(payload?.toolName, 64, "tool") || "tool";

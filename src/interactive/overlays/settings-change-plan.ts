@@ -5,7 +5,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { removeConnectionFromSettings, useConnectionInSettings } from "../../core/config.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 /** Applying a setting change to the settings draft, and the change plan with its propagation timing and confirm titles. */
-import { applyControlValue, settingControl, settingsPathForRow } from "../../core/settings-controls.js";
+import { applyControlValue } from "../../core/settings-controls.js";
 import { SettingsChangeError } from "../../core/settings-issues.js";
 import { settingsChangeKind } from "../../core/settings-schema.js";
 import { validateSettings } from "../../core/settings-validate.js";
@@ -15,13 +15,9 @@ import { delegationEntryForKind, interopAgentKind } from "../../domains/interop/
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
-import type { EditableSettingId, SettingsCenterItem } from "./settings-center-model.js";
+import type { SettingsCenterItem, SettingsCenterRowId } from "./settings-center-model.js";
 import { DELEGATION_ADD_PREFIX, DELEGATION_REMOVE_PREFIX, parseScopedModelSelection } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
-
-export function formatThreshold(value: number, fallback = "0.8"): string {
-	return Number.isFinite(value) ? String(value) : fallback;
-}
 
 /**
  * Pure mutation applied in place for Settings Center editable rows.
@@ -43,70 +39,15 @@ function applyDelegationAgentChange(settings: PancodeSettings, value: string): v
 }
 
 function applySettingChange(settings: PancodeSettings, id: string, value: string): void {
-	if (applyEntrySettingChange(settings, id, value)) return;
-	// Guided commitAttribution uses enabled/disabled rather than the catalog's boolean true/false.
-	if (id !== "integrations.git.commitAttribution") {
-		const path = settingsPathForRow(id);
-		const control = settingControl(path);
-		if (
-			id.startsWith("setting.") ||
-			control?.kind === "number" ||
-			control?.kind === "boolean" ||
-			control?.choices?.length ||
-			id === "fleet.concurrency" ||
-			id === "chat.modelPicker.favorites" ||
-			id === "interface.keybindings"
-		) {
-			applyControlValue(settings, path, value, settingsRuntimeFacts());
-			return;
-		}
-	}
-	switch (id) {
-		case "integrations.externalAgents.entries":
-			applyDelegationAgentChange(settings, value);
-			return;
-		case "integrations.git.commitAttribution":
-			if (value === "enabled" || value === "disabled") settings.integrations.git.commitAttribution = value === "enabled";
-			return;
-		case "context.compaction.systemPrompt": {
-			const trimmed = value.trim();
-			if (trimmed) settings.context.compaction.systemPrompt = trimmed;
-			else delete settings.context.compaction.systemPrompt;
-			return;
-		}
-		case "integrations.providerPackages":
-			settings.integrations.providerPackages = value
-				.split(",")
-				.map((entry) => entry.trim())
-				.filter(Boolean);
-			return;
-		case "chat.modelPicker.cycleSet":
-			settings.chat.modelPicker.cycleSet =
-				parseScopedModelSelection(value) ??
-				value
-					.split(",")
-					.map((v) => v.trim())
-					.filter(Boolean);
-			return;
-		case "integrations.hub.catalog":
-		case "integrations.hub.remote": {
-			const key = id.slice("integrations.hub.".length) as "catalog" | "remote";
-			const trimmed = value.trim();
-			settings.integrations.hub[key] = trimmed.length > 0 ? trimmed : null;
-			return;
-		}
-	}
-}
-
-/** Per-entry rows route to the same mutations the `pancode connections` CLI applies. */
-function applyEntrySettingChange(settings: PancodeSettings, id: string, value: string): boolean {
+	const refs = id === "chat.modelPicker.cycleSet" ? parseScopedModelSelection(value) : null;
 	if (id.startsWith("connections.")) {
+		// The same mutations the `pancode connections` CLI applies.
 		const connectionId = id.slice("connections.".length);
 		if (value === "use") useConnectionInSettings(settings, connectionId);
 		else if (value === "remove") removeConnectionFromSettings(settings, connectionId);
-		return true;
-	}
-	return false;
+	} else if (id === "integrations.externalAgents.entries") applyDelegationAgentChange(settings, value);
+	else if (refs !== null) settings.chat.modelPicker.cycleSet = refs;
+	else applyControlValue(settings, id, value, settingsRuntimeFacts());
 }
 
 /**
@@ -142,7 +83,7 @@ type DeepReadonly<T> = T extends (...args: never[]) => unknown
 export type SettingsPropagationTiming = "now" | "next-request" | "next-dispatch" | "next-session";
 
 export interface SettingsChangePlan {
-	readonly rowId: EditableSettingId;
+	readonly rowId: SettingsCenterRowId;
 	readonly label: string;
 	readonly originalValue: string;
 	readonly selectedValue: string;
@@ -200,7 +141,7 @@ export function createSettingsChangePlan(
 	item: Pick<SettingsCenterItem, "id" | "label" | "currentValue" | "scope">,
 	selectedValue: string,
 ): SettingsChangePlan | null {
-	const rowId = item.id as EditableSettingId;
+	const rowId = item.id;
 	const original = structuredClone(settings);
 	const proposed = structuredClone(original);
 	applySettingChange(proposed, rowId, selectedValue);
@@ -252,7 +193,7 @@ export function formatScopeConfirmTitle(plan: SettingsChangePlan, width: number)
 		return visibleWidth(title) <= width ? title : ellipsizeFromLeft(title, width);
 	}
 	const selectedValue = humanizeChangePlanValue(plan);
-	const originalValue = formatSettingsValue(settingsPathForRow(plan.rowId), plan.originalValue);
+	const originalValue = formatSettingsValue(plan.rowId, plan.originalValue);
 	const full = plan.originalValue.trim()
 		? `${plan.label}: ${originalValue} ${GLYPH.next} ${selectedValue}`
 		: `${plan.label}: ${selectedValue}`;
@@ -271,7 +212,7 @@ function humanizeChangePlanValue(plan: SettingsChangePlan): string {
 		const refs = parseScopedModelSelection(plan.selectedValue);
 		if (refs) return refs.length > 0 ? refs.join(", ") : "(empty)";
 	}
-	return formatSettingsValue(settingsPathForRow(plan.rowId), plan.selectedValue);
+	return formatSettingsValue(plan.rowId, plan.selectedValue);
 }
 
 function ellipsizeFromLeft(text: string, width: number): string {

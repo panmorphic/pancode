@@ -58,7 +58,7 @@
 			"name": "context-handoff",
 			"source": "./hub/packs/skills/context/context-handoff",
 			"description": "Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime.",
-			"version": "0.6.1",
+			"version": "0.6.2",
 			"category": "planning-and-teamwork",
 			"license": "LicenseRef-PanCode-1.0"
 		},

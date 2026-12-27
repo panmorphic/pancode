@@ -107,18 +107,6 @@ export function pendingWork(scope: InterventionScope): boolean {
 	return scope.pendingTriggers.size > 0;
 }
 
-export function owesBoundaryStep(scope: InterventionScope): boolean {
-	return (
-		!scope.disposed &&
-		interventionSettings(scope).enabled &&
-		scope.deps.deliversDeferredReminders !== false &&
-		!scope.promptedStepInFlight &&
-		!scope.lastLaunchUnavailable &&
-		!scope.lastLaunchSkipped &&
-		scope.pendingTriggers.size > 0
-	);
-}
-
 export async function runIdleStep(scope: InterventionScope): Promise<MemoryStepLaunchOutcome> {
 	if (scope.disposed || !interventionSettings(scope).enabled || scope.promptedStepInFlight) return "none";
 	if (scope.deps.deliversDeferredReminders === false || scope.pendingTriggers.size === 0) return "none";

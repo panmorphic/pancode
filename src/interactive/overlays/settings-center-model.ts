@@ -2,13 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import { DEFAULT_SETTINGS } from "../../core/defaults.js";
-import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
-import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForRow } from "../../core/settings-areas.js";
-/** The settings center's row, section and item types, its layout constants, and the per-setting scope and default reads. */
-import { settingsPathForRow } from "../../core/settings-controls.js";
-import type { SettingsCopyRowId } from "../../core/settings-copy.js";
+import { SETTINGS_AREAS as SETTINGS_SECTIONS } from "../../core/settings-areas.js";
+/** The settings center's row, section and item types, its layout constants, and the per-setting scope. */
 import type { SettingsLeafPath } from "../../core/settings-schema.js";
 import { settingsChangeKind } from "../../core/settings-schema.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
@@ -16,6 +12,7 @@ import type { InteropProposal } from "../../domains/interop/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../../domains/scheduling/cluster.js";
 import type { SettingItem } from "../../engine/tui.js";
+import type { SettingValueOrigin } from "./settings-presentation.js";
 
 export const SECTION_LANE_WIDTH = 24;
 /**
@@ -58,22 +55,19 @@ export const SETTINGS_SECTION_DESCRIPTIONS = Object.fromEntries(
 	SETTINGS_SECTIONS.map((section) => [section.id, section.description]),
 ) as Record<SettingsSectionId, string>;
 
-/**
- * Entry rows (one per connection, fleet host)
- * are keyed by the config path they edit; SSH host rows also open management actions.
- */
-export type EntrySettingId =
-	| `setting.${string}`
+/** Rows that are not one setting: a connection, a fleet host, an endpoint, their actions, and the safety net's fact. */
+export type EntryRowId =
+	| "connections"
+	| "safetyNet"
 	| `connections.${string}`
 	| `fleet.hosts.${string}`
 	| `fleet.endpoints.${string}`;
-export type EditableSettingId = SettingsLeafPath | SettingsCopyRowId | EntrySettingId;
 export type GroupHeaderId = `settings.group.${string}`;
-type ConnectionsCtaId = "connections.add-cta" | "connections.url-cta";
+/** A setting's row is keyed by its path. */
 export type SettingsCenterRowId =
-	| EditableSettingId
+	| SettingsLeafPath
+	| EntryRowId
 	| GroupHeaderId
-	| ConnectionsCtaId
 	| "settings.more"
 	| "maintenance.diagnostics"
 	| "maintenance.editor";
@@ -176,29 +170,11 @@ export interface BuildSettingItemsOptions {
 	) => void;
 	/** Detected agents not yet wired; absent or empty hides the add action on the delegation.agents row. */
 	getInteropProposals?: () => ReadonlyArray<InteropProposal>;
+	settingOrigin?: (path: string) => SettingValueOrigin;
 }
 
-export function sectionForSetting(id: EditableSettingId): SettingsSectionId {
-	return settingsPlacementForRow(id, settingsPathForRow(id)).area;
-}
-
-export function cycleAffordance(): string {
-	return "Enter to choose a value";
-}
-
-export function scopeForId(id: EditableSettingId): SettingScope {
-	const path = settingsPathForRow(id);
+export function scopeForPath(path: string): SettingScope {
 	// Read-only synthetic rows are not settings keys; keep them out of the restart-required fallback.
 	if (path === "safetyNet" || path.startsWith("fleet.endpoints.")) return "live";
 	return settingsChangeKind(path) === "restartRequired" ? "restart" : "live";
-}
-
-/** Shipped default as a display string, for the "default: X" hint and the modified marker. */
-export function defaultValueFor(id: EditableSettingId): string | undefined {
-	const path = settingsPathForRow(id);
-	if (isRoutingPath(path)) return undefined;
-	const raw = getAtPath(DEFAULT_SETTINGS, path);
-	if (raw === null || raw === undefined || typeof raw === "object") return undefined;
-	if (id === "integrations.git.commitAttribution") return raw === true ? "enabled" : "disabled";
-	return String(raw);
 }

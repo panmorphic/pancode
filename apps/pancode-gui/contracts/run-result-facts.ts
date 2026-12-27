@@ -30,6 +30,8 @@ export const RunResultFacts = Type.Object(
 			),
 			Type.Null(),
 		]),
+		/** Says that this remote run no longer needs its rented host. */
+		hostNotice: Type.Optional(text),
 		unavailable: Type.Optional(Type.Literal(true)),
 	},
 	closed,

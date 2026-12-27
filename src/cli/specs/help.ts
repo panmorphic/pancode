@@ -6,8 +6,12 @@ export const spec = defineCommandSpec({
 	path: ["help"],
 	summary: "print a command's help; --json prints the machine-readable command manifest",
 	hidden: false,
-	usage: "help [<command> [<subcommand>...]] [--all] [--json] [--topics]",
+	positionals: [{ name: "command", optional: true, variadic: true }],
+	flags: {
+		all: { kind: "boolean", conflicts: ["--json"] },
+		json: { kind: "boolean", conflicts: ["--topics"] },
+		topics: { kind: "boolean" },
+	},
 	effects: ["read"],
 	outputs: [{ format: "text" }, { format: "json", schema: "help" }],
-	source: "spec",
 });

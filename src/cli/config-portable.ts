@@ -21,8 +21,8 @@ import { readPancodeVersion, resolvePackageRoot } from "../core/package-root.js"
 import { AUTHORIZATION_SHAPE, holdsCredentialShape } from "../core/secret-shapes.js";
 import { getAtPath, setAtPath } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
-import { safetyLooseningReason } from "../core/settings-layers.js";
-import { SETTINGS_LEAVES } from "../core/settings-schema.js";
+import { looserThan } from "../core/settings-project-rules.js";
+import { SETTINGS_LEAVES, settingsLeaf } from "../core/settings-schema.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
@@ -299,13 +299,13 @@ function formatValue(value: unknown): string {
 }
 
 function checkSafetyLoosening(path: string, before: unknown, after: unknown): SafetyLoosening | null {
-	const reason = safetyLooseningReason(path, before, after);
-	if (reason === null) return null;
+	if (path.startsWith("telemetry.") || !looserThan(path, before, after)) return null;
+	const noLimit = (after ?? null) === settingsLeaf(path)?.limitless ? " (no limit)" : "";
 	return {
 		path,
 		from: before,
 		to: after,
-		summary: `${path}: ${formatValue(before)} -> ${formatValue(after)} (${reason})`,
+		summary: `${path}: ${formatValue(before)} -> ${formatValue(after)}${noLimit}`,
 	};
 }
 
@@ -372,10 +372,6 @@ export function diffPortableImport(
 		safetyLoosenings,
 		unifiedDiff,
 	};
-}
-
-export interface TextSink {
-	write(chunk: string): unknown;
 }
 
 export function describeSettingsError(error: unknown): string {

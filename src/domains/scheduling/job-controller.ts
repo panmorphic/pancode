@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { JobClockExpired } from "../../core/job-types.js";
-import { processBirthToken } from "../../core/process-identity.js";
+import { ownerIdentity } from "../../core/process-identity.js";
 import { queueContinuation } from "./job-controller/continuation.js";
 import { tick } from "./job-controller/launch.js";
 import { assertOwnerCurrent, authorization, CONTROLLER_CLOSED_MESSAGE, recover } from "./job-controller/recover.js";
@@ -41,7 +41,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 	const spanNow = options.monotonicNow ?? options.now ?? (() => performance.now());
 	const store = options.store ?? createJobStore();
 	const instanceId = randomUUID();
-	const processOwner = { pid: process.pid, birthToken: processBirthToken(), instanceId };
+	const processOwner = { ...ownerIdentity(), instanceId };
 	const records = new Map<string, JobRecord>();
 	const live = new Map<string, LiveExecution>();
 	const retryAt = new Map<string, number>();

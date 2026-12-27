@@ -338,17 +338,6 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			deps.setEditorText(text);
 			deps.requestRender();
 		},
-		runHandoffRecovery: (handoffId, action) => {
-			if (!deps.onRecoverHandoff) {
-				appendCommandNotice("error", "[/context recover] native handoff recovery is unavailable");
-				return;
-			}
-			void deps
-				.onRecoverHandoff(handoffId, action)
-				.catch((error) =>
-					appendCommandNotice("error", `[/context recover] ${error instanceof Error ? error.message : String(error)}`),
-				);
-		},
 		runContextWiki: (query, action) => {
 			const workspaceCwd = cwd();
 			const dispatchedSessionId = deps.chat.getSessionId();

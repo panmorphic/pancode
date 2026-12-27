@@ -37,7 +37,3 @@ export function discardDraftStore(id: string): void {
 	}
 	persistAttachments(id, []);
 }
-
-export function resetDraftStores(): void {
-	stores.clear();
-}

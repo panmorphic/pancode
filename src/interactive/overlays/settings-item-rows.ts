@@ -5,112 +5,50 @@ import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { getAtPath } from "../../core/session-routing.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
-import { settingsPlacementForRow } from "../../core/settings-areas.js";
-/** Row primitives the item builder composes: setting items, group headers, connection calls to action, and the common controls. */
+import { settingsPlacementForPath } from "../../core/settings-areas.js";
+/** Row primitives the item builder composes: setting rows, entry rows, group headers and connection calls to action. */
 import type { SettingControl } from "../../core/settings-controls.js";
 import {
 	applyControlValue,
 	controlInstructions,
 	formatControlValue,
-	settingsPathForRow,
+	hasRedactedControlCredentials,
+	refusedValueText,
+	settingInactiveNote,
 } from "../../core/settings-controls.js";
-import type { SettingsCopyRowId } from "../../core/settings-copy.js";
-import { SETTINGS_COPY } from "../../core/settings-copy.js";
-import { SettingsValidationError } from "../../core/settings-issues.js";
 import type { SettingsLeafPath } from "../../core/settings-schema.js";
-import { settingsChangeKind, settingsLeaf } from "../../core/settings-schema.js";
+import { settingsLeaf } from "../../core/settings-schema.js";
 import { settingValueMeaning } from "../../core/views/setting-value-words.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { Input } from "../../engine/tui.js";
 import { GLYPH, pancodeTheme } from "../theme/index.js";
 import {
-	cycleAffordance,
-	defaultValueFor,
-	type EditableSettingId,
-	type EntrySettingId,
+	type EntryRowId,
 	type GroupHeaderId,
 	type SettingSubmenuBuilder,
 	type SettingsCenterItem,
-	type SettingsPresentationKind,
-	type SettingsValueSegment,
-	scopeForId,
-	sectionForSetting,
+	scopeForPath,
 } from "./settings-center-model.js";
 import { DRAFT_EDITOR_KEYS, joinNotes, keepDraftOnEscape, keptSettingDrafts } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
 import { type ChoiceItem, SubmenuWrapper } from "./settings-submenus.js";
 import { chooseOrCustomize } from "./settings-value-picker.js";
 
-interface SettingItemOptions {
-	values?: readonly string[];
-	submenu?: SettingSubmenuBuilder;
-	affordance?: string;
-	readOnly?: boolean;
-	presentationKind?: SettingsPresentationKind;
-	valueSegments?: readonly SettingsValueSegment[];
-	label?: string;
-	description?: string;
-	help?: string;
-	editValue?: string;
-}
+type EntryRowOptions = Pick<SettingsCenterItem, "label" | "description" | "affordance" | "presentationKind"> &
+	Partial<Pick<SettingsCenterItem, "help" | "readOnly" | "submenu" | "valueSegments">>;
 
-function hasSettingMetadata(id: EditableSettingId): id is SettingsLeafPath | SettingsCopyRowId {
-	return Object.hasOwn(SETTINGS_COPY, id);
-}
-
-function leafValues(id: EditableSettingId): readonly string[] | undefined {
-	const leaf = settingsLeaf(id);
-	if (!leaf) return undefined;
-	if (leaf.check.type === "enum") return leaf.shown ?? leaf.check.choices;
-	if (leaf.check.type === "bool") return leaf.shown ?? ["true", "false"];
-	return undefined;
-}
-
-export function settingItem(
-	id: SettingsLeafPath | SettingsCopyRowId,
-	currentValue: string,
-	options: SettingItemOptions,
-): SettingsCenterItem;
-export function settingItem(
-	id: EntrySettingId,
-	currentValue: string,
-	options: SettingItemOptions & Pick<SettingsCenterItem, "label" | "description">,
-): SettingsCenterItem;
-export function settingItem(
-	id: EditableSettingId,
-	currentValue: string,
-	options: SettingItemOptions,
-): SettingsCenterItem {
-	const copy = hasSettingMetadata(id) ? SETTINGS_COPY[id] : undefined;
-	const values =
-		options.values ??
-		(options.affordance === undefined && options.submenu === undefined && !options.readOnly ? leafValues(id) : undefined);
-	const item: SettingsCenterItem = {
+/** A row that is not one setting: a connection, a host, an endpoint, an action or a fact. */
+export function entryRow(id: EntryRowId, currentValue: string, options: EntryRowOptions): SettingsCenterItem {
+	return {
 		id,
-		label: options.label ?? copy?.row?.label ?? copy?.label ?? id,
 		currentValue,
-		description: options.description ?? copy?.row?.description ?? copy?.description ?? "",
-		section: sectionForSetting(id),
-		configPath: settingsPathForRow(id),
-		affordance:
-			options.affordance === "opens picker"
-				? "Enter to choose"
-				: (options.affordance ?? (values ? cycleAffordance() : "Enter to edit")),
-		scope: scopeForId(id),
-		readOnly: options.readOnly ?? false,
-		presentationKind: options.presentationKind ?? (options.readOnly ? "read-only-fact" : "setting"),
-		valueSegments: options.valueSegments ?? [{ text: currentValue, tone: "neutral" }],
+		section: settingsPlacementForPath(id).area,
+		configPath: id,
+		scope: scopeForPath(id),
+		readOnly: false,
+		valueSegments: [{ text: currentValue, tone: "neutral" }],
+		...options,
 	};
-	const help = options.help ?? copy?.help;
-	if (help) item.help = help;
-	if (options.editValue !== undefined) item.editValue = options.editValue;
-	const valueHelp = copy?.values;
-	if (valueHelp) item.valueHelp = valueHelp;
-	const def = defaultValueFor(id);
-	if (def !== undefined) item.defaultValue = def;
-	if (values) item.values = [...values];
-	if (options.submenu) item.submenu = options.submenu;
-	return item;
 }
 
 /**
@@ -140,43 +78,28 @@ export function groupHeader(
 }
 
 export function connectionAddCta(): SettingsCenterItem {
-	return {
-		id: "connections.add-cta",
+	return entryRow("connections.add-cta", "Open connection wizard", {
 		label: "Add a connection",
-		currentValue: "Open connection wizard",
 		description: "Add a connection without leaving the TUI. Review and save its runtime, credentials, URL and model.",
-		section: "models",
-		configPath: "connections.add-cta",
 		affordance: "Enter: open connection wizard",
-		scope: "live",
-		readOnly: false,
 		presentationKind: "action",
-		valueSegments: [{ text: "Open connection wizard", tone: "neutral" }],
-	};
+	});
 }
 
 export function connectionUrlCta(): SettingsCenterItem {
-	return {
-		id: "connections.url-cta",
+	return entryRow("connections.url-cta", "Enter an endpoint URL", {
 		label: "Connect by URL",
-		currentValue: "Enter an endpoint URL",
 		description:
 			"Connect a model server or API by its URL: PanCode reads its model list, asks for a key only when the endpoint needs one, and uses the model you choose for chat.",
-		section: "models",
-		configPath: "connections.url-cta",
 		affordance: "Enter: connect by URL",
-		scope: "live",
-		readOnly: false,
 		presentationKind: "action",
-		valueSegments: [{ text: "Enter an endpoint URL", tone: "neutral" }],
-	};
+	});
 }
 
 function controlValueSubmenu(control: SettingControl, live: () => Readonly<PancodeSettings>): SettingSubmenuBuilder {
 	return (current, done) => {
 		const theme = pancodeTheme();
-		const raw = getAtPath(DEFAULT_SETTINGS, control.path);
-		const shipped = raw == null ? "" : Array.isArray(raw) ? raw.join(", ") : formatControlValue(raw, control.path);
+		const shipped = editText(control, getAtPath(DEFAULT_SETTINGS, control.path));
 		const presets = control.presets ? [...control.presets] : [];
 		if (!presets.includes(shipped)) presets.push(shipped);
 		const baseSet = new Set(presets);
@@ -210,7 +133,7 @@ function controlValueSubmenu(control: SettingControl, live: () => Readonly<Panco
 					keptSettingDrafts.delete(`control:${control.path}`);
 					finish(value);
 				} catch (error) {
-					wrapper.setProblem(valueProblem(error));
+					wrapper.setProblem(refusedValueText(error, control.label));
 				}
 			};
 			return wrapper;
@@ -218,62 +141,56 @@ function controlValueSubmenu(control: SettingControl, live: () => Readonly<Panco
 	};
 }
 
-/**
- * Why a typed value was refused, about the value. The validator checks a copy of
- * the whole file with the value in it, and its error is written for a broken
- * file: it named settings.yaml as failing validation and sent the operator to
- * fix keys in it and run doctor, when the file was untouched and only the
- * typed value was wrong.
- */
-export function valueProblem(error: unknown): string {
-	if (error instanceof SettingsValidationError && error.issues.length > 0) {
-		const reasons = error.issues.map((issue) => plainValueReason(issue.message));
-		return `Not accepted: ${reasons.join("; ")}. The setting is unchanged.`;
-	}
-	return error instanceof Error ? error.message : String(error);
+/** What the setting's editor opens with: nothing for no value or one that carries credentials. */
+function editText({ kind, path }: SettingControl, value: unknown): string {
+	if (value == null || hasRedactedControlCredentials(path, value)) return "";
+	return kind === "list" ? (value as string[]).join(", ") : formatControlValue(value, path);
 }
 
-/** The validator's `expected a number >= 0, got -3` in the operator's words: `it must be 0 or more, and -3 is not`. */
-function plainValueReason(message: string): string {
-	const bound = /^expected a number (>=|<=|>|<) (\S+), got (.+)$/u.exec(message);
-	if (bound) {
-		const [, op, limit, got] = bound;
-		const words =
-			op === ">="
-				? `${limit} or more`
-				: op === "<="
-					? `${limit} or less`
-					: op === ">"
-						? `more than ${limit}`
-						: `less than ${limit}`;
-		return `it must be ${words}, and ${got} is not`;
-	}
-	const kind = /^expected a number, got (.+)$/u.exec(message);
-	if (kind) return `it must be a number, and ${kind[1]} is not`;
-	return message;
+/** Lists whose row names their entries; every other collection is counted. */
+const NAMED_LISTS: ReadonlySet<string> = new Set(["chat.modelPicker.cycleSet", "integrations.providerPackages"]);
+
+function rowValue(path: string, value: unknown): string {
+	return NAMED_LISTS.has(path) && Array.isArray(value) ? value.join(", ") || "(none)" : formatControlValue(value, path);
 }
 
-export function commonControlItem(control: SettingControl, live: () => Readonly<PancodeSettings>): SettingsCenterItem {
-	const id = `setting.${control.path}` as const;
+/** One setting's row, generated from its control. */
+export function settingRow(
+	control: SettingControl,
+	settings: Readonly<PancodeSettings>,
+	live: () => Readonly<PancodeSettings>,
+): SettingsCenterItem {
+	const { path } = control;
+	const value = getAtPath(settings, path);
+	const values =
+		control.choices ?? (control.kind === "boolean" ? (settingsLeaf(path)?.shown ?? ["true", "false"]) : null);
+	const notes = [
+		settingInactiveNote(path, settings, settingsRuntimeFacts()),
+		path === "safety.autonomy" ? yoloAcceptanceNote(settings) : null,
+	];
 	return {
-		id,
+		id: path as SettingsLeafPath,
 		label: control.label,
-		description: control.description,
+		description: [control.description, ...notes].filter(Boolean).join(" "),
 		...(control.help ? { help: control.help } : {}),
 		...(control.valueHelp ? { valueHelp: control.valueHelp } : {}),
-		section: settingsPlacementForRow(id, control.path).area,
-		configPath: control.path,
-		currentValue: "",
-		affordance: control.readOnly ? "Managed by its confirmation flow" : "Enter to choose",
-		scope: settingsChangeKind(control.path) === "restartRequired" ? "restart" : "live",
-		defaultValue: formatControlValue(getAtPath(DEFAULT_SETTINGS, control.path), control.path),
-		readOnly: control.readOnly,
+		section: settingsPlacementForPath(path).area,
+		configPath: path,
+		currentValue: rowValue(path, value),
+		editValue: editText(control, value),
+		affordance: "Enter to choose",
+		scope: scopeForPath(path),
+		defaultValue: rowValue(path, getAtPath(DEFAULT_SETTINGS, path)),
+		readOnly: false,
 		presentationKind: "setting",
 		valueSegments: [],
-		...(control.choices || control.kind === "boolean"
-			? { values: [...(control.choices ?? ["true", "false"])] }
-			: { submenu: controlValueSubmenu(control, live) }),
+		...(values ? { values: [...values] } : { submenu: controlValueSubmenu(control, live) }),
 	};
+}
+
+/** The acceptance records have no row; the autonomy row says what they hold. */
+function yoloAcceptanceNote({ safety }: Readonly<PancodeSettings>): string {
+	return `YOLO is ${safety.yoloAccepted ? "accepted" : "not yet accepted"}; unconfined YOLO is ${safety.yoloUnconfinedAccepted ? "accepted" : "not accepted"}.`;
 }
 
 export function maintenanceRows(): SettingsCenterItem[] {

@@ -45,8 +45,7 @@ import {
 	type FoldStageInput,
 	foldCheckpointFor,
 } from "../context-fold.js";
-import type { ContinuityReductionHooks } from "../continuity-controller.js";
-import { buildModelReplayAgentMessagesFromTurns, continuityContextFromSession } from "../model-session-replay.js";
+import { buildModelReplayAgentMessagesFromTurns } from "../model-session-replay.js";
 import { resolveFitOutputReserve, resolveSummaryOutputCap } from "../output-reserve.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
@@ -109,7 +108,6 @@ interface AutoCompactPass {
 	instructions: string | undefined;
 	pendingUserText: string | undefined;
 	signal: AbortSignal | undefined;
-	handoff: ContinuityReductionHooks | undefined;
 	pendingUserIsOperator: boolean;
 	providerFallbackReason: string | undefined;
 	pendingUserTurnId: string | undefined;
@@ -239,7 +237,6 @@ function buildCheckpointTokenFigures(input: {
 		const stream = deps.readSessionEntries?.() ?? [];
 		const replayOptions = {
 			...(state.lastTurnId ? { activeLeafTurnId: state.lastTurnId } : {}),
-			continuity: continuityContextFromSession(deps.session),
 		};
 		const messages = buildModelReplayAgentMessagesFromTurns(
 			[...stream, { ...entry, timestamp: new Date().toISOString() }],
@@ -281,7 +278,6 @@ async function publishCommittedSummaryCheckpoint(input: {
 	trigger: CompactionTrigger;
 	originSession: string | undefined;
 	originNavigation: number;
-	handoff: ContinuityReductionHooks | undefined;
 	requiredFit: boolean;
 	rearmBand: (summaryChars: number) => number;
 	decision: FoldDecision;
@@ -302,7 +298,6 @@ async function publishCommittedSummaryCheckpoint(input: {
 		trigger,
 		originSession,
 		originNavigation,
-		handoff,
 		requiredFit,
 		rearmBand,
 		decision,
@@ -316,12 +311,12 @@ async function publishCommittedSummaryCheckpoint(input: {
 		throw new Error("compaction returned a summary but no checkpoint is on the ledger");
 	const checkpointId = checkpoint.turnId;
 
-	if (deps.memoryCommitBridge && !handoff && deps.session?.flushAppends) {
+	if (deps.memoryCommitBridge && deps.session?.flushAppends) {
 		deps.session.flushAppends();
 		await deps.session.checkpoint("context-summary");
 		if (originSession !== deps.session.current()?.id || originNavigation !== shared.navigationEpoch)
 			throw new Error("Context ownership changed during checkpoint.");
-		shared.late.notifyMemoryCommit(checkpointId, "summary", "summarized");
+		shared.late.notifyMemoryCommit(checkpointId, "summarized");
 	}
 
 	const { tokensBefore, tokensAfter } = await contextFold.publishCheckpoint({
@@ -505,7 +500,6 @@ async function commitAndPublishPreparedBackground(
 		trigger,
 		originSession,
 		originNavigation,
-		handoff: undefined,
 		requiredFit,
 		rearmBand,
 		decision,
@@ -825,7 +819,6 @@ export function createTurnContextAutoCompact(
 		bindProviderCompaction,
 		classifyCall,
 		deps,
-		liveBudgetInput,
 		liveContextEstimate,
 		observeHistory,
 		routeCompaction,
@@ -850,7 +843,6 @@ export function createTurnContextAutoCompact(
 		pendingUserText?: string,
 		pendingSkillPolicy?: PendingSkillToolPolicy,
 		signal?: AbortSignal,
-		handoff?: ContinuityReductionHooks,
 		pendingUserIsOperator = true,
 		providerFallbackReason?: string,
 		pendingUserTurnId?: string,
@@ -872,8 +864,7 @@ export function createTurnContextAutoCompact(
 		// the window had no room left for a tool call. A forced pass there sizes its suffix from the window as the
 		// automatic one does, so it always has history to summarize (memory-audit 13). Larger windows are unchanged.
 		const smallWindowForce = force && knownWindow && effectiveWindow < SMALL_WINDOW_TOKENS;
-		const useRequestBudget =
-			!force || requiredFit || smallWindowForce || handoff !== undefined || providerFallbackReason !== undefined;
+		const useRequestBudget = !force || requiredFit || smallWindowForce || providerFallbackReason !== undefined;
 		const activeAutoTurnId = useRequestBudget ? state.activeUserTurnId : null;
 		const skillContextState = mainSkillContextState(
 			activeEntries(),
@@ -901,7 +892,6 @@ export function createTurnContextAutoCompact(
 		const bypassBackground =
 			(force && trigger !== "overflow") ||
 			(instructions !== undefined && instructions.trim().length > 0) ||
-			handoff !== undefined ||
 			providerFallbackReason !== undefined;
 		if (bypassBackground) background.discardBackgroundCompaction();
 		// S0 (SPEC §3.4): automatic and fit checkpoints on an uncached route, never a manual force or an unknown-window
@@ -935,7 +925,6 @@ export function createTurnContextAutoCompact(
 			trigger,
 			originSession,
 			pendingUserText,
-			handoff,
 			classify: classifyCall,
 		});
 		const stageRoute = {
@@ -996,14 +985,23 @@ export function createTurnContextAutoCompact(
 			compaction.compactionTokens = undefined;
 			compaction.compactionNotice = undefined;
 			compaction.compactionConclusion = "No useful reduction available";
+			// `/context compact` runs between turns. A forced pass inside one is the turn's own (`self_compact`), and the model
+			// must not read it back as an operator action.
+			const byOperator = trigger === "force" && state.activeUserTurnId === null;
 			compaction.compactionOperation = createContextOperation(
 				{
 					kind: "compaction",
 					sessionId: originSession ?? null,
 					cwd: operationCwd,
-					origin: trigger === "force" ? "operator" : "automatic",
+					origin: byOperator ? "operator" : "automatic",
 					reason:
-						trigger === "auto" ? "automatic threshold" : trigger === "overflow" ? "request overflow" : "manual request",
+						trigger === "auto"
+							? "automatic threshold"
+							: trigger === "overflow"
+								? "request overflow"
+								: byOperator
+									? "manual request"
+									: "requested by the turn",
 				},
 				(event) => {
 					if (ownershipChanged()) return;
@@ -1174,10 +1172,6 @@ export function createTurnContextAutoCompact(
 		const rememberEmptyAutomaticAttempt = (): void => {
 			if (force || preSummaryStageActed || !attemptKey) return;
 			shared.emptyAutoCompactContextKey = attemptKey;
-			// The reducer was actually asked and found nothing. Record the request
-			// it was asked about, so the pressure policy can suppress a repeat
-			// advisory for that exact request and no other.
-			shared.noUsefulCutBasisKey = liveBudgetInput(pendingUserText).reductionBasisKey;
 		};
 
 		ensureOperationOpen();
@@ -1249,7 +1243,6 @@ export function createTurnContextAutoCompact(
 			instructions,
 			pendingUserText,
 			signal,
-			handoff,
 			pendingUserIsOperator,
 			providerFallbackReason,
 			pendingUserTurnId,
@@ -1327,7 +1320,6 @@ export function createAutoCompactSummary(
 			instructions,
 			pendingUserText,
 			signal,
-			handoff,
 			pendingUserIsOperator,
 			providerFallbackReason,
 			pendingUserTurnId,
@@ -1478,7 +1470,7 @@ export function createAutoCompactSummary(
 			decision.measure(compaction.compactionTokens.after);
 		};
 		// A failed overflow summary counts too, so later automatic folds stop paying a broken summarizer; overflow
-		// recovery and /compact still run while paused. Only an operator's /compact stays out of the count.
+		// recovery and /compact still run while paused. Only `/compact` and `self_compact` stay out of the count.
 		const countAutomaticFailure = (): void => {
 			if ((!force || trigger === "overflow") && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
 				deps.emitNotice(
@@ -1513,7 +1505,6 @@ export function createAutoCompactSummary(
 				return (
 					(await deps.autoCompact?.(instructions, trigger, {
 						...budget,
-						...handoff,
 						...(providerFallbackReason ? { providerFallbackReason, providerReplayFallback: true } : {}),
 						...(settings.context.compaction.provider === "native" &&
 						agentRuntime.runtimeId === "openai-codex" &&
@@ -1565,7 +1556,6 @@ export function createAutoCompactSummary(
 							const overlapping = summaryEntriesOpen > 0;
 							summaryEntriesOpen += 1;
 							try {
-								await handoff?.beforeSummaryCall?.();
 							} finally {
 								summaryEntriesOpen -= 1;
 							}
@@ -1727,7 +1717,6 @@ export function createAutoCompactSummary(
 			trigger,
 			originSession,
 			originNavigation,
-			handoff,
 			requiredFit,
 			rearmBand,
 			decision,

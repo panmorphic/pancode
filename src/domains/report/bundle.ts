@@ -16,6 +16,7 @@ import {
 	readSessionEntriesForId,
 	type SessionEntry,
 } from "../session/index.js";
+import type { HealthWindow } from "../telemetry/index.js";
 import {
 	freshShareSource,
 	packShare,
@@ -48,6 +49,7 @@ const BUNDLE_RETENTION_DAYS = 30;
 
 const MEMBER_ENVELOPE = "report.json";
 const MEMBER_TELEMETRY = "telemetry.tar.gz";
+const MEMBER_HEALTH = "health.jsonl";
 const MEMBER_TRANSCRIPT = "transcript.jsonl";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -57,7 +59,7 @@ const BUNDLE_KEPT: ReadonlyArray<string> = [
 	"Turn and run settlement: stop reason, terminal cause and stage, outcome and exit codes, tool counts by built-in tool name.",
 	"Routing: mode, posture, verdict, rejection reasons, built-in runtime ids.",
 	"Safety and context: decision classes, rule ids as anonymous names, compaction outcomes, prune and recall counts.",
-	"Process: boot phases and durations, health samples, domain load results, exit code.",
+	"Process: event-loop lag, memory use and journal writer pressure per ten-second window.",
 	"Structure: prompt section ids and token estimates, tool schemas without descriptions, settings field names.",
 	"Versions and the environment block.",
 ];
@@ -127,7 +129,6 @@ export const REPORT_BUNDLE_ENVELOPE_SCHEMA = Type.Object(
 			{
 				sessions: Type.Array(SCOPE_ID),
 				runs: Type.Array(SCOPE_ID),
-				process: nullable(SCOPE_ID),
 				snapshot: vocabulary(["live", "sealed"] as const),
 			},
 			closed,
@@ -147,6 +148,7 @@ export const REPORT_BUNDLE_ENVELOPE_SCHEMA = Type.Object(
 			closed,
 		),
 		telemetrySha256: HASH,
+		healthSha256: nullable(HASH),
 		transcriptSha256: nullable(HASH),
 	},
 	closed,
@@ -266,7 +268,6 @@ function messageLine(
 	clean: (text: string) => string,
 ): Record<string, unknown> {
 	const projection = projectMessage(entry);
-	if (projection === null || entry.role === "system") return { omitted: entry.role };
 	const incomplete = projection.complete ? {} : { incomplete: true };
 	const material = projection.material;
 	switch (entry.role) {
@@ -308,8 +309,6 @@ function messageLine(
 				result: toolOutput ? clean(textOf(material.result)) : OMITTED_OUTPUT,
 				...incomplete,
 			};
-		default:
-			return { omitted: entry.role };
 	}
 }
 
@@ -325,8 +324,8 @@ interface BundleOptions {
 	stateDir: string;
 	/** Flush the live telemetry journals before they are read (R-15). */
 	flush?: () => Promise<void>;
-	/** The running process's telemetry scope, shared as a live snapshot. */
-	process?: string | null;
+	/** The running process's health windows; the command line has none. */
+	health?: readonly HealthWindow[];
 	models?: "keep" | "anonymize";
 	writer?: { pancodeVersion: string; piVersion: string };
 	now?: Date;
@@ -404,7 +403,6 @@ export async function buildBundle(draft: ReportDraft, options: BundleOptions): P
 	const resolved = resolveShareScopes(options.stateDir, {
 		sessions: [draft.sessionId],
 		runs: [],
-		processes: options.process ? [options.process] : [],
 		repo: null,
 		since: null,
 		until: null,
@@ -428,6 +426,9 @@ export async function buildBundle(draft: ReportDraft, options: BundleOptions): P
 	const failure = verifyShareArchive(telemetry).failure;
 	if (failure !== null) throw new Error(`the bundle was not built: the telemetry archive does not verify: ${failure}`);
 
+	const health = options.health?.length
+		? Buffer.from(options.health.map(({ t, data }) => `${JSON.stringify({ t, ...data })}\n`).join(""))
+		: null;
 	let transcript: TranscriptExcerpt | null = null;
 	if (options.transcript) {
 		const turns = options.transcript.turns ?? TRANSCRIPT_TURNS_DEFAULT;
@@ -485,11 +486,11 @@ export async function buildBundle(draft: ReportDraft, options: BundleOptions): P
 		selection: {
 			sessions: scopeIds("session"),
 			runs: scopeIds("run"),
-			process: scopeIds("process")[0] ?? null,
 			snapshot: plan.scopes.some((scope) => scope.snapshotAt !== undefined) ? "live" : "sealed",
 		},
 		inventory: { readable: inventory.readable, anonymized: inventory.anonymized, withheld: inventory.withheld },
 		telemetrySha256: sha256Hex(telemetry),
+		healthSha256: health ? sha256Hex(health) : null,
 		transcriptSha256: transcript ? sha256Hex(transcript.bytes) : null,
 	};
 	const problem = envelopeProblem(envelope);
@@ -498,6 +499,7 @@ export async function buildBundle(draft: ReportDraft, options: BundleOptions): P
 	const members: ShareArchiveEntry[] = [
 		{ path: MEMBER_ENVELOPE, bytes: Buffer.from(`${JSON.stringify(envelope, null, "\t")}\n`) },
 		{ path: MEMBER_TELEMETRY, bytes: telemetry },
+		...(health ? [{ path: MEMBER_HEALTH, bytes: health }] : []),
 		...(transcript ? [{ path: MEMBER_TRANSCRIPT, bytes: transcript.bytes }] : []),
 	];
 	const hits = canaryScan(

@@ -15,17 +15,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import {
-	chmodSync,
-	existsSync,
-	lstatSync,
-	readdirSync,
-	readFileSync,
-	readlinkSync,
-	realpathSync,
-	rmSync,
-	statSync,
-} from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import * as net from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -39,13 +29,13 @@ import {
 	BIRTH_TOKEN_SOURCE_AVAILABLE,
 	isRealBirthToken,
 	type OwnerIdentity,
-	type OwnerState,
 	ownerIdentity,
 	ownerIsThisProcess,
 	ownerState,
 	processAlive,
 	processBirthToken,
 	processIsZombie,
+	verifiedOwnerPid,
 } from "../../core/process-identity.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { isSafeId } from "../../core/safe-id.js";
@@ -542,7 +532,7 @@ function captureSpawnedHerdrServerIdentity(serverPid: number | undefined): Herdr
 	const birthToken = processBirthToken(serverPid);
 	if (!isRealBirthToken(birthToken)) return undefined;
 	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
-	if (liveOwnerState(proc) !== "alive") return undefined;
+	if (ownerState(proc) !== "alive") return undefined;
 	return { process: proc, apiSocketDev: "0", apiSocketIno: "0" };
 }
 
@@ -554,7 +544,7 @@ function captureHerdrServerIdentity(
 	const birthToken = processBirthToken(serverPid);
 	if (!isRealBirthToken(birthToken)) return undefined;
 	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
-	if (liveOwnerState(proc) !== "alive") return undefined;
+	if (ownerState(proc) !== "alive") return undefined;
 	const socketId = readSocketIdentity(apiSocketPath);
 	if (socketId === null) return undefined;
 	return { process: proc, apiSocketDev: socketId.dev, apiSocketIno: socketId.ino };
@@ -566,7 +556,7 @@ function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: Node
 	if (!isRealBirthToken(expected.process.birthToken)) {
 		return "managed herdr server birth token is unavailable";
 	}
-	const serverState = liveOwnerState(expected.process);
+	const serverState = ownerState(expected.process);
 	if (serverState !== "alive") {
 		return serverState === "gone"
 			? "managed herdr server is no longer the original instance"
@@ -587,72 +577,12 @@ function abandonedCreationServerVerified(meta: RemoteTabHostMetadata, env: NodeJ
 	if (expected.apiSocketDev !== "0" || expected.apiSocketIno !== "0") {
 		return verifyManagedHerdrServerIdentity(meta, env) === null;
 	}
-	return liveOwnerState(expected.process) === "alive";
-}
-
-function findHostPidInNamespace(
-	pidNs: string,
-	innerPid: number,
-): { readonly visible: boolean; readonly hostPid: number | null } {
-	let entries: string[];
-	try {
-		entries = readdirSync("/proc");
-	} catch {
-		return { visible: false, hostPid: null };
-	}
-	let visible = false;
-	for (const entry of entries) {
-		if (!/^\d+$/u.test(entry)) continue;
-		try {
-			if (readlinkSync(`/proc/${entry}/ns/pid`) !== pidNs) continue;
-			const status = readFileSync(`/proc/${entry}/status`, "utf8");
-			const nspid = /^NSpid:\s+(.+)$/mu.exec(status)?.[1]?.trim().split(/\s+/u);
-			if (nspid === undefined) continue;
-			visible = true;
-			if (Number(nspid[nspid.length - 1]) === innerPid) return { visible, hostPid: Number(entry) };
-		} catch {
-			// Process exited or became unreadable between readdir and read.
-		}
-	}
-	return { visible, hostPid: null };
-}
-
-function resolveLiveOwner(identity: OwnerIdentity): { readonly state: OwnerState; readonly hostPid: number | null } {
-	const state = ownerState(identity);
-	if (state !== "alive") return { state, hostPid: null };
-	const local = ownerIdentity();
-	let hostPid: number;
-	if (!identity.pidNs || local.pidNs === null || identity.pidNs === local.pidNs) {
-		hostPid = identity.pid;
-	} else {
-		const found = findHostPidInNamespace(identity.pidNs, identity.pid);
-		if (found.hostPid === null) return { state: found.visible ? "gone" : "unknown", hostPid: null };
-		hostPid = found.hostPid;
-	}
-	if (!Number.isInteger(hostPid) || hostPid <= 0 || !processAlive(hostPid) || processIsZombie(hostPid)) {
-		return { state: "gone", hostPid: null };
-	}
-	if (identity.birthToken !== null) {
-		const current = processBirthToken(hostPid);
-		if (current !== identity.birthToken) {
-			if (current !== null) return { state: "gone", hostPid: null };
-			if (BIRTH_TOKEN_SOURCE_AVAILABLE) return { state: "unknown", hostPid: null };
-		}
-	}
-	return { state: "alive", hostPid };
-}
-
-function resolveVerifiedSignalPid(identity: OwnerIdentity): number | null {
-	if (ownerIsThisProcess(identity)) return null;
-	if (!isRealBirthToken(identity.birthToken)) return null;
-	const resolved = resolveLiveOwner(identity);
-	if (resolved.state !== "alive" || resolved.hostPid === null || resolved.hostPid === process.pid) return null;
-	return resolved.hostPid;
+	return ownerState(expected.process) === "alive";
 }
 
 function signalVerifiedOwner(identity: OwnerIdentity, signal: "SIGTERM" | "SIGKILL"): boolean {
-	const pid = resolveVerifiedSignalPid(identity);
-	if (pid === null) return false;
+	const pid = verifiedOwnerPid(identity);
+	if (pid === null || pid === process.pid) return false;
 	try {
 		process.kill(pid, signal);
 		return true;
@@ -672,10 +602,6 @@ async function pollUntil(
 		await sleep(intervalMs);
 	}
 	return await check();
-}
-
-function liveOwnerState(identity: OwnerIdentity): OwnerState {
-	return resolveLiveOwner(identity).state;
 }
 
 function storedOwnerIdentity(meta: RemoteTabHostMetadata): OwnerIdentity {
@@ -744,7 +670,7 @@ function readLeaseState(ref: string): LeaseReadResult {
 
 function evaluateLeaseState(lease: RemoteTabLeaseRecord): "released" | "live" | "dead" | "unknown" {
 	if (!lease.active || lease.holder === null) return "released";
-	const holderState = liveOwnerState(lease.holder);
+	const holderState = ownerState(lease.holder);
 	if (holderState === "alive") return "live";
 	if (holderState === "gone") return "dead";
 	return "unknown";
@@ -863,7 +789,7 @@ async function recordViewerChildOnLease(
 
 async function fenceStaleViewerChild(staleChild: OwnerIdentity | null): Promise<void> {
 	if (staleChild === null || !signalVerifiedOwner(staleChild, "SIGTERM")) return;
-	await pollUntil(500, 25, () => resolveLiveOwner(staleChild).state !== "alive");
+	await pollUntil(500, 25, () => ownerState(staleChild) !== "alive");
 	if (signalVerifiedOwner(staleChild, "SIGKILL")) await sleep(25);
 }
 
@@ -1190,7 +1116,7 @@ export async function inspectRemoteTabHostSession(
 	const meta = metaState.meta;
 	if (meta.state === "ended") return statusReport(identity, ref, "ended", { meta });
 	if (meta.state === "creating") {
-		if (meta.creator !== undefined && liveOwnerState(meta.creator) === "gone") {
+		if (meta.creator !== undefined && ownerState(meta.creator) === "gone") {
 			if (meta.herdrServer !== undefined && !isRealBirthToken(meta.herdrServer.process.birthToken)) {
 				return statusReport(identity, ref, "unknown", { meta, reason: "abandoned-creation" });
 			}
@@ -1203,7 +1129,7 @@ export async function inspectRemoteTabHostSession(
 	}
 
 	const storedOwner = storedOwnerIdentity(meta);
-	const ownerLiveness = liveOwnerState(storedOwner);
+	const ownerLiveness = ownerState(storedOwner);
 	const probe = await probeHerdrPane(ref, meta.paneId, env);
 
 	if (probe.kind === "rpc-error") {
@@ -1212,7 +1138,7 @@ export async function inspectRemoteTabHostSession(
 			if (typeof meta.ownerBootId === "string" && localBootId !== null && meta.ownerBootId !== localBootId) {
 				return statusReport(identity, ref, "ended", { meta, reason: "host-rebooted" });
 			}
-			if (meta.herdrServer !== undefined && liveOwnerState(meta.herdrServer.process) === "gone") {
+			if (meta.herdrServer !== undefined && ownerState(meta.herdrServer.process) === "gone") {
 				return statusReport(identity, ref, "ended", { meta, reason: "herdr-server-exited" });
 			}
 		}
@@ -1582,7 +1508,7 @@ export async function detachRemoteTabHostSession(
 async function waitForOwnerGone(meta: RemoteTabHostMetadata): Promise<boolean> {
 	if (meta.ownerPid <= 0) return true;
 	const storedOwner = storedOwnerIdentity(meta);
-	return pollUntil(END_CONFIRM_WAIT_MS, 40, () => liveOwnerState(storedOwner) === "gone");
+	return pollUntil(END_CONFIRM_WAIT_MS, 40, () => ownerState(storedOwner) === "gone");
 }
 
 function markRemoteTabEnded(meta: RemoteTabHostMetadata): void {
@@ -1677,11 +1603,11 @@ export async function finalizeManagedRemoteTabForOwner(
 	}
 
 	await waitForOwnerGone(meta);
-	const liveness = liveOwnerState(storedOwnerIdentity(meta));
+	const liveness = ownerState(storedOwnerIdentity(meta));
 	if (liveness === "alive") return endRemoteTabHostSession(ref, options);
 	if (liveness !== "gone") return fail(`remote tab '${ref}' owner liveness could not be verified`);
 
-	const serverAlreadyGone = meta.herdrServer !== undefined && liveOwnerState(meta.herdrServer.process) === "gone";
+	const serverAlreadyGone = meta.herdrServer !== undefined && ownerState(meta.herdrServer.process) === "gone";
 	if (serverAlreadyGone) {
 		const ping = await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000);
 		if (ping.ok || ping.error.code !== "server_not_running") {
@@ -1857,7 +1783,7 @@ export async function cleanupManagedRemoteTabs(
 		const metaState = readMetadataState(entry.ref);
 		if (metaState.kind !== "valid") continue;
 		const meta = metaState.meta;
-		if (meta.ownerPid > 0 && liveOwnerState(storedOwnerIdentity(meta)) !== "gone") continue;
+		if (meta.ownerPid > 0 && ownerState(storedOwnerIdentity(meta)) !== "gone") continue;
 
 		const herdrSessionDir = dirname(herdrSocketPaths(entry.ref, env).api);
 		if (meta.state !== "ended" || existsSync(herdrSessionDir)) {
@@ -1865,9 +1791,9 @@ export async function cleanupManagedRemoteTabs(
 			if (!stopped.confirmed && meta.state === "creating" && abandonedCreationServerVerified(meta, env)) {
 				const serverProc = meta.herdrServer?.process;
 				if (serverProc !== undefined && signalVerifiedOwner(serverProc, "SIGTERM")) {
-					await pollUntil(1_000, 40, () => liveOwnerState(serverProc) === "gone");
+					await pollUntil(1_000, 40, () => ownerState(serverProc) === "gone");
 					if (signalVerifiedOwner(serverProc, "SIGKILL")) {
-						await pollUntil(500, 25, () => liveOwnerState(serverProc) === "gone");
+						await pollUntil(500, 25, () => ownerState(serverProc) === "gone");
 					}
 					stopped = await stopAndDeleteManagedHerdrSession(entry.ref, herdrBinary, env);
 				}

@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import {
-	anyWrapper,
 	basenameToken,
 	commandTokenIndex,
 	isEnvAssignment,
 	readWrapper,
 	SHELL_RESERVED_PREFIXES,
+	wrappedCommandIndex,
 } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { COMMAND_SEPARATORS, scanShellLike, shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
@@ -512,22 +512,6 @@ const LINK_COMMANDS: ReadonlySet<string> = new Set(["ln", "link", "cp", "mv"]);
 
 /** Commands that remove the paths they name. */
 const DELETE_COMMANDS: ReadonlySet<string> = new Set(["rm", "rmdir", "unlink"]);
-
-/**
- * The index of the command that really runs, through every wrapper, and whether its operands come from input: behind
- * `xargs`, or behind the `-exec`, `-execdir`, `-ok` or `-okdir` of a `find`.
- */
-function wrappedCommandIndex(argv: ReadonlyArray<string>): { index: number; fromInput: boolean } | null {
-	let index = commandTokenIndex(argv, 0, anyWrapper);
-	let fromInput = index !== commandTokenIndex(argv);
-	while (index !== null && basenameToken(argv[index]) === "find") {
-		const from = index;
-		const exec = argv.findIndex((word, at) => at > from && /^-(?:exec|execdir|ok|okdir)$/u.test(word));
-		index = exec === -1 ? null : commandTokenIndex(argv, exec + 1, anyWrapper);
-		fromInput = true;
-	}
-	return index === null ? null : { index, fromInput };
-}
 
 /**
  * Paths a command removes, whatever flags it spells. Admission judges a delete

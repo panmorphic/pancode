@@ -17,33 +17,14 @@ import { type CodeStepRowV1, codeStepsReport } from "../domains/telemetry/read-m
 import { loadRunTelemetrySource } from "../domains/telemetry/telemetry-source.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { sanitizeBounded } from "./fleet-view-model.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet code-steps")}`;
-
 export function runFleetCodeSteps(args: readonly string[]): number {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(`${USAGE}\n`);
-		return 0;
-	}
-	let rootId: string | undefined;
-	let json = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else if (arg.startsWith("-")) {
-			process.stderr.write(`pancode fleet code-steps: unknown flag: ${sanitizeCallTargetText(arg)}\n${USAGE}\n`);
-			return 2;
-		} else if (rootId === undefined) rootId = arg;
-		else {
-			process.stderr.write(`pancode fleet code-steps: unexpected argument: ${sanitizeCallTargetText(arg)}\n${USAGE}\n`);
-			return 2;
-		}
-	}
-	if (rootId === undefined) {
-		process.stderr.write(`pancode fleet code-steps requires a fleet root id\n${USAGE}\n`);
-		return 2;
-	}
+	const command = readCommand(leafSpec(fleetLeaves, "fleet code-steps"), args);
+	if (typeof command === "number") return command;
+	const [rootId] = command.positional;
 	let records: CodeStepRowV1[];
 	try {
 		records = codeStepsReport(loadRunTelemetrySource(pancodeStateDir(), rootId));
@@ -53,7 +34,7 @@ export function runFleetCodeSteps(args: readonly string[]): number {
 		);
 		return 1;
 	}
-	if (json) {
+	if (command.flags.json) {
 		const artifactDir = codeStepDir(rootId);
 		const rows = records.map((record) => {
 			const ran = readCodeStepCommands(artifactDir, record.stepId, record.runId);

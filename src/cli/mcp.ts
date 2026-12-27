@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { parseEgressAllowEntry } from "../core/sandbox/egress/policy.js";
 import { escapeTerminalControls } from "../core/terminal-controls.js";
 import { isMcpResourceCapability, mcpToolName } from "../core/tool-names.js";
-import { errorText } from "../core/type-guards.js";
+import { errorText, isRecord } from "../core/type-guards.js";
 import { mcpToolActionClass } from "../domains/mcp/action-classes.js";
 import type { McpClient, McpServerInfo } from "../domains/mcp/client.js";
 import type {
@@ -29,7 +30,6 @@ import {
 	judgeMcpSkillApproval,
 	judgeMcpSurface,
 	MCP_TRUST_ACTION_CLASSES,
-	type McpTrustActionClass,
 	type McpTrustOptions,
 	mcpCatalogDigest,
 	mcpCredentialRoutes,
@@ -53,26 +53,22 @@ import { canonicalProjectRoot } from "../domains/mcp/trust.js";
 import type { McpCapabilitySource, McpCapabilitySourceOptions } from "../tools/gateway/mcp-capability-types.js";
 import type { RegistryVerdict, ToolRegistry } from "../tools/registry/contract.js";
 import { printError } from "./argv.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { leafUsage } from "./lib/help.js";
-import { mcpEditOutput, mcpLoginOutput, mcpLogoutOutput } from "./mcp-credentials.js";
+import { didYouMean } from "./lib/did-you-mean.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
+import { writeCliFailure } from "./lib/json-out.js";
+import { mcpAddOutput, mcpLoginOutput, mcpLogoutOutput, mcpRemoveOutput } from "./mcp-credentials.js";
 import { leaves as mcpLeaves } from "./specs/mcp.js";
 
 const HELP = `pancode mcp <command>
 
 Commands:
-  pancode ${leafUsage(mcpLeaves, "mcp list")}
-  pancode mcp add <id> [--scope user|project] --url <url> [--header <Name>=<key>]... [--json]
-  pancode mcp add <id> [--scope user|project] -- <command> [args...] [--json]
-  pancode ${leafUsage(mcpLeaves, "mcp remove")}
-  pancode ${leafUsage(mcpLeaves, "mcp login")}
-  pancode ${leafUsage(mcpLeaves, "mcp logout")}
-  pancode ${leafUsage(mcpLeaves, "mcp test")}
-  pancode mcp trust <id> [--action-class <class>] [--network] [--allow <host:port>]... [--json]
-  pancode mcp trust <id> --surface [--hash <sha256>] [--json]
-  pancode mcp trust <id> --skill <name|uri> [--hash <manifest digest>] [--json]
-  pancode mcp untrust <id> [--json]
-  pancode mcp untrust <id> --skill <name|uri> [--json]
+${mcpLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
+
+add runs a local server's <command> as it stands after --, so its own flags
+reach it. trust approves one thing at a time: the launch (with --action-class,
+--network and --allow), the tool surface (--surface) or one skill (--skill);
+--hash takes the SHA-256 of the surface or of the skill's manifest.
 
 Action classes: ${MCP_TRUST_ACTION_CLASSES.join(", ")}
 
@@ -470,6 +466,8 @@ function surfaceLabel(surface: McpSurfaceReport): string {
 	return `surface=${surface.status}${surface.reason !== undefined ? ` (${surface.reason})` : ""}`;
 }
 
+const TRUST = leafSpec(mcpLeaves, "mcp trust");
+
 export interface McpCommandOutput {
 	code: number;
 	text: string;
@@ -497,174 +495,182 @@ export function mcpLiveStatuses(
 	return live;
 }
 
+function failed(code: number, message: string): McpCommandOutput {
+	const text = message.replace(/[\r\n]+/gu, " ");
+	return { code, text, data: { ok: false, message: text } };
+}
+
+/**
+ * The verbs a session's /mcp answers as `pancode mcp` does, for words a session composed itself. A refused word is the
+ * text of its usage error.
+ */
 export function mcpCommandOutput(
 	argv: ReadonlyArray<string>,
 	options: McpTrustOptions = { cwd: process.cwd() },
-	served: ReadonlyMap<string, McpSurface> = new Map(),
 	live: ReadonlyMap<string, McpLiveStatus> = new Map(),
 ): McpCommandOutput {
-	const fail = (code: number, message: string): McpCommandOutput => {
-		const text = message.replace(/[\r\n]+/gu, " ");
-		return { code, text, data: { ok: false, message: text } };
+	const [verb, ...args] = argv;
+	let said = "";
+	const sink = {
+		write: (chunk: string) => {
+			said += chunk;
+		},
 	};
+	const streams = { stdout: sink, stderr: sink };
+	const refused = (code: number) => ({ ...failed(code, said), text: said.trimEnd() });
 	try {
-		const [command, id, ...rest] = argv;
-		if (command === "add" || command === "remove") return mcpEditOutput(argv, options, fail);
-		if (command === "logout") return mcpLogoutOutput(id, rest, options, fail);
-		if (command === "login")
-			return fail(
-				1,
-				`mcp login reads credentials at a terminal or from stdin: run pancode mcp login ${id ?? "<id>"} in a shell`,
-			);
-		if (command === "list" && id === undefined) {
-			const resolved = resolveMcpServers(options);
-			const result = {
-				...resolved,
-				servers: resolved.servers.map((server) => {
-					const offline = offlineTools(server, options.cwd);
-					const surface = surfaceStatusOf(server, served.get(server.id) ?? null, options);
-					const state = live.get(server.id);
-					return {
-						...server,
-						...(state !== undefined ? { status: state } : {}),
-						// An env value is often a token: list names the keys and never prints a value.
-						...(server.env !== undefined
-							? { env: Object.fromEntries(Object.keys(server.env).map((key) => [key, "[redacted]"])) }
-							: {}),
-						...(server.scope === "project" ? { entry: (server.entryScripts ?? []).map((entry) => entry.path) } : {}),
-						...networkGrant(server),
-						tools: offline.tools.flatMap((tool) => {
-							const capability = mcpToolName(server.id, tool.name);
-							return capability === null
-								? []
-								: [{ name: tool.name, capability, actionClass: mcpToolActionClass(server, tool) }];
-						}),
-						catalog: offline.catalog,
-						...(offline.catalogStale === true ? { catalogStale: true } : {}),
-						...(offline.instructions !== undefined ? { instructions: offline.instructions } : {}),
-						...(offline.resources !== undefined ? { resources: offline.resources } : {}),
-						...(offline.prompts !== undefined ? { prompts: offline.prompts } : {}),
-						...(surface !== null ? { surface } : {}),
-					};
-				}),
-			};
-			// Each server's tools and surface sit under its own header line (CLI audit 7).
-			const lines = result.servers.flatMap((server) => {
-				const block = [
-					`${server.id} scope=${server.scope}${server.plugin !== undefined ? ` plugin=${server.plugin.id}` : ""} ${launchLabel(server)} trust=${server.trust.status}${"reason" in server.trust ? ` (${server.trust.reason})` : ""} actionClass=${serverClassLabel(server.trust, server.tools)}${toolClassesLabel(server.toolActionClasses)}${pathArgumentsLabel(server.toolPathArguments)}${server.scope === "project" ? ` ${entryLabel(server.entryScripts ?? [])}` : ""}${environmentLabel("envVars" in server ? server.envVars : undefined)} ${networkLabel(server)}${server.trust.status === "trusted" && server.trust.allow !== undefined ? ` allow=${server.trust.allow.join(",")}` : ""}${server.status !== undefined ? ` status=${server.status.status}` : ""}`,
-				];
-				if (server.status?.reason !== undefined) {
-					const remedy =
-						server.status.remedy !== undefined && !server.status.reason.includes(server.status.remedy)
-							? `; run ${server.status.remedy}`
-							: "";
-					block.push(`  ${server.status.status}: ${server.status.reason}${remedy}`);
-				}
-				for (const tool of server.tools) block.push(`  ${tool.capability} actionClass=${tool.actionClass}`);
-				if (server.trust.status === "trusted" && server.catalog === "missing")
-					block.push("  no recorded tool catalog; use pancode mcp list --refresh");
-				if (server.catalogStale === true)
-					block.push("  catalog stale: older than the server's own ttlMs; pancode mcp list --refresh lists it again");
-				const offers = resourcesAndPromptsLine(server.resources, server.prompts);
-				if (offers !== null) block.push(offers);
-				if (server.surface !== undefined) block.push(`  ${surfaceLabel(server.surface)}`);
-				if (server.instructions !== undefined) block.push(...instructionsLines(server.instructions));
-				return block;
-			});
-			lines.push(
-				...result.diagnostics.map(
-					(entry) => `${entry.severity === "warning" ? "warning: " : ""}${entry.path}: ${entry.message}`,
-				),
-				...result.trustDiagnostics,
-			);
-			const failing = result.diagnostics.filter((entry) => entry.severity !== "warning");
-			return {
-				code: failing.length || result.trustDiagnostics.length ? 1 : 0,
-				text: lines.join("\n") || "mcp: none",
-				data: result,
-			};
+		if (verb === "login")
+			return failed(1, "mcp login reads credentials at a terminal or from stdin: run pancode mcp login <id> in a shell");
+		if (verb === "logout") {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp logout"), args, HELP, streams);
+			return typeof read === "number" ? refused(read) : mcpLogoutOutput(read.positional[0], options, failed);
 		}
-		if ((command !== "trust" && command !== "untrust") || !id)
-			return fail(
-				2,
-				"usage: pancode mcp list [--refresh] | add <id> [--scope user|project] (--url <url> [--header <Name>=<key>]... | -- <command> [args...]) | remove <id> [--scope user|project] | login <id> [--client-secret] | logout <id> | test <id> [--call <tool> [--args <json>]]... | trust <id> [--action-class <class>] [--network] [--allow <host:port>]... | trust <id> --surface [--hash <sha256>] | trust <id> --skill <name|uri> [--hash <manifest digest>] | untrust <id> [--skill <name|uri>]",
-			);
-		// A flag where the id belongs is named as a flag, never looked up as a server id (C5); exit 1 stays (NIGHT-DECISIONS 2).
-		if (id.startsWith("-")) return fail(1, `unknown flag: ${id}`);
-		let actionClass: McpTrustActionClass | undefined;
-		let network = false;
-		const allow: string[] = [];
-		if (rest.length > 0 && command !== "trust")
-			return fail(2, "--action-class, --network and --allow apply only to trust");
-		const acceptedTrustFlags = `--action-class <${MCP_TRUST_ACTION_CLASSES.join("|")}>, --network, and repeatable --allow <host:port>`;
-		if (rest.length > 0) {
-			const parsedFlags = parseCommandFlags(rest, {
-				network: { kind: "boolean" },
-				allow: { kind: "value", repeatable: true },
-				"action-class": { kind: "value" },
-			});
-			if (!parsedFlags.ok) return fail(2, `${parsedFlags.message}; trust takes ${acceptedTrustFlags}`);
-			if (parsedFlags.positional.length > 0)
-				return fail(2, `unknown flag ${parsedFlags.positional[0]}; trust takes ${acceptedTrustFlags}`);
-			if (rest.filter((token) => token === "--network").length > 1)
-				return fail(2, `--network may be passed at most once; trust takes ${acceptedTrustFlags}`);
-			network = parsedFlags.flags.network === true;
-			for (const value of parsedFlags.flags.allow ?? []) {
-				if (value.startsWith("-")) return fail(2, `--allow requires a value; trust takes ${acceptedTrustFlags}`);
-				const parsed = parseEgressAllowEntry(value);
-				if (typeof parsed === "string") return fail(2, `--allow ${value}: ${parsed}`);
-				allow.push(value.trim());
-			}
-			if (parsedFlags.flags["action-class"] !== undefined) {
-				const value = parsedFlags.flags["action-class"];
-				if (value.startsWith("-")) return fail(2, `--action-class requires a value; trust takes ${acceptedTrustFlags}`);
-				const matched = MCP_TRUST_ACTION_CLASSES.find((candidate) => candidate === value);
-				if (matched === undefined) return fail(2, `invalid --action-class '${value}'; trust takes ${acceptedTrustFlags}`);
-				actionClass = matched;
-			}
+		if (verb === "trust") {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp trust"), args, HELP, streams);
+			if (typeof read === "number") return refused(read);
+			// A surface or a skill has an approval of its own, so its words never approve the launch.
+			const { surface, skill, hash } = read.flags;
+			if (surface || skill !== undefined || hash !== undefined)
+				return failed(2, "mcp trust: --surface, --skill and --hash do not approve the launch");
+			return mcpTrustOutput(read.positional[0], read.flags, options);
 		}
-		const declared = resolveMcpServers(options).servers.find((entry) => entry.id === id);
-		if (command === "trust") {
-			const result = trustMcpServer({
-				...options,
-				id,
-				...(actionClass ? { actionClass } : {}),
-				network,
-				...(allow.length > 0 ? { allow } : {}),
-			});
-			if (!result.ok) return fail(1, result.message);
-			const { entryScripts, ...data } = result;
-			const { record } = result;
-			const effectiveClass = serverClassLabel(
-				{ status: "trusted", actionClass: record.actionClass },
-				Object.values(result.toolActionClasses).map((toolClass) => ({ actionClass: toolClass })),
-			);
-			const allowLabel = record.allow !== undefined && record.allow.length > 0 ? ` allow=${record.allow.join(",")}` : "";
-			// The record itself is --json's; text names what it grants in a sentence.
-			return {
-				code: 0,
-				text: [
-					`mcp: trusted ${id} for ${record.projectRoot} with actionClass=${effectiveClass} network=${record.network === true}${allowLabel} ${entryLabel(entryScripts)}${toolClassesLabel(result.toolActionClasses)}${pathArgumentsLabel(result.toolPathArguments)}${environmentLabel(declared?.url === undefined ? declared?.envVars : undefined)} (digest ${record.digest.slice(0, 12)}, recorded ${record.trustedAt})`,
-					// A trusted declaration decides where a stored credential goes, so trust names each route.
-					...(declared?.url !== undefined
-						? mcpCredentialRoutes(declared.url, declared.headers).map((route) => `  ${route}`)
-						: []),
-				].join("\n"),
-				data,
-			};
+		if (verb === "untrust") {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp untrust"), args, HELP, streams);
+			if (typeof read === "number") return refused(read);
+			if (read.flags.skill !== undefined) return failed(2, "mcp untrust: --skill does not withdraw the launch");
+			return mcpUntrustOutput(read.positional[0], options);
 		}
-		if (declared?.scope === "user")
-			return fail(1, `server '${id}' is a user-scope declaration; it is trusted by authorship`);
-		// A record can outlive its declaration: a server file edited or a branch switched since.
-		const result = untrustMcpServer({ ...options, id });
-		if (!declared && result.ok && !result.removed)
-			return fail(1, `no MCP server '${id}' is declared or trusted here; pancode mcp list shows the declared ones`);
-		return result.ok
-			? { code: 0, text: `mcp: untrusted ${id} (record ${result.removed ? "removed" : "already absent"})`, data: result }
-			: fail(1, result.message);
+		const read = readCommand(leafSpec(mcpLeaves, "mcp list"), args, HELP, streams);
+		return typeof read === "number" ? refused(read) : mcpListOutput(options, new Map(), live);
 	} catch (error) {
-		return fail(1, errorText(error));
+		return failed(1, errorText(error));
 	}
+}
+
+function mcpListOutput(
+	options: McpTrustOptions,
+	served: ReadonlyMap<string, McpSurface>,
+	live: ReadonlyMap<string, McpLiveStatus>,
+): McpCommandOutput {
+	const resolved = resolveMcpServers(options);
+	const result = {
+		...resolved,
+		servers: resolved.servers.map((server) => {
+			const offline = offlineTools(server, options.cwd);
+			const surface = surfaceStatusOf(server, served.get(server.id) ?? null, options);
+			const state = live.get(server.id);
+			return {
+				...server,
+				...(state !== undefined ? { status: state } : {}),
+				// An env value is often a token: list names the keys and never prints a value.
+				...(server.env !== undefined
+					? { env: Object.fromEntries(Object.keys(server.env).map((key) => [key, "[redacted]"])) }
+					: {}),
+				...(server.scope === "project" ? { entry: (server.entryScripts ?? []).map((entry) => entry.path) } : {}),
+				...networkGrant(server),
+				tools: offline.tools.flatMap((tool) => {
+					const capability = mcpToolName(server.id, tool.name);
+					return capability === null ? [] : [{ name: tool.name, capability, actionClass: mcpToolActionClass(server, tool) }];
+				}),
+				catalog: offline.catalog,
+				...(offline.catalogStale === true ? { catalogStale: true } : {}),
+				...(offline.instructions !== undefined ? { instructions: offline.instructions } : {}),
+				...(offline.resources !== undefined ? { resources: offline.resources } : {}),
+				...(offline.prompts !== undefined ? { prompts: offline.prompts } : {}),
+				...(surface !== null ? { surface } : {}),
+			};
+		}),
+	};
+	// Each server's tools and surface sit under its own header line (CLI audit 7).
+	const lines = result.servers.flatMap((server) => {
+		const block = [
+			`${server.id} scope=${server.scope}${server.plugin !== undefined ? ` plugin=${server.plugin.id}` : ""} ${launchLabel(server)} trust=${server.trust.status}${"reason" in server.trust ? ` (${server.trust.reason})` : ""} actionClass=${serverClassLabel(server.trust, server.tools)}${toolClassesLabel(server.toolActionClasses)}${pathArgumentsLabel(server.toolPathArguments)}${server.scope === "project" ? ` ${entryLabel(server.entryScripts ?? [])}` : ""}${environmentLabel("envVars" in server ? server.envVars : undefined)} ${networkLabel(server)}${server.trust.status === "trusted" && server.trust.allow !== undefined ? ` allow=${server.trust.allow.join(",")}` : ""}${server.status !== undefined ? ` status=${server.status.status}` : ""}`,
+		];
+		if (server.status?.reason !== undefined) {
+			const remedy =
+				server.status.remedy !== undefined && !server.status.reason.includes(server.status.remedy)
+					? `; run ${server.status.remedy}`
+					: "";
+			block.push(`  ${server.status.status}: ${server.status.reason}${remedy}`);
+		}
+		for (const tool of server.tools) block.push(`  ${tool.capability} actionClass=${tool.actionClass}`);
+		if (server.trust.status === "trusted" && server.catalog === "missing")
+			block.push("  no recorded tool catalog; use pancode mcp list --refresh");
+		if (server.catalogStale === true)
+			block.push("  catalog stale: older than the server's own ttlMs; pancode mcp list --refresh lists it again");
+		const offers = resourcesAndPromptsLine(server.resources, server.prompts);
+		if (offers !== null) block.push(offers);
+		if (server.surface !== undefined) block.push(`  ${surfaceLabel(server.surface)}`);
+		if (server.instructions !== undefined) block.push(...instructionsLines(server.instructions));
+		return block;
+	});
+	lines.push(
+		...result.diagnostics.map(
+			(entry) => `${entry.severity === "warning" ? "warning: " : ""}${entry.path}: ${entry.message}`,
+		),
+		...result.trustDiagnostics,
+	);
+	const failing = result.diagnostics.filter((entry) => entry.severity !== "warning");
+	return {
+		code: failing.length || result.trustDiagnostics.length ? 1 : 0,
+		text: lines.join("\n") || "mcp: none",
+		data: result,
+	};
+}
+
+/** `trust <id>`: approve the launch of a declared server with the grants its flags name. */
+function mcpTrustOutput(
+	id: string,
+	flags: Pick<CommandFlags<typeof TRUST>, "action-class" | "network" | "allow">,
+	options: McpTrustOptions,
+): McpCommandOutput {
+	const allow = (flags.allow ?? []).map((value) => value.trim());
+	for (const value of allow) {
+		const parsed = parseEgressAllowEntry(value);
+		if (typeof parsed === "string") return failed(2, `--allow ${value}: ${parsed}`);
+	}
+	const declared = resolveMcpServers(options).servers.find((entry) => entry.id === id);
+	const result = trustMcpServer({
+		...options,
+		id,
+		...(flags["action-class"] ? { actionClass: flags["action-class"] } : {}),
+		network: flags.network === true,
+		...(allow.length > 0 ? { allow } : {}),
+	});
+	if (!result.ok) return failed(1, result.message);
+	const { entryScripts, ...data } = result;
+	const { record } = result;
+	const effectiveClass = serverClassLabel(
+		{ status: "trusted", actionClass: record.actionClass },
+		Object.values(result.toolActionClasses).map((toolClass) => ({ actionClass: toolClass })),
+	);
+	const allowLabel = record.allow !== undefined && record.allow.length > 0 ? ` allow=${record.allow.join(",")}` : "";
+	// The record itself is --json's; text names what it grants in a sentence.
+	return {
+		code: 0,
+		text: [
+			`mcp: trusted ${id} for ${record.projectRoot} with actionClass=${effectiveClass} network=${record.network === true}${allowLabel} ${entryLabel(entryScripts)}${toolClassesLabel(result.toolActionClasses)}${pathArgumentsLabel(result.toolPathArguments)}${environmentLabel(declared?.url === undefined ? declared?.envVars : undefined)} (digest ${record.digest.slice(0, 12)}, recorded ${record.trustedAt})`,
+			// A trusted declaration decides where a stored credential goes, so trust names each route.
+			...(declared?.url !== undefined
+				? mcpCredentialRoutes(declared.url, declared.headers).map((route) => `  ${route}`)
+				: []),
+		].join("\n"),
+		data,
+	};
+}
+
+/** `untrust <id>`: withdraw a project or plugin server's launch trust. */
+function mcpUntrustOutput(id: string, options: McpTrustOptions): McpCommandOutput {
+	const declared = resolveMcpServers(options).servers.find((entry) => entry.id === id);
+	if (declared?.scope === "user")
+		return failed(1, `server '${id}' is a user-scope declaration; it is trusted by authorship`);
+	// A record can outlive its declaration: a server file edited or a branch switched since.
+	const result = untrustMcpServer({ ...options, id });
+	if (!declared && result.ok && !result.removed)
+		return failed(1, `no MCP server '${id}' is declared or trusted here; pancode mcp list shows the declared ones`);
+	return result.ok
+		? { code: 0, text: `mcp: untrusted ${id} (record ${result.removed ? "removed" : "already absent"})`, data: result }
+		: failed(1, result.message);
 }
 
 interface McpTestCall {
@@ -672,36 +678,26 @@ interface McpTestCall {
 	args: Record<string, unknown>;
 }
 
-/** `test <id> [--call <tool> [--args <json>]]...`, or the usage error that refuses it. */
-function parseMcpTestArgs(argv: ReadonlyArray<string>): { id: string; calls: McpTestCall[] } | string {
-	const [, id, ...rest] = argv;
-	if (id === undefined || id.startsWith("--")) return "usage: pancode mcp test <id> [--call <tool> [--args <json>]]...";
+/** The calls `test` makes, in order: each `--args` belongs to the `--call` before it. A string says what is wrong. */
+function mcpTestCalls(argv: ReadonlyArray<string>): McpTestCall[] | string {
 	const calls: McpTestCall[] = [];
-	for (let index = 0; index < rest.length; index += 1) {
-		const flag = rest[index];
-		const value = rest[index + 1];
-		if (flag === "--call" && value !== undefined && !value.startsWith("--")) {
-			calls.push({ tool: value, args: {} });
-			index += 1;
-			continue;
-		}
+	for (const [index, token] of argv.entries()) {
+		const [, flag, inline] = /^--(call|args)(?:=(.*))?$/su.exec(token) ?? [];
+		const value = inline ?? argv[index + 1] ?? "";
+		if (flag === "call") calls.push({ tool: value, args: {} });
+		if (flag !== "args") continue;
 		const last = calls.at(-1);
-		if (flag === "--args" && value !== undefined && last !== undefined) {
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(value);
-			} catch {
-				return `--args for ${last.tool} must be a JSON object`;
-			}
-			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-				return `--args for ${last.tool} must be a JSON object`;
-			last.args = parsed as Record<string, unknown>;
-			index += 1;
-			continue;
+		if (last === undefined) return "--args follows its --call";
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(value);
+		} catch {
+			// Reported with the values that parse to something else.
 		}
-		return "usage: pancode mcp test <id> [--call <tool> [--args <json>]]...; --args follows its --call";
+		if (!isRecord(parsed)) return `--args for ${last.tool} must be a JSON object`;
+		last.args = parsed;
 	}
-	return { id, calls };
+	return calls;
 }
 
 /** Actionable message when `mcp test --call` hits a non-interactive operator-confirmation refusal. */
@@ -1239,157 +1235,165 @@ export function mcpSkillRevokeOutput(options: McpTrustOptions & { id: string; sk
 	};
 }
 
-/** `trust <id> --skill <name> [--hash <digest>]` or `untrust <id> --skill <name>`, or the usage error that refuses it. */
-function parseSkillArgs(argv: ReadonlyArray<string>): { id: string; skill: string; hash?: string } | string {
-	const [command, id, ...rest] = argv;
-	const usage =
-		command === "untrust"
-			? "usage: pancode mcp untrust <id> --skill <name|uri>"
-			: "usage: pancode mcp trust <id> --skill <name|uri> [--hash <manifest digest>]";
-	if (id === undefined || id.startsWith("-")) return usage;
-	const parsed = parseCommandFlags(rest, {
-		skill: { kind: "value" },
-		hash: { kind: "value" },
-	});
-	if (!parsed.ok) {
-		return parsed.slug === "usage" && parsed.message.includes("requires a value")
-			? usage
-			: `${usage}; --skill takes no launch flags`;
-	}
-	if (parsed.positional.length > 0 || (command !== "trust" && parsed.flags.hash !== undefined))
-		return `${usage}; --skill takes no launch flags`;
-	const skill = parsed.flags.skill;
-	if (skill === undefined) return usage;
-	let hash: string | undefined;
-	if (parsed.flags.hash !== undefined) {
-		const value = parsed.flags.hash;
-		const digest = value.startsWith("sha256:") ? value : `sha256:${value}`;
-		if (!/^sha256:[a-f0-9]{64}$/u.test(digest)) return "--hash takes the manifest digest, sha256:<64 lowercase hex>";
-		hash = digest;
-	}
-	return { id, skill, ...(hash !== undefined ? { hash } : {}) };
+/** The digest `--hash` names, as the surface (`<hex>`) or the skill (`sha256:<hex>`) records it, or what is wrong. */
+export function mcpTrustHash(flags: {
+	hash?: string | undefined;
+	surface?: boolean | undefined;
+	skill?: string | undefined;
+}): { hash?: string } | string {
+	const { hash, surface, skill } = flags;
+	if (hash === undefined) return {};
+	if (surface)
+		return /^[a-f0-9]{64}$/u.test(hash) ? { hash } : "--hash takes the 64-character lowercase hex surface digest";
+	if (skill === undefined) return "--hash applies only to --surface or --skill";
+	const digest = hash.startsWith("sha256:") ? hash : `sha256:${hash}`;
+	return /^sha256:[a-f0-9]{64}$/u.test(digest)
+		? { hash: digest }
+		: "--hash takes the manifest digest, sha256:<64 lowercase hex>";
 }
 
-/** `trust <id> --surface [--hash <sha256>]`, or the usage error that refuses it. */
-function parseSurfaceArgs(argv: ReadonlyArray<string>): { id: string; hash?: string } | string {
-	const usage = "usage: pancode mcp trust <id> --surface [--hash <sha256>]";
-	const [, id, ...rest] = argv;
-	if (id === undefined || id.startsWith("-")) return usage;
-	const parsed = parseCommandFlags(rest, {
-		surface: { kind: "boolean" },
-		hash: { kind: "value" },
-	});
-	if (!parsed.ok || parsed.positional.length > 0 || rest.filter((token) => token === "--surface").length > 1)
-		return `${usage}; --surface takes no launch flags`;
-	if (parsed.flags.surface !== true) return "--hash applies only to trust --surface";
-	let hash: string | undefined;
-	if (parsed.flags.hash !== undefined) {
-		if (!/^[a-f0-9]{64}$/.test(parsed.flags.hash)) return "--hash takes the 64-character lowercase hex surface digest";
-		hash = parsed.flags.hash;
-	}
-	return { id, ...(hash !== undefined ? { hash } : {}) };
+function emit(json: boolean | undefined, result: McpCommandOutput, stderrOnFailure = true): number {
+	if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
+	else if (result.code !== 0 && stderrOnFailure) printError(result.text);
+	else process.stdout.write(`${result.text}\n`);
+	return result.code;
 }
 
 export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number> {
-	const separator = argv.indexOf("--");
-	const head = separator === -1 ? argv : argv.slice(0, separator);
-	const tail = separator === -1 ? [] : argv.slice(separator);
-	if (head.includes("--help") || head.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
+	try {
+		return await runVerb(argv);
+	} catch (error) {
+		return emit(argv.includes("--json"), failed(1, errorText(error)));
 	}
-	const json = head.includes("--json");
-	const emit = (result: McpCommandOutput, stderrOnFailure = true): number => {
-		if (json) process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`);
-		else if (result.code !== 0 && stderrOnFailure) printError(result.text);
-		else process.stdout.write(`${result.text}\n`);
-		return result.code;
-	};
-	const usage = (message: string): McpCommandOutput => ({ code: 2, text: message, data: { ok: false, message } });
-	const withoutJson = argv.filter((arg) => arg !== "--json");
-	if (argv[0] === "test") {
-		const parsed = parseMcpTestArgs(withoutJson);
-		const result = typeof parsed === "string" ? usage(parsed) : await mcpTestOutput(parsed.id, parsed.calls);
-		return emit(result, !("protocolVersion" in (result.data as object)));
-	}
-	if (argv[0] === "login") return emit(await mcpLoginOutput(withoutJson));
-	const interactive = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
-	const agentTrustRefusal = (sub: string): number => {
-		const message = `mcp ${sub}: MCP trust changes are operator-only and cannot run from a PanCode agent shell, even in a relocated home; use /mcp trust in the session or run pancode mcp ${sub} from your own terminal`;
-		return emit({ code: 1, text: message, data: { ok: false, message } });
-	};
-	if (
-		(argv[0] === "trust" || argv[0] === "untrust") &&
-		argv.some((arg) => arg === "--skill" || arg.startsWith("--skill="))
-	) {
-		const parsed = parseSkillArgs(withoutJson);
-		if (typeof parsed === "string") return emit(usage(parsed));
-		if (startedUnderPancodeAgent() && (argv[0] === "untrust" || interactive || parsed.hash !== undefined))
-			return agentTrustRefusal(argv[0]);
-		return emit(
-			argv[0] === "untrust"
-				? mcpSkillRevokeOutput({ cwd: process.cwd(), id: parsed.id, skill: parsed.skill })
-				: await mcpSkillApprovalOutput({ cwd: process.cwd(), ...parsed, record: interactive }),
+}
+
+async function runVerb([verb, ...args]: ReadonlyArray<string>): Promise<number> {
+	const options = { cwd: process.cwd() };
+	const agentRefusal = (json: boolean | undefined): number =>
+		emit(
+			json,
+			failed(
+				1,
+				`mcp ${verb}: MCP trust changes are operator-only and cannot run from a PanCode agent shell, even in a relocated home; use /mcp trust in the session or run pancode mcp ${verb} from your own terminal`,
+			),
 		);
-	}
-	if (argv[0] === "trust" && argv.some((arg) => arg === "--surface" || arg === "--hash" || arg.startsWith("--hash="))) {
-		const parsed = parseSurfaceArgs(withoutJson);
-		if (typeof parsed === "string") return emit(usage(parsed));
-		if (startedUnderPancodeAgent() && (interactive || parsed.hash !== undefined)) return agentTrustRefusal("trust");
-		return emit(await mcpSurfaceOutput({ cwd: process.cwd(), ...parsed, record: interactive }));
-	}
-	if ((argv[0] === "trust" || argv[0] === "untrust") && startedUnderPancodeAgent()) {
-		return agentTrustRefusal(argv[0]);
-	}
-	let refreshFailure: string | null = null;
-	const served = new Map<string, McpSurface>();
-	let live = new Map<string, McpLiveStatus>();
-	const refresh =
-		argv[0] === "list" &&
-		argv.includes("--refresh") &&
-		argv.slice(1).every((arg) => arg === "--refresh" || arg === "--json");
-	if (refresh) {
-		const { source } = await openMcpCapabilitySource({ cwd: process.cwd() });
-		try {
-			const listing = await source.list();
-			for (const server of listing.servers) {
-				const surface = source.servedSurface(server.id);
-				if (surface !== null) served.set(server.id, surface);
+	switch (verb) {
+		case "add": {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp add"), args, HELP);
+			if (typeof read === "number") return read;
+			const { url, header = [], scope = "user", json } = read.flags;
+			const [id, command, ...commandArgs] = read.positional;
+			const headers: Record<string, string> = {};
+			for (const pair of header) {
+				const name = pair.slice(0, pair.indexOf("="));
+				if (Object.keys(headers).some((existing) => existing.toLowerCase() === name.toLowerCase()))
+					return read.usageError(`--header ${name} is given twice`);
+				headers[name] = pair.slice(name.length + 1);
 			}
-			live = mcpLiveStatuses(listing.servers);
-			refreshFailure =
-				listing.servers
-					.filter((server) => server.status === "failed" || server.status === "needs-auth")
-					.map((server) => `${server.id}: ${server.reason}`)
-					.join("; ") || null;
-		} finally {
-			await source.close();
+			const server = url !== undefined ? { id, url, headers } : { id, command: command as string, args: commandArgs };
+			return emit(json, mcpAddOutput(server, scope, options, failed));
+		}
+		case "remove": {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp remove"), args, HELP);
+			if (typeof read === "number") return read;
+			return emit(read.flags.json, mcpRemoveOutput(read.positional[0], read.flags.scope, options, failed));
+		}
+		case "login": {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp login"), args, HELP);
+			if (typeof read === "number") return read;
+			return emit(read.flags.json, await mcpLoginOutput(read.positional[0], read.flags["client-secret"] === true));
+		}
+		case "logout": {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp logout"), args, HELP);
+			if (typeof read === "number") return read;
+			return emit(read.flags.json, mcpLogoutOutput(read.positional[0], options, failed));
+		}
+		case "test": {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp test"), args, HELP);
+			if (typeof read === "number") return read;
+			const calls = mcpTestCalls(args);
+			if (typeof calls === "string") return read.usageError(calls);
+			const result = await mcpTestOutput(read.positional[0], calls);
+			return emit(read.flags.json, result, !("protocolVersion" in (result.data as object)));
+		}
+		case "untrust": {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp untrust"), args, HELP);
+			if (typeof read === "number") return read;
+			const { json, skill } = read.flags;
+			if (startedUnderPancodeAgent()) return agentRefusal(json);
+			const [id] = read.positional;
+			return emit(
+				json,
+				skill === undefined ? mcpUntrustOutput(id, options) : mcpSkillRevokeOutput({ ...options, id, skill }),
+			);
+		}
+		case "trust": {
+			const read = readCommand(TRUST, args, HELP);
+			if (typeof read === "number") return read;
+			const { json, surface, skill } = read.flags;
+			const digest = mcpTrustHash(read.flags);
+			if (typeof digest === "string") return read.usageError(digest);
+			const [id] = read.positional;
+			// At a terminal the operator sees what is approved, so it is recorded; elsewhere only a named digest records it.
+			const record = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
+			const recordsNothing = (surface || skill !== undefined) && !record && digest.hash === undefined;
+			if (startedUnderPancodeAgent() && !recordsNothing) return agentRefusal(json);
+			if (surface) return emit(json, await mcpSurfaceOutput({ ...options, id, ...digest, record }));
+			if (skill !== undefined)
+				return emit(json, await mcpSkillApprovalOutput({ ...options, id, skill, ...digest, record }));
+			const result = mcpTrustOutput(id, read.flags, options);
+			if (result.code !== 0) return emit(json, result);
+			// Launch trust approves a process; the tool surface it serves is a second approval, recorded at a terminal.
+			if (record) {
+				// Launch trust is recorded either way; a surface that could not be listed is reported, not fatal.
+				result.text += `\n${(await mcpSurfaceOutput({ ...options, id, record })).text}`;
+			} else {
+				const server = resolveMcpServers(options).servers.find((entry) => entry.id === id);
+				if (server !== undefined && currentMcpSurfaceApproval(server, options) === undefined)
+					result.text += `\nsurface not approved: no tool of ${id} runs until pancode mcp trust ${id} --surface`;
+			}
+			return emit(json, result);
+		}
+		case "list": {
+			const read = readCommand(leafSpec(mcpLeaves, "mcp list"), args, HELP);
+			if (typeof read === "number") return read;
+			return emit(read.flags.json, await mcpFreshListOutput(options, read.flags.refresh === true), false);
 		}
 	}
-	const result = mcpCommandOutput(
-		[...head.filter((arg) => arg !== "--json" && (!refresh || arg !== "--refresh")), ...tail],
-		{ cwd: process.cwd() },
-		served,
-		live,
-	);
-	// Launch trust approves a process; the tool surface it serves is a second
-	// approval. At a terminal the operator sees it now and it is recorded.
-	if (argv[0] === "trust" && result.code === 0) {
-		const id = argv[1] as string;
-		if (interactive) {
-			const surface = await mcpSurfaceOutput({ cwd: process.cwd(), id, record: true });
-			// Launch trust is recorded either way; a surface that could not be listed is reported, not fatal.
-			result.text += `\n${surface.text}`;
-		} else if (!json) {
-			const server = resolveMcpServers({ cwd: process.cwd() }).servers.find((entry) => entry.id === id);
-			if (server !== undefined && currentMcpSurfaceApproval(server, { cwd: process.cwd() }) === undefined)
-				result.text += `\nsurface not approved: no tool of ${id} runs until pancode mcp trust ${id} --surface`;
+	if (verb !== undefined && helpRequested([verb, ...args])) {
+		process.stdout.write(HELP);
+		return EXIT_CODES.success;
+	}
+	if (verb === undefined || verb.startsWith("-")) process.stderr.write(HELP);
+	else {
+		const known = mcpLeaves.map((leaf) => leaf.path[1]);
+		const message = `unknown subcommand: ${verb}${didYouMean(verb, known)}`;
+		writeCliFailure({ path: ["mcp"], slug: "unknown_command", message, json: args.includes("--json") });
+	}
+	return EXIT_CODES.notStarted;
+}
+
+/** `list`, after connecting to every trusted server when `refresh` asks for it; one that fails makes the exit code 1. */
+async function mcpFreshListOutput(options: McpTrustOptions, refresh: boolean): Promise<McpCommandOutput> {
+	if (!refresh) return mcpListOutput(options, new Map(), new Map());
+	const served = new Map<string, McpSurface>();
+	const { source } = await openMcpCapabilitySource({ cwd: options.cwd });
+	try {
+		const { servers } = await source.list();
+		for (const server of servers) {
+			const surface = source.servedSurface(server.id);
+			if (surface !== null) served.set(server.id, surface);
 		}
+		const result = mcpListOutput(options, served, mcpLiveStatuses(servers));
+		const failures = servers.filter((server) => server.status === "failed" || server.status === "needs-auth");
+		if (failures.length > 0) {
+			result.code = 1;
+			(result.data as { trustDiagnostics: string[] }).trustDiagnostics.push(
+				failures.map((server) => `${server.id}: ${server.reason}`).join("; "),
+			);
+		}
+		return result;
+	} finally {
+		await source.close();
 	}
-	if (refreshFailure !== null) {
-		result.code = 1;
-		(result.data as { trustDiagnostics: string[] }).trustDiagnostics.push(refreshFailure);
-	}
-	// List prints its own failing rows on stdout; a usage error goes to stderr like every other verb's (C3).
-	return emit(result, argv[0] !== "list" || result.code === 2);
 }

@@ -4,12 +4,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import {
-	BIRTH_TOKEN_SOURCE_AVAILABLE,
-	processAlive,
-	processBirthToken,
-	processIdentityAlive,
-} from "../../core/process-identity.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import {
 	FILE_LOCK_ACQUIRE_TIMEOUT_MS,
@@ -23,7 +17,18 @@ import { endpointLabel, foregroundStreamUsage, maxConcurrentRequestsRemedy } fro
 import type { LocalCapacityWaitBound } from "./admission-error.js";
 import { AdmissionLockBusyError, CapacityReachedError } from "./admission-error.js";
 import { capacityStatePath } from "./admission-store-path.js";
-import { isLeaseInstant, LEASE_TTL_MS, leaseInstant, leaseLapsed, leaseRenewal } from "./lease-clock.js";
+import {
+	isLeaseInstant,
+	LEASE_TTL_MS,
+	type LeaseOwner,
+	leaseHeld,
+	leaseInstant,
+	leaseLapsed,
+	leaseOwner,
+	leaseOwnerState,
+	leaseRenewal,
+	sameLeaseOwner,
+} from "./lease-clock.js";
 import type { DispatchReservationRecord } from "./reservation-store.js";
 
 const MAX_CAPACITY_LEASES = 1_000;
@@ -45,7 +50,7 @@ if (FILE_LOCK_ACQUIRE_TIMEOUT_MS >= LEASE_TTL_MS)
  */
 const DEFAULT_CAPACITY_DRAIN_TTL_MS = 60 * 60_000;
 
-export interface CapacityLease {
+export interface CapacityLease extends LeaseOwner {
 	leaseId: string;
 	/**
 	 * The member holding the slot: a top-level run's root id, or a fleet member's control root, so one attempt chain
@@ -56,10 +61,6 @@ export interface CapacityLease {
 	hostId: string;
 	/** Canonical inference endpoint; absent when the lease names none. */
 	endpointKey?: string;
-	/** Owner host. */
-	host: string;
-	ownerPid: number;
-	processBirthToken: string;
 	acquiredAt: string;
 	expiresAt: string;
 	heartbeatAt: string;
@@ -78,11 +79,8 @@ export interface CacheLane {
  * reaped like a lease by its owner process. A released record stays as a hint for a bounded time so the same
  * conversation resumed in a new process takes its old lane back when it is free.
  */
-export interface MainCacheLaneRecord extends CacheLane {
+export interface MainCacheLaneRecord extends CacheLane, LeaseOwner {
 	conversation: string;
-	host: string;
-	ownerPid: number;
-	processBirthToken: string;
 	acquiredAt: string;
 	expiresAt: string;
 	releasedAt?: string;
@@ -108,14 +106,6 @@ export interface CapacityStateFile {
 	/** Main sessions' cache lanes; absent when there are none. */
 	cacheLanes?: MainCacheLaneRecord[];
 }
-export interface LeaseOwnerProbe {
-	birthToken(pid: number): string | null;
-	/** True when a missing token proves the owner is gone. Defaults to true. */
-	tokenProvesDeath?: boolean;
-	/** Liveness fallback for platforms with no birth-token source. */
-	alive?(pid: number): boolean;
-}
-
 function onThisHost(host: string): boolean {
 	return host === hostname();
 }
@@ -399,11 +389,10 @@ function storeAudit(
 	state: CapacityStateFile,
 	invalid: ReadonlyArray<InvalidAdmissionRecord>,
 	nowMs: number,
-	probe: LeaseOwnerProbe,
 ): DispatchAdmissionStoreAudit {
 	const owners = new Set<string>();
 	for (const record of state.cacheLanes ?? []) {
-		if (record.releasedAt !== undefined || !ownerStillHolds(record, nowMs, probe)) continue;
+		if (record.releasedAt !== undefined || !leaseHeld(record, nowMs)) continue;
 		owners.add(onThisHost(record.host) ? `pid ${record.ownerPid}` : `pid ${record.ownerPid} on ${record.host}`);
 	}
 	return {
@@ -418,14 +407,11 @@ function storeAudit(
 }
 
 /** What doctor reports for the admission store, or null when there is none. Reads without writing. */
-export function auditDispatchAdmissionStore(
-	nowMs = Date.now(),
-	probe: LeaseOwnerProbe = defaultProbe,
-): DispatchAdmissionStoreAudit | null {
+export function auditDispatchAdmissionStore(nowMs = Date.now()): DispatchAdmissionStoreAudit | null {
 	if (!capacityStateExists()) return null;
 	const scan = scanCapacityState(nowMs);
 	if ("problem" in scan) return unreadableAudit(scan.problem);
-	return storeAudit(scan.state, scan.invalid, nowMs, probe);
+	return storeAudit(scan.state, scan.invalid, nowMs);
 }
 
 /**
@@ -441,7 +427,7 @@ export function repairDispatchAdmissionStore(nowMs = Date.now()): DispatchAdmiss
 			return unreadableAudit(scan.problem);
 		}
 		if (scan.invalid.length > 0) writeCapacityStateUnsafe(scan.state);
-		return storeAudit(scan.state, scan.invalid, nowMs, defaultProbe);
+		return storeAudit(scan.state, scan.invalid, nowMs);
 	});
 }
 export function writeCapacityStateUnsafe(file: CapacityStateFile): void {
@@ -499,48 +485,15 @@ export function releaseCapacityLeaseAsync(leaseId: string): Promise<boolean> {
 	});
 }
 
-const defaultProbe: LeaseOwnerProbe = {
-	birthToken: processBirthToken,
-	tokenProvesDeath: BIRTH_TOKEN_SOURCE_AVAILABLE,
-	alive: processAlive,
-};
-function ownerHoldsLease(
-	lease: Pick<CapacityLease, "ownerPid" | "processBirthToken">,
-	probe: LeaseOwnerProbe,
-): boolean {
-	const current = probe.birthToken(lease.ownerPid);
-	if (current === null || current !== lease.processBirthToken) return false;
-	// A synthetic token matches any process that reuses the pid, so where a
-	// missing token proves nothing the token proves nothing either: require a
-	// liveness signal before treating the lease as held.
-	if (probe.tokenProvesDeath === false) return probe.alive?.(lease.ownerPid) ?? false;
-	return true;
-}
-function ownerStillHolds(
-	record: Pick<CapacityLease, "host" | "ownerPid" | "processBirthToken" | "expiresAt">,
-	nowMs: number,
-	probe: LeaseOwnerProbe,
-): boolean {
-	// A record from another host is never probed here: on a shared state dir a
-	// local pid probe would inspect the wrong process. Only its expiry can end it.
-	if (!onThisHost(record.host)) return !leaseLapsed(record.expiresAt, nowMs, true);
-	if (!ownerHoldsLease(record, probe)) return false;
-	// A real birth token identifies this exact process, so it outranks the
-	// expiry: an owner that missed heartbeats because it sat blocked on the
-	// admission lock is alive, not gone, and taking its slot would put two
-	// processes over the same cap. Where the token is synthetic it proves
-	// nothing about pid reuse, so there the expiry still decides.
-	return probe.tokenProvesDeath !== false || !leaseLapsed(record.expiresAt, nowMs, false);
-}
-function reclaim(file: CapacityStateFile, nowMs: number, probe: LeaseOwnerProbe): void {
-	file.leases = file.leases.filter((lease) => ownerStillHolds(lease, nowMs, probe));
+function reclaim(file: CapacityStateFile, nowMs: number): void {
+	file.leases = file.leases.filter((lease) => leaseHeld(lease, nowMs));
 	if (file.cacheLanes === undefined) return;
 	const at = leaseInstant(nowMs);
 	const kept: MainCacheLaneRecord[] = [];
 	for (const record of file.cacheLanes) {
 		// A dead owner's lane becomes a hint for its conversation; a hint lasts as long as a cached prefix might, and
 		// holds no process, so it lapses at its end on every reader.
-		if (record.releasedAt === undefined && !ownerStillHolds(record, nowMs, probe)) record.releasedAt = at;
+		if (record.releasedAt === undefined && !leaseHeld(record, nowMs)) record.releasedAt = at;
 		if (record.releasedAt === undefined || Date.parse(record.releasedAt) + MAIN_CACHE_LANE_HINT_MS > nowMs)
 			kept.push(record);
 	}
@@ -583,12 +536,12 @@ function lowestFreeCacheLane(file: CapacityStateFile, key: string, preferred?: n
 export function claimLeaseCacheLane(
 	leaseId: string,
 	key: string,
-	options: { nowMs?: number; probe?: LeaseOwnerProbe } = {},
+	options: { nowMs?: number } = {},
 ): Promise<number | null> {
 	return updateCapacityStateAsync((file) => {
 		const beforeLeases = file.leases.length;
 		const beforeLanes = file.cacheLanes?.length ?? 0;
-		reclaim(file, options.nowMs ?? Date.now(), options.probe ?? defaultProbe);
+		reclaim(file, options.nowMs ?? Date.now());
 		const reclaimed = file.leases.length !== beforeLeases || (file.cacheLanes?.length ?? 0) !== beforeLanes;
 		const lease = file.leases.find((entry) => entry.leaseId === leaseId);
 		if (lease === undefined) return { result: null, changed: reclaimed };
@@ -603,9 +556,6 @@ interface ClaimMainCacheLaneInput {
 	key: string;
 	conversation: string;
 	nowMs?: number;
-	ownerPid?: number;
-	processBirthToken?: string;
-	probe?: LeaseOwnerProbe;
 	/** Lock acquisition budget; the default is the store-wide one. */
 	timeoutMs?: number;
 }
@@ -621,20 +571,13 @@ export function claimMainCacheLane(input: ClaimMainCacheLaneInput): number {
 		() => {
 			const nowMs = input.nowMs ?? Date.now();
 			const file = readCapacityStateUnsafe();
-			reclaim(file, nowMs, input.probe ?? defaultProbe);
-			const ownerPid = input.ownerPid ?? process.pid;
-			const token = input.processBirthToken ?? processBirthToken(ownerPid);
-			if (!token) throw new Error("dispatch: cannot establish process birth token");
-			const host = hostname();
+			reclaim(file, nowMs);
+			const owner = leaseOwner();
 			const records = file.cacheLanes ?? [];
 			const at = leaseInstant(nowMs);
 			const { expiresAt } = leaseRenewal(nowMs, MAIN_CACHE_LANE_TTL_MS);
 			const ours = (record: MainCacheLaneRecord): boolean =>
-				record.releasedAt === undefined &&
-				record.conversation === input.conversation &&
-				record.host === host &&
-				record.ownerPid === ownerPid &&
-				record.processBirthToken === token;
+				record.releasedAt === undefined && record.conversation === input.conversation && sameLeaseOwner(record, owner);
 			const held = records.find((record) => ours(record) && record.key === input.key);
 			if (held !== undefined) {
 				held.expiresAt = expiresAt;
@@ -665,9 +608,7 @@ export function claimMainCacheLane(input: ClaimMainCacheLaneInput): number {
 				key: input.key,
 				lane,
 				conversation: input.conversation,
-				host,
-				ownerPid,
-				processBirthToken: token,
+				...owner,
 				acquiredAt: at,
 				expiresAt,
 			});
@@ -680,23 +621,17 @@ export function claimMainCacheLane(input: ClaimMainCacheLaneInput): number {
 }
 
 /** Release this process's main cache lanes: one conversation's, or all of them when none is named. */
-export function releaseMainCacheLanes(
-	conversation: string | undefined,
-	owner: { ownerPid?: number; processBirthToken?: string; nowMs?: number; timeoutMs?: number } = {},
-): void {
+export function releaseMainCacheLanes(conversation: string | undefined, lock: { timeoutMs?: number } = {}): void {
 	if (!capacityStateExists()) return;
-	const lock = owner.timeoutMs !== undefined ? { timeoutMs: owner.timeoutMs } : {};
 	withStateFileLockSync(
 		capacityStateLockPath(),
 		() => {
 			const file = readCapacityStateUnsafe();
-			const ownerPid = owner.ownerPid ?? process.pid;
-			const token = owner.processBirthToken ?? processBirthToken(ownerPid);
-			const at = leaseInstant(owner.nowMs ?? Date.now());
+			const owner = leaseOwner();
+			const at = leaseInstant(Date.now());
 			let changed = false;
 			for (const record of file.cacheLanes ?? []) {
-				if (record.releasedAt !== undefined || record.host !== hostname() || record.ownerPid !== ownerPid) continue;
-				if (record.processBirthToken !== token) continue;
+				if (record.releasedAt !== undefined || !sameLeaseOwner(record, owner)) continue;
 				if (conversation !== undefined && record.conversation !== conversation) continue;
 				record.releasedAt = at;
 				changed = true;
@@ -915,7 +850,7 @@ export interface EndpointCapacityHolders {
 export function endpointCapacityHolders(endpointKey: string): EndpointCapacityHolders {
 	return withStateFileLockSync(capacityStateLockPath(), () => {
 		const file = readCapacityUsageUnsafe();
-		reclaim(file, Date.now(), defaultProbe);
+		reclaim(file, Date.now());
 		return {
 			leases: file.leases.filter((lease) => leaseOnEndpoint(lease, endpointKey)).length,
 			reservations: heldReservationUsage(file.reservations).endpoints[endpointKey] ?? 0,
@@ -1027,10 +962,7 @@ export interface AcquireCapacityLeaseInput {
 	limits: CapacityLimits;
 	nowMs?: number;
 	ttlMs?: number;
-	ownerPid?: number;
-	processBirthToken?: string;
 	reservation?: { ownerId: string; memberId: string };
-	probe?: LeaseOwnerProbe;
 	onAcquiredUnderLock?: (state: CapacityStateFile) => void;
 	/**
 	 * Leases the caller already let go whose durable delete has not landed. This grant's write deletes them, so their
@@ -1058,7 +990,7 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 	const file = readCapacityStateUnsafe();
 	const letGo = input.letGo;
 	if (letGo !== undefined && letGo.size > 0) file.leases = file.leases.filter((lease) => !letGo.has(lease.leaseId));
-	reclaim(file, nowMs, input.probe ?? defaultProbe);
+	reclaim(file, nowMs);
 	const drain = activeCapacityDrainUnsafe(file, nowMs);
 	if (drain !== null) throw new Error(capacityDrainRefusal("admission", drain));
 	const existing = file.leases.find((lease) => lease.assignmentId === input.assignmentId);
@@ -1084,17 +1016,13 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 	}
 	input.onAcquiredUnderLock?.(file);
 	assertCapacity(file, input.hostId, input.endpointKey, input.limits, input.reservation);
-	const token = input.processBirthToken ?? processBirthToken(input.ownerPid ?? process.pid);
-	if (!token) throw new Error("dispatch: cannot establish process birth token");
 	const renewal = leaseRenewal(nowMs, input.ttlMs ?? LEASE_TTL_MS);
 	const lease: CapacityLease = {
 		leaseId: `lease-${nowMs.toString(36)}-${randomBytes(6).toString("hex")}`,
 		assignmentId: input.assignmentId,
 		hostId: input.hostId,
 		...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
-		host: hostname(),
-		ownerPid: input.ownerPid ?? process.pid,
-		processBirthToken: token,
+		...leaseOwner(),
 		acquiredAt: renewal.heartbeatAt,
 		heartbeatAt: renewal.heartbeatAt,
 		expiresAt: renewal.expiresAt,
@@ -1206,7 +1134,7 @@ export function capacityDrain(nowMs = Date.now()): CapacityDrain | null {
 	});
 }
 /** Synchronous usage read for admission planners whose host API cannot yield. */
-export function capacityLeaseUsage(options?: { nowMs?: number; probe?: LeaseOwnerProbe }): {
+export function capacityLeaseUsage(options?: { nowMs?: number }): {
 	global: number;
 	hosts: Readonly<Record<string, number>>;
 	endpoints: Readonly<Record<string, number>>;
@@ -1216,21 +1144,15 @@ export function capacityLeaseUsage(options?: { nowMs?: number; probe?: LeaseOwne
 }
 
 /** Fresh usage for async admission: wait for the same lock without blocking callbacks. */
-export function capacityLeaseUsageAsync(options?: {
-	nowMs?: number;
-	probe?: LeaseOwnerProbe;
-}): Promise<ReturnType<typeof capacityLeaseUsage>> {
+export function capacityLeaseUsageAsync(options?: { nowMs?: number }): Promise<ReturnType<typeof capacityLeaseUsage>> {
 	return withStateFileLockSection(capacityStateLockPath(), () => capacityLeaseUsageUnsafe(options));
 }
 
 /** The caller holds the capacity state lock for this read and any reclamation write. */
-export function capacityLeaseUsageUnsafe(options?: {
-	nowMs?: number;
-	probe?: LeaseOwnerProbe;
-}): ReturnType<typeof capacityLeaseUsage> {
+export function capacityLeaseUsageUnsafe(options?: { nowMs?: number }): ReturnType<typeof capacityLeaseUsage> {
 	const file = readCapacityUsageUnsafe();
 	const before = file.leases.length;
-	reclaim(file, options?.nowMs ?? Date.now(), options?.probe ?? defaultProbe);
+	reclaim(file, options?.nowMs ?? Date.now());
 	if (before !== file.leases.length) writeCapacityStateUnsafe(file);
 	return leaseUsage(file.leases);
 }
@@ -1251,14 +1173,14 @@ export function observeCapacityUse(nowMs: number): {
 	const file: CapacityStateFile = capacityStateExists()
 		? readCapacityStateUnsafe()
 		: { version: 2, draining: null, leases: [], reservations: [] };
-	reclaim(file, nowMs, defaultProbe);
+	reclaim(file, nowMs);
 	const leased = leaseUsage(file.leases);
-	// The startup sweep's rule: a dead owner's plan holds nothing, and another host's holds until its expiry.
+	// The startup sweep's rule: a dead owner's plan holds nothing, and one that cannot be judged holds until its expiry.
 	const held = heldReservationUsage(
 		file.reservations.filter((record) => {
 			if (!validReservationRecord(record)) return true;
-			const { host, ownerPid: pid, processBirthToken: birthToken = null, expiresAt } = record;
-			return processIdentityAlive({ host, pid, birthToken }) ?? !leaseLapsed(expiresAt, nowMs, true);
+			const state = leaseOwnerState(record);
+			return state === "unknown" ? !leaseLapsed(record.expiresAt, nowMs, true) : state === "alive";
 		}),
 	);
 	const sum = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>) => {
@@ -1320,7 +1242,7 @@ export function readEndpointAdvisoryUsage(options: { nowMs?: number; timeoutMs?:
 		capacityStateLockPath(),
 		() => {
 			const file = readCapacityUsageUnsafe();
-			reclaim(file, options.nowMs ?? Date.now(), defaultProbe);
+			reclaim(file, options.nowMs ?? Date.now());
 			const held = heldReservationUsage(file.reservations);
 			const usage: Record<string, number> = { ...foregroundStreamUsage() };
 			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
@@ -1382,15 +1304,14 @@ export function releaseCapacityLeasesOwnedBy(owner: {
 		if (owner.birth === null) return 0;
 		const file = readCapacityStateUnsafe();
 		const before = file.leases.length;
-		const owned = (record: Pick<CapacityLease, "host" | "ownerPid" | "processBirthToken">): boolean =>
-			record.host === owner.host && record.ownerPid === owner.pid && record.processBirthToken === owner.birth;
-		file.leases = file.leases.filter((lease) => !owned(lease));
+		const dead = { host: owner.host, ownerPid: owner.pid, processBirthToken: owner.birth };
+		file.leases = file.leases.filter((lease) => !sameLeaseOwner(lease, dead));
 		const released = before - file.leases.length;
 		// The dead owner's main cache lanes go with its leases; they hold no slot, so they are not counted.
 		const lanes = file.cacheLanes?.length ?? 0;
 		setCacheLanes(
 			file,
-			(file.cacheLanes ?? []).filter((record) => !owned(record)),
+			(file.cacheLanes ?? []).filter((record) => !sameLeaseOwner(record, dead)),
 		);
 		if (released > 0 || (file.cacheLanes?.length ?? 0) !== lanes) writeCapacityStateUnsafe(file);
 		return released;

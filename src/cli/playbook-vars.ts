@@ -1,33 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The `--var key=value` arguments of every playbook command. `fleet run`,
+ * The `--var key=value` values of every playbook command. `fleet run`,
  * `playbook validate` and `playbook graph` read them through this one parser,
  * so a playbook that validates with a set of variables is the one that runs
- * with them.
+ * with them. A string is what is wrong with them.
  */
-export function parsePlaybookVars(args: ReadonlyArray<string>): {
-	vars: Record<string, string>;
-	rest: string[];
-	error?: string;
-} {
+export function parsePlaybookVars(pairs: readonly string[] = []): Record<string, string> | string {
 	const vars: Record<string, string> = {};
-	const rest: string[] = [];
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (arg !== "--var") {
-			if (arg !== undefined) rest.push(arg);
-			continue;
-		}
-		const pair = args[i + 1];
-		i += 1;
-		if (pair === undefined || !pair.includes("=")) return { vars, rest, error: "--var requires key=value" };
+	for (const pair of pairs) {
 		const eq = pair.indexOf("=");
+		if (eq === -1) return "--var requires key=value";
 		const key = pair.slice(0, eq).trim();
-		if (key.length === 0) return { vars, rest, error: "--var requires a non-empty key" };
+		if (key.length === 0) return "--var requires a non-empty key";
 		vars[key] = pair.slice(eq + 1);
 	}
-	return { vars, rest };
+	return vars;
 }
 
 /** Undefined without any `--var`, so a preflight renders nothing it was not given. */

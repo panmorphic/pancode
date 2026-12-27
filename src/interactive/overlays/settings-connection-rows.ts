@@ -20,7 +20,7 @@ import type { FleetHostSettingsUi } from "./fleet-host-settings.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
 import type { BuildSettingItemsOptions, SettingsCenterItem, SettingsValueSegment } from "./settings-center-model.js";
 import { connectionActionsSubmenu } from "./settings-editors.js";
-import { settingItem } from "./settings-item-rows.js";
+import { entryRow } from "./settings-item-rows.js";
 
 /** One short phrase for a route's breaker, keyed by the model it serves. */
 export function routeBreakerPhrase(route: RouteBreakerView): string {
@@ -95,7 +95,7 @@ export function connectionRows(
 			{ text: `  ${latency}`, tone: "neutral" as const },
 		];
 		const value = `${health} ${GLYPH.sep} ${connection.id} ${GLYPH.sep} ${roleText} ${GLYPH.sep} ${runtime} ${GLYPH.sep} ${latency}${breakerText}`;
-		const item = settingItem(`connections.${connection.id}`, value, {
+		const item = entryRow(`connections.${connection.id}`, value, {
 			label: connection.id,
 			description: `URL: ${connection.url ?? "(none)"} ${GLYPH.sep} Default model: ${connection.defaultModel ?? "(none)"}`,
 			// A connection with no failure says nothing about one; `Failure reason: none` read as a failure at a glance.
@@ -147,7 +147,7 @@ export function fleetHostRows(hosts: ReadonlyArray<FleetHostSnapshot>, ui?: Flee
 						: host.verification?.reason?.includes("has not passed")
 							? "not checked"
 							: "needs attention";
-		return settingItem(`fleet.hosts.${host.id}`, `${readiness} ${GLYPH.sep} ${busy}`, {
+		return entryRow(`fleet.hosts.${host.id}`, `${readiness} ${GLYPH.sep} ${busy}`, {
 			label: `host ${host.id}`,
 			description: `${host.kind} ${GLYPH.sep} ${host.host}${host.stateReason ? ` ${GLYPH.sep} ${host.stateReason}` : ""}${host.lastSeenAt ? ` ${GLYPH.sep} seen ${clockLocal(host.lastSeenAt)}` : ""}`,
 			affordance:
@@ -186,7 +186,7 @@ export function fleetEndpointRows(providers: ProvidersContract | undefined): Set
 	}
 	return Object.entries(capacities).map(([key, endpoint]) => {
 		const slots = `slots ${usage[key] ?? 0}/${endpoint.limit}`;
-		return settingItem(`fleet.endpoints.${key}`, slots, {
+		return entryRow(`fleet.endpoints.${key}`, slots, {
 			label: `endpoint ${endpoint.label}`,
 			description: `Connections: ${(connectionsByEndpoint.get(key) ?? []).join(", ")} ${GLYPH.sep} Limit source: ${endpoint.source}`,
 			affordance: "read-only inference endpoint capacity",

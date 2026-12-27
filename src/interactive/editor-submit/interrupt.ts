@@ -7,7 +7,7 @@
  */
 
 import type { QueuedChatMessage } from "../../session-control/chat-loop.js";
-import { parseSlashCommand } from "../../session-control/slash-commands.js";
+import { knownCommand, parseSlashCommand } from "../../session-control/slash-commands.js";
 import { unguardPastedEditorOperator } from "../editor-bash.js";
 import type { EditorSubmitDeps, EditorSubmitExpansion } from "../editor-submit.js";
 
@@ -25,11 +25,11 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 	 * it is refused with a notice and the draft stays in the editor (flywheel p7/A2).
 	 */
 	const refuseBusyCommand = (text: string, via: string): boolean => {
-		const kind = parseSlashCommand(text).kind;
-		if (kind === "unknown" || kind === "empty" || kind === "unknown-command") return false;
+		const command = knownCommand(text);
+		if (command === null) return false;
 		deps.notify(
 			"warning",
-			`${text.split(/\s+/u)[0]} is a command, so ${via} cannot hold it for after the run; press Enter to run it now, which cancels the active run`,
+			`${command} is a command, so ${via} cannot hold it for after the run; press Enter to run it now, which cancels the active run`,
 			"command:busy",
 		);
 		return true;

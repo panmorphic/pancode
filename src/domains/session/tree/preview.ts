@@ -281,12 +281,6 @@ function buildTurnPreview(turn: TurnPreviewInput, max: number = TURN_PREVIEW_MAX
 			const remaining = Math.max(4, budget - head.length - 1);
 			return `${head} ${clamp(result.text, remaining)}`;
 		}
-		case "system": {
-			const text = extractPlainText(turn.payload, budget);
-			return text === null ? "(system)" : clamp(text, budget);
-		}
-		case "checkpoint":
-			return "(checkpoint)";
 		default:
 			return `(${String(turn.kind)})`;
 	}

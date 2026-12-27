@@ -24,6 +24,11 @@ import { taskWorktreeRemote } from "../tools/task-worktree.js";
 import { enclosingTaskWorktree, pastedPath } from "../tools/task-worktree-claims.js";
 import { allowedWorktreeParents } from "../tools/worktree-root.js";
 import { DETAIL_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
+import { type CommandFlags, readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
+
+const LAND = leafSpec(fleetLeaves, "fleet land");
 
 const HELP = `pancode fleet land [<run id or pancode/task/<run id> branch>] [options]
 
@@ -56,24 +61,10 @@ export function parentsFor(root: string): string[] | undefined {
 }
 
 export async function runFleetLand(args: ReadonlyArray<string>): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	const flags = new Set<string>();
-	const values = new Map<string, string>();
-	const positional: string[] = [];
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i] as string;
-		if (["--yes", "--squash", "--keep", "--json", "--discard"].includes(arg)) flags.add(arg);
-		else if (arg === "--message" || arg === "--plan") {
-			const value = args[++i];
-			if (value === undefined || value.startsWith("--")) return usage(`${arg} needs a value`);
-			values.set(arg, value);
-		} else if (arg.startsWith("-")) return usage(`unknown flag: ${arg}`);
-		else positional.push(arg);
-	}
-	if (positional.length > 1) return usage("land takes one run id");
+	const command = readCommand(LAND, args, HELP);
+	if (typeof command === "number") return command;
+	const { flags } = command;
+	const [ref] = command.positional;
 	// The claim lies in the checkout that dispatched the run, so every answer given in here would be about the wrong branch.
 	const inside = enclosingTaskWorktree(process.cwd());
 	if (inside !== null) {
@@ -83,15 +74,13 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		);
 		return 1;
 	}
-	if (flags.has("--discard")) {
-		const landing = ["--squash", "--keep", "--json", "--message"].find((flag) => flags.has(flag) || values.has(flag));
-		if (landing !== undefined) return usage(`--discard does not take ${landing}`);
-		if (positional[0] === undefined) return usage("--discard needs a run id");
-		return discard(positional[0], flags.has("--yes"), values.get("--plan"));
+	if (flags.discard) {
+		if (ref === undefined) return command.usageError("--discard needs a run id");
+		return discard(ref, flags.yes === true, flags.plan);
 	}
-	const act = () => landOrList(positional[0], flags, values);
+	const act = () => landOrList(ref, flags);
 	try {
-		return await (flags.has("--yes") ? withTaskLandLock(process.cwd(), act) : act());
+		return await (flags.yes ? withTaskLandLock(process.cwd(), act) : act());
 	} catch (error) {
 		process.stderr.write(
 			`pancode fleet land: ${sanitizeCallTargetText(error instanceof Error ? error.message : String(error))}\n`,
@@ -100,15 +89,11 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 	}
 }
 
-async function landOrList(
-	ref: string | undefined,
-	flags: ReadonlySet<string>,
-	values: ReadonlyMap<string, string>,
-): Promise<number> {
+async function landOrList(ref: string | undefined, flags: CommandFlags<typeof LAND>): Promise<number> {
 	const cwd = process.cwd();
 	if (ref === undefined) {
 		const tasks = listLandableTasks(cwd, parentsFor(cwd));
-		if (flags.has("--json")) process.stdout.write(`${JSON.stringify({ tasks }, null, 2)}\n`);
+		if (flags.json) process.stdout.write(`${JSON.stringify({ tasks }, null, 2)}\n`);
 		else if (tasks.length === 0) process.stdout.write("No task branches to land.\n");
 		else {
 			for (const task of tasks) {
@@ -123,11 +108,11 @@ async function landOrList(
 		}
 		return 0;
 	}
-	const mode: TaskLandMode = flags.has("--squash") ? "squash" : "merge";
+	const mode: TaskLandMode = flags.squash ? "squash" : "merge";
 	const root = cwd;
 	const parents = parentsFor(root);
 	const plan = planTaskLand({ root, ref, mode, ...(parents ? { allowedParents: parents } : {}) });
-	if (flags.has("--json")) {
+	if (flags.json) {
 		const { worktree, leftOut, ...rest } = plan;
 		process.stdout.write(
 			`${JSON.stringify({ ...rest, worktree: worktree?.path ?? null, leftOut: [...leftOut.keys()] }, null, 2)}\n`,
@@ -156,7 +141,7 @@ async function landOrList(
 		if (plan.refusal !== null) process.stdout.write(`  cannot land: ${sanitizeCallTargetText(plan.refusal)}\n`);
 	}
 	if (plan.refusal !== null) return 1;
-	const expected = values.get("--plan");
+	const expected = flags.plan;
 	if (expected !== undefined && expected !== plan.planId) {
 		process.stderr.write(
 			`pancode fleet land: the landing changed since plan ${sanitizeCallTargetText(expected)} (now ${plan.planId}); preview it again\n`,
@@ -164,23 +149,23 @@ async function landOrList(
 		return 1;
 	}
 	// With --json, stdout holds only the plan so a caller can parse it.
-	const notes = flags.has("--json") ? process.stderr : process.stdout;
+	const notes = flags.json ? process.stderr : process.stdout;
 	const { runResult } = keptTaskRun(openRunRegistry().list(), plan.runId);
 	for (const clause of unavailableHostChecks(runResult?.hostVerification?.checks))
 		notes.write(`Not verified: ${sanitizeCallTargetText(clause)}.\n`);
-	if (!flags.has("--yes")) {
+	if (!flags.yes) {
 		notes.write(
 			`Land it: pancode fleet land ${plan.runId} --yes --plan ${plan.planId}${mode === "squash" ? " --squash" : ""}\n`,
 		);
 		return 0;
 	}
-	const message = values.get("--message");
+	const message = flags.message;
 	// No session installed `integrations.git` in this process, and the landing commit's author follows it.
 	configureGitCommitAttribution(readSettings().integrations.git);
 	const remote = taskWorktreeRemote(plan.root, plan.runId);
 	const result = await executeTaskLand(plan, {
 		...(message !== undefined ? { message } : {}),
-		keep: flags.has("--keep"),
+		keep: flags.keep === true,
 		deferWikiOffer: true,
 	});
 	recordRunLanding(plan.runId, result.landing);
@@ -189,9 +174,9 @@ async function landOrList(
 		`${result.landed !== null ? `Landed ${result.landed.slice(0, 9)} on ${destination}` : `Nothing new to land on ${destination}`}; ${sanitizeCallTargetText(result.detail)}.\n`,
 	);
 	// --keep keeps the task's worktrees for more work, the one on its host included.
-	const stayed = flags.has("--keep") ? null : await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
+	const stayed = flags.keep ? null : await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
 	if (stayed !== null) notes.write(`Note: ${sanitizeCallTargetText(stayed)}.\n`);
-	if (!flags.has("--json") && result.wikiLanding != null) {
+	if (!flags.json && result.wikiLanding != null) {
 		try {
 			const offer = await evaluateWikiLandingOffer(result.wikiLanding);
 			if (offer !== null) notes.write(`${offer.message}\n`);
@@ -262,9 +247,4 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 		);
 		return 1;
 	}
-}
-
-function usage(message: string): number {
-	process.stderr.write(`pancode fleet land: ${sanitizeCallTargetText(message)}\n${HELP}`);
-	return 2;
 }

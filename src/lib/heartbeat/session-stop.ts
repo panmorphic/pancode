@@ -21,13 +21,14 @@ import {
 	isRealBirthToken,
 	processAlive,
 	processBirthToken,
+	type SessionOwner,
+	sessionOwnerState,
 } from "../../core/process-identity.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import {
 	currentRequester,
 	HEARTBEAT_INTERVAL_MS,
-	hostOwnerState,
 	type LiveSessionRecord,
 	listLiveSessions,
 	liveRecordNames,
@@ -67,14 +68,8 @@ export type StopLiveSessionResult =
 			readonly message: string;
 	  };
 
-interface VerifiedLocalOwner {
-	readonly host: string;
-	readonly pid: number;
-	readonly birth: string | null;
-}
-
-function isOwnerConfirmedEnded(id: string, owner: VerifiedLocalOwner): boolean {
-	return hostOwnerState(owner) === "gone" && !liveRecordNames(id, owner);
+function isOwnerConfirmedEnded(id: string, owner: SessionOwner): boolean {
+	return sessionOwnerState(owner) === "gone" && !liveRecordNames(id, owner);
 }
 
 function requestedResult(
@@ -120,7 +115,7 @@ function isPidDescendantOf(pid: number, ancestorPid: number): boolean {
  * Confirm the exact `{host, pid, birth}` owner has ended AND no longer holds `live/<id>.json`.
  * Never treats a bare PID probe or a written TerminateRequest as proof of shutdown.
  */
-async function waitForConfirmedOwnerEnd(id: string, owner: VerifiedLocalOwner, waitMs: number): Promise<boolean> {
+async function waitForConfirmedOwnerEnd(id: string, owner: SessionOwner, waitMs: number): Promise<boolean> {
 	const boundedWaitMs = Number.isFinite(waitMs) ? Math.max(0, waitMs) : STOP_SIGNAL_SETTLE_WAIT_MS;
 	const deadline = Date.now() + boundedWaitMs;
 	if (isOwnerConfirmedEnded(id, owner)) return true;
@@ -219,7 +214,7 @@ export async function stopLiveSessionOwner(
 		};
 	}
 
-	const ownerId: VerifiedLocalOwner = { host: record.host, pid: record.pid, birth: record.birth };
+	const ownerId: SessionOwner = record;
 	const ageMs = Math.round(view.ageMs);
 	const age = formatWaitClock(view.ageMs);
 	const reason = options.reason ?? null;
@@ -236,11 +231,11 @@ export async function stopLiveSessionOwner(
 	};
 	safeResourceWrite(terminateRequestPath(id), `${JSON.stringify(request)}\n`);
 
-	if (owner === "foreign") {
+	if (owner === "unknown") {
 		return requestedResult(
 			record,
 			ageMs,
-			`request written; ${record.host} polls every ${formatWaitClock(HEARTBEAT_INTERVAL_MS)}; no signal crosses hosts (last heartbeat ${age} ago)`,
+			`request written; ${record.host} polls every ${formatWaitClock(HEARTBEAT_INTERVAL_MS)}; its process cannot be checked or signaled from here (last heartbeat ${age} ago)`,
 		);
 	}
 	if (owner === "gone") {
@@ -266,7 +261,7 @@ export async function stopLiveSessionOwner(
 			`request written; live record for ${id} no longer names pid ${record.pid}, so no signal was sent`,
 		);
 	}
-	if (hostOwnerState(ownerId) === "gone") {
+	if (sessionOwnerState(ownerId) === "gone") {
 		return requestedResult(record, ageMs, goneMessage, { ownerGone: true });
 	}
 	if (!hasVerifiedLocalBirth(ownerId)) {
@@ -287,7 +282,7 @@ export async function stopLiveSessionOwner(
 	}
 	const exited = await waitForConfirmedOwnerEnd(id, ownerId, settleWaitMs);
 	if (exited && managedRef !== null) await cleanupManagedRemoteTabForOwner(ownerId, managedRef);
-	const recordStayedAfterExit = !exited && hostOwnerState(ownerId) === "gone";
+	const recordStayedAfterExit = !exited && sessionOwnerState(ownerId) === "gone";
 	return {
 		ok: true,
 		id,

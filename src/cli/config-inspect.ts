@@ -123,7 +123,9 @@ function inspectSettings(cwd: string, graph: CustomizationGraph): void {
 		for (const key of keys) {
 			const value = settingsValueFor(layered.settings, key);
 			// A section merges key by key, so its merged object holds defaults no layer set; its keys list on their own.
-			if (isRecord(value)) continue;
+			// So do the entries of a list that more than one file fills.
+			const isEntry = Array.isArray(settingsValueFor(layered.settings, key.slice(0, key.lastIndexOf("."))));
+			if ((isRecord(value) && !isEntry) || Object.hasOwn(layered.sources, `${key}.0`)) continue;
 			graph.settings.push({
 				key,
 				value: redactSettingValue(key, value),

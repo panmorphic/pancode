@@ -183,6 +183,9 @@ export class PancodeEditor extends Editor {
 		else this.setRestoredText(text);
 	}
 
+	/** The text last written out with its session, which brings it back; the exit prints only a draft that is not this one. */
+	keptDraft = "";
+
 	/** Everything typed and not sent, including a draft set aside for a command. */
 	unsentDraft(): string {
 		return [this.parkedDraft ?? "", this.getExpandedText()].filter((part) => part.trim().length > 0).join("\n\n");

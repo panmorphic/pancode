@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Builders and validators for the `RouteResolutionSummary` record carried by `route.decided` and
+ * Builders for the `RouteResolutionSummary` record carried by `route.decided` and
  * `run.settled.routeResolution`.
  */
 
 import { ROUTE_SCOPES, type RouteResolution, type RouteScope } from "../../core/routes.js";
 import type { RouteResolutionSummary } from "../../core/telemetry/run-schemas.js";
-import { isRecord } from "../../core/type-guards.js";
 
 export type { RouteResolutionSummary };
 
 const VALID_SCOPES: ReadonlySet<string> = new Set(ROUTE_SCOPES);
-
-function isNonEmptyString(value: unknown): value is string {
-	return typeof value === "string" && value.length > 0;
-}
 
 /** Build the persisted resolution summary for one executed target of a `RouteResolution`. */
 export function routeResolutionSummary(input: {
@@ -53,39 +48,6 @@ export function routeResolutionSummary(input: {
 		order: input.resolution.order,
 		reasons: [...(input.resolution.reasons ?? [])],
 	};
-}
-
-/** Strict runtime check for a `RouteResolutionSummary` carried on plan artifacts. */
-export function isRouteResolutionSummary(value: unknown): value is RouteResolutionSummary {
-	if (!isRecord(value)) return false;
-	const keys = Object.keys(value);
-	if (keys.length !== 6) return false;
-	if (!isNonEmptyString(value.role)) return false;
-	if (!isRecord(value.target)) return false;
-	const target = value.target;
-	if (
-		Object.keys(target).length !== 4 ||
-		!isNonEmptyString(target.connection) ||
-		(target.model !== null && !isNonEmptyString(target.model)) ||
-		(target.thinkingLevel !== null && !isNonEmptyString(target.thinkingLevel)) ||
-		!isNonEmptyString(target.host)
-	)
-		return false;
-	if (value.origin !== null) {
-		if (!isRecord(value.origin)) return false;
-		const originKeys = Object.keys(value.origin);
-		if (originKeys.some((key) => key !== "scope" && key !== "key" && key !== "set")) return false;
-		if (
-			typeof value.origin.scope !== "string" ||
-			!VALID_SCOPES.has(value.origin.scope) ||
-			!isNonEmptyString(value.origin.key)
-		)
-			return false;
-		if (value.origin.set !== undefined && !isNonEmptyString(value.origin.set)) return false;
-	}
-	if (typeof value.position !== "number" || !Number.isInteger(value.position) || value.position < 0) return false;
-	if (value.order !== "listed" && value.order !== "measured") return false;
-	return Array.isArray(value.reasons) && value.reasons.every((item) => typeof item === "string");
 }
 
 /** Clone a `RouteResolutionSummary` without sharing nested target, origin, or reasons arrays. */

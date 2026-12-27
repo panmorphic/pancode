@@ -87,23 +87,6 @@ export interface StoreCliContext {
 
 export class StoreCliUsageError extends Error {}
 
-const VERBS = [
-	"tags",
-	"list",
-	"stat",
-	"history",
-	"verify",
-	"put",
-	"get",
-	"remove",
-	"remove-tag",
-	"adopt",
-	"where",
-	"usage",
-	"locks",
-	"reclaim",
-];
-
 export function storeCliHelp(command: string): string {
 	return `${command} <command>
 
@@ -696,49 +679,20 @@ function lockView(lock: StoreLockInfo) {
 	return { id: lock.id, key: lock.key, pid: lock.pid, host: lock.host, at: lock.at, state: lock.state };
 }
 
-interface ParsedArgs {
-	positional: string[];
-	json: boolean;
-	yes: boolean;
-	hashLarge: boolean;
-	recordUnrecorded: boolean;
-	link: boolean;
-	values: Map<string, string>;
-}
-
-const VALUE_FLAGS = new Set(["--blob", "--note", "--to"]);
-const BOOL_FLAGS = new Set(["--json", "--yes", "--hash-large", "--record-unrecorded", "--link"]);
-
-function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
-	const parsed: ParsedArgs = {
-		positional: [],
-		json: false,
-		yes: false,
-		hashLarge: false,
-		recordUnrecorded: false,
-		link: false,
-		values: new Map(),
+/** One command line as the host read it. */
+export interface StoreCliCommand {
+	readonly verb: string;
+	readonly operands: ReadonlyArray<string>;
+	readonly flags: {
+		readonly json?: boolean;
+		readonly yes?: boolean;
+		readonly "hash-large"?: boolean;
+		readonly "record-unrecorded"?: boolean;
+		readonly link?: boolean;
+		readonly blob?: string;
+		readonly note?: string;
+		readonly to?: string;
 	};
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i] as string;
-		if (VALUE_FLAGS.has(arg)) {
-			const value = argv[i + 1];
-			if (value === undefined) throw new StoreCliUsageError(`${arg} needs a value`);
-			parsed.values.set(arg.slice(2), value);
-			i++;
-		} else if (BOOL_FLAGS.has(arg)) {
-			if (arg === "--json") parsed.json = true;
-			else if (arg === "--yes") parsed.yes = true;
-			else if (arg === "--record-unrecorded") parsed.recordUnrecorded = true;
-			else if (arg === "--link") parsed.link = true;
-			else parsed.hashLarge = true;
-		} else if (arg.startsWith("-") && arg.length > 1) {
-			throw new StoreCliUsageError(`unknown flag: ${arg}`);
-		} else {
-			parsed.positional.push(arg);
-		}
-	}
-	return parsed;
 }
 
 function modifiedLabel(iso: string | null): string {
@@ -786,24 +740,14 @@ export interface StoreCliOutput {
 	text: string;
 }
 
-/** One verb's exit code and output, from argv that starts at the verb. Usage mistakes throw `StoreCliUsageError`. */
+/** One verb's exit code and output. Usage mistakes throw `StoreCliUsageError`. */
 export async function storeCliResult(
-	argv: ReadonlyArray<string>,
+	{ verb, operands, flags }: StoreCliCommand,
 	context: StoreCliContext,
 	signal: AbortSignal = new AbortController().signal,
 ): Promise<StoreCliOutput> {
-	const args = parseArgs(argv);
-	return execute(args.positional[0] ?? "", args, context, signal);
-}
-
-async function execute(
-	sub: string,
-	args: ParsedArgs,
-	context: StoreCliContext,
-	signal: AbortSignal,
-): Promise<StoreCliOutput> {
-	const [first, second] = args.positional.slice(1);
-	switch (sub) {
+	const [first, second] = operands;
+	switch (verb) {
 		case "tags": {
 			const data = await storeCliTags(context);
 			const rows = data.tags.map((t) => [
@@ -864,8 +808,8 @@ async function execute(
 		case "verify": {
 			const data = await storeCliVerify(context, checkTagArg(first), {
 				...(second !== undefined ? { pattern: second } : {}),
-				hashLarge: args.hashLarge,
-				recordUnrecorded: args.recordUnrecorded,
+				hashLarge: flags["hash-large"] === true,
+				recordUnrecorded: flags["record-unrecorded"] === true,
 				signal,
 			});
 			const lines = (["ok", "changed", "missing", "unrecorded"] as const).map((status) => {
@@ -883,12 +827,12 @@ async function execute(
 		case "put": {
 			const tag = checkTagArg(first);
 			if (second === undefined) throw new StoreCliUsageError("missing <file>");
-			const blobName = args.values.get("blob");
-			const note = args.values.get("note");
+			const blobName = flags.blob;
+			const note = flags.note;
 			const data = await storeCliPut(context, tag, second, {
 				...(blobName !== undefined ? { blob: blobName } : {}),
 				...(note !== undefined ? { note } : {}),
-				...(args.link ? { link: true } : {}),
+				...(flags.link ? { link: true } : {}),
 				signal,
 			});
 			const verb = data.replaced ? "replaced" : "stored";
@@ -901,12 +845,12 @@ async function execute(
 		}
 		case "get": {
 			const { tag, blob } = parseRef(first);
-			const data = await storeGet(context, tag, blob, args.values.get("to"));
+			const data = await storeGet(context, tag, blob, flags.to);
 			return { code: 0, data, text: data.path };
 		}
 		case "remove": {
 			const { tag, blob } = parseRef(first);
-			const yes = args.yes || (await confirmed(context, `Delete ${tag}:${blob} from the store?`));
+			const yes = flags.yes || (await confirmed(context, `Delete ${tag}:${blob} from the store?`));
 			const data = await storeRemoveBlob(context, tag, blob, yes);
 			const what = `${data.ref} (${bytesLabel(data.bytes)})`;
 			if (!data.deleted) return { code: 0, data, text: `Would delete ${what}. Nothing deleted; rerun with --yes.` };
@@ -914,7 +858,7 @@ async function execute(
 		}
 		case "remove-tag": {
 			const tag = checkTagArg(first);
-			const yes = args.yes || (await confirmed(context, `Delete tag ${tag} and every blob in it?`));
+			const yes = flags.yes || (await confirmed(context, `Delete tag ${tag} and every blob in it?`));
 			const data = await storeCliRemoveTag(context, tag, yes);
 			const what = `tag ${data.tag}: ${data.blobs} blob(s), ${bytesLabel(data.bytes)}${data.records ? ", and its records" : ""}`;
 			if (!data.deleted) return { code: 0, data, text: `Would delete ${what}. Nothing deleted; rerun with --yes.` };
@@ -986,7 +930,7 @@ async function execute(
 					? "its file cannot be read"
 					: `${found.key}, pid ${found.pid} on ${found.host} since ${found.at}`
 			}`;
-			const yes = args.yes || (await confirmed(context, `Remove ${what}?`));
+			const yes = flags.yes || (await confirmed(context, `Remove ${what}?`));
 			if (!yes) {
 				const data = { ...lockView(found), broken: false };
 				return { code: 0, data, text: `Would remove ${what}. Nothing removed; rerun with --yes.` };
@@ -996,7 +940,7 @@ async function execute(
 		}
 		case "reclaim": {
 			if (first !== undefined) throw new StoreCliUsageError(`reclaim takes no argument, not '${first}'`);
-			const apply = args.yes;
+			const apply = flags.yes === true;
 			const data = await storeCliReclaim(context, apply);
 			const what = `${data.pages} page(s) and ${data.payloads} blob payload(s), ${bytesLabel(data.bytes)}, from ${data.location}`;
 			const text = apply ? `Deleted ${what}.` : `Would delete ${what}. Nothing deleted; rerun with --yes.`;
@@ -1032,8 +976,7 @@ async function execute(
 			return { code: 0, data, text };
 		}
 		default:
-			if (sub === "") throw new StoreCliUsageError("name a subcommand");
-			throw new StoreCliUsageError(`unknown store command '${sub}'`);
+			throw new StoreCliUsageError(`unknown store command '${verb}'`);
 	}
 }
 
@@ -1043,48 +986,31 @@ export interface StoreCliStreams {
 }
 
 /**
- * Run one command line, from argv that starts at the verb, and return its exit code: 0 success, 1 an operational
+ * Run one command and return its exit code: 0 success, 1 an operational
  * failure or a verify that is not ok, 2 a usage mistake, 130 interrupted. A failure prints one diagnostic on stderr,
  * plus a pointer at the help for a usage mistake; with `--json` stdout also gets a failure document.
  */
 export async function runStoreCli(
-	argv: ReadonlyArray<string>,
+	command: StoreCliCommand,
 	context: StoreCliContext,
 	streams: StoreCliStreams = { stdout: process.stdout, stderr: process.stderr },
 ): Promise<number> {
-	if (argv.includes("--help") || argv.includes("-h")) {
-		streams.stdout.write(storeCliHelp(context.command));
-		return 0;
-	}
-	if (argv.length === 0) {
-		// The bare group is a usage error: its help goes to stderr with the same exit 2.
-		streams.stderr.write(storeCliHelp(context.command));
-		return 2;
-	}
-	const json = argv.includes("--json");
+	const json = command.flags.json === true;
 	const controller = new AbortController();
 	const interrupt = () => controller.abort();
 	process.once("SIGINT", interrupt);
 	try {
-		const result = await storeCliResult(argv, context, controller.signal);
+		const result = await storeCliResult(command, context, controller.signal);
 		streams.stdout.write(json ? `${JSON.stringify(result.data, null, 2)}\n` : `${result.text}\n`);
 		return controller.signal.aborted ? 130 : result.code;
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		const usage = error instanceof StoreCliUsageError;
-		const sub = argv.find((arg) => !arg.startsWith("-"));
-		const name = sub !== undefined && VERBS.includes(sub) ? `${context.command} ${sub}` : context.command;
-		const slug = message.startsWith("unknown flag")
-			? "unknown_flag"
-			: message.startsWith("unknown store command")
-				? "unknown_command"
-				: usage
-					? "usage"
-					: "io";
+		const name = `${context.command} ${command.verb}`;
 		streams.stderr.write(usage ? `${name}: ${message}\nsee: ${name} --help\n` : `${name}: ${message}\n`);
 		if (json) {
 			const reason = error instanceof StoreRefusal ? { reason: error.reason } : {};
-			const document = { version: 1, ok: false, message, ...reason, error: { code: slug, message } };
+			const document = { version: 1, ok: false, message, ...reason, error: { code: usage ? "usage" : "io", message } };
 			streams.stdout.write(`${JSON.stringify(document, null, 2)}\n`);
 		}
 		return usage ? 2 : 1;

@@ -18,10 +18,11 @@ import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fl
 import { type FleetRunRecord, listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import { formatColumns } from "./argv.js";
 import { fleetInspectionScope } from "./fleet-project-scope.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
+import { jsonDocument, writeJson } from "./lib/json-out.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const LIST_PATH = ["fleet", "list"] as const;
 const DEFAULT_LIMIT = 20;
 /** `listFleetRuns` reads at most this many of the newest root records. */
 const MAX_LIMIT = 64;
@@ -78,29 +79,10 @@ function rootRow(record: FleetRunRecord): FleetRootRow {
 }
 
 export function runFleetList(args: ReadonlyArray<string>): number {
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		"all-projects": { kind: "boolean" },
-		limit: { kind: "value" },
-	});
-	const json = parsed.ok ? parsed.flags.json === true : args.includes("--json");
-	if (!parsed.ok) {
-		writeCliFailure({ path: LIST_PATH, slug: parsed.slug, message: parsed.message, json });
-		return EXIT_CODES.notStarted;
-	}
-	const usage = (message: string): number => {
-		writeCliFailure({ path: LIST_PATH, slug: "usage", message, json });
-		return EXIT_CODES.notStarted;
-	};
-	if (parsed.positional.length > 0) return usage(`unexpected argument: ${parsed.positional[0]}`);
-	let limit = DEFAULT_LIMIT;
-	if (parsed.flags.limit !== undefined) {
-		limit = Number(parsed.flags.limit);
-		if (!/^\d+$/u.test(parsed.flags.limit) || limit < 1 || limit > MAX_LIMIT) {
-			return usage(`--limit takes a whole number from 1 to ${MAX_LIMIT}`);
-		}
-	}
-	const scope = fleetInspectionScope(parsed.flags["all-projects"] === true);
+	const command = readCommand(leafSpec(fleetLeaves, "fleet list"), args);
+	if (typeof command === "number") return command;
+	const { json = false, limit = DEFAULT_LIMIT, "all-projects": allProjects = false } = command.flags;
+	const scope = fleetInspectionScope(allProjects);
 	const ledger = openRunRegistry();
 	const records = listFleetRuns(MAX_LIMIT);
 	const roots = records

@@ -14,57 +14,77 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { GLYPH } from "../../core/glyphs.js";
-import { HOST_VERIFICATION_EVENT, type VerificationSlotState } from "../../core/host-verification.js";
+import { jsonObject } from "../../core/json-payload.js";
+import type {
+	RunStorySegment,
+	WorkerNoticeLevel,
+	WorkerNoticeSegment,
+	WorkerProseSegment,
+	WorkerThinkingSegment,
+	WorkerToolSegment,
+} from "../../core/views/worker-view-model.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
+import type { RunFeedOutputEntry } from "./run-event-journal.js";
 import { RUN_FEED_READ_TAIL_BYTES, type RunFeedLine, readRunFeedLine, runFeedPath } from "./run-feed.js";
 import { readFleetRun, readLedgerSnapshot } from "./state.js";
 import type { RunEnvelope } from "./types.js";
 
-/** Stream rows a run keeps; the head goes first, as in a terminal's scrollback. */
-const STREAM_ROW_LIMIT = 600;
-/** Characters one prose row keeps of a long answer; the newest text wins. */
-const TEXT_ROW_MAX_CHARS = 8000;
+/** Segments a run's story keeps; the head goes first, as in a terminal's scrollback. */
+const STORY_SEGMENT_LIMIT = 600;
 /** Bytes one poll folds from a single feed, so a huge backlog cannot stall a frame. */
 const FOLD_READ_MAX_BYTES = 512 * 1024;
 
-type StreamRowKind = "tool" | "text" | "thinking" | "approval" | "decision" | "error" | "note";
+/** Lifecycle markers another segment already says, and bookkeeping a person reads nothing from (dogfood F2). */
+const QUIET_EVENTS: ReadonlySet<string> = new Set([
+	"agent_start",
+	"agent_end",
+	"message_start",
+	"message_update",
+	"message_end",
+	"turn_start",
+	"turn_end",
+	"pancode_helper_result",
+	"pancode_model_call",
+	"pancode_tool_observation",
+	"pancode_repair_rounds_started",
+	"pancode_telemetry",
+]);
 
-/** One row of a worker's live stream, in the order it happened. */
-export interface StreamRow {
-	at: string;
-	kind: StreamRowKind;
-	/** Prose, a call's object, or a note; raw, sanitized by the renderer. */
-	text: string;
-	tool?: string;
-	verb?: string;
-	outcome?: "ok" | "error" | "blocked";
-	durationMs?: number;
-	reason?: string;
-	/** A call that started and has not finished. */
-	pending?: boolean;
+/** Rows that end a prose block, matching the feed writer's own reading (run-feed.ts). */
+const PROSE_END_EVENTS: ReadonlySet<string> = new Set([
+	"thinking",
+	"attempt_start",
+	"message_end",
+	"agent_end",
+	"pancode_tool_start",
+	"pancode_tool_finish",
+	"pancode_tool_observation",
+]);
+
+/** What one worker's run did, in the order it happened: the one reading of its feed every surface draws. */
+export interface RunStory {
+	present: boolean;
+	/** The head is missing: this reader started inside a large feed, or segments fell off the top. */
+	headDropped: boolean;
+	segments: RunStorySegment[];
+	terminal: { outcome: string; detail?: string } | null;
+	/** Escalations nobody answered yet; quiet model and tool phases never wait on a person. */
+	pendingApprovals: number;
+	/** Rises with every feed row read, so a drawn frame knows it is stale. */
+	revision: number;
 }
 
-/** `verification-queued` and `verifying` follow the worker: its checks wait for, then hold, the verification slot. */
-type WorkerPhase =
-	| "starting"
-	| "thinking"
-	| "writing"
-	| "tool"
-	| "waiting"
-	| "verification-queued"
-	| "verifying"
-	| "settled";
+type EventLine = Extract<RunFeedLine, { kind: "event" }>;
 
-export interface RunFold {
-	present: boolean;
-	/** True when the writer dropped lines, this reader skipped a head, or rows fell off the top. */
-	truncated: boolean;
-	rows: StreamRow[];
-	droppedRows: number;
-	phase: WorkerPhase;
-	terminal: { outcome: string; detail?: string } | null;
+interface StoryReader {
+	story: RunStory;
+	/** Calls that started and have not finished. */
+	pendingTools: WorkerToolSegment[];
+	/** The open prose block, and whether it is the report the worker submitted. */
+	prose: { segment: WorkerProseSegment; report: boolean } | null;
+	thinking: WorkerThinkingSegment | null;
 }
 
 interface FoldCursor {
@@ -74,235 +94,209 @@ interface FoldCursor {
 	partial: string;
 	/** Drop the first line read: it is the tail of a line the read started inside. */
 	skipFirst: boolean;
-	/** Starts still waiting for a finish, by correlation id. */
-	pendingById: Map<string, StreamRow>;
-	/** The next prose delta starts a new row rather than continuing the last one. */
-	paragraphBreak: boolean;
-	/** The prose row the worker's accepted report streamed into; its last deltas can land after the acceptance. */
-	reportRow: StreamRow | null;
-	fold: RunFold;
+	reader: StoryReader;
 }
 
-function emptyFold(): RunFold {
+function newReader(): StoryReader {
 	return {
-		present: false,
-		truncated: false,
-		rows: [],
-		droppedRows: 0,
-		phase: "starting",
-		terminal: null,
+		story: { present: false, headDropped: false, segments: [], terminal: null, pendingApprovals: 0, revision: 0 },
+		pendingTools: [],
+		prose: null,
+		thinking: null,
 	};
 }
 
 function newCursor(path: string): FoldCursor {
-	return {
-		path,
-		offset: 0,
-		decoder: new StringDecoder("utf8"),
-		partial: "",
-		skipFirst: false,
-		pendingById: new Map(),
-		paragraphBreak: true,
-		reportRow: null,
-		fold: emptyFold(),
-	};
+	return { path, offset: 0, decoder: new StringDecoder("utf8"), partial: "", skipFirst: false, reader: newReader() };
 }
 
-function pushRow(cursor: FoldCursor, row: StreamRow): StreamRow {
-	const fold = cursor.fold;
-	fold.rows.push(row);
-	if (fold.rows.length > STREAM_ROW_LIMIT) {
-		const dropped = fold.rows.splice(0, fold.rows.length - STREAM_ROW_LIMIT);
-		fold.droppedRows += dropped.length;
-		fold.truncated = true;
+function push<T extends RunStorySegment>(story: RunStory, segment: T): T {
+	story.segments.push(segment);
+	if (story.segments.length > STORY_SEGMENT_LIMIT) {
+		story.segments.splice(0, story.segments.length - STORY_SEGMENT_LIMIT);
+		story.headDropped = true;
 	}
-	return row;
-}
-
-function lastPendingFor(fold: RunFold, tool: string): StreamRow | undefined {
-	for (let index = fold.rows.length - 1; index >= 0; index -= 1) {
-		const row = fold.rows[index];
-		if (row?.kind === "tool" && row.pending === true && row.tool === tool) return row;
-	}
-	return undefined;
-}
-
-function appendText(cursor: FoldCursor, at: string, text: string): void {
-	const fold = cursor.fold;
-	const last = fold.rows[fold.rows.length - 1];
-	if (!cursor.paragraphBreak && last?.kind === "text") {
-		const joined = last.text + text;
-		last.text =
-			joined.length > TEXT_ROW_MAX_CHARS ? `${GLYPH.ellipsis}${joined.slice(joined.length - TEXT_ROW_MAX_CHARS)}` : joined;
-	} else {
-		pushRow(cursor, {
-			at,
-			kind: "text",
-			text: text.length > TEXT_ROW_MAX_CHARS ? text.slice(-TEXT_ROW_MAX_CHARS) : text,
-		});
-	}
-	cursor.paragraphBreak = false;
-	fold.phase = "writing";
+	return segment;
 }
 
 /**
- * Once its message ends, the accepted report's prose row becomes a note: the JSON repeats the run record, which reads
- * the same report in words. A row holding more than the one object stays the prose it is.
+ * The writer streams one prose block in several rows and lets a row that says nothing about the prose pass the
+ * held-back words (#446), so a later row can carry an earlier block's tail. The block is one segment where its first
+ * row stood, so a JSON report is never split mid-value (dogfood F2).
  */
-function settleReportRow(cursor: FoldCursor): void {
-	const row = cursor.reportRow;
-	cursor.reportRow = null;
-	if (row?.kind !== "text") return;
-	try {
-		const value: unknown = JSON.parse(row.text);
-		if (value === null || typeof value !== "object" || Array.isArray(value)) return;
-	} catch {
-		// Prose that is not a single JSON report object stays as streamed prose.
+function appendProse(reader: StoryReader, line: EventLine, text: string): void {
+	reader.prose ??= {
+		segment: push(reader.story, { kind: "prose", at: line.at, seq: line.seq, text: "", finalized: false }),
+		report: false,
+	};
+	reader.prose.segment.text += text;
+}
+
+function settleProse(reader: StoryReader): void {
+	const prose = reader.prose;
+	reader.prose = null;
+	if (prose === null) return;
+	const { segment, report } = prose;
+	segment.text = segment.text.trim();
+	segment.finalized = true;
+	if (!report || jsonObject(segment.text) === null) return;
+	// The run record states the accepted report; its JSON would repeat it.
+	const at = reader.story.segments.lastIndexOf(segment);
+	if (at >= 0)
+		reader.story.segments[at] = {
+			kind: "notice",
+			at: segment.at,
+			seq: segment.seq,
+			level: "info",
+			label: "result submitted",
+		};
+}
+
+/** The pending call a finish belongs to: the one its call id names, or the only one of its tool when it names none. */
+function takePending(reader: StoryReader, line: EventLine): WorkerToolSegment | undefined {
+	const matches = reader.pendingTools.filter((call) =>
+		line.callId ? call.callId === line.callId : call.tool === line.tool,
+	);
+	const call = line.callId || matches.length === 1 ? matches[0] : undefined;
+	if (call !== undefined) reader.pendingTools.splice(reader.pendingTools.indexOf(call), 1);
+	return call;
+}
+
+function readToolRow(reader: StoryReader, line: EventLine): void {
+	const finished = line.type === "pancode_tool_finish";
+	let call = finished ? takePending(reader, line) : undefined;
+	call ??= push(reader.story, {
+		kind: "tool",
+		at: line.at,
+		seq: line.seq,
+		tool: line.tool ?? "tool",
+		...(line.callId ? { callId: line.callId } : {}),
+		...(line.verb !== undefined ? { verb: line.verb } : {}),
+		...(line.detail !== undefined ? { detail: line.detail } : {}),
+		...(finished ? { unpaired: line.callId ? ("start_not_retained" as const) : ("ambiguous" as const) } : {}),
+	});
+	if (!finished) {
+		reader.pendingTools.push(call);
 		return;
 	}
-	row.kind = "note";
-	row.text = "result submitted";
+	call.finish = { at: line.at, seq: line.seq };
+	if (line.outcome !== undefined) call.outcome = line.outcome;
+	if (line.notExecuted !== undefined) call.notExecuted = line.notExecuted;
+	if (line.durationMs !== undefined) call.durationMs = line.durationMs;
+	if (line.reason !== undefined) call.reason = line.reason;
 }
 
-function applyEvent(cursor: FoldCursor, line: Extract<RunFeedLine, { kind: "event" }>): void {
-	const fold = cursor.fold;
-	const detail = line.detail ?? "";
-	switch (line.type) {
-		case "text":
-			if (detail.length > 0) appendText(cursor, line.at, detail);
+function eventLevel(line: EventLine): WorkerNoticeLevel {
+	if (line.type === "pancode_permission_resolved") return line.outcome === "ok" ? "success" : "warning";
+	if (line.type === "pancode_permission_escalated" || line.type === "pancode_helper_result_rejected") return "warning";
+	if (line.type.includes("retry") || line.type === "attempt_start") return "retry";
+	return line.type === "pancode_run_outcome" || line.type.includes("error") || line.type.includes("fail")
+		? "error"
+		: "info";
+}
+
+/** An event as a notice; its label is its type without the namespace, in words. */
+function eventNotice(line: EventLine): WorkerNoticeSegment {
+	const base = { kind: "notice", at: line.at, seq: line.seq, level: eventLevel(line) } as const;
+	if (line.type === "pancode_helper_result_rejected") {
+		// The reason leads; the feed row keeps the whole submission.
+		const parts = [line.reason, line.detail === undefined ? undefined : `submitted ${line.detail}`];
+		return {
+			...base,
+			label: "result rejected",
+			detail: parts.filter((part) => part !== undefined).join(` ${GLYPH.sep} `),
+		};
+	}
+	return {
+		...base,
+		label: line.type.replace(/^pancode_/u, "").replaceAll("_", " "),
+		...(line.tool !== undefined ? { tool: line.tool } : {}),
+		...(line.detail !== undefined ? { detail: line.detail } : {}),
+		...(line.reason !== undefined ? { reason: line.reason } : {}),
+	};
+}
+
+function readEvent(reader: StoryReader, line: EventLine): void {
+	const { story } = reader;
+	// Only a message that streamed no prose carries its text on its end (an ACP peer).
+	if ((line.type === "text" || line.type === "message_end") && line.detail) appendProse(reader, line, line.detail);
+	if (line.type === "pancode_helper_result" && reader.prose !== null) reader.prose.report = true;
+	if (PROSE_END_EVENTS.has(line.type)) settleProse(reader);
+	if (line.type === "thinking") {
+		reader.thinking = push(story, { kind: "thinking", at: line.at, seq: line.seq, settled: false });
+		return;
+	}
+	if (line.type === "text" || QUIET_EVENTS.has(line.type)) return;
+	if (line.type === "pancode_tool_start" || line.type === "pancode_tool_finish") {
+		readToolRow(reader, line);
+		return;
+	}
+	if (line.type === "pancode_permission_escalated") story.pendingApprovals += 1;
+	if (line.type === "pancode_permission_resolved") story.pendingApprovals = Math.max(0, story.pendingApprovals - 1);
+	push(story, eventNotice(line));
+}
+
+function readStoryLine(reader: StoryReader, line: RunFeedLine): void {
+	const { story } = reader;
+	story.revision += 1;
+	if (reader.thinking !== null) reader.thinking.settled = true;
+	reader.thinking = null;
+	if (line.kind === "event") {
+		readEvent(reader, line);
+		return;
+	}
+	const base = { kind: "notice", at: line.at, seq: line.seq } as const;
+	switch (line.kind) {
+		case "open":
+			push(story, { ...base, level: "info", label: `run opened (${line.agentId})` });
 			return;
-		case "thinking": {
-			cursor.paragraphBreak = true;
-			fold.phase = "thinking";
-			const last = fold.rows[fold.rows.length - 1];
-			if (last?.kind !== "thinking") pushRow(cursor, { at: line.at, kind: "thinking", text: "" });
+		case "journal_truncated":
+			push(story, { ...base, level: "warning", label: "journal truncated", detail: line.reason });
 			return;
-		}
-		case "pancode_tool_start": {
-			cursor.paragraphBreak = true;
-			const tool = line.tool ?? "tool";
-			const row = pushRow(cursor, {
-				at: line.at,
-				kind: "tool",
-				text: detail,
-				tool,
-				...(line.verb !== undefined ? { verb: line.verb } : {}),
-				pending: true,
-			});
-			if (line.callId !== undefined) cursor.pendingById.set(line.callId, row);
-			fold.phase = "tool";
-			return;
-		}
-		case "pancode_tool_finish": {
-			cursor.paragraphBreak = true;
-			const tool = line.tool ?? "tool";
-			let row = line.callId !== undefined ? cursor.pendingById.get(line.callId) : undefined;
-			if (line.callId !== undefined) cursor.pendingById.delete(line.callId);
-			row ??= lastPendingFor(fold, tool);
-			if (row === undefined) {
-				row = pushRow(cursor, {
-					at: line.at,
-					kind: "tool",
-					text: detail,
-					tool,
-					...(line.verb !== undefined ? { verb: line.verb } : {}),
-				});
-			}
-			row.pending = false;
-			if (line.outcome !== undefined) row.outcome = line.outcome;
-			if (line.durationMs !== undefined) row.durationMs = line.durationMs;
-			if (line.reason !== undefined) row.reason = line.reason;
-			fold.phase = fold.rows.some((row) => row.kind === "tool" && row.pending === true) ? "tool" : "waiting";
-			return;
-		}
-		case "message_end":
-			settleReportRow(cursor);
-			cursor.paragraphBreak = true;
-			// Only a message that streamed no prose carries its text here (an ACP peer).
-			if (detail.length > 0) {
-				appendText(cursor, line.at, detail);
-				cursor.paragraphBreak = true;
-			}
-			if (fold.phase === "writing" || fold.phase === "thinking") fold.phase = "waiting";
-			return;
-		case "pancode_permission_escalated":
-			pushRow(cursor, {
-				at: line.at,
-				kind: "approval",
-				text: detail,
-				...(line.tool ? { tool: line.tool } : {}),
-			});
-			return;
-		case "pancode_permission_resolved":
-			pushRow(cursor, {
-				at: line.at,
-				kind: "decision",
-				text: detail,
-				...(line.tool ? { tool: line.tool } : {}),
-				outcome: line.outcome ?? "blocked",
-				...(line.reason ? { reason: line.reason } : {}),
+		case "result":
+			settleProse(reader);
+			push(story, {
+				...base,
+				level: line.outcome === "succeeded" || line.outcome === "completed" ? "success" : "warning",
+				label: `result (${line.outcome}, exit ${line.exitCode ?? "unknown"})`,
 			});
 			return;
-		case "pancode_run_outcome":
-			pushRow(cursor, { at: line.at, kind: "error", text: detail, ...(line.reason ? { reason: line.reason } : {}) });
-			return;
-		case "pancode_helper_result": {
-			const last = fold.rows[fold.rows.length - 1];
-			cursor.reportRow = last?.kind === "text" ? last : null;
-			return;
-		}
-		case "pancode_helper_result_rejected":
-			pushRow(cursor, {
-				at: line.at,
-				kind: "error",
-				text: `result rejected${line.reason ? `: ${line.reason}` : ""}`,
-				...(detail.length > 0 ? { reason: `submitted ${detail}` } : {}),
+		case "terminal": {
+			settleProse(reader);
+			const detail = line.detail === undefined ? {} : { detail: line.detail };
+			story.terminal = { outcome: line.outcome, ...detail };
+			push(story, {
+				...base,
+				level: line.outcome === "succeeded" || line.outcome === "completed" ? "success" : "error",
+				label: `terminal (${line.outcome})`,
+				...detail,
 			});
-			return;
-		case "pancode_steer_received":
-			pushRow(cursor, { at: line.at, kind: "note", text: `steering received${detail ? ` (${detail})` : ""}` });
-			return;
-		case "agent_start":
-			fold.phase = "starting";
-			return;
-		case "agent_end":
-			settleReportRow(cursor);
-			fold.phase = "waiting";
-			return;
-		case HOST_VERIFICATION_EVENT:
-			fold.phase =
-				detail === ("waiting for a verification slot" satisfies VerificationSlotState)
-					? "verification-queued"
-					: "verifying";
-			if (detail.length > 0) pushRow(cursor, { at: line.at, kind: "note", text: detail });
-			return;
-		default:
-			if (detail.length > 0) pushRow(cursor, { at: line.at, kind: "note", text: `${line.type}: ${detail}` });
+		}
 	}
 }
 
-function applyLine(cursor: FoldCursor, line: RunFeedLine): void {
-	const fold = cursor.fold;
-	switch (line.kind) {
-		case "open":
-		case "result":
-			return;
-		case "event":
-			applyEvent(cursor, line);
-			return;
-		case "journal_truncated":
-			fold.truncated = true;
-			pushRow(cursor, { at: line.at, kind: "note", text: "the feed reached its size cap; later events were dropped" });
-			return;
-		case "terminal":
-			settleReportRow(cursor);
-			fold.terminal =
-				line.detail === undefined ? { outcome: line.outcome } : { outcome: line.outcome, detail: line.detail };
-			for (const row of fold.rows) {
-				if (row.pending === true) row.pending = false;
-			}
-			cursor.pendingById.clear();
-			fold.phase = "settled";
+/** The story of feed rows already in hand, for a surface that reads a run once. */
+export function readRunStory(lines: ReadonlyArray<RunFeedLine>): RunStory {
+	const reader = newReader();
+	for (const line of lines) readStoryLine(reader, line);
+	return reader.story;
+}
+
+/** Put a run's saved diffs and command output on the calls that made them. */
+export function attachRunOutputs(
+	segments: ReadonlyArray<RunStorySegment>,
+	outputs: ReadonlyArray<RunFeedOutputEntry>,
+): void {
+	for (const entry of outputs) {
+		const calls = segments.filter(
+			(segment): segment is WorkerToolSegment =>
+				segment.kind === "tool" && segment.callId === entry.callId && segment.tool === entry.tool,
+		);
+		// A call without an id owns an output only when no other call could.
+		const call = entry.callId === undefined && calls.length > 1 ? undefined : calls.at(-1);
+		if (call === undefined) continue;
+		if (entry.diffDoc !== undefined) call.diffDoc = entry.diffDoc;
+		if (entry.outputPreview !== undefined) call.outputPreview = entry.outputPreview;
 	}
 }
 
@@ -317,17 +311,17 @@ function advance(cursor: FoldCursor): FoldCursor {
 		size = statSync(cursor.path).size;
 	} catch {
 		// Feed file not created yet or removed; keep cursor clean and mark absent.
-		cursor.fold.present = false;
+		cursor.reader.story.present = false;
 		return cursor;
 	}
 	let current = cursor;
 	if (size < current.offset) current = newCursor(current.path);
-	current.fold.present = true;
+	current.reader.story.present = true;
 	if (size === current.offset) return current;
 	if (current.offset === 0 && size > RUN_FEED_READ_TAIL_BYTES) {
 		current.offset = size - RUN_FEED_READ_TAIL_BYTES;
 		current.skipFirst = true;
-		current.fold.truncated = true;
+		current.reader.story.headDropped = true;
 	}
 	const length = Math.min(size - current.offset, FOLD_READ_MAX_BYTES);
 	const buffer = Buffer.allocUnsafe(length);
@@ -353,16 +347,16 @@ function advance(cursor: FoldCursor): FoldCursor {
 	for (const raw of lines) {
 		if (raw.length === 0) continue;
 		const line = readRunFeedLine(raw);
-		if (line !== null) applyLine(current, line);
+		if (line !== null) readStoryLine(current.reader, line);
 	}
 	return current;
 }
 
 /** Folds for every run the surface has looked at, advanced on each poll. */
 export interface RunFoldCache {
-	fold(runId: string): RunFold;
+	fold(runId: string): RunStory;
 	/** Read the last folded state from memory without touching the filesystem. */
-	peek(runId: string): RunFold;
+	peek(runId: string): RunStory;
 	/** Forget runs no longer tracked, so a long session does not keep every fold. */
 	retain(runIds: ReadonlySet<string>): void;
 }
@@ -370,14 +364,14 @@ export interface RunFoldCache {
 export function createRunFoldCache(stateDir = pancodeStateDir()): RunFoldCache {
 	const cursors = new Map<string, FoldCursor>();
 	return {
-		fold(runId: string): RunFold {
+		fold(runId: string): RunStory {
 			const cursor = cursors.get(runId) ?? newCursor(runFeedPath(runId, stateDir));
 			const advanced = advance(cursor);
 			cursors.set(runId, advanced);
-			return advanced.fold;
+			return advanced.reader.story;
 		},
-		peek(runId: string): RunFold {
-			return cursors.get(runId)?.fold ?? emptyFold();
+		peek(runId: string): RunStory {
+			return (cursors.get(runId)?.reader ?? newReader()).story;
 		},
 		retain(runIds: ReadonlySet<string>): void {
 			for (const runId of cursors.keys()) {
@@ -415,10 +409,14 @@ export function cleanStreamText(text: string): string {
 }
 
 /** A call as `verb object`, present tense while it runs and past once it finished. */
-export function formatStreamCallText(row: Pick<StreamRow, "tool" | "verb" | "text" | "pending">): string {
+export function formatStreamCallText(call: WorkerToolSegment): string {
 	const verb =
-		row.verb === undefined ? (row.tool ?? "tool") : row.pending ? row.verb : (FINISHED_VERBS[row.verb] ?? row.verb);
-	const object = cleanStreamText(row.text);
+		call.verb === undefined
+			? call.tool
+			: call.finish === undefined
+				? call.verb
+				: (FINISHED_VERBS[call.verb] ?? call.verb);
+	const object = cleanStreamText(call.detail ?? "");
 	return object.length > 0 ? `${cleanStreamText(verb)} ${object}` : cleanStreamText(verb);
 }
 

@@ -31,6 +31,7 @@ import { resolvePancodeDirs } from "../core/xdg.js";
 import { pancodeClientIdentity } from "./client-identity.js";
 import { toolDeclaration, toolStateChanges } from "./live-declarations.js";
 import { isMutatingToolCall, MutationHoldTracker } from "./mutation-hold.js";
+import { explainStringArgument } from "./tool-argument-refusal.js";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -811,11 +812,12 @@ async function prepareToolCall(
 	const tool = context.tools?.find((candidate) => candidate.name === toolCall.name);
 	if (!tool) return { kind: "immediate", result: errorResult(`Tool ${toolCall.name} not found`), isError: true };
 	let args: ReturnType<typeof validateToolArguments>;
+	let prepared = toolCall.arguments;
 	try {
-		const prepared = tool.prepareArguments ? tool.prepareArguments(toolCall.arguments) : toolCall.arguments;
+		if (tool.prepareArguments) prepared = tool.prepareArguments(toolCall.arguments);
 		args = validateToolArguments(tool, prepared === toolCall.arguments ? toolCall : { ...toolCall, arguments: prepared });
 	} catch (error) {
-		const fault = error instanceof Error ? error.message : String(error);
+		const fault = explainStringArgument(error instanceof Error ? error.message : String(error), prepared);
 		return { kind: "immediate", result: errorResult(tool.refuse?.(toolCall.id, fault) ?? fault), isError: true };
 	}
 	try {

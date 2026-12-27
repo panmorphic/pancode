@@ -10,12 +10,14 @@ import { ensurePancodeState } from "../domains/install/index.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
-import { leafUsage } from "./lib/help.js";
-import { writeCliFailure } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { leafSpec } from "./lib/help.js";
 import { leaves as agentsLeaves, spec as agentsSpec } from "./specs/agents.js";
 
+const VALIDATE = leafSpec(agentsLeaves, "agents validate");
+
 const HELP = `pancode ${agentsSpec.usage}
-pancode ${leafUsage(agentsLeaves, "agents validate")}
+pancode ${VALIDATE.usage}
 
 List user-facing agent specs from built-in, plugin, user, and project recipes.
 
@@ -30,26 +32,11 @@ there is any, so the whole list can be handed back to whoever wrote the files.
 `;
 
 export async function runAgentsCommand(args: ReadonlyArray<string>): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
 	if (args[0] === "validate") return runAgentsValidate(args.slice(1));
 	// `list` is the list verb every other group spells (C14); the bare form stays the default read.
-	const listVerb = args[0] === "list";
-	const options = listVerb ? args.slice(1) : args;
-	const json = options.includes("--json");
-	const all = options.includes("--all");
-	const unknown = options.find((arg) => arg !== "--json" && arg !== "--all");
-	if (unknown) {
-		writeCliFailure({
-			path: listVerb ? ["agents", "list"] : ["agents"],
-			slug: unknown.startsWith("-") ? "unknown_flag" : "unknown_command",
-			message: unknown.startsWith("-") ? `unknown flag: ${unknown}` : `unknown agents command: ${unknown}`,
-			json,
-		});
-		return 2;
-	}
+	const command = readCommand(agentsSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { json, all } = command.flags;
 	ensurePancodeState();
 	const result = await loadDomains([
 		ConfigDomainModule,
@@ -78,17 +65,9 @@ export async function runAgentsCommand(args: ReadonlyArray<string>): Promise<num
 }
 
 async function runAgentsValidate(args: ReadonlyArray<string>): Promise<number> {
-	const json = args.includes("--json");
-	const unknown = args.find((arg) => arg !== "--json");
-	if (unknown) {
-		writeCliFailure({
-			path: ["agents", "validate"],
-			slug: unknown.startsWith("-") ? "unknown_flag" : "usage",
-			message: unknown.startsWith("-") ? `unknown flag: ${unknown}` : `unexpected argument: ${unknown}`,
-			json,
-		});
-		return 2;
-	}
+	const command = readCommand(VALIDATE, args, HELP);
+	if (typeof command === "number") return command;
+	const { json } = command.flags;
 	ensurePancodeState();
 	const { formatHarnessIssues, validateHarnessAt } = await import("../domains/agents/harness-validate.js");
 	const workspaceRoot = process.cwd();

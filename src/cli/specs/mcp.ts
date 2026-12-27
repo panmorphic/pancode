@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec } from "../lib/help.js";
+import { defineCommandSpec, defineLeaf } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["mcp"],
@@ -8,59 +8,45 @@ export const spec = defineCommandSpec({
 	hidden: false,
 });
 
+const json = { json: { kind: "boolean" } } as const;
+const scope = { scope: { kind: "value", choices: ["user", "project"] } } as const;
+const id = [{ name: "id" }] as const;
+const skill = { kind: "value", value: "name|uri" } as const;
+
 export const leaves = [
-	defineCommandSpec({
-		path: ["mcp", "add"],
-		summary: "",
-		hidden: false,
-		usage:
-			"mcp add <id> [--scope user|project] (--url <url> [--header <Name>=<key>]... | -- <command> [args...]) [--json]",
+	defineLeaf(["mcp", "add"], [{ name: "id" }, { name: "command", variadic: true }], {
+		url: { kind: "value", value: "url", required: true, conflicts: ["<command>"] },
+		header: { kind: "value", value: "Name=key", pattern: /^[^=]+=./su, repeatable: true, needs: "--url" },
+		...scope,
+		...json,
 	}),
-	defineCommandSpec({
-		path: ["mcp", "list"],
-		summary: "",
-		hidden: false,
-		usage: "mcp list [--refresh] [--json]",
-		effects: ["read"],
+	defineLeaf(["mcp", "list"], [], { refresh: { kind: "boolean" }, ...json }, "", ["read"]),
+	defineLeaf(["mcp", "login"], id, { "client-secret": { kind: "boolean" }, ...json }, "", [
+		"read",
+		"write-local",
+		"network",
+	]),
+	defineLeaf(["mcp", "logout"], id, json),
+	defineLeaf(["mcp", "remove"], id, { ...scope, ...json }, "", ["write-local", "destructive"]),
+	defineLeaf(
+		["mcp", "test"],
+		id,
+		{
+			call: { kind: "value", value: "tool", repeatable: true },
+			args: { kind: "value", value: "json", repeatable: true, needs: "--call" },
+			...json,
+		},
+		"",
+		["read", "write-local", "network"],
+	),
+	defineLeaf(["mcp", "trust"], id, {
+		"action-class": { kind: "value", choices: ["read", "execute", "destructive", "unknown"] },
+		network: { kind: "boolean" },
+		allow: { kind: "value", value: "host:port", repeatable: true },
+		surface: { kind: "boolean", conflicts: ["--action-class", "--network", "--allow", "--skill"] },
+		skill: { ...skill, conflicts: ["--action-class", "--network", "--allow"] },
+		hash: { kind: "value", value: "digest" },
+		...json,
 	}),
-	defineCommandSpec({
-		path: ["mcp", "login"],
-		summary: "",
-		hidden: false,
-		usage: "mcp login <id> [--client-secret] [--json]",
-		effects: ["read", "write-local", "network"],
-	}),
-	defineCommandSpec({
-		path: ["mcp", "logout"],
-		summary: "",
-		hidden: false,
-		usage: "mcp logout <id> [--json]",
-	}),
-	defineCommandSpec({
-		path: ["mcp", "remove"],
-		summary: "",
-		hidden: false,
-		usage: "mcp remove <id> [--scope user|project] [--json]",
-		effects: ["write-local", "destructive"],
-	}),
-	defineCommandSpec({
-		path: ["mcp", "test"],
-		summary: "",
-		hidden: false,
-		usage: "mcp test <id> [--call <tool> [--args <json>]]... [--json]",
-		effects: ["read", "write-local", "network"],
-	}),
-	defineCommandSpec({
-		path: ["mcp", "trust"],
-		summary: "",
-		hidden: false,
-		usage:
-			"mcp trust <id> [--action-class <class>] [--network] [--allow <host:port>]... [--surface [--hash <sha256>]] [--skill <name|uri> [--hash <manifest digest>]] [--json]",
-	}),
-	defineCommandSpec({
-		path: ["mcp", "untrust"],
-		summary: "",
-		hidden: false,
-		usage: "mcp untrust <id> [--skill <name|uri>] [--json]",
-	}),
+	defineLeaf(["mcp", "untrust"], id, { skill, ...json }),
 ] as const;

@@ -287,14 +287,6 @@ export function failedRunReport(
 	return { sessionId, summary: `Worker run ${run.agentId} failed (${run.runId})`.slice(0, 120) };
 }
 
-/**
- * Whether a key press sends. Only the Send button itself, activated by the reporter, sends: Enter in a title or
- * body field, or anywhere else in the dialog, never does.
- */
-export function keySends(key: string, focus: "field" | "send-button" | "other"): boolean {
-	return focus === "send-button" && (key === "Enter" || key === " ");
-}
-
 /** The steps the tab strip offers; the duplicate check and the sent receipt are reached only by sending. */
 export const REPORT_TABS = ["review", "attach", "send"] as const;
 

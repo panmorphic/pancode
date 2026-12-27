@@ -45,7 +45,7 @@ import {
 	readInsideRoot,
 	repositoryRelativePath,
 } from "./lesson-evidence.js";
-import type { HistoryFiling, HistoryLessons } from "./lesson-feedback.js";
+import type { HistoryLessons } from "./lesson-feedback.js";
 import { checkoutDeliveryCheck, type KeptLesson } from "./lesson-projection.js";
 import type { TaskMemoryTelemetrySink } from "./memory-events.js";
 import { taskMemoryBankDelta } from "./memory-events.js";
@@ -133,7 +133,8 @@ interface HistoryMinerDeps {
 	settings(): { maxTokens: number; timeoutMs: number };
 	getKeptLessons(): readonly KeptLesson[];
 	sideRoleBusy?(): boolean;
-	onHistoryLessons(input: HistoryLessons): Promise<HistoryFiling | undefined> | HistoryFiling | undefined;
+	/** False when the store refused the write; the slice is then filed again before its cursor moves. */
+	onHistoryLessons(input: HistoryLessons): Promise<boolean>;
 	onHistoryObservations?(inputs: ReadonlyArray<HistoryHeldObservation>): Promise<boolean> | boolean;
 	telemetry?: TaskMemoryTelemetrySink;
 }
@@ -406,9 +407,9 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 				if (toFile !== null) {
 					current.pendingFiling = toFile;
 					try {
-						const filing = (await deps.onHistoryLessons(toFile)) ?? "filed";
+						const filed = await deps.onHistoryLessons(toFile);
 						if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
-						if (filing === "failed") return { outcome: "yielded" };
+						if (!filed) return { outcome: "yielded" };
 					} catch {
 						if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
 						return { outcome: "yielded" };
@@ -599,15 +600,13 @@ async function runDeterministicStage(
 	const recipeEntries = bank.snapshot().knowledge.filter((entry) => entry.durable === true);
 	if (recipeEntries.length > 0) {
 		try {
-			const filing =
-				(await deps.onHistoryLessons({
-					sessionId: slice.sessionId,
-					root: filingRoot,
-					grounded: recipeEntries,
-					ungrounded: [],
-					commandVerified: recipeEntries.map((entry) => entry.id),
-				})) ?? "filed";
-			if (filing === "failed") return { ok: false, claimedKeys };
+			const filed = await deps.onHistoryLessons({
+				sessionId: slice.sessionId,
+				root: filingRoot,
+				grounded: recipeEntries,
+				commandVerified: recipeEntries.map((entry) => entry.id),
+			});
+			if (!filed) return { ok: false, claimedKeys };
 		} catch {
 			return { ok: false, claimedKeys };
 		}
@@ -739,7 +738,6 @@ async function runModelStage(
 				sessionId: held.slice.sessionId,
 				root: filingRoot,
 				grounded: filtered.grounded,
-				ungrounded: [],
 				commandVerified: filtered.commandVerified,
 			},
 		};

@@ -460,7 +460,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 			) {
 				if (options.cancelContextOperation?.(session.id, scope.canonicalCwd, operationId) !== true) return false;
 				if (runsInBackground(operation)) return true;
-			} else if (operation.kind !== "compaction" && operation.kind !== "context-recover") return false;
+			} else if (operation.kind !== "compaction") return false;
 		} else if (session.id === scope.boundSessionId) options.cancelContextOperation?.(session.id, scope.canonicalCwd);
 		// A shell line never runs beside a prompt, so this stops whichever of the two is running.
 		if (scope.activeShell?.sessionId === session.id) scope.activeShell.abort.abort();

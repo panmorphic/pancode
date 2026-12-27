@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The words and rules of the "Restore workspace files" dialog, kept apart from React so they can be tested.
-import type { SnapshotPlan, SnapshotRow } from "../../contracts/rewind.js";
+import type { SnapshotList, SnapshotPlan, SnapshotRow } from "../../contracts/rewind.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
+import { STATUS_GLYPHS } from "../design/status-model.js";
 
-export const REWIND_EMPTY =
+const REWIND_EMPTY =
 	"No workspace snapshots in this session yet. PanCode takes one before it first changes files in a turn and before every destructive command, in a Git work tree with safety snapshots on.";
+const FORK_EMPTY =
+	"No workspace snapshots in this fork yet. Files changed before the fork can be restored in the original session.";
 export const REWIND_RUNNING = "Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.";
 const REWIND_APPROVAL = "PanCode is waiting for your approval, so nothing restores now. Answer it first.";
 export const REWIND_UNAVAILABLE = "File snapshots are not available for this session.";
@@ -37,8 +40,9 @@ export function snapshotDiffers(differs: number | null): string | null {
 }
 
 /** The sentence shown instead of the list, or null when there are rows to show. */
-export function rewindEmpty(rows: readonly SnapshotRow[]): string | null {
-	return rows.length === 0 ? REWIND_EMPTY : null;
+export function rewindEmpty(list: SnapshotList): string | null {
+	if (list.snapshots.length > 0) return null;
+	return list.original === undefined ? REWIND_EMPTY : FORK_EMPTY;
 }
 
 /** `Turn <n>` for a snapshot whose turn this window shows, numbered as the transcript numbers turns. */
@@ -62,6 +66,15 @@ export function restoreBlocked(input: { running: boolean; approvalPending: boole
 	if (input.running) return REWIND_RUNNING;
 	if (input.approvalPending) return REWIND_APPROVAL;
 	return null;
+}
+
+/** The mark on each path the session's own tools did not change, and the line over the lists that hold one. */
+const OUTSIDE_MARK = `${STATUS_GLYPHS.warn} changed by you or another program`;
+export const OUTSIDE_NOTE =
+	"You or another program changed the marked files while no tool ran. The snapshot taken first keeps them.";
+
+export function planPaths(plan: Extract<SnapshotPlan, { kind: "plan" }>, list: "restore" | "remove") {
+	return plan[list].map((path) => ({ path, why: plan.outside?.includes(path) ? OUTSIDE_MARK : null }));
 }
 
 export function planCounts(plan: Extract<SnapshotPlan, { kind: "plan" }>) {

@@ -11,7 +11,6 @@ import type {
 	MemoryRestorationOffer,
 	SuccessfulMemoryContextCommit,
 } from "../commit-state.js";
-import type { MemoryObservationCommands } from "../contract.js";
 import type { KeptLesson } from "../lesson-projection.js";
 import type { TaskMemoryTelemetrySink, TaskMemoryTelemetryTrigger } from "../memory-events.js";
 import type { MemoryNoteArgs, MemoryNoteEvidence } from "../notes.js";
@@ -240,7 +239,6 @@ export interface MemoryPromptedStepResult extends TaskMemoryPolicyResult {
 }
 
 export interface MemoryInterventionRegistration extends MiddlewareHookRegistration {
-	readonly observations?: MemoryObservationCommands;
 	captureMemoryAuthority(): { scope: MemoryCommitScope; stamp: MemoryContentStamp } | null;
 	bindCommitScope(scope: MemoryCommitScope): void;
 	notifyContextCommitted(input: SuccessfulMemoryContextCommit): MemoryCommitVerdict | undefined;
@@ -307,12 +305,6 @@ export interface MemoryInterventionRegistration extends MiddlewareHookRegistrati
 	stepInFlight(): boolean;
 	/** Boundary triggers no step has served yet, including ones that yielded to occupancy. */
 	pendingWork(): boolean;
-	/**
-	 * A boundary already raised triggers (a cadence step, a failure streak, one
-	 * that yielded to occupancy) that a step can serve now: the model tier is
-	 * neither parked unavailable nor refused by the budget.
-	 */
-	owesBoundaryStep(): boolean;
 	/**
 	 * Run the pending boundary triggers between turns. Detached from any visible
 	 * turn; the idle guardian decides when to call it.

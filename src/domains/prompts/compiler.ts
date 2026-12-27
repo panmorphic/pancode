@@ -123,8 +123,8 @@ export interface SessionPromptInputs {
 	capabilityMap?: ReadonlyArray<CapabilityMapEntry>;
 	/** Check ids `verify({})` lists for this project, in its order; rendered in Project and the verify example. */
 	declaredChecks?: ReadonlyArray<string>;
-	/** `prompts.profile`: v2 renders the D-02 core text (S-82); absent means v1. */
-	promptProfile?: "v1" | "v2";
+	/** `prompts.profile`: v2 renders the D-02 core text (S-82). */
+	promptProfile: "v1" | "v2";
 	/** Canonical BCP 47 language tag from `chat.replyLanguage`; absent matches the user's language. */
 	replyLanguage?: string;
 	contextFiles?: string;
@@ -146,7 +146,7 @@ export interface CompileInputs {
 /** Stable inputs for one mediated fleet worker's canonical system prompt. */
 export interface WorkerPromptInputs {
 	/** `prompts.profile`: v2 swaps operating.contract for operating.work (S-82). */
-	promptProfile?: "v1" | "v2";
+	promptProfile: "v1" | "v2";
 	/** False when nothing can steer this worker; its prompt then omits steering guidance. */
 	liveSteering?: boolean;
 	/** The same inherited constraints enforced by worker admission. */

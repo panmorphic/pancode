@@ -48,7 +48,6 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	[ToolNames.Count]: row("observe", "read", "parallel", "direct", "every"),
 	[ToolNames.CodeNav]: row("observe", "read", "parallel", "direct", "every"),
 	[ToolNames.Context]: row("observe", "read", "parallel", "direct", "every"),
-	// Only the native interactive host supplies the durable continuity port.
 	[ToolNames.SelfCompact]: row("orchestrate", "read", "sequential", "direct", "orchestrator"),
 	[ToolNames.CredentialPresent]: row("observe", "read", "parallel", "gateway", "every"),
 	// Bundled documentation and recipe-catalog reads share the read class and envelope with context.

@@ -18,6 +18,7 @@ import { asRecord } from "../core/type-guards.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
 import type { MiddlewareToolChoiceControl } from "../domains/middleware/index.js";
 import { noteAnthropicStreamQuota, noteCodexStreamQuota } from "../domains/quota/index.js";
+import type { ToolDenial } from "../domains/safety/denial.js";
 import { endpointDigest } from "../domains/session/context-accounting.js";
 import type { SessionContract, TurnInput } from "../domains/session/contract.js";
 import type { BudgetBlockData, SessionEntry, TurnCollection } from "../domains/session/entries.js";
@@ -109,7 +110,6 @@ export interface TurnPersistence {
 	appendAssistantTurn(
 		message: AgentMessage,
 		timing?: AssistantCallTiming | null,
-		deliveryId?: string,
 		interruptClosure?: { operatorCancel: boolean },
 		onCommitted?: () => void,
 	): string | undefined;
@@ -122,6 +122,7 @@ export interface TurnPersistence {
 			outcome?: string;
 			ruleId?: string;
 			blockReason?: string;
+			denial?: ToolDenial;
 			actionClass?: string;
 			autoApproved?: "yolo";
 			unresolved?: true;
@@ -129,10 +130,7 @@ export interface TurnPersistence {
 		},
 	): { result?: unknown; resultSummary?: unknown };
 	/** Synthesized terminal row for a turn ended by a terminating tool result. */
-	appendTerminalToolAssistantTurn(
-		terminal: { toolCallId: string; toolName: string },
-		deliveryId?: string,
-	): string | undefined;
+	appendTerminalToolAssistantTurn(terminal: { toolCallId: string; toolName: string }): string | undefined;
 	/**
 	 * Persist the user turn. `text` is the composed prompt the model receives
 	 * (reminder block, skill preamble, handoff, then the operator's words);
@@ -245,7 +243,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 	const appendAssistantTurn = (
 		message: AgentMessage,
 		timing?: AssistantCallTiming | null,
-		deliveryId?: string,
 		interruptClosure?: { operatorCancel: boolean },
 		onCommitted?: () => void,
 	): string | undefined => {
@@ -302,10 +299,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			payload.apiMs = timing.apiMs;
 		} else if (messageUsageForAccounting(message)?.callInvoked === false || payload.callInvoked === false) {
 			payload.apiMs = 0;
-		}
-		if (deliveryId) {
-			payload.continuityDeliveryId = deliveryId;
-			payload.stopReason = message.stopReason;
 		}
 		if (isLengthStopAssistantMessage(message) && state.runtime) {
 			const contextExhaustion = asRecord(payload.contextExhaustion);
@@ -473,6 +466,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (event.outcome !== undefined) payload.outcome = event.outcome;
 			if (event.ruleId !== undefined) payload.ruleId = event.ruleId;
 			if (event.blockReason !== undefined) payload.blockReason = event.blockReason;
+			if (event.denial !== undefined) payload.denial = event.denial;
 			// Admission's action class, so a resumed session classifies an unknown
 			// dynamic tool by the same rule the live row used.
 			if (event.actionClass !== undefined) payload.actionClass = event.actionClass;
@@ -504,7 +498,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			return { result: recorded.result, resultSummary: recorded.resultSummary };
 		},
 
-		appendTerminalToolAssistantTurn(terminal, deliveryId): string | undefined {
+		appendTerminalToolAssistantTurn(terminal): string | undefined {
 			if (!deps.session) return undefined;
 			// The synthesized row names the capability that ended the turn. It is
 			// no provider message, so the wire name `gateway` has nothing to replay.
@@ -525,7 +519,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 					terminalToolResult: true,
 					toolCallId: terminal.toolCallId,
 					...named,
-					...(deliveryId ? { continuityDeliveryId: deliveryId } : {}),
 				},
 			});
 			state.lastTurnId = turn.id;

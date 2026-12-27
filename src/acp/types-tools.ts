@@ -50,6 +50,24 @@ export const AcpPermissionDecisionFactsSchema = Type.Object(
 		consequenceCopy: wirePermissionCopy,
 		reversibilityCopy: wirePermissionCopy,
 		requestedByCopy: wirePermissionCopy,
+		/** What each option of this request grants, and for how long an approval lasts (`approvalAnswers`). */
+		answers: Type.Array(
+			Type.Object(
+				{
+					id: Type.Union([
+						Type.Literal("allow-once"),
+						Type.Literal("reject-once"),
+						Type.Literal("reject-and-stop"),
+						Type.Literal("allow-session-scope"),
+					]),
+					label: Type.String({ maxLength: 128 }),
+					consequence: wirePermissionCopy,
+					lifetime: Type.Optional(Type.Union([Type.Literal("once"), Type.Literal("session"), Type.Literal("kept")])),
+				},
+				closed,
+			),
+			{ maxItems: 4 },
+		),
 		actionClass: Type.String({ maxLength: 32 }),
 		affectedScope: Type.String({ maxLength: 32 }),
 		reversibility: Type.String({ maxLength: 32 }),

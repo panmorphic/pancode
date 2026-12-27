@@ -16,10 +16,9 @@ export const spec = defineCommandSpec({
 	exit: { codes: [0, 1, 2, 3, 4, 5, 75, 124, 129, 130, 141, 143] },
 	longRunning: true,
 	stdin: "task",
-	source: "spec",
 });
 
-/** `run`'s curated positionals, read directly by `help --json` instead of parsed from the synopsis. */
+/** `run`'s positionals for `help --json`. */
 export const positionals: ReadonlyArray<ManifestPositional> = [{ name: "task", required: false, variadic: true }];
 
 const main = "main" as const;

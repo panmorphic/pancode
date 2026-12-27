@@ -32,7 +32,7 @@ import { validPayload } from "../../src/core/telemetry/events.js";
 import type { WorkerTelemetryFrame } from "../../src/core/telemetry/forwarder.js";
 import type { TelemetryHub } from "../../src/core/telemetry/hub.js";
 import { attachJournalRoute } from "../../src/core/telemetry/hub.js";
-import { telemetryProcessDirectory, telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
+import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { registerProcessTelemetrySink, registerTelemetrySink } from "../../src/core/telemetry/producer.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
@@ -84,7 +84,7 @@ import type { CustomEntry } from "../../src/domains/session/entries.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { TelemetryContract, TelemetrySnapshot } from "../../src/domains/telemetry/index.js";
-import { telemetryProcessId } from "../../src/domains/telemetry/process-journal.js";
+import { createProcessRecords } from "../../src/domains/telemetry/process-records.js";
 import { quotaAccountDetails } from "../../src/domains/telemetry/read-model-quota.js";
 import { createLiveTelemetryModel } from "../../src/domains/telemetry/telemetry-live.js";
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
@@ -2670,19 +2670,15 @@ describe("quota poll loop", () => {
 	}, async () => {
 		const stateDir = mkdtempSync(join(tmpdir(), "pancode-quota-loop-"));
 		const sessionId = "quota-loop";
-		const processId = telemetryProcessId();
+		const processRecords = createProcessRecords(stateDir, () => {});
+		const { processId } = processRecords;
 		const processContext: TelemetryContext = { sessionId: null, processId, agent: { role: "main", id: processId } };
 		const session = await openCallJournal({
 			directory: telemetrySessionDirectory(stateDir, sessionId),
 			context: { sessionId, agent: { role: "main", id: sessionId } },
 			writer: { pancodeVersion: "test", piVersion: "test" },
 		});
-		const processJournal = await openCallJournal({
-			directory: telemetryProcessDirectory(stateDir, processId),
-			context: processContext,
-			writer: { pancodeVersion: "test", piVersion: "test" },
-		});
-		const write = async (writer: typeof session, records: readonly TelemetryRecord[]) => {
+		const write = async (writer: Pick<typeof session, "enqueue" | "flush">, records: readonly TelemetryRecord[]) => {
 			for (const r of records)
 				writer.enqueue({
 					kind: r.k,
@@ -2729,19 +2725,19 @@ describe("quota poll loop", () => {
 			model.quota("codex");
 			await settle();
 			const now = Date.now();
-			await write(processJournal, [reading(new Date(now).toISOString())]);
+			await write(processRecords, [reading(new Date(now).toISOString())]);
 			await settle();
 			const afterFirst = sessionUpdates;
 			strictEqual(afterFirst > 0, true);
 			for (let poll = 1; poll <= 5; poll++) {
-				await write(processJournal, [reading(new Date(now + poll * 117).toISOString())]);
+				await write(processRecords, [reading(new Date(now + poll * 117).toISOString())]);
 				await settle();
 			}
 			strictEqual(sessionUpdates, afterFirst);
 		} finally {
 			model.stop();
 			await session.close();
-			await processJournal.close();
+			await processRecords.close();
 		}
 	});
 });

@@ -124,20 +124,14 @@ describe("session controls", { concurrency: 4 }, () => {
 		assert.doesNotMatch(await readFile(join(h.home.path, "acp.jsonl"), "utf8"), /"method":"_pancode\/commands\/invoke"/);
 	});
 
-	test("the context window is read from the agent, and recovery runs as a visible turn", async (t) => {
+	test("the context window is read from the agent, and a reset is a control reply", async (t) => {
 		const { h, session, base } = await openSession(t, { scenario: "markdown" });
 		const ledger = await json(await h.request(`${base}/context`), routes.sessionContext.response);
 		assert.equal(ledger.usedTokens, 20480);
 		assert.equal(ledger.measured, true);
-		const recovered = await h.post(`${base}/commands`, { command: "context", argv: ["recover", "h1", "deliver"] });
-		assert.equal(recovered.status, 200);
-		const turn = h.supervisor.get(session.id).turns.at(-1);
-		assert.equal(turn?.prompt, "/context recover h1 deliver");
-		assert.equal(turn?.status, "succeeded");
-		assert.ok(h.supervisor.get(session.id).timeline.some((item) => item.text.includes("The paused turn continued")));
 		const reset = await h.post(`${base}/commands`, { command: "context", argv: ["reset", "--yes"] });
 		assert.equal(reset.status, 200);
-		assert.equal(h.supervisor.get(session.id).turns.length, 1, "a reset is a control reply, not a turn");
+		assert.equal(h.supervisor.get(session.id).turns.length, 0, "a reset is a control reply, not a turn");
 	});
 
 	test("a decision is superseded once and its correction becomes a visible request; proposals need review", async (t) => {

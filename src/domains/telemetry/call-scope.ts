@@ -74,7 +74,7 @@ export async function openCallScope(
 				)
 			: undefined;
 	// A session writer that failed to open owns no call; its journal records the gap (#434). A call with no session is
-	// the process journal's.
+	// the process's.
 	const processContext = options?.origin === null ? processTelemetryContext() : undefined;
 	const owner =
 		options && processContext

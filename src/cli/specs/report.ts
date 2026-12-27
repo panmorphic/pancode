@@ -1,64 +1,65 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec } from "../lib/help.js";
+import { defineCommandSpec, defineLeaf } from "../lib/help.js";
+
+const json = { json: { kind: "boolean" } } as const;
+const session = { session: { kind: "value", value: "id" } } as const;
+const id = [{ name: "id" }] as const;
+const turns = { kind: "value", value: "N", type: "number", bare: true, pattern: /^\d+$/u } as const;
+const consent = { kind: "value", choices: ["debug", "dataset"] } as const;
+/** How a draft goes out, the same for a new report and a saved one. `--share` is parsed to say that sharing is off. */
+const send = {
+	yes: { kind: "boolean" },
+	"dry-run": { kind: "boolean" },
+	...json,
+	"on-duplicate": { kind: "value", choices: ["comment", "new", "stop"] },
+	"reply-check": { kind: "boolean" },
+	share: { kind: "boolean", hidden: true },
+} as const;
 
 export const spec = defineCommandSpec({
 	path: ["report"],
 	summary: "preview, then send a report to the maintainers",
 	hidden: false,
-	usage:
-		"report [bug|feature|question] [--title <t>] [--body-file <f> | -] [--session <id> | --last] [--bundle none|mechanics [--consent debug|dataset] [--transcript [N]] [--with-tool-output] [--anonymize-models]] [--credit] [--dry-run] [--yes] [--json] [--on-duplicate comment|new|stop] [--reply-check]",
+	positionals: [{ choices: ["bug", "feature", "question"], optional: true }],
+	flags: {
+		title: { kind: "value", value: "text", freeText: true },
+		"body-file": { kind: "value", value: "file", type: "path" },
+		session: { ...session.session, conflicts: ["--last"] },
+		last: { kind: "boolean" },
+		bundle: { kind: "value", choices: ["none", "mechanics"] },
+		consent: { ...consent, needs: "--bundle" },
+		transcript: { ...turns, needs: "--bundle" },
+		"with-tool-output": { kind: "boolean", needs: "--transcript" },
+		"anonymize-models": { kind: "boolean", needs: "--bundle" },
+		credit: { kind: "boolean" },
+		...send,
+	},
 	effects: ["read", "write-local", "network"],
 });
 
 /** Nested leaves, each dispatched inside `report`. */
 export const leaves = [
-	defineCommandSpec({
-		path: ["report", "sweep"],
-		summary: "delete this machine's expired report bundles",
-		hidden: false,
-		usage: "report sweep [--json]",
+	defineLeaf(["report", "sweep"], [], json, "delete this machine's expired report bundles"),
+	defineLeaf(["report", "forget"], id, {}, "", ["write-local", "destructive"]),
+	defineLeaf(["report", "security"], [], {}, "", ["read", "write-local"]),
+	defineLeaf(
+		["report", "selftest"],
+		[],
+		{
+			...session,
+			consent,
+			transcript: turns,
+			"with-tool-output": { kind: "boolean", needs: "--transcript" },
+			"anonymize-models": { kind: "boolean" },
+		},
+		"",
+		["read", "write-local"],
+	),
+	defineLeaf(["report", "send"], [{ name: "id", variadic: true }], {
+		all: { kind: "boolean", required: true, conflicts: ["<id>"] },
+		...send,
 	}),
-	defineCommandSpec({
-		path: ["report", "forget"],
-		summary: "",
-		hidden: false,
-		usage: "report forget <id>",
-		effects: ["write-local", "destructive"],
-	}),
-	defineCommandSpec({
-		path: ["report", "security"],
-		summary: "",
-		hidden: false,
-		usage: "report security",
-		effects: ["read", "write-local"],
-	}),
-	defineCommandSpec({
-		path: ["report", "selftest"],
-		summary: "",
-		hidden: false,
-		usage:
-			"report selftest [--session <id>] [--consent debug|dataset] [--transcript [N]] [--with-tool-output] [--anonymize-models]",
-		effects: ["read", "write-local"],
-	}),
-	defineCommandSpec({
-		path: ["report", "send"],
-		summary: "",
-		hidden: false,
-		usage: "report send <id...> | --all [--yes] [--dry-run] [--json] [--on-duplicate comment|new|stop] [--reply-check]",
-	}),
-	defineCommandSpec({
-		path: ["report", "show"],
-		summary: "",
-		hidden: false,
-		usage: "report show <id> [--bundle]",
-		effects: ["read"],
-	}),
-	defineCommandSpec({
-		path: ["report", "status"],
-		summary: "",
-		hidden: false,
-		usage: "report status [--refresh] [--json]",
-		effects: ["read"],
-	}),
+	defineLeaf(["report", "show"], id, { bundle: { kind: "boolean" } }, "", ["read"]),
+	defineLeaf(["report", "status"], [], { refresh: { kind: "boolean" }, ...json }, "", ["read"]),
 ] as const;

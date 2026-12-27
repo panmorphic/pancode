@@ -262,11 +262,11 @@ export function quotaReadingFingerprint(reading: QuotaReading): string {
 	]);
 }
 
-/** The last reading the process journal holds per account, so an unchanged window is never journaled twice (#434). */
+/** The last reading this process recorded per account, so an unchanged window is never journaled twice (#434). */
 const journaledAccounts = new Map<string, { fingerprint: string; validUntil: string | undefined }>();
 
 /**
- * Journal a provider's quota reading in the process journal when its account's windows changed. A quota window
+ * Record a provider's quota reading in the machine's file when its account's windows changed. A quota window
  * belongs to the account, not to the session whose call happened to see it, and other devices draw from it too (#434).
  */
 export function journalAccountQuota(reading: QuotaReading): boolean {

@@ -15,6 +15,7 @@ import {
 	stripTerminalSequences,
 	type TUI,
 } from "../../engine/tui.js";
+import { knownCommand } from "../../session-control/slash-commands.js";
 import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
@@ -599,6 +600,15 @@ class AskUserOverlayView implements Component {
 			return;
 		}
 		state.inputValue = answer;
+		// A command typed here was most likely meant for the input box, yet its name can be the answer too.
+		const command = knownCommand(answer);
+		const warning = `${command} does not run while a question is open. Press Enter again to answer with it.`;
+		if (command !== null && this.status !== warning) {
+			this.status = warning;
+			this.rebuildControl();
+			this.deps.requestRender();
+			return;
+		}
 		// Verbatim, before any joining or trimming the display line does. The
 		// typed text is the answer; the one-line `answer` is a rendering of it.
 		state.rawValue = value;

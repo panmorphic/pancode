@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { realFolder } from "../core/path-canonical.js";
+import type { SessionOwner } from "../core/process-identity.js";
 import { isRecord } from "../core/type-guards.js";
 import type { SessionControlView } from "../core/views/session-control.js";
 import { applyAttachEvent, attachReplayBlocks, createAttachClientView } from "../domains/attach/client.js";
@@ -28,7 +29,6 @@ import {
 	parseAttachEvent,
 } from "../domains/attach/protocol.js";
 import {
-	type AttachOwnerIdentity,
 	attachClientLineReader,
 	attachOwnerState,
 	attachSocketReady,
@@ -196,8 +196,11 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 			);
 		}
 		const ownerState = ownerOnThisHost(live);
-		if (ownerState === "foreign") {
-			throw attachError("session_foreign_owner", `session ${sessionId} runs on another host (${live.record.host})`);
+		if (ownerState === "unknown") {
+			throw attachError(
+				"session_foreign_owner",
+				`session ${sessionId} cannot be checked from this process (it runs on ${live.record.host})`,
+			);
 		}
 		if (ownerState !== "alive" || live.terminateRequested) {
 			throw attachError("session_not_live", `session ${sessionId} is no longer live on this host`);
@@ -230,11 +233,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 		}
 
 		const watchId = `watch-${++nextWatchSeq}`;
-		const ownerIdentity: AttachOwnerIdentity = {
-			host: live.record.host,
-			pid: live.record.pid,
-			birth: live.record.birth,
-		};
+		const ownerIdentity: SessionOwner = live.record;
 		const owner = {
 			pid: live.record.pid,
 			host: live.record.host,

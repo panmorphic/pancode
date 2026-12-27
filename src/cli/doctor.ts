@@ -9,7 +9,6 @@ import {
 	type HomeReadsSettings,
 	type SafetySettings,
 } from "../core/defaults.js";
-import { parseDuration } from "../core/duration.js";
 import type { FrameClock } from "../core/frame-clock.js";
 import { GLYPH } from "../core/glyphs.js";
 import { canonicalizePath } from "../core/path-canonical.js";
@@ -60,7 +59,6 @@ import {
 import { probeTerminalHost } from "../core/terminal-background.js";
 import { hostInterfaceValues, terminalHost, terminalRefreshMilliHertz } from "../core/terminal-host.js";
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
-import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
 import { runDoctorModelChecks, runDoctorRuntimeChecks } from "../domains/install/doctor/connections.js";
@@ -112,7 +110,8 @@ import { storeFindings } from "./doctor-store.js";
 import { taskWorktreeFindings } from "./doctor-task-worktrees.js";
 import { validationContractFinding } from "./doctor-validation-contract.js";
 import { createInstallPresenter } from "./install-presenter.js";
-import { writeCliFailure } from "./lib/json-out.js";
+import { readCommand } from "./lib/flags.js";
+import { spec as doctorSpec } from "./specs/doctor.js";
 
 const HELP = `pancode doctor [--fix [--yes|-y]] [--json] [--verbose] [--deep [--tools-timeout <duration>]]
 
@@ -1021,60 +1020,10 @@ export function doctorNotice(findings: ReadonlyArray<DoctorFinding>): {
 	return { level, text: `${head}\n${formatDoctorReport([...findings])}`, findings };
 }
 
-interface DoctorArgs {
-	fix: boolean;
-	yes: boolean;
-	json: boolean;
-	verbose: boolean;
-	deep: boolean;
-	toolsTimeoutMs?: number;
-}
-
-function parseDoctorArgs(args: ReadonlyArray<string>): DoctorArgs {
-	const parsed: DoctorArgs = { fix: false, yes: false, json: false, verbose: false, deep: false };
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i];
-		if (arg === "--fix") parsed.fix = true;
-		else if (arg === "--yes" || arg === "-y") parsed.yes = true;
-		else if (arg === "--json") parsed.json = true;
-		else if (arg === "--verbose") parsed.verbose = true;
-		else if (arg === "--deep") parsed.deep = true;
-		else if (arg === "--tools-timeout") {
-			const value = args[i + 1];
-			if (value === undefined) throw new Error("--tools-timeout requires a duration");
-			const duration = parseDuration(value, { bareUnit: "s" });
-			if (!duration.ok) throw new Error(`--tools-timeout: ${duration.message}`);
-			if (duration.ms > MAX_TIMER_DELAY_MS) {
-				throw new Error(`--tools-timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds`);
-			}
-			parsed.toolsTimeoutMs = duration.ms;
-			i += 1;
-		} else throw new Error(`unknown flag: ${arg}`);
-	}
-	if (parsed.toolsTimeoutMs !== undefined && !parsed.deep) throw new Error("--tools-timeout requires --deep");
-	if (parsed.yes && !parsed.fix) throw new Error("--yes confirms --fix repairs; pass --fix with it");
-	return parsed;
-}
-
 export async function runDoctorCommand(args: ReadonlyArray<string> = []): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return 0;
-	}
-	let parsed: DoctorArgs;
-	try {
-		parsed = parseDoctorArgs(args);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		writeCliFailure({
-			path: ["doctor"],
-			slug: message.startsWith("unknown flag") ? "unknown_flag" : "usage",
-			message,
-			json: args.includes("--json"),
-		});
-		return 2;
-	}
-	const { fix, json } = parsed;
+	const command = readCommand(doctorSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { fix = false, yes, json = false, verbose, deep = false, "tools-timeout": toolsTimeoutMs } = command.flags;
 	if (!json && process.stdin.isTTY && process.stdout.isTTY) {
 		await probeTerminalHost();
 	}
@@ -1083,7 +1032,7 @@ export async function runDoctorCommand(args: ReadonlyArray<string> = []): Promis
 	// stderr, because --json never changes whether a command acts. Without a
 	// terminal and without --yes those repairs are still reported and skipped,
 	// with exit codes as before (v1 kept).
-	const confirm: ((question: string) => Promise<boolean>) | undefined = parsed.yes
+	const confirm: ((question: string) => Promise<boolean>) | undefined = yes
 		? async () => true
 		: fix && process.stdin.isTTY
 			? (question: string) => createInstallPresenter({ json }).confirm(question)
@@ -1091,12 +1040,12 @@ export async function runDoctorCommand(args: ReadonlyArray<string> = []): Promis
 	const all = await collectDoctorFindings({
 		fix,
 		...(confirm !== undefined ? { confirm } : {}),
-		deep: parsed.deep ? (parsed.toolsTimeoutMs !== undefined ? { toolsTimeoutMs: parsed.toolsTimeoutMs } : {}) : false,
+		deep: deep ? (toolsTimeoutMs !== undefined ? { toolsTimeoutMs } : {}) : false,
 	});
 	const ok = all.every((f) => f.ok);
 	if (json) {
-		process.stdout.write(`${JSON.stringify({ ok, fix, deep: parsed.deep, findings: all }, null, 2)}\n`);
-	} else if (parsed.verbose) {
+		process.stdout.write(`${JSON.stringify({ ok, fix, deep, findings: all }, null, 2)}\n`);
+	} else if (verbose) {
 		const fixSummary = fix ? `${fixOutcomeLine(all, all.filter(isAttentionFinding).length)}\n` : "";
 		process.stdout.write(`${formatDoctorReport(all)}\n${fixSummary}`);
 	} else {

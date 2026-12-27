@@ -30,7 +30,7 @@ export type PancodeSessionMetaExtension = {
 	lastCheckpointReason?: string | null;
 	/** Latest display name discovered from sessionInfo entries. */
 	name?: string;
-	/** Latest non-empty turn labels discovered from sessionInfo entries. */
+	/** Latest non-empty turn labels discovered from label entries. */
 	labels?: string[];
 	/**
 	 * First user-message text in current.jsonl, whitespace-collapsed; the
@@ -142,8 +142,8 @@ export interface SessionContract {
 	pendingCreate(): Promise<SessionMeta> | null;
 	append(turn: TurnInput, opts?: { onAppend?: () => void }): PancodeTurnRecord;
 	/**
-	 * Append a structured entry (compactionSummary, branchSummary,
-	 * modelChange and the like) to the current session.
+	 * Append a structured entry (compactionSummary, modelChange and
+	 * the like) to the current session.
 	 */
 	appendEntry(entry: SessionEntryInput): SessionEntry;
 	/**

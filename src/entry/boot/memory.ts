@@ -30,6 +30,7 @@ import {
 	markMemoryOffRecording,
 } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
+import { relatedRepositoryRoots } from "../../domains/memory/operations.js";
 import { createMemoryRecallUseRegistration } from "../../domains/memory/recall-use.js";
 import { createMemorySessionProjection } from "../../domains/memory/session-projection.js";
 import {
@@ -111,7 +112,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 	const memoryTrace = createTaskMemoryTrace();
 	// The route the last resolved memory client would call, kept so the endpoint
 	// check and the cost row read the same resolution the step itself used.
-	// Each memory step is a journaled call, in its session's journal or the process journal (#434).
+	// Each memory step is a journaled call, in its session's journal, or this process's own without one (#434).
 	// The spend the scheduling gate admits paid requests against, so a memory
 	// step's projected cost meets the same ceiling chat and dispatch do.
 	const backgroundSessionSpendUsd = (): number =>
@@ -250,11 +251,12 @@ export function wireBootMemory(input: BootMemoryInput) {
 		},
 		sessionFlowRestricted: (sessionId) => flowLedger.isRestricted(sessionId),
 		closedLessonSource: (sessionId) => {
-			const ledger = sessionLedgersForRoots(pancodeStateDir(), [memoryWorkspaceRoot()]).find(
+			const roots = relatedRepositoryRoots(memoryWorkspaceRoot())?.roots ?? [];
+			const ledger = sessionLedgersForRoots(pancodeStateDir(), roots).find(
 				(candidate) => candidate.sessionId === sessionId,
 			);
-			if (!ledger) return null;
-			return closedSessionLessonSource(readFileSync(ledger.path, "utf8"), ledger.path, sessionId, ledger.root);
+			const source = ledger && closedSessionLessonSource(readFileSync(ledger.path, "utf8"), ledger.path, ledger.root);
+			return source ? { source, root: ledger.root } : null;
 		},
 
 		settings: () => cells.effectiveSettingsForDispatch?.().context.memory ?? memorySettings,
@@ -264,10 +266,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 			if (!meta || !session || !authority || authority.scope.sessionId !== meta.id) return null;
 			const projection = memoryActiveEntries();
 			if (!projection) return null;
-			return {
-				...authority.scope,
-				...projection.observation,
-			};
+			return { ...authority.scope, units: projection.units };
 		},
 		foldPlanner: () => {
 			const settings = cells.getCurrentSettings();
@@ -294,14 +293,8 @@ export function wireBootMemory(input: BootMemoryInput) {
 	const unsubscribeMemoryLoop = bus.subscribe("safety.loop_blocked", () => memoryIntervention.signalLoop());
 	const unsubscribeGuardianWakes = [
 		bus.subscribe("session.started", () => guardedMemory.reset()),
-		bus.subscribe("config.hot_reloaded", () => {
-			memoryOwner.settingsChanged();
-			guardedMemory.wake("settings");
-		}),
-		bus.subscribe("config.next_turn_scheduled", () => {
-			memoryOwner.settingsChanged();
-			guardedMemory.wake("settings");
-		}),
+		bus.subscribe("config.hot_reloaded", () => guardedMemory.wake("settings")),
+		bus.subscribe("config.next_turn_scheduled", () => guardedMemory.wake("settings")),
 		bus.subscribe("runtime.notice_raised", (payload) => {
 			if (payload.kind === "route-resumed") guardedMemory.wake("settings");
 		}),
