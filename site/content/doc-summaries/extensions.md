@@ -1,69 +1,87 @@
-## Plugin or extension
+## Do you need one?
 
-Use a plugin for content such as skills and playbooks. Choose an extension for code that runs in a separate process. Review its declared capabilities before approving it.
+An extension is code that adds something to PanCode: a command, a line in the footer, a panel, a tool for Panos, or a check that runs before each tool call. If instructions are enough, write a [skill or a prompt](/docs/guide/panhub.html) instead. If you want to offer tools to other programs too, write an [MCP server](/docs/guide/interop.html).
 
-## Manage extensions
+## Make a first one
 
-`hub install` prints what the package would be allowed to do and records the digest of that declaration. If the manifest changes between review and apply, the install refuses and asks for a fresh review. In a session, `/extensions` shows each package's state, commands, and confinement.
-
-| Command | What it does |
-| --- | --- |
-| `pancode hub install <path\|extension:<id>> [--user\|--project]` | Review and install; user scope by default |
-| `pancode hub list --kind extension` | List installed extensions and their state |
-| `pancode hub enable\|disable\|remove extension:<id> [--user\|--project]` | Change one installed copy |
-| `pancode extensions init <id> [--template <name>]` | Scaffold a manifest, entrypoint, and test |
-| `pancode extensions validate <path>` | Check the manifest; print the envelope and its digest |
-| `pancode extensions test <path>` | Run the package's `*.test.ts` files |
-| `pancode extensions run <id> <command>` | Run one extension command headlessly |
-| `pancode extensions services <id>` | Inspect or assign an extension's model and session token budget |
-| `pancode extensions discover <path>` | Inspect a package directory without installing; print its manifests and diagnostics |
-
-`enable`, `disable`, and `remove` act on the project copy when one exists, unless `--user` or `--project` selects one.
-
-## Where packages live
-
-User packages live under `<configDir>/extensions/<id>/`, project packages under `.pancode/extensions/<id>/`. A project package shadows the user package with the same ID, even when disabled, but only once you approve project extensions for the workspace:
+PanCode writes a working extension for you. It counts seconds and shows them, which is enough to see every part:
 
 ```sh
-pancode config trust extensions
-pancode config trust extensions --hash <sha256>
+pancode extensions init lab-hello --template status
+pancode extensions test .pancode/dev/extensions/lab-hello
+pancode hub install .pancode/dev/extensions/lab-hello
+pancode extensions run lab-hello status
 ```
 
-The first is a read-only review; the second approves it. Until then a project copy lists as `untrusted` and the user copy keeps loading.
+`test` runs the test that came with it. `install` prints what the extension may do and asks you. The last line calls its command in the shell and prints `lab-hello: 0 ticks`. In a session, type `/reload extensions` and look at the footer; `/extensions` lists it with its state and how it is confined.
 
-## What an extension can add
+While you change the code, load your working copy into the session instead:
 
-Extensions can add hooks at prompt submit and around tool calls, runtime tools the model can call, status lines, panels, and timer work. A `before_tool` hook can refuse a call.
-
-At `api: 2`, a hook can pin one small context block that stays in the conversation, a tool can return a short `summary` with a `detail_ref` the model pages through on demand, and `runtime.promote` attaches up to four of the package's tools to every request.
-
-Check confinement in `/extensions`. On Linux or WSL 2, look for a working bubblewrap backend. Without confinement the extension runs with your permissions.
-
-Read the manifest's `runtime` block before approving it. Check the commands, hooks, tools with their action class, interface slots, content the runtime may see (`prompt`, `tool-args`, `tool-results`, `assistant-text`), file roots, and whether it may run programs or use the network.
-
-Command tools under `capabilities.tools` run a `node` or `python3` script per call. The command runs inside your session's OS sandbox when admission contains the call, as it contains `bash` at `default`; otherwise it runs with your access. Prefer a runtime tool when confinement matters.
-
-## Write one
-
-```sh
-pancode extensions init <id> --template status
+```text
+/extensions dev .pancode/dev/extensions/lab-hello
 ```
 
-PanCode 0.9.14 rejects manifests with `cli`, `state.project`, command `alias` or `long`, or the `runs`, `worktrees`, `verify` or `claims` services. Extensions cannot register a top-level CLI command or start a worker.
+PanCode asks once what the copy may do. After that every save is loaded when Panos is idle, without a new install. A save that does not work leaves the last good version running. The copy is gone when the session ends.
 
-The templates are `status`, `hook`, `panel`, `tool`, and `workspace`. Follow [the extension tutorial](/tutorials/write-an-extension-with-declared-capabilities.html) for the whole path. A project's own extensions also need `pancode config trust extensions`.
+## What it declares
 
-The manifest, `pancode-extension.yaml`, requires `id`, `version`, and `description`:
+`pancode-extension.yaml` says everything the code may do. This is the one you just made:
 
 ```yaml
-id: lab-guard
-version: 1.0.0
-description: Refuse writes to protected paths.
+id: lab-hello
+name: lab-hello
+version: 0.1.0
+description: A status extension for PanCode.
 runtime:
   api: 2
   entrypoint: runtime/extension.ts
   commands:
-    - { name: protect, description: Protect a path against write and edit calls. }
+    - { name: status, description: Show the pulse count for this session. }
+  events: [session_open, { tick: 5s }]
+  ui: [status, band]
+  state: { session: true, store: false }
 ```
 
-The code must register exactly what the manifest declares, and PanCode never installs dependencies. Run `pancode extensions validate` and `test`, then `pancode hub install`; a running session picks it up after `/reload extensions`.
+The code must register exactly what stands here. `pancode extensions validate <path>` compares the two and prints the list that a user will have to approve. When the declaration changes, everyone who installed it is asked again.
+
+## Choose a template
+
+| Template | Starts you with |
+| --- | --- |
+| `status` | A command, a line in the footer and a timer |
+| `hook` | Code that sees a tool call before it runs and can refuse it |
+| `panel` | A panel of its own |
+| `tool` | A tool that Panos can call |
+| `workspace` | A full page with its own keys |
+
+A refusing hook is the strongest of these: "no writes under `data/raw`" then holds whatever the model thinks.
+
+## Read a stranger's extension
+
+Before you approve one, read the review that `pancode hub install` prints. Ask yourself:
+
+- Does it see the content of your prompts, of tool calls or of results?
+- Which folders may it read and write?
+- May it start programs or use the network?
+- Does the list fit what the extension claims to do?
+
+An extension runs in a process of its own. Where the machine has a sandbox, it runs inside it. Without one, it runs with your rights, and the declared limits only guard against mistakes. `/extensions` says which of the two applies.
+
+## Manage them
+
+| Command | What it does |
+| --- | --- |
+| `pancode hub list --kind extension` | Lists them with their state |
+| `pancode hub disable extension:<id>`, `enable` | Stops one, or brings it back |
+| `pancode hub remove extension:<id>` | Deletes it |
+| `pancode extensions services <id>` | Shows or sets the model an extension may use, and its token limit |
+
+An extension that comes with a repository, in `.pancode/extensions/`, does not run until you approve it with `pancode config trust extensions`. When you and the project have the same one, the approved project copy is used.
+
+## Limits
+
+- The extension API can change with any release. Say in your documentation which version you tested.
+- PanCode installs no dependencies for an extension. It has to bring what it needs.
+- A hook declared with `onError: block` stays shut when its extension is turned off or removed: a running session refuses the calls it used to check. `/reload extensions` clears that.
+
+[Write an extension with declared capabilities](/tutorials/write-an-extension-with-declared-capabilities.html) builds one step by step. The imports are on [Extension API](/docs/guide/sdk.html).

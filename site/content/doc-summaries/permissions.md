@@ -1,65 +1,82 @@
-## Ask for a bounded change
+## Say what you want done, and what you allow
 
-Name the files or behavior to change, what must stay the same and the project check that should pass:
+Panos has tools to read, search, edit, run commands, browse the web, use Git and call other agents. You do not name them. Name the result, what must stay the same, and the check that should pass:
 
-> Fix the parser's handling of empty input. Keep the public API unchanged, add the relevant regression test, and run the project's test check. Show the diff and result.
+> Fix the parser's handling of empty input. Keep the public API unchanged, add a regression test, and run the project's test check. Commit the fix. Do not push.
 
-Open `/views` to check what ran. Review the diff before you commit. The `git` tool follows the same approval rules as the corresponding shell command.
+The last two sentences matter. Before a command that reaches beyond your project runs, a model called the safety judge compares it with your messages. "Commit the fix. Do not push" settles both questions before they come up.
 
-## Understand permission requests
+## What runs, and what asks
 
-`default` lets Panos edit workspace files. In a Git work tree PanCode takes a snapshot before the first change of a turn. Use `/rewind` to preview a restore. On Linux and WSL 2, check `pancode doctor --verbose` for a working shell sandbox.
+At the `default` autonomy level:
 
-Before asking you to approve a command, the safety judge compares it with your request. PanCode asks you if the judge cannot decide or the decision is yours alone.
+| Action | What happens |
+| --- | --- |
+| Read and search the project, edit its files | Runs. In a Git repository a snapshot comes first, so `/rewind` can restore the files |
+| A shell command that stays in the sandbox | Runs, without your logins. A host it has not contacted before asks you once per session |
+| `git push`, `gh`, cloud tools, `ssh`, publishing, cluster jobs | The safety judge decides from your words. You are asked when it cannot |
+| Running a command again without the sandbox | Always asks you |
+| A plan with several workers that write, a poll or council, or work on another machine | Asks you once, for the whole plan |
+| A model that bills per token | Asks you, see below |
+| Wiping your home folder or a disk, changing PanCode's own credentials | Refused at every level |
 
-Use `yolo` for unattended work. It is contained by default, so the sandbox, snapshots, and safety judge work as at `default`, and a call that would have asked you is refused back to PanCode. It needs a one-time acceptance. Set the level in Settings, with `--autonomy`, or with the leader key.
+On a machine without a sandbox, more commands go to the judge or to you. `pancode doctor --verbose` shows in its `shell sandbox` row which case is yours.
 
-Unconfined yolo is the skip-permissions mode for a container or another disposable environment. Commands run unsandboxed as you, and only the built-in prohibitions, approved project rules and run limits still apply. It takes effect only with `safety.yoloConfinement: unconfined` in your user settings and its own one-time acceptance. See [the containment tutorial](/tutorials/let-it-work-with-containment-and-rewind.html).
+## Answer an approval card
 
-Check the command and working directory before approving. **Effect** explains what the command does. If you leave the card unanswered for `safety.unattendedAfterMs` (5 minutes by default), PanCode denies the request and continues the turn.
+The card shows the command, the folder it runs in, and an **Effect** line that says what it does. When the agent asks to leave the sandbox, its reason stands there too, marked as the agent's own words.
 
-Asking for a plan or saying “do not edit” guides the task; it does not establish a technical read-only boundary. Use the explicit tool restrictions or read-only dispatch options when you need that boundary.
+- **Enter** allows this one call.
+- **Esc** denies it. The turn goes on, and Panos looks for another way.
+- Typing steers: tell Panos what to do instead, such as "use the staging bucket".
+- Some cards offer to approve the same thing for this session. That covers exactly what the card names, and an edited script asks again.
 
-## Metered API calls
+A card waits five minutes for you, then the call is denied and the work continues. Any key holds the card open. Set `safety.unattendedAfterMs: 0` to let it wait for as long as you are away.
 
-`safety.meteredCalls` (`ask` by default, `allow`, or `deny`) guards spend on metered pay-per-token connections. Attended sessions prompt with **Allow once**, **Allow for this session**, or **Deny**, including under `yolo`. **Allow once** covers one request or worker attempt and prompts again next time; **Allow for this session** approves that connection for the rest of the session.
+## Work without questions
 
-Headless and unattended runs deny metered calls unless you set `safety.meteredCalls: allow` in user settings; project layers are ignored. View priced spend by connection and model in the `/usage` Session tab, `/usage session`, and stop notices.
+`yolo` is for long jobs you leave running. Nothing waits for you. It is contained by default: the sandbox, the snapshots and the judge work as before, and what would have asked you is refused, so Panos continues without it. Turn it on in `/settings`, with `pancode --autonomy yolo`, or with Ctrl+G and `y`. The first time asks you to accept it.
 
-Subscriptions are not metered. Local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.
+Unconfined yolo removes the sandbox and the judge as well. It is meant for a container or another machine you can throw away. It needs `safety.yoloConfinement: unconfined` in your user settings and an acceptance of its own.
 
-## What the sandbox hides
+## Models that bill per token
 
-A sandboxed command writes only to your project, the temp directories, your scratch roots, a private tool cache and the repository's Git data.
+`safety.meteredCalls` is `ask` by default. In a session, a call to a metered connection offers **Allow once**, **Allow for this session** or **Deny**. Contained yolo and a run nobody watches cannot ask, so the call is refused, unless you allowed that connection earlier in the session or your user settings say `allow`. A project's settings cannot change this.
 
-In a task worktree, checks can only read the shared Git directory. A check that runs `git fetch` there will fail.
+Subscriptions, local servers and routes declared free do not count as metered, unless you gave the connection a price. `/usage` shows what priced calls have cost.
 
-The sandbox hides SSH keys, cloud and code-host logins, registry tokens and untracked secrets such as `.env`. It removes credential variables. Never commit a secret: the sandbox can read files already in Git.
+## Set a hard limit
 
-A push or a publish needs those credentials, and a cluster scheduler command needs a host daemon the sandbox blocks. Each leaves the sandbox only once the safety judge or you allow it.
+"Do not edit" in a request guides the work, but it is not a lock. These are:
 
-## Verify using your project's checks
+```sh
+pancode run --read-only "Explain how sessions are stored."
+pancode --allow-tools read,grep,find,ls
+```
 
-Ask PanCode to discover available checks, then run the relevant one with `verify`. It uses declared scripts and supported build/CI definitions rather than treating arbitrary output as a test result.
+The first refuses every write. The second starts a session in which Panos has only those tools. `--deny-tools` removes tools instead, and `--delegate-tools` sets what workers may hold. A prompt, a skill or an agent can narrow these limits and never widen them.
 
-> Discover this project's verification checks. Run the test check through verify and report the exit status, failures, and anything you could not check.
+## Teach the judge your environment
 
-The agent can end a turn by declaring `done`, `partly_done` or `not_done` with `finish`, alongside its limitations. PanCode records that claim beside its own assessment. A `done` with unvalidated changes, a failing check or an open task is assessed as partly done, shown as `declared done, assessed partly done`.
+In your user settings you can tell the judge facts it cannot know, and kinds of call to let through or to block:
 
-On the desktop, the Session column's **Artifacts** card lists tool output and session records, and **Changes** lists the files a turn changed. In the terminal, use `/views` to browse artifacts and run records.
+```yaml
+safety:
+  judge:
+    environment: ["/scratch/alice is mine; the queue 'debug' is free to use"]
+    deny: ["any change to the production database"]
+```
 
-For checks that must accompany specific changes, add a [project quality policy](/docs/guide/quality-policy.html). For a worked example, follow [the temperature-calibration tutorial](/tutorials/temperature-calibration.html).
+A project cannot set these.
 
-## How tools reach the model
+## Check the result
 
-Panos can call tools such as `read`, `edit`, `bash` and `verify` directly. For other tools, `gateway` lets Panos look up the arguments and make the call. A worker gets only the tools its agent definition allows.
+Ask Panos to run the project's checks through `verify`. It uses the checks your project declares, so the result names a real command and its exit code. At the end Panos states whether the work is done, partly done or not done. PanCode compares that with what it saw: "done" with a failing check is shown as `declared done, assessed partly done`.
 
-Reading tools limit each result and share a budget for the turn. A cut result ends with one notice line showing how much was returned and the exact argument for the next page.
+`/views` holds the full output, also where a long result was cut in the conversation. To require certain checks for certain files, add a [quality policy](/docs/guide/quality-policy.html).
 
-When the cap cut content that was already collected, the notice also names a read-only overflow copy in PanCode's state directory, outside your workspace. The permission rules above apply to every tool, whether it is attached or reached through `gateway`.
+## Limits
 
-## Limit what the agent may use
-
-Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/views` shows what the tools produced, including the full output when PanCode saved a copy.
-
-The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](../architecture/prompt-envelope-and-tools.md).
+- The judge is a model and can be wrong in both directions. Turn on branch protection and use narrow tokens where a mistake would be expensive.
+- An external coding agent, such as Claude Code or Codex, applies its own permission rules when you send it work.
+- [Sandbox and safety](/docs/guide/sandbox-and-safety.html) says what a sandboxed command can still reach.

@@ -42,7 +42,7 @@ pancode run --output-format json \
   "Fix the failing parser test." > result.json
 ```
 
-`--max-requests` and `--max-tool-calls` cap the main agent's model requests and tool calls. `--max-cost-usd` caps priced spend, and `--require-priced` refuses the run when a route it could reach has no price. Use a Linux or WSL 2 runner with working bubblewrap for `--sandbox required`. The run refuses to start without an OS sandbox.
+`--max-requests` and `--max-tool-calls` cap the main agent's model requests and tool calls. `--max-cost-usd` caps priced spend, and `--require-priced` refuses the run when a route it could reach has no price. `--sandbox required` refuses to start on a runner without a sandbox. On Linux that means installing `bubblewrap`. Ubuntu 24.04 also needs an AppArmor profile for it; `pancode doctor --verbose` prints the command.
 
 ### Make the job fail when the work is not finished
 

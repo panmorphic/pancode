@@ -1,49 +1,82 @@
-## Check your machine first
-
-On Linux and WSL 2, check that bubblewrap works before relying on the OS sandbox:
+## Does my machine have one?
 
 ```sh
 pancode doctor --verbose
 ```
 
-Find `shell sandbox`. `OK` means the sandbox is available. If you see `WARN`, do not count on isolation. Use a separate container if you need it. Native Windows has no command sandbox.
+Read the `shell sandbox` row. `OK` means shell commands run contained. `WARN` means they run as you.
 
-Then work at the `default` level. In your request, name anything that reaches beyond the project, such as "push the branch when the tests pass".
+| System | Sandbox |
+| --- | --- |
+| Linux, WSL 2 | Yes, with `bubblewrap` installed (`sudo apt install bubblewrap` on Debian and Ubuntu) |
+| macOS | Yes, the one built into the system. It has seen less testing than the one on Linux |
+| Native Windows | None. Use WSL 2 when you want one |
 
-## What a sandboxed command may do
+On Ubuntu 24.04 and other systems where AppArmor restricts it, installing `bubblewrap` is not enough. The `WARN` row then prints one more command that allows it. Run that command and `pancode doctor` again.
 
-A sandboxed command can read your files and reach the network through PanCode's egress proxy (`safety.egress.main`, `proxied` by default; worker shell egress defaults to `off`). It writes only to the project, temp directories, `safety.scratchRoots`, a private tool cache and repository Git data.
+You turn nothing on in PanCode. `safety.sandbox` is `auto`, which uses the sandbox wherever it works.
 
-Git hooks and configuration stay read-only. A check in a task worktree also has read-only access to the shared Git directory. Run `git fetch` before starting the task, not in the check.
+## What a sandboxed command can do
 
-## What the sandbox hides
+It can read your files, except the hidden ones below. It can write to the project, the temporary folders, a private cache for package tools, and the repository's Git data. Git hooks and Git's configuration stay read-only.
 
-The sandbox hides SSH and GPG keys, the SSH agent, cloud and cluster logins, code-host and registry tokens, password stores, browser profiles, shell histories and other agents' logins. It also hides untracked secrets such as `.env` and `*.key`. A clean file tracked by Git stays readable.
+It reaches the network through PanCode's proxy. The first contact with a host asks you, once per session. In a run nobody watches, an unlisted host is denied. A server started inside the sandbox listens only there, so your browser cannot open it. Start a dev server from your own shell.
 
-PanCode removes variables whose names or values look like credentials. If a build needs one, list it in `safety.sandboxPassEnv` in your user settings.
+## What it cannot see
+
+- SSH and GPG keys and the SSH agent
+- Logins of cloud tools, clusters, code hosts and package registries
+- Password stores, browser profiles and shell histories
+- Logins of other coding agents
+- Untracked secrets in the project, such as `.env` and `*.key`
+- Environment variables that look like a token, key or password
+
+A secret you committed to Git is not hidden, because the sandbox can read tracked files.
+
+## Example: a build that needs more
+
+A test suite downloads from the npm registry, writes to a scratch disk and needs one token. Allow exactly that in your user `settings.yaml`:
+
+```yaml
+safety:
+  scratchRoots: [/scratch/alice]
+  sandboxPassEnv: [TEST_API_TOKEN]
+  egress:
+    main:
+      presets: [npm]
+      allow: ["api.example.org:443"]
+```
+
+`presets` names ready lists: `npm`, `pypi`, `github`, `crates` and `go`. `allow` takes exact hosts with their port. These keys count only in your user settings; a project cannot open them for you. `/reload` applies the change to a running session.
 
 ## Commands that leave the sandbox
 
-`git push`, `gh`, cloud CLIs, `ssh`, publishing commands and the Slurm, PBS, LSF and Flux clients need your credentials, so they run outside the sandbox. At `default` the safety judge reviews each one against your own messages first, and you are asked when it has no verdict. Contained yolo runs one only when your message names it.
+`git push`, `gh`, cloud tools, `ssh`, `npm publish` and cluster commands such as `sbatch` need your logins, so they cannot work inside. They run outside, as you, after the [safety judge](/docs/guide/tool-usage.html) has compared them with your request. In contained yolo they run only when your message names them.
 
-## Set a sandbox policy
+When a command fails because of the sandbox, Panos can ask to run it again without one. Only you can approve that, and the card shows the reason. A script that calls `sbatch` or `git push` itself fails inside; ask for the command directly.
 
-`safety.sandbox` is `auto` by default. `required` refuses workers' commands on a machine without a sandbox; `srun`, `salloc` and `flux` then stay inside it. `off` never sandboxes. Unconfined yolo, for containers only, runs commands as you with your credentials, whatever `safety.sandbox` says.
+## Undo
 
-At every level PanCode blocks wiping `/`, your home directory or a system tree, formatting disks, and writes into PanCode's own settings and credentials. PanCode also checks shell scripts run by path or `source`.
+Before the first change of a turn, and before every destructive command, PanCode saves the Git work tree. `/rewind` lists these snapshots, shows what a restore would change, removes or leave behind, and then waits for you. Ignored files and very large untracked files are not in a snapshot, and nothing outside the repository is. A push, a sent message or a deleted cloud resource cannot be rewound.
 
-A change only you may make, such as project trust, is refused with a message that sends the agent to you.
+## Stricter
 
-## Metered API call approval
+| Setting | Effect |
+| --- | --- |
+| `safety.sandbox: required` | Refuses workers' commands on a machine without a sandbox |
+| `safety.egress.main.mode: off` | No network for your session's commands. Workers have none by default |
+| `safety.homeReads.main: listed` | Hides your home folder except the folders you list |
+| `safety.confine: [hooks, git]` | Also contains project hooks and Git hooks |
 
-`safety.meteredCalls` (`ask` by default, `allow`, or `deny`) guards metered pay-per-token connections. Attended sessions prompt with **Allow once**, **Allow for this session**, or **Deny**, even under `yolo`. **Allow once** covers one request or worker attempt and prompts again next time; **Allow for this session** approves that connection for the rest of the session.
+`safety.sandbox: off` turns it off. PanCode then relies on the judge and on you.
 
-Headless and unattended runs deny metered calls under `ask` unless you set `safety.meteredCalls: allow`. Only user settings control this key; project settings are ignored. View priced spend breakdowns in the `/usage` Session tab, `/usage session`, and stop notices.
+## A repository you did not write
 
-Subscriptions are not metered. Local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.
+A project can bring its own settings, hooks, MCP servers and packages. PanCode does not use the parts that could act until you approve them. `/trust` shows them and the exact contents you approve; a changed file asks again. Even when trusted, a project cannot raise the autonomy level, loosen the sandbox, raise a limit or bring credentials.
 
-## Project configuration and /trust
+## Limits
 
-Open `/trust` to review the project's settings, hooks and packages. Approval covers the exact contents you reviewed. Project settings cannot raise autonomy, loosen the sandbox, raise limits or carry credentials.
-
-Unapproved [information-flow rules](/docs/guide/information-flow.html) can still block transfers. Run `pancode config trust safety` to review the policy before approving it.
+- The sandbox holds shell commands. PanCode's own edit tools follow PanCode's path rules, not the operating system's.
+- MCP servers of your session, your own hooks and external coding agents run on the machine as you, unless `safety.confine` names them or they contain themselves.
+- It limits what a command can touch. It does not judge whether the code Panos writes is right, and it is no defence for running programs you know to be hostile. Use a virtual machine for those.
+- [Let PanCode work with containment and rewind](/tutorials/let-it-work-with-containment-and-rewind.html) shows a whole session. [Information flow](/docs/guide/information-flow.html) controls which files may reach which model.

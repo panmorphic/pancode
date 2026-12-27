@@ -40,26 +40,10 @@ Read the continuation. Compaction reduces history; it does not prove that the mo
 /handoff Fix the empty-input parser bug: keep the failing case in tests/parser.test.ts, the chosen approach of validating before tokenizing, and rerun the parser tests before finishing.
 :::
 
-Handoffs are bound to the active conversation branch and its decisions. A fork can recall earlier notes without inheriting permission to resume its parent's pending transition. Use `/tree` and `/fork` deliberately, and confirm which branch you are continuing.
+The handoff covers the branch of the conversation you are on. If you used `/tree` or `/fork`, check which branch that is before you hand off, and read what the new session received before you let it work.
 
 To return to a session after quitting, pick its goal thread from history in `/resume`, run `pancode --resume <id>`, or run `pancode --continue`. Goal threads keep every session that advances one goal together across forks, restarts and folder changes. In the PanCode window, the vertical sidebar (`Ctrl+Shift+B`) switches between projects and live tabs.
 :::
-
-## Resume a paused handoff
-
-If `/context` shows a pending handoff, use its exact ID:
-
-```text
-/context recover <handoffId> reduce
-```
-
-```text
-/context recover <handoffId> deliver
-```
-
-Choose just one command. Use `reduce` if PanCode has not saved the summary and can try again. Use `deliver` if PanCode already validated and saved it.
-
-A restarted process records an interrupted handoff as paused and waits for your command. Do not create a new handoff just because a pending one looks unfamiliar.
 
 ## Steer the task board
 

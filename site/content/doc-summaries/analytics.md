@@ -1,12 +1,38 @@
-## Query tables directly
+## Ask about a table
 
-Use the built-in `data` tool on CSV, TSV, `.xlsx` or Parquet without loading the whole file or running Python. `inspect` shows the schema or workbook sheets. `stats` profiles columns, filters rows with `where` and computes `group_by` counts, distinct counts, sums, means, extrema and `A*B` products with a reconciled `total`.
+PanCode reads tables itself. Put a CSV, TSV, `.xlsx` or Parquet file in a folder, start `pancode` there and ask:
 
-Sums, means and standard deviations use exact decimal arithmetic, including Parquet `DECIMAL` columns. Missing-value sentinels (such as `NA`, `N/A`, `null`, `None`, `-` and `.xlsx` error cells) are counted apart from empty cells.
+> Profile data/orders.csv. What does one row stand for? Then give me sales and order counts by region, and check that they add up to the total.
 
-If a profile flags dates that could start with either the day or the month, set `date_format` before you use `where`, `min` or `max`.
+Panos uses the built-in `data` tool for this. You install nothing and write no script, and the file is never changed. The totals come from the whole file, not from a sample that the model saw.
 
-## Start a project with the data-analytics pack
+The tool answers four kinds of questions:
+
+| Question | What comes back |
+| --- | --- |
+| What is in this file? | Columns, types, sheet names and a few rows |
+| How clean is it? | Per column: how many values, empty cells, stand-ins such as `NA` or `-`, distinct values, smallest and largest |
+| How much, by group? | Counts, sums, means and extremes per group, with a total row to check them against |
+| Which rows? | The rows that match a condition, page by page |
+
+A date such as `03/04/2026` can mean two things. When the column does not settle it, the tool refuses to guess and shows both readings. Tell Panos which one is right.
+
+### Other formats
+
+The same tool opens more than tables:
+
+| Format | What Panos can ask it |
+| --- | --- |
+| SQLite | Its tables, and any read-only SQL query |
+| HDF5, NetCDF, Zarr | The variables with their shape and units, a slice, or the smallest, largest and mean value |
+| JSON, JSON Lines | The structure, a selection, and whether every line can be read |
+| ADIOS2 output | Its variables, without their values |
+
+> Open run-042.h5. Which variables does it hold, and is there a NaN in the temperature field?
+
+## Start an analysis project
+
+For charts, models and dashboards, add the data-analytics plugin. It needs [uv](https://docs.astral.sh/uv/) for Python:
 
 ```sh
 mkdir my-analysis
@@ -15,26 +41,50 @@ pancode hub install plugin:data-analytics --project
 pancode
 ```
 
-Run `pancode hub components --kind skill --source package` to see which skills are available. Use `analysis-project` for setup and `grain-check` to establish what each row represents.
+Then say:
 
-Ask PanCode to start an analysis project in the folder. The `analysis-project` skill copies a pinned `uv` project (`pyproject.toml`, `uv.lock`, `.python-version` for Python 3.12), a `PANCODE.md` handbook and an empty `data/` directory, running `uv sync` only when you approve.
+> Start an analysis project in this folder.
 
-## Ask PanCode to analyse a dataset
+Panos copies a Python project with pinned packages, a `PANCODE.md` with working rules and an empty `data/` folder. It asks before it downloads the packages with `uv sync`.
 
-> Profile `data/orders.csv`, check the grain, and reconcile sales and order counts by region against the grand total.
+The plugin brings skills for checking what a row stands for, summary tables, spreadsheets, charts, Streamlit dashboards, models and customer analysis. It also brings workers, such as `data-analyst` for a whole analysis and `data-quality` for an audit. You name none of them: describe the work, and Panos picks.
 
-The pack's skills and agents query tables with the `data` tool first, then use pandas, Plotly and Streamlit through `uv run` for joins, models, figures, notebooks and dashboards. To reply in another language while keeping code, file names and column names as written, set `chat.replyLanguage` in [Settings](/docs/guide/configuration-and-connections.html).
+## Add SQL and workbook tools
 
-## Review results on the Board
+The plugin also carries two MCP servers, `duckdb` for SQL over your files and `excel` for writing workbooks. They start programs from outside, so they stay off until you approve them in this folder:
 
-Press `Alt+4` or run `/board` in any terminal to open the Board panel (or `/views board`, and the Board drill-in in [the desktop app](/docs/guide/gui.html)). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.
+```sh
+pancode mcp trust duckdb
+pancode mcp trust duckdb --surface
+```
 
-In VS Code, Cursor, Windsurf and VSCodium integrated terminals, enabling `terminal.integrated.enableImages` with the WebGL renderer draws figures inline, and pressing `o` in `/views` opens an artifact in the running editor window.
+The second command starts the server, shows its tools and prints the command that approves them. Do the same for `excel`. The first start downloads the server.
+
+## See the results
+
+Press `Alt+4` or type `/board`. The Board shows what the session produced:
+
+- **Data** lists each table with its shape and what one row stands for.
+- **Chart** shows the figures.
+- **Experiment** compares model runs with their baselines.
+
+PanCode records for the Board from the turn after you first open it, so open it early. The same views are in [the web app](/docs/guide/gui.html).
+
+In the terminal of VS Code or Cursor, turn on `terminal.integrated.enableImages` to see figures in place. In `/views`, `o` opens a file in the editor.
+
+## Get answers in your language
+
+Set `chat.replyLanguage`, for example to `el` or `de`. Code, file names and column names stay as they are:
+
+```sh
+pancode config set chat.replyLanguage de
+```
 
 ## Limits
 
-- `data` passes stream up to `max_bytes` (default 256 MiB) or 60 s; check `complete: true` before treating results as whole-table totals.
-- `select` with `where` stops early at `limit` with `rowsMatched: null`; use `stats` with `aggregates: ["count"]` for exact counts.
-- Distinct counts are exact up to 100,000 per column or group (then a flagged HyperLogLog estimate), and `group_by` caps at 100,000 groups.
-- Running `uv sync` and the first `uvx` launch of the DuckDB or Excel server need network access and `uv` on `PATH`; the pack declares the `pypi` egress preset, which user installs review before adding to `safety.egress.main.presets` and project installs never apply to user settings.
-- Session board recording starts once the board opens in a session; analysis scripts writing to `PANCODE_BOARD_FACTS` record facts either way.
+- One pass over a table stops at 256 MiB or 60 seconds and then says it is not complete. Ask Panos to raise the limit before you use such a total.
+- Counts of distinct values are exact up to 100,000 per column, and marked as an estimate beyond that.
+- Parquet, HDF5 and NetCDF-4 files need a reader that PanCode downloads at first use.
+- Correct arithmetic does not make the question right. Check what a row stands for before you trust a sum.
+
+[From a spreadsheet to a chart and a short report](/tutorials/spreadsheet-to-chart-and-report.html) works through one file from start to end.

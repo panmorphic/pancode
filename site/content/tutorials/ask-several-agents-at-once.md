@@ -35,15 +35,15 @@ A `majority` means an answer has more than half the votes. A `plurality` leads w
 
 For a discussion, add two to five members under `fleet.rosters` in user settings. Use your own connection and model IDs.
 
-Each member has a label and a connection, and can name a model and an agent. This roster seats one plain reader and one `tester`:
+Each member has a label and a route, `connection/model`, and can name an agent. This roster seats one plain reader and one `tester`:
 
 ```yaml title=settings.yaml
 fleet:
   rosters:
     default:
       members:
-        - { label: reader, connection: anthropic-max, model: claude-haiku-5-5 }
-        - { label: tester, connection: openai-codex, model: gpt-6-luna, agent: tester }
+        - { label: reader, route: anthropic-max/claude-haiku-5-5 }
+        - { label: tester, route: openai-codex/gpt-6-luna, agent: tester }
 ```
 
 The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose connection runs on an SSH fleet host, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.

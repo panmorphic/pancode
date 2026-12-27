@@ -66,7 +66,9 @@ An approval card nobody answers within `safety.unattendedAfterMs` (5 minutes by 
 
 Metered pay-per-token routes require consent under `safety.meteredCalls` (default `ask`, user settings only; project layers are ignored), even under `yolo`. Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.
 
-In attended sessions, **Allow once** covers one request or worker attempt and prompts again next time, while **Allow for this session** approves that connection for the rest of the session. Headless runs deny metered calls unless set to `allow`. Inspect priced spend in `/usage`'s **Session** tab or `/usage session`.
+In attended sessions, **Allow once** covers one request or worker attempt and prompts again next time, while **Allow for this session** approves that connection for the rest of the session.
+
+Headless runs and contained `yolo` cannot ask: they refuse a metered call unless the setting is `allow`, or you allowed that connection earlier in the session. Inspect priced spend in `/usage`'s **Session** tab or `/usage session`.
 
 ## When to use yolo
 

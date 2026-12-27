@@ -15,14 +15,14 @@ With nothing typed, arrow keys open panels around the composer, and window short
 ::: compare
 | Shortcut | What opens |
 | --- | --- |
-| Down (empty composer) | Agents: the session's workers, grouped by Needs input, Running and Completed |
+| Down (empty composer) | Workers: the session's workers, grouped by Needs input, Running and Completed |
 | Right (empty composer) | Tasks: the task board |
 | Up (empty composer) | Your earlier messages |
 | `Ctrl+Shift+B` | Native vertical left sidebar in the PanCode window |
 | `Alt+I` | Panes & Tabs manager in the PanCode window |
 :::
 
-Only the first press of a held arrow counts, so holding Down while walking back through history stops at the empty draft. With a draft, the arrows move the cursor as usual. **Alt+1** to **Alt+5** jump straight to Chat, Agents, Tasks, Board and Views, and `?` shows the key card.
+Only the first press of a held arrow counts, so holding Down while walking back through history stops at the empty draft. With a draft, the arrows move the cursor as usual. **Alt+1** to **Alt+5** jump straight to the chat, the workers, the tasks, the Board and the views, and `?` shows the key card.
 
 ## Move inside a panel
 

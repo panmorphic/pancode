@@ -1,51 +1,36 @@
-## See the agents
+## Choose an agent
 
-List the agents available in this project, then pick one for the job. Each Markdown recipe declares the tools it may use, its budget and what it must return.
-
-```sh
-pancode agents
-pancode agents validate
-pancode run --agent coder "<task>"
-```
-
-`pancode agents` lists the agents you can run, including `architect`, `coder`, `debugger`, `documenter`, `git-master`, `reviewer`, `tester`, and `verifier`. `/run` dispatches one from a session. Add `--read-only` to keep one dispatch from changing anything; work it delegates is read-only too.
-
-Helper agents such as Scout are dispatched by the main agent, and `pancode agents --all` lists them. You cannot start them directly.
-
-## Shipped agents
+An agent is a short instruction file with a list of tools, a budget and a kind of result. The model comes from your routes, so the same agent can run on different models.
 
 | Agent | Use it to | Edits files |
 | --- | --- | --- |
-| `architect` | Design a change or cut a plan into a sprint | Plan file only |
-| `coder` | Make a bounded change, repair, or refactor | Yes |
-| `debugger` | Diagnose failing code, tests, or runs | No |
-| `documenter` | Write docs and examples from source | Yes |
-| `git-master` | Commits, worktrees, merges, pull requests | Yes |
-| `reviewer` | Judge one diff or change against its acceptance criteria | No |
-| `tester` | Add deterministic regression tests | Yes |
-| `verifier` | Run test, lint, build, and review gates | No |
-| `wiki-writer` | Plan a wiki or write one page | Yes |
-| `wiki-repair` | Fix one wiki draft's diagnostics | Yes |
+| `coder` | Make a bounded change, a repair or a refactoring | Yes |
+| `tester` | Add regression tests | Yes |
+| `documenter` | Write documentation and examples from the source | Yes |
+| `git-master` | Work with commits, branches, merges and pull requests | Yes |
+| `architect` | Design a change and cut it into steps | Writes a plan |
+| `reviewer` | Judge one change against what it should do | No |
+| `debugger` | Find the cause of a failure | No |
+| `verifier` | Run tests, lint and build, and report each | No |
+| `wiki-writer`, `wiki-repair` | Write and repair pages of the project wiki | Yes |
 
-When the main agent dispatches without naming an agent, the job picks one: inspecting goes to `scout`, reviewing a diff to `reviewer`, running checks to `verifier`, diagnosing a failure to `debugger`, adding tests to `tester`, implementing to `coder`, and documentation to `documenter`.
+```text
+/run debugger The login test fails on every second run. Find the cause. Do not fix it.
+```
 
-## Coordinate parallel agents
+From a shell, use `pancode run --agent debugger "<task>"`. `pancode agents` lists the agents of this project, yours included.
 
-Give each `architect` a different plan path under `.pancode/artifacts/` in `intent.expected_outputs` or `intent.write_roots`. Two workers should not write the same plan.
+You do not have to choose. When you ask Panos for a review, a diagnosis or a test, it picks the agent. Helpers such as `scout`, `researcher` and `oracle` are for Panos alone; `pancode agents --all` shows them. `/oracle <question>` is your way to ask that one.
 
-Workers in a trusted workspace can exchange findings and messages. Ask Panos to check a child session with the `agents` tool. Its `status` action reports the active tool, elapsed time and time since the last output, without sharing the command or the output itself.
+## Write your own
 
-## Add your own
-
-Put a recipe at `.pancode/agents/<id>.md` for one project, or in the `agents` folder of your PanCode config directory for yourself. The file name is the agent's id, and when a user recipe and a project recipe share an id, the project one wins. Run `pancode agents validate` after an edit.
-
-A recipe must declare every required key, and `audience` must be `custom`:
+Put a Markdown file in `.pancode/agents/` for one project, or in the `agents` folder of your configuration directory for all of them. `pancode paths` prints that directory. The file name is the agent's name. This one is `.pancode/agents/api-review.md`:
 
 ```md
 ---
 version: 1
-name: My Agent
-description: Focused local review helper.
+name: API review
+description: Checks a change to the public API against our rules.
 tools:
   required: [read, artifact]
   optional: [grep, find, ls, git]
@@ -55,18 +40,46 @@ category: quality
 capabilityClass: artifact-write
 latencyClass: balanced
 projectContextTier: bounded
-budget: {toolCalls: 20, readReserve: 4, synthesis: true}
+budget: {toolCalls: 20, synthesis: true}
 resultContract: {kind: artifact-report}
 tags: [review]
 ---
 
-You are My Agent. Inspect only the requested area. Never edit files.
+Check only files under src/api. Every exported function needs a doc comment,
+an example and an entry in CHANGELOG.md. List what is missing with file and
+line. Never edit files.
 ```
 
-The body is the agent's instructions. Model and connection are chosen at dispatch, not in the recipe. Start it with `pancode run --agent my-agent "Review the parser change."`. A user recipe may replace a shipped agent such as `coder`; a project recipe cannot.
+Every key is required. Then check the file and use it:
 
-## What validation rejects
+```sh
+pancode agents validate
+pancode run --agent api-review "Review the change on this branch."
+```
 
-`pancode agents validate` checks project and user recipes and skills, and the fleet bindings in `.pancode/settings.local.yaml`. It prints each problem as a `file: field: message` line and exits 1 when there is any.
+`validate` prints each mistake with its file and field and exits 1. An agent with a mistake is not loaded.
 
-Validation rejects an unknown or missing key, an audience other than `custom`, a `budget` whose `readReserve` is not below `toolCalls`, an unresolved skill, and tools that break `capabilityClass`, such as a `verification` agent that uses `bash`. A rejected recipe is not loaded.
+## The fields that matter
+
+| Field | What it decides |
+| --- | --- |
+| `description` | When Panos picks this agent. Say what it is for in one sentence |
+| `tools` | What it can do. A tool that is not named is not there |
+| `capabilityClass` | The most it may do: read, write an artifact, run checks or edit the workspace. The tools must fit into it |
+| `budget.toolCalls` | How many calls it gets before it has to report |
+| `resultContract` | What it must hand back |
+| `latencyClass` | `fast`, `balanced` or `deep`: which group of your routes it uses |
+
+Set the model for it in `/routes`, under its name, or for its whole group under `agents.fast`, `agents.balanced` or `agents.deep`.
+
+## Good instructions are short
+
+Say what to look at, what counts as a finding, and what it must not do. Leave out what the project's `PANCODE.md` says already. If the agent often runs out of calls, make the task smaller before you raise the budget.
+
+## Limits
+
+- An agent cannot give itself a permission. Its tools pass the same sandbox and the same judge.
+- A file in your configuration directory may replace a shipped agent such as `coder`. A file in a project cannot, so a repository you clone does not change what `coder` does.
+- An agent has no memory of its last run.
+
+Ready agents also come in packs from [PanHub](/docs/guide/panhub.html). To send work to Claude Code, Codex and others, see [Other agents, editors and MCP servers](/docs/guide/interop.html).
