@@ -113,13 +113,13 @@
     "category": "Drivers",
     "title": "Does a prompt cache cut costs?",
     "finding": "You may pay for refreshes during long waits.",
-    "description": "PanCode puts stable instructions first so a provider can reuse them. To check for savings, include the cost of keeping the cache warm.",
+    "description": "PanCode keeps the stable part of a prompt first and refreshes a provider's cache in long waits. What each mechanism does, which setting turns it off, and how to check your bill.",
     "state": "open",
-    "time": "1 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "drivers.md",
     "basis": "Source code",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.18",
     "interfaces": [
       "Terminal"
     ],
@@ -151,18 +151,18 @@
     "slug": "memory",
     "category": "Memory",
     "title": "Which tool results should Panos keep?",
-    "finding": "Dropping an old result can break a cached prompt.",
-    "description": "PanCode looks for obsolete tool output before it drops older results. We don't know whether that costs less than choosing by age alone.",
+    "finding": "Two rules, two strengths, and no winner yet.",
+    "description": "How PanCode decides which old tool results leave the prompt, how to bring one back, and a replay bench that compares the rules without calling a model.",
     "state": "planned",
     "study": {
       "change": "Which rule drops old results: structural-v2 or age-horizon",
       "count": "Fresh input, cache rewrites, summary size, and whether the patches pass the same tests"
     },
-    "time": "1 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "memory.md",
     "basis": "Source code",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.18",
     "interfaces": [
       "Terminal"
     ],
