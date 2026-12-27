@@ -38,13 +38,13 @@ A bounded worker gets at most 6,000 characters of the handbook, chosen by sectio
 | Section title contains | Goes to |
 | --- | --- |
 | `invariant` | every worker, first |
-| `operat`, `harness`, `orchestrat`, `routing`, `fleet` | the main session only |
+| `operat`, `harness`, `orchestrat`, `routing`, `fleet` | the main session and workers of the orchestration class |
 | `git`, `release`, `commit`, `branch`, `publish` | git workers |
 | `docs`, `documentation`, `prose`, `changelog` | documentation and writing workers |
 | `test`, `verif`, `CI`, `lint`, `check` | verifying and writing workers |
 | anything else | writing and verifying workers |
 
-A section that cites backticked repository paths goes only to workers touching those paths, except sections titled Conventions, Tests, Gotchas, Git or release, and Docs or prose. Override both on the line after the heading: `<!-- pancode: audience=verify paths=vendor/** -->`. The worker is told which sections it did not get. A handbook without `##` sections is cut to its first 1,500 characters. What else a worker receives is in [Worker context](worker-context.md).
+When a dispatch names paths, a section that cites backticked repository paths goes only to workers whose paths match, except sections titled Conventions, Tests, Gotchas, Git or release, and Docs or prose. Override both on the line after the heading: `<!-- pancode: audience=verify paths=vendor/** -->`. The worker is told which sections it did not get. A handbook without `##` sections is cut to its first 1,500 characters. What else a worker receives is in [Worker context](worker-context.md).
 
 ### Projects without a PANCODE.md: the compiled handbook
 
@@ -67,7 +67,7 @@ PanCode compiles a handbook without a model from the project's own checker rules
 
 Verdicts (`verified`, `stale`, `contradicted`, `unverifiable`) are stored in `.pancode/state/handbook-ledger.json`. A generated handbook has at most 200 lines and 12,000 characters. PanCode writes its verification section from the package scripts and CI files itself, not from the model. Rules that restate an earlier one are merged, and the output lists them.
 
-`--adopt` reads the instruction files, rules and skills of Claude Code, Codex, Gemini, Copilot, Cursor, Windsurf, Cline, Aider and OpenCode in the project, imports at most 80 rules whose citations still exist, and writes nothing into those files. `--global` also reads `~/.codex/AGENTS.md`; `PANCODE_INTEROP_HOME=none` turns that off.
+`--adopt` reads the instruction files, rules and skills of Claude Code, Codex, Gemini, Copilot, Cursor, Windsurf, Cline, Aider and OpenCode in the project, writes at most 20 rules whose citations still exist into `PANCODE.md`, and changes none of those files. `--global` also reads `~/.codex/AGENTS.md`; `PANCODE_INTEROP_HOME=none` turns that off.
 
 ## Codemap
 

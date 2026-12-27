@@ -35,7 +35,7 @@ A request is sent only when its input plus its output reserve fits the window (`
 
 - **Configured** `chat.maxOutputTokens` is held in full, up to the model's cap. When the window cannot hold it, the refusal names the setting.
 - **Unset**: the model profile's recommendation or 32,768, at most half the window.
-- **`openai-completions`, `ollama-native` and the Responses APIs** shrink the wire's output to the room left, so the reserve follows that room, with a floor near an eighth of the window.
+- **`openai-completions`, `ollama-native`, `openai-responses` and `openai-codex-responses`** shrink the wire's output to the room left, so the reserve follows that room. Its floor is at most an eighth of the window plus Pi's clamp margin.
 - **Other transports**, unset, on a window of 52,428 tokens or more: at most a quarter of the window, never under 16,384.
 - **Windows below 52,428 tokens**, unset: the fit check counts a smaller reserve than the trigger does. It is a reply of an eighth of the window (1,024 to 4,096 tokens) plus Pi's clamp margin, so a window from 32,768 up reserves 8,192. `copilot-sdk` has no margin.
 
