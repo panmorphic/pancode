@@ -1,150 +1,54 @@
 # Extensions
 
-An extension is code that changes PanCode itself. It runs in its own process, declares everything it may do in a manifest, and needs the operator's review of that declaration before it installs or updates. An extension can observe the session, gate tool calls, serve model-callable tools, keep state, draw into the terminal, take over a workspace of the screen, and run interviews.
+An extension is code that changes PanCode: it can observe a session, gate tool calls, serve tools to the model, keep state, draw in the terminal and run interviews. It runs in its own process and may do only what its manifest declares and you approved at install. Skills, agents, prompts and playbooks belong in a [plugin](plugins.md) instead; a package that needs both ships as two ([Pairing](#pairing-with-a-plugin)).
 
-A [plugin](plugins.md) is the other package kind. It is an Agent Plugin with a root `plugin.json` and carries content only: skills, agents, prompt templates and playbooks, with product-specific content under the PanCode namespace. A root `mcp.json` can declare MCP servers that launch only after explicit `pancode mcp trust <id>`, except for a bundled `core` plugin whose files match the shipped SHA-256 and whose server launches a regular file strictly inside the pinned tree as `node ${PLUGIN_ROOT}/<file>` (with no interpreter flags ahead of the script); PanCode does not execute plugin hooks. Installing a plugin never runs code. A plugin may carry scripts that a skill or playbook runs explicitly, and those stay ordinary files under normal tool safety. Plugins and extensions are separate packages with one manifest, one digest, one state file and one consent each. An extension root never holds a `plugin.json`; the diagnostic tells you to publish the plugin and the extension as two packages.
-
-An extension declares its capabilities in `pancode-extension.yaml`, `.yml`, or `.json`. PanCode discovers and validates declarations without importing or executing package code.
-
-The [component and middleware architecture](../architecture/middleware-and-components.md) explains discovery and hook boundaries. Source: `src/domains/extensions/`, [harness-extensions.ts](../../src/tools/harness-extensions.ts), [extension-runtime-tools.ts](../../src/tools/extension-runtime-tools.ts), [harness.ts](../../src/session-control/slash-handlers/harness.ts) (the `/extensions` command), and [extensions.ts](../../src/cli/extensions.ts).
+| I want to | Go to |
+| --- | --- |
+| install, update, disable or remove an extension | [The hub](panhub.md) |
+| write and test one | [Authoring](#authoring), [Extension API](sdk.md) |
+| refuse or change tool calls with a script, without an extension | [Hooks in hooks.yaml](hooks.md) |
 
 ## Package manifest
 
-An extension root contains one manifest, found in the order `pancode-extension.yaml`, `pancode-extension.yml`, `pancode-extension.json`. Any other top-level key is an error unless the manifest lists it under `ignorable`.
+The manifest is `pancode-extension.yaml`, `.yml` or `.json` in the package root. An unknown key is an error unless [`ignorable`](#ignorable-fields) lists it.
 
-| Key | Required | Rule |
-| --- | --- | --- |
-| `id` | yes | 2 to 80 characters: lowercase letters, digits, dots, underscores, and hyphens, starting and ending alphanumeric. A package with tools cannot use dots (the qualified tool name must be provider-safe) or a double underscore. |
-| `name` | no | Display name. Defaults to `id`. |
-| `version` | yes | Non-empty string. It is not parsed as Semantic Version. |
-| `description` | yes | Non-empty string. |
-| `compatibility.pancode` | no | SemVer range of at most 256 characters, such as `>=0.9.0`, `^0.9.0`, or `0.9.x`. Tags and malformed ranges are rejected. |
-| `plugin` | no | The one plugin this extension serves, as a plugin id. See [Pairing with a plugin](#pairing-with-a-plugin). |
-| `runtime` | no | The extension's code and everything it may do. It declares `runtime.api: 2`. |
-| `capabilities.tools` | no | 1 to 32 command tool declarations. See [Command tools](#command-tools). |
-| `ignorable` | no | Up to 32 field paths a host that does not know them may skip. See [Ignorable fields](#ignorable-fields). |
+| Key | Rule |
+| --- | --- |
+| `id` | Required. 2 to 80 characters: `a-z`, `0-9`, `.`, `_`, `-`, alphanumeric at both ends. With command tools no `.` and no `__`. |
+| `version`, `description` | Required text. |
+| `name` | Default `id`. |
+| `license` | An SPDX expression of at most 128 characters. `extensions validate` warns `extension_license_missing` without it. |
+| `compatibility.pancode` | A version range such as `>=0.9.0`. Outside it the package does not install, and an installed one stays listed but inactive. |
+| `runtime` | The code and all it may do. See [Runtime api 2](#runtime-api-2). |
+| `capabilities.tools` | 1 to 32 [command tools](#command-tools). |
+| `plugin` | The plugin this extension serves. See [Pairing](#pairing-with-a-plugin). |
+| `ignorable` | Fields an older PanCode may skip. |
 
-`capabilities` and `runtime` are optional, so a package whose only contribution is a root `hooks.yaml` is a valid extension with no tools. A manifest naming `resources`, `prompts`, `skills`, `agents`, or `playbooks` is invalid, and the diagnostic points at `pancode hub install <path>` because those belong in a plugin.
-
-Installation refuses a package whose `compatibility.pancode` range excludes the running PanCode version, naming the extension, its range, and the running version. The check repeats whenever installed extensions load, so a package that becomes incompatible after an upgrade stays visible in `hub list --kind extension` with its diagnostic and contributes nothing. An incompatible project package does not hide a compatible user package with the same ID. A manifest without `compatibility.pancode` is unrestricted.
+`runtime` and `capabilities` are optional: a manifest beside a [`hooks.yaml`](hooks.md) is a complete extension. `skills`, `prompts`, `agents`, `playbooks` and `resources` are refused, and so is a `plugin.json` in the same root.
 
 ### Ignorable fields
 
-Every manifest object is closed: a key the host does not know fails discovery, as `runtime.<path> is not a known field` inside `runtime`, `unknown manifest key` at the root, `unknown compatibility key` under `compatibility` and `unknown command tool key` under `capabilities.tools`, because the manifest is what the operator consents to and a host never drops a field on its own judgment. `ignorable` lets the author make that judgment ahead of time. Each entry is a field path dotted from the manifest root with list elements unindexed, so `runtime.tools.readOnly` covers that key on every declared tool, `runtime.workspaces.keys.hint` covers it on every key binding and `capabilities.tools.cacheHint` covers it on every command tool. The rule is the same in every manifest object; it does not reach inside a tool's `inputSchema`, whose keywords are values, not manifest fields. Entries are unique, at most 32, at most 160 characters and 8 segments each; a malformed entry fails as `ignorable[<n>] ...`.
-
-A host that meets a key it does not know skips it when the key's path is listed and adds one warning per path, `extension <id> ignores <path>: this PanCode does not know the field and the manifest lists it under ignorable`, which `extensions validate`, `extensions discover`, `hub install` and `hub list --kind extension` print. An unlisted unknown key still fails. A key the host knows is parsed and enforced whether or not it is listed, so listing a key never weakens a host that understands it. A skipped key is never read: it adds nothing to the capability envelope, and the `ignorable` list itself stays out of the envelope because it grants nothing, so adding it to an installed manifest does not ask the operator again. Plugin-owned keys such as `skills` are refused even when listed.
-
-List only keys whose absence leaves the package safe and correct, such as a hint. A package that declares loop-guard hints on its tools and promotes its step tool lists only the hint:
-
-```yaml
-compatibility: { pancode: ">=0.9.0" }
-ignorable:
-  - runtime.tools.readOnly
-runtime:
-  api: 2
-  tools:
-    - name: status
-      actionClass: execute
-      readOnly: true
-    # description, inputSchema and the other tools elided
-  promote: [next_step]
-```
-
-A future host without `readOnly` would run the package with a weaker repeat count in the loop guard, which is acceptable, so the path is listed. `runtime.promote` is not listed: a step gate that pins the tool choice needs the promoted tool, so a host that cannot promote should refuse the package rather than load it without that guarantee. A new optional field needs an `ignorable` entry rather than a new `compatibility.pancode` floor.
-
-### Install locations and precedence
-
-| Scope | Root | State file |
-| --- | --- | --- |
-| user | `<configDir>/extensions/<id>/` | `<configDir>/extensions/state.json` |
-| project | `.pancode/extensions/<id>/` | `.pancode/extensions/state.json` |
-
-In a workspace whose project extensions are approved (see [Workspace trust for project extensions](#workspace-trust-for-project-extensions)), a valid, compatible project package shadows the user package with the same ID, and a disabled project package still suppresses the user package. Directories whose names start with a dot are ignored.
-
-### Workspace trust for project extensions
-
-A project package installs from the repository's own `.pancode/extensions/state.json`, so its digest check proves integrity and not consent. Project extensions load only after the operator approves that file for the workspace, which is the `extensions` surface of workspace trust. User-scope packages never depend on it.
-
-Until the surface is approved, every project copy is blocked. It contributes no tools, hooks, runtime or UI, and it neither shadows nor suppresses a user package with the same ID, so the user copy keeps loading even when the blocked project copy is disabled. A blocked copy stays visible. `--json` carries `trustBlocked: true` on every project copy, and an enabled, valid, compatible one reads `untrusted` in `hub list --kind extension` and carries the warning `project extensions are not trusted for this workspace and are not loaded; review with pancode config trust extensions`. `extensions run` refuses it with `extension <id> has no eligible operator command '<command>'`.
-
-```bash
-pancode config trust extensions                  # review package identities (read-only)
-pancode config trust extensions --hash <sha256>  # approve the reviewed package identities
-pancode config trust extensions --revoke         # withdraw the approval
-```
-
-Approval records the reviewed package identities, including package ID, content
-digest, source, origin, trust flag and capability envelope. Reinstalling the same
-identity, disabling or removing a package preserves consent. A changed identity,
-even if only its source changes, or an enabled identity outside the approved set
-needs a new review. Loaders also reverify
-each installed tree against its recorded digest.
-
-A new approval takes effect at `/reload extensions`, `R` in the `/extensions` list, or the next start. In that list `R` restarts every installed extension after asking once, after the current turn when one is running, and `v` puts the selected extension's command in the composer. A revoked
-or changed approval withdraws runtime authority when observed. The next tool
-call reports that the extension was disabled, removed, replaced or changed.
-
-An operator install through `pancode hub install` or `/hub` can add approval
-when the workspace has no extension state or its existing state is trusted. Only
-records still carrying the content digest that install wrote are approved;
-a concurrent replacement stays unapproved. The direct CLI's success notice is:
-
-```text
-Project extensions were new or already approved here, so your install keeps them approved. Changes made outside your installs need pancode config trust extensions.
-```
-
-A share-archive import never approves extensions. A task worktree that PanCode
-created can inherit its origin's approval when its enabled identities are
-covered, or when its state file is byte-identical to the approved origin.
-Hand-made worktrees do not inherit that approval. Source:
-`src/core/workspace-trust.ts` and `src/cli/extensions.ts`.
-
-## Capability envelope
-
-The `runtime` block of an api 2 manifest is the capability envelope: the part of the declaration the operator consents to. Its canonical form covers commands, takeovers of a plugin's prompts (`takesOver`), kept host state (`state`), the host services it uses (`services`), the programs it pins (`binaries`) with their versions, environment keys and download digests, its global keys, events and tick, watched paths, hooks with their timeouts and failure modes, tools with their action class, the tools it promotes (`promote`), interface slots, workspaces with their regions, board and keys, content access, file roots, and whether it may run programs or use the network. PanCode hashes that canonical form into the envelope digest. Reordering a list never changes the digest. Keys skipped under [`ignorable`](#ignorable-fields) and the `ignorable` list itself never enter it.
-
-The operator reviews the envelope in words before an install and before an update:
-
-- `pancode hub install <path|extension:name>` and `/hub` print what the package would be allowed to do, then install and record the envelope digest shown. On an update (`/hub update extension:<name>` or `pancode hub update extension:<name>`), the review first lists what the new envelope reaches beyond the installed copy, such as new commands, new tools, newly promoted tools, a faster timer, wider file roots, a gate that may now refuse calls, a new program, a program whose version, floor or download changed, a new environment key for a program, a new global key. A changed `actionClass` on an approved tool counts as growth in either direction, because each class meets a different admission rule, and so does another copy of an approved hook, because every declared hook runs.
-- `pancode extensions validate <path>` prints the envelope and its digest for a package you are writing.
-
-The install applies only the envelope that was reviewed. If the manifest changes between review and apply, the install refuses with `extension capability envelope differs from the one reviewed; review a fresh plan`. The digest is recorded in the extension's `state.json` entry. PanCode checks it again every time it loads the installed package: a manifest whose envelope no longer matches the recorded digest stays visible and inactive with the diagnostic `installed extension capability envelope differs from the one recorded at install`, and an install record without an envelope digest reads `has no recorded capability envelope; reinstall to review what it may do`.
-
-Bytes can change freely inside an approved envelope, which is what lets a dev folder reload on every save. A wider envelope, including a changed tool `actionClass` or a duplicated hook, asks again. The full package digest still pins every file for installed packages.
+`ignorable` lists up to 32 field paths a PanCode that does not know them may skip with a warning, instead of refusing the package. A path is dotted, without list indexes: `runtime.tools.readOnly`. List only fields the package is still correct without. A field PanCode knows is enforced whether or not it is listed.
 
 ## Runtime api 2
 
-An api 2 runtime is a disposable Node child per extension. PanCode starts it from a verified private copy of the package, talks to it over a bounded message protocol, and disposes it on reload. Nothing from the host crosses into it as a live object. The runtime never sees the conversation unless the manifest declares `access`, and what it draws is for the operator and never enters the model's context.
-
-API 2 hooks, runtime tools, observations and maintenance ticks run in terminal,
-headless `pancode run` and ACP hosts. The dispatching process also hosts
-extensions for `fleet run` and `run --agent`; native workers send their hooked
-tool calls back to that host. Extension runtimes do not start inside workers.
-Workspaces and skins require the terminal. Without an interview channel,
-an interview cancels immediately with reason `headless`. A headless
-`pancode run --answers <file>` answers interviews from that file instead; see
-[Checkpoints and scripted answers](#checkpoints-and-scripted-answers).
+The `runtime` block declares a Node program that PanCode starts from a private, verified copy of the package. It answers events and returns data; PanCode draws and applies.
 
 ```yaml
 id: lab-guard
 version: 1.0.0
-description: Refuse writes to protected paths and show lab status.
-compatibility:
-  pancode: ">=0.9.0"
+description: Refuse writes to protected paths.
+license: Apache-2.0
+compatibility: { pancode: ">=0.9.0" }
 runtime:
   api: 2
   entrypoint: runtime/extension.ts
   commands:
     - { name: protect, description: Protect a path against write and edit calls. }
   hooks:
-    - on: before_tool
-      tools: [write, edit]
-      timeoutMs: 250
-      onTimeout: block
-      onError: block
+    - { on: before_tool, tools: [write, edit], timeoutMs: 250, onTimeout: block, onError: block }
   access: [tool-args]
-  state: { session: false, store: true }
-  permissions: { fs: { read: [], write: [] }, exec: false, net: false }
+  state: { store: true }
 ```
 
 ```typescript
@@ -169,52 +73,125 @@ export default function extension(api: ExtensionApiV2): void {
 }
 ```
 
-The entrypoint is a `.mjs`, `.ts` or `.mts` file inside the package. PanCode never installs dependencies or runs package lifecycle scripts, so ship every file the extension executes. Author types come from `import type { ... } from 'pancode/sdk/extension'`; that module is types only and PanCode injects the implementation. Registration in code must match the manifest exactly: a command, hook, tool or event the code registers but the manifest does not declare (or the reverse) fails the runtime at startup.
+What the code registers must equal what the manifest declares, or the runtime fails at start. PanCode never installs dependencies, so ship every file the code needs.
 
 | `runtime` key | Rule |
 | --- | --- |
-| `commands` | Up to 32 `{ name, description, timeoutMs }`. Names match `[a-z][a-z0-9_-]*`. The slash form is `/ext:<id>:<name>`. `timeoutMs` defaults to 30 s and is bounded at 300 s. A command with `replaces: prompt` is described under [Pairing](#pairing-with-a-plugin). |
-| `events` | Passive observations: `session_open`, `session_close`, `turn_start`, `turn_end`, `tool_end`, `permission_requested`, `permission_resolved`, `dispatch_started`, `dispatch_completed`, `dispatch_failed`, `compaction_end`, `budget_alert`, `safety_blocked`, `fs_changed`, `workspace_enter`, `workspace_leave`, plus one `{ tick: <duration> }` entry. A tick is at least 5 s and at most one hour. `compaction_end` carries `outcome` (`ok`, `failed` or `unknown`) and `trigger`: `auto`, `force`, `overflow`, `step` for the checkpoint a `turnPolicy: step` turn starts from on a small or uncached route, or `unknown`. An extension that rebuilds state after a compaction can tell a step checkpoint from a native one by it. |
-| `watch` | Up to 8 workspace-relative globs behind `fs_changed`. `watch` and the `fs_changed` event are declared together. |
-| `hooks` | Up to 16 awaited gates at `prompt_submit`, `before_tool`, `after_tool`, `turn_start` or `turn_end`. Each declares `timeoutMs` (50 to 2000, default 250), `onTimeout` and `onError` as `pass` or `block` (only `pass` at `turn_end`, which runs after the turn), and optionally the `tools` it matches at the two tool points. |
-| `tools` | Up to 32 runtime tools `{ name, description, inputSchema, actionClass, readOnly, idempotent, timeoutMs }`. The model reaches one as `extension_<id>__<name>` through the gateway unless `promote` lists it, and a skill's `allowed-tools` may name it verbatim. `actionClass` is `execute` (default), `read` or `write`. `read` is refused in a package that may run programs (`exec` or `binaries`) or write beyond its store, and `write` is refused unless the package declares a workspace `fs.write` root and no `exec` or `binaries`. Admission decides the tool by its declared class. `readOnly` and `idempotent` tell the loop guard how to count repeats; see [Tool annotations](#tool-annotations). |
-| `promote` | Up to 4 names of declared `tools` whose schemas every request of the session carries. See [Promoted tools](#promoted-tools). |
-| `ui` | Slots the extension may fill: `status`, `band`, `card`, `toast`, `panel`, `interview`. |
-| `workspaces` | Up to 4 workspaces: `{ id, title, regions, board, skin, keys }`. See [Workspaces and skins](#workspaces-and-skins). |
-| `access` | Content that crosses the boundary: `prompt`, `tool-args`, `tool-results`, `assistant-text`. Without a class, the matching event field is absent. |
-| `services` | `{ embedding: true }` asks for the host embedding service. The envelope review shows it as `may request embeddings from the configured model`. |
-| `binaries` | Up to 2 programs the host downloads at install and runs for the extension. See [Programs](#programs). |
-| `keys` | Up to 2 global keys `{ key, action, label }`. `key` is `alt+<letter>`, and `action` must be registered with `api.action`. Pressing the key presses that action with `source: "key"` and `key: "tap"`, and a second press of the same key within 400 ms arrives as `key: "double"`. The leader menu lists it under the same letter with `label` (at most 24 characters). A key or letter PanCode or the operator already uses, or one another extension also claims, is refused with a notice and a reason in `/extensions` naming the holder, and the rest of the package loads. |
-| `permissions` | `fs.read` (`workspace`, `home`, or a path), `fs.write` (`store` or a workspace-relative directory), `exec`, `net`. All default to none. A write root cannot name the workspace root or anything under `.pancode/`. |
-| `state` | `session` and `store`, each default false. `ctx.state` survives a reload and a restart that resumes the session (256 KiB, 256 keys). `ctx.store` is kept per extension across sessions on this machine (1 MiB, 256 keys). Both are versioned key-value tables, and `set` takes `ifVersion` for a compare-and-set. With `permissions.fs.write: [store]`, `ctx.storeDir` is the absolute path of the extension's files directory. |
+| `api`, `entrypoint` | `2`, and a `.mjs`, `.ts` or `.mts` file inside the package. |
+| `commands` | Up to 32 `{ name, description, timeoutMs, replaces }`, run as `/ext:<id>:<name>`. `timeoutMs` is 100 to 300000, default 30000. |
+| `events` | What the code observes; see [Events](#events-an-extension-can-observe). |
+| `watch` | Up to 8 workspace-relative globs. Requires the `fs_changed` event, and the event requires it. |
+| `hooks` | Up to 16; see [Runtime hooks](#runtime-hooks-gates-in-extension-code). |
+| `tools`, `promote` | Up to 32 tools, up to 4 of them promoted; see [Runtime tools](#runtime-tools-tools-the-model-can-call). |
+| `ui` | Any of `status`, `band`, `card`, `toast`, `panel`, `interview`. |
+| `workspaces` | Up to 4; see [Workspaces and skins](#workspaces-and-skins). |
+| `keys` | Up to 2 `{ key: alt+<letter>, action, label }`. A key or menu letter already in use is refused, and `/extensions` names the holder. A second press within 400 ms arrives as `key: "double"`. |
+| `access` | Content the code may see: `prompt`, `tool-args`, `tool-results`, `assistant-text`. Without a class the matching event field is absent. |
+| `permissions` | `fs.read`: `workspace`, `home` or a path. `fs.write`: `store` or a workspace-relative directory, never the workspace root or `.pancode`. `exec`, `net`: default false. Up to 16 entries each. |
+| `state` | `session` and `store`, default false. `ctx.state` belongs to the session (256 KiB), `ctx.store` to the extension on this machine (1 MiB); 256 keys each, and `set` takes `ifVersion`. |
+| `services` | `embedding`, `model`, `store`; see [Services](#services-model-completions-embeddings-and-the-store). |
+| `binaries` | Up to 2 programs; see [Programs](#programs-an-extension-downloads-and-runs). |
+| `config` | Up to 24 `{ key, type, default, description, options }`, read as `ctx.options`. No setting overrides the defaults. |
 
-A hook handler returns `effects` (at most 8, and optionally UI), never a decision it can force past the safety policy. Each point applies a fixed set of effects:
+### Events an extension can observe
 
-| Point | Effects it applies |
+`session_open`, `session_close`, `turn_start`, `turn_end`, `tool_end`, `permission_requested`, `permission_resolved`, `dispatch_started`, `dispatch_completed`, `dispatch_failed`, `compaction_end`, `budget_alert`, `safety_blocked`, `fs_changed`, `workspace_enter`, `workspace_leave`, and one `{ tick: <duration> }` of 5 seconds to one hour. An observer cannot block and has 2 seconds. The fields of each event are in [public-api-v2.ts](../../packages/sdk/src/extension/public-api-v2.ts).
+
+## Runtime hooks: gates in extension code
+
+A runtime hook is awaited before PanCode goes on, so it can refuse or change what happens. `runtime.hooks` entries have:
+
+| Field | Rule |
 | --- | --- |
-| `prompt_submit` | `rewrite_prompt`, `block_prompt`, `notify_operator`, `pin_context` |
-| `before_tool` | `block_tool`, `annotate_tool_result`, `protect_path`, `require_tool`, `lock_tools`, `rewrite_tool_input` |
+| `on` | `prompt_submit`, `before_tool`, `after_tool`, `turn_start` or `turn_end`. |
+| `tools` | Tool points only, up to 32: exact names, `mcp_*` for every MCP tool, `mcp_<server>__*` for one server's. |
+| `timeoutMs` | 50 to 2000, default 250. |
+| `onTimeout`, `onError` | `pass` (default) or `block`. `block` is refused at `turn_end`. |
+
+`block` refuses the prompt, the call or the turn, and only warns at `after_tool`. A hook that misses three deadlines in a row in the session is disabled until the next `/reload extensions`; a disabled `onTimeout: block` gate stays closed.
+
+| Point | Effects it may return, at most 8 |
+| --- | --- |
+| `prompt_submit` | `rewrite_prompt` (needs `access: prompt`), `block_prompt`, `notify_operator`, `pin_context` |
+| `before_tool` | `block_tool`, `annotate_tool_result`, `protect_path`, `require_tool`, `lock_tools`, `rewrite_tool_input` (needs `access: tool-args`) |
 | `after_tool` | `annotate_tool_result`, `protect_path`, `require_tool`, `lock_tools`, `pin_context` |
 | `turn_start` | `inject_reminder`, `require_tool`, `lock_tools`, `notify_operator`, `pin_context` |
 | `turn_end` | `inject_reminder`, `request_continuation`, `notify_operator` |
 
-`rewrite_prompt` needs `access: prompt` and `rewrite_tool_input` needs `access: tool-args`. `pin_context` is described under [Pinned context](#pinned-context). A result that returns an effect at a point that cannot apply it is refused when PanCode reads it, with `effects[<n>] '<kind>' does not apply at <point>`, and the hook then follows its `onError`. A rewritten tool input is validated against the tool's schema and classified again, so a hook can narrow or redirect a call and never widen its authority. A hook that misses its deadline or throws follows its declared `onTimeout` or `onError`. Under `block` it refuses the prompt at `prompt_submit`, the call at `before_tool` and the turn at `turn_start` before its first model request, and warns on the result at `after_tool`. A hook that misses three session deadlines in a row is disabled for the rest of the generation; worker calls do not count toward that streak. A disabled hook still fails under its `onTimeout`, so a `block` gate stays closed until the next generation. Declare `block` only for a real gate.
+- An effect at another point fails with `effects[<n>] '<kind>' does not apply at <point>`, and `onError` decides.
+- No effect grants what the safety rules deny. A rewritten input is checked against the tool's schema and admitted again.
+- `require_tool` with the package's own tool needs the full name `extension_<id>__<tool>` and the tool under `runtime.promote`.
+- With `access: tool-args`, tool events also carry `target` (the file after links) or `dispatch` (the workers a call starts and where they write).
+- `origin` in the prompt and turn events is `operator`, `continuation`, `job` or `peer`. `turnId` is the same in all events of one turn. A continuation's `prompt_submit` carries `lastToolCall`.
+- `model` has `id`, `connection`, `contextWindow`, `thinkingLevel`, `promptCaching` and `tier` ([model tiers](configuration-and-connections.md#model-tiers)). It can be absent.
 
-`require_tool` names the tool as the model calls it. For the package's own tool that is the full `extension_<id>__<tool>`; a bare local name that is not also a builtin's is refused with `... is this package's tool extension_<id>__<tool>; name it in full`. The manifest must also list that tool under `runtime.promote`, because only a schema attached to the request can be the provider's tool choice. Otherwise the effect is refused with `effects[N].toolName extension_<id>__<tool> is not promoted, so no request can require it; list <tool> under runtime.promote`, which `extensions test` shows the author and the hook's failure notice shows the operator. A requirement naming a builtin, an MCP tool or another package's tool is not checked this way.
+### Runtime hooks on dispatched workers
 
-The `prompt_submit`, `turn_start` and `turn_end` events say who started the turn. `origin` is `operator` for a prompt the operator submitted, `continuation` when PanCode continues a turn that stopped under yolo autonomy (a loop-guard lock, a tool budget, a failure), `job` for a scheduled job's turn, and `peer` for a message another agent sent into the session. A continuation carries `continuation: { index, cap }`, its place against the continuation cap. `template` names the prompt template whose tool scope bounds the turn, and a continuation keeps it. Continuations fire these hooks like any other turn, so a gate still sees them. An extension that keeps run state across a template's turns ends that state on a new `operator` prompt, not on a `continuation`. `prompt_submit` always carries `origin`. A `turn_start` or `turn_end` that resumes a turn inside the host carries the origin of the turn it resumes. `turnId` names the user turn: a turn's `turn_start`, `before_tool`, `after_tool` and `turn_end` carry the same id, so per-turn state keys on it. A continuation the host resubmits is a turn of its own with its own id; one that resumes a turn inside the host carries that turn's id.
+`before_tool` and `after_tool` hooks also gate native workers: the worker holds the call and the dispatching process runs the hook, with the worker's own model in the event. Pins and required package tools do not apply to a worker.
 
-A continuation's `prompt_submit` event also carries `lastToolCall` when the stopped turn made a tool call: `{ tool, outcome, args }`. `tool` is the name `before_tool` would see, and `outcome` is `ok`, `error`, or `unfinished` when the turn stopped before the call returned. `args` crosses only under `access: tool-args`, redacted and clipped, with long strings and arrays cut and a note of what was cut. An operator, job or peer prompt never carries `lastToolCall`. An extension that drives a multistep run reads it to learn where the stopped turn left off.
+A worker that cannot hold its calls is refused when a hook with `onError: block` or `onTimeout: block` applies:
 
-Every hook event carries `model`, the model the call or turn runs on: `id` (the wire model id), `connection`, `contextWindow` (effective tokens, `null` when unknown), `thinkingLevel` (what the requests carry after the model's limits), `promptCaching` (false only when the route turns prompt caching off) and `tier`, one of `small`, `standard` or `frontier`. A dispatched worker's hooked tool calls carry the worker's own model. The tier is the operator's `models.<id>.tier` setting or PanCode's heuristic over the context window, the size the model id names, the runtime and the model catalog; see [Model tiers](configuration-and-connections.md#model-tiers). It settles once per model in a process, so it never changes under a running session. Read `model` as optional: a runtime that resolved no context window details omits it.
+| Worker | Refused when |
+| --- | --- |
+| A CLI runtime or an ACP agent | any blocking tool hook is installed |
+| `claude-sdk` | a blocking hook matches one of its tools |
+| Native | a blocking hook past the 64 a worker carries matches one of its tools |
 
-### Embeddings
+The message names the extension and says to route the worker to an http connection. `pancode fleet run` checks every step before the first starts. `fleet run`, `run --agent`, `context wiki` and `context init` start their own extension host; when it fails and a blocking hook applies, no worker is dispatched, and `context init` uses its heuristic instead.
 
-An approved extension that declares `runtime.services.embedding: true` gets `ctx.embed({ inputs, task, expectedProfileIdentity? })` on its handler context. The host embeds through the semantic index's configured embedding profile (`context.semantic`), in the foreground with a 25 s timeout, and returns the vectors with the profile they came from; the extension never sees the model's URL or credentials. A request whose `expectedProfileIdentity` differs from the live profile is rejected with `Embedding profile changed; re-embed saved vectors before comparing them`, so vectors from two profiles are never compared. Without the declaration, or before it is approved, `ctx.embed` is absent. See [Semantic Context](semantic-context.md) for the profile.
+### Pinned context
 
-### Programs
+`{ kind: "pin_context", text }` keeps one block of at most 8192 bytes per extension in the model's view, through compaction and resume. A new value replaces the old, and empty text clears it. The block is sent only when it changed or a compaction dropped it, so returning the same text every turn costs nothing. `/new` starts without it.
 
-`runtime.binaries` pins up to 2 programs the extension needs, such as a player or a converter. Each entry names `name`, `version`, `license`, `homepage`, the `env` keys the program may receive (up to 8, never a `PANCODE_` key), and `downloads` keyed by platform (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`). A download is `{ url, sha256, archive, member }`: an `https` URL, the sha256 of the file it serves, `raw`, `zip` or `tar.gz`, and the path of the program inside an archive. Up to 4 `documents` `{ name, url, sha256 }` fetch the license and notice files that ship beside it.
+## Runtime tools: tools the model can call
+
+A tool in `runtime.tools` is served by the running extension. The model calls it as `extension_<id>__<name>` through the [gateway](tool-usage.md).
+
+| Field | Rule |
+| --- | --- |
+| `name` | `a-z`, `0-9` and single `_`, at most 40 characters. |
+| `description`, `inputSchema` | At most 1000 characters; a schema of type `object`. |
+| `actionClass` | `execute` (default) is judged like any command. `read` runs without an ask and is refused with `exec`, `binaries` or a workspace write root. `write` is admitted as a workspace write; it needs a workspace write root and no `exec` or `binaries`. |
+| `readOnly`, `idempotent` | For the loop guard only: such a tool counts toward repeated identical calls. Default true and false for a `read` tool, else false. |
+| `timeoutMs` | 100 to 300000, default 30000. |
+
+The handler returns `text` (at most 200 KiB) and optionally `data`, `isError`, `card`, `interview`, `summary` and `pipelineDone`. A tool that returns an `interview` waits for the operator, and the answers become its result. `pipelineDone: true` ends a [step pipeline](extensions-and-sharing.md#one-step-per-turn).
+
+### Promoted tools
+
+`runtime.promote` puts up to 4 of the package's tools directly into every request, so the model calls them without the gateway and a hook can require them. Description and schema together may hold 2048 bytes. A session attaches 8 promoted tools, in package id order; the rest stay behind the gateway. Workers never get them.
+
+### Compact tool results
+
+With `summary` (at most 2048 bytes) the model sees the summary and a `detail_ref: xd_...` instead of `text` and `data`. It reads the full result with `gateway(op="call", capability="detail", args={ref: "xd_..."})`, in pages of 12,000 bytes; `offset` gets the next. Details stay readable after compaction, after resume, and when the extension is gone.
+
+## Services: model completions, embeddings and the store
+
+A service is declared under `runtime.services`, approved with the install, and reached only while a handler runs.
+
+| Declaration | Gives | Limits |
+| --- | --- | --- |
+| `embedding: true` | `ctx.embed({ inputs, task, expectedProfileIdentity })` with the model of [semantic search](semantic-context.md) | 8 inputs a call |
+| `model: { sessionTokens, maxOutputTokens }` | `ctx.complete({ system, messages, maxOutputTokens, temperature })`, text only | `sessionTokens` at most 2,000,000, `maxOutputTokens` at most 32,000, 2 calls at once, 64 messages |
+| `store: { read: [tags], write: [tags] }` | `ctx.blobs.list`, `stat`, `get`, `put` on those tags of the [store](panstore.md) | 16 tags; `get` returns at most 192 KiB; a tag must exist; `put` is refused in a read-only session |
+
+Worker hooks never get `complete` or `blobs`.
+
+### Assign the model an extension uses
+
+`ctx.complete` is refused until you assign a model; an attended session asks for it at the first call.
+
+```bash
+pancode extensions services <id>                                   # what it declares and what is assigned
+pancode extensions services <id> --model <connection>/<model> [--session-tokens <n>]
+pancode extensions services <id> --clear
+```
+
+A metered connection also follows the [rules for metered calls](sandbox-and-safety.md#metered-api-calls). `--session-tokens` can only lower the declared budget. The endpoint is recorded: when the connection later leads elsewhere, calls fail with `approval needed again: ...` until you assign again.
+
+## Programs an extension downloads and runs
+
+`runtime.binaries` pins up to 2 programs by checksum. PanCode downloads the one for the platform at install, keeps it under `<dataDir>/tools/ext/<id>/`, and runs only that copy.
 
 ```yaml
 runtime:
@@ -226,362 +203,182 @@ runtime:
       env: [PLAYER_THEME]
       downloads:
         linux-x64: { url: https://example.org/player-1.4.0-linux-x64.tar.gz, sha256: <64 hex>, archive: tar.gz, member: player }
-  permissions: { fs: { read: [], write: [store] }, exec: false, net: false }
 ```
 
-The envelope review names every program, its version and its environment keys, and an update that changes a version, a download digest or an archive member asks again. After the reviewed install or update commits through the hub, PanCode downloads the platform's file, checks its sha256 and keeps it under the toolchain directory in `ext/<id>/`; an update prunes the old version and removing the last copy deletes the folder. A download that fails is reported and fails the command, while the install itself stands, and installing again retries it. Only the pinned copy runs, never a program of the same name on `PATH`.
+- Platforms: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`. `archive` is `raw` (default), `zip` or `tar.gz`. Up to 4 `documents` `{ name, url, sha256 }` and 8 `env` keys, none of them a loader, shell or `PANCODE_` variable.
+- `ctx.binaries.run(name, args, { env, timeoutMs })` works from a command, an action or a tool call only: 64 arguments of 4 KiB, 1 to 10000 ms (default 5000), 64 KiB of each output stream.
+- The program runs outside the extension's sandbox, unless [`safety.confine`](sandbox-and-safety.md) names `extension:<id>`.
+- A read-only session does not start an extension that declares `binaries`.
+- When a download fails the install stands; install again to retry it.
 
-`ctx.binaries.run(name, args, { env, timeoutMs })` runs a declared program with no shell, in the extension's store directory, outside the runtime's sandbox. Arguments are at most 64 strings of 4 KiB, `env` may set only the program's declared keys, and `timeoutMs` is 1 to 10000 (default 5000). It answers `{ exitCode, timedOut, stdout, stderr }`, each stream cut at 64 KiB. A program whose pinned copy is missing throws a reason that names the reinstall.
+## Interface
 
-`ctx.binaries` acts only for a command, an action or a model's tool call, and throws for an observation, a timer tick, a hook or an interview step. In a read-only turn it throws, even in a runtime that started for a writable one. Each run of a program and each refusal is journaled as `extension.binary_ran`, and the extension's activity keeps the arguments, clipped and redacted.
+A handler returns views as data: trees of `box`, `text`, `markdown`, `kv`, `table`, `list`, `steps`, `board`, `tree`, `progress`, `spark`, `badge`, `actions`, `art`, `divider` and `spacer`, at most 6 levels and 400 nodes. A view past the bounds is dropped.
 
-### Tool hooks on dispatched workers
+| Slot | Size |
+| --- | --- |
+| `status` | One line of 160 characters in the footer |
+| `band` | 3 rows above the prompt; its actions run as `<leader> 1` to `<leader> 9` |
+| `card` | 24 rows in the transcript; `/extensions card <n>` opens a longer one whole |
+| `toast` | 200 characters |
+| `panel` | An overlay |
 
-Session `before_tool` and `after_tool` hooks follow native worker dispatches from
-the TUI, ACP, `fleet run` and `run --agent`. A missing hook answer uses the
-stricter of the hook's error and timeout policies. A blocking tool hook refuses
-CLI runtimes and ACP delegation because those transports cannot carry the hook.
-`fleet run` checks every step's route before running any step.
-
-Hook tool selectors can match an MCP family with a trailing `*`, for example
-`mcp_slurm__*`. With `tool-args` access, file landings include the resolved path
-after symlink resolution, and dispatch landings include the workers to start.
-A read-only recipe's workers have no write roots in those landings.
-
-A worker carrying these hooks needs WorkerSpec version 12. A hook-free spec uses
-version 11. A host that rejects the spec version is classified as build
-skew and can fail over. Source: `src/lib/worker-wire/spec-contract.ts` and
-`src/domains/dispatch/worker-spec.ts`.
-
-`pancode context wiki` and `context init` also host their own extensions.
-When that host cannot start and a blocking hook applies, dispatch is refused;
-`context init` can fall back to its heuristic generator. Source:
-`src/cli/wiki-generate.ts` and `src/cli/bootstrap-generate.ts`.
-
-### Tools, commands and actions
-
-A command receives the unexpanded argument string and a context with `snapshot`, `signal`, `requestId`, `options`, `state` and `store`. The snapshot carries `workspace`, `sessionId`, `generation`, `mode`, the active workspace of this extension, `plugin` (see below), and `pancodeVersion`, the version of the PanCode hosting the runtime. A command and an action may open a panel, take the screen, start an interview and fill or submit the prompt. A background handler (an observation or a hook) may only update ambient UI. Results render locally for the operator and never become a session transcript entry. The required `text` is the headless fallback.
-
-Runtime tools are served by the live runtime: registering one never runs package code, and a call with no running runtime fails instead of starting one. An unpromoted runtime tool sits behind the gateway, so it never changes the provider's tool schema set. A tool that returns an `interview` parks until the operator finishes or cancels it, and the answers become the tool result.
-
-#### Tool annotations
-
-A runtime tool may declare `readOnly: true` (a call changes no state) and `idempotent: true` (identical arguments have the same effect). A `read` tool is read-only unless it declares `readOnly: false`, and a `write` tool that claims `readOnly` fails validation. Neither key changes admission or approval, which follow `actionClass`. They tell the loop guard how to count, and they decide whether the [superseded stage](../architecture/context-engine.md#superseded-stage-s0) may evict an earlier result that a later identical call replaced: only a tool declared read-only or idempotent is ever evicted that way, because a tool such as `next_step` answers the same arguments with a new state. Only a tool declared read-only or idempotent counts toward the identical-call repeats the guard blocks, and a successful call of a tool not declared read-only is read as a possible change of state that resets the identical-call count of every other call. A desk that reads a record, writes it and reads it again is therefore admitted, while three identical reads with nothing between them are still blocked.
-
-#### Promoted tools
-
-`runtime.promote` lists up to 4 of the package's own `tools`. The session attaches a promoted tool's schema to every request under its usual name `extension_<id>__<tool>`, so the model calls it directly and a hook's `require_tool` naming it becomes the provider's tool choice. The gateway refuses a promoted name, which leaves one route to the tool. A promoted tool and its gateway form are built by the same code and differ only in placement, so admission, approval and the loop guard treat them alike.
-
-```yaml
-runtime:
-  api: 2
-  tools:
-    - { name: next_step, description: Advance the desk one step., inputSchema: { type: object, properties: {}, additionalProperties: false } }
-  promote: [next_step]
-```
-
-Every request pays for a promoted schema, so promotion is bounded:
-
-- A promoted tool's description and input schema together may hold at most 2048 bytes. A larger one fails validation with `'<tool>' would attach <n> bytes of description and input schema to every request; a promoted tool allows at most 2048`.
-- A session attaches at most 8 promoted tools, taking packages in id order and each manifest's list in its own order. A tool past that cap stays behind the gateway, where it still runs, and the operator is told.
-- The attached description ends `Served by the running <id>@<version> extension runtime.`, so a version bump changes the request bytes once.
-
-Promotion belongs to the installed extension, never to a turn or a template, so the attached schemas are the same bytes on every turn. A reload that leaves the promoted declarations alone leaves the tool list byte-identical; one that changes them is recorded as a tool list change (`tool_surface_change`) on the next turn, and a turn already running keeps its list. Promotion is part of the capability envelope, so promoting another tool asks the operator again (`attaches tool schemas to every request`). Dispatched workers never receive promoted tools, and a `require_tool` naming a package tool is dropped for a worker's calls. A session whose tool schema ceiling excludes a promoted tool leaves it unattached, and a requirement naming it then falls back to a reminder. On the Anthropic Messages, OpenAI Responses and OpenAI Codex APIs a required round keeps the full tool list and changes only the tool choice, so it reuses the prompt cache; other provider APIs narrow that round's request to the one required tool, so that round misses it.
-
-#### Pinned context
-
-A hook at `prompt_submit`, `after_tool` or `turn_start` may return `{ kind: "pin_context", text }` to set its extension's one pinned block: state the model keeps in view through compaction, such as a milestone and the next step. A new value replaces the old one, and empty text clears it. The text holds at most 8192 bytes of UTF-8 (`effects[N].text exceeds the 8192-byte pinned context limit`), and one hook result may set it once. `before_tool` cannot pin, because the call it describes may still be refused, and `turn_end` cannot, because the next `turn_start` can.
-
-```typescript
-api.hook("turn_start", async (_event, ctx) => {
-	const { value } = await ctx.state.get<{ milestone: string; next: string }>("desk");
-	return value ? { effects: [{ kind: "pin_context", text: `Milestone: ${value.milestone}\nNext: ${value.next}` }] } : {};
-});
-```
-
-The block never enters the system prompt. It rides host-framed text at the head of the next request's new messages, as `<pinned-context extension="<id>">` opening with `This replaces any earlier pinned context from <id>.` It is sent only when the context no longer carries its current value: after the value changed, including a change a tool hook made between tool batches, or after a compaction dropped the message that carried it, when it is sent again verbatim. Returning the same text every turn therefore costs nothing, and a changed value is new tail text that leaves the cached prefix alone. Clearing sends a one-time `Cleared:` notice, and only while an earlier value is still in view.
-
-Superseded values stay in older history until compaction, so a block that changes on every write costs up to 8 KB each time. Pins persist with the session under the state directory, so a resumed or restarted session carries its blocks on its first request. A cleared block stays cleared, and a reload that removes the extension clears its block. A forked session starts with its parent's blocks as they were persisted at the fork, and deleting a session removes its pinned blocks and each extension's session state. Dispatched workers never receive the block; a pin returned for a worker's hooked call is reported to the operator once per extension and not applied.
-
-#### Compact tool results
-
-A runtime tool may return `pipelineDone: true` when it is a `turnPolicy: step` template's step tool and this result finishes the pipeline: a yolo step turn then does not continue into another step turn ([one step per turn](extensions-and-sharing.md#one-step-per-turn)). A step whose result starts an interview may instead return `pipelineDone: true` beside `done: true` from the interview handler, so the operator's approval of the last step ends the pipeline; a step tool that never sets it continues to the yolo continuation cap. A runtime tool may return `summary` beside `text` and `data`: non-empty text of at most 2048 bytes. The model then sees the summary followed by `detail_ref: xd_<16 hex digits> (<n> bytes; read it with gateway(op="call", capability="detail", args={ref:"xd_..."}))`, and the full result (`text`, then `data` as JSON) is stored in the session's own directory. The `detail` capability returns it in pages of up to 12,000 bytes, each naming the `offset` of the next ([detail.ts](../../src/tools/detail.ts)). The store survives compaction and resume. Fork lookup follows at most eight parent hops, and deleting a session removes its details. Without a saved session to hold the detail, the model gets the full result. `detail` is a standalone capability behind the gateway, so it adds no tool schema to any request. It is registered when PanCode publishes an extension runtime tool, at startup or on `/reload extensions`, and when a session switch or resume brings in a session whose detail store holds entries, so a `detail_ref` stays readable after its extension is removed ([extension-runtime-tools.ts](../../src/tools/extension-runtime-tools.ts)). `gateway(op="call", capability="detail", args={ref: "xd_..."})` reads a `detail_ref` in every main-session interface. On a route that does not cache prompts, results that a later identical call replaced are evicted to recall markers once 32 KiB of them are pending, when the tool is declared `readOnly` or `idempotent` ([superseded stage](../architecture/context-engine.md#superseded-stage-s0)); the session ledger and the detail store keep them.
-
-```typescript
-api.tool("status", async (_input, ctx) => {
-	const { value: sections = [] } = await ctx.store.get<Array<{ name: string; done: boolean }>>("sections");
-	const done = sections.filter((section) => section.done).length;
-	return { text: JSON.stringify(sections, null, 2), summary: `${done} of ${sections.length} sections drafted` };
-});
-```
-
-### Interface
-
-UI is bounded data. The host draws everything and maps tones to theme roles. An extension supplies no color, control sequence or component. A view is a tree of `box`, `text`, `markdown`, `kv`, `table`, `list`, `steps`, `board`, `tree`, `progress`, `spark`, `badge`, `actions`, `art`, `divider` and `spacer` nodes, at most 6 levels deep and 400 nodes. A view outside those bounds is dropped whole. `status` is one line of 160 characters with an optional tone, `band` is at most 3 rows above the prompt, `card` at most 24 rows in the transcript, and `toast` 200 characters. A `notify_operator` effect shows as an info-level advisory that fades like a tip, and a later one with the same `key` replaces it. A taller card ends with `N rows cut · /extensions card <n> shows it whole`; that command opens card `<n>` whole in the scrollable panel, and bare `/extensions card` opens the latest cut one ([ambient.ts](../../src/interactive/surfaces/ambient.ts)). A `panel` holds the overlay. While the closed footer has nothing more pressing to say, its second row shows one status with its host-assigned label, from the first owner that has no band; an owner with a band is left out because the band already states its piece above the prompt on every frame ([registry.ts](../../src/interactive/surfaces/registry.ts)). A band's `actions` are pressed through the leader menu as `<leader> 1` to `<leader> 9`, numbered by extension id and then by each band's action order, so only the first nine are reachable. Core activity and permission cues keep ownership. The permission prompt cannot be redrawn.
+Only a command or an action may open a panel, enter a workspace, start an interview, or fill or submit the prompt; a tool may start an interview. Hooks and observers may only update what is shown. `text` is always required for a command and is what a headless run prints. Nothing drawn reaches the model.
 
 ### Workspaces and skins
 
-A workspace is a named layout an extension takes over while the operator is in it. It declares which regions it draws (`header`, `board`, `islands`, `rail`, `footer`), whether the board is a `band` or an `island`, leader keys `{ key, action, label }` (a single character each, at most 12), and an optional `skin`. Islands are up to 4 framed cards of at most 48 columns and 10 rows. A taller island ends with `N rows cut · Ctrl+G J shows it whole` (the leader key, then `J`), and that key opens the board and every island whole in the panel. A handler enters or leaves a workspace through `workspace: { enter: <id> }` or `{ leave: true }`, and `workspace_enter` and `workspace_leave` events report the change. The operator leaves the active workspace with `/extensions leave`. Regions and islands draw only while the workspace is active.
-
-A skin is a JSON file inside the package, validated at discovery. It overrides palette colors by name with a value for a dark and a light terminal background, sets a brand glyph, and labels the package's own agents on its islands. The host refuses overrides of the error, warning, approval and composer colors and any value below a 4.5 contrast ratio against its background. Skins and region takeover are terminal-only.
+A workspace is a screen layout the extension takes over while you are in it: `{ id, title, regions, board, skin, keys }`, with regions `header`, `board`, `islands`, `rail` and `footer`, and up to 12 leader keys of one letter or digit. A handler enters it with `workspace: { enter: <id> }`; you leave with `/extensions leave`. A skin is a JSON file with palette colors, a brand glyph and agent labels; error, warning, approval and composer colors cannot change, and every color needs a contrast of 4.5. Both exist in the terminal only.
 
 ### Interviews
 
-An interview is a multi-step form the host draws, started from a command, an action or a tool result. A step has up to 4 questions of kind `single`, `multi` or `text`, with up to 12 options each. The operator's answers return to the registered `api.interview(id, handler)` handler, which returns the next step or `{ done: true, ... }` with the final output. With no operator to answer, the interview cancels with reason `headless`, unless a headless run's `--answers` file scripts it (see below). An `initial` value is a draft the operator still has to submit.
-
-Each answer the handler receives is `{ id, step, answers, notes?, other?, nav, reason?, scripted? }`. `reason` is `operator`, `headless`, `preempted` or `unscripted`, and `scripted` is described under [Checkpoints and scripted answers](#checkpoints-and-scripted-answers). `answers` maps a question id to the chosen option's `value`, an array of values for `multi`, or the typed text for a `text` question. When the operator chooses an option and attaches a note, `answers` keeps the option value and `notes` carries the text under the same question id. When the operator types free text instead of choosing ("Other"), `answers` carries the text and `other` marks the id with `true`. A tool that parks on an interview returns the same `notes` and `other` maps, keyed by step and then question id, beside its `answers`.
+An interview is a form of steps, each with up to 4 questions of kind `single`, `multi` or `text` and up to 12 options. The handler `api.interview(id, handler)` gets the answers of a step and returns the next `{ step }` or `{ done: true, text }`.
 
 ```text
 { "id": "gate", "step": "confirm", "answers": { "choice": "revise" }, "notes": { "choice": "tighten Task 1" }, "nav": "next" }
 { "id": "gate", "step": "confirm", "answers": { "choice": "use five sources" }, "other": { "choice": true }, "nav": "next" }
 ```
 
+`answers` holds option values, `notes` text typed beside an option, `other` the questions answered with free text. A cancel has `nav: "cancel"` and a `reason`: `operator`, `headless` (nobody can answer), `preempted` or `unscripted`.
+
 #### Checkpoints and scripted answers
 
-A question may carry `checkpoint`, an id matching `^[a-z][a-z0-9_.-]{0,63}$` that names the gate the question settles. The operator never sees it. A headless `pancode run --answers <file>` answers an extension question by it (`id: <checkpoint>`), by `header`, which matches the question's `label` exactly, or by `match`, a regular expression over the label and its help text. The file's `choice` names option labels, not values. The file format is in [Script the author with --answers](commands-and-modes.md#script-the-author-with---answers).
-
-```typescript
-return {
-	text: "Plan ready for review",
-	interview: {
-		id: "gate",
-		title: "Introduction plan",
-		step: {
-			key: "confirm",
-			questions: [
-				{
-					id: "choice",
-					label: "Approve the introduction plan?",
-					kind: "single",
-					checkpoint: "plan-introduction",
-					options: [
-						{ value: "approve", label: "Approve this plan as shown" },
-						{ value: "revise", label: "Revise it" },
-					],
-				},
-			],
-		},
-	},
-};
-```
-
-A scripted step reaches the handler as `nav: "next"` with `scripted: { file, rules }`, where `rules` maps each question id to the file entry that answered it, such as `answers[0] id "plan-introduction"`. A live answer has no `scripted`, so the extension decides whether a scripted answer counts as the author's. A question the file does not script cancels its step with `nav: "cancel"` and `reason: "unscripted"`, and the run ends with exit status 5. A tool that parks on an interview carries `scripted` in its result too, keyed by step. Its tool-result details record the checkpoint ids the interview put to the author, in order, even when the interview was cancelled, and the session ledger keeps them.
-
-## Confinement
-
-Node permission flags built from the manifest (`--permission`, `--allow-fs-read`, `--allow-fs-write`, and `--allow-child-process` only when `exec` is declared) limit the child to its private package copy, its store and the roots it declared. Those flags are a seat belt against mistakes, not a boundary against hostile code: a package that may run programs can do anything those programs can.
-
-A runtime that starts in a read-only session, such as `pancode run --read-only`, may write only its own store in PanCode's home: its declared workspace directories are neither writable nor created, under the Node flags and the OS sandbox alike. A runtime that declares `exec` starts only under bubblewrap, because a program it runs escapes the Node flags and the Seatbelt profile leaves the shared temp directories writable; on macOS, or with no backend, it is refused with `this session is read-only and the runtime may run programs, which only a bubblewrap sandbox keeps from changing user files`. Its key-value writes and workspace selection are saved as in any session.
-
-When the platform has an OS sandbox, PanCode also wraps the runtime child in it: bubblewrap on Linux, Seatbelt on macOS (the macOS profile is unverified). Inside it the child is read-only outside its declared write roots. The home credential paths are masked as a dispatched worker's are, and so are the secret files (`.env` files, private keys, token files) in the workspace and in every other directory the manifest declares readable. PanCode's config directory is hidden whole, so the child reads no settings file even after a settings save; when one of the runtime's own roots sits inside the config directory, the settings files present at launch are masked instead. Paths PanCode manages (`.pancode/`, the config directory, workspace trust and `.git`) are read-only even under a wider write root, new Unix-domain sockets are refused unless the operator's `safety.sandboxUnixSockets` is `allow` (a reachable socket of a terminal multiplexer, X11 or a daemon runs commands outside the sandbox), and the network is blocked unless the package declares `net: true`. Without a backend, such as Windows or a Linux host with no working `bwrap`, the child runs under the Node flags alone and a declared `net: false` is not enforced.
-
-PanCode creates a declared workspace write root that does not exist yet when the runtime starts. When the runtime stops, PanCode removes the directories it created that are still empty, so a runtime leaves no empty root such as `.research/` in the repository. A directory that holds a file, or that existed before the start, stays.
-
-`/extensions` shows a **Confinement** line for each api 2 extension that says which of those applies, for example `bwrap OS sandbox; network blocked (enforced); secrets masked and PanCode-managed paths read-only`, or `no OS sandbox (<reason>); Node flags only, so the declared network ban is not enforced`. The line reports the actual state of the running child.
-
-## Pairing with a plugin
-
-A plugin carries content and an extension carries code, so a package that needs both ships two packages. An extension may name the one plugin it serves with top-level `plugin: <name>`. That link alone makes `replaces: prompt` legal: a command declared with `replaces: prompt` answers `/<plugin>:<name>` in place of the plugin's prompt of that name. Without `plugin:`, `replaces: prompt` is a manifest error.
-
-The takeover applies only while that plugin is installed and enabled. The plugin's prompts keep a working fallback, so the plugin still works when its extension is absent, disabled or muted, and a plugin without its extension starts no runtime. The takeover is part of the capability envelope as `takesOver` and the consent card lists each prompt name it takes over. The runtime tells the extension which plugin is in effect through `snapshot.plugin` (`{ id, prompts }`, or `null`), where `prompts` are the plugin's names in `<plugin>:<name>` form.
-
-The hub installs the pair as two entries: `pancode hub install plugin:<name>` and `pancode hub install extension:<name>`. Each has its own review, digest and state.
+A question may carry `checkpoint`, an id such as `plan-introduction`, by which a headless `pancode run --answers <file>` answers it. The file may also match the question's `label` or text; its `choice` names option labels, not values ([file format](commands-and-modes.md#script-the-author-with---answers)). A scripted step arrives with `scripted: { file, rules }`. A question the file does not answer cancels the step with `reason: "unscripted"`, and the run exits with status 5.
 
 ## Command tools
 
-An extension may also declare model-callable command tools in `capabilities.tools`: a fixed executable run once per call, with no resident process. Command tools suit a stateless script. Use a runtime tool when the extension keeps state or needs the host.
+A command tool in `capabilities.tools` is a script run once per call, with no process that stays. It suits a stateless calculation.
 
 ```yaml
 id: local-analysis
-name: Local Analysis
 version: 1.0.0
-description: Local analysis capabilities for PanCode.
-compatibility:
-  pancode: ">=0.9.0"
+description: Local analysis tools.
 capabilities:
   tools:
     - name: summarize
       description: Return the count and sum of supplied measurements.
       runtime: node
       entrypoint: tools/summarize.cjs
-      timeoutMs: 10000
-      maxOutputBytes: 16384
       inputSchema:
         type: object
         properties:
-          values:
-            type: array
-            items:
-              type: number
-            maxItems: 1000
+          values: { type: array, items: { type: number }, maxItems: 1000 }
         required: [values]
         additionalProperties: false
 ```
 
 ```javascript
 const { values } = JSON.parse(process.argv[2]);
-console.log(JSON.stringify({
-  count: values.length,
-  sum: values.reduce((sum, value) => sum + value, 0),
-}));
+console.log(JSON.stringify({ count: values.length, sum: values.reduce((sum, value) => sum + value, 0) }));
 ```
 
-Install the directory and start a new PanCode session:
+- **Call.** `gateway(op="call", capability="extension_local-analysis__summarize", args={values:[1,2,3]})`. The full name must fit 64 characters. An agent gets the tool by that name in `tools.required` or `tools.optional`.
+- **Run.** `node -- <entrypoint> <json>` or, with `runtime: python3`, `python3 -I <entrypoint> <json>` and `sys.argv[1]`, in the workspace, without a shell. The entrypoint is a plain file in the package, no link.
+- **Result.** Stdout must be exactly one JSON value; diagnostics go to stderr. A non-zero exit is an error.
+- **Limits.** Input 64 KiB. `timeoutMs` default 120000, at most 300000. `maxOutputBytes` default 600000, at most 1048576, stdout and stderr together.
+- **Schema.** `type`, `description`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, at most 12 levels. Every object needs `properties` and `additionalProperties: false`.
+- **Safety.** It is admitted as the `bash` call it stands for, in the same [sandbox](../architecture/safety-model.md#the-main-session-sandbox), with `unsandboxed: true` to ask for a run outside. Every command tool counts as an execute action.
+- **Changes.** The tools of a session are fixed at its start. A new or changed command tool needs a restart; a changed or disabled package refuses its calls with `... restart after reviewing its installation`.
+
+## Capability envelope
+
+The capability envelope is what you approve at install: commands, prompts taken over, state, services, events and timer, watched paths, hooks, tools with their action class, promoted tools, UI slots, workspaces, keys, content access, file roots, programs, `exec` and `net`. PanCode stores its SHA-256 and checks it at every load.
+
+- An update first lists what the new envelope reaches beyond the approved one. A changed `actionClass` counts in either direction. The same or a smaller envelope adds nothing to approve.
+- When the manifest changes between review and install: `extension capability envelope differs from the one reviewed; review a fresh plan`.
+- When an installed manifest no longer matches: `installed extension capability envelope differs from the one recorded at install`. The package is inactive until you reinstall it.
+- `pancode extensions validate <path>` prints the envelope and its digest.
+
+## Workspace trust for project extensions
+
+An extension in the project's `.pancode/extensions/` loads only after you approve it for this workspace. Until then it reads `untrusted`, contributes nothing and does not hide your user copy.
 
 ```bash
-pancode hub install /path/to/local-analysis --user
-pancode hub list --kind extension --all --json
-pancode
+pancode config trust extensions                  # show the packages and a hash
+pancode config trust extensions --hash <sha256>  # approve them
+pancode config trust extensions --revoke
 ```
 
-Command tools sit behind the gateway. The model finds and calls this one with `gateway(op="call", capability="extension_local-analysis__summarize", args={values:[1,2,3]})`, after `gateway(op="find")` or `gateway(op="describe")` if needed. An agent definition requests the same qualified name in `tools.required` or `tools.optional`, and native workers can use a tool when their admitted agent includes its qualified name; narrower profiles such as `minimal-local` exclude extension tools. Python tools use `runtime: python3` and read `json.loads(sys.argv[1])`.
+`/trust` does the same in the terminal. The approval names each package with its content and source, so a changed or new package asks again; disabling or removing one does not. It takes effect at `/reload extensions`. Your own `pancode hub install <package> --project` approves what it wrote, unless the project already held packages you had not approved. An archive import never approves. The model can never run `pancode config trust`.
 
-Each tool declares `name`, `description`, `runtime`, `entrypoint`, and `inputSchema`, and may declare `timeoutMs` and `maxOutputBytes`. Supported runtimes are `node` and `python3`. PanCode runs `node -- <entrypoint> <json>` with its current Node executable, and `python3 -I <entrypoint> <json>`, where `-I` isolates interpreter configuration. Entrypoints are ordinary files inside the installed package; symlinks (in the entrypoint or any parent), hard links, absolute paths, and parent traversal are refused. Helper files remain covered by the full package digest.
+## Confinement
 
-PanCode passes the validated JSON object as one argument and runs a fixed argument vector with no shell. The child runs in the workspace directory. Standard output must contain exactly one JSON value. Use standard error for diagnostics. Nonzero exits, invalid JSON, cancellation, timeout, and exceeded output limits return tool errors with execution metadata and package provenance. Input is limited to 64 KiB. `timeoutMs` defaults to 120000 and is bounded at 300000. `maxOutputBytes` defaults to 600000 and is bounded at 1048576, counting standard output and standard error together.
+A runtime reads its package copy, its store and the declared read roots, and writes only the declared write roots. `/extensions` shows a **Confinement** line with what holds for each running extension.
 
-Schemas support `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null`), `description`, `properties`, `required`, `additionalProperties`, `items`, scalar `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, and `maxItems`, nested at most 12 levels. The root must be an object. Each object declares its properties and `additionalProperties: false`; array schemas declare `items`; `required` names declared properties. References and executable schema keywords are refused. PanCode validates each invocation against the schema before starting the child. Local tool names start with a lowercase letter and use lowercase letters, digits, and single underscores. The qualified name is `extension_<id>__<name>` and must fit 64 characters. Duplicate and colliding tool registrations are refused.
-
-Admission judges a command tool as the `bash` call it projects to. When admission contains that call, as it contains `bash` in the operator's main session at `default`, the command runs inside the [main-session sandbox](../architecture/safety-model.md#the-main-session-sandbox), a failed write gets bash's hint, and the reserved `unsandboxed: true` argument asks (`sandbox-escape`) to run it outside. Otherwise it runs with the invoking process's filesystem and network access. Either way it runs under PanCode's allowlisted tool environment, which excludes provider credentials and interpreter injection variables. Prefer a runtime tool when confinement matters.
-
-## Trust and gates
-
-| Surface | Gate |
+| Host | What confines the runtime |
 | --- | --- |
-| Command tool | Every model-visible command tool is an execution action and runs sequentially. Packages cannot declare themselves read-only. The registry evaluates both the qualified capability call and its fixed executable command through PanCode's safety policy, autonomy, approval, and middleware rules. A read-only dispatch restriction blocks commands, and workers with explicit write confinement cannot execute an unconfined extension command. |
-| Runtime tool | A tool declared `execute` goes through the same approval and autonomy rules as any execution action. A tool declared `write` is admitted as a workspace write. A tool declared `read` skips that approval, which is why `read` is refused in a package that may run programs or write beyond its store, and why any change to an approved tool's `actionClass`, in either direction, is listed as growth on update and on a dev reload. |
-| Runtime | Runs in a disposable Node child under the Node permission flags and, when one exists, the OS sandbox. It starts in an interactive session, a headless `pancode run`, an ACP session, `pancode fleet run`, `pancode run --agent`, or through `extensions run`, and never inside a native worker. Workspaces and skins stay terminal-only. |
-| Hook | A hook can request blocking or rewriting within what the safety policy allows, and cannot grant what the policy denies. Declarative hooks in `hooks.yaml` and runtime hooks both run behind the middleware. |
-| Installation | A package is admitted only when its tree matches the digest recorded in `state.json` and, for api 2, its envelope matches the recorded envelope digest. A project package is admitted only while the operator has also approved the project's `.pancode/extensions/state.json` for the workspace, because the digest proves integrity and not consent. A user package needs no workspace approval. |
+| Linux with `bwrap`, macOS with Seatbelt | OS sandbox: write roots only, no network without `net: true`, credentials and secret files hidden, PanCode's config, `.pancode/data/` and `.pancode/worktrees/` hidden, `.pancode` and `.git` read-only, no new Unix sockets unless `safety.sandboxUnixSockets: allow` |
+| No OS sandbox, Windows included | Node permission flags only, which stop mistakes and not hostile code; `net: false` is not enforced. With `safety.sandbox: required` the runtime does not start |
 
-Installation does not bypass command approval. At autonomy `default` the model cannot administer extensions: model writes under `.pancode/extensions/` or `<configDir>/extensions/` are refused, and model shell calls that mutate hub state ask an attended operator under `hub-confirm` (`SETTINGS_CONFIRMATION_RULE_IDS` in [routing-settings.ts](../../src/domains/safety/routing-settings.ts)). `hub-confirm` is operator-only in `default` and both `yolo` confinements: an attended operator must confirm, unattended or headless runs deny it, and dispatched workers cannot approve. At unconfined `yolo`, writes under PanCode's own config directory stay refused (`pancode-owned-state`), while `hub-confirm` still requires an attended operator. A model shell call that runs `pancode config trust` is blocked at every autonomy level (reason `trust-authority`), so the model can never approve project extensions.
+- A declared write directory that does not exist is created when a command, a hook or a tool that is not read-only first runs, and removed at the end when it is still empty.
+- In a read-only session a runtime may write only its store. One with `exec` starts only under bubblewrap, one with `binaries` not at all.
+- An extension cannot hide a file from the main agent: the agent's shell runs as the same user.
 
-Package code asks the operator first. A model shell call that runs `pancode archive import` (a dry run only plans and does not ask), `pancode extensions test` (which runs the package's `*.test.ts` files) or `pancode extensions validate` (whose registration check starts the entrypoint) is held under `hub-confirm` in `default` and both `yolo` confinements, auto-denied when unattended or headless, and blocked for dispatched workers, because each installs or runs code from a package the model may have written. Static `pancode hub validate`, discovery, `hub list`, `extensions discover` and the install preview never execute package code.
+## Pairing with a plugin
 
-## Install state and integrity
-
-Installation records each extension's install time, source, structured `origin` (recording the catalog `index` of `bundled`, `remote` or `operator` for catalog installs, and omitting `index` for `local` and `github` installs), publisher, optional `envelopeDigest`, and SHA-256 `contentDigest` of the entire package tree in `extensions/state.json` beside the installed packages (`readInstallRecord` in [listing.ts](../../src/domains/extensions/listing.ts)). The digest frames every entry in sorted relative-path order by kind (file, directory, or link), path, and bytes, so file names, empty directories, symlink targets, and contents are all bound. Symlinks must resolve inside the package, and hard-linked files, special files, and a symlinked package root are refused. Plugins use the same digest function.
-
-Each tool call rechecks the effective installed package, enabled state, canonical root, and digest. Disabling, removing, replacing, or modifying a package revokes existing tool calls. An install record missing any required field (including a missing digest, `source`, `origin`, or a catalog origin's `index`), a drifted tree, a missing record, a mismatched envelope digest, and a corrupt state file all fail closed: invalid records are refused on read, the package stays visible and inactive, and its diagnostic says to reinstall. Listing extensions, booting PanCode, inspection, and plain doctor runs never rewrite install state.
-
-If extension state is corrupt or absent, a normal reinstall refuses it. `pancode hub install <valid-source> --force` backs up corrupt state, preserves the previous package bytes in a hidden backup directory beside the package, then installs and records the verified replacement. Even with valid state, a forced replacement preserves the previous tree in a recovery backup whenever the existing tree differs from the recorded install digest or cannot be read (`src/domains/extensions/state.ts`); only a tree proven to match the install record is discarded without a backup. `pancode hub remove extension:<id>` can also remove an unverifiable package from the load path while preserving its bytes and any corrupt state in the paths the command prints. These recovery backups are not treated as installed packages.
-
-Every hub lifecycle (install, update, enable, disable, remove, import) leaves a bounded receipt with the operation, package, digests, scope, source and actor, and extension activity is appended to the session ledger. `/extensions`, `/hub` and the transcript show them; see [lifecycle receipts](panhub.md#lifecycle-receipts).
-
-## Hook declarations
-
-A package root may contain `hooks.yaml`, either a list of declarations or a map with a `hooks` list. PanCode captures the file's bytes during install-digest verification and parses the captured bytes, so a file rewritten after verification is never reopened. Hooks are best-effort: a malformed declaration is rejected with a diagnostic and never aborts a turn. These declarative hooks need no process. A runtime hook (above) is the choice when the decision needs code or state.
-
-```yaml
-- id: units-reminder
-  on: turn_start
-  kind: prompt
-  message: State units for every measurement.
-- on: after_tool
-  tools: [bash]
-  kind: command
-  argv: ["node", "scripts/check-output.cjs"]
-  timeoutMs: 2000
-  as: annotate
-```
-
-| Field | Applies to | Rule |
-| --- | --- | --- |
-| `id` | all | Optional. Defaults to `<extension-id>.<kind>.<hash>`. |
-| `on` | all | `before_tool`, `after_tool`, `turn_start`, or `turn_end`. `on_compaction` is observe-only: it accepts only a command with `as: none`, the default there, which runs in the background, one at a time in order, without holding up compaction. |
-| `tools` | all | Optional list of tool names the hook matches. |
-| `enabled` | all | Optional boolean, default true. |
-| `kind` | all | `prompt`, `effect`, or `command`. |
-| `message`, `severity` | `prompt` | Message truncated to 2000 characters. Severity is `info` (default), `advisory`, `warn`, or `hard-block`. |
-| `effect` | `effect` | One existing closed middleware effect, validated at load. `request_approval` (`reason`) applies at `before_tool` and asks the operator before the call runs, through the same approval card, safety-judge review and refusals as any ask: contained `yolo` sends it to the judge and refuses what the judge does not allow, a headless run refuses it, and a call that already carries an approval runs without a second card. |
-| `once` | `turn_start` | Optional `session`: the hook runs on the first turn of each session only. |
-| `argv`, `cwd`, `timeoutMs`, `as`, `eventName`, `dialect` | `command` | Non-empty argv array with no shell. `cwd` defaults to the workspace and must resolve under it. `timeoutMs` defaults to 2000 and is clamped to 100 through 5000. The command reads its event as one JSON object on stdin (`hook_event_name`, `session_id`, `cwd`, `tool_name`, `tool_input`, `tool_response`, `prompt`, `last_assistant_message`); `eventName` renames the event it sees. `turn_end` runs once for each `turn_start`, where the turn ends: a request PanCode retries, or a turn it carries on itself, has not ended yet, and a turn that failed or was stopped has. Only a hook that continues the turn makes the `turn_end` hooks run again, at the new end; a turn the agent declared finished is not continued. Exit 2 blocks: its stderr refuses the call at `before_tool` or the turn at `turn_start`, is a warning on the result at `after_tool`, and continues the turn at `turn_end`. Otherwise output is cut to 4000 characters and returned as `annotate` (the default at `before_tool` and `after_tool`), as a `reminder` (the default at `turn_start` and `turn_end`), or dropped with `none`. A `turn_start` command hook runs in the awaited turn_start phase. `dialect: claude-code` or `codex` speaks that agent's hook protocol: `tool_name` and `tool_input` take its shapes (Claude Code `Edit`/`MultiEdit` `file_path`, `old_string`, `new_string`, notebook cell operations as `NotebookEdit` `notebook_path`, `cell_id`, `new_source`, `cell_type`, `edit_mode`, `Write`/`Read` `file_path`, `Bash` `command`, `Glob`, `Grep`, `LS`, `WebFetch`, `Task`; Codex `Bash` `command` and `apply_patch` with the patch text in `command`; other tools keep PanCode's name and arguments), and a JSON object on stdout at exit 0 decides like exit 2: `continue: false` (with `stopReason`), `hookSpecificOutput.permissionDecision` `deny` (with `permissionDecisionReason`) and `decision: "block"` (with `reason`) block, `allow` grants nothing past PanCode's own admission, `ask` becomes `request_approval`, a rewrite through `updatedInput` is refused rather than run unchanged, and `additionalContext` becomes an annotation or, at `turn_start`, a reminder. |
-
-A hook whose event cannot apply the effect it produces is refused at load with an issue naming the events that can. Extension hooks have the lowest precedence of four origins (extension, user, project, project.local), and a later origin overrides an earlier one with the same `id`. For `after_tool` and `turn_end`, synchronous rules go first, then declarations run one at a time in merged order. The tool result or turn waits for them, but the terminal stays responsive while a command runs.
-
-Native workers never receive declarative hooks. Api 2 tool hooks run in headless runs, ACP sessions, dispatched workers, `pancode fleet run` and `pancode run --agent`: a native worker holds each tool call a runtime hook matches, and the process that dispatched it runs the hook and answers. Every execution journals a `hook.ran` record carrying the package provenance, declarations hash, and generation; `pancode config inspect` reads them. Hook events, effects, and budgets are in the [middleware architecture](../architecture/middleware-and-components.md).
-
-A worker that cannot hold a call is refused rather than run past a blocking hook, one with `onError: block` or `onTimeout: block`. A CLI runtime such as `claude-code` or `codex-cli` runs its own tools under its own names, and an ACP delegation runs the external agent's own tool loop, so any blocking hook refuses either dispatch whatever tools the hook names. A plan preview and the failover candidates of a route refuse every such worker the same way, and `pancode fleet run` checks each step's route in preflight, so a playbook with one refused step is refused before any step runs. A claude-sdk worker is refused only when a blocking hook matches one of its tools. Any other hook such a worker would run without gets one notice (on stderr in a headless command) naming the extension and the unhooked runtime. A worker carries at most 64 tool hooks, blocking ones first. Hooks past that cap never run for worker calls, so a dispatch is refused when a blocking hook past the cap matches the worker's tools. A spec that carries hooks is worker spec version 12, so a fleet host serving a hooked dispatch needs a build that reads version 12; a host whose build reads version 11 but not 12 still serves dispatches without hooks.
-
-`pancode fleet run`, `pancode run --agent`, `pancode context wiki` and `pancode context init` start their own extension host to run these hooks. When that host fails to start and a blocking tool hook applies, the command refuses before it dispatches any worker, naming the extension, and `context init` falls back to its heuristic bootstrap. Inside a session, bootstrap generation dispatches through the session, whose extension host runs the hooks.
-
-A desk or extension that seals interview results with a key file cannot hide that key from the main agent. The main agent's shell runs as the same user and can read any file the extension can: at unconfined `yolo` it runs unsandboxed, and the main-session sandbox at `default` and contained `yolo` keeps the filesystem readable and masks only the credential and secret paths PanCode knows. Treat the seal as tamper evidence against workers, not against the main agent.
-
-## Extension CLI
-
-`pancode extensions` covers authoring and running extensions; installing, listing, updating, enabling, disabling and removing extensions go through `pancode hub` ([The hub](panhub.md#browse-and-install)):
-
-```bash
-pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--out <path>]
-pancode extensions discover <path> [--json]
-pancode extensions validate <path> [--json]
-pancode extensions test <path>
-pancode extensions run <id> <command> [<argument>...] [--json]
-pancode extensions services <id> [--model <connection/model> [--session-tokens <n>] | --clear] [--user | --project] [--json]
-```
-
-`discover` inspects a package directory or a directory of packages without installing and exits 1 when any candidate is invalid. `validate` runs startup code to verify manifest registrations; `test` runs `**/*.test.ts`; `run` invokes one extension command headlessly, with an argument that starts with a dash after `--`; `services` inspects or assigns the operator's model and budget. A bare `pancode extensions` or a usage error exits 2, and error diagnostics exit 1. Manage installed copies with `pancode hub list --kind extension [--all] [--user|--project] [--json]` (which retains scope, effective/all copies, trust and diagnostic details), `pancode hub install <path|extension:name>`, `pancode hub update extension:<name>`, `pancode hub enable|disable|remove extension:<name>`.
-
-Inside a session, `/extensions` opens the extension reference with each package's state, generation, failures, commands, current status and confinement. `/reload extensions` rebuilds the installed set (see below). `/extensions dev [folder]` loads a folder under development, `/extensions mute <id>` silences an extension for this session, and `/extensions unmute <id>` restores it. Dev and mute are terminal-only.
-
-## Authoring
-
-Extensions are written against the [extension API](sdk.md) (unstable): `pancode/sdk/extension` for the runtime's types and `pancode/sdk/testing` for its tests. `pancode extensions init <id>` scaffolds a package from a template (`status`, `hook`, `panel`, `tool` or `workspace`), each with a manifest, a TypeScript entrypoint and a test, and a tsconfig that resolves the extension API from the installed PanCode's `dist/sdk/`, so it needs no `npm install`. `pancode extensions validate <path>` checks the manifest, prints the envelope and its digest, and runs a registration check that starts the entrypoint in a private copy to confirm the code registers exactly what the manifest declares, without activating it or calling a handler. The check runs in a scratch workspace, so write roots the package declares are not created in your tree; when the private copy no longer matches the package, the error names the extension, the path and both digests. `pancode extensions test <path>` runs the package's `**/*.test.ts` files with `node --test`, in a temporary directory it creates for the run, passes as `TMPDIR`, `TMP` and `TEMP`, and removes afterwards. Tests drive the runtime through the test host from `pancode/sdk/testing`, which uses the same registration code as the runtime with an in-memory state and store, so a handler is tested by calling it; the host's methods and examples are in [Extension API (unstable)](sdk.md#testing).
-
-PanCode can write an extension with the operator. A folder under `.pancode/dev/extensions/<id>/` is a dev extension for the terminal session. Each save is debounced, copied to a private directory, and loaded at the next idle boundary, so a save made during a turn takes effect when the turn ends. A package loads only after the operator approves its capability envelope for the session; a save whose envelope is the same or smaller reloads without asking, and a wider one waits for approval again. A save that does not build keeps the previous valid copy loaded and names the failure. Nothing about a dev extension is persisted, and one session at a time develops a folder. Promote a finished package with `pancode hub install <path>`, or submit it to [PanHub](panhub.md#external-and-community-packages).
-
-## Generations and reload
-
-A running session does not read installed packages on every load. While domains start, the extensions domain publishes nothing: readers use an ephemeral generation-0 projection. The composition root then asks the extensions domain to build an immutable candidate for the session's working directory and builds the matching user-hook registration table from it. After validating that both candidates are still current, it publishes the snapshot and hooks with two adjacent reference assignments. That paired boot snapshot is generation 1. It contains package identity and provenance, the tool declarations of each loadable package, and the parsed `hooks.yaml` declarations. Every consumer in the process reads the committed generation, so consecutive loads within one turn agree on the package set.
-
-`/reload extensions` is the only in-session way to publish a later generation. It rebuilds the snapshot from disk, re-verifies every installed tree and envelope digest against `state.json`, rereads the workspace approval of project extensions, builds the user-hook registrations for the candidate, validates both candidates, and then performs the same two adjacent assignment-only publications. No callback, event, log, or refusal sits between them; conflict diagnostics and the plugin resource reload run only after both references are live. Hook evaluation and every later reader therefore see the previous hooks or the new ones, never an intermediate pairing.
-
-The command reports the new generation, which packages were added (`+`), removed (`-`), or modified (`~`), and how many hooks were registered, dropped, overridden, or rejected. A tree that no longer verifies is listed as inactive and contributes nothing until it is reinstalled. A build failure or stale candidate publishes neither side, reports the reason (`build-failed`, `reentrant`, `stale`, or `workspace-changed`), and keeps the previous generation. Reload requested during a turn, a command, a local shell operation, or a modal interaction is queued to an idle boundary.
-
-Reloading an unchanged tree still publishes a new generation with the same content digest; content identity is the digest, not the generation number. Installs, enables, disables, and removes performed by `pancode hub` in another process are invisible to a running session until the operator reloads or restarts. There is no filesystem watcher, so a CLI mutation never becomes an implicit mid-turn hook change.
-
-Model-visible command-tool schemas are frozen when a session registry is created. A reload never changes a live model's tool surface, and adding, modifying, or removing a command tool requires restarting PanCode. Unpromoted runtime tools sit behind the gateway and follow the live runtime; a promoted one changes the tool list only when a reload changes the promotion (see [Promoted tools](#promoted-tools)). A new native worker builds its own verified registry, and external command-line worker runtimes do not gain PanCode tools. Plugin resources have their own generation and their own `/reload hub`.
+An extension with `plugin: <name>` serves that plugin. A command with `replaces: prompt` then answers `/<plugin>:<name>` in place of the plugin's prompt, as long as the plugin is installed and enabled. When the extension is absent, disabled or muted, the plugin's own prompt answers. `ctx.snapshot.plugin` tells the code which plugin is in effect. Install both: `pancode hub install plugin:<name>` and `pancode hub install extension:<name>`.
 
 ## Running and managing runtimes
 
 ```bash
-# From the source checkout, or use the examples directory in the installed package:
 pancode hub install examples/extensions/lab-status --project
-pancode hub list --kind extension --all --json
 pancode extensions run lab-status dashboard
 pancode extensions run lab-status dashboard --json -- results/local-record.json
 ```
 
-An operator `install --project` can approve the identities it wrote into new or
-already trusted project state. Disabling or removing an approved identity
-preserves consent. See [project extension trust](#workspace-trust-for-project-extensions).
+`pancode extensions run <id> <command>` runs one command without a session and prints its text, or with `--json` an object with `extensionId`, `command`, `generation`, `provenance` and `output`. `extension <id> has no eligible operator command '<command>'` means it is not installed, not approved, disabled or has no such command.
 
-Inside an interactive session, invoke `/ext:lab-status:dashboard` or append a local JSON filename. The same line works in `pancode run` and over ACP, where the extension's runtime answers it with no model turn. Browse `/extensions` and use `/reload extensions` after a reviewed reinstall or enable. `/reload hub` refreshes plugin resources independently and never loads runtime code.
+| In a session | Does |
+| --- | --- |
+| `/ext:<id>:<command> [text]` | Runs a command; also in `pancode run` and over ACP, without a model turn. While a turn runs: `PanCode is busy; run it again once the current turn finishes` |
+| `/extensions` | Lists packages with state, failures, commands and confinement |
+| `/extensions mute <id>`, `unmute <id>` | Silences an extension for this session, its gates included |
+| `/extensions dev [folder]` | Loads a package you are writing |
+| `/reload extensions` | Loads what was installed, updated, enabled or approved since the start, restarts every runtime, and waits for the end of a turn |
 
-Canonical commands use `/ext:<extension-id>:<command>`. Existing extension IDs are preserved, including dots and underscores. Local command names start with a lowercase letter and contain lowercase letters, digits, underscores or hyphens. An existing prompt with the same canonical spelling remains a prompt and disables that extension command with a conflict diagnostic. This includes unavailable and display-only prompts. Completion and dispatch share that collision projection. Avoid `ext:` when authoring new prompt names. Unknown canonical commands error; escaped `\/ext:...` remains ordinary model text. The one exception is a paired extension's `replaces: prompt` command, which also answers `/<plugin>:<name>`.
+- Runtimes run in the terminal, `pancode run`, ACP, `fleet run` and `run --agent`, never inside a worker. A package with only commands starts at its first command.
+- At most 8 run at once: `operator runtime limit is 8; disable another runtime and reload`.
+- Installing or enabling from another terminal changes nothing in a running session before `/reload extensions`. Disabling, removing or changing a package stops its runtime within about 30 seconds, and its blocking hooks stay closed until the reload.
 
-`extensions run` is the headless operator path for invoking one extension command.
-It accepts only `--json` and the `--` argument separator, so `--user`, `--project`,
-`--force` and `--all` exit 2. It starts only the selected installed runtime,
-supplies `sessionId: null`, sends no synthetic session observation, prints one
-fallback or JSON result (`extensionId`, `command`, `generation`, `provenance`,
-`output`), then disposes the runtime. SIGINT and SIGTERM cancel it. A CLI invocation
-does not reload another running session. Ordinary `pancode run` and ACP host
-their own runtimes. Native workers use admitted tools and send hooked calls to
-the dispatching host; a slash token does not invoke an extension command there.
+### Limits of a runtime
 
-Installation eligibility, extension snapshot and hook generation, runtime readiness and model tool schemas are separate facts:
+| What | Limit |
+| --- | --- |
+| Start, activation | 5 s each |
+| Observer, action, interview step | 2 s |
+| Requests at once | 8 |
+| Command argument | 16 KiB |
+| Answer | 256 KiB, 32,768 characters of text; a command's 1.25 MiB and 1 MiB |
+| Stdout and stderr | Discarded; more than 64 KiB in total stops the runtime |
+| Messages | 256 a second |
 
-- Listing says `eligible`, not that another process has activated the package. The live extension reference reports runtime state, generation, failures, available commands, current status and confinement. Tool evidence is taken from the actual session registry when that host provides it.
-- Idle reload restarts every child using verified copies. During reload, commands are unavailable.
-- The snapshot and hook pair still commits together. Runtime staging happens first, then that pair commits, then the runtime generation publishes and children acknowledge activation. Startup and handler failures are reported as degraded runtime state. A rejected reload leaves no replacement runtimes active; old children are already stopped and require a retry. This does not promise atomic rollback of arbitrary code or preserve module globals across reloads.
-- Each command rechecks installed scope, enabled state, canonical root and whole-tree digest before and after execution. A slow host tick also observes revocation while idle, at a 30-second minimum interval that lengthens on slower filesystems. Once observed, old requests and UI lose authority and the child is disposed. Disable and remove are scoped; a disabled project copy suppresses a user copy, while project removal may reveal it on reload. Installation, enable and update need an explicit reload to start newly eligible code.
-- Command tool schemas stay frozen. **Editing only UI in a mixed command-tool and runtime package changes the full package digest and revokes that session's old command-tool calls.** Start a new session, or keep rapidly developed UI in a runtime-only package.
+A handler that throws fails only its request. A protocol error, an exit or a passed limit of the channel stops the runtime. `/extensions` shows the reason.
 
-At most 8 runtimes run concurrently; further eligible packages show a limit diagnostic. A runtime has at most 32 commands, 16 hooks, 32 tools and 8 concurrent requests. Startup and activation each have a 5-second deadline, observations 2 seconds, and a hook its declared 50 to 2000 ms. Arguments are limited to 16 KiB, a result to 256 KiB with 32,768 characters of text, a protocol message to 320 KiB, and the channel to 256 messages per second. A command's answer, which reaches only the operator and never the model, may be larger: 1 MiB of text in a 1.25 MiB result. Tool results, hooks, observations and actions keep the smaller limits. stdout and stderr are discarded as non-protocol diagnostic streams, and their combined 64 KiB lifetime cap fails the runtime. Failures are bounded diagnostics, not arbitrary terminal output.
+## Repair an extension that does not load
 
-Cancellation and a command timeout fence the result immediately and abort the handler's signal; the runtime keeps running. A handler that throws or rejects fails that request only. A rejected promise the runtime's code leaves unhandled, such as an unawaited `ctx.store.set` in a package that declares no store, is reported once per reason as an extension diagnostic and the runtime keeps serving; during startup it fails the runtime. A protocol failure kills it directly. Disposal allows the runtime 250 ms for its dispose handlers, then kills the child. Linux and macOS process groups also stop ordinary descendants; Windows has direct-child termination only. A detached daemon, external job, already-written file, or an unresponsive child after an ungraceful parent death cannot be reclaimed by this lifecycle contract.
+`pancode hub list --kind extension --all` shows each copy with its state and diagnostic. PanCode checks the whole package against the digest recorded at install.
 
-## Scientific examples
+| Diagnostic | Way out |
+| --- | --- |
+| `installed extension content drift detected ...` | `pancode hub install <source> --force`; the changed files move to a backup folder beside the package |
+| `extension install state is corrupt: ...` or `is absent` | The same; a corrupt `state.json` is kept as a copy |
+| `untrusted` | [Approve it](#workspace-trust-for-project-extensions) |
+| `requires PanCode '<range>'` | Update PanCode or the extension |
 
-[The worked examples](../../examples/extensions/README.md) are included in the npm package. `lab-status` reads a bounded local JSON experiment record and uses an explicitly synthetic fixture by default. It performs no SSH, provider calls, remote cluster queries or submissions. `measurements` is a separate command-tool package that computes count, mean, extrema and sample standard deviation of supplied finite numbers. Units and provenance stay caller-supplied; a singleton's sample standard deviation is unavailable (`null`).
+Packages are in `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with one `state.json` per scope. A valid project copy wins over the user copy, also when it is disabled.
+
+## Authoring
+
+```bash
+pancode extensions init lab-guard --template hook   # status, hook, panel, tool or workspace
+pancode extensions validate .pancode/dev/extensions/lab-guard
+pancode extensions test .pancode/dev/extensions/lab-guard
+pancode extensions discover <folder>                # every package in a folder; exits 1 when one is invalid
+```
+
+Types, the test host and the limits of `validate` and `test` are in the [Extension API](sdk.md).
+
+A folder under `.pancode/dev/extensions/<id>/` is loaded by the terminal session itself when the workspace's project extensions are approved; otherwise, and for a folder elsewhere, enter `/extensions dev <folder>`. You approve its envelope once per session. Each save is loaded at the end of the turn; one that does not build keeps the last good copy, and a wider envelope asks again. A dev package needs `runtime.api: 2` and may have no `hooks.yaml` and no command tools. Install the finished package with `pancode hub install <path>`.
+
+`extensions test`, `extensions validate` and `archive import` run or install package code, so a model's shell call to them asks you, and is denied when nobody is there.
+
+Worked examples: [examples/extensions](../../examples/extensions/README.md).
