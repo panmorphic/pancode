@@ -56,7 +56,7 @@ export interface StoneFacts {
 	readonly tasks: { readonly done: number; readonly total: number } | null;
 	/** Stands in the place of the tasks' words while it lasts, in its longest form that fits. */
 	readonly notice: { readonly forms: readonly string[]; readonly alarm: boolean } | null;
-	/** Workers, shells and loops running. */
+	/** Workers, shells and loops running, on the operator's turn too. */
 	readonly running: number;
 	/** The time of the turn at work; null on the operator's turn. */
 	readonly clock: string | null;
@@ -245,14 +245,7 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	const right = cols - 1;
 	const side = middle - 5;
 
-	const beside: Run[] = busy
-		? [
-				[facts.running > 0 && !small ? `${facts.running} running  ` : "", k.ink],
-				[clock, k.ink, true],
-			]
-		: ask !== null
-			? [[clock ?? "", k.ink, true]]
-			: [["Your turn", k.amber, true]];
+	const turn: Run = clock === null && ask === null ? ["Your turn", k.amber, true] : [clock ?? "", k.ink, true];
 	let percent = facts.used === null ? "" : `${Math.round(facts.used * 100)}%`;
 
 	const gap = small && ask !== null ? " " : "  ";
@@ -263,7 +256,7 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 			: ` ${ask.keys.map(({ key, long }) => `   ${key} ${long}`).join("")}`;
 		// The point never reaches what stands beside it, so the words between the name and the keys give way.
 		const roomBeside = (words: string): number =>
-			2 * Math.floor(middle - Math.max(wide(beside), visibleWidth(words)) - 10) - visibleWidth(keys);
+			2 * Math.floor(middle - Math.max(wide([turn]), visibleWidth(words)) - 10) - visibleWidth(keys);
 		const exposed = yolo?.exposed ? `YOLO${gap}${yolo.exposed}` : "YOLO";
 		const rights = yolo ? [`${exposed} ${percent}`, exposed, `YOLO ${percent}`, "YOLO"] : [];
 		const least = rights.find((words) => roomBeside(words) >= visibleWidth(ask.who));
@@ -350,6 +343,11 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	const ends: Run[][] =
 		tasks !== null && ask === null ? [[counted, [small ? " done" : " tasks done", k.ink]], [counted]] : [];
 	const shortest = notice?.forms.at(-1) ?? "";
+	// The count of what runs is the first to give way, to the question and to a notice.
+	const count = `${facts.running} running${turn[0] && "  "}`;
+	const free = near - 3 - wide([turn]) - (shortest ? visibleWidth(shortest) + 2 : 0);
+	const counts = facts.running > 0 && !small && visibleWidth(count) <= free;
+	const beside: Run[] = [[counts ? count : "", k.ink], turn];
 	let room = near - wide(beside) - 2 - 3;
 	// The lit point says whose turn it is, so its words make room for a notice; the clock does where nothing else helps.
 	if (ask === null && visibleWidth(shortest) > room && (clock === null || room < LEAST_NOTICE)) room = near - 3;

@@ -409,8 +409,14 @@ export function formatExtensionReloadNotice(outcome: ExtensionReloadOutcome): [N
 function isComposedCommandToken(token: string): boolean {
 	const segments = token.split("/");
 	if (segments.length < 2 || !segments.every((segment) => COMMAND_SHAPED_TOKEN.test(segment))) return false;
-	const kind = parseSlashCommand(`/${segments[segments.length - 1]}`).kind;
-	return kind !== "unknown" && kind !== "unknown-command" && kind !== "empty";
+	return knownCommand(`/${segments[segments.length - 1]}`) !== null;
+}
+
+/** The `/name` of a line PanCode has a command for; null for chat text, a path and a name it does not know. */
+export function knownCommand(line: string): string | null {
+	const { kind } = parseSlashCommand(line);
+	if (kind === "unknown" || kind === "unknown-command" || kind === "empty") return null;
+	return line.trim().split(/\s+/u)[0] ?? null;
 }
 
 /** Pure slash-command parser: no I/O, no side effects. Walks the registry in order. */
