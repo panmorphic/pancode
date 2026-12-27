@@ -203,7 +203,7 @@ export const ConfigChangedSchema = Type.Object(
 	closed,
 );
 
-// One window of this process's health, written to each open session writer, so the loop-lag budget is measured
+// One window of this process's health, kept in its memory, so the loop-lag budget is measured
 // in the field and not only in tests (#428, #434).
 export const HealthSampledSchema = Type.Object(
 	{
