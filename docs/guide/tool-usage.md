@@ -652,7 +652,7 @@ A result never proves scientific validity; it says so in `scientificValidity`.
 
 ### Guided catalog authoring
 
-`pancode verifiers` writes the catalog. `author` proposes checks from the build files it finds; `add`, `edit`, `rename` and `remove` change one. Each prints a preview and writes only with `--yes`.
+`pancode verifiers` writes the catalog. `author` proposes checks from the build files it finds, and takes `--exclude <id>`, `--rename <old>=<new>` and `--dry-run <id>`, each repeatable; `add`, `edit`, `rename` and `remove` change one. Each prints a preview and writes only with `--yes`.
 
 ```text
 pancode verifiers discover
