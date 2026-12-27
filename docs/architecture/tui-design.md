@@ -1,424 +1,121 @@
-# PanCode TUI Design System
-
-`PancodeEditor` in [pancode-editor.ts](../../src/interactive/pancode-editor.ts) owns composer editing. The [commands and modes guide](../guide/commands-and-modes.md) lists operator controls.
-
-Boot sequence, presentation modes and the traces that measure them are in [TUI boot presentation and measurement](tui-boot-performance.md).
-
-This document is the reference specification for the PanCode TUI visual layout, styling, and behavior across [src/interactive/](../../src/interactive/interactive-shell.ts).
+# The terminal screen: what its marks mean and how to change it
 
-The governing architectural principle: **the user reads state from color, structure from frames, and identity from brand marks.** Everything that is not state or structure remains visually quiet.
+For somebody who explains the screen, repairs its display or changes code under `src/interactive/`. Keys and commands are in [Commands and modes](../guide/commands-and-modes.md), window and panes in [Panes and files](../guide/panes-and-files.md), the start in [Boot](tui-boot-performance.md).
 
----
+## Glyphs: what each mark on the screen means
 
-## Output Styles
-
-Toggle tiers with **Alt+O** (`compact` → `standard` → `detailed` → `compact`). Standard is the startup tier (`interface.outputDetail: standard`). The persisted values are `compact`, `standard` and `detailed`, and `/settings chat` labels them Compact, Standard and Detailed. The control is **Output detail** in `/settings chat` or `pancode configure --section chat`. The row budgets below are the `SLICES` in [transcript-detail.ts](../../src/interactive/transcript-detail.ts), drawn from the tier table in [presentation-tier.ts](../../src/core/presentation-tier.ts).
-
-| Content | Compact | Standard | Detailed |
-| :--- | :--- | :--- | :--- |
-| **Answers & Prompts** | Complete | Complete | Complete |
-| **Supplied Reasoning** | None | 3 preview rows | 12 preview rows |
-| **Reads & Searches** | Class fold (`▸ explored N files`) | Action and outcome | 8 result rows |
-| **Knowledge Lookups** | Class fold (`§ consulted N`) | Action and outcome | 8 result rows |
-| **File Mutations** | Class fold (`± edited N files`) | 8 diff rows | 20 diff rows |
-| **User Questions** | Question and answer on 1 row | Question and answer on 1 row | Question and answer on 1 row |
-| **Agent Shell Commands** | Command and outcome | Command, outcome and 6 output rows | Command, outcome and 12 output rows |
-| **Live Tool Output (while running)** | None | 6 rows | 16 rows |
-| **Operator Shell (`!`/`!!`)**| 3 output rows | 6 output rows | 12 output rows |
-| **Dispatched Workers** | Identity, execution and validation outcome | Facts line (tokens processed, context, tool calls) + 3 summary rows | Facts line + 8 summary rows + call trail |
-| **Helper / Shadow Work** | 1 row (`↳ role · task ✓`) | 1 row (`↳ role · task ✓`), plus the current action while running | Full worker card |
-| **Failures & Refusals** | Up to 4 rows actionable reason | Up to 4 rows actionable reason | Up to 12 rows with context |
-| **Notices & Retries** | Level mark + bounded message | Level mark + bounded message | Diagnostic detail |
-| **Reports** (Doctor, multiline notices, command stdout/stderr, extension results) | Title and counters on 1 row | Counters + up to 8 rows (Doctor lists errors first), then `… N more · Detailed or /views for all` | Every row and detail |
-| **Turn Receipt** | One row: outcome glyph, outcome word, working time and local end time | Outcome, duration, then calls, tokens and cache as width allows, and local end time | Outcome, duration, calls, tokens, cache, reasoning, cost, coverage and local end time |
-| **Time Column** | None | None | The time each step began, from 99 transcript columns |
-| **Approval & Question Cards** | Every decision input | Every decision input | Every decision input |
-
-- **Preview Budgets**: Counted *after terminal wrapping*, including the `… N rows · /views` overflow hint. Short terminals scale a budget down to `max(2, floor((terminal rows - 8) / 2))` when that is smaller than the style's own limit (`previewBudget` in [preview.ts](../../src/interactive/renderers/preview.ts)).
-- **Worker Inspection**: Retained transcript and output artifacts are inspectable through `/views`; per-artifact readers apply their own bounds.
-- **Idle Pre-rendering**: Settled entries are pre-rendered into the two alternative styles during idle time, eliminating delay on Alt+O switching.
-- **Background Surfaces**: The tier also bounds surfaces outside the transcript, and a change applies without reopening them. In Compact the Fleet Runs board drops its token, cost, host and account columns and shortens the selected run's facts; an expanded run detail labels connection and model as `route`, shows every fact at every tier and pages with `PgUp`/`PgDn`, and a finished run states how it ended under `ended`. A settled fleet plan card shows no step rows in Compact, 4 in Standard and 12 in Detailed, keeps the first failed step in view, and counts the rest beside `/fleet for detail`. A settled Detailed worker card keeps its answer and failure. `/doctor` lists errors and warnings at every tier and folds passed and informational checks into one `N routine checks folded` line outside Detailed, and Standard also names the passed checks on one `OK` row. `/usage` omits the activity heatmap in Compact, and in Standard when the workspace has no sessions. The `/usage` Health tab in Compact omits the journal and responsiveness sections and shows the connection only when it reports a failure, an SSE pin or fallback, or a recovery ([background-surfaces.test.ts](https://github.com/panmorphic/pancode/blob/main/tests/contracts/background-surfaces.test.ts)).
-
----
-
-## 1. Color System
-
-Token resolution lives in [src/interactive/theme/tokens.ts](../../src/interactive/theme/tokens.ts); canonical hex values in [src/core/theme-token-hex.ts](../../src/core/theme-token-hex.ts). Raw ANSI SGR escapes, SGR color fragments and hex colors are forbidden in `src/interactive/` outside its `theme/` directory; the `theme-discipline` check in `scripts/ci/check-hygiene.ts` fails on them.
-
-### 1.1 Color Tokens
-
-Renderers ask for semantic roles (`TEXT_ROLES`, `STRUCTURAL_ROLES` and `FUNCTION_ROLES` in [theme-roles.ts](../../src/core/theme-roles.ts)), where text intensity (`subdued`, `supporting`, `reading`, `focal`, `strong`) and accent intent (`neutral`, `ivory`, `cyan`, `turquoise`, `action`, `success`, `warning`, `error`) are independent. The token names below are the compatibility vocabulary for external profiles and configured roster colors; a council roster member's `color` accepts the names in `THEME_NAMED_COLORS` ([defaults.ts](../../src/core/defaults.ts)) or a literal `#rrggbb`. Each token maps to one palette entry in `TERMINAL_PALETTE`.
-
-| Token | Hex (unknown background) and palette entry | Role |
-| :--- | :--- | :--- |
-| `editor` | `#018567` (`cyanFocal`) | Compatibility name. The composer rails paint the `composerRail` role, which resolves to the same palette entry. |
-| `editorDanger` | `#c15149` (`error`) | Compatibility name; no renderer paints it. |
-| `editorAction` | `#1178c8` (`orangeFocal`) | Compatibility name; no renderer paints it. |
-| `editorYoloBackground` | `#201300` (`yoloSurface`) | Compatibility name. The `yolo` composer surface paints the `composerSurface` role, which resolves to the same palette entry. |
-| `editorYoloText` | `#767572` (`ivoryFocal`) | Compatibility name; `yolo` composer text resolves through the role matrix. |
-| `accent` | `#018567` (`cyanFocal`) | Selections, prompts, section headings, voice glyph (`■`), active phases. |
-| `accentDeep` | `#018467` (`cyanReading`) | Bold CAPS section headers and structural tags. |
-| `action` | `#1178c8` (`orangeFocal`) | Active operations: dispatch pills, running fleet badges, steering queue markers. |
-| `emphasis` | `#767572` (`neutralFocal`) | Emphasized neutral text. |
-| `tool` | `#76746f` (`neutralReading`) | Compatibility name; no renderer paints it. |
-| `agent` | `#54789c` (`turquoise`) | Compatibility name; no renderer paints it. |
-| `success` | `#4e804d` (`success`) | Positive outcomes (`✓`), clean git state, added diff lines (`+`). |
-| `warning` | `#966e04` (`warning`) | Warnings, dirty git trees, retry attempts, blocked tools. |
-| `error` | `#c15149` (`error`) | Failures (`✗`), error rails, removed diff lines (`-`). |
-| `info` | `#54789c` (`turquoise`) | Informational notices and links. |
-| `reason` | `#76746f` (`neutralSupporting`) | Reasoning indicators. |
-| `dim` | `#76746f` (`neutralSupporting`) | Scaffolding: separators, shortcuts, durations, timestamps. |
-| `muted` | `#76746f` (`neutralReading`) | Secondary text: paths, previews, telemetry counts. |
-| `title` | `#767572` (`neutralStrong`) | Overlay and frame headers. |
-| `frame` | `#76756f` (`border`) | Borders, dividers, unused context meter space. |
-| `frameStrong` | `#018467` (`cyanReading`) | Compatibility name; the transcript scrollbar thumb paints the `scrollMarker` role, which resolves to the same palette entry. |
-
-The palette keeps neutral stone and ivory tones for text, with the brand green and a secondary azure as accents. The palette entry names are historical: the `cyan*` entries and the `cyan` intent carry the brand green, and the `orange*` entries and the `action` intent carry the azure. Near-white is reserved for answers and entered text. A transcript verb and its class mark take one of two inks ([functions.ts](../../src/interactive/theme/functions.ts)): amber (`verbActs`) when the call changed or ran something, and the plain `heading` ink when it only looked. `classActs` and `rowActs` in [presentation.ts](../../src/tools/presentation.ts) decide which, and a call outside PanCode counts as acting. Worker and dispatch rows are violet (`verbDispatch`) and context operations are green (`verbKnowledge`), leaving teal for live and current work.
-
-The wordmark uses two roles: `wordmark` (focal, `cyan` intent, bold) for Pan and `wordmarkCode` (focal, `action` intent, bold) for Code. `wordmarkName` in [segments.ts](../../src/interactive/theme/segments.ts) sets the name as live text in those two roles, and First light ([first-light.ts](../../src/interactive/theme/first-light.ts)) draws it in blocks with the mark between the two words.
-
-Each palette entry has three projections in [theme-token-hex.ts](../../src/core/theme-token-hex.ts), one per terminal background, each with a truecolor hex and an indexed xterm color. User-only appearance settings in [appearance-settings.ts](../../src/core/appearance-settings.ts) and [theme-catalog.ts](../../src/core/theme-catalog.ts) configure `interface.theme` (`auto` plus six curated built-in themes: `pancode-dark`, `pancode-light`, `pancode-dark-soft`, `pancode-light-soft`, `high-contrast-dark`, and `high-contrast-light`), `interface.contrast` (`normal` or `high`, raised to `high` automatically by the high-contrast themes), `interface.fontFamily` (default `JetBrainsMono Nerd Font Mono`), and `interface.fontSize` (8 to 36, default 15). Background resolution ([terminal-background.ts](../../src/core/terminal-background.ts)) takes `PANCODE_THEME` first (`dark`, `light`, or `neutral` for the unknown column), then the answer to the startup OSC 11 query, then `COLORFGBG`, then unknown. The startup query is followed by DA1 so that a terminal which ignores OSC 11 costs one round trip, with a 200 ms cap. A dark terminal gets the brighter projection, a light terminal gets deeper tones, and on an unknown background text takes the terminal's own foreground, bright or dim, borders, rails, meters and other marks take the terminal's ANSI colors, and PanCode paints no surface behind text unless a skin sets that surface. Truecolor is used when `COLORTERM` or `TERM` names `truecolor` or `24bit`; under GNU screen (`TERM=screen*` outside tmux), which drops 24-bit color unless its own `truecolor` option is on, only a `-direct` `TERM` counts. Otherwise the indexed color applies. `NO_COLOR` set to a nonempty value, `TERM=dumb` and `TERM=unknown` disable color. State is also spelled by labels, meter fill, and motion, so a monochrome terminal does not have to infer it from hue.
-
-### 1.2 Placement Invariants
-
-- **State Indication**: Color is strictly functional. Telemetry and neutral numbers use `muted` or `dim`.
-- **Action Scarcity**: The azure `action` accent marks live work and a pending operator decision. Settled rows and idle borders stay green or neutral.
-- **Budgeting**: Max one non-neutral token per chip; max one status token per framed card.
-- **Status Colors Mean Status**: `success`, `warning` and `error` mark outcomes and conditions only. Categorical color, such as context meter categories, shell flags and code ink, uses brand, `tool`, `info`, `reason` or `agent`, so a healthy screen never shows amber or red.
-- **Yolo Surface**: The composer, its menus and its cards look the same at every autonomy level; autonomy and `YOLO` status live in the footer.
-
-### 1.3 Composer Rails
-
-The composer stands between two thin rules that carry no words, no keys and no state. The draft follows a `›` mark in the first column, starts in the third column like the transcript's text, and shows at most six lines; a longer one scrolls inside them ([pancode-editor.ts](../../src/interactive/pancode-editor.ts)). A row stands above the upper rule only for these drafts:
-
-| Draft | Row above the input box |
-| :--- | :--- |
-| Shell line | `shared shell` or `private shell`, then that `Enter` runs it and who sees the output |
-| Message to a worker | `to <agent>`, `<agent> is queued` or `<agent> ended`, then `Enter` to send while the worker can take it and `Esc` to go back |
-| Open completion list | The keys that work on the list, on its last row |
-| Draft set aside or put back | `draft kept` or `restored`, then what brings it back, or what sends it and sets it aside |
-| Dictation | The words heard so far |
-
-Context occupancy and thinking effort live in the footer and its `Alt+U` form ([status-line.ts](../../src/interactive/footer/status-line.ts)). In the closed footer the right half fills from the right edge with the share of the context window in use, and the percent stands at its end. The opened footer draws the same share as a bar under `N% of <window>`. The thinking level is a word after the model's name: `off` reads `no thinking`, `on` reads `thinks`, and a route with no reasoning control shows none. In the closed footer it is the first word to go when the width runs short, and Compact and `yolo` leave it out.
-
----
-
-## 2. Glyph Vocabulary
-
-All symbols are defined in the `GLYPH` object in [src/core/glyphs.ts](../../src/core/glyphs.ts), which CLI and core modules outside `src/interactive` share and [theme/glyphs.ts](../../src/interactive/theme/glyphs.ts) re-exports beside the spinner. A glyph means one thing everywhere; a surface that needs a new meaning asks for a new constant rather than borrowing a shape. Facts on one row join through `GLYPH.sep` (`·` in Unicode, `|` in ASCII) so ASCII mode reads alike. `PANCODE_ASCII=1`, `TERM=dumb`, `TERM=unknown`, and a bare `C` or `POSIX` locale (`LC_ALL`, `LC_CTYPE`, or `LANG`; `C.UTF-8` keeps Unicode) select a parallel ASCII table (`ASCII_GLYPHS`) with the same keys and meanings. `UNICODE_GLYPH` is the Unicode table in every mode, for reading text a mode-blind producer wrote, never for drawing. `MARKER` holds in-band code points PanCode writes for its own parsers (code-block spacing and line tags, export fences, the pasted-`!` guard), which keep one value in every mode. Lint's `glyph-discipline` check requires every `ASCII_GLYPHS` value to be an ASCII literal.
-
-| Glyph | `GLYPH` key | Token | Meaning | Used by |
-| :--- | :--- | :--- | :--- | :--- |
-| `◥▼◤` | `brand` | `wordmark`, `warning`, `wordmarkCode` | PanCode mark: three facets of the Panos mark in emerald, amber and azure, `[V]` in ASCII | Exit summary. |
-| `■` | `agent` | `accent` | Agent voice | First row of agent prose; `error` on a failed turn. |
-| `▌` | `userBar` | `accent` | Operator input | Gutter of every prompt row. |
-| `›` | `user` | `action` | Quoted operator text | Steering queue entries, `/btw` and `/draft` request echoes, command reference cards. |
-| `❯` | `cursor` | `accent` | Focus | Selected row in lists, menus and overlays; `pi-tui`'s `SelectList` renders it through the public `selectedText` theme hook. |
-| `▸` | `toolHeader` | `heading` | Observe or search | Reads, listings, searches. |
-| `§` | `classKnowledge` | `heading` | Knowledge or skill | Context, docs, the hub, evidence, skills. |
-| `±` | `classMutate` | `verbActs` | Mutate | Writes, patches, edits. |
-| `$` | `classExecute` | `verbActs` | Execute | Shell commands, checks, git. |
-| `↗` | `classNetwork` | `heading` | Network | Web fetches. |
-| `?` | `classInteraction` | `warning` | Operator question | Approvals and `ask_user`. |
-| `⇢` | `classExternal` | `verbActs` | External call | MCP tools and gateways. |
-| `◇` | `workerHuman` | `accent` | Run the operator started | Worker block, board origin column, footer count. |
-| `◆` | `workerAgent` | `agent` | Run the model started | Same surfaces as `◇`. |
-| `·` | `workerInternal` | by audience | Internal run | Board origin column only; elsewhere `·` is the unit separator. |
-| `↳` | `subProcess` | by audience | Helper or shadow run | One-row helper lines. |
-| `●` | `running` | `accent` | Running | Status marks and island rows. |
-| `◌` | `queued` | `dim` | Queued or pending | Status marks, task island, held boot submissions. |
-| `▹` | `phaseTool` | `muted` | Worker tool call | Tool calls a worker made; the hollow form of `▸`. |
-| `‖` | `phaseBlocked` | by surface | Wait on the operator | A rail lead that waits for the operator; it never animates. |
-| `✓` | `ok` | `success` | Done | Outcomes, reviewed trust verdicts. |
-| `✗` | `error` | `error` | Failed | Outcomes, compromised trust verdicts. |
-| `⊘` | `cancelled` | `dim` | Cancelled | Aborted turns and runs. |
-| `↻` | `phaseRetry` | `warning` | Retry | Provider retries and failover. |
-| `i` | `info` | `info` or tool category | Information | Notices and the model's `finish` declaration. The turn receipt gives the assessed outcome. |
-| `!` | `warn` | `warning` | Warning | Warning notices, quota limits, stale state. |
-| `│` | `rail` | `frame` | Rail | Island sides, column separators. |
-| `╌` | `innerDivider` | `frame` | Inner divider | Rows inside an island. |
-| `…` | `ellipsis` | inherits | Cut | A single cell for truncation, including thread titles, previews and hints. ASCII mode uses `...`. |
-| `↺` | `recent` | `dim` | Recently used | Model picker mark column. |
-| `━` `─` | `meterFull` `meterEmpty` | by meter | Meter cells | Quota and resource bars. |
-| `→` | `next` | inherits | Next step | Key chords and steer targets. |
-| `•` | `bullet` | inherits | List item lead | List items; the mask over each typed character of a secret. |
-| `−` | `minus` | inherits | Decrease | Beside a `+`, as wide as it. |
-| `╭` `╮` `╰` `╯` | `roundTopLeft` `roundTopRight` `roundBottomLeft` `roundBottomRight` | `border` | Round corners | A box a view asks to draw round. |
+A glyph means one thing everywhere. All are constants in [glyphs.ts](../../src/core/glyphs.ts).
 
-Trust verdicts on a dispatch card print `✓` for reviewed (`success`) and `✗` for compromised (`error`). Grounded (`info`) and unverified (`body`) print the verdict word alone, because a diamond on that line would read as an origin.
-
----
-
-## 3. Structural Layouts
-
-### 3.1 The Island (Framed Block)
-Framed blocks are built by `frame()` and `innerDivider()` in [rules.ts](../../src/interactive/theme/rules.ts) (notices, the steering queue and the exit summary) and by `boxIsland()` on `raisedSurface` (the extensions island, idle capability map, and the cards of a roomy Tasks or Fleet Runs page). Fleet Runs draws its run table inside those cards, or bare on a smaller page. No surface draws its own corners, tees or rounded frame.
-- **Header**: Embedded in the top border in bold `heading`: `┌─ Title ─────────── meta ─┐`. Optional right metadata is `annotation`. A title wider than the island is clipped with `…` before the corner.
-- **Body**: `│ ` + content padded to the inner width + ` │`. Sections inside one island are separated by a full-width `╌` row, never by a `├┤` tee.
-- **Width**: Every row is exactly the island width in visible cells (minimum 4). Content is truncated with `…`, never wrapped past the rail.
-- **Color**: Corners and fills use the `border` role; the inner divider uses `divider`.
-
-### 3.2 Docked Surfaces and Overlays
-Every modal surface (`/settings`, pickers, `/views`, `/tasks`, `/usage`, permission cards, interviews) lives in the dock ([dock.ts](../../src/interactive/dock.ts)), the composer's own slot, instead of floating over the transcript. The engine keeps one overlay per frame so focus and input routing stay unchanged, but that overlay paints nothing: the frame registers with the dock and the composer draws it in normal flow between its rails, the way slash autocomplete is drawn. The transcript keeps its position and its scrollback and stays selectable by the terminal. Docked surfaces size through three unified height tiers (`full`, `half`, and `small` via `dockTierRows` in [dock.ts](../../src/interactive/dock.ts)) across three terminal height breakpoints: `H3` (30 or more rows), `H2` (20 to 29 rows), and `H1` (under 20 rows). `full` takes the remaining canvas rows (`dockCanvasRows`, down to one row); `half` takes up to `max(16, floor(rows * 0.5))` at `H3` and up to 12 rows at `H2`; `small` takes up to `min(10, floor(rows * 0.35))` at `H3` and up to 6 rows at `H2`; under `H1`, non-full tiers collapse to the available canvas with a 3-row floor (`DOCK_BODY_ROWS_MIN`). An interview, `/tasks`, `/views`, the Board and Agents open as `full` pages. In fullscreen every frame but a permission card opens and closes on one 220 ms height spring. A permission card keeps the composer's draft visible beneath its body, because a steer typed while a call is parked is what the `CONFIRM` label is for.
-- **Title**: The frame's title, with its breadcrumb, rides the top rail; keys ride the bottom rail, and a key the rail drops is drawn above it by `keyLegendRows`.
-- **Keys**: One grammar, `pageVerb` in [overlay-frame.ts](../../src/interactive/overlay-frame.ts). `↑`/`↓` move items, `Tab`/`Shift+Tab` move between sibling sections, `Enter` or `→` goes one layer in, `←` or `Backspace` one layer out, `PgUp`/`PgDn` and `Ctrl+U`/`Ctrl+D` page, `Home`/`End` jump, `/` focuses a filter and `Space` toggles. `j`/`k` and `g`/`G` alias the arrows and `Home`/`End` while no text field has focus. `Esc` backs out one layer through [escape-layers.ts](../../src/interactive/escape-layers.ts) and closes at the root.
-- **Selection**: A focused row carries `❯`. Self-drawn lists use `selectionMark` and `selectionLabel` in [overlay-frame.ts](../../src/interactive/overlay-frame.ts) for an `accent` marker and bold `accent` label. Rows built from the design primitives use `selectionRow` in [primitives.ts](../../src/interactive/theme/primitives.ts). `pi-tui`'s `SelectList` uses the public `selectedText` hook to replace its leading arrow with `❯` and style the selected row in bold `selectedOption`, including its description. No subclass or dependency patch is used.
-- **Permission card**: From the top, an identity row with the tool in its transcript glyph and color, the action class in a risk tone and the rule that fired; the target in a gutter block that folds and is never clipped; a fact table (`why`, `effect`, `mutation`, `asked by`, `authority`, `advisory`, plus protected dispatch task text on narrow widths); the unattended countdown; and allow, deny and stop as choice rows with their consequences ([permission-overlay.ts](../../src/interactive/permission-overlay.ts), [permission-card-rows.ts](../../src/interactive/permission-card-rows.ts)). Plan lines use grapheme-aware cell wrapping (`wrapGraphemePlanLine`) so wide or multi-codepoint glyphs never split across narrow card rows. A short dock folds the choices to one wrapped row, then pins the identity and choices around a scrolling window, and on the shortest cards the choices join the window. The rail carries only the keys the card's rows do not name, and takes allow, deny and stop back whenever those rows are off screen. The deny row in the terms reads `Esc twice`. The first press closes the terms and the second denies the call. On the card face, one press denies it.
-- **Non-capturing key card**: The `?` key card is a non-capturing docked frame.
-- **In-process panels and extension keys**: `Alt+1` to `Alt+5` switch between the Chat, Agents, Tasks, Board and Views panels inside PanCode in any terminal, and the open panel's own key returns to Chat ([panel-router.ts](../../src/interactive/panel-router.ts)). An extension's global keys yield to every PanCode binding and leader letter, and a second press of the same key within 400 ms reaches the extension as a double press ([extension-keys.ts](../../src/interactive/surfaces/extension-keys.ts), [key-gate.ts](../../src/domains/extensions/services/key-gate.ts)). When started interactively inside an operator's own Herdr pane (`HERDR_ENV=1` with `HERDR_SOCKET_PATH` and `HERDR_PANE_ID`), PanCode runs in that pane as it does under tmux or zellij and reports its state and session to that Herdr through [outer-reporter.ts](../../src/lib/herdr/outer-reporter.ts), using the coordinates `outerHerdrCoords` reads ([terminal-host.ts](../../src/core/terminal-host.ts)). [The terminal PanCode runs in](../guide/panes-and-files.md#the-terminal-pancode-runs-in) describes the operator side.
-
-### 3.3 Dispatch Status Marks
-A run's status is a glyph and a word from `dispatchStatusPresentation` in [dispatch-row-model.ts](../../src/interactive/dispatch-row-model.ts):
-
-| Status | Word | Mark | Token |
-| :--- | :--- | :--- | :--- |
-| running | `running` | `●` | glyph `activity`, word `dispatchAction` |
-| enqueued | `queued` | `◌` | `body` |
-| retrying | `retrying` | `↻` | `warning` |
-| cancelling | `canceling` | `⊘` | `warning` |
-| stale | `not responding` | `!` | `warning` |
-| completed | `completed` (`done` when compact) | `✓` | `success` |
-| failed | `failed` (`fail` when compact) | `✗` | `error` |
-| dead | `stopped responding` | `✗` | `error` |
-| aborted | `canceled` | `⊘` | `annotation` |
-
-Live work may animate through `activityCue`; waits on the operator hold a static mark. Nothing animates under `PANCODE_REDUCE_MOTION=1`, screen-reader mode, `NO_COLOR` or the ASCII glyph set.
-
-### 3.4 Width Degradation
-
-No row exceeds the terminal width in visible cells at any width. The thresholds below are constants in the named modules.
-
-| Surface | Rule |
-| :--- | :--- |
-| Welcome | It is drawn as a picture from 60 columns and 20 rows in truecolor. Otherwise, and with the ASCII glyph set or a screen reader, the same words stand in plain rows, cut to the width. |
-| Session header | One row at every size. Under 60 columns or 20 rows it is plain text without the line of light. Your message is cut to the room the facts leave and goes when fewer than 9 cells remain. The facts have two fifths of the row, or two thirds in Detailed, plus whatever the message leaves over. Past that they give way in this order: session age, changed files, last check, linked issue, commits ahead and behind, and the branch, which is first cut to 12 cells. |
-| Council card | Side-by-side columns while every column is at least 34 cells wide after 2-cell gutters, otherwise stacked. |
-| Closed footer | Three rows in Standard and Detailed, one in Compact. Under 118 columns `N running` and the long word forms go (`3 of 5 tasks done` becomes `3 of 5 done`), and before `no sandbox` goes the model's name is shortened. A notice that does not fit takes a shorter form, then the room of `Your turn`. |
-| Opened footer (`Alt+U`) | Needs 60 columns and 23 rows. It is as high as what it holds, up to 12 rows, or 15 from 112 columns and 31 rows; running things without a row are counted as `and N more`. It closes while a page or a card needs its rows. `Alt+O` changes output density only and never opens it. |
-| Transcript | Prompt and prose rows wrap. Tables, code and diagrams are fitted to the width (see [5.1](#51-assistant-text-rendering)). Fullscreen reserves the last column for the scrollbar. |
-
-Gutters stay 2 columns with hanging indents.
-
-### 3.5 Pinned Islands and the Dynamic Transcript
-
-The viewport has two kinds of content.
-
-- **Pinned**: the dock below the transcript in [layout.ts](../../src/interactive/layout.ts), from top to bottom: any active extension workspace band and the pending submissions / steering queue (`Steering Queue` island) above the composer, the composer itself, on the regular screen the header row, and the footer ([dashboard.ts](../../src/interactive/footer/dashboard.ts)), closed ([stone.ts](../../src/interactive/theme/stone.ts)) or opened with `Alt+U` ([open-stone.ts](../../src/interactive/theme/open-stone.ts)). No other band stands there: workers, shells and loops are counted in the closed footer and listed in the opened one, and a running context operation is a line at the footer's left end. A one-second ticker reconciles the board and repaints elapsed times only while a run, context progress or an open task is live; idle, it stops, and the next run event or context change starts it again ([interactive-tickers.ts](../../src/interactive/interactive-tickers.ts)). Open task progress renders in both forms of the footer; the decision board stays a capturing docked surface (`/decisions`), because a decision needs the keyboard and an island may not hold it.
-- **Dynamic**: everything in the transcript. Dispatch, council and worker state render as transcript blocks that update in place; the islands summarize them and never become a second history.
-
-**Hydration.** The instant shell paints `createWelcomeDashboard({})`, the welcome with the folder and no other fact, where the hydrated one will stand. A resumed session replays its turns through the same panel operations a live turn uses (`rehydrateChatPanelFromTurns` in `src/interactive/chat-renderer.ts`), including rebuilding resumed councils into their council cards from sealed reports ([worker-replay.ts](../../src/interactive/worker-replay.ts)), and the settled entries are pre-rendered in the other output styles while idle. In fullscreen, the first layout of a resumed transcript renders only the entries that cover the viewport and two screens past it, and the history above them joins in idle steps; it joins at once when the transcript changes or the viewport leaves the end. The replayed turns' spend receipts read the telemetry view in idle steps as well, newest first, and the next frame draws a visible receipt's changed rows. In the regular screen, a receipt above the viewport that a drawn run already covers is only pre-rendered in its idle step, and the receipts staged this way are committed together in one redraw when the backlog finishes. A new telemetry view, a layout, size or output-style change, a switch to fullscreen, a transcript change or a turn start commits them sooner. Pre-rendering in the other output styles waits until the receipt backlog has drained ([receipts.ts](../../src/interactive/chat-panel/receipts.ts)).
-
-**Stream ticks.** The chat panel returns a frame as `ChatPanelRegions` ([chat-panel.ts](../../src/interactive/chat-panel.ts)): ordered `pieces` (runs of settled entries, a live entry's leading gap, a live turn's settled head, and its open rows), total `rows`, and an optional viewport `shift`. Reused pieces keep their array identity across stream ticks, so the regular-mode root and fullscreen's pooled document skip rewriting any piece already at the same row. A settled entry is a committed prompt, a non-live replay block, a finished worker, a retry row, or an assistant entry with no pending message and no running tool. A stream tick renders the live entry and reuses every cached one, so `ChatPanelRenderMetrics.entriesRendered` is 1 per tick while one entry streams. Inside that entry, a running turn's settled head also joins the freeze. The head is its segments up to its last finalized text, with every call before that text finished, and it is joined once. A tick then walks only the segments after the head (`segmentsRendered`), so a turn that streams thousands of messages copies only its live rows. A head segment that changes, through its text or a settled call's revision, drops the head and the head's part of the freeze. A live worker card is cached too: its own state changes drop its render, and while it has a running tool the render key also carries the panel's 100 ms clock tick, so only elapsed time re-renders it. An entry that changes after it settles, such as a retry row for the same attempt, drops its cached render and the freeze behind it.
-
-**Prose reuse.** Inside an entry, each assistant text segment and each reasoning stretch keeps its wrapped rows for up to three layouts (width and fence mode, plus the preview budget for reasoning), keyed by its source text, whether it is finalized and the skin epoch. Another entry streaming or a running tool's clock therefore never re-wraps earlier prose. A worker card projects its answer preview and redaction incrementally over appended deltas, and caches each redacted display field by its source text ([worker-entry.ts](../../src/interactive/renderers/worker-entry.ts)).
-
-**Streaming reasoning.** An open reasoning rail with a row budget keeps the reasoning up to its last certified line break wrapped once and holds only that part's last rows, so a delta redacts and wraps only the text after the break and its cost does not grow with the length of the reasoning ([chat-thinking-rail.ts](../../src/interactive/chat-thinking-rail.ts)). A break is certified only where no redaction pattern can cross it: not after a line whose last token leads into a value (a flag, a credential word, `:`, `=` or a quote) or a `curl` or `docker` line, and not before a token that holds `:`, `=` or a quote. The text on each side then redacts as the whole text would. The rail looks for a new break once at least 2,048 characters have accumulated past the last one.
-
-**Streaming reply.** While an answer streams, a frame's work stays off the rows it did not change. Text segments change only by append or replace, and an append feeds the prose and redaction projections only the new text ([assistant-prose.ts](../../src/core/assistant-prose.ts), [redaction.ts](../../src/lib/secrets/redaction.ts)), so a frame neither flattens nor compares the whole reply. The gutter rows of unchanged leading rows are reused, and the suggestion and stray-mark checks follow the appended text instead of scanning the reply ([chat-panel.ts](../../src/interactive/chat-panel.ts), [chat-entry-rows.ts](../../src/interactive/chat-entry-rows.ts)). Markdown itself re-lexes only the open tail ([5.1](#51-assistant-text-rendering)). In the regular screen, the pi-tui patch runs the OSC 133 prompt-marker strip only on rows that start with the marker, where stock pi-tui runs it on every row of every frame ([patch notes](https://github.com/panmorphic/pancode/blob/main/patches/README.md)). The rendered rows are the same either way.
-
-**Finished work.** A running turn's assistant entry keeps the rows of its finished calls, and a late result or an attached worker card drops them; a Compact fold re-renders only when it grows. An entry and each finished call in it keep their rows for up to three layouts, the three output styles at one width, so rendering the other styles ahead never evicts the rows on screen ([chat-entry-rows.ts](../../src/interactive/chat-entry-rows.ts)). A call's closed arguments are redacted once per arguments object and the projection is reused on every later frame, while arguments still streaming arrive as a new object on each delta ([redaction.ts](../../src/lib/secrets/redaction.ts)). An idle step renders a settled turn's calls ahead only until its deadline, and a turn with more calls than one step renders continues in the next step. A worker card compares the telemetry values it prints, so a batch that moved none of them keeps its rows and the run of settled rows around it. In fullscreen the root takes the whole viewport from a zero flex basis instead of measuring itself, so a frame renders the application once and at one width ([terminal-lease.ts](../../src/interactive/terminal-lease.ts)). Fullscreen composes its document only when the header or transcript changes, and a streamed token writes the header and the changed row pieces into a pooled array that already holds the settled runs.
-
-**Pacing.** While pacing is active, a delta landing on an empty queue is released at once, and only a burst's excess is spread out, over a window of at most 250 ms that follows the provider's cadence ([stream-pacer.ts](../../src/interactive/stream-pacer.ts)). Past 20 KiB of open reply, answer text is applied no more often than keeps its Markdown layout under 30 percent of the main thread, at most 2 seconds apart, so a keystroke's frame reuses the last layout. Every ordered boundary releases the held text first ([chat-renderer.ts](../../src/interactive/chat-renderer.ts)).
-
-**Measuring.** `src/interactive/render-trace.ts` records frames, panel `entriesRendered`, `segmentsRendered` and `cacheHit`, a chat submit's phases from Enter to admission, bytes written per commit, and `rowsChanged`: the number of root rows that differ from the previous frame at the same index. Set `PANCODE_RENDER_TRACE` to a file path to arm the trace. `rowsChanged` is computed only while a trace file is armed and is an estimate of pi-tui's differential write, since a viewport move, a resize or an overlay can make pi-tui repaint more rows. `scripts/evals/bench-tui.ts` drives provider-free render workloads and does not include terminal painting. Tests never assert wall-clock time.
-
-### 3.6 Screen Modes
-
-`interface.mode` selects the renderer: `regular` (default) preserves terminal scrollback and appends the dock after the transcript, and `fullscreen` uses the alternate screen with a scrolling transcript view above a pinned dock. In fullscreen the transcript view follows the end until the operator scrolls, `interface.fullscreenScrollbar` (`hidden`, `auto` default, `always`) controls the scrollbar, and a submission returns the view to the live edge. The scrollbar column is reserved whenever a scrollbar can appear, so it never reflows rows. A chat shorter than the viewport starts under the header and leaves the free rows below it. While the view is scrolled away from the live edge, the footer names the key back to the newest text ([status-line.ts](../../src/interactive/footer/status-line.ts)). The transcript keeps every row. Crossing the live edge refreshes the composer in that scroll frame. Scrolling within history can reuse the dock. Menus use free space on the title rail and decision islands use free space after the keys on their lower rail. A width change re-wraps the rows above a scrolled-up reader, so the view's top moves by the same share of the content height and the reader stays near their place; a view that follows the end keeps following, and a height-only change keeps its row ([layout.ts](../../src/interactive/layout.ts)). Paging, search and mouse scrolling exist only in fullscreen; regular mode relies on the terminal's own scrollback and Find. Search matches and the search box's buttons take the theme's colors (`transcriptSearchTheme` in [components.ts](../../src/interactive/theme/components.ts)).
-
-### 3.7 Overlay Input and the Mouse Wheel
-
-One application input gate registers on the TUI before any other listener ([application-input-tui.ts](../../src/engine/application-input-tui.ts)), so PanCode's policy sees every key before `pi-tui`'s viewport shortcuts and the focused widget. Key-release events are dropped there, and bracketed paste reaches the policy as literal data.
-
-In fullscreen with any overlay visible, the mouse wheel scrolls the transcript and never moves list choices. `pi-tui` would offer the wheel to the overlay under the pointer, where its select and settings lists turn it into selection moves; the gate instead scrolls the transcript and consumes the event. The step follows the wheel's speed, as it does with no overlay open: one row for an isolated notch and up to six rows per report on a fast spin, and five times that with Alt. A local macOS terminal already accelerates the wheel, so each report moves one row there. A selection is dropped when the transcript scrolls under an overlay, because its cells would then show other text. Choices move only on keys.
-
-Pointer and focus reports are not keys ([terminal-reports.ts](../../src/interactive/terminal-reports.ts)). Fullscreen turns on mouse tracking and focus reporting, and the router classifies those reports before any key handling: they never disarm the `Ctrl+C` exit, close the key card or the action menu, or reach a focused overlay. With no overlay open, and while transcript search is focused, a pointer report goes on to `pi-tui`'s viewport, which drives selection and the search box's buttons. While a modal overlay owns the keyboard, the pointer gate lets a left press on the visible `↓ latest` marker through to the editor. The modal body receives only text selection (`selectPastOverlay`), so a drag selects and copies without moving or confirming a choice. Inside tmux, zellij, screen and Herdr, fullscreen asks only for button-motion tracking (DECSET 1002, not 1003), so a pointer moving with no button held sends no reports.
-
-Ctrl+Z suspends PanCode from every modal owner: the suspend action is checked before transcript search, the side question, the context view, a permission card or the dispatch board can consume the key ([application-controller.ts](../../src/interactive/application-controller.ts)).
-
-In fullscreen, a mouse selection in the transcript copies the text as it was written, not the painted rows ([selection-text.ts](../../src/engine/selection-text.ts)). The chat panel prefixes each prose, code, prompt and action row with a zero-width copy mark that says whether the row starts a line or continues the row above and how many decoration cells follow. The renderer strips the marks before a row is painted or diffed, and rebuilds the copied text from them through the patched `selectionText` hook. A wrapped paragraph, list item or prompt line copies as one line; a wrapped code line copies as its source line without the block indent or the `↪` wrap mark; and the turn glyph, the 2-cell gutter, the prompt bar, an action row's glyph and Detailed's time column are left out. Table rows copy as drawn, without the gutter, and a tab copies as the three spaces Markdown expands it to. Where a wrap sits beside a Chinese, Japanese or Korean letter, the mark is read from the source text, so no space is added at the wrap and a space between Korean words is kept; Korean wrapped within a few characters of bold or code markup can still gain a space inside a word. The same holds for a transcript selection beside the search box, the key card or a modal card, while a press that lands on an overlay's own cells selects screen rows. A selection is dropped on the first frame at a new width, because every row re-wraps; a height-only change keeps it. Regular mode and `/export` carry no marks, and the terminal owns selection there.
-
-The copy goes through the system clipboard and the flash reports the outcome ([clipboard.ts](../../src/engine/clipboard.ts)). `pi-tui`'s own copy writes only an OSC 52 sequence and says `Copied!`, which many terminals ignore. PanCode tries tools whose exit status confirms delivery: `pi-tui`'s native clipboard on macOS and Windows, `clip.exe` (single-line ASCII only) and `powershell.exe` on Windows and WSL, `pbcopy` on macOS, and `wl-copy`, `xclip` or `xsel` on Linux when a Wayland or X display is set. Over SSH only a forwarded X11 display is tried, because a local tool would fill the remote machine's clipboard; without one, OSC 52 is the only path and the flash reads `Sent to terminal clipboard (OSC 52)`. When no tool confirms, the OSC 52 sequence still goes out as a last resort and the flash reads `Copy unconfirmed: <reasons>; OSC 52 sent`. A copy a tool confirmed sends no OSC 52 unless the operator opts in with `PANCODE_CLIPBOARD_OSC52=1`, for remote multiplexers and IDE daemons that drop the SSH markers; with it set, a confirmed copy also writes the OSC 52 sequence, and an unconfirmed one flashes `Sent to terminal clipboard (OSC 52)`. A newer selection supersedes a slower older copy instead of racing it, and a flash repeated while the same message still shows renews that one row's timer instead of stacking a second row.
-
-In fullscreen, `Ctrl+left-click` opens links directly from the transcript ([chat-link.ts](../../src/interactive/chat-link.ts), [layout.ts](../../src/interactive/layout.ts)). Hit-testing inspects rendered document cells on `Ctrl+press` only, checking OSC 8 hyperlink targets first and then plain `http://` and `https://` URLs reconstructed across wrapped continuation rows with balanced bracket trimming. Opening triggers only on a non-drag release at the same screen cell, routing through the local browser opener with unsafe-URL, SSH, and headless checks reported via a status flash.
-
-A native `ask_user` interview holds a terminal-selection lease (`useTerminalSelection` in [instrumented-tui.ts](../../src/engine/instrumented-tui.ts)) for as long as it is open. The lease turns off mouse tracking (DECSET 1000, 1002, 1003 and 1006) so the terminal can select text on the stable interview screen, and it turns off alternate-scroll mode 1007. On the alternate screen without mouse tracking, mode 1007 makes a terminal send the wheel as arrow keys that arrive identical to real ones and would move the interview's choice. When the last lease releases, tracking comes back (1003 is skipped under tmux, zellij, screen and Herdr) together with 1007, the common terminal default.
-
----
-
-## 4. Screen Surfaces & State Choreography
-
-The visual hierarchy coordinates four primary screen surfaces: Header, Transcript, Composer, and Footer.
-
-### 4.1 Welcome Launchpad & Session Header
-
-The top of the screen has two forms:
-- **Welcome (before the first prompt)**: First light fills every row above the input box: the name on a line of light, `∀ code ∈ <folder>` and the tagline under it, and two rows at the bottom that say one thing. That is what stops the operator from working and the command that solves it, else the last session here and when it stopped, else how to be shown around. Anything that reaches the chat, a board beside it or an extension workspace ends or suspends it ([welcome-dashboard.ts](../../src/interactive/welcome-dashboard.ts)).
-- **Header (after it)**: One row of light. On the left it holds `You` and the last message whose answer is on the screen, once that message has scrolled away. On the right it holds the project folder, the branch (or `detached at <commit>`), and the commits ahead (`↑2`) and behind (`↓1`). Detailed adds the linked issue or pull request, the last check and how long ago it ran, the changed files and the session's age to the left of the folder, and there these facts come before the message. The last check is the newest one that failed and has not passed since, else the newest one that passed and that no later change retired ([last-check.ts](../../src/interactive/last-check.ts)). In fullscreen the header stands above the transcript. The top of the regular screen scrolls away with the chat, so there the same row stands above the footer as plain text. Under 60 columns or 20 rows, without truecolor and with the ASCII glyph set both forms are plain rows, and a screen reader gets every fact with its name. `/new` brings the welcome back.
-
-### 4.2 Composer (PancodeEditor)
-
-The input surface (`PancodeEditor`) frames the operator's prompt:
-- **Rails**: The draft stands between the two rules of [1.3](#13-composer-rails). The empty composer reads `Ask Panos…`. Its prompt changes while a preparing turn or a compaction owns the composer (see [4.4](#44-turn-phases-and-composer-placeholders)).
-- **Steering Affordance and Live Queue Preview Tail**: Messages queued for a live run appear immediately below the active transcript in the bounded queue preview tail ([queue-tail.ts](../../src/interactive/chat-panel/queue-tail.ts)), rendering both unacknowledged local staging entries (`sending`) and loop queue snapshots (`queued`) up to three simultaneous blocks with `+N earlier` overflow (and a fitted single-row fallback on very short panes) without writing durable transcript rows until injection or fresh-prompt commit. Above the composer, the `Steering Queue` island summarizes queued entries (at most three previews with `+N more` overflow) alongside the queue review key (`a` in the navigator restores all to the composer) and the send-now key ([follow-up-queue-panel.ts](../../src/interactive/follow-up-queue-panel.ts)).
-- **File completions**: A path too long for its row in the list gives up its leading folders before its file name (`fitPathLabel` in [pancode-editor.ts](../../src/interactive/pancode-editor.ts), [labels.ts](../../src/interactive/theme/labels.ts)).
-- **New lines**: `Shift+Enter`, `Ctrl+J` and `Alt+Enter` insert a newline. `Alt+Enter` is bound explicitly so it also works under the kitty keyboard protocol, which reports it as its own key ([keybindings.ts](../../src/domains/config/keybindings.ts)).
-- **Next-prompt suggestions**: After a completed live turn on an empty idle composer, [suggestion-controller.ts](../../src/interactive/suggestion-controller.ts) can display an inline ghost suggestion; `Tab` accepts it into the draft for editing, `Alt+A` rotates across suggested paths (`recommended`, `bold`, `safe`, `stop`), and `Esc` dismisses it.
-- **Selection, clipboard, and editing**: Mouse drag selects text inside the composer with auto-copy to the system clipboard, and right-click pastes from the clipboard (keeping an active selection intact so right-click paste replaces it). `Shift+arrows` (plus `Shift+Home`/`End` and `Shift+Ctrl`/`Alt+Left`/`Right`) extend selection, and macOS `Cmd` deletion shortcuts work in the composer. One press of `Ctrl+C` clears a non-empty draft instead of arming exit. `/preview` opens a read-only Markdown preview of the current draft or explicit text, and `/template` opens the section-by-section prompt template builder.
-- **Slow attachments**: While a submitted `@file` PDF is being read, the footer shows `reading <path> · Esc cancels and keeps your message`. `Esc` or `Ctrl+C` aborts the read, sends nothing, prints no error and returns the line to the editor; a chat line enters history only after its expansion finishes.
-- **Dictation (`Ctrl+Space`)**: Tap `Ctrl+Space` to start and again to stop, or hold while speaking ([dictation.ts](../../src/interactive/dictation.ts)). `transcribe.cpp` installs on first use as a per-user npm component with a pinned English streaming model and the platform's audio recorder, so nothing loads at boot. The microphone line rides the footer's urgent slot, and the resulting transcript lands in the draft for review without auto-sending.
-
-### 4.3 Progressively Disclosed Footer
-
-The footer ([status-line.ts](../../src/interactive/footer/status-line.ts), [stone.ts](../../src/interactive/theme/stone.ts)) is PanCode's mark pulled wide over three rows. The left half fills with finished tasks and the right half with the context in use. The amber point between them is the operator: lit on their turn, dim while PanCode works, and open for a decision.
-- **Middle row (every output style)**: On the left stand the finished tasks (`3 of 5 tasks done`) or, in their place, the one most urgent notice. Beside the point stands `Your turn` or the running turn's time (`3 min 05 s`), with `N running` for workers, shells and loops before it from 118 columns. On the right stand the model, the thinking level, `asks first`, and the context in use in percent. At `yolo` the right half is red and reads `YOLO`, with `no sandbox` where contained `yolo` has no OS sandbox or `UNCONFINED` where confinement is off, and with the limit of the autonomous window that is nearly used up. The working directory and the branch stand in the header.
-- **First and last row**: Detailed fills them. The first row says what runs and for how long, else the loops or `Nothing is running`, and on the right the connection and the size of the context window. The last row says the calls and tokens spent in this session, and on the right the tokens in use and how many came from the cache. A fact nobody knows is left out. Standard leaves both rows without words. Compact draws the middle row alone, without `N running`, the thinking level and `asks first`.
-- **Notices**: The left end says one thing at a time, the most urgent first: a key that waits for the next press (`Ctrl+C again to quit`, the leader, dictation), an error, what keeps the next prompt from an answer, a loop in trouble, a critical weekly quota, a request that stops, waits or retries, and the key back to the newest text while the view is scrolled away. While a turn runs its open tasks come next. On your turn a warning, an info notice (outside Compact) and a running context operation come before the tasks, and a waiting update, the workspace's leave key and an extension's fact come after them. A notice stands in its longest form that fits. A decision opens the point, which then says who asks, for what, and the keys that answer; Detailed's other two rows are empty for that time.
-
-`Alt+U` opens and closes the [footer](../../src/interactive/footer/dashboard.ts), drawn by [open-stone.ts](../../src/interactive/theme/open-stone.ts). It lists the tasks, the command the turn itself runs, workers, shells and loops on the left and the model, the context, the week and the cost on the right, and it is as high as what it holds. The turn's own command is listed once it has run for a second, and the arrow keys pass over it, because `Esc` stops it with the turn. While the draft is empty, `Up` and `Down` choose a running thing, `x` stops it and `Enter` opens the page of a worker or the tasks. It takes no clicks, needs 60 columns and 23 rows, and closes while a page or a card needs its rows. The first `Esc` closes it. `Alt+O` switches output density only and never opens it.
-
-### 4.4 Turn Phases and Composer Placeholders
-
-The footer names no phase of a turn. It says whose turn it is, and what is wrong when something is ([status-line.ts](../../src/interactive/footer/status-line.ts)):
-
-| State | Footer wording |
-| :--- | :--- |
-| PanCode works | The turn's time beside the dim point (`42 s`, `3 min 05 s`, `1 h 05 min`) |
-| The operator's turn | `Your turn` beside the lit point |
-| A decision is owed | Who asks, what for and the keys, on the opened point |
-| A worker waits for an answer | The worker's name, what it wants and the key that opens Agents, on the opened point |
-| Retrying | `retrying <attempt> of <max>`, or `waiting as the provider asked` |
-| Cancelling | `stopping` |
-| Compacting and other context work | The operation, its step and its counts, longest form first |
-| The last turn failed | `last turn failed` |
-| The route cannot answer | What is missing, `route unavailable: <reason>` or `cannot reach <connection>` |
-
-While the composer is empty its placeholder follows the mode ([pancode-editor-model.ts](../../src/interactive/pancode-editor-model.ts)): `Ask Panos…` when idle, `A parked call is waiting for your decision` in `CONFIRM`, `PanCode has your prompt` in `PREPARING`, and `PanCode is compacting the session context` in `COMPACTING`.
-
-### 4.5 Exit Summary
-
-A clean interactive exit prints a branded session summary in the island frame when `interface.exitSummary` is `on` (the default); `off` prints only the command that resumes the session. Output detail caps the summary at 5 rows in compact, 12 in standard and 24 in detailed, never taller than the terminal allows. A settings file that holds `auto`, `brief`, `standard`, `report` or `full` is refused. In regular mode the last frame stays in scrollback, so the exit frame drops the dock, the composer with its rails and the footer included, and the summary follows the transcript ([layout.ts](../../src/interactive/layout.ts)). Contents, timing and suppression are in [Exit summary](../guide/commands-and-modes.md#exit-summary).
-
----
-
-## 5. Transcript & Gutter Grammar
-
-Every transcript row follows a rigid 2-column gutter format:
-```text
-<gutter:2> <content>
-```
-- **Speaker Headers**: Each operator prompt opens with a non-color `▌ You` header row and each assistant turn opens with a neutral dim `■ Panos` speaker marker (`GLYPH.agent` in `annotation` paired with bold `heading`, [chat-entry-rows.ts](../../src/interactive/chat-entry-rows.ts)), separating speakers structurally without relying on accent hue.
-- **Prose Head**: `■ ` followed by text in standard color.
-- **Prose Continuation**: `  ` indented 2 spaces.
-- **Tool Action Row**: Class glyph (`▸`, `§`, `±`, `$`, `↗`, `?`, `i`, `⇢`) + verb + scalar target + a single semantic outcome glyph on settled and folded actions (`✓ · 12ms`, `✗`, or `⊘`). A batch `read` names how many files it read (`read 3 files`, [presentation.ts](../../src/tools/presentation.ts)). A command that succeeded with no output states `no output` and points at no fuller-output file ([tool-facts.ts](../../src/interactive/renderers/tool-facts.ts)). A failed command that states a nonzero exit ends on `✗` alone (`exit 1 ✗`) rather than repeating `failed` ([tool-subline.ts](../../src/interactive/renderers/tool-subline.ts)).
-- **Operator Grant**: A call that ran because the operator allowed it at a permission card keeps a rail row under its action row, `? allowed by you · safety-net rail <rule>` or `· autonomy level <level>`, with `?` in `warning`. Compact never folds such a call into its neighbors. The row is live only, because the approval facts never reach the session ledger.
-- **YOLO Receipt**: A risky call that actually started under `yolo` keeps `YOLO auto-approved · no prompt` under its action row, and a chain keeps it above its step rows. Compact never folds it away. A local read, a call at `default`, a one-shot grant and a call refused before it started carry none. Unlike an operator grant, the mark is stored with the call, so it returns on replay and on resume after switching to `default`, and calls inside delegated runs and chains keep it.
-- **Edit Preview**: An `edit` call shows its diff as soon as its arguments close, before it runs, in Standard and Detailed, folding unchanged lines between its changes. Compact keeps the row alone. Long-running write, edit and command output streams in the fixed-height live windows of the output-style table.
-- **Structured Diffs**: File mutations (`edit`, `write`, `configure_pancode`) emit a versioned `DiffDocument` ([diff-model.ts](../../src/core/views/diff-model.ts)) classified as `code`, `prose`, `structured`, `table`, `binary`, `empty`, or `text`. `projectDiff` ([diff-presentation.ts](../../src/core/views/diff-presentation.ts)) projects each document into a `DiffViewModel` for the active output style (`compact` one or two lines of summary, `standard` bounded context around changes, `detailed` expanded rows and full provenance), shared across the terminal renderer ([diff.ts](../../src/interactive/renderers/diff.ts), where wrapped continuation lines carry quiet `annotation`-toned `↪` glyphs beside the hanging gutter sign), session history and export, and the desktop GUI. Folded exploration bursts ([tool-fold.ts](../../src/interactive/renderers/tool-fold.ts)) render their `/views` overflow link in `guidance` ink.
-- **Tool Images**: On a terminal that speaks the Kitty or iTerm2 graphics protocol, a settled tool card in Standard and Detailed draws its result's images under the body: the image blocks the model saw or, on a text-only route, the screenshot files the tool named (at most 4 per card, each at most 18 rows by 100 columns; a screenshot file over 8 MiB is skipped). Compact keeps its one row, an export writes no image escapes, and other terminals keep the path and `[image ...]` lines. VS Code's terminal draws iTerm2 images only with `terminal.integrated.enableImages` and its WebGL renderer, which it reports through the sixel parameter of its reply to the startup device-attributes query; PanCode then draws iTerm2 images there (`applyTerminalImagePolicy`, [interactive-shell.ts](../../src/interactive/interactive-shell.ts)), and otherwise an image-bearing card in VS Code adds one line, `Images off in VS Code; enable terminal.integrated.enableImages (WebGL)`.
-- **Worker Rows**: The origin mark (`◆` model, `◇` operator) heads the worker block; a tool call inside it shows `▹` ([worker-entry.ts](../../src/interactive/renderers/worker-entry.ts)).
-- **Turn Settlement**: The final outcome closes the block with its mark in the gutter, and semantic outcome styling (`receiptGlyph` and `paintOutcomeWord` in [chat-turn-receipt.ts](../../src/interactive/chat-turn-receipt.ts)) paints the leading outcome glyph and word in its outcome role while keeping trailing facts dim. Every tier closes the receipt with the turn's local end time, with the date when the turn ended on another day; a replayed or resumed session shows each turn's recorded end time. Compact and Standard reserve the clock before adding optional facts. A turn that waited for you states work and wait apart (`1m4s work · 30s waiting on you`); Compact states the work alone, and a tight Standard row shortens `waiting on you` to `wait`. If the required facts still overflow, they wrap between facts with a hanging indent. Compact normally ends with one row of the styled outcome glyph and outcome word followed by dim working time and end time (`✓ Done · 900ms · 18:42`). Standard prints the outcome and duration, then, as the width allows, the call, retry and move counts, a coverage note, tokens and the cached amount (`✓ Done · 1m4s · 3 calls · 18:42`). Token amounts and their cache breakdown appear together or drop as a group without a placeholder. A turn that ends while workers it or the operator started still run is not Done: it closes with the dispatch mark as `⇲ Turn ended · 2 workers running · 14s · 18:42`, and the workers' own cards report when they settle. A turn whose last reply the repetition guard stopped reads `Generation stopped`, not `Canceled`, in the footer, the receipt and replay; an operator cancel renders as `Canceled`. When the host's completion seal lowers a live turn's declared `done` to `partly_done` or `not_done`, the receipt follows the seal (`Partly done` or `Not done`, [run-settle.ts](../../src/interactive/chat-panel/run-settle.ts)). Detailed adds the time to the first token, the time in tools and a wait for admission when they were measured, the call count when more than one, input (`new in` beside a cache read, else `in`) and output tokens, cache read and write, reasoning (`≈` when estimated), cost, why a cold cache was expected, how many calls reported no usage, and the end time (`✓ Done · 14s · 3 calls · in 100k · out 380 · 18:42`).
-- **Context Progress**: Known stage counts fill the bar; unknown work advances an unfilled marker monotonically within the stage without claiming a percentage. Helper timing stays live, showing elapsed seconds, the limit and the run id.
-- **Time Column**: From 99 transcript columns, Detailed keeps ten cells at the right edge for the time each step began, on the step's first row: a prompt, a stretch of reasoning, a block of the answer, an action, a worker card or a retry ([chat-entry-rows.ts](../../src/interactive/chat-entry-rows.ts)). The time is local, in 24-hour form with seconds (`9:41:07`), and a replayed session shows the recorded times. Every other row wraps before the column. In fullscreen a copy and a link end where the column starts, and an export has none.
-
-### 5.1 Assistant Text Rendering
-
-Assistant text renders through stock pi-tui `Markdown` ([chat-markdown.ts](../../src/interactive/chat-markdown.ts)): one component per finished text segment, and while a segment streams, a settled head of whole blocks rendered once per width plus the open tail, which is all a delta lexes again. A turn is a sequence of text and tool segments in event order, so a reply interleaved with tool calls has several segments. The head grows only at cuts [markdown-blocks.ts](../../src/interactive/renderers/markdown-blocks.ts) proves render the same apart as within the whole: after a blank-line run, or between two blocks with no blank line where a heading, fence or rule closes the block above (the head then adds the spacing row `pi-tui` draws there), whose next line is complete, with no reference definition in the text, no display-math block or inline-math fence open across it, and no `$$` or `\[` line above it that `pi-tui` still reads as text, since a closing line arriving later makes one math block from there on. A tail that is one top-level fence still open draws its complete lines once per width and style, each inked from the lexer state the lines above leave, so a delta draws only the line still open. A piece never ends on a line `pi-tui` would trim there as a closing fence still being typed, such as a template literal's lone backtick, and a fence that a carriage return, a closing line marked reads (extra marker characters, a tab indent) or inline math set differently in a piece could change renders whole. Markdown renders each top-level block independently and caches by text and width, which keeps the rows above the open block byte-stable while text arrives and lets a finished answer restyle at most the block that was still open. PanCode adds no second renderer or post-processor; the changes reach Markdown through its theme and transform hooks.
-
-- **Code fences**: Ink comes through the theme's `highlightCode` hook, keyed on the first word of the info string, which is the only part used (`ts title="a.ts"` is read as `ts`). The chat panel draws no fence rows for a top-level block: the block opens with its language word as a quiet, width-fitted label (truncated with ellipsis while preserving indent when narrow), `code` in the live transcript when the fence names none, and its closing fence draws nothing. A code line longer than the row wraps under the block's indent behind a `↪` mark in the live transcript, dropping to a reduced indent prefix on narrow panes so continuation rows never overflow.
-- **Tables**: A pipe table is kept for `pi-tui` to draw while the width allows 15 cells per column plus one. Narrower than that, it becomes one block per row of `header: value` lines separated by rules.
-- **Math**: `renderLatex` is on.
-- **Mermaid**: A top-level fence whose language word is `mermaid` is drawn as a diagram with box-drawing rows ([mermaid.ts](../../src/interactive/renderers/mermaid.ts)). A flowchart or graph declared `LR` that is wider than the terminal is retried as `TD`. The fence falls back to its source only when the diagram cannot be drawn, is still wider than the terminal after the retry, or is taller than 120 rows. Once the fence is closed, the source is followed by `Mermaid diagram shown as source: it <reason>.`, with the reason stated as `could not be drawn`, `is N columns wide and the terminal fits M`, or `is N rows tall, over the 120-row limit`. A fence still streaming shows no note. Fences nested in lists or quotes are not drawn as diagrams.
-- **Reasoning**: Supplied reasoning is a separate italic excerpt rail. Inline emphasis markers are dropped from it and its length follows the output style.
-
-PanCode cannot inspect how its replies render on the operator's screen. The surface lays out the generated text using the terminal width and the settings above; the drawn rows are not returned to the model. A report of an incorrect display therefore describes rendering that the model cannot inspect. Guidance for this limitation, including keeping diagrams top-to-bottom with short labels, is in the attended-only `identity.pancode-attended` fragment, so headless runs and workers do not receive it.
-
-### 5.2 Cards
-
-A card is the block the TUI draws about one piece of work: a tool call, an approval, a question, a diff or a notice. Inline cards share one geometry from [card.ts](../../src/interactive/card.ts):
-
-```text
-$ ran `npm test` · exit 1 ✗ · 4.1s       head: hanging wrap, status tail never split
-  │ not ok 3 - retries once               body: rail, budgeted by output style
-  │ … 12 earlier lines · /views            what was cut, and where to read it
-```
-
-- **Head**: Wraps with a hanging indent in the content column. The status tail (glyph, duration) joins the last row when it fits and otherwise takes a row of its own, whole (`cardHead`).
-- **Body**: Rows sit behind a `│` rail in `gutter`, or in `error` on a failed card so the whole block reads as the failure (`cardRail`, `cardRows`).
-- **Callouts**: A framed notice is indented by the gutter and stops growing at 88 columns. Docked approval and question cards follow the same limit, so their sentences do not stretch across a wide dock; the approval's inspection keeps the dock's full width, because the column a character sits in is what it shows.
-- **Foreground cards**: Approval and question cards wait on the operator. They show every decision input at every output style: the target, the reason, the effect, the mutation, the safety judge's advisory, the timer and the choices. Output style budgets apply to background cards only.
-- **Interview details**: On a short card, the decision tier stays above the question. Multi-question interviews pack whole question atoms around the active `Qn` (`body-layout.ts` in [overlays/ask-user/body-layout.ts](../../src/interactive/overlays/ask-user/body-layout.ts)) so `❯ Qn` is never split across lines. Expanded explanations scroll with the question so the focused answer stays visible as the operator moves or pages.
-- **Nothing twice**: While an approval card is docked, its call's transcript row keeps only its head (`‖ awaiting approval`). The reason and target return to the row if the card leaves unanswered or cannot mount. A single waiting `ask_user` question leaves the question text to its docked card (`‖ waiting for you`), and a single question has no `Question 1 of 1` row. A shell row names the model that asked for it only when the turn had more than one model, because `Reply from` already names it. A succeeded command that printed nothing shows `no output` with no body and no offload pointer, and a failed command that printed nothing shows `exit N ✗` with no body and no size.
-- **Inspection**: `/views` and the inspect toggle show a card in full without changing the output style.
-
----
-
-## 6. Overlays & Inspection
-
-- Lists with explicit search show `[/] search` to focus the text field. Tabbed list overlays ([list-overlay.ts](../../src/interactive/overlays/list-overlay.ts), [compose.ts](../../src/interactive/overlays/list-overlay/compose.ts)) keep the active tab's count and position (`position/total`) when narrow, re-anchor selection on `selectedItemId` across `setItems()` refreshes so prepended rows do not shift the cursor, and preserve `Tab` detail-pane dismissal across `invalidate()` repaints. In `/hub`, `[f] kind` cycles the package kind or component in both Browse and Installed.
-- **First run and `/tour`** open a walkthrough over the conversation. `←` goes back, `→` advances and Esc skips. On the last step Enter sends the displayed prompt to Panos. Typing or pasting closes the walkthrough and goes to the composer, as it does on the What's new page. Narrow steps shorten navigation labels and show the prompt above the button when it cannot fit inside. On short screens the tour can cover the composer to keep the controls visible. The approvals step points to `/settings safety` for autonomy. ASCII and screen-reader users get a text overview from `/tour` ([onboarding-tour.ts](../../src/interactive/onboarding-tour.ts)).
-- **`/settings`**: The settings center is one docked surface over `SETTINGS_AREAS` in [settings-areas.ts](../../src/core/settings-areas.ts): Everyday settings, Models, Chat and display, Workers, Context and memory, Safety and limits, Workspace, Advanced. Control names and explanations come from the shared core catalog; live profile and host entries and guided actions stay beside their owning controls. The Connections group in Models offers **Add a connection**, **Connect by URL** and an Edit action for URL, runtime and default model; the docked connection wizard drives them through `src/cli/configure-host.ts`, loaded only when setup starts. Save writes global connection settings; Esc goes back, and Ctrl+C cancels setup without quitting PanCode. Browser sign-in stores credentials immediately. Existing explicit routing defaults remain in place; per-role route editing lives in `/routes`. The [settings walkthrough](../guide/configuration-and-connections.md) explains navigation and the TUI's save scopes.
-- **`/routes`**: **Who does what**, a docked list of jobs in plain names ([route-jobs.ts](../../src/core/route-jobs.ts), [routes.ts](../../src/interactive/overlays/routes.ts)) over the `RouteRow` model ([route-rows.ts](../../src/core/route-rows.ts)). Three sections hold the main chat, the agents grouped by latency class, and the side roles. Each row shows the model, its backups and the level that pins it; the selected row adds its route key, hosts and state. Enter opens the picker rated for that job, then the job card. The operator's description is in [Who does what](../guide/configuration-and-connections.md#who-does-what-routes).
-- **`/model`**: Docked model picker showing each route's residency, capabilities, auth and health, stating `health unknown` for an unprobed route ([model-selector-detail.ts](../../src/interactive/overlays/model-selector-detail.ts)), with `s` opening the job card ([model-scope.ts](../../src/interactive/overlays/model-scope.ts)), which ticks the jobs the model is for and applies to This session, This folder or Everywhere. Empty list and board states offer only keys that do something.
-- **`/config`**: An alias for `/settings models`, as `/login` is. It opens the settings center on Models with the connections first, works during a turn and never leaves the TUI. The full-screen wizard is `pancode configure` in a terminal.
-- **`/views transcript`**: Inspect retained transcript entries and tool results through the artifact providers.
-- **`/usage`**: 6 tabs (Activity, Accounts, Session, Models, Workers, Health) with consumption vs budget percentages ([usage-overlay.ts](../../src/interactive/usage-overlay.ts)). When all six tabs cannot fit on one row, the tab strip collapses to a single compact active-tab row (`❯ N/6 <Tab>  ←→`, degrading gracefully under tighter widths). Activity opens first. In Detailed, and in Standard once the workspace has a session, it leads with a Monday-first workspace session heatmap of up to 182 days (fewer weeks on small terminals); Activity also shows working-tree changes loaded asynchronously, session consumption and the first reported plan window. Session also counts verified outcomes and the tokens and cost per outcome, the figures the exit summary's `Session verified` row prints ([usage-words.ts](../../src/interactive/usage-words.ts)). Every tab scrolls within the dock.
-- **`/tasks`**: Session task board showing goals and subgoals, status, blockers, evidence and linked worker runs; the project operator inbox remains a separate store ([task-board.ts](../../src/domains/session/task-board.ts)). Inside the PanCode window, pressing `p` pops `/tasks` out into a floating board beside the chat ([overlay-general-openers.ts](../../src/interactive/overlay-general-openers.ts)).
-- **`/doctor`**: In-session diagnostic reports with severity-ordered findings.
-- **Key card and session card**: On an empty composer, `?` opens a docked key card, `↓` opens Agents, and `→` opens Tasks; from Agents or Tasks, `Left` and `Esc` return to Chat (in Agents, `Up` also returns when selection cannot move to another run or tab). The card is not modal, and the next key dismisses it and is consumed. With a draft, these keys keep their editing meaning. `Ctrl+G e` opens one card under the session's title ([thread-header.ts](../../src/interactive/thread-header.ts)). It offers the model and autonomy for this session, its folders, its linked plan, branch, pull request or issue, up to three other sessions to switch to, and `Open in the browser` where one can open.
-- **Native PanTerm sidebar**: Inside the PanCode window, PanTerm's native left sidebar (`Ctrl+Shift+B`, persisted in `<config_dir>/sidebar.json`) owns Workspace, Projects, Islands, and Live Tabs outside the TUI so PanCode keeps full terminal width.
-
-### 6.1 PanTerm 0.5.32-22 Integration
-
-PanTerm (`apps/panterm/`, version `0.5.32-22`) is PanCode's bundled terminal window, built as a consolidated 13-patch series (`0001-identity.patch`, `0002-lock.patch`, `0003-fonts.patch`, `0004-platform.patch`, `0005-terminal.patch`, `0006-graphics.patch`, `0007-window.patch`, `0008-model.patch`, `0009-strip.patch`, `0010-control.patch`, `0011-panes.patch`, `0012-window-hooks.patch`, and `0013-pane-hooks.patch` in `apps/panterm/patches/`) over Rio `v0.5.32`. Each PanCode build runs only the exact PanTerm version it ships (`readPantermVersion()` in [package-root.ts](../../src/core/package-root.ts)), and its configuration (`config.toml` and generated theme files) is written by `pantermConfigFiles` in [config.ts](../../src/lib/panterm/config.ts).
-
-The [window configuration](../../src/lib/panterm/config.ts) sets both window and panel margins to zero so opening a tab preserves the terminal grid. Split panes keep a four-pixel gap between neighbors.
-
-- **Native vertical sidebar, top bar, and chrome (`0004-platform.patch`, `0008-model.patch`, `0009-strip.patch`, `0012-window-hooks.patch`)**:
-  - **Workspace-first layout (`Ctrl+Shift+B`, `<config_dir>/sidebar.json`, `COMPACT_MIN_WINDOW_WIDTH = 640.0`)**: Places **Workspace** and direct **Projects** ahead of conditional **Islands** cards (six high-contrast island accent bars and tinted cards: Azure, Amber, Violet, Leaf, Red, and Neutral). Local project rows (`path:` entries) carry an inline `+` new-tab action while remote host (`host:`) and unassigned rows omit it. Live tab rows display semantic vector status marks (`Idle`, `Working`, `Waiting`, `Done`, `Failed`).
-  - **Top bar, Wayland CSD, and session restoration**: The top bar shows a breadcrumb and a waiting badge whose jump targets match `next_waiting()` (`Ctrl+Shift+Alt+N`), clamps narrow-header controls so unpainted controls become non-hittable, and renders integrated client-side window decorations on Wayland compositors requesting CSD. Setting `window.restoreOnLaunch` reconciles `<config_dir>/restore-on-launch` so PanTerm restores its previous workspace and active tab on launch.
-  - **Palette, hover feedback, overflow, and context menus**: Native chrome uses the Graphite dark palette (`#0e1113` ground, `#07e4b4` active accent) and Cream light palette (`#f6f1e6` ground, `#00755b` active accent). Header and sidebar controls display hover shortcut hints and pointer or column-resize cursors (`CursorIcon::Pointer`, `CursorIcon::ColResize`). Scrollable sidebar lists surface pointer- and drag-only overflow chevrons rather than an always-visible scrollbar, and context menus support `Home`, `End`, `PageUp`, and `PageDown` paging with overflow range indicators.
-- **`TerminalBinding` multiplexer lead adapters** ([terminal-binding.ts](../../src/session-control/terminal-binding.ts), [control-client.ts](../../src/lib/herdr/control-client.ts), [tmux-client.ts](../../src/lib/mux/tmux-client.ts), [zellij-client.ts](../../src/lib/mux/zellij-client.ts), [common.ts](../../src/lib/mux/common.ts)): Loaded lazily on the first terminal operation of an interactive TTY session, `bindTerminal` resolves window and pane control in strict priority order: native PanTerm control v2 first, then an outer Herdr workspace, then `tmux`, then `zellij`, and otherwise unavailable. When an outer Herdr workspace is detected inside a managed Herdr session (`managedHerdrRef`), `bindTerminal` returns unavailable rather than falling through to `tmux` or `zellij`. Each multiplexer adapter implements the polling `PantermClient` contract: Herdr passes sensitive launch variables in its RPC environment map (`buildLaunchEnv` in [control-client.ts](../../src/lib/herdr/control-client.ts)), whereas `tmux` and `zellij` stage sensitive launch variables (`PANCODE_MAIL_LAUNCH`, `PANCODE_WORKER_CONTROL_TOKEN`) through private `0600` one-shot files rather than shell command lines.
-
-- **Control channel v2** ([control.ts](../../src/lib/panterm/control.ts), [control-types.ts](../../src/lib/panterm/control-types.ts)): Little-endian `u32`-length-prefixed, NUL-delimited UTF-8 frames up to 1 MiB over the socket or pipe named in `PANTERM_CONTROL`. On Linux and macOS the socket binds at `<runtime dir>/pancode/control-<hash>.sock` inside a private user-owned runtime directory with no group or other access (`$XDG_RUNTIME_DIR`, or the macOS per-user temp directory), refusing an unsafe pre-existing `pancode` directory and falling back to `<config-dir>/control.sock` when no private runtime directory exists or the hashed path exceeds the Unix socket path limit; `panterm [--config-dir <dir>] --control` shares the same resolver. Panes inherit `PANTERM_TAB`, `PANTERM_PANE`, and `PANTERM_CONTROL`. Surface records carry nine fields (`kind, id, tab, focused, title, cwd, pid, exit, tag`), or ten with the hidden flag on `list-all`. Verbs are `list`, `list-all`, `layout`, `open-tab`, `open-tab-hidden`, `open-pane`, `place-pane`, `close`, `hide`, `show`, `focus` (keeping hidden or tray windows hidden), `title`, `title-pane`, `style-tab`, `resize`, `send`, `move-tab`, `group-tab`, `fold-group`, `float-order`, `zoom-pane`, `next-waiting`, `tab-layout`, `apply-layout`, `swap-panes`, and the streaming `events`, `watch-window` (21-field surface frames), and `watch-window-2` (35+ field surface frames carrying `color, pinned, group, grouping, folded, fold, mark, zoomed, share, fx, fy, fw, fh, label`) subscriptions. The client requests `watch-window-2` first and falls back to `watch-window` on an older window, and `terminal-host-arrange.ts` confirms every mutating verb against watch batches before returning the updated snapshot. Under WSL, PanCode reuses one `panterm.exe --control-relay` process over stdio with sequence-prefixed frames to reach the Windows named pipe.
-- **Window map, hidden tabs, tab island status colors, and worker view tabs**:
-  - A shared window map ([window-map-view.ts](../../src/interactive/window-map-view.ts), [window-map.ts](../../src/tools/window-map.ts)) lets the Agents hub see which agents own visible or hidden tabs without polling the window on every render.
-  - Hidden tabs (`open-tab-hidden`, `list-all`, `show`) run off the tab strip and appear under the runs in the Agents hub ([dispatch-board-tabs.ts](../../src/interactive/dispatch-board-tabs.ts)) with their live memory cost, where `h`, `o`, and `x` show, open, or close them.
-  - Tab strip status fills in [config.ts](../../src/lib/panterm/config.ts) distinguish finished (`Done`, `orangeFocal`) from attention states (`Waiting`, `warning`; `Failed`, `error`), composited over the theme background at 0.24 active and 0.16 inactive alpha, while working tabs carry no status fill.
-  - Interactive worker view tabs (`pancode worker-view`, [worker-view/run.ts](../../src/interactive/worker-view/run.ts)) render live worker transcripts, bounded diffs, and command output from the run's feed and `feed-outputs.jsonl` sidecar, letting the operator steer, cancel, or press `p` to return to Panos.
-- **Control, macOS menu, and pointer wheel behavior**: Patch `0010-control.patch` adds explicit per-launch environment maps on `open-tab` and `open-pane` (rejecting `PANTERM_*` and `WSLENV`, forwarding names through `WSLENV` on Windows), reports each pane's current folder via OSC 7 (falling back to Unix foreground cwd or launch folder), renders stale split panes' titles before `list` and `title` events read them, names native control-channel errors `"The PanCode window ..."`, and binds the Unix control socket at the hashed runtime-dir path. The consolidated window and pane patches (`0007-window.patch`, `0011-panes.patch`, `0012-window-hooks.patch`, `0013-pane-hooks.patch`) dispatch macOS menu items directly while letting `Cmd+H`, `Cmd+Option+H`, `Cmd+Q`, `Cmd+D`, and `Cmd+Shift+D` reach PanCode, and route vertical and horizontal mouse wheel and trackpad scrolling to the split pane under the pointer without moving selection or keyboard focus.
-- **Linux X11 runtime requirements**: Running PanTerm under X11 requires `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` alongside `libxkbcommon.so.0`.
-
----
-
-## 7. Source Implementation Map
-
-| Subsystem | Source Location | Key Exports |
-| :--- | :--- | :--- |
-| Theme & Tokens | [tokens.ts](../../src/interactive/theme/tokens.ts) | `PancodeToken`, `createPancodeTheme`, `withThemeContext` |
-| Glyph Constants | [core/glyphs.ts](../../src/core/glyphs.ts), [theme/glyphs.ts](../../src/interactive/theme/glyphs.ts) | `GLYPH`, `UNICODE_GLYPH`, `MARKER`; `spinnerFrame`, `activityCue` |
-| Frames and rules | [rules.ts](../../src/interactive/theme/rules.ts) | `frame`, `innerDivider`, `rule`, `boxIsland` |
-| Output style budgets | [transcript-detail.ts](../../src/interactive/transcript-detail.ts) | `transcriptDetail` |
-| Cards | [card.ts](../../src/interactive/card.ts) | `cardHead`, `cardRail`, `cardRows` |
-| Layout | [layout.ts](../../src/interactive/layout.ts) | `buildLayout` |
-| Dock | [dock.ts](../../src/interactive/dock.ts) | `dockMount`, `dockTierRows`, `DOCK_BODY_ROWS_MAX` |
-| Welcome Dashboard | [welcome-dashboard.ts](../../src/interactive/welcome-dashboard.ts) | `createWelcomeDashboard` |
-| Composer | [pancode-editor.ts](../../src/interactive/pancode-editor.ts) | `PancodeEditor` |
-| Footer | [dashboard.ts](../../src/interactive/footer/dashboard.ts), [status-line.ts](../../src/interactive/footer/status-line.ts), [stone.ts](../../src/interactive/theme/stone.ts), [open-stone.ts](../../src/interactive/theme/open-stone.ts) | `buildFooterDashboard`, `footerFacts`, `drawStone`, `drawOpenStone` |
-| Session transcript | [session-transcript.ts](../../src/interactive/session-transcript.ts) | `createSessionTranscript` |
-| Assistant text | [chat-panel.ts](../../src/interactive/chat-panel.ts) | `createChatPanel` |
-| Mermaid | [mermaid.ts](../../src/interactive/renderers/mermaid.ts) | `createMermaidMarkdownTransform` |
-| Permission overlay | [permission-overlay.ts](../../src/interactive/permission-overlay.ts) | Permission presentation |
-| Terminal lease | [terminal-lease.ts](../../src/interactive/terminal-lease.ts) | `createProcessTerminalLease` |
-| Input gate and wheel | [application-input-tui.ts](../../src/engine/application-input-tui.ts) | `ApplicationInputTuiAltScreen` |
-| Interview selection lease | [instrumented-tui.ts](../../src/engine/instrumented-tui.ts) | `InstrumentedTuiAltScreen.useTerminalSelection` |
-| Exit summary | [exit-summary.ts](../../src/interactive/exit-summary.ts) | `renderExitSummary` |
-| Who does what & job card | [routes.ts](../../src/interactive/overlays/routes.ts), [model-scope.ts](../../src/interactive/overlays/model-scope.ts) | `openRoutesOverlay`, `openJobCard` |
-| Thread header & goal helpers | [thread-header.ts](../../src/interactive/thread-header.ts), [goal-actions.ts](../../src/interactive/goal-actions.ts) | Thread goal projection, folder/config/session chips, keyboard header focus |
-| Composer dictation | [dictation.ts](../../src/interactive/dictation.ts) | `Ctrl+Space` speech-to-draft through `transcribe.cpp` |
-| PanTerm control v2 | [control.ts](../../src/lib/panterm/control.ts), [control-types.ts](../../src/lib/panterm/control-types.ts), [config.ts](../../src/lib/panterm/config.ts) | `listPantermSurfaces`, `openPantermTab`, `splitPantermPane`, `subscribePantermEvents`, `pantermConfigFiles` |
-| Queue preview tail | [queue-tail.ts](../../src/interactive/chat-panel/queue-tail.ts) | `createChatQueueTail`, bounded `sending`/`queued` transcript preview rows |
-| Fullscreen link opening | [chat-link.ts](../../src/interactive/chat-link.ts), [layout.ts](../../src/interactive/layout.ts) | `resolveChatLinkAt`, `openChatLink`, `formatChatLinkFlash` |
-| TerminalBinding & mux leads | [terminal-binding.ts](../../src/session-control/terminal-binding.ts), [control-client.ts](../../src/lib/herdr/control-client.ts), [tmux-client.ts](../../src/lib/mux/tmux-client.ts), [zellij-client.ts](../../src/lib/mux/zellij-client.ts) | `bindTerminal`, `createHerdrMuxClient`, `createTmuxMuxClient`, `createZellijMuxClient` |
-| Structured diffs | [diff-model.ts](../../src/core/views/diff-model.ts), [diff-presentation.ts](../../src/core/views/diff-presentation.ts), [diff.ts](../../src/interactive/renderers/diff.ts) | `DiffDocument`, `DiffViewModel`, `projectDiff` |
-| Shared view words | `src/core/views/` | Approval, count, diff-row, hub, run lifecycle, slash, tool and usage words the GUI renders too, such as `actionClassWords`, `countNoun`, `hubCopyStateWords`, `reduceRunLifecycle`, `renderArgsSpec`, `toolSubject` and `usageFigure` |
+| Mark | Meaning |
+| --- | --- |
+| `■` | Panos speaks |
+| `▌` | Your message |
+| `❯` | The selected row |
+| `▸` | Read, list or search |
+| `§` | Looked something up: context, docs, hub, skills |
+| `±` | Changed a file |
+| `$` | Ran a command or a check |
+| `↗` | Fetched from the web |
+| `⇢` | Called an MCP server or another external tool |
+| `?` | A question for you |
+| `‖` | Waits for you |
+| `◇` / `◆` | A worker you started / one the model started |
+| `↳` | Work PanCode started for itself |
+| `▹` | A tool call of a worker |
+| `●` `◌` `↻` | Running, queued, retrying |
+| `✓` `✗` `⊘` | Done, failed, cancelled |
+| `!` `i` | Warning, information |
+| `↪` | The code line above goes on here |
+| `…` | Text was cut |
+
+ASCII characters replace them with `PANCODE_ASCII=1`, `TERM=dumb`, `TERM=unknown`, or a plain `C` or `POSIX` locale; `C.UTF-8` keeps Unicode.
+
+### Status words of a worker run
+
+`dispatchStatusPresentation` in [dispatch-row-model.ts](../../src/interactive/dispatch-row-model.ts) gives each run its mark and word:
+
+| Mark and word | The run |
+| --- | --- |
+| `●` running, `◌` queued, `↻` retrying | Is under way |
+| `⊘` canceling, `⊘` canceled | Is being stopped, or was |
+| `!` not responding | Has sent no sign of life for a while |
+| `✗` stopped responding | Was ended for that reason |
+| `!` partial, changes kept | Did part of the task; its changes are on disk |
+| `✓` completed, `✗` failed | Has ended |
+
+## Footer: what the line at the bottom says
+
+The left end shows finished tasks (`3 of 5 tasks done`) or the most urgent notice, the middle whose turn it is, the right end the model, the thinking level, the autonomy and how full the context window is ([status-line.ts](../../src/interactive/footer/status-line.ts)).
+
+| Words | Meaning |
+| --- | --- |
+| `Your turn`, or a time such as `42 s` | PanCode waits for you, or how long the turn has run |
+| `N running` | Workers, shells and loops at work; from 118 columns on |
+| `asks first`, or `YOLO` on red | The autonomy level |
+| `no sandbox`, `UNCONFINED` | `yolo` without an OS sandbox, or with confinement switched off |
+| `last turn failed` | The last turn ended with an error |
+| `route unavailable: <reason>`, `cannot reach <connection>` | The next message would get no answer; see [Troubleshooting](../guide/troubleshooting.md) |
+| `no thinking`, `thinks` | Thinking is off, or on without a level |
+
+`Alt+U` opens the footer with tasks, everything that runs, the model, the context, the week and the cost. `↑` and `↓` choose, `x` stops, Enter opens. It needs 60 columns and 23 rows. In `compact` the closed footer has one row, otherwise three, and only `detailed` fills the outer two.
+
+## Colors, light and dark, and theme
+
+`interface.theme`, `interface.contrast`, `interface.fontFamily` and `interface.fontSize` are in the [settings inventory](../guide/configuration-and-connections.md#interface). With `auto`, PanCode takes `PANCODE_THEME` (`dark`, `light`, `neutral`), then what the terminal reports as its background, then `COLORFGBG`. When none of them says, it uses the terminal's own colors and paints no background. `NO_COLOR` turns color off.
+
+Green marks success, amber a warning, red an error, and nothing else uses them for decoration, except the red `YOLO`. Blue marks work that runs and decisions that wait.
+
+## Copy and select text on the screen
+
+In fullscreen mode, dragging the mouse copies the text as it was written, without marks, indents or wraps. In regular mode the terminal selects and copies by itself. While a question from Panos is open, the terminal does it in both modes.
+
+PanCode uses the system's clipboard tool: `clip.exe` or PowerShell on Windows and WSL, `pbcopy` on macOS, `wl-copy`, `xclip` or `xsel` on Linux ([clipboard.ts](../../src/engine/clipboard.ts)).
+
+| Message | Meaning |
+| --- | --- |
+| `Sent to terminal clipboard (OSC 52)` | Over SSH the text went to your terminal, which may ignore it. Allow OSC 52 in the terminal. |
+| `Copy unconfirmed: <reasons>; OSC 52 sent` | No clipboard tool worked, for example because `wl-copy` is missing. |
+
+`PANCODE_CLIPBOARD_OSC52=1` sends OSC 52 as well after a confirmed copy, for remote editors that hide the SSH session.
+
+## Regular and fullscreen mode
+
+`interface.mode: regular`, the default outside the PanCode window, writes the chat into the terminal's scrollback. `fullscreen` keeps the composer and footer in place and scrolls the chat above them; paging, search with `Ctrl+R` and mouse scrolling exist only there. `interface.fullscreenScrollbar` is `auto`, `always` or `hidden`.
+
+## Diagrams, tables and code in answers
+
+- A `mermaid` block is drawn when it fits the width and has at most 120 rows. A flowchart declared `LR` that is too wide is tried as `TD`. Otherwise its source stands there with `Mermaid diagram shown as source: it <reason>.` A block inside a list or quote is never drawn.
+- A table needs 15 columns of width per column; on a narrower screen each row becomes a list of `header: value`.
+- The model cannot see how its answer looks on the screen.
+
+## Rules for changing the terminal UI
+
+- **Colors:** ask for a role from [theme-roles.ts](../../src/core/theme-roles.ts). No escape sequence and no hex color outside `src/interactive/theme/`; `theme-discipline` in `scripts/ci/check-hygiene.ts` fails on them.
+- **Glyphs:** a new meaning gets a new constant in `glyphs.ts` with an ASCII literal beside it (`glyph-discipline`).
+- **Output detail:** read budgets from `tierPolicy()` in [presentation-tier.ts](../../src/core/presentation-tier.ts); never compare the tier's name.
+- **Width:** no row may exceed the terminal's width. Measure with `visibleWidth`, not `length`.
+- **Lists, panels and dialogs** open in the dock ([dock.ts](../../src/interactive/dock.ts)), the composer's place, never over the chat. Sizes are `full`, `half` and `small` (`dockTierRows`), with steps at 30 and 20 terminal rows.
+- **Keys** go through `pageVerb` in [overlay-frame.ts](../../src/interactive/overlay-frame.ts): arrows or `j` `k` move, Tab changes the section, Enter or `→` goes in, `←` or Backspace out, `/` filters, Space toggles. `Esc` goes back one layer through [escape-layers.ts](../../src/interactive/escape-layers.ts).
+- **Approval and question cards** show everything needed to decide at every output detail.
+- **Motion** stops with `PANCODE_REDUCE_MOTION=1`, `NO_COLOR`, ASCII or a screen reader (`motionEnabled` in [terminal-preferences.ts](../../src/core/terminal-preferences.ts)).
+- **A streamed token** may redraw only the entry it changes. `PANCODE_RENDER_TRACE=<file>` records what each frame drew, and `scripts/evals/bench-tui.ts` runs render workloads without a provider.
+
+### Where each part of the screen is drawn
+
+| Part | File under `src/interactive/` |
+| --- | --- |
+| Order of chat, dock and footer | `layout.ts` |
+| Terminal setup and restore | `terminal-lease.ts` |
+| Welcome, header row | `welcome-dashboard.ts`, `header-band.ts` |
+| Chat entries and streaming | `chat-panel.ts`, `chat-renderer.ts`, `stream-pacer.ts` |
+| Tool rows and cards | `renderers/`, `card.ts`, `transcript-detail.ts` |
+| Markdown, Mermaid | `chat-markdown.ts`, `renderers/mermaid.ts` |
+| Composer, suggestions, dictation | `pancode-editor.ts`, `suggestion-controller.ts`, `dictation.ts` |
+| Queued messages | `chat-panel/queue-tail.ts`, `follow-up-queue-panel.ts` |
+| Footer, closed and opened | `footer/status-line.ts`, `theme/stone.ts`, `theme/open-stone.ts` |
+| Approval card, questions | `permission-overlay.ts`, `overlays/ask-user.ts` |
+| Pickers, settings, hub | `overlays/` |
+| Agents, tasks, Board | `dispatch-board.ts`, `tasks-overlay.ts`, `board-panel.ts` |
+| Exit summary | `exit-summary.ts` |
+
+Key input and mouse reports pass [application-input-tui.ts](../../src/engine/application-input-tui.ts) first. Words the desktop app shares are in `src/core/views/`. The PanCode window itself is built from `apps/panterm/`; its [README](https://github.com/panmorphic/pancode/blob/main/apps/panterm/README.md) covers patches and builds.
