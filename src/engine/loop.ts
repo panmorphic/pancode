@@ -699,11 +699,14 @@ async function executeToolCalls(
 	signal: AbortSignal,
 	emit: Emit,
 ): Promise<{ messages: ToolResultMessage[]; terminate: boolean }> {
-	const mutatingFlags = toolCalls.map((call) => isMutatingToolCall(call.name, call.arguments));
+	const tools = toolCalls.map((call) => context.tools?.find((tool) => tool.name === call.name));
+	const mutatingFlags = toolCalls.map((call, index) =>
+		isMutatingToolCall(call.name, call.arguments, tools[index]?.declaredReadOnly),
+	);
 	const sequential =
 		config.toolExecution === "sequential" ||
 		mutatingFlags.some(Boolean) ||
-		toolCalls.some((call) => context.tools?.find((tool) => tool.name === call.name)?.executionMode === "sequential");
+		tools.some((tool) => tool?.executionMode === "sequential");
 	return sequential
 		? executeSequentially(context, message, toolCalls, mutatingFlags, config, signal, emit)
 		: executeInParallel(context, message, toolCalls, config, signal, emit);

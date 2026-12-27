@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Shared per-response mutation hold (items 241, 249, 303, 342): once one mutating tool call fails in an assistant
- * response, later mutating calls in the same response are held instead of compounding damage. Reads, pure check
- * commands (item 303), structured refusals that changed nothing (`details.refusal.kind`, item 342), and hook blocks
- * do not arm or trigger the hold.
+ * response, later mutating calls in the same response are held instead of compounding damage. Reads, extension tools
+ * whose manifest declares `readOnly: true`, pure check commands (item 303), structured refusals that changed nothing
+ * (`details.refusal.kind`, item 342), and hook blocks do not arm or trigger the hold.
  *
  * Shared by the native agent loop (`./loop.ts`) and the Claude SDK worker runtime/bridge (`./claude/sdk-runtime.ts`,
  * `./claude/pancode-tool-bridge.ts`). Copilot SDK parks every declared tool back into `loop.ts`.
@@ -37,14 +37,21 @@ function bashCommandMutates(command: unknown): boolean {
  * ledger/tasks/finish, and steer cancel return false so they still run after an earlier failed change in the same
  * response.
  */
-export function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean {
+export function isMutatingToolCall(
+	toolName: string,
+	rawArgs: unknown,
+	declaredReadOnly?: (tool: string) => boolean,
+): boolean {
 	const { toolName: name, args } = effectiveToolCall(toolName, rawArgs);
 	if (name === ToolNames.Gateway) {
 		return (
 			args?.op === "chain" &&
 			Array.isArray(args.steps) &&
 			args.steps.some(
-				(step) => isRecord(step) && typeof step.capability === "string" && isMutatingToolCall(step.capability, step.args),
+				(step) =>
+					isRecord(step) &&
+					typeof step.capability === "string" &&
+					isMutatingToolCall(step.capability, step.args, declaredReadOnly),
 			)
 		);
 	}
@@ -53,7 +60,7 @@ export function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean 
 		const fields = checkGitFields(args ?? {});
 		return fields.ok && !isGitInspectOp(fields.op);
 	}
-	if (name === ToolNames.Verify) return false;
+	if (name === ToolNames.Verify || declaredReadOnly?.(name) === true) return false;
 	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
 	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
 	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.
