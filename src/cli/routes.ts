@@ -55,12 +55,11 @@ import {
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import type { FlagDeclarations } from "./lib/help.js";
-import { leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
+import { helpRequested, leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
-import { leaves as routesLeaves } from "./specs/routes.js";
+import { leaves as routesLeaves, spec as routesSpec } from "./specs/routes.js";
 import { column, displayWidth, terminalColumns } from "./text-layout.js";
 
 const HELP = `pancode routes
@@ -70,10 +69,10 @@ Inspect and edit model-role routes across user, project, and local scopes.
 Usage:
   pancode routes [--json]
   pancode routes --why <role> [--json]
-  pancode ${leafUsage(routesLeaves, "routes set")}
-  pancode ${leafUsage(routesLeaves, "routes clear")}
-  pancode ${leafUsage(routesLeaves, "routes use")}
-  pancode ${leafUsage(routesLeaves, "routes plan")}
+  pancode ${leafSpec(routesLeaves, "routes set").usage}
+  pancode ${leafSpec(routesLeaves, "routes clear").usage}
+  pancode ${leafSpec(routesLeaves, "routes use").usage}
+  pancode ${leafSpec(routesLeaves, "routes plan").usage}
 
 Scopes:
   user      ~/.config/pancode/settings.yaml (default)
@@ -81,18 +80,8 @@ Scopes:
   project   .pancode/settings.yaml (shared with the repository)
 `;
 
-const SCOPE_FLAGS = {
-	json: { kind: "boolean" },
-	help: { kind: "boolean", short: "h" },
-	scope: { kind: "value" },
-} as const satisfies FlagDeclarations;
-
-const SCOPE_MAP: Readonly<Record<string, WritableRouteScope>> = {
-	user: "user",
-	local: "project.local",
-	"project.local": "project.local",
-	project: "project",
-};
+const settingScope = (scope: "user" | "project" | "local" = "user"): WritableRouteScope =>
+	scope === "local" ? "project.local" : scope;
 
 const displayScope = (scope: WritableRouteScope): "user" | "project" | "local" =>
 	scope === "project.local" ? "local" : scope === "project" ? "project" : "user";
@@ -228,38 +217,6 @@ function formatPlanOutput(plan: RoutePlan): string {
 		: `${lines.join("\n")}\n`;
 }
 
-function parseScoped<const D extends FlagDeclarations>(
-	path: ReadonlyArray<string>,
-	args: ReadonlyArray<string>,
-	extra: D,
-) {
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return { ok: false as const, code: EXIT_CODES.success };
-	}
-	const parsed = parseCommandFlags(args, { ...SCOPE_FLAGS, ...extra });
-	if (!parsed.ok)
-		return {
-			ok: false as const,
-			code: fail(path, parsed.slug, parsed.message, args.includes("--json"), EXIT_CODES.notStarted),
-		};
-	const json = parsed.flags.json === true;
-	const rawScope = parsed.flags.scope as string | undefined;
-	const scope = rawScope === undefined ? "user" : SCOPE_MAP[rawScope];
-	if (scope === undefined)
-		return {
-			ok: false as const,
-			code: fail(path, "usage", "--scope takes user, project, or local", json, EXIT_CODES.notStarted),
-		};
-	return {
-		ok: true as const,
-		json,
-		scope,
-		flags: parsed.flags as Record<string, unknown>,
-		positional: parsed.positional,
-	};
-}
-
 const KNOWN_STATIC_ROUTE_KEYS: ReadonlyArray<string> = [
 	"main",
 	"side",
@@ -286,38 +243,27 @@ function unknownRouteKeyWarning(
 
 function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<string>, cwd: string): number {
 	const path = ["routes", sub];
-	const parsed = parseScoped(
-		path,
-		args,
-		sub === "set" ? { host: { kind: "value", repeatable: true }, order: { kind: "value" } } : {},
-	);
-	if (!parsed.ok) return parsed.code;
-	const { json, scope, flags, positional } = parsed;
+	const command = readCommand(leafSpec(routesLeaves, `routes ${sub}`), args, HELP);
+	if (typeof command === "number") return command;
+	const { flags, positional } = command;
+	const json = flags.json === true;
+	const scope = settingScope(flags.scope);
+	const [name, ...targets] = positional;
 	let key: string;
 	let value: RouteEntryValue | null;
 	let payload: Record<string, unknown>;
 	let summary: string;
 
 	if (sub === "set") {
-		const order = flags.order as string | undefined;
-		if (order !== undefined && order !== "listed" && order !== "measured")
-			return fail(path, "usage", "--order takes listed or measured", json, EXIT_CODES.notStarted);
-		const hosts = ((flags.host as string[] | undefined) ?? []).flatMap((v) =>
+		const order = "order" in flags ? flags.order : undefined;
+		const hosts = (("host" in flags ? flags.host : undefined) ?? []).flatMap((v) =>
 			v
 				.split(",")
 				.map((s) => s.trim())
 				.filter(Boolean),
 		);
-		const [role, ...targets] = positional;
-		if (!role || (targets.length === 0 && hosts.length === 0))
-			return fail(
-				path,
-				"usage",
-				"usage: pancode routes set <role> <target>... [--host <h>...] [--order listed|measured] [--scope user|project|local]",
-				json,
-				EXIT_CODES.notStarted,
-			);
-		key = role;
+		if (targets.length === 0 && hosts.length === 0) return command.usageError("name a <target> or a --host");
+		key = name;
 		value =
 			hosts.length === 0 && (order === undefined || order === "listed")
 				? targets.length === 1
@@ -328,31 +274,14 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 						...(hosts.length === 1 ? { host: hosts[0] as string } : hosts.length > 1 ? { host: hosts } : {}),
 						...(order !== undefined ? { order } : {}),
 					};
-		payload = { role, value, scope: displayScope(scope) };
-		summary = `Saved routes.${role} (${displayScope(scope)}).`;
+		payload = { role: name, value, scope: displayScope(scope) };
+		summary = `Saved routes.${name} (${displayScope(scope)}).`;
 	} else if (sub === "clear") {
-		if (positional.length !== 1)
-			return fail(
-				path,
-				"usage",
-				"usage: pancode routes clear <role> [--scope user|project|local]",
-				json,
-				EXIT_CODES.notStarted,
-			);
-		key = positional[0] as string;
+		key = name;
 		value = null;
 		payload = { role: key, cleared: true, scope: displayScope(scope) };
 		summary = `Cleared routes.${key} (${displayScope(scope)}).`;
 	} else {
-		if (positional.length !== 1)
-			return fail(
-				path,
-				"usage",
-				"usage: pancode routes use <set> [--scope user|project|local]",
-				json,
-				EXIT_CODES.notStarted,
-			);
-		const name = positional[0] as string;
 		try {
 			const defined = Object.keys(readStrictLayeredSettings(cwd).settings.routeSets ?? {});
 			if (!defined.includes(name))
@@ -400,12 +329,10 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 
 async function runPlan(args: ReadonlyArray<string>, cwd: string): Promise<number> {
 	const path = ["routes", "plan"];
-	const parsed = parseScoped(path, args, { apply: { kind: "boolean" } });
-	if (!parsed.ok) return parsed.code;
-	const { json, scope, flags, positional } = parsed;
-	if (positional.length > 0)
-		return fail(path, "usage", `unexpected argument: ${positional[0]}`, json, EXIT_CODES.notStarted);
-	const apply = flags.apply === true;
+	const command = readCommand(leafSpec(routesLeaves, "routes plan"), args, HELP);
+	if (typeof command === "number") return command;
+	const { apply = false, json = false } = command.flags;
+	const scope = settingScope(command.flags.scope);
 	return withRouteEnv(cwd, path, json, (env) => {
 		const registry = getRuntimeRegistry();
 		const plan = planWithInferredMain(env.settings, (main) =>
@@ -464,26 +391,13 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 	const first = args[0];
 	if (first === "set" || first === "clear" || first === "use") return runWriteSubcommand(first, args.slice(1), cwd);
 	if (first === "plan") return runPlan(args.slice(1), cwd);
-	if (args.includes("--help") || args.includes("-h")) {
-		process.stdout.write(HELP);
-		return EXIT_CODES.success;
+	if (first !== undefined && !first.startsWith("-") && !helpRequested(args)) {
+		const message = `unknown routes subcommand: ${first}`;
+		return fail(["routes"], "unknown_command", message, args.includes("--json"), EXIT_CODES.notStarted);
 	}
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-		help: { kind: "boolean", short: "h" },
-		why: { kind: "value" },
-	});
-	if (!parsed.ok) return fail(["routes"], parsed.slug, parsed.message, args.includes("--json"), EXIT_CODES.notStarted);
-	const json = parsed.flags.json === true;
-	if (parsed.positional.length > 0)
-		return fail(
-			["routes"],
-			"unknown_command",
-			`unknown routes subcommand: ${parsed.positional[0]}`,
-			json,
-			EXIT_CODES.notStarted,
-		);
-	const whyRole = parsed.flags.why;
+	const command = readCommand(routesSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { json = false, why: whyRole } = command.flags;
 	return withRouteEnv(
 		cwd,
 		["routes"],

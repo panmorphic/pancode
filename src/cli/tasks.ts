@@ -11,25 +11,13 @@ import {
 	type UserTasksStore,
 	UserTasksStoreError,
 } from "../domains/user-tasks/store.js";
-import { parseCommandFlags } from "./lib/flags.js";
-import type { FlagDeclarations } from "./lib/help.js";
-import { helpRequested, leafUsage } from "./lib/help.js";
+import { readCommand } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
-import { CliUsageError } from "./lib/usage-error.js";
 import { leaves as tasksLeaves, spec as tasksSpec } from "./specs/tasks.js";
 
-const USAGE = `Usage:
-  pancode ${tasksSpec.usage}
-  pancode ${leafUsage(tasksLeaves, "tasks add")}
-  pancode ${leafUsage(tasksLeaves, "tasks edit")}
-  pancode ${leafUsage(tasksLeaves, "tasks reorder")}
-  pancode ${leafUsage(tasksLeaves, "tasks hand")}
-  pancode ${leafUsage(tasksLeaves, "tasks block")}
-  pancode ${leafUsage(tasksLeaves, "tasks unblock")}
-  pancode ${leafUsage(tasksLeaves, "tasks done")}
-`;
+const HELP = `Usage:
+${[tasksSpec, ...tasksLeaves.filter((leaf) => leaf.path[1] !== "list")].map((each) => `  pancode ${each.usage}`).join("\n")}
 
-const HELP = `${USAGE}
 list hides done and dropped tasks by default; pass --all to include them.
 --expect and --verify are repeatable. Check ids must be declared in package.json or .pancode/verifiers.yaml.
 edit changes only what it names: text or --title retitles, --expect and --verify replace the whole acceptance,
@@ -50,44 +38,12 @@ function taskLine(task: UserTask): string {
 	return `${task.id}  ${task.status}  ${task.title}${links.length > 0 ? `  (${links.join(", ")})` : ""}${reason}`;
 }
 
-const VERBS = new Set(["add", "list", "edit", "reorder", "hand", "block", "unblock", "done", "remove"]);
+/** A caller's mistake the declarations cannot say: exit 2, nothing written. */
+class TaskUsageError extends Error {}
 
-const JSON_FLAG = { json: { kind: "boolean" } } as const satisfies FlagDeclarations;
-
-function unexpected(path: ReadonlyArray<string>, arg: string): CliUsageError {
-	return arg.startsWith("-")
-		? new CliUsageError(path, "unknown_flag", `unknown flag: ${arg}`)
-		: new CliUsageError(path, "usage", `unexpected argument: ${arg}`);
-}
-
-/**
- * One verb's arguments: declared flags anywhere, everything after `--` is text.
- * `--json` is declared on every leaf so `runTasksCommand` can read it before the
- * walk while a value flag right before `--json` still reads as missing its value.
- */
-function parseTaskFlags<const D extends FlagDeclarations>(
-	path: ReadonlyArray<string>,
-	rest: ReadonlyArray<string>,
-	declarations: D,
-) {
-	const parsed = parseCommandFlags(rest, declarations);
-	if (!parsed.ok) throw new CliUsageError(path, parsed.slug, parsed.message);
-	for (const [name, value] of Object.entries(parsed.flags)) {
-		if (value === "" || (Array.isArray(value) && value.some((item) => item === ""))) {
-			throw new CliUsageError(path, "usage", `--${name} requires a value`);
-		}
-	}
-	return parsed;
-}
-
-/** The uN an edit or reorder names; a malformed id is a usage error, not a lookup. */
-function requireTaskId(action: string, token: string | undefined, flag?: string): string {
-	const path = ["tasks", action];
-	if (token === undefined) throw new CliUsageError(path, "usage", `tasks ${action} requires a task id (uN)`);
-	if (flag === undefined && token.startsWith("-")) throw unexpected(path, token);
-	if (!TASK_ID.test(token)) {
-		throw new CliUsageError(path, "usage", `${flag ?? `tasks ${action}`} requires a task id (uN), not ${token}`);
-	}
+/** The uN a verb or a flag names; a malformed id is a usage error, not a lookup. */
+function taskId(token: string): string {
+	if (!TASK_ID.test(token)) throw new TaskUsageError(`expected a task id (uN), got '${token}'`);
 	return token;
 }
 
@@ -101,222 +57,52 @@ function printTasks(tasks: ReadonlyArray<UserTask>, json: boolean): void {
 	else for (const task of tasks) console.log(taskLine(task));
 }
 
-/**
- * `--expect`/`--verify` the project cannot honor (an unknown check id, a bad timeout or path) is a usage error,
- * exit 2; a check catalog that cannot be read or parsed stays an `io` failure, exit 1.
- */
-function taskAcceptance(
-	path: ReadonlyArray<string>,
-	expected: string[],
-	verify: string[],
-): ReturnType<typeof acceptanceFromTaskFlags> {
-	try {
-		return acceptanceFromTaskFlags(process.cwd(), expected, verify);
-	} catch (error) {
-		if (error instanceof TaskAcceptanceError) throw new CliUsageError(path, "usage", error.message);
-		throw error;
-	}
-}
-
 function isClosedTask(task: UserTask): boolean {
 	return task.status === "done" || task.status === "dropped";
 }
 
-function runList(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
-	const path = ["tasks", "list"];
-	if (rest.includes("--")) throw unexpected(path, "--");
-	const { flags, positional } = parseTaskFlags(path, rest, { ...JSON_FLAG, all: { kind: "boolean" } });
-	const [extra] = positional;
-	if (extra !== undefined) throw unexpected(path, extra);
-	const all = flags.all === true;
-	const tasks = store.snapshot();
+function printList(tasks: ReadonlyArray<UserTask>, all: boolean, json: boolean): void {
 	const visible = all ? tasks : tasks.filter((task) => !isClosedTask(task));
-	if (json) {
-		console.log(JSON.stringify(visible, null, 2));
-		return;
-	}
-	if (visible.length === 0) {
-		console.log(
-			tasks.length === 0
-				? "no operator tasks in this project; add one: pancode tasks add <text>"
-				: `no active operator tasks (${tasks.length} done/dropped hidden; pass --all to show them)`,
-		);
-		return;
-	}
-	for (const task of visible) console.log(taskLine(task));
+	if (json || visible.length > 0 || tasks.length === 0) printTasks(visible, json);
+	else console.log(`no active operator tasks (${tasks.length} done/dropped hidden; pass --all to show them)`);
 }
 
-function runAdd(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
-	const path = ["tasks", "add"];
-	const { flags, positional } = parseTaskFlags(path, rest, {
-		...JSON_FLAG,
-		note: { kind: "value" },
-		expect: { kind: "value", repeatable: true },
-		verify: { kind: "value", repeatable: true },
-	});
-	const text = positional.join(" ");
-	if (text.trim().length === 0) throw new CliUsageError(path, "usage", "tasks add requires the task text");
-	const acceptance = taskAcceptance(path, flags.expect ?? [], flags.verify ?? []);
-	const task = store.add(text, flags.note, acceptance);
-	if (json) console.log(JSON.stringify(jsonDocument({ task })));
-	else console.log(`logged operator task ${task.id}: ${task.title}`);
-}
-
-function editPatch(
-	flags: {
-		title?: string;
-		note?: string;
-		"clear-note"?: boolean;
-		expect?: string[];
-		verify?: string[];
-		"clear-acceptance"?: boolean;
-	},
-	positional: ReadonlyArray<string>,
-): UserTaskEdit {
-	const path = ["tasks", "edit"];
-	const words = positional.slice(1);
-	const titleFlag = flags.title;
-	const note = flags.note;
-	const clearNote = flags["clear-note"] === true;
-	const expected = flags.expect ?? [];
-	const verify = flags.verify ?? [];
-	const clearAcceptance = flags["clear-acceptance"] === true;
-	if (words.length > 0 && titleFlag !== undefined) {
-		throw new CliUsageError(path, "flag_conflict", "give the new title as text or with --title, not both");
-	}
-	if (note !== undefined && clearNote) {
-		throw new CliUsageError(path, "flag_conflict", "--note and --clear-note are exclusive");
-	}
-	if ((expected.length > 0 || verify.length > 0) && clearAcceptance) {
-		throw new CliUsageError(path, "flag_conflict", "--expect and --verify are exclusive with --clear-acceptance");
-	}
-	const title = words.length > 0 ? words.join(" ") : titleFlag;
-	const acceptance = clearAcceptance ? null : taskAcceptance(path, expected, verify);
-	return {
+function editPatch({ flags, positional: [, ...words] }: TaskCommand<"edit">): UserTaskEdit {
+	const { title = words.length > 0 ? words.join(" ") : undefined, note, expect = [], verify = [] } = flags;
+	const acceptance = flags["clear-acceptance"] ? null : acceptanceFromTaskFlags(process.cwd(), expect, verify);
+	const patch = {
 		...(title !== undefined ? { title } : {}),
-		...(note !== undefined ? { note } : clearNote ? { note: null } : {}),
+		...(note !== undefined ? { note } : flags["clear-note"] ? { note: null } : {}),
 		...(acceptance !== undefined ? { acceptance } : {}),
 	};
-}
-
-function runEdit(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
-	const path = ["tasks", "edit"];
-	const { flags, positional } = parseTaskFlags(path, rest, {
-		...JSON_FLAG,
-		title: { kind: "value" },
-		note: { kind: "value" },
-		expect: { kind: "value", repeatable: true },
-		verify: { kind: "value", repeatable: true },
-		"clear-note": { kind: "boolean" },
-		"clear-acceptance": { kind: "boolean" },
-	});
-	const id = requireTaskId("edit", positional[0]);
-	const patch = editPatch(flags, positional);
 	if (Object.keys(patch).length === 0) {
-		throw new CliUsageError(
-			path,
-			"usage",
-			"tasks edit requires a change: --title, --note, --clear-note, --expect, --verify or --clear-acceptance",
-		);
+		throw new TaskUsageError("name a change: --title, --note, --clear-note, --expect, --verify or --clear-acceptance");
 	}
-	printTask(store.edit(id, patch), json);
+	return patch;
 }
 
-function reorderPlacement(flags: {
-	before?: string;
-	after?: string;
-	top?: boolean;
-	bottom?: boolean;
-}): UserTaskPlacement {
-	const path = ["tasks", "reorder"];
-	const { before, after } = flags;
-	const chosen = [
-		...(before !== undefined ? ["--before"] : []),
-		...(after !== undefined ? ["--after"] : []),
-		...(flags.top === true ? ["--top"] : []),
-		...(flags.bottom === true ? ["--bottom"] : []),
-	];
-	if (chosen.length > 1) {
-		throw new CliUsageError(path, "flag_conflict", "choose one of --before, --after, --top or --bottom");
-	}
-	if (before !== undefined) return { before: requireTaskId("reorder", before, "--before") };
-	if (after !== undefined) return { after: requireTaskId("reorder", after, "--after") };
-	if (chosen[0] === "--top") return { position: "top" };
-	if (chosen[0] === "--bottom") return { position: "bottom" };
-	throw new CliUsageError(path, "usage", "tasks reorder requires --before <uM>, --after <uM>, --top or --bottom");
-}
-
-function runReorder(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
-	const path = ["tasks", "reorder"];
-	const { flags, positional } = parseTaskFlags(path, rest, {
-		...JSON_FLAG,
-		before: { kind: "value" },
-		after: { kind: "value" },
-		top: { kind: "boolean" },
-		bottom: { kind: "boolean" },
-	});
-	const [token, extra] = positional;
-	const id = requireTaskId("reorder", token);
-	if (extra !== undefined) throw unexpected(path, extra);
-	printTasks(store.reorder(id, reorderPlacement(flags)), json);
+function placement({ before, after, top }: TaskCommand<"reorder">["flags"]): UserTaskPlacement {
+	if (before !== undefined) return { before: taskId(before) };
+	if (after !== undefined) return { after: taskId(after) };
+	return { position: top ? "top" : "bottom" };
 }
 
 /** The session a hand names. */
-function sessionFlag(path: ReadonlyArray<string>, raw: string | undefined): string | undefined {
+function handSession(raw: string | undefined): string | undefined {
 	if (raw === undefined) return undefined;
 	const session = raw.trim();
 	if (session.length === 0 || /\s/u.test(session)) {
-		throw new CliUsageError(path, "usage", "--session requires a session id without whitespace");
+		throw new TaskUsageError("--session requires a session id without whitespace");
 	}
 	assertHandTarget(process.cwd(), session);
 	return session;
 }
 
-function runBlock(store: UserTasksStore, rest: ReadonlyArray<string>, json: boolean): void {
-	const path = ["tasks", "block"];
-	const { positional } = parseTaskFlags(path, rest, JSON_FLAG);
-	const id = requireTaskId("block", positional[0]);
-	const reason = positional.slice(1).join(" ").trim();
-	if (reason.length === 0) throw new CliUsageError(path, "usage", "tasks block requires a reason");
-	printTask(store.block(id, reason), json);
-}
-
-function runIdVerb(
-	store: UserTasksStore,
-	action: "hand" | "unblock" | "done" | "remove",
-	rest: ReadonlyArray<string>,
-	json: boolean,
-): void {
-	const path = ["tasks", action];
-	// These verbs take no text, so `--` is an extra argument here, not a separator.
-	if (rest.includes("--")) throw unexpected(path, "--");
-	let positional: string[];
-	let rawSession: string | undefined;
-	if (action === "hand") {
-		const parsed = parseTaskFlags(path, rest, { ...JSON_FLAG, session: { kind: "value" } });
-		positional = parsed.positional;
-		rawSession = parsed.flags.session;
-	} else {
-		const parsed = parseTaskFlags(path, rest, JSON_FLAG);
-		positional = parsed.positional;
-	}
-	const [token, extra] = positional;
-	// Only hand and unblock check the id's shape; done and remove leave an unknown id to the store (not_found, exit 1).
-	if (token === undefined) throw new CliUsageError(path, "usage", `tasks ${action} requires a task id (uN)`);
-	if (token.startsWith("-")) throw unexpected(path, token);
-	const id = action === "hand" || action === "unblock" ? requireTaskId(action, token) : token;
-	if (extra !== undefined) throw unexpected(path, extra);
-	const session = sessionFlag(path, rawSession);
-	const task =
-		action === "remove"
-			? store.drop(id)
-			: action === "done"
-				? store.done(id)
-				: action === "unblock"
-					? store.unblock(id)
-					: store.hand(id, session);
-	printTask(task, json);
-	if (action !== "hand") return;
+function hand(store: UserTasksStore, { flags, positional: [token] }: TaskCommand<"hand">): void {
+	const id = taskId(token);
+	const session = handSession(flags.session);
+	const task = store.hand(id, session);
+	printTask(task, flags.json === true);
 	console.error(
 		session === undefined
 			? "CLI hand records the inbox state only; it does not start a session or submit the interactive /tasks hand turn. " +
@@ -328,55 +114,56 @@ function runIdVerb(
 	);
 }
 
-/** Usage errors and refused store changes exit 2; a missing task or an unreadable store exits 1. */
+/** Usage errors and refused store changes exit 2; a missing task, an unreadable store or check catalog exits 1. */
 function reportFailure(error: unknown, path: ReadonlyArray<string>, json: boolean): number {
 	const message = error instanceof Error ? error.message : String(error);
-	if (error instanceof CliUsageError) {
-		writeCliFailure({ path: error.path, slug: error.slug, message, json });
-		return 2;
-	}
-	if (error instanceof UserTasksStoreError && (error.code === "invalid_state" || error.code === "validation")) {
-		writeCliFailure({ path, slug: "usage", message, json });
-		return 2;
-	}
-	const slug = error instanceof UserTasksStoreError && error.code === "not_found" ? "not_found" : "io";
-	writeCliFailure({ path, slug, message, json });
-	return 1;
+	const code = error instanceof UserTasksStoreError ? error.code : null;
+	const refused = error instanceof TaskUsageError || error instanceof TaskAcceptanceError;
+	const usage = refused || code === "invalid_state" || code === "validation";
+	writeCliFailure({ path, slug: usage ? "usage" : code === "not_found" ? "not_found" : "io", message, json });
+	return usage ? 2 : 1;
 }
 
-export function runTasksCommand(argv: string[]): number {
-	// `--json` is a flag of every leaf, not task text, unless it follows "--".
-	// It stays in the argv so a value flag right before it still reads as missing
-	// its value; each leaf declares it where a flag may stand.
-	const end = argv.indexOf("--");
-	const options = end === -1 ? argv : argv.slice(0, end);
-	const json = options.includes("--json");
-	let verbAt = 0;
-	while (argv[verbAt] === "--json") verbAt++;
-	const args = argv.slice(verbAt);
-	const implicitList = args.length === 0 || args[0] === "--all";
-	const action = implicitList ? "list" : (args[0] ?? "list");
-	const rest = implicitList ? args : args.slice(1);
-	const path = ["tasks", ...(VERBS.has(action) ? [action] : [])];
+type Verb = (typeof tasksLeaves)[number]["path"][1];
+type TaskLeaf<V extends Verb> = Extract<(typeof tasksLeaves)[number], { readonly path: readonly ["tasks", V] }>;
+type TaskCommand<V extends Verb> = Exclude<ReturnType<typeof readCommand<TaskLeaf<V>>>, number>;
+
+/** What each verb does with its arguments once they are read. Without `hand` and `unblock` an odd id is not found. */
+const VERBS: { readonly [V in Verb]: (store: UserTasksStore, command: TaskCommand<V>, json: boolean) => void } = {
+	list: (store, { flags }, json) => printList(store.snapshot(), flags.all === true, json),
+	add: (store, { flags, positional }, json) => {
+		const acceptance = acceptanceFromTaskFlags(process.cwd(), flags.expect ?? [], flags.verify ?? []);
+		const task = store.add(positional.join(" "), flags.note, acceptance);
+		if (json) console.log(JSON.stringify(jsonDocument({ task })));
+		else console.log(`logged operator task ${task.id}: ${task.title}`);
+	},
+	edit: (store, command, json) => printTask(store.edit(taskId(command.positional[0]), editPatch(command)), json),
+	reorder: (store, { flags, positional: [id] }, json) => printTasks(store.reorder(taskId(id), placement(flags)), json),
+	block: (store, { positional: [id, ...reason] }, json) => printTask(store.block(taskId(id), reason.join(" ")), json),
+	unblock: (store, { positional: [id] }, json) => printTask(store.unblock(taskId(id)), json),
+	done: (store, { positional: [id] }, json) => printTask(store.done(id), json),
+	remove: (store, { positional: [id] }, json) => printTask(store.drop(id), json),
+	hand,
+};
+
+function runVerb<V extends Verb>(spec: TaskLeaf<V>, args: ReadonlyArray<string>): number {
+	const command = readCommand(spec, args, `${HELP}\n`);
+	if (typeof command === "number") return command;
+	const json = args.includes("--json");
 	try {
-		if (helpRequested(argv)) {
-			console.log(HELP);
-			return 0;
-		}
-		const store = createUserTasksStore({ cwd: process.cwd() });
-		if (action === "add") runAdd(store, rest, json);
-		else if (action === "edit") runEdit(store, rest, json);
-		else if (action === "reorder") runReorder(store, rest, json);
-		else if (action === "block") runBlock(store, rest, json);
-		else if (action === "list") runList(store, rest, json);
-		else if (action === "hand" || action === "unblock" || action === "done" || action === "remove")
-			runIdVerb(store, action, rest, json);
-		else
-			throw action.startsWith("-")
-				? new CliUsageError(path, "unknown_flag", `unknown flag: ${action}`)
-				: new CliUsageError(path, "unknown_command", `unknown tasks command: ${action}`);
+		VERBS[spec.path[1] as V](createUserTasksStore({ cwd: process.cwd() }), command as TaskCommand<V>, json);
 		return 0;
 	} catch (error) {
-		return reportFailure(error, path, json);
+		return reportFailure(error, spec.path, json);
 	}
+}
+
+/** Without a verb `tasks` lists. */
+export function runTasksCommand(argv: string[]): number {
+	const [verb = "list", ...rest] = argv[0]?.startsWith("-") ? ["list", ...argv] : argv;
+	const spec = tasksLeaves.find((leaf) => leaf.path[1] === verb);
+	if (spec !== undefined) return runVerb(spec, rest);
+	const json = argv.includes("--json");
+	writeCliFailure({ path: ["tasks"], slug: "unknown_command", message: `unknown tasks command: ${verb}`, json });
+	return 2;
 }

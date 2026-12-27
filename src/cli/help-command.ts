@@ -13,7 +13,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { EXIT_CODES } from "../core/exit-codes.js";
-import { parseCommandFlags } from "./lib/flags.js";
+import { readCommand } from "./lib/flags.js";
 import type {
 	CommandEffect,
 	CommandOutput,
@@ -29,6 +29,7 @@ import { commandArguments, positionalName } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { ERROR_SLUGS } from "./lib/slugs.js";
 import { specTree } from "./lib/spec-tree.js";
+import { spec as helpSpec } from "./specs/help.js";
 import { SCHEMA_NAMES } from "./specs/schema.js";
 
 const HELP_PATH = ["help"] as const;
@@ -332,13 +333,6 @@ function runChildHelp(path: ReadonlyArray<string>, extra: ReadonlyArray<string>)
 	return child.status ?? EXIT_CODES.failed;
 }
 
-const HELP_FLAGS = {
-	json: { kind: "boolean" },
-	all: { kind: "boolean" },
-	topics: { kind: "boolean" },
-	help: { kind: "boolean", short: "h" },
-} as const;
-
 /**
  * The leaves `help <words>` means: the command itself with everything under it, or, when its last word is one of the
  * choices the command's own usage lists (`config trust hooks`), that command. Empty for anything else.
@@ -362,27 +356,12 @@ function leavesNamed(manifest: ReadonlyArray<ManifestLeaf>, words: ReadonlyArray
 }
 
 export async function runHelpCommand(args: ReadonlyArray<string>, specs: CommandSpecLoaders): Promise<number> {
-	const parsed = parseCommandFlags(args, HELP_FLAGS);
-	if (!parsed.ok) {
-		writeCliFailure({ path: HELP_PATH, slug: parsed.slug, message: parsed.message, json: args.includes("--json") });
-		return EXIT_CODES.notStarted;
-	}
-	const words = parsed.positional;
-	const json = parsed.flags.json === true;
-	const all = parsed.flags.all === true;
-	const topics = parsed.flags.topics === true;
-	if (parsed.flags.help === true && words.length === 0) {
-		process.stdout.write(HELP);
-		return EXIT_CODES.success;
-	}
-	if (topics && (words.join(" ") !== "run" || json)) {
-		writeCliFailure({ path: HELP_PATH, slug: "usage", message: "--topics applies only to help run", json });
-		return EXIT_CODES.notStarted;
-	}
-	if (all && (json || words.length > 0)) {
-		writeCliFailure({ path: HELP_PATH, slug: "usage", message: "--all applies only to the root help", json });
-		return EXIT_CODES.notStarted;
-	}
+	const command = readCommand(helpSpec, args, HELP);
+	if (typeof command === "number") return command;
+	const { json = false, all = false, topics = false } = command.flags;
+	const words = command.positional;
+	if (topics && words.join(" ") !== "run") return command.usageError("--topics applies only to help run");
+	if (all && words.length > 0) return command.usageError("--all applies only to the root help");
 	const manifest = words.length > 0 || json ? await buildManifest(specs) : [];
 	const key = words.join(" ");
 	const leaves = words.length > 0 ? leavesNamed(manifest, words) : manifest;
