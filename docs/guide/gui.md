@@ -23,7 +23,7 @@ In a source checkout run `pnpm run build` first; without it the command exits 2.
 
 | Command after `pancode gui background` | What it does |
 | --- | --- |
-| `install` | Sets it up and starts it. `--handover` takes it over from another PanCode installation, `--port`, `--listen` and `--tailnet` choose addresses. |
+| `install` | Sets it up and starts it. `--handover` takes it over from another PanCode installation, `--port`, `--listen` and `--tailnet` choose addresses. `--directory` and `--prefix` place its files and launchers elsewhere; give the same `--directory` to the other subcommands. |
 | `status` | JSON with, among others, `status`, `origin`, `ready`, `idle`, `running` and `installed` (versions), `network` and `tailnet`. |
 | `open`, `start`, `stop` | `stop` lasts until the next login or the next `pancode gui`. |
 | `restart` | Loads a newly installed version. `--if-idle` leaves it alone while work is active. |
@@ -82,6 +82,8 @@ The control beside the message box sets this session's level, `Default` or `YOLO
 | Settings | General, Models (connections, and who does what), Safety and limits, Context and memory, Advanced (every other setting, and which layer set it) |
 | Capabilities | Hub, Programs, System (checks and other coding agents), Hosts |
 | Activity | Usage, Metrics & telemetry, Traces, Fleet, Evidence, Arena & Climb, Sessions |
+
+`pancode gui --path <page>` opens one directly: `/sessions`, `/sessions/<id>`, `/hosts`, `/programs`, `/system`, `/hub`, `/usage`, `/metrics`, `/traces`, `/fleet`, `/evidence`, `/contests` (Arena & Climb), `/setup`, `/settings/models`, `/settings/safety`.
 
 Settings are written to your user settings. A project's setting still wins, and the page says so. Settings that matter only in a terminal are not shown.
 

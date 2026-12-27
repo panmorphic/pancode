@@ -13,7 +13,7 @@ An unknown command prints `error: unknown subcommand: <name>` and exits 2. Exit 
 | `pancode arena`, `climb` | Let 2 to 4 models compete on one task, or improve one number round by round. | [Arena and climb](arena-and-climb.md) |
 | `pancode acp` | Serve PanCode to an editor over stdio. | [ACP](../architecture/acp.md) |
 | `pancode gui` | Open the desktop app. | [Desktop app](gui.md) |
-| `pancode session` | `list`, `history`, `show`, `export`, `prompts`, `artifacts`, `rename`, `fork`, `remove`, `compact`, `attach`, `reattach`, `terminate`. | [Context continuity](context-continuity.md) |
+| `pancode session` | List, show, export, rename, fork, compact, remove and attach to sessions. | [Context continuity](context-continuity.md) |
 | `pancode fleet`, `playbook` | Run playbooks; inspect, wait on, verify, land or cancel runs; manage SSH hosts. | [Fleet dispatch](fleet-dispatch.md) |
 | `pancode evidence`, `telemetry` | Read the sealed evidence, calls, cost and health of sessions and runs. | [Telemetry](../architecture/telemetry.md) |
 | `pancode usage` | Tokens and spend across sessions, 30 days by default. | [Telemetry](../architecture/telemetry.md) |
@@ -34,9 +34,59 @@ An unknown command prints `error: unknown subcommand: <name>` and exits 2. Exit 
 | `pancode analytics` | Inspect or opt in to product analytics, off by default. | |
 | `pancode schema <name>` | Print a published JSON schema: `run-result`, `run-events`, `task`, `help`, `fleet-result`. | |
 
+### Operator tasks with pancode tasks
+
+Your own task list for this project, shared with `/tasks` in a session. Tasks have ids such as `u3`.
+
+```bash
+pancode tasks                      # open tasks; --all adds done and dropped ones
+pancode tasks add "Fix the flaky login test" --note "see CI" --expect tests/login.test.ts --verify test:5m
+pancode tasks edit u3 --title "New title" --clear-note      # --clear-acceptance drops --expect and --verify
+pancode tasks reorder u3 --before u1                        # or --after, --top, --bottom
+pancode tasks hand u3 --session <id>                        # give it to a session
+pancode tasks block u3 "waiting for access"                 # then unblock, done, remove
+```
+
+`--expect <path>` names a file the task must produce and `--verify <checkId[:duration]>` a check from `package.json` or `.pancode/verifiers.yaml`; both may repeat. Every verb takes `--json`.
+
+### Subcommands: pancode store locks, telemetry health, session history and the others
+
+`pancode <command> <subcommand> --help` prints the flags of each.
+
+| Command | Subcommands |
+| --- | --- |
+| `pancode agents` | `list`, `validate` |
+| `pancode analytics` | `off`, `on`, `preview`, `status` |
+| `pancode archive` | `export`, `import`, `inspect` |
+| `pancode arena` | `list`, `resume`, `show`, `standings`, `vote` |
+| `pancode auth` | `list`, `login`, `logout`, `status` |
+| `pancode claims` | `compact`, `export`, `import`, `show` |
+| `pancode climb` | `list`, `resume`, `show` |
+| `pancode config` | `export`, `get`, `import`, `inspect`, `set`, `trust`, `unset` |
+| `pancode connections` | `convert`, `remove`, `rename`, `use` |
+| `pancode context` | `index`, `init`, `map`, `refresh`, `reset`, `wiki`, `working-set` |
+| `pancode evidence` | `inspect`, `list` |
+| `pancode extensions` | `discover`, `init`, `run`, `services`, `test`, `validate` |
+| `pancode fleet` | `admission`, `cancel`, `capacity`, `code-steps`, `decisions`, `events`, `hosts`, `hosts add`, `hosts discover`, `hosts install`, `hosts list`, `hosts programs install`, `hosts remove`, `hosts setup`, `hosts test`, `land`, `list`, `run`, `status`, `stop`, `transfer`, `verify`, `view`, `wait` |
+| `pancode hub` | `components`, `disable`, `drift`, `enable`, `import`, `inspect`, `install`, `inventory`, `list`, `package`, `push`, `refresh`, `register`, `remote confirm`, `remove`, `search`, `status`, `sync`, `update`, `validate` |
+| `pancode mcp` | `add`, `list`, `login`, `logout`, `remove`, `test`, `trust`, `untrust` |
+| `pancode memory` | `approve`, `consolidate`, `forget`, `list`, `log`, `promote`, `propose`, `reject`, `scratchpad clear`, `scratchpad export`, `scratchpad list`, `undo` |
+| `pancode playbook` | `commands`, `commands init`, `graph`, `list`, `new`, `validate` |
+| `pancode programs` | `install`, `list`, `remove`, `status` |
+| `pancode report` | `forget`, `security`, `selftest`, `send`, `show`, `status`, `sweep` |
+| `pancode routes` | `clear`, `plan`, `set`, `use` |
+| `pancode semantic` | `configure`, `inbox`, `inbox add`, `inbox list`, `inbox preview`, `inbox remove`, `qualify`, `reembed`, `refresh`, `search`, `status` |
+| `pancode session` | `artifacts`, `attach`, `compact`, `export`, `fork`, `history`, `inspect`, `list`, `prompts`, `reattach`, `remove`, `rename`, `show`, `start`, `terminate` |
+| `pancode store` | `adopt`, `get`, `history`, `list`, `locks`, `locks break`, `login`, `logout`, `put`, `reclaim`, `remove`, `remove-tag`, `stat`, `tags`, `usage`, `verify`, `where` |
+| `pancode systemone` | `check`, `off`, `status`, `use` |
+| `pancode telemetry` | `cache`, `calls`, `consent`, `cost`, `doctor`, `explain`, `health`, `import`, `insights`, `inspect`, `prune`, `quota`, `runs`, `share`, `surfaces`, `timeline`, `tokens`, `verify`, `why-stopped` |
+| `pancode verifiers` | `add`, `author`, `baseline`, `discover`, `dry-run`, `edit`, `inspect`, `remove`, `rename`, `validate` |
+
+`pancode session list` shows sessions that are open now, `session history` the saved ones; `--all-projects` widens `history` beyond this folder. For runs without a terminal, `pancode evidence list` lists the finished ones and `pancode telemetry runs <session>` the worker runs of one session.
+
 ## Launch flags
 
-Flags for an interactive start. They apply to this session and change no saved setting.
+Flags for `pancode` at an interactive start, such as `pancode --model <ref>` or `pancode --resume <id>`. A first prompt is not one of them: use `pancode run`, or type it. The flags apply to this session and change no saved setting.
 
 | Flag | Effect |
 | --- | --- |
@@ -84,19 +134,29 @@ PanCode ignores a project's own configuration until you trust it. Review and app
 | To | Use |
 | --- | --- |
 | Pass the task | text, `@file`, `-` for stdin, `--task-file <json>` (schema: `pancode schema task`), `--cwd <dir>` |
-| Choose the model | `--route`, `--routes`, `--model`, `--thinking`, sampler flags such as `--temperature` |
+| Choose the model | `--route`, `--routes`, `--model`, `--thinking`, `--temperature`, `--top-p`, `--top-k`, `--min-p`, `--presence-penalty`, `--frequency-penalty`, `--repeat-penalty`, `--max-context-tokens`, `--systemone` |
 | Limit what it may do | `--read-only`, `--allow-tools`, `--deny-tools`, `--delegate-tools`, `--no-delegate`, `--sandbox required` |
 | Choose what an ask does | `--autonomy`, `--on-permission deny\|fail`, `--answers <file.yaml>` |
 | Limit time and cost | `--timeout`, `--max-requests`, `--max-tool-calls`, `--max-cost-usd`, `--require-priced` |
 | Get machine output | `--output-format json\|stream-json`, `--output-schema <file>`, `-o <path>`, `--full-usage` |
-| Require a result | `--output <path>`, `--verify "<cmd>"` with `--fail-on-verify`, `--exit-code`, `--fail-on-noop` |
+| Require a result | `--output <path>`, `--verify "<cmd>"` with `--verify-timeout` (300 s by default) and `--fail-on-verify`, `--exit-code`, `--fail-on-noop` |
 | Continue a session | `--resume <id>`, `--continue`, `--fork`, `--name <text>` |
-| Start at most once | `--idempotency-key <key>`, then `--status`, `--result` |
+| Start at most once | `--idempotency-key <key>`, kept 24 hours or `--idempotency-ttl`, then `--status`, `--result` |
 | Look before running | `--dry-run`, with `--show-system-prompt` |
 | Steer while it runs | `--steer-channel <path>`, `--attach` |
 | Run a fleet agent | `--agent <id>` with `--runtime`, `--tool-profile`, `--require`, `--worktree`, `--review`, `--record` |
 
-Rules that surprise:
+### JSON output: pancode run --json is --output-format json
+
+`pancode run` has no `--json`; it exits 2 with `unknown option: --json; use --output-format json (or stream-json)`. `json` prints one `run_end` object, `stream-json` one event per line with `run_end` last.
+
+```bash
+pancode run --output-format json "Count the TODO comments" | jq -r '.outcome, .result.text'
+```
+
+Fields to read: `exitCode`, `outcome` and `outcomeDetail`; `result.text`; `verify.checks`; and under `safety` the actions that did not run (`blockedAttempts`, `guardBlockedAttempts`, `permissionRequestedAttempts`) and those the safety judge allowed (`judgeAllowedAttempts`). `pancode schema run-result` and `pancode schema run-events` print the schemas; [Exit codes and output](exit-codes-and-output.md) explains them.
+
+### Rules of headless runs that surprise
 
 - A headless run uses `yolo` only when `--autonomy yolo` is on the command line, not from settings.
 - An ask that the safety judge does not settle is denied, because nobody is there to answer. Name the actions a job needs in the task.
@@ -128,43 +188,93 @@ Each entry has exactly one of `id`, `header` and `match`, and a `choice` (a labe
 
 ## Interactive slash commands
 
-Type `/` at the start of the composer for the command list, or `/help` for commands and keys. Registry: `src/session-control/slash-commands.ts`.
+Type `/` at the start of the composer for the command list, or `/help` for commands and keys. `[ ]` marks what you may leave out. Registry: `src/session-control/slash-commands.ts`. An unknown command never reaches the model: `/stauts is not a command. Closest: /status (runs /usage). /help lists them all.` Start with `\/` to send text that begins with a slash. Commands over ACP are in [ACP](../architecture/acp.md).
+
+### Session commands: /new, /resume, /rename, /fork, /tree, /rewind, /handoff, /export, /quit, /restart
 
 | Command | What it does |
 | --- | --- |
-| `/help [query]`, `/tour`, `/whatsnew` | Commands and keys; a walk through PanCode; what this release brings. |
-| `/new`, `/resume [id\|prefix\|name]`, `/rename [name]` | Start, reopen or name a session. Alias `/clear` is `/new`. |
-| `/fork [name]`, `/tree` | Branch from an earlier turn into a new session; move within this conversation. |
-| `/rewind` | Restore workspace files from a snapshot. Alias `/undo`. |
-| `/handoff <goal>` | Give this session's working state to a fresh session. |
-| `/cwd [folder]` | Show the folder, or move the conversation to another folder and restart there. |
-| `/export [--prompts] [path]` | Write the transcript as HTML, as Markdown for a `.md` path, or only your prompts. |
-| `/quit`, `/restart [task]` | Leave, or restart into this session. Alias `/exit`. |
-| `/model [pattern]`, `/thinking [level]`, `/routes use <name>` | Choose the model, the thinking level or a route set. |
-| `/usage [tab]` | Quota, credits, tokens, cost, workers and health. Aliases `/cost`, `/status`. |
-| `/context` | The context window; subcommands `board`, `compact`, `recall`, `init`, `refresh`, `reset`, `wiki`. Aliases `/compact` and `/init`. |
-| `/memory`, `/remember <text>`, `/forget <target>` | See, add and remove memory. |
-| `/run <agent> <task>` | Start one worker. Its answer stays out of the conversation unless you add `--share`. |
-| `/fleet` | Running workers; `run <playbook>`, `share [run-id]`, `collectives`. |
-| `/council <task>`, `/poll <n> <question>`, `/oracle <question>` | Ask several read-only agents, count votes, or have one advisor object. |
-| `/arena`, `/climb` | Let models compete, or improve one number. |
-| `/btw <question>`, `/draft <request>` | A side question or several draft answers that stay out of the transcript. |
-| `/preview [text]`, `/template [preset]` | Show the draft as Markdown; build a prompt from sections. |
-| `/loop <every> <task>` | A recurring job; `status`, `pause`, `resume`, `cancel`. |
-| `/tasks`, `/decisions`, `/views [filter]`, `/board [view]` | Tasks, settled decisions, stored evidence and output, and the Board. |
-| `/skill <name> [task]` | Run a skill; `/skill off` clears its tools. |
-| `/hub`, `/extensions`, `/mcp` | Packages, extensions, and MCP servers. |
-| `/settings [area]` | Settings. Aliases `/config` and `/login` open its Models area. |
-| `/trust`, `/reload [target]` | Trust this project's configuration; re-read `settings`, `hub`, `extensions`, `prompts`, `mcp` or `all`. |
-| `/doctor [--deep]`, `/upgrade`, `/report` | Check, update, or report a problem. |
-| `/attach`, `/web`, `/voice` | Let another terminal join, open the session in the browser, dictate. |
-| `/<server>:<prompt>` | Run a prompt of a trusted MCP server. |
+| `/new` | Start a fresh session. A running turn is stopped, and queued messages return to the composer. Alias `/clear`. |
+| `/resume [id\|prefix\|name]` | Open an earlier session. See [Resuming sessions](#resuming-sessions). |
+| `/rename [name]` | Name the session; without a name PanCode proposes one. |
+| `/fork [name]` | Pick an earlier answer and go on from there in a new session. Files stay as they are. |
+| `/tree` | Move to another point of this conversation. |
+| `/rewind` | Restore workspace files from a snapshot. Alias `/undo`. See [Undoing file changes](#undoing-file-changes-with-rewind). |
+| `/handoff <goal>` | Give this session's working state to a fresh session. See [Context continuity](context-continuity.md). |
+| `/export [path]` | Write the transcript as HTML, or as Markdown when the path ends in `.md`. Without a path it goes to `.pancode/exports/`. `--prompts` writes only your own messages. |
+| `/quit` | Leave. Alias `/exit`. |
+| `/restart [text]` | Save, start PanCode again and return to this session; the text becomes its next message. |
 
-An unknown command never reaches the model: `/stauts is not a command. Closest: /status (runs /usage). /help lists them all.` Start with `\/` to send text that begins with a slash. Commands over ACP are in [ACP](../architecture/acp.md).
+### Change the working directory of a running session with /cwd
 
-### Change the model with /model
+`/cwd <folder>` moves the conversation to another folder: PanCode copies the session there and restarts in it, so the project's rules, settings, trust and sandbox are those of the new folder. The folder may be absolute, relative or start with `~`. `/cwd` alone prints the current folder. There is no `/cd`. The old session stays in the old folder.
 
-`/model` or `Alt+M` opens the picker; Enter uses the row for this session, and `s` opens a card that saves it for this folder or everywhere. `Tab` shows every model, typing filters, `Left` and `Right` change the thinking level, `r` refreshes the selected connection and `R` all. `/model <connection>/<model>` or `/model <model>` skips the picker. A change during a turn applies from the next turn, or at once while the request still waits for its first output and fits the new model. What each job uses is in [Who does what](configuration-and-connections.md#who-does-what-routes).
+`Move refused: <reason>.` names what stands in the way: a missing folder, your home or a system folder, or work that still runs, such as `a turn is running`, `a dispatch is running`, `1 job is running; /loop shows it` or `turns are queued`. To start elsewhere from a shell, use `cd` before `pancode`, or `pancode run --cwd <dir>`.
+
+### Change the model for this session with /model, /thinking and /routes use
+
+| To | Use |
+| --- | --- |
+| Use another model for this session only | `/model <connection>/<model>` or `/model <model>`, with `:<level>` at the end for the thinking level; or `/model` and Enter on a row |
+| Keep a model for this folder or everywhere | `/model`, then `s` on the row |
+| Change only the thinking level of this session | `/thinking <level>` or `Shift+Tab` |
+| Switch this session to a saved route set | `/routes use <set>`; `/routes` shows which model does which job |
+| Choose at start | `pancode --model <ref>`, `--thinking <level>`, `--route <role=target>`, `--routes <set>` |
+
+`/model <name>` answers `active this session: <connection>/<model> ...` and saves nothing. In the picker (`Alt+M`), `Tab` shows every model, typing filters, `Left` and `Right` change the thinking level, `r` refreshes the selected connection and `R` all. A change during a turn applies from the next turn, or at once while the request still waits for its first output and fits the new model. A text-only model does not get the session's earlier images; they stay saved. Routes are explained in [Configuration and connections](configuration-and-connections.md#who-does-what-routes).
+
+### Ask and delegate: /run, /fleet, /council, /poll, /oracle, /btw, /draft, /arena, /climb
+
+| Command | What it does |
+| --- | --- |
+| `/run [flags] <agent> <task>` | Start one worker. Its answer stays out of the conversation unless you add `--share`. Flags: `--route`, `--host`, `--runtime`, `--tool-profile`, `--require`, `--worktree`, `--read-only`. |
+| `/fleet` | Running workers. `/fleet run [--var key=value] [--resume <runId>] <playbook> [task]` runs a playbook, `/fleet share [run-id]` gives a result to the main agent, `/fleet collectives` shows groups. |
+| `/council <task>` | Ask several read-only agents. `--roster`, `--rounds` (1 to 3), `--synthesis judge\|vote\|none`, `--agent`, `--deadline`. |
+| `/poll <n> <question>` | Count the votes of 2 to 5 models. `--options a\|b\|c`, `--models`, `--rationale`, `--deadline`. |
+| `/oracle <question>` | Have one read-only advisor object. |
+| `/btw <question>` | A side question that stays out of the transcript. |
+| `/draft [--count 2\|3\|4] <request>` | Several draft answers side by side; Enter puts one into the composer. |
+| `/arena`, `/climb` | Let models compete, or improve one number. See [Arena and climb](arena-and-climb.md). |
+
+### Tasks and repeated work: /tasks, /loop, /decisions, /views, /board
+
+| Command | What it does |
+| --- | --- |
+| `/tasks` | The session's and your own tasks; `add`, `edit`, `reorder`, `hand`, `block`, `unblock`, `done`, `remove` as in [`pancode tasks`](#operator-tasks-with-pancode-tasks). |
+| `/loop <every> <task>` | Repeat a task, such as `/loop 2m --for 1h check the build`; `status`, `pause`, `resume`, `cancel`. See [/loop and jobs](tool-usage.md#repeat-a-task-with-loop-and-the-job-tool). |
+| `/decisions` | What you decided, and what was denied while you were away. |
+| `/views [filter]` | Everything the session stored: tool output, evidence, runs. `/views verify <runId>` checks a run's seal. |
+| `/board [data\|chart\|experiment]` | The [Board](panes-and-files.md#the-board-panel). |
+
+### Context and memory: /context, /compact, /memory, /remember, /forget
+
+| Command | What it does |
+| --- | --- |
+| `/context` | Show the context window; `/context board` keeps it beside the chat (`Alt+K`). |
+| `/compact [instructions]` | Summarize older history now; refused while a turn runs. Same as `/context compact`. |
+| `/context recall <ref>` | Bring back output that was folded away. |
+| `/context init`, `refresh`, `reset`, `wiki` | Handbook, codemap and wiki of the project. Alias `/init`. See [Project context](../architecture/project-context.md). |
+| `/memory`, `/remember [--for <duration>] <text>`, `/forget <target>` | See, add and remove memory. `/remember undo` and `/forget undo` take the last one back. See [Proactive memory](proactive-memory.md). |
+
+### Setup and help: /settings, /hub, /mcp, /skill, /trust, /reload, /doctor, /usage, /upgrade, /report
+
+| Command | What it does |
+| --- | --- |
+| `/settings [area]` | Settings: `models`, `chat`, `workers`, `context`, `safety`, `workspace`, `advanced`. `/config` and `/login` open `models`. |
+| `/hub`, `/extensions`, `/skill <name> [task]` | Packages, extensions, and running one skill. `/skill off` clears its tools. |
+| `/mcp` | MCP servers; `trust`, `untrust`, `login`, `logout`. See [MCP configuration](configuration-reference.md#mcp-configuration-and-trust). |
+| `/<server>:<prompt> [name=value ...]` | Run a prompt of a trusted MCP server. |
+| `/trust` | Review and trust this project's configuration. |
+| `/reload [target]` | Read again without a restart: `settings`, `hub`, `extensions`, `prompts`, `mcp` or `all`. It says what still needs a restart. |
+| `/usage [tab]` | Quota, tokens and cost. Aliases `/cost`, `/status`. |
+| `/doctor [--deep]`, `/upgrade`, `/report` | Check, update, or [report a problem](troubleshooting.md#report-a-problem-to-the-maintainers). |
+| `/help [query]`, `/tour`, `/whatsnew` | Commands and keys; a short walk through; what this release brings. |
+| `/attach`, `/web` | Let [another terminal join](panes-and-files.md#attach-to-a-running-session), or open the session in the browser. |
+| `/preview [text]`, `/template [task\|bug\|review]` | Show the draft as Markdown; build a prompt from sections. |
+
+### Dictate with /voice or Ctrl+Space
+
+Tap `Ctrl+Space` to start and again to stop, or hold it while you speak. The text lands in the composer and is never sent by itself. The first use installs the speech engine and an English model for your user. `/voice` alone opens its menu; `status` says what is missing, `start`, `stop` and `cancel` control it, `models` chooses the speech model, `words` keeps your own words, `phone` is the PanVoice phone line, and `settings` changes the key.
 
 ### Read quota and cost with /usage
 
@@ -261,7 +371,7 @@ A message you send while a turn runs is queued and shown below the transcript.
 
 ## Operating posture and autonomy
 
-`default` runs work in the sandbox and asks you, or the safety judge, before anything leaves it. `yolo` asks for no approvals. Set the level in `/settings`, with `--autonomy`, or with `Ctrl+G y`. The rules are in [Sandbox and safety](sandbox-and-safety.md#the-two-autonomy-levels).
+`default` runs work in the sandbox and asks you, or the safety judge, before anything leaves it. `yolo` asks for no approvals. Set the level in `/settings`, with `--autonomy`, or with `Ctrl+G y`. The rules are in [Sandbox and safety](sandbox-and-safety.md#how-each-level-treats-an-escaping-command).
 
 ### Choosing an autonomy level
 

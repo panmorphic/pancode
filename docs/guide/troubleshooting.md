@@ -125,7 +125,7 @@ A refusal starts with `Refused by <who>` and has a line `To allow it:`, which is
 
 ## A command fails inside the sandbox
 
-The failed command's result ends with a line that starts with `sandbox:`. Approving the call with `unsandboxed: true` runs it outside. What is writable, hidden and reachable stands in [Sandbox and safety](sandbox-and-safety.md#what-a-contained-command-may-do).
+The failed command's result ends with a line that starts with `sandbox:`. Approving the call with `unsandboxed: true` runs it outside. What is writable, hidden and reachable stands in [Sandbox and safety](sandbox-and-safety.md#what-a-sandboxed-command-can-write-read-and-reach).
 
 | Message or symptom | Fix |
 | --- | --- |
@@ -212,15 +212,17 @@ pancode report bug --dry-run      # preview only, no network
 pancode report status             # what this machine stored
 pancode report send <id>          # send a saved draft; --all sends every draft
 pancode report security           # security problems go to a private advisory
+pancode report selftest           # build a bundle of the newest session and say whether a name of this machine is left in it
 ```
 
 - **Masked:** paths, addresses, emails, keys and the names of your user, host, repository, branch and connections. Sending is refused while one is still in the text.
 - **Sending** uses your signed-in `gh`, which also looks for duplicates; without `gh`, PanCode opens the browser or writes a file. In the session's review `s` sends, `e` edits, `m` masks and `f` then `d` deletes a draft; Enter never sends.
 - **Drafts by the agent:** the agent can draft, at most 8 unsent per session and 12 per install, and can never send. You send them from `/report send` or `pancode report send <id>`; in ACP clients `/report send` refuses agent drafts.
+- **From a script:** `--title <text>`, `--body-file <file>` (`-` for stdin) and `--yes`. `--on-duplicate comment|new|stop` decides when the same problem is already reported; the default `stop` saves a draft. `--reply-check` lets a session look once a day for an answer. In ACP clients and the desktop app, `/report send <draft>` takes `--comment <n>` or `--new` instead.
 - **Offers:** PanCode suggests a report at most once per session and once a week. `report.offers: off` stops it.
 - **Exit codes:** 0 done, 1 failed, 2 wrong usage or no terminal and no `--yes`, 3 a duplicate or a newer release was found and the draft was saved.
 
-A diagnostic bundle (`--bundle mechanics --consent debug`) adds the session's telemetry. It stays on this machine: `pancode report show <id> --bundle` prints it.
+A diagnostic bundle (`--bundle mechanics --consent debug`) adds the session's telemetry. `--transcript [N]` adds the last N turns (3, at most 10), `--with-tool-output` also tool arguments and output, and `--anonymize-models` hides model names. It stays on this machine: `pancode report show <id> --bundle` prints it.
 
 ### Share with the maintainers
 

@@ -12,7 +12,7 @@ A later layer wins. Maps merge key by key; a list or a single value replaces the
 4. `.pancode/settings.local.yaml`, for this checkout. Read only after you trust it.
 5. The current goal thread's settings, then the flags of this start.
 
-`pancode config get <path>` prints a value and the layer it came from; `pancode config set <path> <value>` saves to your settings, with `--scope project` to `.pancode/settings.local.yaml`. In a session use `/settings`, or ask PanCode, which reads them with `context(scope="settings", query="...")`.
+`pancode config get <path>` prints a value and the layer it came from; `pancode config set <path> <value>` saves to your settings, with `--scope project` to `.pancode/settings.local.yaml`. `pancode configure --edit` opens your file in your editor and checks it before saving. In a session use `/settings`, or ask PanCode, which reads them with `context(scope="settings", query="...")`.
 
 ## Strict settings validation
 

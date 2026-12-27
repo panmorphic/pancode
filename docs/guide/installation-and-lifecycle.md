@@ -33,7 +33,8 @@ The two installations share no settings, credentials or sessions. In CMD use `in
 | `--bundle <file>` | Install a bundle you downloaded, without network; pins it |
 | `--channel latest --leave-prerelease` | Go from a pre-release to an older stable release |
 | `--install-dir`, `--bin-dir` | Choose the install root and the launcher's folder |
-| `--no-modify-path`, `--no-auto-update`, `--no-gui` | Leave out the `PATH` line, background updates or the desktop entry |
+| `--no-modify-path`, `--no-auto-update`, `--no-gui` | Leave out the `PATH` line, background updates or the desktop entry; `--modify-path`, `--auto-update` and `--gui` ask for them |
+| `--no-post-install` | Skip `pancode upgrade --post-install`; run it yourself afterwards |
 | `--include-claude-sdk` | Also install the Claude Agent SDK |
 | `--rollback` | Go back to the previous version |
 | `--force` | Replace a `pancode` launcher the installer did not write |
@@ -74,7 +75,7 @@ The `claude-sdk` runtime needs a separate component of about 450 MB, which PanCo
 pancode programs install claude-sdk
 ```
 
-It goes to `components/claude-agent-sdk/<version>/` in the data directory and survives updates. Connection setup and an attended dispatch offer to install it. Without it a headless run fails with `The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@...`, code `CLAUDE_AGENT_SDK_UNAVAILABLE`. An administrator can prepare a folder and name it in `PANCODE_CLAUDE_SDK_DIR`; then PanCode looks nowhere else. Installing needs `npm`; the installer's bundle has one.
+It goes to `components/claude-agent-sdk/<version>/` in the data directory and survives updates. Connection setup and an attended dispatch offer to install it. Without it a headless run fails with `The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@...`, code `CLAUDE_AGENT_SDK_UNAVAILABLE`. An administrator can prepare a folder and name it in `PANCODE_CLAUDE_SDK_DIR`; then PanCode looks nowhere else. Installing needs `npm`; the installer's bundle has one. `pancode programs list` shows every component and where it resolves, and `pancode programs remove <id>` deletes a program PanCode downloaded.
 
 ### SDK components configured connections need
 
@@ -111,7 +112,7 @@ What you write there (`settings*.yaml`, `safety.yaml`, `hooks*.yaml`, `mcp.yaml`
 | --- | --- |
 | Installer | The new version goes beside the old one and starts with the next `pancode`. |
 | npm | The package is replaced in place. While other sessions of it run, `upgrade` lists them and exits 75; `/upgrade` offers to install after they quit. |
-| pnpm, Bun, Homebrew, winget | Prints the manager's command. Run it, then `pancode upgrade --post-install`. |
+| pnpm, Bun, Homebrew, winget | Prints the manager's command, such as `brew upgrade pancode` or `winget upgrade --id PanCode.PanCode --exact`. Run it, then `pancode upgrade --post-install`. |
 | Source checkout | Prints the git steps. |
 
 `--restart` starts PanCode again in this folder after the update; `pancode --continue` picks up the last session. An update never installs an older version, except from a pre-release to stable with `--channel latest`.

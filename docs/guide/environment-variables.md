@@ -91,7 +91,7 @@ PanCode recognizes the terminal, multiplexer and editor around it from `TERM`, `
 | `PANCODE_TRACE_BOOT` | Prints `[pancode:boot] +<ms> <phase>` lines to stderr. |
 | `PANCODE_TIMING` | Prints a summary of the start. |
 | `PANCODE_RENDER_TRACE` | Writes a JSON-lines trace of drawing and input to the file you name, without conversation text. The render trace takes a path, not `1`. |
-| `PANCODE_PROVIDER_DUMP_PATH` | Appends each native provider call to the file you name (absolute path, existing folder). It holds your prompts, so delete it afterwards. |
+| `PANCODE_PROVIDER_DUMP_PATH` | Appends each native provider call to the file you name (absolute path, existing folder). It holds your prompts, so delete it afterwards. A file that cannot be opened gives the Node warning `PANCODE_PROVIDER_DUMP_FAILED`, and the call goes on. |
 | `PANCODE_PROFILE_COMPARE` | Prints which configured routes differ from the bundled model profiles. |
 | `PANCODE_CONFIG_DEBUG` | Prints the full error when watching the settings file fails. |
 | `PANCODE_DEBUG_SHUTDOWN` | Prints how long each step of the exit took. |
