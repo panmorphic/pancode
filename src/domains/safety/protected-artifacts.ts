@@ -4,7 +4,7 @@ import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { cachedShellScan, type ShellToken, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
+import { heredocBodies, type ShellToken, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import type { ProtectedArtifactSource } from "../../core/telemetry/session-vocabulary.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { checkWordOf } from "./check-prefix.js";
@@ -20,8 +20,7 @@ import {
 	resetShapeHolds,
 	stepOnlyReads,
 } from "./destructive-operations.js";
-import { heredocDataText } from "./heredoc-data.js";
-import { heredocInertRedirectTokens } from "./heredoc-scan.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { INNER_SHELL_MAX_DEPTH } from "./shell-segments.js";
 import type { PackageManager } from "./validation-check-match.js";
 import {
@@ -199,7 +198,7 @@ function classifyDestructiveCommand(
 	if (artifacts.length === 0) return { kind: "benign", matches: [] };
 
 	// C-7: a here-document the parsed call proves is data is content, not shell text (row 287).
-	const text = heredocDataText(command) ?? command;
+	const text = withoutDataHeredocBodies(command);
 	const reading = readCommand(text);
 	const scanned = [...reading.tokens];
 	// Top-level segments plus their command substitutions (not top-level `sh -c` scripts).
@@ -217,9 +216,11 @@ function classifyDestructiveCommand(
 		}
 	}
 	// FX-1: a `>` in a here-document body is input text, not a redirect, unless a shell may still read that body.
-	const inert = heredocInertRedirectTokens(text);
+	const inert = withoutDataHeredocBodies(text, "writes");
 	const redirectSegments =
-		inert === null ? null : splitSegments(inert).flatMap((tokens) => [tokens, ...tokenSubstitutionSegments(tokens)]);
+		inert === text
+			? null
+			: splitSegments(readCommand(inert).tokens).flatMap((tokens) => [tokens, ...tokenSubstitutionSegments(tokens)]);
 	// M-27: a hard reset is judged by what it rewrites only while every step before it leaves git's state alone.
 	let priorReads = resetShapeHolds(text, scanned);
 	let moved = runsElsewhere;
@@ -338,7 +339,7 @@ export function joinLineContinuations(command: string): string {
 		);
 	let joined = "";
 	let cursor = 0;
-	for (const body of cachedShellScan(command, true).bodies) {
+	for (const body of heredocBodies(command)) {
 		joined += `${join(command.slice(cursor, body.start))}${command.slice(body.start, body.end)}`;
 		cursor = body.end;
 	}

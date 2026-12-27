@@ -138,7 +138,7 @@ export function runsProjectCommand(call: ClassifierCall, verifyCommand: string |
  */
 export function containedShellCall(
 	call: ClassifierCall,
-	classification: Classification,
+	classification: Classification | null,
 	verifyCommand: string | null,
 ): boolean {
 	if (!runsProjectCommand(call, verifyCommand)) return false;
@@ -147,7 +147,7 @@ export function containedShellCall(
 	if (call.projection === "mcp-server") return false;
 	// A call that reaches outward (a push, a publish, a code host or cloud CLI, a network write) stays out.
 	const command = call.tool === ToolNames.Verify ? verifyCommand : commandArg(call.args);
-	if (command === null) return classification.exposure !== "outward";
+	if (command === null) return classification?.exposure !== "outward";
 	// The classifier's outward `git push` is read again here, where a line that rebinds `git` stays in (R2-safety-secrets-09).
 	return outwardShellReason(command) === null;
 }

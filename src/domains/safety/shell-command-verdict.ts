@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { basenameToken, isEnvAssignment } from "../../core/command-token.js";
-import { cachedShellScan, scanShellLike, shellCommandWords } from "../../core/shell-scan.js";
+import { heredocBodies, scanShellLike, shellCommandWords } from "../../core/shell-scan.js";
 import { FILE_WRITER_COMMANDS } from "../../lib/validation-wrappers/validation-wrappers.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
 import type { CommandStepReading } from "./command-reading.js";
@@ -254,20 +254,13 @@ export function inlinePythonVerdict(command: string, step: CommandStepReading): 
 		return literal ? reads(word.value) : "mutation";
 	}
 	if (index < step.argv.length && step.argv[index] !== "-") return null;
-	const first = step.tokens[0];
-	const last = step.tokens.at(-1);
-	if (first === undefined || last === undefined || step.tokens.some((token) => token.operator)) return "mutation";
-	const lineEnd = command.indexOf("\n", last.end);
-	const head = /^[ \t]*<<[ \t]*(?:'(\w+)'|"(\w+)"|(\w+))[ \t]*$/u.exec(
-		command.slice(last.end, lineEnd === -1 ? command.length : lineEnd),
-	);
-	const body = cachedShellScan(command, true).bodies.find((candidate) => candidate.start === lineEnd + 1);
-	if (head === null || body === undefined || command.slice(first.start, last.end).includes("<<")) return "mutation";
-	const word = head[1] ?? head[2] ?? head[3] ?? "";
-	const lines = command.slice(body.start, body.end).replace(/\n$/u, "").split("\n");
-	if (lines.pop() !== word) return "mutation";
-	const script = lines.join("\n");
-	return head[3] !== undefined && /[$`\\]/u.test(script) ? "mutation" : reads(script);
+	const first = step.tokens[0]?.start ?? 0;
+	const last = step.tokens.at(-1)?.end ?? 0;
+	const body = heredocBodies(command).find((candidate) => (candidate.head[0] ?? 0) >= last);
+	if (body === undefined || !body.closed || step.tokens.some((token) => token.operator)) return "mutation";
+	const between = command.slice(last, body.head[0]) + command.slice(body.headEnd, body.start);
+	if (between.trim() !== "" || command.slice(first, last).includes("<<")) return "mutation";
+	return body.quoted || !/[$`\\]/u.test(body.text) ? reads(body.text) : "mutation";
 }
 
 /** Writers whose every write is a target {@link extractCommandWriteTargets} or {@link extractCommandDeleteTargets} names. */

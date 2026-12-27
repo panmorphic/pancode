@@ -7,6 +7,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
 import { readCommand } from "./command-reading.js";
 import type { DamageControlRule } from "./damage-control.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { inlineShellScript } from "./shell-segments.js";
 
 /**
@@ -81,8 +82,8 @@ export function damageControlScans(call: ClassifierCall, classification: Classif
 	// would let a bare `cwd: "."` complete a pathspec the command did not write,
 	// so a call that carries a command is scanned as a command. `cwd` keeps its
 	// own path policy.
-	const command = call.args?.command;
-	if (typeof command === "string") {
+	if (typeof call.args?.command === "string") {
+		const command = withoutDataHeredocBodies(call.args.command, "scripts");
 		const decoded = decodedAnsiCCommand(command);
 		return [
 			command,

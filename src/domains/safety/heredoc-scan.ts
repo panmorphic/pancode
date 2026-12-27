@@ -1,48 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { basenameToken } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
-	cachedShellScan,
-	heredocFeedsShell,
-	locateHeredocScan,
+	type HeredocBody,
+	heredocBodies,
+	heredocIsData,
 	SHELL_REDIRECTIONS,
 	SHELL_WRITE_REDIRECTIONS,
 	scanShellLike,
 	scanShellText,
 	shellCommandArguments,
-	shellCommandWords,
 	splitSegments,
+	withoutBodies,
 } from "../../core/shell-scan.js";
 import { readCommand, stepsOf } from "./command-reading.js";
-import type { HeredocDataMode, HeredocReader } from "./heredoc-bodies.js";
-import { heredocDataOutputs, removeHeredocBodies, withoutHeredocBodies } from "./heredoc-bodies.js";
 import { readOnlyInspectionStep } from "./read-only-steps.js";
 import { INNER_SHELL_MAX_DEPTH, SHELL_SETUP_STEPS, segmentShellScript } from "./shell-segments.js";
-
-/**
- * FX-1: the command's tokens with its quoted here-document bodies skipped, for the redirect reading, or null when every
- * body stays commands: none was skipped, one is unquoted, a shell may read one ({@link scanSkippingHeredocBodies} keeps
- * those, and every body when a function, alias or PATH change may redefine the reader), or `cat` or `tee` copies one into
- * a file a later step may run ({@link mayRunHeredocOutputs}). A redirect on the command line itself stays in the tokens.
- */
-export function heredocInertRedirectTokens(text: string): ReadonlyArray<ShellToken> | null {
-	if (!text.includes("<<")) return null;
-	const scan = cachedShellScan(text, true);
-	if (scan.bodies.length === 0) return null;
-	const heads = scanShellText(text, scan.bodies);
-	const withoutBodies = withoutHeredocBodies(text);
-	for (let index = 0; index < heads.length; index += 1) {
-		const token = heads[index];
-		if (token?.operator !== true || token.value !== "<<") continue;
-		const next = heads[index + 1];
-		const word = next?.value === "-" && next.start === token.end ? heads[index + 2] : next;
-		if (word?.quoted !== true || word.operator) return null;
-		const outputs = heredocDataOutputs(heads, index);
-		if (outputs !== null && outputs.length > 0 && mayRunHeredocOutputs(withoutBodies, outputs)) return null;
-	}
-	return scan.tokens;
-}
 
 /** Writers that run none of the files they touch, so a data here-document's file stays unrun by them. */
 const NON_RUNNING_WRITERS: ReadonlySet<string> = new Set([
@@ -93,7 +67,7 @@ function mayRunUnnamedFile(command: string): boolean {
  * may make `cat` or `tee` something else, or the file is a script some step
  * may run unnamed ({@link shellRunnableOutput}, {@link mayRunUnnamedFile}).
  */
-export function mayRunHeredocOutputs(command: string, outputs: ReadonlyArray<string>): boolean {
+function mayRunHeredocOutputs(command: string, outputs: ReadonlyArray<string>): boolean {
 	if (mayRedefineHeredocCopier(command)) return true;
 	if (outputs.some(shellRunnableOutput) && mayRunUnnamedFile(command)) return true;
 	const text = command.toLowerCase();
@@ -237,27 +211,20 @@ export function isExecutableTrustTarget(filePath: string, content?: string): boo
  * ({@link HEREDOC_INERT_READERS}) with no `$`, backtick or substitution, named unlike any copy, writing nowhere but those
  * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it.
  */
-export function heredocDataTrusted(
-	text: string,
-	outputs: ReadonlyArray<string>,
-	trustMode = false,
-	bodyHasShebang = false,
-	strictUnquoted = false,
-): boolean {
+function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boolean {
 	if (outputs.some((output) => output.split(/[\\/]/u).some((part) => /^(?:\.git|\.husky)/iu.test(part)))) return false;
-	if (trustMode && outputs.some((output) => isExecutableTrustTarget(output, bodyHasShebang ? "#!" : undefined))) {
-		return false;
-	}
+	if (namedByAnotherStep(text, outputs)) return false;
 	const written = new Set(outputs);
 	const names = new Set(outputs.map((output) => basenameToken(output)));
 	const tokens = readCommand(text).tokens;
-	const strictCopies = strictUnquoted && outputs.length > 0;
 	if (
 		tokens.some(
-			(token) =>
+			(token, index) =>
 				token.unterminated === true ||
 				token.hiddenContent === true ||
-				(token.operator && (token.value === "(" || token.value === ")" || (strictCopies && token.value === "&"))),
+				(token.operator && (token.value === "(" || token.value === ")")) ||
+				// A group's output goes to a pipe or a file, and so does what a reader in it prints.
+				(/^(?:\}|done|fi|esac)$/u.test(token.value) && /^(?:\d|\||[<>]|&>)/u.test(tokens[index + 1]?.value ?? "")),
 		)
 	)
 		return false;
@@ -282,13 +249,11 @@ export function heredocDataTrusted(
 				continue;
 			}
 			if (raw(word) !== word.value || !HEREDOC_LEADING_WORDS.has(word.value)) break;
-			if (strictCopies && (word.value === "while" || word.value === "until")) return false;
 		}
 		const head = words[at];
 		const args = words.slice(at + 1);
 		if (head !== undefined) {
 			if (raw(head) !== head.value || /[$`]/u.test(head.value)) return false;
-			if (strictCopies && (head.value === "for" || head.value === "select")) return false;
 			if (HEREDOC_SETTERS.has(head.value)) {
 				for (const word of args) {
 					if (word.value.startsWith("-")) continue;
@@ -297,7 +262,6 @@ export function heredocDataTrusted(
 				}
 			} else if (HEREDOC_REDEFINERS.has(head.value)) return false;
 			if (head.value === "printf" && words.some((word) => word.value.startsWith("-v"))) return false;
-			if (strictCopies && head.value === "wc" && args.some((word) => word.value.startsWith("--f"))) return false;
 		}
 		const copies =
 			targets.some((target) => written.has(target)) ||
@@ -306,7 +270,11 @@ export function heredocDataTrusted(
 			// After a copy nothing may run it, rewrite it elsewhere, or be named like it.
 			if (segment.some((token) => /[$`]/u.test(raw(token)) || (token.substitutions?.length ?? 0) > 0)) return false;
 			if (outputs.some((output) => /[$`]/u.test(output))) return false;
-			if (!HEREDOC_INERT_READERS.has(head.value) || names.has(basenameToken(head.value))) return false;
+			if (names.has(basenameToken(head.value))) return false;
+			const asksVersion = args.length === 1 && /^(?:--version|-V)$/u.test(args[0]?.value ?? "");
+			if (!asksVersion && !HEREDOC_INERT_READERS.has(head.value)) return false;
+			// `wc --files0-from` opens the names a copied body holds.
+			if (head.value === "wc" && args.some((word) => word.value.startsWith("--f"))) return false;
 			if (targets.some((target) => !written.has(target) && target !== "/dev/null" && !/^(?:\d+-?|-)$/u.test(target)))
 				return false;
 			if (head.value === "tee" && args.some((word) => !word.value.startsWith("-") && !written.has(word.value)))
@@ -323,38 +291,69 @@ function mayRedefineHeredocCopier(command: string): boolean {
 }
 
 /**
- * Omit quoted data fed to known stdin sinks or copied into files, unless another
- * command may redefine the recipient. The floor needs every body to be known
- * data, including copies by `cat` or `tee` whose output is run separately
- * (SF-5, SF-6). The secret rail leaves file copies and ambiguous readers in
- * place, but can omit known stdin data before them (XR-43). Only the safety rails (`reader` "rails") also require
- * {@link heredocDataTrusted}; every other reader, such as a check's exit scope, keeps b1c4855bf's reading (row 261).
+ * Who asks: the safety rails; the rules that judge a script where it is written (trust, damage patterns, hidden
+ * content), for which a body copied into a file that can execute stays commands; the secret-path rules, for which a
+ * program's body may name a file it opens, so only a copied one is data; or a reading of what the call writes (a check's
+ * exit scope, the finish contract, a `>` in a body), which also takes a quoted body as data unless a later step may run
+ * its copy ({@link mayRunHeredocOutputs}).
  */
-export function withoutDataHeredocBodies(
-	command: string,
-	mode: HeredocDataMode = "all",
-	reader: HeredocReader = "base",
-): string {
-	if (!command.includes("<<")) return command;
-	const allowInertUnquoted = mode === "all" && reader === "trust";
-	const { text, dataOutputs, bodyHasShebang, hadUnquoted } = removeHeredocBodies(
-		command,
-		false,
-		mode,
-		allowInertUnquoted,
-	);
-	if (text === command) return command;
-	if (
-		mode === "all" &&
-		(dataOutputs === null || readCommand(text).tokens.some((token) => token.operator && token.value === "<<"))
-	)
-		return command;
-	return mayRedefineHeredocCopier(text) ||
-		((reader === "rails" || reader === "trust") &&
-			!heredocDataTrusted(text, dataOutputs ?? [], reader === "trust", reader === "trust" && bodyHasShebang, hadUnquoted))
-		? command
-		: text;
+export type HeredocRule = "rails" | "scripts" | "paths" | "writes";
+
+let scriptsHeld = false;
+
+/**
+ * Run a judgement of a call, given whether a sandbox holds that call. Only then is a program's here-document data to the
+ * damage rules; outside one, and outside a judgement, they read the script for what it deletes or pushes.
+ */
+export function judgeScripts<T>(held: boolean, judge: () => T): T {
+	const outer = scriptsHeld;
+	scriptsHeld = held;
+	try {
+		return judge();
+	} finally {
+		scriptsHeld = outer;
+	}
 }
+
+/** Whether a step that is no plain reader names one of `files`, so it may run it. */
+function namedByAnotherStep(text: string, files: ReadonlyArray<string>): boolean {
+	const names = files.map((file) => basenameToken(file).toLowerCase());
+	return splitSegments(readCommand(text).tokens).some((segment) => {
+		const words = shellCommandArguments(segment);
+		const at = commandTokenIndex(words);
+		if (at === null || HEREDOC_INERT_READERS.has(words[at] ?? "")) return false;
+		return words.some((word) => names.some((name) => name === "" || word.toLowerCase().includes(name)));
+	});
+}
+
+/**
+ * The here-document bodies of `command` that `rule` reads as text for their reader, not as commands. A rule a script's
+ * words cannot break (trust, settings, what reaches outward) passes `held` itself: to it a program's body is always data.
+ */
+export function dataHeredocBodies(command: string, rule: HeredocRule, held = scriptsHeld): HeredocBody[] {
+	if (!command.includes("<<")) return [];
+	const bodies = heredocBodies(command);
+	const data = bodies.filter(heredocIsData);
+	if (data.length === 0) return data;
+	const outside = withoutBodies(command, bodies);
+	// A here-document the scanner could not place leaves its body in the line.
+	if (readCommand(outside).tokens.some((token) => token.operator && token.value === "<<")) return [];
+	const copies = data.flatMap((body) => (body.reader === "copied" ? body.copies : []));
+	const plain = heredocDataTrusted(outside, []);
+	const copied = plain && heredocDataTrusted(outside, copies);
+	const written = rule === "writes" && !mayRunHeredocOutputs(outside, copies);
+	return data.filter((body) => {
+		if (written && body.quoted) return true;
+		// What a program prints is not its body, so only a step that names the file it went to counts.
+		if (body.reader === "program")
+			return (held || rule === "writes") && rule !== "paths" && plain && !namedByAnotherStep(outside, body.copies);
+		return copied && (rule !== "scripts" || !body.copies.some((copy) => isExecutableTrustTarget(copy, body.text)));
+	});
+}
+
+/** The command without the here-document bodies `rule` reads as data; the substitutions the shell runs in one stay. */
+export const withoutDataHeredocBodies = (command: string, rule: HeredocRule = "rails", held = scriptsHeld): string =>
+	withoutBodies(command, dataHeredocBodies(command, rule, held), true);
 
 /**
  * A command with its locale quotes (`$"..."`) read as the plain double quotes
@@ -376,54 +375,34 @@ export function decodedLocaleQuoting(command: string): string | null {
 	return same ? decoded : null;
 }
 
-const HEREDOC_BARE_WILDCARD_READERS = new Set(["python", "python3", "node", "ruby", "perl", "cat"]);
-
-function heredocAllowsBareWildcards(command: string, scan: ReturnType<typeof locateHeredocScan>): boolean {
-	const heads = scan.heads ?? scan.tokens;
-	if (scan.tokens.some((t) => (t.operator ? t.value === "|" || t.value === "<<" : t.value === "{" || t.value === "}")))
-		return false;
-	if (heads.some((t, i) => t.operator && t.value === "<<" && heredocFeedsShell(heads, i))) return false;
-	if (scan.bodies.some((b) => /\\\r?\n/u.test(command.slice(b.start, b.end)))) return false;
-	if (!heredocDataTrusted(scan.outside ?? command, [])) return false;
-	return splitSegments(heads).every((seg) => {
-		if (!seg.some((t) => t.operator && t.value === "<<")) return true;
-		const head = shellCommandWords(seg).find((t) => !/^[A-Za-z_]\w*\+?=/u.test(command.slice(t.start, t.end)));
-		if (!head || head.quoted || head.value.includes("/") || !HEREDOC_BARE_WILDCARD_READERS.has(head.value)) return false;
-		return !seg.some(
-			(op, j) =>
-				op.operator &&
-				SHELL_WRITE_REDIRECTIONS.has(op.value) &&
-				seg[j + 1]?.value !== "/dev/null" &&
-				!(op.value === ">&" && /^(?:\d+-?|-)$/u.test(seg[j + 1]?.value ?? "")),
-		);
-	});
-}
-
-/** Split recognized heredoc bodies from outer tokens; tokens at `>= bodyStart` are inert non-shell body words. */
+/**
+ * The words of a command for the secret-path rail, those of its here-document bodies from `bodyStart` on read apart from
+ * the rest. A copied body names no file. A program's body may open one, so its words stay; its bare wildcards (`/**`) do
+ * not count, since no shell fills them in.
+ */
 export function scanCredentialHeredocTokens(
 	command: string,
 ): { tokens: ShellToken[]; topLevelCount: number; bodyStart: number } | null {
-	const scan = locateHeredocScan(command);
-	if (scan.bodies.length === 0) return null;
-	const inertGlobs = heredocAllowsBareWildcards(command, scan);
-	const outer = scanTokensDeep(scan.tokens);
+	const bodies = heredocBodies(command);
+	if (bodies.length === 0) return null;
+	const data = new Set(dataHeredocBodies(command, "rails", true).map((body) => body.start));
+	const heads = new Set(bodies.flatMap((body) => body.head));
+	const top = scanShellText(command, bodies).filter((token) => !heads.has(token.start));
+	const outer = scanTokensDeep(top);
 	const inert: ShellToken[] = [];
-	for (const body of scan.bodies) {
-		let text = command.slice(body.start, body.end);
-		for (const sub of body.substitutions) {
-			const at = sub.start - body.start;
-			text = `${text.slice(0, at)}${" ".repeat(sub.text.length)}${text.slice(at + sub.text.length)}`;
-		}
-		for (const chunk of inertGlobs ? text.split("\n") : [text]) {
-			const top = scanShellText(chunk);
-			for (const [i, token] of scanTokensDeep(top).entries()) {
-				if (token.operator) continue;
-				if (inertGlobs && i < top.length && !token.substitutions?.length) inert.push(token);
-				else outer.push(token);
+	for (const body of bodies) {
+		const isData = data.has(body.start);
+		if (isData && body.reader === "copied") continue;
+		let text = body.text;
+		for (const sub of body.substitutions) text = text.replace(sub.text, " ".repeat(sub.text.length));
+		for (const chunk of isData ? text.split("\n") : [text]) {
+			const words = scanShellText(chunk);
+			for (const [index, token] of scanTokensDeep(words).entries()) {
+				if (!token.operator) (isData && index < words.length && !token.substitutions?.length ? inert : outer).push(token);
 			}
 		}
 	}
-	return { tokens: outer.concat(inert), topLevelCount: scan.tokens.length, bodyStart: outer.length };
+	return { tokens: outer.concat(inert), topLevelCount: top.length, bodyStart: outer.length };
 }
 
 /** Expand a pre-scanned token slice through substitutions and inline shell scripts up to `INNER_SHELL_MAX_DEPTH`. */

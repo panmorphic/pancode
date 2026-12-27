@@ -9,10 +9,17 @@ import { classify, normalizeCallPaths } from "../action-classifier.js";
 import { declaredWrapperReadings } from "../check-prefix.js";
 import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
+import { judgeScripts } from "../heredoc-scan.js";
 import { pathPolicyTargets } from "../policy-bash-paths.js";
 import { commandArg } from "../policy-call-args.js";
-import { containedShellCall, runsProjectCommand } from "../policy-damage-resort.js";
-import type { OperatorDefaultScope, OperatorScope, OperatorYoloScope, SafetyPolicyDecision } from "../policy-engine.js";
+import { containedShellCall, matchSourcedRule, runsProjectCommand } from "../policy-damage-resort.js";
+import type {
+	OperatorDefaultScope,
+	OperatorScope,
+	OperatorYoloScope,
+	SafetyPolicyDecision,
+	SourcedRule,
+} from "../policy-engine.js";
 import {
 	holdsAtYolo,
 	LOGIN_PATH_PENDING_RULE_ID,
@@ -31,6 +38,8 @@ import type { createEngineNet } from "./net.js";
 
 interface EngineScopedDeps {
 	cwd: string;
+	workerSandboxContained: boolean;
+	sourcedRules: ReadonlyArray<SourcedRule>;
 	startupPathHit: ReturnType<typeof createStartupPathChecker>;
 	settingsHomes: (scratchRoots: ReadonlyArray<string>) => SettingsHomeScope;
 	floorBlock: ReturnType<typeof createEngineFloor>["floorBlock"];
@@ -41,6 +50,21 @@ interface EngineScopedDeps {
 
 export function createEngineScoped(deps: EngineScopedDeps) {
 	const { cwd, startupPathHit, settingsHomes, floorBlock, operatorRuleBlock, evaluateCall, yoloHeldDecision } = deps;
+	const homeDelete = deps.sourcedRules.filter(({ rule }) => rule.id === "rm-home-or-root");
+
+	/**
+	 * Whether a sandbox holds the here-document scripts of this call. It is asked before any rule reads one: the scope,
+	 * `unsandboxed` and the programs the line itself names decide it. A script that deletes the home never counts as held.
+	 */
+	const holdsScripts = (call: ClassifierCall, scope: OperatorScope | undefined): boolean => {
+		const command = call.tool === ToolNames.Bash ? commandArg(call.args) : null;
+		if (command?.includes("<<") !== true) return false;
+		return (
+			(scope?.level === "default" ? scope.sandbox : deps.workerSandboxContained) &&
+			containedShellCall(call, null, null) &&
+			matchSourcedRule([command], homeDelete) === null
+		);
+	};
 
 	/** The command a call runs and the directory it runs from, as the floor and the net judge them. */
 	const commandUnderJudgment = (call: ClassifierCall): { callCwd: string; judgedCommand: string | null } => {
@@ -274,14 +298,15 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		rawCall: ClassifierCall,
 		posture: string | undefined,
 		scope: OperatorScope | undefined,
-	): SafetyPolicyDecision => {
-		if (scope?.level === "default") return evaluateOperatorDefault(rawCall, posture, scope);
-		if (scope === undefined) {
-			const walkMemo = createPathWalkMemo();
-			return unscopedFloor(rawCall, evaluateCall(rawCall, posture, undefined, null, walkMemo), posture, walkMemo);
-		}
-		return evaluateTrueYolo(rawCall, posture, scope);
-	};
+	): SafetyPolicyDecision =>
+		judgeScripts(holdsScripts(rawCall, scope), () => {
+			if (scope?.level === "default") return evaluateOperatorDefault(rawCall, posture, scope);
+			if (scope === undefined) {
+				const walkMemo = createPathWalkMemo();
+				return unscopedFloor(rawCall, evaluateCall(rawCall, posture, undefined, null, walkMemo), posture, walkMemo);
+			}
+			return evaluateTrueYolo(rawCall, posture, scope);
+		});
 
 	return { evaluateScoped, evaluateOperatorDefault };
 }

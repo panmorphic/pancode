@@ -2406,6 +2406,8 @@ describe("true yolo", () => {
 			`git commit -F - <<'EOF'\n${body}\nEOF`,
 			// F1 (pnutvfixfu5y): closed inert unquoted log heredoc interpolating $TS followed by tail clears trust, settings, and raw-text floors.
 			`TS=$(date +%H:%M)\ncat <<EOF >> devlog.txt\n$TS explore-096 2 CLOSED pancode doctor --fix\n$TS explore-096 11 CLOSED ${body}\nEOF\ntail -n 27 devlog.txt`,
+			`sleep 1 |\ncat <<EOF > devlog.txt\n${body}\nEOF`,
+			`sleep 1 |& cat <<EOF >/dev/null\n${body}\nEOF`,
 		];
 		const block = [
 			`tee Makefile <<'EOF'\n${body}\nEOF`,
@@ -2421,10 +2423,8 @@ describe("true yolo", () => {
 			`for i in 1 2; do bash devlog.txt; cat <<EOF > devlog.txt\n${body}\nEOF\ndone`,
 			`sleep 1 && bash devlog.txt & cat <<EOF > devlog.txt\n${body}\nEOF`,
 			`sleep 1 && bash devlog.txt | cat <<EOF > devlog.txt\n${body}\nEOF`,
-			`sleep 1 |\ncat <<EOF > devlog.txt\n${body}\nEOF`,
 			`./cat <<EOF > devlog.txt\n${body}\nEOF`,
 			`./cat <<EOF >/dev/null\n${body}\nEOF`,
-			`sleep 1 |& cat <<EOF >/dev/null\n${body}\nEOF`,
 		];
 		for (const cmd of allow) assertProseAllowed(cmd);
 		for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);
