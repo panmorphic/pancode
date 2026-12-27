@@ -516,11 +516,11 @@ pancode extensions init <id> [--template status|hook|panel|tool|workspace] [--ou
 pancode extensions discover <path> [--json]
 pancode extensions validate <path> [--json]
 pancode extensions test <path>
-pancode extensions run <id> <command> [--json] -- [arguments]
-pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project] [--json]
+pancode extensions run <id> <command> [<argument>...] [--json]
+pancode extensions services <id> [--model <connection/model> [--session-tokens <n>] | --clear] [--user | --project] [--json]
 ```
 
-`discover` inspects a package directory or a directory of packages without installing and exits 1 when any candidate is invalid. `validate` runs startup code to verify manifest registrations; `test` runs `**/*.test.ts`; `run` invokes one extension command headlessly; `services` inspects or assigns the operator's model and budget. A bare `pancode extensions` or a usage error exits 2, and error diagnostics exit 1. Manage installed copies with `pancode hub list --kind extension [--all] [--user|--project] [--json]` (which retains scope, effective/all copies, trust and diagnostic details), `pancode hub install <path|extension:name>`, `pancode hub update extension:<name>`, `pancode hub enable|disable|remove extension:<name>`.
+`discover` inspects a package directory or a directory of packages without installing and exits 1 when any candidate is invalid. `validate` runs startup code to verify manifest registrations; `test` runs `**/*.test.ts`; `run` invokes one extension command headlessly, with an argument that starts with a dash after `--`; `services` inspects or assigns the operator's model and budget. A bare `pancode extensions` or a usage error exits 2, and error diagnostics exit 1. Manage installed copies with `pancode hub list --kind extension [--all] [--user|--project] [--json]` (which retains scope, effective/all copies, trust and diagnostic details), `pancode hub install <path|extension:name>`, `pancode hub update extension:<name>`, `pancode hub enable|disable|remove extension:<name>`.
 
 Inside a session, `/extensions` opens the extension reference with each package's state, generation, failures, commands, current status and confinement. `/reload extensions` rebuilds the installed set (see below). `/extensions dev [folder]` loads a folder under development, `/extensions mute <id>` silences an extension for this session, and `/extensions unmute <id>` restores it. Dev and mute are terminal-only.
 
