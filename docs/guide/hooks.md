@@ -18,7 +18,7 @@ Put this in `.pancode/hooks.yaml`. The file is a list of hooks, or a map with a 
   message: State units for every measurement.
 ```
 
-`scripts/guard_raw.py` reads the event on stdin and exits 2 to refuse the call; its stderr is the reason the model reads:
+The script `guard_raw.py` in the folder `scripts` reads the event on stdin and exits 2 to refuse the call; its stderr is the reason the model reads:
 
 ```python
 import json, os, sys
@@ -42,7 +42,7 @@ Approve the file with `pancode config trust hooks`, start PanCode or run `/reloa
 | `.pancode/hooks.local.yaml` | `project.local` | The same approval. |
 
 - When two hooks have the same `id`, the lower row in this table wins and PanCode reports the other as overridden.
-- `pancode config trust hooks` prints both project files, the scripts they name and a hash. `--hash <sha256>` approves exactly those bytes. A script is covered when the file names it by a relative path with a `/`, such as `scripts/check.py`; an edit to it asks again.
+- `pancode config trust hooks` prints both project files, the scripts they name and a hash. `--hash <sha256>` approves exactly those bytes. A script is covered when the file names it by a relative path with a `/`, not by a bare file name; an edit to it asks again.
 - An unapproved file is skipped with `... is untrusted; project hooks ignored. Review with pancode config trust hooks.` When an approved file changes during a session, its hooks stop running until you approve it again and run `/reload extensions`.
 - Hooks load at start and at `/reload extensions`.
 - To bring over hooks of Claude Code or Codex, see [Interop](interop.md#inbound-review-and-adopt-foreign-resources).
