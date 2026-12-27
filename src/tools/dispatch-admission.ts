@@ -20,7 +20,7 @@ import { operatorNamedChecks } from "../domains/dispatch/operator-checks.js";
 import { candidateForecastLines } from "../domains/dispatch/route-policy.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
-import { prepareStrippedArguments, type StrippedArgumentScope } from "./dispatch-admission/prepare.js";
+import { type NormalizedArgumentScope, prepareNormalizedArguments } from "./dispatch-admission/prepare.js";
 import {
 	type DispatchRejectedTask,
 	dispatchRequestsFromArgs,
@@ -486,7 +486,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		dispatchExecutionSnapshot,
 		fail: preparationFailure,
 	};
-	const preparation: StrippedArgumentScope = {
+	const preparation: NormalizedArgumentScope = {
 		deps,
 		dependencyPlans,
 		roleFacts,
@@ -506,7 +506,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	const prepareAdmissionArguments = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
 		const args = { ...prepareDispatchArguments(rawArgs) };
 		const input = deepFreeze(structuredClone(args));
-		const prepared = prepareStrippedArguments(preparation, args);
+		const prepared = prepareNormalizedArguments(preparation, args);
 		preparedInputs.set(prepared, input);
 		return prepared;
 	};

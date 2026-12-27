@@ -121,10 +121,10 @@ function parseBatchSelect(
 }
 
 /**
- * What admission of a call's stripped arguments reads from its controller. The wave notice is a live view: reserving a
+ * What admission of a call's normalized arguments reads from its controller. The wave notice is a live view: reserving a
  * plan sets it, and the snapshot taken after that reservation carries it.
  */
-export interface StrippedArgumentScope {
+export interface NormalizedArgumentScope {
 	readonly deps: DispatchToolDeps;
 	readonly dependencyPlans: DependencyPlanAdmission;
 	readonly roleFacts: AgentRoleFactsResolver;
@@ -202,7 +202,7 @@ function resolveParallelBatchTasks(input: {
 	parsed: { requests: ReadonlyArray<DispatchRequest>; positions: ReadonlyArray<number> };
 	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>;
 	openWave: (width: number) => DispatchPreviewWave | undefined;
-	resolveTask: StrippedArgumentScope["resolveTask"];
+	resolveTask: NormalizedArgumentScope["resolveTask"];
 }): ResolvedDispatchPlanArtifact["tasks"] {
 	const { args, parsed, specs, openWave, resolveTask } = input;
 	const isWriterRequest = (request: DispatchRequest): boolean =>
@@ -238,8 +238,8 @@ function resolveCouncilBatchTasks(input: {
 	council: NonNullable<Extract<ReturnType<typeof councilSettingsFromArgs>, { ok: true }>["council"]>;
 	deps: DispatchToolDeps;
 	openWave: (width: number) => DispatchPreviewWave | undefined;
-	resolveTask: StrippedArgumentScope["resolveTask"];
-	shapeRejection: StrippedArgumentScope["shapeRejection"];
+	resolveTask: NormalizedArgumentScope["resolveTask"];
+	shapeRejection: NormalizedArgumentScope["shapeRejection"];
 }):
 	| { ok: true; tasks: ResolvedDispatchPlanArtifact["tasks"]; downSeats: Array<{ label: string; reason: string }> }
 	| { ok: false; rejected: Record<string, unknown> } {
@@ -333,8 +333,8 @@ function resolveCouncilBatchTasks(input: {
  * Prepare a call for admission. A batch that loses tasks starts over without them, so width, answer budget, writer
  * conflicts and the plan are judged on the tasks that run.
  */
-export function prepareStrippedArguments(
-	scope: StrippedArgumentScope,
+export function prepareNormalizedArguments(
+	scope: NormalizedArgumentScope,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
 	const refused: DispatchRejectedTask[] = [];
@@ -349,7 +349,7 @@ export function prepareStrippedArguments(
 }
 
 function prepareWithoutRefused(
-	scope: StrippedArgumentScope,
+	scope: NormalizedArgumentScope,
 	args: Record<string, unknown>,
 	refused: ReadonlyArray<DispatchRejectedTask>,
 ): Record<string, unknown> {

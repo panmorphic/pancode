@@ -239,6 +239,7 @@ export function prepareScoutContinuation(input: {
 		return {
 			...(harnessIntent?.ok ? { intent: harnessIntent.intent } : {}),
 			agent: proposal.resolution.agentId,
+			// Scout-written text; every other task is trimmed when its call is parsed.
 			task: step.task.trim(),
 			connection: proposal.resolution.connectionId,
 			model: proposal.resolution.wireModelId,

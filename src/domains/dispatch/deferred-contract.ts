@@ -80,7 +80,6 @@ export function createDeferredDispatchContract(
 		reservations: {
 			prepare: (input) => now("reservations.prepare").reservations.prepare(input),
 			release: (ownerId) => now("reservations.release").reservations.release(ownerId),
-			rollback: (ownerId) => now("reservations.rollback").reservations.rollback(ownerId),
 			rollbackUnconsumed: (ownerId) => now("reservations.rollbackUnconsumed").reservations.rollbackUnconsumed(ownerId),
 			get: (ownerId) => now("reservations.get").reservations.get(ownerId),
 		},

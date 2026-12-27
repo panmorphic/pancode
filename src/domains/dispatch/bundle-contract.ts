@@ -26,7 +26,6 @@ import { createLiveCollectiveRegistry } from "./live-collectives.js";
 import {
 	getDispatchReservation,
 	releaseDispatchReservation,
-	rollbackDispatchReservation,
 	rollbackUnconsumedDispatchReservation,
 } from "./reservation-store.js";
 import { isSafeRunId } from "./run-id.js";
@@ -87,7 +86,6 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		reservations: {
 			prepare: rt.capacity.prepareReservation,
 			release: (ownerId) => releaseDispatchReservation(ownerId, now()),
-			rollback: (ownerId) => rollbackDispatchReservation(ownerId, now()),
 			rollbackUnconsumed: (ownerId) => rollbackUnconsumedDispatchReservation(ownerId, now()),
 			get: getDispatchReservation,
 		},
