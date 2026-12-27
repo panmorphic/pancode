@@ -30,6 +30,7 @@ import {
 	markMemoryOffRecording,
 } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
+import { relatedRepositoryRoots } from "../../domains/memory/operations.js";
 import { createMemoryRecallUseRegistration } from "../../domains/memory/recall-use.js";
 import { createMemorySessionProjection } from "../../domains/memory/session-projection.js";
 import {
@@ -250,11 +251,12 @@ export function wireBootMemory(input: BootMemoryInput) {
 		},
 		sessionFlowRestricted: (sessionId) => flowLedger.isRestricted(sessionId),
 		closedLessonSource: (sessionId) => {
-			const ledger = sessionLedgersForRoots(pancodeStateDir(), [memoryWorkspaceRoot()]).find(
+			const roots = relatedRepositoryRoots(memoryWorkspaceRoot())?.roots ?? [];
+			const ledger = sessionLedgersForRoots(pancodeStateDir(), roots).find(
 				(candidate) => candidate.sessionId === sessionId,
 			);
-			if (!ledger) return null;
-			return closedSessionLessonSource(readFileSync(ledger.path, "utf8"), ledger.path, sessionId, ledger.root);
+			const source = ledger && closedSessionLessonSource(readFileSync(ledger.path, "utf8"), ledger.path, ledger.root);
+			return source ? { source, root: ledger.root } : null;
 		},
 
 		settings: () => cells.effectiveSettingsForDispatch?.().context.memory ?? memorySettings,
