@@ -1,70 +1,78 @@
-## What memory does
+## Three places for what should last
 
-Open `/memory` to inspect the requirements, environment facts and failed attempts kept for this task. Memory starts on with background lessons (`side`) and model-assisted corrections and bank upkeep (`model`); set those surfaces to `rules` for rule-only mode with no model calls. Model steps use your chat connection unless you assign a separate one.
+| Where | What belongs there | Who writes it |
+| --- | --- | --- |
+| `PANCODE.md` in the project | How to build and test, rules, decisions that hold for everyone | You. It is read at the start of every session |
+| What you tell PanCode with `/remember` | A preference, a fact about your machine, a command | You, in one line |
+| Lessons | What PanCode found out while it worked, such as a flag a command needs | PanCode, with proof |
 
-## Notes have to be demonstrated
+When a rule must always apply, write it into `PANCODE.md`. Memory is offered to the model when it seems to fit; it is no guarantee.
 
-What PanCode keeps across sessions is a note: a claim bound to a command that succeeded or a file that was read. The agent writes one with the `memory_note` tool, and a failed command followed by its fix is filed by rule. A note becomes a lesson only after two other sessions demonstrate it, or after you approve it.
+## The project handbook
 
-A stored lesson is checked once per session before it is delivered. If its command no longer resolves, or the text it quotes has left the file, PanCode withholds it. A lesson you approved keeps its approval and is named in a notice.
+```text
+/init
+```
 
-## See and approve lessons
+PanCode reads the repository and writes a first `PANCODE.md`. Correct it like any other file and commit it. Short is better: every session pays for each line. If the file exists already, it is kept, and `pancode context init --propose` writes a draft next to it. When the project has changed, this command finds rules that no longer fit the files, without a model:
 
-Open `/memory` to see the lessons this session can reach, pending and rejected records beside approved ones, and what each one concerns. From the shell:
+```sh
+pancode context init --verify
+```
+
+## Tell it something
+
+```text
+/remember Use uv, not pip, in this project.
+/forget <entry>
+/forget undo
+```
+
+`/remember` says what it stored and for how wide a circle. `--for <duration>` makes it end by itself. `/forget` removes an entry that `/memory` shows, `/forget undo` brings back the last one, and `/forget --purge` deletes it for good.
+
+## What it learns by itself
+
+Suppose a test command fails, Panos adds a missing option, and the command works. PanCode keeps that as a note, tied to the command that succeeded. A note alone is not trusted yet. It becomes a lesson when two other sessions confirm it, or when you approve it.
+
+Before a lesson is used, PanCode checks once per session whether its command still exists and whether the text it quotes is still in the file. If not, it stays silent. A lesson appears when it matters, for example right after the same command has failed.
+
+## See and correct it
+
+`/memory` shows what the current task remembers, the lessons this session can reach, and those that wait for you. In the **Review** tab, `a` approves one and `x`, pressed twice, rejects it. From a shell:
 
 ```sh
 pancode memory list
 pancode memory approve <memoryId>
 pancode memory reject <memoryId>
-pancode memory consolidate
 ```
 
-`memory consolidate` merges records of the same claim, demotes lessons that no longer hold and drops automatic notes with no evidence. It makes no model call and never touches a record you approved or rejected. `memory list --approved-by operator` or `--approved-by guardian` lists approved records by who approved them.
+Look at this list when Panos keeps doing something odd. An old lesson may be the reason.
 
-`/memory` also shows the current tier, the live bank, and the last twenty memory steps with their trigger, decision, and latency. That history is the only place a skipped step or a timeout appears. In `/memory`, press `p` on a selected row to propose it for review at repository scope, or `g` for global scope.
+## Choose the model, or turn it off
 
-A lesson reaches the agent in the `# Memory` section of the prompt and, by default, as a reminder at a decision point: a failed command, a missing check, a touched file or the task of the turn.
+Memory is on by default. Some of its work asks a model in the background: by default your chat model. It is simple work, so a small or a local model is enough:
 
-Idle Look back (`context.memory.surfaces.history`, `off` by default) reviews future opted-in closed sessions for new lessons when set to `on`. Older sessions without lookback metadata are ineligible, and zero transcript bytes are read for ineligible, unclosed, headless, or flow-restricted sessions.
-
-## Turn it off or route it elsewhere
-
-Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. This removes `# Memory` from the prompts Panos and workers receive and excludes that session from history review. To run memory on its own route, set `routes.memory` with `/routes` or `pancode routes set memory <target>`.
-
-## Settings
-
-All keys live under `context.memory` in `settings.yaml`, and `/settings` → **Context and memory** has rows for them.
-
-| Key | Default | Effect |
-| --- | --- | --- |
-| `enabled` | `true` | Turns memory on or off. |
-| `surfaces.lessons` | `side` | Who writes notes: `off`, `rules`, `agent` or `side`. |
-| `surfaces.delivery` | `decision` | How lessons reach the agent: `off`, `section`, `decision` or `broadcast`. |
-| `surfaces.correct`, `surfaces.bank` | `model` | `rules` keeps corrections or bank upkeep rule-only; `model` uses the memory route. |
-| `surfaces.history` | `off` | `on` reviews future opted-in closed sessions for lessons while idle; ineligible, unclosed, headless, and flow-restricted sessions are never read. |
-| `sideShare` | `0.15` | Caps automatic memory calls at a share of the session's main output; `0` removes the cap. |
-| `cadenceToolCalls` | `10` | Completed tools between model steps under `surfaces.bank: model`. |
-| `trajectorySteps` | `8` | Recent tool steps a background step reads. |
-| `maxOutputTokens` | `2000` | Bounds the bank context and the reminder. |
-| `timeoutMs` | `60000` | Time limit for one background step. |
-
-## Undo a forgotten note
-
-Run `/forget undo` to restore a task note you forgot by mistake. From the shell, use `pancode memory undo <decisionId>`. A purge is permanent.
-
-## Choose a cheap or local background model
-
-Set `routes.memory` to choose a different model for background work. Use `routes.side` for a shared fallback.
-
-```yaml
-routes:
-  memory: memory-dedicated/memory-profile/qwen3.5-4b
+```sh
+pancode routes set memory <connection>/<model>
 ```
 
-These IDs are examples; check yours with `pancode connections --probe`, or run `pancode routes set memory <connection>/<model>`. Locally, both models and their caches must fit in memory.
+| You want | Set |
+| --- | --- |
+| No memory at all | `context.memory.enabled: false` |
+| Lessons, but no model calls in the background | `surfaces.lessons`, `surfaces.correct` and `surfaces.bank` to `rules` |
+| Notes only from the working agent | `surfaces.lessons: agent` |
+| Lessons from sessions you have closed | `surfaces.history: on` |
+| A different share for background work | `sideShare` |
 
-## Cost and budget
+The keys stand under `context.memory`, and `/settings` has them under **Context and memory**. On a connection that bills per token, automatic memory work is held to a share of the main work. `/usage` shows it as `memory steps`.
 
-A step is checked against its route's cost before any request leaves, so a skipped step costs nothing. Metered routes stop at `safety.limits.sessionCostUsd`, subscription routes wait out a near-full quota window, and free routes need an open request slot.
+`surfaces.history` is off by default. When it is on, PanCode reads sessions you close from then on, while it is idle. It never reads older ones, runs from scripts, or sessions under an [information-flow rule](/docs/guide/information-flow.html).
 
-After a session's first three automatic memory calls, `sideShare` also holds memory output to 15% of main output. Steps appear as `memory steps` in `/usage`.
+## Limits
+
+- Memory stays on this machine. The handbook is the part you can share, through Git.
+- What the memory model reads goes to that model's provider. Choose a local one if that matters.
+- PanCode can hold a wrong lesson.
+- For one session without memory's influence, turn it off and start with `/new`.
+
+To find something in old sessions, code and notes by meaning, see [Semantic context](/docs/guide/semantic-context.html).
