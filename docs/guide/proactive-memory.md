@@ -156,7 +156,7 @@ After a compaction, PanCode puts the task bank back into the context once, witho
 
 ### Handoff continuity
 
-The `context-handoff` skill writes `.pancode/handoffs/handoff-YYYY-MM-DD[-slug].md` with a redacted snapshot of the bank's knowledge and procedural entries. When you resume another session, PanCode offers `/memory seed` if the newest handoff file holds such a snapshot. `pancode memory promote --from-handoff <path>` turns entries into proposals.
+The `context-handoff` skill from [PanHub](panhub.md) writes `.pancode/handoffs/handoff-YYYY-MM-DD[-slug].md` with a redacted snapshot of the bank's knowledge and procedural entries. When you resume another session, PanCode offers `/memory seed` if the newest handoff file holds such a snapshot. `pancode memory promote --from-handoff <path>` turns entries into proposals.
 
 ## Look back: lessons from closed sessions
 
