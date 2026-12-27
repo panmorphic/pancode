@@ -306,12 +306,6 @@ export interface MemoryInterventionRegistration extends MiddlewareHookRegistrati
 	/** Boundary triggers no step has served yet, including ones that yielded to occupancy. */
 	pendingWork(): boolean;
 	/**
-	 * A boundary already raised triggers (a cadence step, a failure streak, one
-	 * that yielded to occupancy) that a step can serve now: the model tier is
-	 * neither parked unavailable nor refused by the budget.
-	 */
-	owesBoundaryStep(): boolean;
-	/**
 	 * Run the pending boundary triggers between turns. Detached from any visible
 	 * turn; the idle guardian decides when to call it.
 	 */

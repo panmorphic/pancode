@@ -33,7 +33,7 @@ import type {
 	MemoryStepLaunchOutcome,
 } from "./intervention/types.js";
 import { createMemoryInterventionRegistration } from "./intervention.js";
-import { type HistoryFiling, type HistoryLessons, MemoryLessonFeedback } from "./lesson-feedback.js";
+import { type HistoryLessons, MemoryLessonFeedback } from "./lesson-feedback.js";
 import { createKeptLessonSource, type KeptLesson, MemoryDeliveryGate, projectKeptLesson } from "./lesson-projection.js";
 import type { TaskMemoryTelemetrySink } from "./memory-events.js";
 import { fileFixNote, type MemoryNoteArgs, type MemoryNoteWritten, writeAgentNote } from "./notes.js";
@@ -99,13 +99,13 @@ interface MemoryRuntimeInfrastructure {
 }
 
 /** Composition supplies scheduling infrastructure; memory owns its history miner, upkeep, lesson queries and filing. */
-type MemoryGuardianInfrastructure = Omit<MemoryGuardianDeps, "maintenance" | "upkeep" | "history"> & {
+type MemoryGuardianInfrastructure = Omit<MemoryGuardianDeps, "upkeep" | "history"> & {
 	historySource(): HistoryReviewSource | null;
 	workspaceRoot(): string;
 	client?: HistoryMinerClient;
 	settings?(): { maxTokens: number; timeoutMs: number };
 	telemetry?: TaskMemoryTelemetrySink;
-	onHistoryLessons?: (input: HistoryLessons) => Promise<HistoryFiling | undefined> | HistoryFiling | undefined;
+	onHistoryLessons?: (input: HistoryLessons) => Promise<boolean>;
 };
 
 /** Composition supplies routing and delivery infrastructure; memory owns its lesson queries and outcome handlers. */
@@ -234,8 +234,6 @@ export class MemoryRuntime {
 		pendingWork: (foreground: boolean) => this.#upkeepPending(foreground),
 		runIdleStep: (foreground: boolean) => this.#runUpkeep(foreground),
 	};
-	/** Pending history candidates may exist on disk; cleared once a replay finds none. */
-	#historyReplayDue = true;
 	readonly #keptLessons = createKeptLessonSource(() => this.#requireDataDir());
 	/** Proposal tracking, delivery feedback and history filing, owned here rather than by composition. */
 	readonly #feedback = new MemoryLessonFeedback({
@@ -665,23 +663,20 @@ export class MemoryRuntime {
 		});
 		this.#guardian = createMemoryGuardian({
 			...guardianDeps,
-			maintenance: this,
 			upkeep: this.#upkeep,
 			history: this.#historyMiner,
 		});
 		return this.#guardian;
 	}
 
-	async #fileHistory(input: HistoryLessons): Promise<HistoryFiling> {
-		const filing = await this.#feedback.fileHistory(input);
-		if (filing === "pending") this.#historyReplayDue = true;
+	async #fileHistory(input: HistoryLessons): Promise<boolean> {
+		const filed = await this.#feedback.fileHistory(input);
 		this.#event("history-lessons-filed", {
 			sourceSessionId: input.sessionId,
-			filing,
+			filing: filed ? "filed" : "failed",
 			grounded: input.grounded.length,
-			ungrounded: input.ungrounded.length,
 		});
-		return filing;
+		return filed;
 	}
 
 	reset(): void {
@@ -721,33 +716,6 @@ export class MemoryRuntime {
 		this.#promptSelection = null;
 		this.#submittedSection = null;
 		this.#turnRecalled.clear();
-	}
-
-	/**
-	 * History-replay work for the guardian's next step; none beside a streaming turn. The lesson step and store upkeep
-	 * are the `upkeep` port's.
-	 */
-	pendingWork(foreground = false): boolean {
-		if (foreground || this.#yieldsToBoundaryStep()) return false;
-		return this.#controller !== null || this.#historyReplayPending();
-	}
-
-	#yieldsToBoundaryStep(): boolean {
-		return this.#controller === null && (this.#registration?.owesBoundaryStep() ?? false);
-	}
-
-	async runIdleStep(foreground = false): Promise<MemoryStepLaunchOutcome> {
-		if (this.#controller) return "none";
-		if (!foreground && this.#yieldsToBoundaryStep()) return "none";
-		// Saved history candidates are filed before any new model work: no call, bounded files per step.
-		if (!foreground && this.#historyReplayPending()) {
-			const result = await this.#feedback.replayHistory();
-			const remaining = this.#feedback.hasPendingHistory();
-			if (!remaining) this.#historyReplayDue = false;
-			// Failed files wait for the next process; never return "skipped", which parks the guardian on budget.
-			return result.attempted > 0 || !remaining ? "ran" : "yielded";
-		}
-		return "none";
 	}
 
 	/**
@@ -886,10 +854,6 @@ export class MemoryRuntime {
 			if (pass === 0 && discover) this.#scanRetentionMarkers(infra, currentSessionId);
 		}
 		return null;
-	}
-
-	#historyReplayPending(): boolean {
-		return this.#historyReplayDue && !!this.#infrastructure?.settings().enabled && this.#feedback.hasPendingHistory();
 	}
 
 	#retentionScanPending(): boolean {

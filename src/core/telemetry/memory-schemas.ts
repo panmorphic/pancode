@@ -112,7 +112,6 @@ export const MemoryObservationRecordedSchema = Type.Object(
 		event: vocabulary([
 			"durable-lessons-held",
 			"durable-lessons-submitted",
-			"history-candidates-replayed",
 			"history-lessons-filed",
 			"lesson-approved",
 			"lesson-candidates-rejected",

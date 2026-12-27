@@ -9,16 +9,11 @@
  * owns those semantics; the composition root supplies the data root, the
  * current session, and where operator notices and store diagnostics go.
  *
- * Historical lessons are recoverable: candidates are written to a host-owned
- * pending file before the store is touched, so a store failure or an exit
- * between extraction and filing leaves them for the next process instead of
- * losing them behind an advanced history cursor.
+ * A history lesson the store refused is reported as not filed, and the history
+ * cursor stays where it was, so the excerpt is read again instead of lost.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { existsSync } from "node:fs";
 import { errorText } from "../../core/type-guards.js";
 import { commandSegment, parseSourceEvidenceRef, sourceEvidenceRef } from "./command-evidence.js";
 import { recordUnsettled } from "./delivery-ledger.js";
@@ -27,12 +22,10 @@ import { type MemoryGateOutcome, recordMemoryObservations } from "./guardian-gat
 import type { HistoryHeldObservation } from "./history-miner.js";
 import type { MemoryDeliveryOutcome, MemoryKnowledgeReview } from "./intervention/types.js";
 import type { MemoryObservationEvent } from "./observation-events.js";
-import { observationDigest } from "./observations.js";
 import { canonicalMemoryRepositoryIdentity, checkoutPosition } from "./operations.js";
 import { claimCommand } from "./promotion.js";
 import { takeMemoryStoreNotices } from "./store.js";
 import type { TaskMemoryEntry } from "./task-bank.js";
-import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
 import { evidenceIdentity, proposeInjectedTaskMemory } from "./task-bank-promotion.js";
 import type { MemoryClaim, MemoryObservationKind, MemoryRecord } from "./types.js";
 
@@ -54,13 +47,9 @@ export interface HistoryLessons {
 	sessionId: string;
 	root: string;
 	grounded: ReadonlyArray<TaskMemoryEntry>;
-	ungrounded: ReadonlyArray<TaskMemoryEntry>;
 	/** Ids of grounded lessons whose own command the excerpt saw succeed. */
 	commandVerified?: ReadonlyArray<string>;
 }
-
-/** Filed in the store, or saved as pending candidates the next replay will file; false means neither. */
-export type HistoryFiling = "filed" | "pending" | "failed";
 
 interface ProposedEntry {
 	content: string;
@@ -75,19 +64,6 @@ interface ProposedEntry {
 	delivered: boolean;
 }
 
-const HISTORY_CANDIDATE_VERSION = 1;
-const HISTORY_CANDIDATE_MAX_BYTES = 64 * 1024;
-/** Pending files kept at most; past it a failing store holds the history cursor instead (SPEC R11). */
-const HISTORY_CANDIDATE_MAX_FILES = 64;
-/**
- * The sync lock wait spins the event loop, and foreground history review can
- * save while the chat streams, so a wedged lock must not freeze rendering. A
- * refused writer only keeps its cursor. Matches the history cursor locks.
- */
-const HISTORY_CANDIDATE_LOCK_TIMEOUT_MS = 100;
-/** Pending history files read per replay wake. */
-const HISTORY_REPLAY_BATCH = 4;
-
 export class MemoryLessonFeedback {
 	readonly #ports: LessonFeedbackPorts;
 	/**
@@ -97,9 +73,6 @@ export class MemoryLessonFeedback {
 	 */
 	readonly #proposed = new Map<string, ProposedEntry>();
 	#inFlight = new Set<Promise<unknown>>();
-	/** Pending history files this process already failed to replay; retried by the next process. */
-	readonly #replayFailed = new Set<string>();
-
 	constructor(ports: LessonFeedbackPorts) {
 		this.#ports = ports;
 	}
@@ -223,24 +196,6 @@ export class MemoryLessonFeedback {
 	}
 
 	/**
-	 * File grounded lessons history mining found in an earlier session, with
-	 * that session as provenance. Ungrounded entries are never filed. The
-	 * candidates are saved first, so the caller may advance its history cursor
-	 * on `filed` or `pending` and must not on `failed`.
-	 */
-	async fileHistory(input: HistoryLessons): Promise<HistoryFiling> {
-		if (input.grounded.length === 0) return "filed";
-		const groundedOnly: HistoryLessons = { ...input, ungrounded: [] };
-		const path = this.#saveHistoryCandidates(groundedOnly);
-		const filed = await this.#fileHistoryEntries(groundedOnly);
-		if (filed) {
-			if (path !== null) this.#removeCandidates(path);
-			return "filed";
-		}
-		return path === null ? "failed" : "pending";
-	}
-
-	/**
 	 * Record cross-session `held` verdicts that deterministic history receipt
 	 * replay observed against existing pending claims. Reports gate promotions
 	 * and delivery-ledger updates through the same path as live sessions.
@@ -258,137 +213,10 @@ export class MemoryLessonFeedback {
 	}
 
 	/**
-	 * Pending history candidates left by an interrupted process or a failed
-	 * store write, at most `HISTORY_REPLAY_BATCH` files per call. No model call:
-	 * the candidates and their evidence verdicts were decided when they were
-	 * saved.
+	 * File grounded lessons history mining found in an earlier session, with that session as provenance. False means the
+	 * store refused the write: the caller must not advance its history cursor.
 	 */
-	hasPendingHistory(): boolean {
-		return this.#pendingHistoryFiles(1).length > 0;
-	}
-
-	async replayHistory(): Promise<{ filed: number; attempted: number }> {
-		let filed = 0;
-		let attempted = 0;
-		for (const path of this.#pendingHistoryFiles(HISTORY_REPLAY_BATCH)) {
-			attempted += 1;
-			const saved = readHistoryCandidates(path);
-			if (saved === "corrupt") {
-				// Nothing in it can be filed, and keeping it would be retried forever.
-				this.#removeCandidates(path);
-				continue;
-			}
-			if (saved === "unreadable") {
-				// A read that failed, or a newer format this process does not know,
-				// says nothing about the lessons inside; the cursor already moved past
-				// them, so the file waits for a process that can read it.
-				this.#replayFailed.add(path);
-				continue;
-			}
-			if (await this.#fileHistoryEntries(saved)) {
-				this.#removeCandidates(path);
-				filed += 1;
-				this.#ports.event?.("history-candidates-replayed", {
-					sourceSessionId: saved.sessionId,
-					count: saved.grounded.length,
-				});
-			} else {
-				this.#replayFailed.add(path);
-			}
-		}
-		return { filed, attempted };
-	}
-
-	#historyDirectory(): string {
-		return join(this.#ports.stateDir(), "memory", "history-candidates");
-	}
-
-	#pendingHistoryCount(): number {
-		try {
-			return readdirSync(this.#historyDirectory()).filter((name) => /^[a-f0-9]{64}\.json$/u.test(name)).length;
-		} catch {
-			return 0; /* Nothing was ever saved here. */
-		}
-	}
-
-	#pendingHistoryFiles(limit: number): string[] {
-		let directory: string;
-		let names: string[];
-		try {
-			directory = this.#historyDirectory();
-			names = readdirSync(directory);
-		} catch {
-			return []; /* Nothing was ever saved here. */
-		}
-		const paths: string[] = [];
-		for (const name of names.sort()) {
-			if (!/^[a-f0-9]{64}\.json$/u.test(name)) continue;
-			const path = join(directory, name);
-			if (this.#replayFailed.has(path)) continue;
-			paths.push(path);
-			if (paths.length >= limit) break;
-		}
-		return paths;
-	}
-
-	#saveHistoryCandidates(input: HistoryLessons): string | null {
-		let stateDir: string;
-		try {
-			stateDir = this.#ports.stateDir();
-		} catch {
-			return null; /* No state root: nothing can be saved for replay. */
-		}
-		if (!existsSync(stateDir)) return null;
-		const body = JSON.stringify({
-			version: HISTORY_CANDIDATE_VERSION,
-			sessionId: input.sessionId,
-			root: input.root,
-			grounded: input.grounded,
-			ungrounded: input.ungrounded,
-			...(input.commandVerified !== undefined ? { commandVerified: input.commandVerified } : {}),
-			at: new Date().toISOString(),
-		});
-		if (Buffer.byteLength(body) > HISTORY_CANDIDATE_MAX_BYTES) return null;
-		const directory = this.#historyDirectory();
-		const path = join(
-			directory,
-			`${observationDigest([input.sessionId, input.grounded.map((entry) => entry.content), input.ungrounded.map((entry) => entry.content)])}.json`,
-		);
-		// Several processes share one state root. The count, the identity check
-		// and the write hold one directory lock so concurrent writers cannot all
-		// pass the count and overrun the cap; a writer refused here reports
-		// `failed`, which keeps its history cursor.
-		try {
-			return withStateFileLockSync(
-				directory,
-				() => {
-					// The same lessons already saved: rewriting them adds no file.
-					if (!existsSync(path) && this.#pendingHistoryCount() >= HISTORY_CANDIDATE_MAX_FILES) {
-						this.#ports.diagnostic("history lesson candidates not saved: pending candidate limit reached");
-						return null;
-					}
-					safeResourceWrite(path, body, { mode: 0o600 });
-					return path;
-				},
-				{ timeoutMs: HISTORY_CANDIDATE_LOCK_TIMEOUT_MS },
-			);
-		} catch (error) {
-			this.#ports.diagnostic(`history lesson candidates not saved: ${errorText(error)}`);
-			return null;
-		}
-	}
-
-	#removeCandidates(path: string): void {
-		try {
-			unlinkSync(path);
-		} catch (error) {
-			// ENOENT means another process replayed it or the state root was removed; any other
-			// unlink failure leaves the file on disk, so skip it in this process to avoid looping.
-			if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") this.#replayFailed.add(path);
-		}
-	}
-
-	async #fileHistoryEntries(input: HistoryLessons): Promise<boolean> {
+	async fileHistory(input: HistoryLessons): Promise<boolean> {
 		const dataDir = this.#ports.dataDir();
 		const cwd = existsSync(input.root) ? input.root : (this.#ports.session()?.cwd ?? input.root);
 		const repository = canonicalMemoryRepositoryIdentity(cwd);
@@ -570,55 +398,6 @@ export class MemoryLessonFeedback {
 			for (const line of takeMemoryStoreNotices()) this.#ports.notice(line);
 		});
 	}
-}
-
-function readHistoryCandidates(path: string): HistoryLessons | "corrupt" | "unreadable" {
-	let text: string;
-	try {
-		if (statSync(path).size > HISTORY_CANDIDATE_MAX_BYTES) return "corrupt";
-		text = readFileSync(path, "utf8");
-	} catch {
-		return "unreadable";
-	}
-	try {
-		const value = JSON.parse(text) as Record<string, unknown>;
-		if (typeof value.version === "number" && value.version > HISTORY_CANDIDATE_VERSION) return "unreadable";
-		if (
-			value.version !== HISTORY_CANDIDATE_VERSION ||
-			typeof value.sessionId !== "string" ||
-			typeof value.root !== "string" ||
-			!Array.isArray(value.grounded) ||
-			!Array.isArray(value.ungrounded) ||
-			!value.grounded.every(candidateEntry) ||
-			!value.ungrounded.every(candidateEntry)
-		)
-			return "corrupt";
-		return {
-			sessionId: value.sessionId,
-			root: value.root,
-			grounded: value.grounded as TaskMemoryEntry[],
-			ungrounded: value.ungrounded as TaskMemoryEntry[],
-			...(Array.isArray(value.commandVerified)
-				? { commandVerified: value.commandVerified.filter((id): id is string => typeof id === "string") }
-				: {}),
-		};
-	} catch {
-		return "corrupt"; /* A pending file that does not parse carries nothing that can be filed. */
-	}
-}
-
-function candidateEntry(value: unknown): boolean {
-	if (value === null || typeof value !== "object") return false;
-	const entry = value as Record<string, unknown>;
-	return (
-		entry.kind === "knowledge" &&
-		typeof entry.id === "string" &&
-		typeof entry.content === "string" &&
-		entry.content.length > 0 &&
-		entry.content.length <= TASK_MEMORY_CONTENT_MAX_CHARS &&
-		typeof entry.createdAt === "string" &&
-		typeof entry.lastTouchedAt === "string"
-	);
 }
 
 function entryClaimForTombstone(entry: TaskMemoryEntry, root: string): MemoryClaim | null {

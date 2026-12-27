@@ -289,11 +289,10 @@ Idle Look back is strictly opt-in for future closed conversations (`src/domains/
 - `pancode memory consolidate` is a separate, explicit pass over the durable store and tidies records without making a model call whether Look back is `off` or `on`.
 
 An excerpt from an eligible session counts as reviewed only after what it
-taught is durable: filed in the store, or saved as pending candidates under
-`<stateDir>/memory/history-candidates/`, which a later guardian step files
-without a model call. When neither succeeds, the excerpt stays unreviewed and
-the review parks until the guardian's next wake. At most 64 candidate files
-are kept; past that, a failing store holds the review where it is. Source:
+taught is filed in the store. While the store refuses the write, the review
+keeps the lessons in memory and files them on the guardian's next wake without
+another model call. A process that exits before that leaves the excerpt
+unreviewed, so a later process asks the model about it once more. Source:
 `src/domains/memory/guardian.ts`, `src/domains/memory/history-review.ts`,
 `src/domains/memory/lesson-feedback.ts`, and `src/domains/session/lookback.ts`.
 
