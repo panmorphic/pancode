@@ -5,6 +5,7 @@ import { runHeadlessMainAgent } from "../../cli/modes/print.js";
 import { startRunOutput, writeLocalAnswer, writeRunDiagnostic } from "../../cli/run-failure.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../core/headless-permission.js";
 import { recordPackActivity } from "../../core/pack-activity.js";
+import type { ToolName } from "../../core/tool-names.js";
 import { narrowTurnConstraints, templateTurnConstraints } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
@@ -325,6 +326,7 @@ export async function runHeadlessSurface(
 			readEntries: activePathEntries,
 			scratchRoots: getCurrentSettings().safety.scratchRoots,
 			onRunGitHelpers: headlessGitHelpers.note,
+			declaredReadOnly: (tool) => toolRegistry.get(tool as ToolName)?.metadata?.readOnly === true,
 			autonomy: () => autonomyWindow.report(true),
 			scopeNotices: (listener) => bus.subscribe("run.scope_notice_raised", listener),
 			sessionCostCeilingUsd: () => getCurrentSettings().safety.limits.sessionCostUsd,

@@ -103,8 +103,14 @@ export function failedWrites(stats: HeadlessMainAgentRunStats): string[] {
 	return failed.map((target) => relativeWithin(target, process.cwd()) ?? target);
 }
 
+/** The run changed something: a call that may change things succeeded, or dispatched work landed here. */
 export function changedWorkspace(stats: HeadlessMainAgentRunStats): boolean {
-	return writtenPaths(stats) > 0 || stats.mergedTaskWorktrees > 0 || stats.delegatedChangedPaths.size > 0;
+	return (
+		stats.mutatingSucceeded ||
+		writtenPaths(stats) > 0 ||
+		stats.mergedTaskWorktrees > 0 ||
+		stats.delegatedChangedPaths.size > 0
+	);
 }
 
 /** A worker's mutating classes less dispatch, which the main run counts by its merged worktrees instead (C-37). */

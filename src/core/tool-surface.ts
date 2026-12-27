@@ -306,35 +306,6 @@ export function effectiveToolCall(toolName: string, args: unknown, details?: unk
 	return { toolName: capability, args: isRecord(envelope?.args) ? envelope.args : undefined, viaGateway: true };
 }
 
-const EXTENSION_TOOL_PREFIX = "extension_";
-
-/** A tool result owned by or targeting an extension tool, direct or through the gateway. */
-function isExtensionToolResult(input: {
-	toolName?: unknown;
-	owner?: unknown;
-	details?: Record<string, unknown> | null;
-}): boolean {
-	if (isRecord(input.owner) && input.owner.kind === "extension") return true;
-	if (typeof input.toolName === "string" && input.toolName.startsWith(EXTENSION_TOOL_PREFIX)) return true;
-	const capability = input.details?.capability;
-	return typeof capability === "string" && capability.startsWith(EXTENSION_TOOL_PREFIX);
-}
-
-/**
- * Whether a settled tool error (`isError: true` / `outcome: "error"`) is a refusal rather than an execution failure:
- * refused `finish` calls (`tools_open`, sibling/missing-output gates) and extension tool errors outside
- * an interview (e.g. a gate or write guard rejecting a call), counted by headless run accounting (`tools.refused`).
- */
-export function isRefusedToolError(input: {
-	toolName?: unknown;
-	owner?: unknown;
-	details?: Record<string, unknown> | null;
-}): boolean {
-	if (input.toolName === ToolNames.Finish || input.details?.capability === ToolNames.Finish) return true;
-	if (!isExtensionToolResult(input)) return false;
-	return !isRecord(input.details?.interview);
-}
-
 /**
  * Virtual child records for ledger consumers, never additional transcript
  * messages. They reference the persisted aggregate result, so recall remains
