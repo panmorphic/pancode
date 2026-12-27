@@ -308,7 +308,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	const { controls, requestClose } = useSessionCommands();
 	const controlling = controls.records.some((row) => row.sessionId === id && row.stage !== "complete");
 	const session = useQuery(sessionQuery(client, id));
-	// Ctrl+. takes the Stop button's path, naming the turn running when the key is pressed.
+	// Ctrl+. takes the Cancel button's path, naming the turn running when the key is pressed.
 	const stopRunningTurn = () => {
 		const target = liveStopTarget(id, queries.getQueryData(sessionQuery(client, id).queryKey));
 		if (target) controls.start(target, "stop");

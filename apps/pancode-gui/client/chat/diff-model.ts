@@ -41,30 +41,18 @@ import {
 	parseReviewDiffRow,
 	WIRE_TRUNCATION_SUFFIX,
 } from "../../../../src/core/views/diff-rows.js";
+import type { TimelineItem } from "../../contracts/sessions.js";
 import { text } from "../api/narrow.js";
 
 /** write.ts reports this on the result text, not in `details`. */
 const NO_TRAILING_NEWLINE_NOTE = "no longer ends with a newline";
-/**
- * src/tools/registry.ts:1277 words a parked call that was answered as
- * `<tool> blocked: <actionClass> was not approved`. Matching the producer's own
- * sentence is what separates "not approved" from "the tool broke", which a bare
- * `failed` status cannot say. The same sentence covers a denial at the prompt, a
- * turn cancelled while the approval waited, and an abort, so it proves that the
- * call was not approved and nothing about who declined it.
- */
-const NOT_APPROVED_NOTE = "was not approved";
-/**
- * src/domains/safety/denial.ts `denialLines` opens the account of a refused call with
- * `Refused by <layer>`: what a live run reads when the operator rejects the card or the
- * safety judge or PanCode's policy refuses it, none of which carries NOT_APPROVED_NOTE.
- */
-const REFUSAL_ACCOUNT = /^Refused by (?:PanCode policy|operator approval|MCP server policy)\b/m;
-
-/** Whether a call's result is the runtime's own refusal of it, so nothing ran. */
-export function refusalResult(resultText: string | null | undefined): boolean {
-	return typeof resultText === "string" && (resultText.includes(NOT_APPROVED_NOTE) || REFUSAL_ACCOUNT.test(resultText));
-}
+/** The word for a call that never ran, by the engine's reason. */
+export const NOT_RUN_WORD: Readonly<Record<NonNullable<TimelineItem["notRun"]>, string>> = {
+	denied: "denied",
+	refused: "refused",
+	output_limit: "not run",
+	no_checks: "not run",
+};
 
 /** DOM bound. The wire is already capped; this stops a pathological row count. */
 const MAX_RENDERED_DIFF_ROWS = 2_000;
@@ -433,8 +421,8 @@ export interface DiffInputs {
 	readonly resultText: string | null;
 	readonly status: string;
 	readonly isError: boolean;
-	/** The operator's answer to this call's approval, when the session still holds it. */
-	readonly decision?: string | undefined;
+	/** Why the call never ran, when it did not. */
+	readonly notRun?: TimelineItem["notRun"];
 	/** The file a whole-file write replaces, as read before it lands. */
 	readonly baseline?: ProposalBaseline;
 }
@@ -463,11 +451,11 @@ export function diffPanel(inputs: DiffInputs): DiffPanel {
 	// just turned down: the card would read "No diff available" under the very
 	// change they refused, with the arguments surviving only inside the closed
 	// raw disclosure.
-	const completed = inputs.status === "completed";
+	const { notRun } = inputs;
+	const completed = inputs.status === "completed" && notRun === undefined;
 	// A bare `failed` or `cancelled` status proves neither an operator rejection
-	// nor zero bytes written. Only the producer's own refusal sentence earns
-	// "not approved"; everything else stays neutral about what reached disk.
-	const refused = refusalResult(inputs.resultText);
+	// nor zero bytes written. Only the engine's own `notRun` earns "not applied";
+	// everything else stays neutral about what reached disk.
 	const settled = inputs.status === "failed" || inputs.status === "cancelled" || inputs.status === "unknown";
 
 	if (rawDoc !== null) {
@@ -551,7 +539,7 @@ export function diffPanel(inputs: DiffInputs): DiffPanel {
 
 	const proposed = completed ? null : synthesizeProposedDiff(inputs.rawInput, inputs.baseline);
 	if (proposed !== null) {
-		const provenance: DiffProvenance = refused ? "rejected" : settled ? "unverified" : "proposed";
+		const provenance: DiffProvenance = notRun !== undefined ? "rejected" : settled ? "unverified" : "proposed";
 		const note =
 			provenance === "rejected"
 				? "Nothing was written. This is the change PanCode asked to make."
@@ -561,8 +549,8 @@ export function diffPanel(inputs: DiffInputs): DiffPanel {
 		const label =
 			provenance === "unverified" && inputs.status === "unknown"
 				? "Application unverified · no terminal result"
-				: provenance === "rejected" && inputs.decision === "rejected"
-					? "Not applied · denied"
+				: notRun !== undefined
+					? `Not applied · ${NOT_RUN_WORD[notRun]}`
 					: PROVENANCE_LABEL[provenance];
 		return { provenance, label, diff: proposed, note, firstChangedLine, path };
 	}

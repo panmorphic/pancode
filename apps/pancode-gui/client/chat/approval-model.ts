@@ -109,7 +109,6 @@ export interface ApprovalTimings {
 	/** True once the declared escalation window has passed, or once the server said so. */
 	readonly escalated: boolean;
 	readonly waitedMs: number;
-	readonly waitedSeconds: number;
 	readonly remainingMs: number;
 	readonly remainingSeconds: number;
 	/** True when the budget has run out on this clock, whatever the server has not yet told us. */
@@ -142,7 +141,6 @@ export function deriveApprovalTimings(
 	return {
 		escalated: permission.status === "escalated" || (escalateAt !== null && nowMs >= escalateAt),
 		waitedMs,
-		waitedSeconds: seconds(waitedMs),
 		remainingMs,
 		remainingSeconds: seconds(remainingMs),
 		expired: expiresAt !== null && nowMs >= expiresAt,
