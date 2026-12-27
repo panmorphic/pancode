@@ -73,7 +73,7 @@ For several agents use `dispatch` with `mode="parallel"` or `mode="pipeline"`, n
 
 ### MCP servers: trust, catalog and when a server starts
 
-An MCP server runs only after `pancode mcp trust <id>` or `/mcp trust <id>`. `find` and `describe` answer from the recorded catalog, so they normally start nothing. A server starts for a `call`, for `find` with `refresh=true`, and for a `find` that names a trusted server with no catalog yet.
+A server a project or a plugin declares runs only after `pancode mcp trust <id>` or `/mcp trust <id>`; a server in your own configuration needs no trust. `find` and `describe` answer from the recorded catalog, so they normally start nothing. A server starts for a `call`, for `find` with `refresh=true`, and for a `find` that names a trusted server with no catalog yet.
 
 | Catalog state | Meaning |
 | --- | --- |
@@ -238,23 +238,13 @@ On a route without prompt caching, an automatic context fold evicts a read resul
 
 Reads a UTF-8 text file, an image, or a document rendered as text: a Jupyter notebook, a PDF, or a zip, tar or tar.gz archive. Sources: [read.ts](../../src/tools/read.ts), `src/tools/read-documents/`.
 
-| Argument | Contract |
-| --- | --- |
-| `path` | One file, relative or absolute; `~` expands. Required unless `paths` is given. |
-| `paths` | Up to 16 files in one call. `offset`, `limit`, `tail` and `line_numbers` apply to each. Not with `pages` or `member`. |
-| `offset` | 1-indexed first line, default 1. |
-| `limit` | Maximum lines, at least 1. |
-| `tail` | Last N lines, at least 1; overrides `offset` and `limit`. |
-| `line_numbers` | Prefix line numbers; default false. |
-| `pages` | PDF only: a range such as `3-7`; default the first 50 pages. |
-| `member` | Archive only: the member to read. Without it the members are listed. |
-
 ```text
 read(path="src/tools/read.ts", offset=80, limit=60)
 read(path="build.log", tail=100)
 read(paths=["src/tools/read.ts", "src/tools/read-fan-out.ts"], line_numbers=true)
 ```
 
+- **Arguments.** `path` or `paths` (at most 16 files, not with `pages` or `member`). `tail` overrides `offset` and `limit`. `pages` selects PDF pages (default the first 50), `member` one file of an archive.
 - **Limits.** A call stops at 2,000 lines or 50 KiB, and the notice gives the next `offset`. The line total is unknown (`N+`) past 32 MiB. A single line too long for the cap returns its start.
 - **Refused.** Files with NUL bytes or invalid UTF-8, with the byte offset, and directories, with a pointer to `ls`.
 - **Several files.** Each path passes admission on its own. The result has one `== <path> ==` section per file under one shared byte cap; a file that was refused or did not fit shows `not read:` with the reason. Read images one at a time with `path`.
@@ -269,30 +259,20 @@ read(paths=["src/tools/read.ts", "src/tools/read-fan-out.ts"], line_numbers=true
 
 Replaces one or more exact text regions in an existing file. Prefer it to `write` for an existing file, and put several changes to one file in one call. Sources: [edit.ts](../../src/tools/edit.ts), [edit-diff.ts](../../src/tools/edit-diff.ts).
 
-| Argument | Contract |
-| --- | --- |
-| `path` | Required target file. |
-| `edits` | Array of `{oldText,newText}`. Each `oldText` must match exactly one region, and regions may not overlap. |
-| `cells` | Notebook only, instead of `edits`: array of `{op, cell, source, type}`. `op` is `replace`, `insert` or `delete`; `cell` is the number `read` shows (from 1) or the cell id, and an insert goes after it (`0` is the top); `type` is `code` (default), `markdown` or `raw`. Every `cell` means the notebook as it was before the call. |
-
 ```text
 edit(path="src/tools/ls.ts", edits=[{oldText: "const DEFAULT_LIMIT = 500;", newText: "const DEFAULT_LIMIT = 1000;"}])
 ```
 
+- **Regions.** Each `oldText` must match exactly one region, and regions may not overlap.
 - **Matching.** Up to 1 MiB, a text that does not match exactly is tried again ignoring Unicode punctuation and trailing spaces, then ignoring indentation. Above 1 MiB only an exact match counts. No match or several matches is an error and nothing changes.
 - **Refused.** NUL bytes, invalid UTF-8, mixed LF and CRLF, and bare CR. A BOM and uniform line endings are kept.
-- **Notebooks.** `oldText` matches a cell's source as `read` shows it, inside one cell and without the `## [N] code id=...` heading. A code cell whose source changes loses its outputs until it runs again.
+- **Notebooks.** Use `edits` or `cells`. In `cells`, an insert goes after `cell` (`0` is the top), and every number means the notebook as it was before the call. `oldText` matches a cell's source as `read` shows it, inside one cell and without the `## [N] code id=...` heading. A code cell whose source changes loses its outputs until it runs again.
 - **Writing.** Edits to one file are serialized and published by rename, so the file is never half written. A symlink updates its target, and the mode is kept. Ownership, ACLs and timestamps are not. Another program's concurrent write is not locked out.
 - **Result.** Replacement count, file identity before and after, and `details.diffDoc` for files up to 1 MiB. Clients and the session ledger get the diff with secret values hidden. An edit inside the working directory ends with `Validate now: rerun the failing test or verify; navigation tools do not validate edits.`
 
 ## write: create or overwrite a whole file
 
 Writes complete UTF-8 content, creates parent directories and replaces an existing file. Source: [write.ts](../../src/tools/write.ts).
-
-| Argument | Contract |
-| --- | --- |
-| `path` | Required target path. |
-| `content` | Required complete file content. |
 
 ```text
 write(path="docs/session.md", content="# Session notes\n")
@@ -304,14 +284,10 @@ The result gives the bytes written and notes a dropped final newline. Rewriting 
 
 Runs one command in a fresh shell and returns stdout and stderr; no shell state survives the call. Sources: [bash.ts](../../src/tools/bash.ts), [bash-exec.ts](../../src/core/bash-exec.ts).
 
-| Argument | Contract |
-| --- | --- |
-| `command` | Required shell command. |
-| `cwd` | Optional directory inside the workspace. Outside it needs the sandbox or `yolo`. |
-| `timeout_ms` | Default 300000 (5 minutes). Set it for long builds and installs, also with `background=true`. |
-| `background` | The command runs on as `sh-<n>` and the call returns at once. `monitor(mode="collect", batch_id="sh-<n>")` returns its output, and the command `kill sh-<n>` stops it. |
-| `unsandboxed` | At `default`, run outside the sandbox, with a reason. Use it only after the sandbox blocked the command; the safety judge or the operator decides. |
-| `output_policy` | `bounded` (default), `summary`, `metadata-only` or `full`. |
+- **`cwd`** must be inside the workspace, unless the call runs in the sandbox or at `yolo`.
+- **`timeout_ms`** defaults to 300000 (5 minutes). Set it for long builds, also with `background: true`.
+- **`background`** returns at once with `sh-<n>`. `monitor(mode="collect", batch_id="sh-<n>")` returns the output, and the command `kill sh-<n>` stops it.
+- **`unsandboxed: true`** needs `unsandboxed_reason`. Use it only after the sandbox blocked the command; the safety judge or the operator decides.
 
 ```text
 bash(command="npm run build", timeout_ms=600000, output_policy="summary")
@@ -349,16 +325,11 @@ The result says how the command was confined: `sandboxed: <backend>`, `unconfine
 
 Runs one workspace script and keeps its full logs and a provenance record. It is admitted like the same `bash` command, inside the same sandbox. Sources: [run-script.ts](../../src/tools/run-script.ts), [run-records.ts](../../src/core/run-records.ts).
 
-| Argument | Contract |
-| --- | --- |
-| `interpreter` | Required name, not a path: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby` or `octave`. Python uses the workspace's `.venv` first. |
-| `script` | Required file inside the workspace. Outside it needs the sandbox or `yolo`. |
-| `args`, `interpreter_args` | Up to 64 literal strings of at most 4096 bytes each. Python gets `-u` unless you pass `interpreter_args: []`. |
-| `cwd` | Workspace-relative directory, default the root. |
-| `timeout_ms` | Default 600000 (10 minutes), at most six hours. |
-| `inputs`, `outputs` | Up to 64 paths each, recorded for provenance; they do not restrict the script. An input can be a [store](#store-keep-results-and-datasets-outside-the-working-tree) blob `<tag>:<blob>`, and an equal `args` entry becomes its readable path. |
-| `env` | Up to 32 `[A-Z_][A-Z0-9_]*` variables. A value is masked in the output only when its name or shape marks a credential. PanCode's own variables are refused with `env.<KEY> is set by PanCode and cannot be declared`. |
-| `unsandboxed` | As in [bash](#bash-run-a-shell-command). |
+- **`interpreter`** is a name, never a path: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby` or `octave`. Python uses the workspace's `.venv` first and gets `-u` unless you pass `interpreter_args: []`.
+- **`script`** must be inside the workspace, unless the call runs in the sandbox or at `yolo`.
+- **`timeout_ms`** defaults to 600000 (10 minutes) and is held at six hours.
+- **`inputs` and `outputs`** are recorded, not enforced. An input can be a [store](#store-keep-results-and-datasets-outside-the-working-tree) blob `<tag>:<blob>`; an equal `args` entry becomes its readable path.
+- **`env`** values are masked in the output only when the name or the shape marks a credential. PanCode's own variables are refused with `env.<KEY> is set by PanCode and cannot be declared`.
 
 ```text
 run_script(interpreter="python3", script="scripts/analyze.py", args=["inputs.csv"], outputs=["out/stats.json"])
@@ -439,21 +410,12 @@ gateway(op="call", capability="data", args={op: "stats", path: "sim.h5", variabl
 
 Searches a file or directory with ripgrep, or with a slower built-in search when `rg` is missing. Source: [grep.ts](../../src/tools/grep.ts).
 
-| Argument | Contract |
-| --- | --- |
-| `pattern` | Required; a regular expression unless `literal` is true. |
-| `path` | File or directory, default `.`. |
-| `mode` | `content` (default), `files` or `count`. |
-| `glob` | File filter, such as `*.ts`. |
-| `ignore_case`, `literal` | Optional booleans. |
-| `context` | Lines around each match, `content` only; default 0. |
-| `limit` | Maximum matches, default 100. |
-| `include_ignored` | Also search gitignored and generated paths. |
-
 ```text
 grep(pattern="finalizeObservation", path="src", mode="files")
 grep(pattern="TODO|FIXME", path="src/tools", context=2, limit=50)
 ```
+
+`mode` is `content` (default), `files` or `count`, and `limit` defaults to 100 matches.
 
 Skipped by default: `.gitignore` matches and generated directories such as `node_modules`, `dist`, `build`, `coverage`, `target`, `.venv` and `.next`. `.git`, `.fallow` and `.pancode` are skipped even with `include_ignored`. A search that starts inside a skipped directory works. The built-in search does not read `.gitignore`.
 
@@ -463,31 +425,18 @@ Lines are cut at 500 characters, and matches in lines longer than 1 MiB are left
 
 Finds paths with `fd`, or with a built-in walk when `fd` is missing. Source: [find.ts](../../src/tools/find.ts).
 
-| Argument | Contract |
-| --- | --- |
-| `pattern` | Required glob. A bare file name matches at any depth; a pattern with a slash matches the path below the search directory. |
-| `path` | Search directory, default `.`. |
-| `order` | `path` (default) or `mtime`, newest first. |
-| `limit` | Maximum results, default 500. |
-| `include_ignored` | As in [grep](#grep-search-file-contents-with-ripgrep). |
-
 ```text
 find(pattern="*.test.ts", path="tests")
 find(pattern="*", path="src/tools", order="mtime", limit=10)
 ```
 
-Results are relative to the search directory, and directories end in `/`. Linked directories are not followed. `mtime` sorts at most `max(4 * limit, 2000)` candidates. A search ends after 30 s with partial results.
+A bare file name matches at any depth; a pattern with a slash matches the path below the search directory. `limit` defaults to 500, and `include_ignored` works as in [grep](#grep-search-file-contents-with-ripgrep). Results are relative to the search directory, and directories end in `/`. Linked directories are not followed. `mtime` sorts at most `max(4 * limit, 2000)` candidates. A search ends after 30 s with partial results.
 
 ## ls: list one directory
 
 Lists one directory, without recursion and without ignore rules. Source: [ls.ts](../../src/tools/ls.ts).
 
-| Argument | Contract |
-| --- | --- |
-| `path` | Directory, default `.`. |
-| `limit` | Maximum entries, default 500. |
-
-Dotfiles are included, directories end in `/`, and symlinks show their target.
+At most 500 entries unless `limit` says otherwise. Dotfiles are included, directories end in `/`, and symlinks show their target.
 
 ## count: words, lines and bytes of one file
 
@@ -496,12 +445,6 @@ Returns `<path>: <words> words, <lines> lines, <bytes> bytes` for `path`, withou
 ## credential_present: check environment or file for a credential key
 
 Says whether a credential is set, never its value. Source: [credential-present.ts](../../src/tools/credential-present.ts).
-
-| Argument | Contract |
-| --- | --- |
-| `name` | Required key name, such as `OPENAI_API_KEY`. |
-| `source` | `auto` (default: the environment, and `file` when given), `environment` (or `env`), or `file`. |
-| `file` | Env-style file to check, such as `.env`. |
 
 ```text
 gateway(op="call", capability="credential_present", args={name: "MY_SECRET_KEY", source: "file", file: ".env"})
@@ -575,75 +518,70 @@ The main session's attached schema shows only `host`, `route`, `list`, `agent`, 
 
 ## verify: run declared verification checks
 
-One entry point for listing/running declared checks and validating frontend artifacts. Sources: [`src/tools/verify/`](../../src/tools/verify/index.ts), [`src/cli/verifiers.ts`](../../src/cli/verifiers.ts).
+Lists and runs a project's declared checks. Prefer it to `bash` for a check: its typed result is the evidence [`finish`](#finish-declare-how-the-turn-ended) reads. Source: [verify/](../../src/tools/verify/index.ts).
 
-Projects can declare [quality policies](quality-policy.md) in `.pancode/quality.yaml` to require named checks for changed paths. Listing includes the policy; complete check invocations record source, policy, and declaration snapshots in `details.quality`. The completion assessment reports missing, failed, or stale requirements and records structured findings in the completion audit.
+```text
+verify()
+verify(check="typecheck")
+verify(check="test", args=["tests/contracts/dispatch-lifecycle.test.ts"])
+verify(check="frontend", path="site/index.html", browser="off")
+```
 
-| Argument | Contract |
-| --- | --- |
-| `check` | Omit or pass an empty string to list; otherwise a catalog ID, verification-family package script, derived check ID, or `frontend`. A bare family word (`test`, `lint`, `check`, `typecheck`, `format`, `build`, `ci`) that no package script declares resolves to the one derived check tagged with it. |
-| `path` | `frontend` only: required HTML/CSS/JavaScript file inside the workspace. |
-| `args` | Package scripts: string array appended after `--`. Derived test runners: appended to the runner argv (`python -m unittest <args>` replaces discovery). Make targets and CI scripts refuse arguments. JSON-encoded arrays are also parsed. Catalog argv cannot be overridden. |
-| `browser` | `frontend` only: `auto` (default), `required`, or `off`. |
-| `cwd` | Package scripts only. Sets package discovery/working directory; the catalog is always loaded at the session workspace root and uses its declared `cwd`. |
-| `timeout_ms` | Package scripts, derived checks and frontend; default 120000 ms. Catalog checks use `timeoutMs`. |
-| `max_output_bytes` | Package scripts and frontend; default 600000 bytes. Catalog checks retain the safe-exec cap. |
-| `unsandboxed` | Optional boolean. At `default`, run the check outside the main-session sandbox, only after it failed because of the sandbox; the call is reviewed like `bash` with `unsandboxed: true`. |
+Without `check` it lists everything it can run, from four places:
 
-Listing groups package and catalog providers under `{id, description, command, cwd, timeoutMs, tags, source}`. Package scripts must match `test`, `lint`, `build`, `typecheck`, `check`, `format`, or `ci`, optionally followed by `:`, `.`, or `-` plus a suffix. They run as `npm run <script>` without a shell. Passing checks print the executed command and exit 0 (`verify: <argv> passed (exit 0)`). When a checker worker with dispatched task gates calls `verify` by an unqualified package script name whose resolved argv matches a runnable declared gate element for element, `verify` resolves that exact declared gate rather than running a separate script. Script execution follows the [bash safety policy](#bash-run-a-shell-command). A check's command runs project code, so at `default` the main session runs every check that runs a command inside the main-session sandbox when the host has a backend, exactly as it runs `bash`; see [Containment at default](../architecture/safety-model.md#containment-at-default).
+- `package.json` scripts named `test`, `lint`, `build`, `typecheck`, `check`, `format` or `ci`, also with a suffix such as `test:unit`. They run through the project's package manager.
+- The [project verifier catalog](#project-verifier-catalog), `.pancode/verifiers.yaml`.
+- [Derived checks](#derived-checks) from other build files.
+- `frontend`, which checks one HTML, CSS or JavaScript file: tags, syntax, local references, and a page load when a browser is found (`browser: required` fails without one).
 
-In a workspace that declares and derives no check and where no task gate applies, `verify` returns an error marked `noChecksDeclared`, so it never reads as a pass; the TUI row ends on `no checks declared` and the desktop card says `No checks declared` in a neutral tone rather than as a failure.
+`args` works only for package scripts and derived test runners. `timeout_ms` defaults to 120 s, 300 s for a build; a catalog check uses its own `timeoutMs`. A check runs project code, so it is admitted and sandboxed like [`bash`](#bash-run-a-shell-command).
+
+`judgement.validation` in the result is `passed`, `failed`, `exit-code` or `not-run`. A check that could not start is `unavailable` and `not-run`, which is not a failed check:
+
+- A missing interpreter or a project that needs `uv sync` names the operator's command. A worker may not call that check again in the run.
+- A missing tool (exit 127) or a missing declared Node package has `recoverable: true`, so a retry after installing it is allowed.
+- A usage error of the test runner allows a retry with corrected arguments.
+
+A workspace with no checks returns an error with `details.noChecksDeclared`. That is a fact about the workspace, and `finish` accepts it. Run the documented test command through `bash` then.
+
+[Quality policies](quality-policy.md) in `.pancode/quality.yaml` can require named checks for changed paths.
 
 ### Derived checks
 
-When a repository declares its checks outside `package.json`, `verify` derives them at call time from the files it already has, without writing a catalog. Sources: [`toolchain-checks.ts`](../../src/tools/verify/toolchain-checks.ts), [`resolve.ts`](../../src/tools/verify/resolve.ts).
+When checks are declared outside `package.json`, `verify` derives them from the files that exist. A package script or catalog entry with the same id wins.
 
 | ID | Derived from | Runs |
 | --- | --- | --- |
-| `python-pytest` | `[tool.pytest.ini_options]`, `pytest.ini`, `setup.cfg [tool:pytest]`, a `conftest.py`, or pytest in a dependency list | `python -m pytest` |
-| `python-unittest` | `tests/` or `test/` holding `test*.py` or `*_test.py` modules when pytest is not configured | `python -m unittest discover -s tests` |
-| `python-tox`, `python-nox`, `python-<entry>` | tox/nox configuration, verification-family `[project.scripts]` entries | the runner or entry point |
-| `cargo-test`, `go-test`, `cmake-test-<preset>` | `Cargo.toml`, `go.mod`, `CMakePresets.json` test presets | `cargo test`, `go test ./...`, `ctest --preset <name>` |
-| `make-<target>`, `just-<recipe>` | Makefile and justfile targets named `test`, `lint`, `check`, `typecheck`, `format`, `build` or `ci` (with suffixes) | `make <target>`, `just <recipe>` |
-| `ci-<script>` | a CI step that runs a repository script directly, such as `run: scripts/gate.sh` or `run: sh scripts/gate.sh` | the step's argv |
+| `python-pytest` | pytest configuration, a `conftest.py`, or pytest as a dependency | `python -m pytest` |
+| `python-unittest` | test modules in `tests/` or `test/` without pytest | `python -m unittest discover -s tests` |
+| `python-tox`, `python-nox`, `python-<entry>` | tox or nox configuration, check-named `[project.scripts]` | the runner or entry point |
+| `cargo-test`, `go-test`, `cmake-test-<preset>` | `Cargo.toml`, `go.mod`, `CMakePresets.json` | `cargo test`, `go test ./...`, `ctest --preset <name>` |
+| `make-<target>`, `just-<recipe>` | targets with a check name | `make <target>`, `just <recipe>` |
+| `ci-<script>` | a CI step that runs a repository script directly | the step's command |
 
-Python entries resolve their interpreter once per derivation, so every Python check in a listing uses the same one. A `uv.lock` at the root prefixes each runner with `uv run --no-sync` when a `.venv` exists, because a bare `python` does not see the uv project environment and a bare `uv run` may provision dependencies. A uv project without `.venv` is refused as needing provisioning: the entry is listed as `needs-provisioning` and names `uv sync` as the operator's command, and `verify` runs nothing for it. Without `uv.lock` the interpreter is `.venv/bin/python` when that exists, then `$VIRTUAL_ENV/bin/python`, then the first executable `python` or `python3` on the worker `PATH`. When none resolves, the entries are `unavailable`. A package script or catalog entry with the same ID wins, and identical argv is listed once. The listing prints each derived argv. When nothing is declared or derivable, the listing and the refusal of a named check name every source read, say that no checks declared is a fact about the workspace rather than a limitation, and direct the agent to run a documented test command through `bash`. Both carry `details.noChecksDeclared`, and the [finish contract](../architecture/safety-model.md) settles a changed turn on that receipt without asking for a limitation; a worker under a dispatched task gate gets the gate's fallback instead and no such marker. A check string that names no declared or derived check runs nothing.
+Python runs through `uv run --no-sync` when there is a `uv.lock` and a `.venv`; with `uv.lock` alone the check needs `uv sync` first. Without `uv.lock` it uses `.venv`, then `$VIRTUAL_ENV`, then `PATH`.
 
-A check that cannot start is reported as `unavailable`, with `judgement.execution` set to `unavailable` and `validation` to `not-run`. That covers a runner `verify` refuses up front (`needs-provisioning`, no interpreter) and a startup failure such as a missing executable, a sandbox refusal or a missing `pytest`, `tox` or `nox` module. The result tells the agent that rerunning the entry with other arguments or a different cwd cannot help. In a worker run the loop guard enforces that: a second `verify` call for the same check in the run is blocked, and the worker reports the limitation instead of retrying.
-
-Two startup failures stay retryable, because installing the missing tool fixes them: a check whose first program the shell reports as not found (exit `127`), and a package script whose Node launcher cannot find a package that `package.json` declares in `dependencies` or `devDependencies`. For a package script the first program is read from the script itself, up to its first `&&`. Both are `unavailable` and `not-run` with `recoverable: true`, so the run lists the check as unverified rather than failed, and the loop guard admits a retry once the tool is set up. The same command run through `bash` is still judged by its exit status.
-
-A runner's usage error is the exception, because other arguments can help. `verify` refuses a `python -m unittest` argument the runner would reject before it starts anything (`verify: check '<id>' runs ..., which does not accept '<arg>'; nothing ran`, with the accepted forms). A unittest run that exits 2 on its own usage error is sealed `unavailable` and `not-run` with `usageError: true`, never as a failed check, and a corrected retry is admitted. A check that could not run is not a failed validation: a worker's report of it does not hold the merge or compromise the run, and a headless run lists it in `unverified` as `not run: verify <id> <args>`.
-
-### Skipped declaration files
-
-Discovery reads declaration files without blocking on them, so a named pipe at `Makefile` cannot stall `verify` past `timeout_ms`. It opens each file nonblocking and requires a regular file of at most 1 MiB (`DECLARED_FILE_CAP_BYTES`) whose real path stays inside the workspace root. A file that exists but fails that test, or is malformed (invalid JSON in `package.json`, invalid TOML in `pyproject.toml` or `Cargo.toml`), is skipped rather than aborting discovery. The skip is named as `<file>: <reason>; <kind> discovery skipped.`, for example `package.json: resolves outside the workspace root to <path>; package script discovery skipped.` Both the check listing and the refusal that follows a discovery with nothing declared carry those lines under `Skipped during discovery:`. A `package.json` read that fails when a check runs names the file in its error.
+A declaration file that is malformed, larger than 1 MiB, not a regular file, or resolves outside the workspace is skipped and named under `Skipped during discovery:`.
 
 ### Changed test files
 
-A fleet loop's `check` step without an explicit gate runs, after the registered command, the test files that its workspace-scoped ancestor steps changed, each through the project's own runner. A failure fails the check and feeds the repair loop. See [Fleet dispatch](fleet-dispatch.md) for the loop. `resolveTestFileChecks` in [verify-test-files.ts](../../src/domains/dispatch/verify-test-files.ts) picks the runner without guessing an installed one.
+A playbook's `check` step also runs the test files its earlier steps changed, each through the project's own runner; a failure fails the check. See [Fleet dispatch](fleet-dispatch.md). Source: [verify-test-files.ts](../../src/domains/dispatch/verify-test-files.ts).
 
-- A path counts as a test file when it matches `test*.py`, `test_*.<ext>`, `*.test.<ext>`, `*_test.<ext>`, `*.spec.<ext>` or `*_spec.<ext>`, is a JavaScript or TypeScript file under `__tests__/`, or is a Rust file under `tests/`.
-- The runner root is the nearest ancestor directory holding `package.json`, `pyproject.toml`, `go.mod` or `Cargo.toml`, stopping at the workspace root.
-- Declared checks are tried first. A package script or catalog `command` check whose argv is `node --test`, `tsx --test`, `jest` or `vitest` runs JavaScript and TypeScript test files (`jest` gets `--runTestsByPath`, and `vitest` gets `--run` unless the argv already has `run`; both get `--passWithNoTests=false`, so a targeted run that collects no test fails instead of passing). One whose argv names `pytest` or `unittest` runs Python test files. A package script that wraps `unittest` is not used for a single file.
-- Otherwise the derived checks apply: `python-pytest` or `python-unittest` for Python, `go-test` for `_test.go` files (run on the file's package directory), and `cargo-test` for Rust files.
-- Any other runner yields the note `Changed test <path>: no recognizable project runner; retained the declared check only for this file.` and only the registered command runs.
-- When the project's JavaScript test script filters tests (for example with a name pattern or shard) so that a targeted run cannot guarantee the file runs, the changed test is not run and the check fails. The message asks for a plain unfiltered test script or a check gate rather than a loosened script.
-- When the runner for a changed test is known but cannot start, such as a derived Python runner that needs provisioning, the test is not run and the check fails. The message names the runner, the reason and any operator provisioning command, and the loop does not attempt a repair because no edit can make the runner start.
-- Identical runner and argv pairs run once. Each changed-test run is bounded by the time left in the registered command's timeout, and a nonzero exit fails the check.
+- Runners recognized: `node --test`, `tsx --test`, `jest`, `vitest`, `pytest`, `unittest`, `go test` and `cargo test`. For any other the result says `Changed test <path>: no recognizable project runner; retained the declared check only for this file.`
+- A test script that filters its tests fails the check, because the changed file might not run. Give the project a plain test script or the step a gate.
+- A known runner that cannot start fails the check and names the setup command.
 
 ### Task gates in a checker worker
 
-A dispatched checker, a worker whose result is a verifier or debugger report (the `verifier` and `debugger` recipes), has no shell. Each task line `check: <command>` and each inline code span in its task that reads as one plain command becomes a check it can run as `verify(check="gate-1")`, `gate-2` and so on, or by the command's exact text. A `check:` line always declares a command, so a line that is not one is refused with the reason; task prose is never scanned for commands. Source: [task-gates.ts](../../src/tools/verify/task-gates.ts). No other role and no main session gets these checks.
+A worker with the `verifier` or `debugger` recipe has no shell. Commands in its task become checks it can run as `verify(check="gate-1")`, `gate-2` and so on. Source: [task-gates.ts](../../src/tools/verify/task-gates.ts).
 
-- A task declares at most 8 gates. A span is at most 400 characters and parses as one plain command; a quoted argument stays one word, because the safety scan judges the argv shell-quoted, and a word holding a control character is refused. Fenced code blocks are not read. A one-word inline span counts only for `pytest`, `tox`, `nox`, `make`, `ctest`, `ninja`, `just`, `mypy` and `ruff`.
-- A span that starts with an environment assignment, or with a program that changes Git or the file tree, reaches the network or wraps another command (`git`, `sudo`, `env`, `xargs`, `rm`, `mv`, `cp`, `curl`, `ssh`, `bash`, `sh` and similar), is not a gate. Calling it by its text returns the reason.
-- A gate runs from the workspace root with no extra arguments. `timeout_ms` can shorten its time limit and is capped at 600000 ms.
-- A gate gets the admission `bash` would give the same command. One that `bash` would run contained runs in the same sandbox. When the worker's OS sandbox confines every write to its own write roots, a gate whose source hides its paths (a `python3 -c` check) runs there, as main `bash` runs it at default; that applies to the hidden-content ask only. A gate `bash` would ask about for any other reason never runs, and the refusal tells the worker to report it unverified with the reason. In a `--read-only` checker run a gate executes inside a sandbox that writes nothing.
+- A line `check: <command>` always declares a gate. An inline code span counts when it reads as one plain command. Fenced blocks are not read. At most 8 gates.
+- Not accepted: a leading environment assignment, and programs that change files or Git, reach the network or wrap another command, such as `git`, `rm`, `curl`, `env` or `bash`.
+- A gate runs from the workspace root for at most 600 s. One `bash` would have to ask for does not run, and the worker reports it unverified.
 
 ### Project verifier catalog
 
-Commit `.pancode/verifiers.yaml` to declare exact argv checks. Declaration makes a check available; normal execution safety policy still applies.
+`.pancode/verifiers.yaml` declares checks by exact argv. The file needs `version: 2`; an unknown field, a duplicate id or an id that is also a package script stops listing and running every check.
 
 ```yaml
 version: 2
@@ -677,81 +615,55 @@ checks:
     command: [python, analysis.py]
     inputs:
       - {path: data/raw.csv, sha256: c2baa1a4b19d6061c8cb910723d7e1dbd45e6ca4a1103a0e995a0a1f45826ed3}
-    environment: worktree
-    seed: {env: ANALYSIS_SEED, value: "1234"}
     compare: twice
     tolerance: {relative: 1.0e-12}
     units: {mean_temp: K}
-    shapes: {histogram: [5], moments: [2, 3]}
+    shapes: {histogram: [5]}
     cwd: .
     timeoutMs: 60000
     tags: [scientific]
 ```
 
-Version 1 remains readable and means `kind: command`; version 2 adds `numeric-compare`, `perf-budget` and `reproduce`. Required core fields are `id`, `description`, `command`, `cwd`, `timeoutMs`, and `tags`. Unknown fields and duplicate IDs fail closed; YAML aliases are disabled.
+`id`, `description`, `command`, `cwd`, `timeoutMs` and `tags` are required.
 
-| Kind | Contract |
+| Kind | What it judges |
 | --- | --- |
-| `command` | Passes on exit code zero. |
-| `numeric-compare` | Compare stdout JSON object `string -> number or number[]` with a repository-relative `reference` JSON file of the same shape. `tolerance` requires finite, non-negative `relative`, `absolute`, or `ulp`; `combine: all` (default) requires every named bound, `any` requires at least one. Optional `keys: {<key>: {relative?, absolute?, ulp?, combine?}}` gives a key its own bounds and combine rule in place of the check-level ones; an entry naming a key the reference lacks fails. Missing keys and unequal array lengths fail. A reference with no keys, or a key whose arrays are both empty, is unjudgeable and fails. `nonFinite: fail` (default) rejects non-finite pairs; `match` accepts NaN/NaN and same-signed infinities. `ulp` is an integer up to 9007199254740991. Relative error against zero passes only on equality. Optional `inputs` lists up to 64 repository-relative files the command reads; each is hashed before the run, an unreadable one fails the check before it runs, and one that changed by the end of the run fails it. Optional `seed: {env, value}` is set in every run's environment. Optional `provenance` and `repeat` (below the table) apply too. |
-| `perf-budget` | Compare measured wall time with exactly one of `budget: {wallTimeMs, tolerance?: {relative}}` or a repository-relative `baseline`. Relative tolerance is non-negative fractional headroom. `verifiers baseline <id>` records a successful run. |
-| `reproduce` | Rerun an analysis from pinned inputs in a clean environment and judge its metrics. Required: `inputs` (repository-relative files, each with a lowercase hex `sha256`), `compare` (`twice` or `{reference: <path>}`), and `tolerance` (the `numeric-compare` tolerance object). Optional: `environment`, `seed: {env, value}`, `units` (metric to units string), `shapes` (metric to shape array, `[]` for a scalar), `provenance` and `repeat`. Details follow the table. |
+| `command` (default) | Exit code 0. |
+| `numeric-compare` | The command prints a JSON object of numbers or number arrays, compared with the `reference` file. `tolerance` has `relative`, `absolute` or `ulp`; `combine` is `all` (default) or `any`; `keys` sets other bounds per key; `nonFinite` is `fail` (default) or `match`. A missing key or a different length fails. |
+| `perf-budget` | Wall time against `budget` or a recorded `baseline` file, exactly one of them. `pancode verifiers baseline <id>` records one. |
+| `reproduce` | Runs the command in a clean checkout of HEAD (`environment: worktree`) or a directory with only the inputs (`copy`), and compares its metrics twice or with a `reference`. Every input's `sha256` must match, or the check is refused. `units` and `shapes` are checked per metric. |
+| `browser` | Starts `command` as a server, waits for `ready` (default `url`), loads the loopback `url`, and runs the `steps` module. `assert` lists what fails it: `console`, `exceptions`, `requests` (these by default) and `axe`. |
 
-| Field | Constraint |
+| Field | Rule |
 | --- | --- |
-| `id` | `[a-z0-9][a-z0-9._:-]*`, at most 64 bytes; `frontend` is reserved. |
-| `description` | Trimmed, single line; at most 512 bytes. |
-| `command` | Nonempty argv, at most 64 entries and 4096 bytes per entry. No shell command strings or shell executables (`bash`, `cmd`, `command.com`, `dash`, `fish`, `ksh`, `powershell`, `pwsh`, `sh`, `tcsh`, `zsh`). |
-| `cwd` | Existing repository-relative directory, at most 512 bytes; absolute paths, parent escapes, and symlink escapes fail. |
-| `timeoutMs` | Integer from 1 to 900000. |
-| `tags` | Up to 16 unique tags matching `[a-z0-9][a-z0-9._-]*`, at most 32 bytes each. |
-| `runs` | Optional, version 2, `command` and `numeric-compare` only; `perf-budget` and `reproduce` refuse it. A repository-relative directory whose subdirectories are the runs of one sweep. The check then runs only as `verify(check="<id>/<run>")`, where `<run>` is one existing directory name under `runs` (letters, digits, `.`, `_` and `-`, at most 128 characters) whose real path stays inside the workspace. Its path, relative to `cwd`, is appended as the last argv entry, so the safety scan, the approval card and the recorded claim name the judged run, and `details.run` carries it. A bare call, a missing run and an escaping run are refused. The listing shows the `<id>/<run>` form. Dispatch verification refuses a `runs` check, because host verification has no run to append. |
-| `provenance` | Optional, `numeric-compare` and `reproduce` only. Up to 8 argv probes under the `command` rule, for example `[python3, -c, "import numpy; print(numpy.__version__)"]` or `[printenv, OMP_NUM_THREADS]`. Each runs once beside the check, in its cwd and sandbox with a 10-second timeout, and the report records its argv, exit code, output sha256 and first output line. A probe that fails is recorded and never gates. The environment is never dumped; a variable is recorded by probing it. |
-| `repeat` | Optional, `numeric-compare` and `reproduce` only. Runs per check, an integer from 1 to 5; absent means 1, or 2 under `compare: twice`, which needs at least 2. Every run gets the same seed and is judged, and the report records the runs, which failed, and each key's spread (the largest max-minus-min across runs of any element, null when the runs cannot be lined up). A run outside the tolerance fails the check and the remaining runs still run; one that fails to execute or cannot be judged ends the check. A single run is reported as `n=1, determinism not checked`. |
-| File | At most 262144 bytes and 128 checks. |
+| File | At most 256 KiB and 128 checks. |
+| `id` | `[a-z0-9][a-z0-9._:-]*`, at most 64 bytes, not `frontend`. |
+| `command` | At most 64 entries of 4096 bytes. No shell such as `bash` or `sh`. |
+| `cwd` | Existing directory in the repository. |
+| `timeoutMs` | 1 to 900000. |
+| `tags` | At most 16, `[a-z0-9][a-z0-9._-]*`, 32 bytes each. |
+| `runs` | `command` and `numeric-compare`: a directory whose subdirectories are runs of a sweep. Call `verify(check="<id>/<run>")`; the run's path is appended to the command. Not usable in dispatch verification. |
+| `inputs`, `seed` | `numeric-compare` and `reproduce`: input files, and `{env, value}` set for every run. A changed input fails the check. |
+| `provenance` | `numeric-compare` and `reproduce`: up to 8 commands whose output is recorded, such as a version query. They never fail the check. |
+| `repeat` | `numeric-compare` and `reproduce`: 1 to 5 runs, all judged. `compare: twice` needs at least 2. |
+| `proof` | `command` only: declares a proof's `status`, `goals` and `inputs` ([proof.ts](../../src/tools/verify/proof.ts)). |
 
-Catalog and package IDs share one namespace; a collision or invalid catalog prevents listing and execution. Checks run declared argv without model-supplied args, cwd, timeout, or environment overrides (a `runs` check appends only the named run's directory), through safe-exec's environment allowlist and 600000-byte output cap. Judged output and reference/baseline files are capped at 32 MiB. Nonzero exit, timeout, abort, or output cap prevents judgement. Results include exact argv/cwd/exit/duration and `aborted`/`timedOut`/`outputCapped` flags; judged checks also report numeric deviations or measured time, budget, and ratio. `judgement.execution` is `succeeded`, `failed`, `unavailable`, `timed-out`, `aborted`, or `output-capped`; validation is `passed`, `failed`, `exit-code`, or `not-run`. `scientificValidity` is always `not established by this check`.
-
-A `reproduce` check hashes every input in the checkout first. Any mismatch refuses the check before anything runs, and the refusal names each path with its expected and actual sha256; a refusal is reported as `unavailable` with validation `not-run`. Each run then gets a fresh clean environment under the state directory's `scratch/reproduce/`, never inside the checkout: `worktree` (the default) is a detached worktree of HEAD added with hooks off, and `copy` is a directory holding only the declared inputs, so a `copy` check declares its script as an input too. Inputs are copied in at their relative paths and hashed again, so gitignored raw data reaches the run with the pinned bytes. The environment is removed when the run ends, on failure and abort included. Each environment records the process that owns it, and the next reproduce run removes one whose owner is gone, with its worktree entry in the repository, so a crash or kill does not leave a checkout behind. An environment that names no owner is removed once it is a day old. A live run's environment and one owned on another host are left alone. A `python` or `python3` command runs through the project `.venv` interpreter by absolute path, `VIRTUAL_ENV`, or `python`/`python3` on PATH; a uv project without `.venv` is refused as needing provisioning. The seed variable is added to the safe-exec environment of every run. The command prints a JSON object whose metrics are numbers, rectangular nested number arrays, or `{"value": ..., "units": "..."}` objects; a ragged array fails judgement. A run that fails, times out or cannot start leaves the check unjudged. When the first run's process could not be created, the check is `unavailable`, as for any check that cannot start. When a later run cannot start or its environment cannot be prepared after run 1 completed, the check did run: the result is a failed, unjudged run of that number and `details.completedRuns` lists the runs that finished. `compare: twice` runs the command in `repeat` (default 2) separate clean environments and judges run 1 against each later run; `compare: {reference}` judges each of `repeat` (default 1) runs against a reference file in the same format. The report is the first failing comparison's, else the first's. Every metric on either side must be present on both, have the same shape and agree within the tolerance. Each declared `units` entry must be reported exactly by every run, and by the reference when it reports units. Each declared shape must match. The verdict states agreement within the declared tolerance, never correctness. A pass is evidence only; it changes no permission, budget or job clock.
-
-The `reproduce` report records its conditions: `inputs` (`path`, `sha256`, `sizeBytes`, and `tracked` at the commit), `environment`, `commit`, `trackedTreeClean` (whether the checkout's tracked files matched HEAD; a worktree run judges the committed tree), `untracked` (how many untracked, non-ignored files the checkout held), `seed`, `platform` (`os`, `arch`, `release`, `nodeVersion`, `pancodeVersion`, and for Python `interpreter` and `pythonVersion`), the resolved `argv` and `cwd`, `probes` when `provenance` is declared, the tolerance and its rule, each run's exit, duration and payload sha256, the reference identity, `repeat` (the run count, failed runs and per-metric spread), and a per-metric verdict with its agreement, units and shape results. Dispatch host verification runs a sealed `reproduce` check through the same runner and never reuses a memoized pass.
-
-Numeric reports identify the reference and extracted payload by SHA-256 and byte count, and a `numeric-compare` result in a git checkout also records the HEAD commit, whether tracked files matched it and how many untracked, non-ignored files the checkout held, read before the command runs. A check that declares `inputs` or `provenance` records each input's sha256 and size and each probe's result in `report.provenance`; host verification records the untracked count in the check's `tree`, and the sealed result keeps the input digests and probes. `report.repeat` records the run count, the failed runs and each key's spread, and the sealed result keeps the count, the failed runs and the widest spreads. Non-finite report values serialize as `"NaN"`, `"Infinity"`, or `"-Infinity"`. Version 2 performance baselines record wall time, check, timestamp, and host (`hostname`, `platform`, `arch`, `cpuModel`, `cpuCount`, `totalMemoryBytes`, `nodeVersion`); version 1 still loads. Host differences are reported but do not change the verdict.
+A result never proves scientific validity; it says so in `scientificValidity`.
 
 ### Guided catalog authoring
 
-`discover` and `inspect --json` are read-only. `author` previews commands from root `package.json`, `justfile`/`Justfile`, `Makefile`, `Cargo.toml`, `CMakePresets.json`, Python runner files (`pyproject.toml`, `pytest.ini`, `tox.ini`, `noxfile.py`, `setup.cfg`), `go.mod`, and documented YAML `validators`. The preview distinguishes active commands from proposals, records source/location and origin (`project-declared` or `toolchain-defined`), and shows exact argv, cwd, timeout, tags, and authority. Ambiguous shell-like validation commands require manual entry; directories and `VALIDATION.md` prose never imply executable checks. `numerical_tolerances` can propose an incomplete numeric check, but the operator supplies its command.
-
-Every mutation previews first and stops without `--yes`. Confirmation validates with the production parser before atomic write. `--dry-run <id>` runs a check through production `verify` after an accepted write. `verifiers dry-run` and `--dry-run` run the check in the sandbox host verification uses, as `verify` does in a session: credentials and secret files are hidden and writes stay in the project, its scratch roots and the sandbox package cache. `safety.sandbox: off` runs it bare, as does `auto` on a host with no backend; `required` without a backend refuses it. Additions/renames reject catalog or package-script ID collisions; removing a check revokes catalog access. Generated IDs are stable for the same ordered signals, with deterministic numeric suffixes for collisions.
+`pancode verifiers` writes the catalog. `author` proposes checks from the build files it finds; `add`, `edit`, `rename` and `remove` change one. Each prints a preview and writes only with `--yes`. `pancode verifiers --help` lists all fields.
 
 ```text
 pancode verifiers discover
-pancode verifiers inspect --json
 pancode verifiers author --yes
-pancode verifiers author --exclude cmake-build-debug --rename go-test=go-suite
 pancode verifiers validate
 pancode verifiers dry-run rust-workspace
 pancode verifiers baseline solver-time
 pancode verifiers add --id validate-grid --description "Validate the grid" --command '["python","tools/check_grid.py"]' --kind numeric-compare --reference tests/grid.json --tolerance '{"relative":1e-6}' --yes
-pancode verifiers add --id temperature-analysis --description "Reproduce the temperature analysis" --command '["python","analysis.py"]' --kind reproduce --input data/raw.csv --compare twice --seed ANALYSIS_SEED=1234 --tolerance '{"relative":1e-12}' --units '{"mean_temp":"K"}' --shapes '{"histogram":[5]}' --yes
-pancode verifiers edit validate-grid --timeout 300s
-pancode verifiers rename validate-grid validate-regional-grid --yes
-pancode verifiers remove validate-regional-grid --yes
 ```
 
-CLI fields: `add` requires `--id`, `--description`, and `--command` as a JSON argv array; `edit` accepts these plus `--check-cwd`, `--timeout`, `--tags`, and kind options. Numeric checks take `--reference` and JSON `--tolerance`; performance checks take `--budget` with optional `--budget-relative`, or `--baseline` with optional relative `--tolerance`. Reproduce checks take repeatable `--input <path>[=<sha256>]` (without a digest the file's current sha256 is pinned and shown in the preview), exactly one of `--compare twice` or `--reference <path>`, JSON `--tolerance`, and optional `--environment worktree|copy`, `--seed NAME=value`, JSON `--units` and JSON `--shapes`; `edit --kind reproduce` restates every reproduce field. Mutations need `--yes`. `validate` runs the production parser and declared-check discovery; an ID collision with a package script fails validation. `dry-run <id>` executes one admitted check, and `baseline <id>` runs one performance check and writes only on success.
-
-`verify(check="frontend", path=...)` checks an in-workspace `.html`, `.htm`, `.css`, `.js`, `.mjs`, or `.cjs` file without shell access: HTML tag balance, classic/module script syntax, CSS balance, and local script/stylesheet existence. External and root-relative references are skipped. Optional browser load: `auto` warns if Chromium/Chrome/Edge is unavailable, `required` fails, `off` skips. Checks report pass/warn/fail/skip; any fail errors the tool. A refusal before any check runs (no path, a missing or non-web file) carries the not-run marker, so it is not a failed check. Details include `{action, check, path, browserMode, status, checks}`.
-
-Prefer `verify` for declared checks: its typed result supplies validation evidence to the finish contract.
-
-```text
-verify()
-verify(check="typecheck")
-verify(check="test", args=["tests/contracts/dispatch-lifecycle.test.ts"])
-verify(check="rust-workspace")
-verify(check="frontend", path="site/index.html", browser="off")
-```
+`dry-run` runs the check through `verify`, in its sandbox unless `safety.sandbox` is `off`.
 
 ## git: typed inspection, staging and commits
 
