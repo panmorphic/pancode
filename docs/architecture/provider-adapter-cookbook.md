@@ -92,7 +92,7 @@ Required: `id`, `displayName`, `kind`, `apiFamily`, `auth`, `defaultCapabilities
 Optional functions: `probe`, `probeModels`, `probeReasoning`, `probeServingWindows`, `complete`, `infill`, `embed`, `rerank` and
 `decide` ([System One](system-one.md)).
 
-## Adapter function `probe`: the answer PanCode expects
+## Adapter function `probe`: result fields
 
 `probe(connection, ctx)` answers whether the server is there and what it serves. It runs at start and at each refresh, so it
 must not generate text or load a model. Use `ctx.httpTimeoutMs`, `ctx.signal` and `ctx.authToken`; when
@@ -139,7 +139,7 @@ Raw reasoning markers in the text of Gemma 4 and gpt-oss models are turned into 
 `src/engine/gemma-channel-filter.ts` and `src/engine/harmony-stream.ts`; `pancode connections --probe --tools` shows how much of it
 the server handled itself.
 
-## Add a built-in adapter to PanCode
+## Add a built-in adapter
 
 1. Write the descriptor under `src/domains/providers/runtimes/`; `runtimes/local-native/vllm.ts` is a short one. Import engine
    types from `src/engine/types.ts` only.
