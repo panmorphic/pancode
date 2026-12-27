@@ -71,17 +71,7 @@ When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bo
 
 `pancode schema run-result` prints the complete schema. Use `answerDelivery` to check whether a main run delivered the full answer, even if `outcome` says `succeeded`.
 
-::: compare
-| Exit | What it means |
-| --- | --- |
-| `0` | The run settled and succeeded |
-| `1` | It failed: the model was unreachable, a worker did not deliver, or a refused call left the task undone. `--fail-on-verify` adds a failed `--verify` check |
-| `2` | A usage error, including `--autonomy yolo` as root outside a container |
-| `3` | At `yolo`, the safety judge blocked too many calls in a row; review the run, then `--continue`. Also `--on-permission fail` at the first request nobody could approve |
-| `4` | A cost ceiling, `--max-requests`, `--max-tool-calls`, or at `yolo` an autonomous cap on tool calls, minutes, or tokens, stopped it; `--continue` resumes |
-| `124` | `--timeout` expired; the run still settled and sealed |
-| `130`, `143` | Ctrl+C or a SIGTERM stopped it |
-:::
+Two codes need you afterwards. Exit 3 means a permission stopped the run: review what it wanted, then go on with `--continue`. Exit 4 means a limit stopped it, and `--continue` resumes it. The other codes are in [Automate with pancode run](/docs/guide/exit-codes-and-output.html).
 
 ## Pick the right tool
 

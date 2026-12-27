@@ -59,7 +59,7 @@ For a machine you reach over SSH, add it with `pancode fleet hosts add <id> --ho
 | --- | --- |
 | **Reconnecting** | Wait. The connection dropped, and the page tries again by itself |
 | **Not connected** | Your sign-in is no longer valid. Run `pancode gui` and open the new link, or paste it into **Launch link** |
-| The link does nothing | It works once and only for a minute. Ask for a new one |
+| The link does nothing | It works once, for one minute, or for ten when it is for another device. Ask for a new one |
 | A model is missing | The key lives only in your shell. Save it with `pancode auth login <connection>` |
 | No page at all | `pancode gui background status`, then `pancode gui background restart` |
 

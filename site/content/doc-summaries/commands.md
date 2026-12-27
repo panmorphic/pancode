@@ -93,6 +93,6 @@ Ctrl+C first clears the text you typed, then stops the turn. Two presses within 
 
 ## Limits
 
-- The commands and keys are those of the terminal. The [desktop app](/docs/guide/gui.html) and [editors](/docs/guide/interop.html) offer part of them.
+- The commands and keys are those of the terminal. The [web app](/docs/guide/gui.html) and [editors](/docs/guide/interop.html) offer part of them.
 - `/help` shows your keys, with your own changes and the ones your terminal takes away. This page shows the defaults.
 - A slash command is not a permission. What Panos may do without asking is set by the [autonomy level](/docs/guide/tool-usage.html).

@@ -120,7 +120,7 @@ The installer keeps the previous version. `pancode upgrade --rollback` makes it 
 
 If an upgrade is refused over a setting the installed version cannot repair, the installer prints the new version's own `doctor --fix` command to run.
 
-`pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the desktop app's background service, the versions the installer put on your machine, and the package of an npm global install. It previews what it will delete, asks first, and stops with exit 1 while a session is open on this state directory.
+`pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the web app's background service, the versions the installer put on your machine, and the package of an npm global install. It previews what it will delete, asks first, and stops with exit 1 while a session is open on this state directory.
 
 Add `--keep-binary` to keep the program, `--keep-config` to keep settings and credentials, or `--dry-run` to only look. Removing the program with npm or bun keeps those files. Project `.pancode/` directories are never removed.
 

@@ -29,7 +29,7 @@ pancode telemetry calls <session> --limit 20
 pancode telemetry cache <session>
 ```
 
-Each takes `--json` and returns the same data the terminal, editors, and desktop app read. For a repository over time, use `pancode telemetry cost --repo . --days 30 --by model`.
+Each takes `--json` and returns the same data the terminal, editors and the web app read. For a repository over time, use `pancode telemetry cost --repo . --days 30 --by model`.
 
 ### Ask why it stopped
 

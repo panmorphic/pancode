@@ -17,6 +17,19 @@ The tool answers four kinds of questions:
 
 A date such as `03/04/2026` can mean two things. When the column does not settle it, the tool refuses to guess and shows both readings. Tell Panos which one is right.
 
+### Other formats
+
+The same tool opens more than tables:
+
+| Format | What Panos can ask it |
+| --- | --- |
+| SQLite | Its tables, and any read-only SQL query |
+| HDF5, NetCDF, Zarr | The variables with their shape and units, a slice, or the smallest, largest and mean value |
+| JSON, JSON Lines | The structure, a selection, and whether every line can be read |
+| ADIOS2 output | Its variables, without their values |
+
+> Open run-042.h5. Which variables does it hold, and is there a NaN in the temperature field?
+
 ## Start an analysis project
 
 For charts, models and dashboards, add the data-analytics plugin. It needs [uv](https://docs.astral.sh/uv/) for Python:
@@ -71,7 +84,7 @@ pancode config set chat.replyLanguage de
 
 - One pass over a table stops at 256 MiB or 60 seconds and then says it is not complete. Ask Panos to raise the limit before you use such a total.
 - Counts of distinct values are exact up to 100,000 per column, and marked as an estimate beyond that.
-- A Parquet file needs a reader that PanCode downloads at first use.
+- Parquet, HDF5 and NetCDF-4 files need a reader that PanCode downloads at first use.
 - Correct arithmetic does not make the question right. Check what a row stands for before you trust a sum.
 
 [From a spreadsheet to a chart and a short report](/tutorials/spreadsheet-to-chart-and-report.html) works through one file from start to end.

@@ -49,9 +49,9 @@ Open **Ctrl+G** and choose the corresponding menu action. A terminal or multiple
 
 ## Work stopped or a check failed
 
-Read the recorded command and output in the desktop's **Artifacts** card or terminal `/views`. A failed test can point to a useful next task; ask PanCode to explain the failure before changing the test's acceptance criteria.
+Read the recorded command and output in the web app's **Artifacts** card or terminal `/views`. A failed test can point to a useful next task; ask PanCode to explain the failure before changing the test's acceptance criteria.
 
-For an interrupted context handoff, inspect `/context` and follow [save and resume work](/docs/guide/context-continuity.html).
+When PanCode or the terminal closed in the middle of the work, `pancode --continue` opens the session again and names what was lost. See [Save and resume work](/docs/guide/context-continuity.html).
 
 ## Report a problem to the maintainers
 
@@ -69,19 +69,14 @@ With a signed-in `gh`, PanCode searches GitHub for the same problem, then posts 
 
 ## Exit codes
 
-For a failed command, check the exit status before parsing the output:
+These hold for every `pancode` command:
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success, including `--help`, `--version`, and a `--dry-run`. |
-| `1` | Operational failure: an unreachable model, unresolved doctor findings, or a worker whose changes were withheld or who did no work. |
-| `2` | Usage error: an unknown command, flag, connection, or agent, or a global flag placed after the subcommand. |
-| `3` | A dispatched worker was stopped by its permission refusal limit (`permission_required`), or a headless yolo run ended after too many safety-judge blocks (`judge-streak`). |
-| `4` | The priced spend ceiling was reached: `safety.limits.sessionCostUsd` (5 USD by default) or `run --max-cost-usd`. A headless yolo run that reaches its autonomous tool-call, time or token cap also exits 4. |
-| `5` | `pancode run --answers <file.yaml>` met an author question the file does not script. |
-| `75` | An install or upgrade is busy, a fleet is still running or a keyed run has no result yet. |
-| `124` | `pancode run --timeout` elapsed. |
-| `141` | The reader closed the output pipe on an otherwise successful run, as in `pancode run ... \| head -1`. |
-| `129`, `130`, `143` | Stopped by SIGHUP, SIGINT, or SIGTERM. |
+| `0` | It worked. `--help`, `--version` and `--dry-run` count too |
+| `1` | It failed: an unreachable model, a doctor row marked `!!`, or a worker that did no work |
+| `2` | It was typed wrong: an unknown command, option, connection or agent, or a global option after the subcommand |
+| `75` | Try later: an install, an upgrade or a fleet is still running |
+| `141` | The program that read the output closed early, as in `pancode run ... \| head -1` |
 
-A few commands, such as `fleet events` and `telemetry verify`, give small codes their own meaning; the full guide lists them. In a headless `pancode run`, the answer or JSON stream goes to stdout, while progress and diagnostics go to stderr. [Automate with pancode run](/docs/guide/exit-codes-and-output.html) has the details.
+`pancode run` has more codes, for limits, refused permissions, timeouts and signals. They are in [Automate with pancode run](/docs/guide/exit-codes-and-output.html). A few commands, such as `fleet events` and `telemetry verify`, give small codes a meaning of their own; their `--help` says which.

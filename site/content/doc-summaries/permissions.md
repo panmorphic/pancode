@@ -41,7 +41,7 @@ Unconfined yolo removes the sandbox and the judge as well. It is meant for a con
 
 ## Models that bill per token
 
-`safety.meteredCalls` is `ask` by default. In a session, a call to a metered connection offers **Allow once**, **Allow for this session** or **Deny**, also under yolo. A run nobody watches is denied, unless your user settings say `allow`. A project's settings cannot change this.
+`safety.meteredCalls` is `ask` by default. In a session, a call to a metered connection offers **Allow once**, **Allow for this session** or **Deny**. Contained yolo and a run nobody watches cannot ask, so the call is refused, unless you allowed that connection earlier in the session or your user settings say `allow`. A project's settings cannot change this.
 
 Subscriptions, local servers and routes declared free do not count as metered, unless you gave the connection a price. `/usage` shows what priced calls have cost.
 

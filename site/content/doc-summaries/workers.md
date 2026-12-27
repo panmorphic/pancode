@@ -24,7 +24,7 @@ From a shell, the same task is `pancode run --agent reviewer "<task>"`.
 
 ## Watch and steer
 
-**Alt+2** shows the workers. Enter opens one, and Enter again follows it live. `x` stops it. Write to a running worker by its name:
+**Alt+2** shows the workers. Enter opens one, and Enter again follows it live. `x`, pressed twice, stops it. Write to a running worker by its name:
 
 ```text
 @reviewer Leave out style remarks.
