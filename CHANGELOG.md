@@ -1,6 +1,51 @@
 # Changelog
 
-## Unreleased
+## 0.9.18 - 2026-12-27
+
+### What's new
+
+- **A new license name.** PanCode is under the Panmorphic License 1.0. The conditions are those of the PanCode License 1.0. pancite, panclip, keepindex, pantldr and panwrite in PanHub moved with it.
+- **Guides that match the program.** Every guide that ships with PanCode was checked against the source and rewritten, at a quarter of its old length. Panos reads them when you ask how something works, so its answers get shorter and right.
+- **Scripts are read as scripts.** A Python, SQL or Node script handed over in a here-document is that program's text and no longer judged as shell commands, also inside `$(...)` and after an activate script.
+- **`pancode run --timeout` knows the time.** The model is told once when the last minute begins and reports what is done. Before, it could stop minutes too early.
+- **A quicker first command** and a start that reads 43 package files instead of 148.
+
+### Changed, look here first
+
+- The setting `telemetry.research.busTrace` is gone. PanCode does not start while `settings.yaml` names it, and the settings presets from PanHub did. `pancode doctor --fix --yes` takes it out.
+- The prompt text `v2` is the default. `prompts.profile: v1` brings the old one back.
+- An option given twice, or one a command does not have, is refused instead of ignored.
+- A project may add external agents. It can no longer replace yours or give an agent more freedom than your default.
+- A lesson that five sessions in a row were shown and did not use goes back to the notes.
+- Quota shows nothing until the next reading, and calls made outside a session no longer count in usage reports.
+- Tasks and lessons that still waited in the marker files of 0.9.17, and pins and recent entries of the settings page saved under `setting.`, are not carried over.
+- A few older sessions hold records this version no longer reads and do not open. 0.9.17 still reads them.
+- `/context recover` is gone. The note a model leaves with `self_compact` is part of the summary now.
+- `git branch --delete` asks, as `-d` and `-D` did.
+- We did not try this version on a Mac before the release. If something breaks there, `/report` reaches us.
+
+### Safety
+
+- A protected path that is a link is protected in both places: where the link leads now and where it led when the session started.
+- The text that `eval`, `xargs sh -c`, `find -exec sh -c`, `su -c`, `runuser -c`, `script -c`, `parallel`, `watch` and `flock -c` run is judged like that of `sh -c`.
+- A file in your project that is named like a shell stays in the sandbox. Programs in `/usr/local/bin` and Homebrew's folder count as the system's.
+
+### Workers and runs
+
+- A finished job on another computer says that it no longer needs its host, in the terminal, in `pancode run` and in the web app.
+- `pancode fleet view --follow` opens the worker view, with scrolling and tasks you can open.
+- An answer cut off by the output limit reports `output_limit`.
+
+### Terminal and web app
+
+- The web app's `/rewind` shows which files you changed by hand and where a fork's snapshots are.
+- An approval's record says how long it lasts, and a second window names the client that holds the session.
+- An edited model profile counts after a refresh in `/model`, without a restart.
+- "Remember ... in all my projects" is remembered for every project.
+
+### The window
+
+- The PanCode window is 0.5.32-23. Only the license text in it changed. Macs keep 0.5.32-21.
 
 ## 0.9.17 - 2026-12-26
 
