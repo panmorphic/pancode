@@ -212,7 +212,7 @@ function nameOutwardReason(name: string, args: ReadonlyArray<string>): string | 
  * R2-safety-secrets-09: a predicate for names this line may have pointed at
  * something other than the CLI on PATH. A PATH assignment, a sourced file or a
  * `command_not_found_handle` can rebind every name; a function, an alias or a
- * hash entry rebinds the name it defines, and a workspace file named `watch` or `find` can
+ * hash entry rebinds the name it defines, and a workspace file named `watch` or `sh` can
  * run its string any way it likes. Such a name is not read as that CLI, so at
  * default and contained yolo the line stays sandboxed.
  */
@@ -224,13 +224,11 @@ function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>)
 		/\bcommand_not_found_handle\b/u.test(command) ||
 		steps.some(({ argv, executable }) => {
 			if (executable === "source" || executable === ".") return true;
-			const run = segmentShellScript(argv) === null ? null : wrappedCommandIndex(argv);
+			const run = typeof segmentShellScript(argv) === "string" ? wrappedCommandIndex(argv) : null;
 			if (run === null) return false;
 			const programs = run.passed.map(({ word }) => word);
-			if (run.passed.every(({ script }) => script === undefined)) {
-				if (!run.fromInput) return false;
-				programs.push(argv[run.index] ?? "");
-			}
+			// Where no wrapper hands the string over, the command itself is the shell that runs it.
+			if (run.passed.every(({ script }) => script === undefined)) programs.push(argv[run.index] ?? "");
 			return !programs.every(systemProgram);
 		})
 	) {
