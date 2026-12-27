@@ -28,11 +28,7 @@ import type {
 	DispatchCompletedPayload,
 } from "../../core/telemetry/live-events.js";
 import { sumFacts } from "../../core/telemetry/pricing.js";
-import {
-	enqueueReopenedTelemetry,
-	registerTelemetryReopener,
-	telemetryCaptures,
-} from "../../core/telemetry/producer.js";
+import { enqueueReopenedTelemetry, registerTelemetryReopener } from "../../core/telemetry/producer.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { computeSettingsFingerprint } from "../config/index.js";
 import type { CallJournal } from "./call-journal.js";
@@ -214,8 +210,6 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 		active: () => journals.busy(),
 		writers: () => openCallJournalHealth().map(({ health }) => health),
 		record: (data) => telemetryHub().emit("health.sampled", data),
-		recordSamples: (data) => telemetryHub().emit("health.samples_captured", data),
-		samplesWanted: () => telemetryCaptures("health.samples_captured"),
 	});
 	/**
 	 * The settings fingerprint each session's journal last recorded in this process. A writer reopening under the same
