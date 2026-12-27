@@ -2,7 +2,7 @@
 
 The [evidence and memory contract](../architecture/evidence-and-memory.md) explains durable memory records, their review flow and their provenance.
 
-After a durable context reduction, restoration uses a commit-scoped offer: stale content jobs and buffered reminders lose authority, known usage remains attributed, and restoration is consumed only after an admitted installation. See [Context continuity and recovery](context-continuity.md) for the lifecycle and its limits.
+After a durable context reduction, restoration uses a commit-scoped offer: stale content jobs and buffered reminders lose authority, known usage remains attributed, and restoration is consumed only after an admitted installation. See [Context continuity](context-continuity.md) for the lifecycle and its limits.
 
 PanCode's proactive task memory records requirements, environment facts, failed
 attempts, and diagnoses in bounded session banks, and reminds the agent of them
@@ -212,7 +212,7 @@ or a labeled prompt section, never a tool or a permission.
 | --- | --- | --- | --- |
 | Tool-result annotation | The second identical failure in the bounded trajectory, at most once per operation per turn | One cited `Memory:` line appended to the failing tool's own result | `annotateRepeatedFailure` in `src/domains/memory/intervention.ts` |
 | Deferred or turn-end reminder | At a native tool-batch boundary while the turn runs, at turn end for the rules tier, or on the next accepted prompt for a finished background step | A `Memory:` block inside `<system-reminder>`, recorded in the session ledger | `src/session-control/turn-middleware.ts` |
-| Post-compaction restoration | After a durable continuity or summary commit is installed | Status (when no handoff note or summary already carries current state), knowledge and procedural entries, labeled unverified | `src/domains/memory/restoration.ts`, `src/session-control/turn-context/memory.ts` |
+| Post-compaction restoration | After a compaction summary is installed | Status (when no summary already carries current state), knowledge and procedural entries, labeled unverified | `src/domains/memory/restoration.ts`, `src/session-control/turn-context/memory.ts` |
 | Approved durable memory | Selected at every prepared operator turn and compiled into the system prompt, then held until a completed compaction or a session switch. A later approval or revision arrives in the turn's reminder as a `# Memory update` block, and a rejection or deletion as a withdrawn line | A `# Memory` section of at most 5 approved records within 400 estimated tokens, each naming whether an operator approved it or the evidence gate retained it. Main sessions carry only records the turn concerns | `src/domains/memory/prompt-section.ts`, selection rules in the [evidence and memory contract](../architecture/evidence-and-memory.md#prompt-injection-rules) |
 
 A background model never writes directly to the system prompt. Durable records
@@ -435,7 +435,7 @@ tabs. Opening the view does not activate memory (`src/interactive/memory-overlay
 `context.memory.surfaces.observe` defaults to `off`. Setting it to `on` while
 `context.memory.enabled` is on lets background memory prepare source-linked
 notes that the compactor can use in place of the history they cover.
-These continuity notes are separate from reusable lessons and preserve source
+These observation notes are separate from reusable lessons and preserve source
 references; they do not approve a durable record. Source:
 `src/domains/memory/observations.ts` and `src/domains/memory/runtime.ts`.
 
@@ -1031,7 +1031,7 @@ or save procedural entries; validation controls which writes are admitted.
 
 ## Post-compaction restoration
 
-When a continuity commit or compaction summary becomes durable, the memory
+When a compaction summary becomes durable, the memory
 registration records the commit and prepares one restoration offer. A step
 checkpoint under a prompt template's `turnPolicy: step` counts as a compaction
 summary here, so memory restores into that step turn's tail as well; see
@@ -1040,8 +1040,8 @@ a user-role `<system-reminder>` message that opens with `Memory: remembered
 execution context (unverified; current instructions take precedence).` followed
 by one line per distinct content, each quoting the entry text and naming its IDs.
 Entries with equal whitespace-normalized content share one line. Status leads and
-is labeled `historical status`, but it is omitted when the accepted handoff note
-or compaction summary already carries current state. Knowledge and procedural
+is labeled `historical status`, but it is omitted when the compaction summary, or
+the `self_compact` note it carries, already states current state. Knowledge and procedural
 entries follow in recency order. An entry whose text the accepted checkpoint
 already states in whole words, whitespace normalized, is omitted rather than
 repeated, and entries that do not fit the budget are omitted. The budget is the smaller of the room left in the context window and

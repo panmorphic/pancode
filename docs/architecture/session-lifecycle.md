@@ -1,6 +1,6 @@
 # Session Lifecycle
 
-The [context continuity guide](../guide/context-continuity.md) explains operator recovery after a paused handoff.
+The [context continuity guide](../guide/context-continuity.md) explains when a session is compacted and what survives it.
 
 This page describes the implemented PanCode interactive, headless and ACP session lifecycles, on-disk ledger structures, tree-based conversation branching, checkpoints, and recovery protocols in the current source tree.
 
@@ -71,7 +71,7 @@ session publishes in one atomic metadata write.
 
 ### Checkpoints
 
-`performCheckpoint` ([checkpoint.ts](../../src/domains/session/checkpoint.ts)) is a two-stage write: the ledger appends are `fsync`ed, then `meta.json` is rewritten with `lastCheckpointAt` and `lastCheckpointReason`. Reasons in use are `shutdown` (session extension stop), `context-summary` (after a compaction summary lands), `context-handoff` (continuity transaction barriers), `restart` (before an interactive restart), and `close`, `fork` and `handoff`, which the ACP server writes before `session/close`, a fork or a handoff commit closes the live session's ledger. Nothing is written once `pancode uninstall` has removed the state root, so a late checkpoint cannot rebuild a deleted tree. The `shutdown` checkpoint shares the session's closing write: the one `meta.json` rewrite that stamps `endedAt` carries `lastCheckpointAt` and `lastCheckpointReason` with it. A new session's first `meta.json` write already holds its workspace snapshot.
+`performCheckpoint` ([checkpoint.ts](../../src/domains/session/checkpoint.ts)) is a two-stage write: the ledger appends are `fsync`ed, then `meta.json` is rewritten with `lastCheckpointAt` and `lastCheckpointReason`. Reasons in use are `shutdown` (session extension stop), `context-summary` (after a compaction summary lands), `restart` (before an interactive restart), and `close`, `fork` and `handoff`, which the ACP server writes before `session/close`, a fork or a handoff commit closes the live session's ledger. Nothing is written once `pancode uninstall` has removed the state root, so a late checkpoint cannot rebuild a deleted tree. The `shutdown` checkpoint shares the session's closing write: the one `meta.json` rewrite that stamps `endedAt` carries `lastCheckpointAt` and `lastCheckpointReason` with it. A new session's first `meta.json` write already holds its workspace snapshot.
 
 ### Recovery on open
 
@@ -99,11 +99,11 @@ Subsequent lines represent typed `SessionEntry` objects ([entries.ts](../../src/
 | --- | --- |
 | `message` | User inputs, assistant responses, and tool calls and results. The `role` is `user`, `assistant`, `tool_call`, `tool_result`, `system` or `checkpoint`. A user payload carries the prompt `text` sent to the model, and may carry `operatorText` (the raw input before scaffold expansion) and `displayText` (the literal editor input when a prompt template or command expansion replaced it, rendered by the session picker and transcript replay). |
 | `bashExecution` | An operator shell command: command, output, exit code, `cancelled`, `truncated`, an optional `fullOutputPath`, and `excludeFromContext`. |
-| `custom` | Typed extension data (`customType`, `data`). `handoffSeed`, `handoffNote` and the operator recovery request are custom types. `pancode.host-insert` records a message the host put into the model's history itself (a reminder, continuation, required-tool, pinned, memory-restoration or recovery message) with its exact content and its place on the path, or retracts one, so a resumed request carries the same host messages the live one did. `pancode.step-chain` records the step chain's state at a leaf. |
+| `custom` | Typed extension data (`customType`, `data`). `handoffSeed` and `handoffNote` are custom types. `pancode.host-insert` records a message the host put into the model's history itself (a reminder, continuation, required-tool, pinned, memory-restoration or recovery message) with its exact content and its place on the path, or retracts one, so a resumed request carries the same host messages the live one did. `pancode.step-chain` records the step chain's state at a leaf. |
 | `modelChange`, `thinkingLevelChange` | Route changes: provider, model id and connection, or the new thinking level. |
 | `fileEntry` | A file observation: path, operation (`read`, `write`, `edit`, `create`, `delete`), optional bytes and hash. |
 | `branchSummary` | A summary standing in for upstream history at a branch point. Replayed as a user-role context message and counted as a turn start. |
-| `compactionSummary` | The compaction checkpoint: `summary`, `tokensBefore`, optional `tokensAfter`, `firstKeptTurnId`, `trigger`, `messagesSummarized`, `usage`, `isSplitTurn`, active `userContext` and `skillContext`, and an optional `continuity` payload. |
+| `compactionSummary` | The compaction checkpoint: `summary`, `tokensBefore`, optional `tokensAfter`, `firstKeptTurnId`, `trigger`, `messagesSummarized`, `usage`, `isSplitTurn`, active `userContext` and `skillContext`, and the newest `self_compact` note as `selfNote` once a cut removed its call. |
 | `sessionInfo` | The session display name, or a label for an earlier turn through `targetTurnId` and `label`. The last write wins and an empty label clears it. |
 | `label` | A turn bookmark anchored to `targetTurnId`. |
 | `protectedArtifact` | A path protected from later writes, with the reason and the validation command that produced it. |
@@ -113,7 +113,6 @@ Subsequent lines represent typed `SessionEntry` objects ([entries.ts](../../src/
 | `workerRun` | A dispatched worker's identity: assignment id, run id, agent id, runtime and origin. Never worker output. |
 | `contextEviction` | Policy, trigger, estimated token changes, and references to evicted observations or thinking blocks; the original bodies remain in the ledger. An eviction may carry a measured `anchor`: a session reopened with no live usage figure rehydrates its context estimate from the newest anchored eviction on the active path (`rehydrationRecord` in `src/domains/session/context-accounting.ts`), and falls back to the structural estimate when that record has no anchor or a recall or checkpoint follows it. |
 | `contextRecall` | Reference, trigger, and token readmission for explicit recall or a matching reread. |
-| `handoffTransaction`, `continuityCommit` | Durable records for staged context continuity and its committed checkpoint. See [Context continuity](../guide/context-continuity.md). |
 
 ```typescript
 export interface MessageEntry {
@@ -126,7 +125,7 @@ export interface MessageEntry {
 }
 ```
 
-`taskLedger`, `decisionLedger`, `workerRun` and the continuity records are context-free bookkeeping entries. They refold the `/tasks` and `/decisions` surfaces and enter evidence projection, but do not consume model-context tokens or become model messages by themselves.
+`taskLedger`, `decisionLedger` and `workerRun` are context-free bookkeeping entries. They refold the `/tasks` and `/decisions` surfaces and enter evidence projection, but do not consume model-context tokens or become model messages by themselves.
 
 ### Write Durability & Atomicity
 
@@ -177,7 +176,7 @@ Under a template's `turnPolicy: step`, the step chain ([step-start.ts](../../src
 `/fork` opens the message picker for an assistant turn. The fork (`src/domains/session/tree/fork.ts:forkFromState`) initializes an independent session branched from that turn:
 1. Reads the parent's ledger and traces ancestry before the parent writer is touched, so a broken fork point leaves the parent open.
 2. Creates a new session directory and metadata inheriting `cwd`, `model`, and `connection` from the parent.
-3. Copies exactly the active path entries into the new session ledger. Entries written after the fork point are dropped when they are unanchored sidecars, compaction summaries, `handoffTransaction` or `continuityCommit` records, or an operator handoff recovery request. A fork never inherits permission to resume the parent's handoff. Host-insert, step-chain, eviction and recall records change only what the model is shown, so they are placed by the projection cursor instead: those on the path up to the fork message's successor are copied.
+3. Copies exactly the active path entries into the new session ledger. Entries written after the fork point are dropped when they are unanchored sidecars or compaction summaries. Host-insert, step-chain, eviction and recall records change only what the model is shown, so they are placed by the projection cursor instead: those on the path up to the fork message's successor are copied.
 4. Stamps `parentSession` (the parent's ledger path) and `parentTurnId` in the new session header, and `parentSessionId` and `parentTurnId` in the new `meta.json`.
 5. Closes the parent writer last, after the child is created, seeded and stamped.
 

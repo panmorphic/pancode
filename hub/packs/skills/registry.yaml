@@ -31,8 +31,8 @@ skills:
   # ── context ──
   - name: context-handoff
     path: context/context-handoff
-    version: 0.6.1
-    sha256: ae09613cdbe20c49db71c08789256b09878b73a1a72b933413c642f1137e9461
+    version: 0.6.2
+    sha256: 76e02017fc7de593018dab2b0202f9848b37028f212fb33a604ee986a038c3ea
   - name: context-prime
     path: context/context-prime
     version: 0.5.1

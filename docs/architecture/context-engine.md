@@ -1,6 +1,6 @@
 # Context Engine
 
-`contextUsageSnapshot` in [context-accounting.ts](../../src/domains/session/context-accounting.ts) computes the active budget. The [context continuity guide](../guide/context-continuity.md) explains operator recovery.
+`contextUsageSnapshot` in [context-accounting.ts](../../src/domains/session/context-accounting.ts) computes the active budget. The [context continuity guide](../guide/context-continuity.md) explains how to choose a reduction.
 
 PanCode manages two complementary layers of context: the active working set compiled for the language model on every turn, and the persistent project knowledge used to navigate and ground repository work.
 
@@ -16,9 +16,8 @@ The core thesis of PanCode's context architecture is that **context management m
 | --- | --- | --- |
 | Inspect active token budget & pressure | `/context` or `context(scope="budget")` | Detailed token breakdown, reserve buffers, pressure phase, and cache measurements. The tool scope also lists the system prompt's sections with their estimated sizes. |
 | Summarize older history now | `/context compact [instructions]` or `/compact [instructions]` | An LLM summary handoff. It skips working-set eviction. Instructions bind the summarizer. |
-| Let the assistant preserve a handoff note | `self_compact` | An exact assistant-authored note, then eviction down to fit and a summary only if still over budget. An unknown window summarizes directly. |
+| Let the assistant preserve a handoff note | `self_compact` | An exact assistant-authored note, then the summary `/context compact` writes. |
 | Prune past observations reversibly | Automatic at `context.compaction.threshold` | No operator command evicts. Eviction is a projection and is undone per result by recall. |
-| Recover an interrupted compaction | `/context recover <handoffId> <reduce\|deliver>` | Branch-bound transaction recovery with preserved continuity identity. |
 | Inspect an evicted tool observation | `/context recall <ref>` | Shows the original body in the transcript; model recall uses the context tool. |
 | Initialize or refresh structural index | `pancode context index` / `refresh` (`/context refresh` in a session) | Model-free indexing of symbols, files, and dependencies into `.pancode/codemap.json`. `context init` (`/context init`) also generates a handbook. |
 | Visualize the codebase | `pancode context map` | Native interactive HTML from current repository evidence. |
@@ -108,17 +107,17 @@ flowchart TD
     A["Pressure checkpoint"] --> B{"Auto on, over threshold or ceiling and outside the rearm band?"}
     B -- No --> C["Continue to request-fit admission"]
     B -- Yes --> D["Working-set eviction"]
-    X["Request does not fit, overflow rejection, or self_compact"] --> D
+    X["Request does not fit, or overflow rejection"] --> D
     D --> E{"Enough space?"}
     E -- Yes --> C
     E -- No --> P{"Forced, or not paused and outside the summary rearm band?"}
     P -- No --> C
     P -- Yes --> F["LLM summary handoff"]
-    M["/context compact"] --> F
+    M["/context compact or self_compact"] --> F
     F --> C
 ```
 
-Three paths reach a reduction. The threshold path needs `context.compaction.auto: true` and a request outside the rearm band that has reached the threshold or the ceiling. The failure pause and the summary rearm band hold only its summary step: working-set eviction still runs while they hold. After each summary the summary rearm band, the larger of 8% of the trigger window and twice the summary's estimated tokens, armed from the committed checkpoint's ledger figures, holds the next automatic summary while the request stays below the physical fit line and has not grown past it. A committed working-set eviction clears that band. A change of the `main` route or of `routes.compaction` clears the pause and that band. A session change clears the pause and reads the band from that session's latest checkpoint, as a new process does. The forced fit path runs when estimated input plus output reservation exceeds the window, before a submit or a continuation, and it ignores `auto`, the pause and the band. Server overflow recovery and `self_compact` use the same forced fit path. With an unknown window these skip eviction and summarize directly. `/context compact` is always a direct summary. A failed optional compaction at a tool-batch boundary lets the run continue with a notice when the next request still fits, and overflow recovery continues a turn already in the session instead of sending its request again. See [Context continuity](../guide/context-continuity.md#automatic-compaction-and-its-failure-pause) for the pause after 3 consecutive automatic failures, no-gain summaries included, and for the rule that an automatic run does not resend a summary request that would not reduce context.
+Three paths reach a reduction. The threshold path needs `context.compaction.auto: true` and a request outside the rearm band that has reached the threshold or the ceiling. The failure pause and the summary rearm band hold only its summary step: working-set eviction still runs while they hold. After each summary the summary rearm band, the larger of 8% of the trigger window and twice the summary's estimated tokens, armed from the committed checkpoint's ledger figures, holds the next automatic summary while the request stays below the physical fit line and has not grown past it. A committed working-set eviction clears that band. A change of the `main` route or of `routes.compaction` clears the pause and that band. A session change clears the pause and reads the band from that session's latest checkpoint, as a new process does. The forced fit path runs when estimated input plus output reservation exceeds the window, before a submit or a continuation, and it ignores `auto`, the pause and the band. Server overflow recovery uses the same forced fit path. With an unknown window these skip eviction and summarize directly. `/context compact` and `self_compact` are always a direct summary. A failed optional compaction at a tool-batch boundary lets the run continue with a notice when the next request still fits, and overflow recovery continues a turn already in the session instead of sending its request again. See [Context continuity](../guide/context-continuity.md#automatic-compaction-and-its-failure-pause) for the pause after 3 consecutive automatic failures, no-gain summaries included, and for the rule that an automatic run does not resend a summary request that would not reduce context.
 
 ### 1. Working-Set Eviction (Reversible)
 
@@ -148,7 +147,7 @@ When it is cheaper, PanCode asks for the summary inside the live cached prefix i
 
 With `context.compaction.provider: native` and the `openai-codex` runtime, the summary step asks the Codex backend for an opaque checkpoint instead of writing a portable summary. The checkpoint request splits the system prompt at the pinned prefix as the main thread's turns do, so it reads the prompt and history they cached. The checkpoint is stored as a private file at `<stateDir>/provider-checkpoints/<digest>.json`, and the session ledger holds only its handle. PanCode replays the checkpoint only while the provider, model and Codex account still match. When the setting is turned off, a checkpoint no longer matches or the native call fails, PanCode falls back to a portable summary and emits a `Native compaction used PanCode's portable path` notice. Unreferenced checkpoint files are pruned after an hour. The default is `off`.
 
-Separately, the assistant can request reduction with `self_compact` and an exact `note_to_self`. PanCode preserves that note as assistant-authored recall and records the handoff's prepare, reduction, and delivery phases. See [context continuity and recovery](../guide/context-continuity.md) for its limits and recovery commands.
+Separately, the assistant can request reduction with `self_compact` and an exact `note_to_self`. The call is the saved note; once its result is written, the turn runs the compaction `/context compact` runs, and a summary that cuts the call carries the note word for word as `selfNote {turnId, text}`. See [what happens to the note](../guide/context-continuity.md#what-happens-to-the-note).
 
 #### Asynchronous background compaction and suffix rebase
 
@@ -158,13 +157,6 @@ To keep sessions responsive as context approaches the hard compaction threshold,
 2. **Deferred execution**: The manager snapshots `activeEntries()` and clones the live agent message array, computes the request compaction budget (`keepRecentTokens`, `retainedTargetTokens`), and runs `runCompactionFlow` ([flow.ts](../../src/domains/memory/compaction/flow.ts)) asynchronously with `background: { snapshotEntries, isLineageValid, deferCommit: true }`. Because `deferCommit` holds ledger persistence, the foreground session remains interactive while the summarizer streams. On route change (`compactionRouteKey`), session switch, disposal, or any bypassed run (manual `/compact`, explicit instructions, continuity handoffs, or provider checkpoint fallback), `discardBackgroundCompaction` aborts the in-flight request and discards any prepared result.
 3. **Promotion and suffix rebase**: When a subsequent checkpoint reaches the hard threshold or needs fit, `tryPromoteOrCommitBackground` takes an already-ready result (`takeReadyBackground`) or promotes the in-flight background run (`promoteBackground`) to await it instead of launching a second summary call. At commit time, `createPreparedBackgroundCompaction` in [flow.ts](../../src/domains/memory/compaction/flow.ts) validates that session ownership, navigation epoch, branch anchor, and route key still match, then checks that `snapshotEntries` match the prefix of `currentActive` by `turnId`.
 4. **Discard on divergence and stale-context omission**: If the active path diverged from the snapshot prefix or any intervening `compactionSummary` entry landed after the snapshot, commit discards the summary and fails with tagged cause `superseded`. Otherwise, commit preserves every entry added after the snapshot by computing `rebasedFirstKeptTurnId` (keeping `result.firstKeptTurnId` when non-empty, or falling back to the first message entry in `addedSinceSnapshot`), anchors the new checkpoint from the newest message in `currentActive`, refolds `continuityCarry` over `currentActive`, and omits stale `userContext` whenever `pendingOperatorTurn` is true or an operator message (`isOperatorMessage`) arrived after the snapshot. The rebased checkpoint is re-priced against `currentActive` and discarded without writing if it yields no reduction.
-
-<details>
-<summary>Assistant-directed handoff recovery</summary>
-
-Assistant-directed handoffs have a unique `handoffId` bound to the branch and durable phase records. After interruption, `/context recover <handoffId> <reduce|deliver>` checks those records before resuming reduction or delivery. Reduction attempts and the automatic recovery window are bounded.
-
-</details>
 
 ---
 
@@ -182,7 +174,7 @@ This is the one exception to the rule that working-set eviction waits for pressu
 
 ## Fold checkpoints and stages
 
-Every reduction decision runs as one fold at a named checkpoint ([fold/contract.ts](../../src/domains/context/fold/contract.ts), [context-fold.ts](../../src/session-control/context-fold.ts)): `submit` before an operator turn, `tool_batch` before a continuation, `overflow` for fit recovery, `operator` for `/compact`, and `step` for a step-boundary checkpoint. A fold reaches the stages that apply in this order and stops once one leaves enough room:
+Every reduction decision runs as one fold at a named checkpoint ([fold/contract.ts](../../src/domains/context/fold/contract.ts), [context-fold.ts](../../src/session-control/context-fold.ts)): `submit` before an operator turn, `tool_batch` before a continuation, `overflow` for fit recovery, `operator` for `/compact` and `self_compact`, and `step` for a step-boundary checkpoint. A fold reaches the stages that apply in this order and stops once one leaves enough room:
 
 | Stage | What it does | Where it runs |
 | --- | --- | --- |
@@ -261,7 +253,7 @@ Every main-loop call's `call.settled` record carries a cache block, computed at 
 | `expectedColdReasons` | The events recorded since the previous call that may have changed reuse; see below. |
 | `structure` | The request as sent, as 16-hex digests: the leading prompt, the tool set and each transcript entry as `role:digest`. A process's first request on a session and route lists every entry; each later one lists only the entries past `base`, where it parts from the previous one. The read model rebuilds the transcript from them, so a later process can compare against the last request the provider saw. A share below the `research` profile drops it. A later structure names the attempt it continues as `baseAttempt`, so a reader can chain each `base` to the attempt that sent it. |
 | `firstChangedElement` | The index and role of the first transcript element that differs from the previous request on the same connection, API and wire model. It is read beside `expectedColdReasons` and apart from `rePrefilledTokens`, which is the provider's cache shortfall. |
-| `receipt` | What the request rendered when it was sent: the cursor (`hwm` and leaf) and owner the attempt rendered at, the route facts that shaped it (model tier, prompt caching, image input, mid-conversation system messages), the effective tool choice, the request tail, any portable fallback, the clock the history's continuity note was rendered at (a late verify renders the note at that clock, not its own), the fold record ids in the view and the short digests of the native checkpoints it carried. A hidden retry settles its own call and takes its own receipt. `pancode context working-set --verify` renders the session at each receipt and compares its element digests with `structure`. A share below the `research` profile drops it. |
+| `receipt` | What the request rendered when it was sent: the cursor (`hwm` and leaf) the attempt rendered at, the route facts that shaped it (model tier, prompt caching, image input, mid-conversation system messages), the effective tool choice, the request tail, any portable fallback, the fold record ids in the view and the short digests of the native checkpoints it carried. A hidden retry settles its own call and takes its own receipt. `pancode context working-set --verify` renders the session at each receipt and compares its element digests with `structure`. A share below the `research` profile drops it. |
 
 The baseline for re-prefill lives in memory, keyed by connection, runtime, context tier, API, endpoint and wire model. It survives a compaction and a working-set eviction, so the call after a fold measures what the fold made the provider re-prefill, as an upper bound that includes the new summary text. A session switch clears it, and so does a restart; an attempt that settles after the switch leaves the incoming session's baseline alone. A call with no baseline re-prefills nothing when its request holds no earlier reply, and an unknown amount when it does. A dropped stream, or a provider that omitted the input or the cache read, also leaves re-prefill unknown, never zero.
 

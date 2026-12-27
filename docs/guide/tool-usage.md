@@ -1659,9 +1659,9 @@ It registers only when the workspace is PanCode's own source tree and the sessio
 
 ## self_compact: save a handoff note and compact context
 
-`self_compact(note_to_self)` saves an exact handoff note, then the native host compacts the context before the task continues. Source: [self-compact.ts](../../src/tools/self-compact.ts). Read class; sequential.
+`self_compact(note_to_self)` saves an exact handoff note, then the turn runs the same compaction as `/context compact` and the task continues. Source: [self-compact.ts](../../src/tools/self-compact.ts). Read class; sequential.
 
-`note_to_self` is required, nonblank, and at most 8192 UTF-8 bytes. It is preserved exactly, so include the objective, decisions, evidence, paths and next steps. Call it alone: it is a standalone gateway call, never a chain step or a sibling in a tool batch. A pending receipt is not proof that the work is done.
+`note_to_self` is required, nonblank, and at most 8192 UTF-8 bytes. It is preserved exactly, so include the objective, decisions, evidence, paths and next steps. Call it alone: it is a standalone gateway call, never a chain step or a sibling in a tool batch. The receipt says the note is saved, not that the work is done. See [what happens to the note](context-continuity.md#what-happens-to-the-note).
 
 ## vision: ask the configured vision model about an image
 

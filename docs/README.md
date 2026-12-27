@@ -85,7 +85,7 @@ in your browser.
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
 | Context windows, output reserves and request fit, synchronous and asynchronous background compaction with suffix rebase, fold stages, small-window rules and step checkpoints, prefix caching, project handbooks, opt-in home map, and the codemap | [Context Engine](architecture/context-engine.md) |
 | Codemap, PanWiki architecture wiki, bounded orientation, current project evidence, and artifact compatibility | [Project Context](architecture/project-context.md) |
-| Choose compaction and recover interrupted handoffs | [Context Continuity](guide/context-continuity.md) |
+| Choose compaction and keep notes across it | [Context Continuity](guide/context-continuity.md) |
 | Index code, scientific artifacts, memory, evidence, and recorded work by meaning | [Semantic Context Beta](guide/semantic-context.md) |
 | Non-destructive working-set eviction, markers, recall and its room bound, and the session-format records they write | [Context Working Set](architecture/context-working-set.md) |
 | Session ledgers, branches, checkpoints, resume, recovery, attach protocol v2 and comms manager, and same-workspace, one-hop and cross-host agent mail | [Session Lifecycle](architecture/session-lifecycle.md) |
