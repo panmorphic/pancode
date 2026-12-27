@@ -16,8 +16,7 @@ import type { FinalizingAttempt, LandedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { runSettlementReceiptFields, sealRouteResolution } from "./bundle-support.js";
 import { changedCheckoutPaths, scopeCheckoutChangedPaths } from "./checkout-changes.js";
-import { type HomeDeliveryRecord, readHomeDeliveryRecord, updateHomeDeliveryRecord } from "./delivery-state.js";
-import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
+import { readHomeDeliveryRecord, updateHomeDeliveryRecord } from "./delivery-state.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { classifyFailure, hostComponentRemedy, isContextOverflowFailure } from "./failure-classification.js";
 import {
@@ -420,17 +419,7 @@ async function sealAttemptReceiptBody(rt: DispatchRuntime, attempt: FinalizingAt
 	if (sshDelivery !== undefined && verifiedDelivery !== null) {
 		try {
 			if (readHomeDeliveryRecord(sshDelivery.stateDir, envelope.id) !== null) {
-				const checksState =
-					hostVerification?.status === "verified"
-						? ("passed" as const)
-						: hostVerification?.status === "rejected"
-							? ("failed" as const)
-							: ("not-run" as const);
-				updateHomeDeliveryRecord(sshDelivery.stateDir, envelope.id, (current) => {
-					const next: HomeDeliveryRecord = { ...current, phase: "sealed" };
-					const { snapshot } = syncDeliveryStatusSnapshot(next, { checks: checksState });
-					return { ...next, status: snapshot };
-				});
+				updateHomeDeliveryRecord(sshDelivery.stateDir, envelope.id, (current) => ({ ...current, phase: "sealed" }));
 			}
 		} catch (deliveryErr) {
 			reportDispatchDiagnostic(`update SSH delivery sealed status for ${envelope.id}`, deliveryErr);

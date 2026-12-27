@@ -75,18 +75,6 @@ export type HomeDeliveryPhase = (typeof HOME_DELIVERY_PHASES)[number];
 const HOME_DELIVERY_WORK_STATES = ["none", "awaiting", "staged", "intent", "applied", "held"] as const;
 export type HomeDeliveryWorkState = (typeof HOME_DELIVERY_WORK_STATES)[number];
 
-const HOME_DELIVERY_STATUS_KINDS = [
-	"running",
-	"reconnecting",
-	"worker-only",
-	"received",
-	"expired-incomplete",
-] as const;
-export type HomeDeliveryStatusKind = (typeof HOME_DELIVERY_STATUS_KINDS)[number];
-
-const HOME_DELIVERY_CHECKS_STATES = ["pending", "passed", "failed", "not-run"] as const;
-export type HomeDeliveryChecksState = (typeof HOME_DELIVERY_CHECKS_STATES)[number];
-
 const HOME_DELIVERY_RECEIPT_STATES = ["none", "pending", "confirmed"] as const;
 export type HomeDeliveryReceiptState = (typeof HOME_DELIVERY_RECEIPT_STATES)[number];
 
@@ -169,18 +157,6 @@ export interface HomeDeliveryReceiptSnapshot {
 	confirmedAtMs: number | null;
 }
 
-export interface HomeDeliveryStatusSnapshot {
-	kind: HomeDeliveryStatusKind;
-	reasonCode: string | null;
-	nextStep: string;
-	receivedBytes: number;
-	expectedBytes: number | null;
-	remainingMs: number | null;
-	remainingObservedAtMs: number | null;
-	checks: HomeDeliveryChecksState;
-	safeToStop: boolean;
-}
-
 export interface HomeDeliveryRecord {
 	version: 1;
 	runId: string;
@@ -210,7 +186,8 @@ export interface HomeDeliveryRecord {
 	settlementDigest: string | null;
 	sealDigest: string | null;
 	receipt: HomeDeliveryReceiptSnapshot;
-	status: HomeDeliveryStatusSnapshot;
+	/** Why the delivery stopped where `phase` says; what a person is told is worked out from both (delivery-status.ts). */
+	reasonCode: string | null;
 	revision: number;
 }
 
@@ -857,52 +834,6 @@ function parseReceiptSnapshot(value: unknown, source: string): HomeDeliveryRecei
 	return { state, root, confirmedAtMs };
 }
 
-function parseStatusSnapshot(value: unknown, source: string): HomeDeliveryStatusSnapshot {
-	if (!isRecord(value)) throw new Error(`${source} must be an object`);
-	assertExactKeys(
-		value,
-		[
-			"kind",
-			"reasonCode",
-			"nextStep",
-			"receivedBytes",
-			"expectedBytes",
-			"remainingMs",
-			"remainingObservedAtMs",
-			"checks",
-			"safeToStop",
-		],
-		source,
-	);
-	const kind = assertEnum(value.kind, HOME_DELIVERY_STATUS_KINDS, `${source}.kind`);
-	const reasonCode = assertNullableString(value.reasonCode, `${source}.reasonCode`, 128);
-	if (typeof value.nextStep !== "string" || value.nextStep.length > 1024) {
-		throw new Error(`${source}.nextStep must be a bounded string`);
-	}
-	const receivedBytes = assertNonNegSafeInt(value.receivedBytes, `${source}.receivedBytes`);
-	const expectedBytes =
-		value.expectedBytes === null ? null : assertNonNegSafeInt(value.expectedBytes, `${source}.expectedBytes`);
-	const remainingMs =
-		value.remainingMs === null ? null : assertNonNegSafeInt(value.remainingMs, `${source}.remainingMs`);
-	const remainingObservedAtMs =
-		value.remainingObservedAtMs === null
-			? null
-			: assertNonNegSafeInt(value.remainingObservedAtMs, `${source}.remainingObservedAtMs`);
-	const checks = assertEnum(value.checks, HOME_DELIVERY_CHECKS_STATES, `${source}.checks`);
-	if (typeof value.safeToStop !== "boolean") throw new Error(`${source}.safeToStop must be a boolean`);
-	return {
-		kind,
-		reasonCode,
-		nextStep: value.nextStep,
-		receivedBytes,
-		expectedBytes,
-		remainingMs,
-		remainingObservedAtMs,
-		checks,
-		safeToStop: value.safeToStop,
-	};
-}
-
 /** Strictly parse and validate a closed versioned `HomeDeliveryRecord` (`delivery.json`). */
 function parseHomeDeliveryRecord(value: unknown, source = "delivery.json"): HomeDeliveryRecord {
 	if (!isRecord(value)) throw new Error(`${source} must be an object`);
@@ -937,7 +868,7 @@ function parseHomeDeliveryRecord(value: unknown, source = "delivery.json"): Home
 			"settlementDigest",
 			"sealDigest",
 			"receipt",
-			"status",
+			"reasonCode",
 			"revision",
 		],
 		source,
@@ -980,7 +911,7 @@ function parseHomeDeliveryRecord(value: unknown, source = "delivery.json"): Home
 	const settlementDigest = assertNullableDigest(value.settlementDigest, `${source}.settlementDigest`);
 	const sealDigest = assertNullableDigest(value.sealDigest, `${source}.sealDigest`);
 	const receipt = parseReceiptSnapshot(value.receipt, `${source}.receipt`);
-	const status = parseStatusSnapshot(value.status, `${source}.status`);
+	const reasonCode = assertNullableString(value.reasonCode, `${source}.reasonCode`, 128);
 	const revision = assertPositiveSafeInt(value.revision, `${source}.revision`);
 	return {
 		version: 1,
@@ -1011,7 +942,7 @@ function parseHomeDeliveryRecord(value: unknown, source = "delivery.json"): Home
 		settlementDigest,
 		sealDigest,
 		receipt,
-		status,
+		reasonCode,
 		revision,
 	};
 }

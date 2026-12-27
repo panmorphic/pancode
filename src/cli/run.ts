@@ -1236,6 +1236,9 @@ async function runDispatch(
 		detachSignalHandlers();
 
 		await dispatch.drain();
+		const { rentedHostNotice } = await import("../domains/dispatch/delivery-status.js");
+		const hostNotice = rentedHostNotice(receipt.runId);
+		if (hostNotice !== null) process.stderr.write(`pancode run: ${hostNotice}\n`);
 		// The envelope's route and usage, as `telemetry cost --run` reads them: the run's own calls from its journal.
 		if (parsed.json) {
 			const [{ settledRunUsage }, { pancodeStateDir }] = await Promise.all([

@@ -20,6 +20,7 @@ export function runRecordLine(record: RunResultFacts): string {
 			: record.placement
 				? "current workspace"
 				: null,
+		record.hostNotice,
 	]
 		.filter(Boolean)
 		.join(" · ");

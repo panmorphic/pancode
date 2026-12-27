@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import type { FleetHostSettings } from "../core/defaults.js";
+import { remoteJobsByHost } from "../domains/dispatch/delivery-status.js";
 import {
 	addFleetHost,
 	FILES_LEFT_ON_HOST,
@@ -14,6 +15,9 @@ import type { FleetPreflightRecord } from "../domains/dispatch/fleet-preflight.j
 import { fleetHostSandboxSummary } from "../domains/dispatch/fleet-preflight.js";
 import { leafUsage } from "./lib/help.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
+
+/** How many runs that still need a host `list` names before it only counts them. */
+const LISTED_JOBS = 5;
 
 function hostSub(path: string): string {
 	const usage = leafUsage(fleetLeaves, path);
@@ -39,7 +43,7 @@ Opening it shows its projects and sessions. Sending a worker keeps your session 
   ${hostSub("fleet hosts install")}                  preview a user-level install of this exact client; --yes executes
   ${hostSub("fleet hosts programs install")}  preview a user-level remote install of asciinema, copilot-sdk or
                                            claude-sdk pinned by the host's PanCode; --yes executes
-  ${hostSub("fleet hosts list")}                         show recorded readiness for this project and check age
+  ${hostSub("fleet hosts list")}                         show recorded readiness, check age and runs that still need the host
   ${hostSub("fleet hosts remove")}                           remove a host without deleting remote files
   ${hostSub("fleet hosts test")}         probe without remote writes; --record updates local eligibility
 
@@ -151,8 +155,11 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			if (parsed.positional.length) throw new HostsUsageError("list takes no host id");
 			const leaseHosts = readActiveLeaseHosts();
 			const hosts = inspectFleetHosts(process.cwd(), leaseHosts);
-			if (parsed.flags.has("--json")) process.stdout.write(`${JSON.stringify({ hosts }, null, 2)}\n`);
-			else {
+			const { jobs, unreadable } = await remoteJobsByHost();
+			if (parsed.flags.has("--json")) {
+				const listed = hosts.map((item) => ({ ...item, remoteJobs: jobs.get(item.host.id) ?? [] }));
+				process.stdout.write(`${JSON.stringify({ hosts: listed, unreadableJobs: unreadable }, null, 2)}\n`);
+			} else {
 				process.stdout.write(`local  implicit local worker host  active=${leaseHosts.local ?? 0}\n`);
 				for (const item of hosts) {
 					const age = item.ageMs === null ? "never" : `${Math.floor(item.ageMs / 60_000)}m ago`;
@@ -167,7 +174,21 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 						`${item.host.id}  ${item.host.host}  ${item.readiness}  active=${item.activeWorkers}/${item.host.maxWorkers}  lastSeen=${lastSeen}  checked ${age}  labels=${item.host.labels?.join(",") || "none"}\n`,
 					);
 					if (item.reason) process.stdout.write(`  ${item.reason}\n`);
+					const remoteJobs = jobs.get(item.host.id) ?? [];
+					const lines = remoteJobs.map((job) => `run ${job.runId}: ${job.status}`);
+					const folded = remoteJobs.filter((job) => !job.safeToStop).length - LISTED_JOBS;
+					if (folded > 0)
+						lines.splice(
+							LISTED_JOBS,
+							folded,
+							`${folded} more run${folded === 1 ? " still needs" : "s still need"} this host; --json lists ${folded === 1 ? "it" : "them"}`,
+						);
+					for (const line of lines) process.stdout.write(`  ${line}\n`);
 				}
+				if (unreadable.length > 0)
+					process.stdout.write(
+						`PanCode cannot read the delivery record of ${unreadable.length} remote run${unreadable.length === 1 ? "" : "s"}, so it cannot say whether the host is still needed: ${unreadable.slice(0, LISTED_JOBS).join(", ")}${unreadable.length > LISTED_JOBS ? ", ..." : ""}\n`,
+					);
 				if (!hosts.length)
 					process.stdout.write("No remote hosts. Set one up with 'pancode fleet hosts setup <id> --host <host>'.\n");
 			}

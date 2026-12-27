@@ -93,7 +93,7 @@ export const leaves = [
 	}),
 	defineCommandSpec({
 		path: ["fleet", "hosts", "list"],
-		summary: "show recorded readiness for this project and check age",
+		summary: "show recorded readiness, check age and runs that still need the host",
 		hidden: false,
 		usage: "fleet hosts list [--json]",
 		effects: ["read"],

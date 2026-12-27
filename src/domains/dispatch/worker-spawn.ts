@@ -204,9 +204,7 @@ export interface SpawnedWorkerDeliveryHandle {
 	readonly claim: DeliveryClaimHandle;
 	readonly sshBinary: string;
 	getVerifiedMeta(): VerifiedDeliverySnapshot | null;
-	sendSignedReceipt(opts?: {
-		otherActiveJobsOnHost?: ReadonlyArray<string> | null;
-	}): Promise<DeliverSignedHomeReceiptResult>;
+	sendSignedReceipt(): Promise<DeliverSignedHomeReceiptResult>;
 	releaseClaim(): void;
 }
 
