@@ -859,281 +859,190 @@ entries:
   - kind: plugin
     publisher: panmorphic
     name: panwrite
-    description: Portable, evidence-grounded academic research and writing workflows.
+    description: Write grant proposals, papers, pitch decks, business plans, posters
+      and talks together with their author.
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.4.3
+    version: 1.5.0
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: 45921123bf2a3a84b63357912dd50ac47ea9b800
+      commit: c87f9aad4e0e6f1735cf22839142067e5750fc97
       subdir: pancode/plugin
-    sha256: 52b35762b9d5a440e861c0128edfc82327e56c7f0cc566e47cd00d72f8457136
+    sha256: ff99838023a7ad24640586293a31d2ae600614cb60f610d9d9f108fc933a451a
     license: LicenseRef-Panmorphic-1.0
     tier: verified
-    mcpDigest: 4d8d6ba201ef48a7716a59fe25124e1ff065d9bbd64fd94d0ef7437a5244ab28
+    mcpDigest: 882a43a265c54738b3c2f03b528c3a77633c2d77778abe37ca83d49759b0eb77
     provides:
       - kind: agent
-        name: panwrite-argument-verifier
-        description: Verify that completed section text actually delivers the claims,
-          evidence, constraints, and connections promised by its plan. Execution
-          summaries are navigation aids, not proof; verdicts must be grounded in
-          the manuscript itself.
-      - kind: agent
-        name: panwrite-citation-expert
-        description: Find a precise, defensible set of sources for explicit manuscript
-          claims and analyze whether the existing bibliography covers the
-          approved argument. Every recommendation must be grounded in resolvable
-          scholarly metadata and its relevance must be explained…
-      - kind: agent
-        name: panwrite-citation-formatter
-        description: Audit bibliography integrity and produce deterministic corrections
-          without touching the primary bibliography. The role cross-references
-          manuscript citation keys, detects missing and unused entries,
-          identifies likely duplicates, and normalizes records…
-      - kind: agent
         name: panwrite-coherence-checker
-        description: Evaluate the manuscript as a connected argument rather than a set
-          of individually acceptable sections. Detect terminology drift, orphan
-          or unsupported claims, broken narrative transitions, invalid
-          cross-references, and contradictions across the document.
-      - kind: agent
-        name: panwrite-outliner
-        description: Turn the approved project brief into the structural foundation for
-          an academic document. The role defines what each section must
-          accomplish, how claims depend on one another, where evidence is
-          needed, and which sections can be developed concurrently.
+        description: Reads all sections of a document together and finds where they
+          contradict, repeat or lose each other. Changes nothing.
       - kind: agent
         name: panwrite-plan-checker
-        description: "Determine whether proposed section plans are likely to produce the
-          intended academic outcome. Verification is goal-backward: a
-          syntactically complete plan still fails if it omits a claim, lacks
-          usable evidence, contradicts an author decision, or cannot…"
+        description: Checks a section plan against the author's points, the evidence and
+          the budget. Changes nothing.
       - kind: agent
         name: panwrite-prose-polisher
-        description: Improve clarity, rhythm, concision, and authorial voice without
-          changing technical meaning, evidence, citation placement, or
-          argumentative direction. Polishing is a constrained transformation,
-          not a substantive rewrite.
+        description: Makes a text clearer and tighter in its author's voice without
+          changing what it says.
       - kind: agent
         name: panwrite-research-synthesizer
-        description: Investigate the literature needed to plan and write a specific
-          section well. The output is an evidence-traceable synthesis of
-          foundational and recent work, standard approaches, genuine gaps,
-          positioning options, and concrete writing guidance—not a…
+        description: Reads sources for the claims of one section and records what each
+          really supports.
       - kind: agent
         name: panwrite-section-planner
-        description: "Convert one approved section goal into small, executable writing
-          plans. A plan is a precise writing contract: it connects claims,
-          evidence, word budgets, sequencing, author decisions, and measurable
-          completion criteria without pre-writing the section."
+        description: Turns an author's points and checked evidence into a writing plan
+          for one section.
       - kind: agent
         name: panwrite-section-reviewer
-        description: Review a section as an academic evaluator and produce prioritized,
-          actionable feedback. The invocation may select a review
-          lens—adversarial peer, significance-focused chair, production editor,
-          or constructive mentor—without changing the underlying…
+        description: Reads a section or document as its real reader would and says what
+          fails, where, and what would fix it. Changes nothing.
       - kind: agent
         name: panwrite-section-writer
-        description: Execute an approved section plan into evidence-grounded academic
-          prose or the explicitly requested scaffold. Preserve the author’s
-          epistemic authority, make only supported claims, and leave an
-          auditable account of what was produced and what remains…
+        description: Writes one section from an approved plan, in the author's voice,
+          from the author's points and checked evidence only.
       - kind: mcp
         name: pancite
       - kind: playbook
         name: panwrite-draft-review
-        description: Draft one approved section and independently review its argument
-          and evidence.
+        description: Draft one section from its approved plan and have it reviewed by
+          another agent.
       - kind: playbook
         name: panwrite-plan-section
-        description: Create and independently check one evidence-grounded section plan.
+        description: Plan one section from the author's points and have the plan checked
+          by another agent.
       - kind: prompt
         name: panwrite:add-todo
-        description: Capture a bounded note or task without disrupting the active
-          research flow.
+        description: Write down a task or question for later without interrupting the work.
       - kind: prompt
         name: panwrite:advance
-        description: Run the next writing actions automatically and stop when only the
+        description: Run the next steps one after the other and stop when only the
           author can decide.
       - kind: prompt
         name: panwrite:analyze-bib
-        description: Analyze a bibliography and map its evidence to the paper's sections
-          and claims.
+        description: Show what a bibliography covers. Which sources carry which claims,
+          what is missing, what is doubled.
+      - kind: prompt
+        name: panwrite:apply-edits
+        description: Bring a colleague's changes and comments from a returned Word file
+          back into the text.
       - kind: prompt
         name: panwrite:audit-milestone
-        description: Run readiness checks across section completion, arguments, length,
-          citations, and reviews.
+        description: Judge the complete document as its reader will. Completeness,
+          limits, coherence, evidence and the criteria of the call.
       - kind: prompt
         name: panwrite:check-refs
-        description: Audit citation integrity and emit a validated
-          corrected-bibliography candidate without mutating source records or
-          manuscript inputs.
+        description: Find citations without a source, sources never cited, doubled
+          entries and wrong details. Changes no manuscript and no bibliography.
       - kind: prompt
         name: panwrite:check-todos
-        description: Review pending tasks and explicitly act on, defer, complete, or
-          dismiss each one.
+        description: Go through the open questions and tasks one by one.
       - kind: prompt
         name: panwrite:checkpoint
-        description: Save, list, or restore an exact portable paper-state checkpoint.
-      - kind: prompt
-        name: panwrite:contribute
-        description: Guide a bounded PanWrite contribution from branch creation through
-          a reviewable change request.
+        description: Save the project as it is now, list saved versions, or restore one.
       - kind: prompt
         name: panwrite:create-outline
-        description: Build the section structure, argument map, dependencies, and word
-          budgets.
+        description: Build the outline with the author. Sections, what each must
+          achieve, claims, order and word budgets.
       - kind: prompt
         name: panwrite:create-poster
-        description: Transform the paper's argument, methods, and findings into a
-          concise academic poster.
+        description: Turn a written document into a printed poster as a PDF.
       - kind: prompt
         name: panwrite:create-slides
-        description: Transform the paper's argument, evidence, and findings into an
-          audience-appropriate presentation.
+        description: Turn a written document into a talk as a PowerPoint file with
+          speaker notes.
       - kind: prompt
         name: panwrite:discuss-section
-        description: Capture the researcher's intended purpose, essential content,
-          voice, and boundaries before planning.
+        description: Interview the author about one section and keep the answers in the
+          author's own words.
       - kind: prompt
         name: panwrite:execute-outline
-        description: Draft independent section waves in parallel and verify
-          cross-section coherence.
+        description: Write all sections whose plans are approved, in the order their
+          dependencies allow, and check that they fit together.
       - kind: prompt
         name: panwrite:export-latex
-        description: Export the manuscript and bibliography to portable LaTeX source
-          with declared formatting.
+        description: Make an editable LaTeX project in the class of the venue, with
+          figures and bibliography, and compile it.
       - kind: prompt
         name: panwrite:help
-        description: Render the stable PanWrite action reference from the canonical catalog.
+        description: Show what PanWrite can do and which action does it.
       - kind: prompt
         name: panwrite:insert-section
-        description: Insert a newly discovered section while preserving established
-          numbering and dependencies.
+        description: Add a section to the outline without disturbing the others.
       - kind: prompt
         name: panwrite:list-assumptions
-        description: Preview the intended approach and assumptions for a section without
-          changing project files.
+        description: List what is being assumed about a section, before anything is
+          written. Changes no file.
+      - kind: prompt
+        name: panwrite:make-document
+        description: Make the PDF, Word, PowerPoint, LaTeX or form texts from the
+          written sections and check them against the call's rules.
       - kind: prompt
         name: panwrite:map-project
-        description: Index existing drafts, data, figures, and references into portable
-          project state.
+        description: Find the drafts, notes, data, figures and references that already
+          exist and list them in the project.
       - kind: prompt
         name: panwrite:new-paper
-        description: Interview the researcher and initialize a portable PanWrite project.
+        description: Start a document with the author. Picks the rules of the call or
+          venue, interviews, and creates the project.
       - kind: prompt
         name: panwrite:pause-writing
-        description: Record an exact context handoff so another session can resume
-          without reconstructing intent.
+        description: Leave a note so that the next session can go on without guessing.
       - kind: prompt
         name: panwrite:plan-milestone-gaps
-        description: Convert milestone audit failures into targeted, verifiable fix plans.
+        description: Turn the findings on the whole document into fix plans, section by
+          section.
       - kind: prompt
         name: panwrite:plan-revision
-        description: Turn prioritized review findings into a bounded, testable revision
-          plan.
+        description: Turn review findings into a bounded plan for revising one section.
       - kind: prompt
         name: panwrite:plan-section
-        description: Create and independently check a detailed writing plan for one section.
+        description: Turn the author's points and the evidence into a writing plan for
+          one section, have it checked, and get it approved.
       - kind: prompt
         name: panwrite:polish-prose
-        description: Improve clarity, flow, precision, and academic voice without
-          changing supported claims.
+        description: Make a text clearer and tighter in the author's voice without
+          changing what it says.
       - kind: prompt
         name: panwrite:progress
-        description: Summarize writing progress, surface blockers, and recommend the
-          next compatible action.
+        description: Say what is done, what is open and what to do next. Changes no file.
       - kind: prompt
         name: panwrite:quick
-        description: Apply a small, bounded writing fix with minimal planning overhead
-          and state tracking.
+        description: Make one small, clear change to the text.
       - kind: prompt
         name: panwrite:remove-section
-        description: Remove an unwritten future section and repair numbering and
-          dependencies.
-      - kind: prompt
-        name: panwrite:report-bug
-        description: Collect a reproducible bug report and publish it only after
-          explicit user approval.
-      - kind: prompt
-        name: panwrite:request-feature
-        description: Shape a concrete feature request and publish it only after explicit
-          user approval.
+        description: Take an unwritten section out of the outline. Its files stay on disk.
       - kind: prompt
         name: panwrite:research-gap
-        description: Synthesize literature, domain conventions, open gaps, and
-          defensible positioning for a section.
+        description: Find and check the literature or facts a section needs, and record
+          what each source really supports.
       - kind: prompt
         name: panwrite:resume-writing
-        description: Restore the latest portable handoff and route the researcher to the
-          next safe action.
+        description: Pick up the work where the last session left it.
       - kind: prompt
         name: panwrite:review-section
-        description: Review a drafted section for evidence, citations, coherence,
-          requirements, and reader expectations.
+        description: Have one section read by an independent, critical reader who judges
+          it by the call's or venue's criteria.
       - kind: prompt
         name: panwrite:settings
-        description: View and update portable project settings after presenting the
-          exact proposed diff.
+        description: Show and change how PanWrite works in this project.
       - kind: prompt
         name: panwrite:submit-milestone
-        description: Archive a completed draft or submission round with its reproducible
-          project state and statistics.
-      - kind: prompt
-        name: panwrite:update
-        description: Check for a newer compatible package or plugin release and install
-          it only after approval.
+        description: Keep an exact, unchangeable copy of the project as it was sent.
       - kind: prompt
         name: panwrite:verify-work
-        description: Test a drafted section against each plan requirement and record
-          evidence one check at a time.
+        description: Check a section against its plan and ask the author to accept it.
       - kind: prompt
         name: panwrite:write-section
-        description: Execute an approved section plan, update state, and optionally
-          verify argument coverage.
+        description: Write one section from its approved plan, the author's points and
+          checked evidence.
       - kind: skill
-        name: panwrite-deliver-research
-        description: This skill turns completed academic papers into conference posters,
-          presentation slides, LaTeX exports, and archived submission
-          milestones. It activates when an agent needs to export a manuscript to
-          LaTeX, archive a draft or submission milestone, create…
-      - kind: skill
-        name: panwrite-manage-project
-        description: This skill coordinates the durable state of a research-writing
-          project. It activates when an agent needs to report progress, pause or
-          resume work, save or restore a checkpoint, edit project settings,
-          capture or review todos, choose the next workflow, run…
-      - kind: skill
-        name: panwrite-plan-section
-        description: This skill plans manuscript sections, shows the intended approach,
-          and lists every assumption about a section before writing or revising
-          it. It activates when an agent needs to discuss a section, expose
-          assumptions, make a writing or revision plan, insert…
-      - kind: skill
-        name: panwrite-research-literature
-        description: This skill characterizes BibTeX collections and bibliographies,
-          maps verified references to sections and claims, investigates research
-          gaps, and audits scholarly citations. It activates when an agent needs
-          to investigate a research gap, analyze a…
-      - kind: skill
-        name: panwrite-review-manuscript
-        description: This skill reviews, polishes, and audits academic manuscript
-          sections for clarity, flow, precision, voice, unsupported claims, and
-          citation misuse. It activates when an agent needs to review a section,
-          test work against a plan, refine academic voice…
-      - kind: skill
-        name: panwrite-start-project
-        description: This skill initializes and structures academic writing projects. It
-          activates when an agent needs to start a paper, map existing drafts,
-          data, or references, create an outline, build an argument map,
-          allocate word budgets, or perform the PanWrite…
-      - kind: skill
-        name: panwrite-write-section
-        description: This skill writes and revises academic manuscript sections,
-          including narrow wording corrections to the abstract or any section.
-          It activates when an agent needs to write one section, execute an
-          outline in dependency waves, make a small targeted prose or…
+        name: panwrite
+        description: Write documents that others will judge, together with their author.
+          Grant proposals (ERC, NSF SBIR/STTR, DOE and other calls), research
+          papers, pitch decks, executive summaries, business plans, posters and
+          talks. Use it to start such a document or take in…
   - kind: extension
     publisher: panmorphic
     name: panwrite
@@ -1142,15 +1051,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.4.3
+    version: 1.5.0
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: 45921123bf2a3a84b63357912dd50ac47ea9b800
+      commit: c87f9aad4e0e6f1735cf22839142067e5750fc97
       subdir: pancode/extension
-    sha256: 8f94c33e9a746ef8330842f14caee090a96c293a7a8b463ef2273d9b5486bcc4
+    sha256: 4abd1c05024556448243e3edb1de19ef20dd4ed24ed3b2333e59585528f0a95b
     license: LicenseRef-Panmorphic-1.0
     tier: verified
-    envelopeDigest: 5d06c768d38243c5c8405a9150cc431ec023a5862f573dc1ebdb1164452fced2
+    envelopeDigest: e4ed5e54de40e19f78d8e235e6d78420a3b14c53911ad8b96bc93928dec66487
     plugin: panwrite
     provides:
       - kind: extension

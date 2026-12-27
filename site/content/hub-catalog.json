@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "65533d422dcbc1b4e5b416b605f9875d65be752ad5d71904b7543970d52859e8",
+		"sha256": "7bdd65e0fa97ee17ef53b7170dc34bb3555f09dc7dd5ef659f3a02769370ea67",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -1365,8 +1365,8 @@
 			"kind": "plugin",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.4.3",
-			"description": "Portable, evidence-grounded academic research and writing workflows.",
+			"version": "1.5.0",
+			"description": "Write grant proposals, papers, pitch decks, business plans, posters and talks together with their author.",
 			"domain": "papers-and-writing",
 			"lineage": {
 				"kind": "native"
@@ -1375,30 +1375,14 @@
 			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "45921123bf2a3a84b63357912dd50ac47ea9b800",
+				"commit": "c87f9aad4e0e6f1735cf22839142067e5750fc97",
 				"path": "pancode/plugin"
 			},
 			"paired": "extension:panwrite",
 			"provides": [
 				{
 					"kind": "agent",
-					"name": "panwrite-argument-verifier"
-				},
-				{
-					"kind": "agent",
-					"name": "panwrite-citation-expert"
-				},
-				{
-					"kind": "agent",
-					"name": "panwrite-citation-formatter"
-				},
-				{
-					"kind": "agent",
 					"name": "panwrite-coherence-checker"
-				},
-				{
-					"kind": "agent",
-					"name": "panwrite-outliner"
 				},
 				{
 					"kind": "agent",
@@ -1450,6 +1434,10 @@
 				},
 				{
 					"kind": "prompt",
+					"name": "panwrite:apply-edits"
+				},
+				{
+					"kind": "prompt",
 					"name": "panwrite:audit-milestone"
 				},
 				{
@@ -1463,10 +1451,6 @@
 				{
 					"kind": "prompt",
 					"name": "panwrite:checkpoint"
-				},
-				{
-					"kind": "prompt",
-					"name": "panwrite:contribute"
 				},
 				{
 					"kind": "prompt",
@@ -1503,6 +1487,10 @@
 				{
 					"kind": "prompt",
 					"name": "panwrite:list-assumptions"
+				},
+				{
+					"kind": "prompt",
+					"name": "panwrite:make-document"
 				},
 				{
 					"kind": "prompt",
@@ -1546,14 +1534,6 @@
 				},
 				{
 					"kind": "prompt",
-					"name": "panwrite:report-bug"
-				},
-				{
-					"kind": "prompt",
-					"name": "panwrite:request-feature"
-				},
-				{
-					"kind": "prompt",
 					"name": "panwrite:research-gap"
 				},
 				{
@@ -1574,10 +1554,6 @@
 				},
 				{
 					"kind": "prompt",
-					"name": "panwrite:update"
-				},
-				{
-					"kind": "prompt",
 					"name": "panwrite:verify-work"
 				},
 				{
@@ -1586,35 +1562,11 @@
 				},
 				{
 					"kind": "skill",
-					"name": "panwrite-deliver-research"
-				},
-				{
-					"kind": "skill",
-					"name": "panwrite-manage-project"
-				},
-				{
-					"kind": "skill",
-					"name": "panwrite-plan-section"
-				},
-				{
-					"kind": "skill",
-					"name": "panwrite-research-literature"
-				},
-				{
-					"kind": "skill",
-					"name": "panwrite-review-manuscript"
-				},
-				{
-					"kind": "skill",
-					"name": "panwrite-start-project"
-				},
-				{
-					"kind": "skill",
-					"name": "panwrite-write-section"
+					"name": "panwrite"
 				}
 			],
-			"mcpDigest": "4d8d6ba201ef48a7716a59fe25124e1ff065d9bbd64fd94d0ef7437a5244ab28",
-			"sha256": "52b35762b9d5a440e861c0128edfc82327e56c7f0cc566e47cd00d72f8457136",
+			"mcpDigest": "882a43a265c54738b3c2f03b528c3a77633c2d77778abe37ca83d49759b0eb77",
+			"sha256": "ff99838023a7ad24640586293a31d2ae600614cb60f610d9d9f108fc933a451a",
 			"install": "pancode hub install plugin:panwrite"
 		},
 		{
@@ -1622,7 +1574,7 @@
 			"kind": "extension",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.4.3",
+			"version": "1.5.0",
 			"description": "The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1632,7 +1584,7 @@
 			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "45921123bf2a3a84b63357912dd50ac47ea9b800",
+				"commit": "c87f9aad4e0e6f1735cf22839142067e5750fc97",
 				"path": "pancode/extension"
 			},
 			"paired": "plugin:panwrite",
@@ -1642,8 +1594,8 @@
 					"name": "panwrite"
 				}
 			],
-			"envelopeDigest": "5d06c768d38243c5c8405a9150cc431ec023a5862f573dc1ebdb1164452fced2",
-			"sha256": "8f94c33e9a746ef8330842f14caee090a96c293a7a8b463ef2273d9b5486bcc4",
+			"envelopeDigest": "e4ed5e54de40e19f78d8e235e6d78420a3b14c53911ad8b96bc93928dec66487",
+			"sha256": "4abd1c05024556448243e3edb1de19ef20dd4ed24ed3b2333e59585528f0a95b",
 			"install": "pancode hub install extension:panwrite"
 		},
 		{

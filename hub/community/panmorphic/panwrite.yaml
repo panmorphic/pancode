@@ -2,13 +2,14 @@ rows:
   - kind: plugin
     publisher: panmorphic
     name: panwrite
-    version: 1.4.3
-    description: Portable, evidence-grounded academic research and writing workflows.
+    version: 1.5.0
+    description: >-
+      Write grant proposals, papers, pitch decks, business plans, posters and talks together with their author.
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: 45921123bf2a3a84b63357912dd50ac47ea9b800
+      commit: c87f9aad4e0e6f1735cf22839142067e5750fc97
       subdir: pancode/plugin
-    sha256: 52b35762b9d5a440e861c0128edfc82327e56c7f0cc566e47cd00d72f8457136
+    sha256: ff99838023a7ad24640586293a31d2ae600614cb60f610d9d9f108fc933a451a
     license: LicenseRef-Panmorphic-1.0
     tier: verified
     category: papers-and-writing
@@ -17,13 +18,13 @@ rows:
   - kind: extension
     publisher: panmorphic
     name: panwrite
-    version: 1.4.3
+    version: 1.5.0
     description: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: 45921123bf2a3a84b63357912dd50ac47ea9b800
+      commit: c87f9aad4e0e6f1735cf22839142067e5750fc97
       subdir: pancode/extension
-    sha256: 8f94c33e9a746ef8330842f14caee090a96c293a7a8b463ef2273d9b5486bcc4
+    sha256: 4abd1c05024556448243e3edb1de19ef20dd4ed24ed3b2333e59585528f0a95b
     license: LicenseRef-Panmorphic-1.0
     tier: verified
     plugin: panwrite
