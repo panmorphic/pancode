@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { anyWrapper, basenameToken, commandTokenIndex, isRelativeCommandPath } from "../../core/command-token.js";
+import type { WrapperReading } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, isRelativeCommandPath } from "../../core/command-token.js";
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { classifyBashGit } from "./git-policy.js";
@@ -156,8 +157,11 @@ function curlSends(args: ReadonlyArray<string>): boolean {
 	return false;
 }
 
+/** A wrapper by its bare name or in a system directory: `./setsid gh` runs a workspace file, which stays sandboxed. */
+const systemWrapper = ({ word }: WrapperReading): boolean => /^(?:\/(?:usr\/)?bin\/)?[^/]+$/u.test(word);
+
 function stepOutwardReason(words: ReadonlyArray<string>, rebound: (name: string) => boolean): string | null {
-	const at = commandTokenIndex(words, 0, anyWrapper);
+	const at = commandTokenIndex(words, 0, systemWrapper);
 	if (at === null) return null;
 	const name = basenameToken(words[at]);
 	const args = words.slice(at + 1);

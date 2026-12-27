@@ -131,6 +131,8 @@ const COREPACK_MANAGERS: ReadonlySet<string> = new Set(["npm", "npx", "pnpm", "y
 
 export interface WrapperReading {
 	readonly name: string;
+	/** The wrapper as written, a path included. */
+	readonly word: string;
 	readonly changes: Wrapper["changes"];
 	/** Where the command it runs starts, or null when none follows or the wrapper only describes it. */
 	readonly next: number | null;
@@ -190,11 +192,14 @@ export function readWrapper(argv: ReadonlyArray<string>, at: number): WrapperRea
 		if (!row.operand.test(argv[index] ?? "")) plain = false;
 		index += 1;
 	}
+	// `flock FILE -c SCRIPT` hands a script to a shell, so the dash word is no command.
 	const describes =
+		(row.operand !== undefined && argv[index]?.startsWith("-") === true) ||
 		(name === "command" && argv.slice(at + 1, index).some((word) => /^-[a-zA-Z]*[vV]/u.test(word))) ||
 		(name === "corepack" && !COREPACK_MANAGERS.has(argv[index] ?? ""));
 	return {
 		name,
+		word: argv[at] ?? "",
 		changes: row.changes,
 		next: describes || index >= argv.length ? null : index,
 		plain: plain && !describes,
@@ -215,6 +220,11 @@ export function wrappedCommand(argv: ReadonlyArray<string>): ReadonlyArray<strin
 	const reading = readWrapper(argv, 0);
 	if (reading === undefined || reading.changes === "effect") return undefined;
 	return reading.plain ? argv.slice(reading.next ?? argv.length) : null;
+}
+
+/** The options that move the command, of every wrapper in `argv` up to and including the word at `through`. */
+export function wrapperMoves(argv: ReadonlyArray<string>, through: number): WrapperReading["moves"] {
+	return argv.slice(0, through + 1).flatMap((_word, at) => readWrapper(argv, at)?.moves ?? []);
 }
 
 /**

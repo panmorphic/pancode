@@ -169,8 +169,9 @@ const readable = (wrapper: WrapperReading): boolean => wrapper.readable;
 
 /**
  * Where the command behind a wrapper at `index` may start when its options are not known (r261f-3): a declared wrapper,
- * or a built-in one with an option outside its table row; null for any other word. Each separate option may take the next plain word as its value or not: every plain word after an option is a
- * candidate, up to the first plain word no option precedes. `-s 1 -q rm -rf .git` may run `1`, `rm` or `.git`.
+ * or a built-in one with an option outside its table row; null for any other word. Each separate option may take the
+ * next plain word as its value or not: every plain word after an option is a candidate, up to the first plain word no
+ * option precedes. `-s 1 -q rm -rf .git` may run `1`, `rm` or `.git`.
  */
 function wrapperCommandStarts(argv: ReadonlyArray<string>, index: number, cwd: string): number[] | null {
 	const builtin = readWrapper(argv, index);

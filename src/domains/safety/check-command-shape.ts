@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { basenameToken, commandTokenIndex, readWrapper } from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, wrapperMoves } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
 import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
@@ -514,8 +514,9 @@ function someCheckStep(
 		const executable = step.index === null ? "" : basenameToken(step.argv[step.index]);
 		const target = cdTarget(step.argv);
 		if (isCheckStep(step)) {
-			const prefix = step.argv.slice(0, step.check ?? 0);
-			if (test(step.argv.slice(step.check ?? 0), wrapperMovesDirectory(prefix) ? null : directory)) return true;
+			// `env -C dir`, `env -S '...'` or `sudo -D dir` before it: where the check ran is unknown (SF-2).
+			const moved = wrapperMoves(step.argv, (step.check ?? 0) - 1).length > 0;
+			if (test(step.argv.slice(step.check ?? 0), moved ? null : directory)) return true;
 		} else if (executable === "popd")
 			directory = step.argv.length > (step.index ?? 0) + 1 ? null : (pushed.pop() ?? null);
 		else if (target !== null) {
@@ -529,14 +530,6 @@ function someCheckStep(
 		}
 	}
 	return false;
-}
-
-/**
- * Whether the wrappers before a command run it in another directory or from a re-split string (`env -C dir`,
- * `env -S '...'`, `sudo -D dir`), so where the check ran is unknown (SF-2).
- */
-function wrapperMovesDirectory(prefix: ReadonlyArray<string>): boolean {
-	return prefix.some((_word, at) => (readWrapper(prefix, at)?.moves.length ?? 0) > 0);
 }
 
 /** A check's own options that run it in, or read its project from, another directory; `--manifest-path` names a file. */
