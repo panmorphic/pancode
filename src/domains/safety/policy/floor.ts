@@ -1069,7 +1069,11 @@ export function createEngineFloor(
 			command === null ? credentialReadHit(call, callCwd, null, memo) : credentialHitFor(credentialReadings, call);
 		if (credentials !== null) return held(floorMatch(credentials, "read"));
 		const raw = command === null || gitOnly ? null : yoloFloorRawCandidates(command);
-		if (raw?.overflow === true) {
+		// A script in `$(...)` that `command` still holds runs in no sandbox: what it damages is judged here too, but not
+		// its trust and settings words.
+		const scripts = raw !== null && command?.includes("<<") ? yoloFloorRawCandidates(command, true) : null;
+		const outside = new Set(raw?.candidates);
+		if (raw?.overflow === true || scripts?.overflow === true) {
 			return held(
 				floorMatch({
 					ruleId: YOLO_FLOOR_RULE_IDS.rawText,
@@ -1079,13 +1083,16 @@ export function createEngineFloor(
 				`a line holding a command substitution is also read as raw text, and this one's reading passes the floor's ${MAX_RAW_TEXT_BYTES}-byte raw-text budget`,
 			);
 		}
-		for (const candidate of raw?.candidates ?? []) {
+		for (const candidate of new Set([...outside, ...(scripts?.candidates ?? [])])) {
 			const candidateReadings = pins?.apply(candidate) ?? [candidate];
-			const read = credentialHitFor(candidateReadings, { tool: ToolNames.Bash, args: { command: candidate } });
+			const inScript = !outside.has(candidate);
+			const read = inScript
+				? null
+				: credentialHitFor(candidateReadings, { tool: ToolNames.Bash, args: { command: candidate } });
 			const hit =
 				commandFloorHit([candidate], [candidate], callCwd, memo, true, false, candidateReadings) ??
 				(read === null ? null : floorMatch(read, "read"));
-			if (hit !== null) {
+			if (hit !== null && !(inScript && YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId))) {
 				// Moving an operator-only command into a file changes nothing: the script scan refuses it there too (CLI-P31).
 				const remedy = YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId)
 					? YOLO_FLOOR_AUTHORITY_DATA_REMEDY

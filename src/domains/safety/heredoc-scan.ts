@@ -219,9 +219,10 @@ export function isExecutableTrustTarget(filePath: string, content?: string): boo
  * step opens a subshell or defines a function, and no word is an ANSI-C string. When a body is copied into files
  * (`outputs`), none lands in `.git` or `.husky`, and every step after the first copy is a pure reader
  * ({@link HEREDOC_INERT_READERS}) with no `$`, backtick or substitution, named unlike any copy, writing nowhere but those
- * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it.
+ * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it. With
+ * `activates`, a step may be {@link sourcesActivate}.
  */
-function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boolean {
+function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>, activates = false): boolean {
 	if (outputs.some((output) => output.split(/[\\/]/u).some((part) => /^(?:\.git|\.husky)/iu.test(part)))) return false;
 	if (namedByAnotherStep(text, outputs)) return false;
 	const written = new Set(outputs);
@@ -270,8 +271,9 @@ function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boole
 					const name = /^([A-Za-z_]\w*)(?:\+?=|$)/u.exec(raw(word));
 					if (name === null || HEREDOC_DANGEROUS_NAMES.test(name[1] ?? "")) return false;
 				}
-			} else if (HEREDOC_REDEFINERS.has(head.value) && !sourcesActivate(words.slice(at).map(({ value }) => value)))
-				return false;
+			} else if (HEREDOC_REDEFINERS.has(head.value)) {
+				if (!activates || !sourcesActivate(words.slice(at).map(({ value }) => value))) return false;
+			}
 			if (head.value === "printf" && words.some((word) => word.value.startsWith("-v"))) return false;
 		}
 		const copies =
@@ -312,7 +314,7 @@ function nestedDataTrusted(text: string): boolean {
 		return /[$`]/u.test(command[0] ?? "") || (heredocReader([words]) === "shell" && !sourcesActivate(command));
 	};
 	const trusted = (level: string): boolean =>
-		heredocDataTrusted(level, []) &&
+		heredocDataTrusted(level, [], true) &&
 		!namedByAnotherStep(level, files) &&
 		readCommand(level).tokens.every((token) => (token.substitutions ?? []).every(trusted));
 	// A here-document another command reads still has its text in the line.
@@ -374,7 +376,7 @@ export function dataHeredocBodies(command: string, rule: HeredocRule, held = scr
 	// A here-document the scanner could not place leaves its body in the line.
 	if (readCommand(outside).tokens.some((token) => token.operator && token.value === "<<")) return [];
 	const copies = data.flatMap((body) => (body.reader === "copied" ? body.copies : []));
-	const plain = heredocDataTrusted(outside, []);
+	const plain = heredocDataTrusted(outside, [], true);
 	const copied = plain && heredocDataTrusted(outside, copies);
 	const nested = plain && data.some((body) => body.nested) && nestedDataTrusted(outside);
 	const written = rule === "writes" && !mayRunHeredocOutputs(outside, copies);
