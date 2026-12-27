@@ -27,18 +27,18 @@
     "slug": "scheduling",
     "category": "Scheduling",
     "title": "When is a separate reviewer worth it?",
-    "finding": "We haven't compared review with a coder's own retry yet.",
-    "description": "A reviewer can send a patch back to the coder. We don't know when that catches more bugs than giving the coder another try.",
+    "finding": "A pass that cites no evidence does not count as a pass.",
+    "description": "How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don't know about a separate reviewer.",
     "state": "planned",
     "study": {
       "change": "A lone coder, a coder that checks and repairs its own patch, and a coder with a reviewer",
       "count": "Time and tokens for each accepted patch"
     },
-    "time": "1 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "scheduling.md",
     "basis": "Source code",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.18",
     "interfaces": [
       "Terminal"
     ],
@@ -113,7 +113,7 @@
     "category": "Drivers",
     "title": "Does a prompt cache cut costs?",
     "finding": "You may pay for refreshes during long waits.",
-    "description": "PanCode keeps the stable part of a prompt first and refreshes a provider's cache in long waits. What each mechanism does, which setting turns it off, and how to check your bill.",
+    "description": "PanCode keeps the stable part of a prompt first and refreshes the cache in long waits. What each mechanism does, what turns it off and how to check your bill.",
     "state": "open",
     "time": "3 min",
     "author": "Anthony Kougkas",
@@ -130,21 +130,21 @@
   {
     "slug": "fleets-and-local-models",
     "category": "Scheduling",
-    "title": "When should local workers compete?",
-    "finding": "We don't know when a team beats a lone coder.",
-    "description": "PanCode can run competing patches on local models. A judge picks a patch, but only a separate trial can tell you how a lone coder would do.",
+    "title": "When do several coders beat one?",
+    "finding": "Two commands let you measure it on your own project.",
+    "description": "Use pancode arena to compare models, or one coder with and without a rule, on your own repository. We don't know yet when a team beats a lone coder.",
     "state": "open",
-    "time": "1 min",
+    "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "fleets-and-local-models.md",
-    "basis": "Source code",
-    "versionScope": "0.9.14",
+    "basis": "Source code and command help",
+    "versionScope": "0.9.18",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/fleet-dispatch.md",
-      "guide/configuration-and-connections.md"
+      "guide/arena-and-climb.md",
+      "guide/fleet-dispatch.md"
     ]
   },
   {
