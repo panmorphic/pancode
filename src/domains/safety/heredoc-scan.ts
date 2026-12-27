@@ -291,11 +291,11 @@ function mayRedefineHeredocCopier(command: string): boolean {
 }
 
 /**
- * Who asks: the safety rails; the rules that judge a script where it is written (trust, damage patterns, hidden content), for
- * which a body copied into a file that can execute stays commands; the secret-path rules, for which a program's body may
- * name a file it opens, so only a copied one is data; or a
- * reading of what the call writes (a check's exit scope, the finish contract, a `>` in a body), which also takes a quoted
- * body as data unless a later step may run its copy ({@link mayRunHeredocOutputs}).
+ * Who asks: the safety rails; the rules that judge a script where it is written (trust, damage patterns, hidden
+ * content), for which a body copied into a file that can execute stays commands; the secret-path rules, for which a
+ * program's body may name a file it opens, so only a copied one is data; or a reading of what the call writes (a check's
+ * exit scope, the finish contract, a `>` in a body), which also takes a quoted body as data unless a later step may run
+ * its copy ({@link mayRunHeredocOutputs}).
  */
 export type HeredocRule = "rails" | "scripts" | "paths" | "writes";
 
