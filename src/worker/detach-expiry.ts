@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Suspend-inclusive boot-clock adapter, 8-hour retention lease evaluator,

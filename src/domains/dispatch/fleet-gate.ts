@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { CODE_STEP_EXCERPT_MAX_BYTES } from "./code-step.js";

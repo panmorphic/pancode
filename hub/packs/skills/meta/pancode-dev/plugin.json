@@ -1,9 +1,9 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "pancode-dev",
-	"version": "0.8.5",
+	"version": "0.8.6",
 	"description": "Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test.",
-	"license": "LicenseRef-PanCode-1.0",
+	"license": "LicenseRef-Panmorphic-1.0",
 	"extensions": {
 		"dev.pancode": {
 			"manifestVersion": 1,

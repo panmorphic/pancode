@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Fleet run rows: one row per dispatched run, never one per event. The live rows sit at the
 // transcript's edge; the pane's Agents view (./WorkerGraph.tsx) lists every run and borrows the

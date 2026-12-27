@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Arrow, vim-key and type-ahead navigation over one list. Two modes share one index machine:
 // `roving` moves real focus between rows, `activedescendant` keeps focus in a text input and moves

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What the conversation's branches say, before any of it is drawn. The terminal's /tree lists every
 // turn; a person choosing where to continue reads requests and replies, so tool steps are folded into

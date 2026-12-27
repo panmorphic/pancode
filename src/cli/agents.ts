@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { loadDomains } from "../core/domain-loader.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";

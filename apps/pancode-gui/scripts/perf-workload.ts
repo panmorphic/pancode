@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Measure streamed Markdown, code, tools and diagrams in a private production client.
 // Reports observed frame intervals, input and paint latency, long tasks, DOM and heap

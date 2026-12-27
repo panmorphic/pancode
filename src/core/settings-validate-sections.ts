@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Routes, external agents, fleet hosts, keybindings, and the systemOne, telemetry, prompts, models, report and store sections. */
 

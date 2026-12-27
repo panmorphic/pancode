@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // A `<details>` used as a small menu closes the way a menu does: on a press anywhere outside it, and
 // on Escape pressed inside it, which also hands focus back to its summary. Session tools and the

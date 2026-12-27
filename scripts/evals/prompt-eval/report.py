@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
 """Render results files as one report: pass rate per task, profile and model; cross-task counters;
 the four criteria for moving to the v2 prompt; run count, models, build commit; what it cannot show.

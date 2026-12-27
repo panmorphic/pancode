@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import type { ShellPipeline, ShellScript, ShellSimpleCommand, ShellWord, ShellWordPart } from "./shell-syntax.js";

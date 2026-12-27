@@ -1,7 +1,7 @@
 ---
 name: deep-research
 description: "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls code_nav git data web_read web_fetch gateway context decide limitation dispatch monitor ask_user
 metadata:
   pancode-triggers: "run deep research on; investigate this question thoroughly; evaluate these sources and tradeoffs; test alternative explanations for; find the switching value for this decision"

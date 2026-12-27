@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isReadOnlyCall } from "../core/read-only-calls.js";
 import { ownerTelemetryContext, type TelemetryContext } from "../core/telemetry/context.js";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { isIPv6, SocketAddress } from "node:net";

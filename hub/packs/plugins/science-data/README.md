@@ -101,7 +101,7 @@ project's Python environment.
 
 ## Licenses and terms
 
-The pack is under the PanCode License 1.0 and bundles no code or data. It names
+The pack is under the Panmorphic License 1.0 and bundles no code or data. It names
 no external data service; a portal the operator adds to the catalog file keeps
 its own data terms of use. The Python libraries a fallback script
 imports keep their own licenses.

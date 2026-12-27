@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 const WRITE_VERB = "(?:write|create|modify|edit|change|delete|remove|touch)";
 const PROHIBITION = "(?:do\\s+not|don['’]t|never|must\\s+not|should\\s+not|shouldn['’]t)";

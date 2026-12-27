@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // External coding agents, in the operator's words. The wiring states are different facts and the
 // page must not collapse them: wired as a delegation peer, offered and waiting for an answer,

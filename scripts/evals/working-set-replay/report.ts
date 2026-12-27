@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { WorkingSetSettings } from "../../../src/core/defaults.js";
 import { resolveWorkingSetProfile } from "../../../src/domains/context/working-set/policies/profiles.js";

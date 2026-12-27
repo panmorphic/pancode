@@ -1,7 +1,7 @@
 ---
 name: herdr-contained
 description: Reaches the operator's Herdr session (panes, tabs, workspaces, agents) from a sandboxed PanCode session, where herdr fails with Operation not permitted because contained commands cannot open Unix sockets. Use only when the operator asks to use Herdr.
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 metadata:
   pancode-triggers: "use herdr; herdr operation not permitted; open a herdr pane; drive an agent in another herdr pane"
   pancode-model-size: "any"

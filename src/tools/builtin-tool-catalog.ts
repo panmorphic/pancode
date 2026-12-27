@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { BASH_HARD_CAP_BYTES } from "../core/bash-exec.js";
 import { BUILTIN_TOOLS } from "../core/builtin-tools.js";

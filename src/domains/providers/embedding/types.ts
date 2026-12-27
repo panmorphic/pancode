@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Embedding value shapes. The extension public API (public-api-v2.ts) names
 // them, so this module imports nothing: an import here would pull its whole

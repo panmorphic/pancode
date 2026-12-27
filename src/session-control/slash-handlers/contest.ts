@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * `/arena` and `/climb`: the grammar `pancode arena` and `pancode climb` read too (`parseSlashArgv`), and a contest that

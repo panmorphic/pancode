@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Recurring jobs at the transcript's live edge, beside the running workers. One row per job, never one per
 // run: the engine's own counts, next due time and last outcome, and the controls its command admits. The

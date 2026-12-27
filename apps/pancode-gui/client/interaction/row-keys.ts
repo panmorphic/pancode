@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The keyboard half of a row list: put `onKeyDown={moveRowFocus(".row")}` on the list's container and
 // Up, Down, j, k, Home and End move focus between the matching rows.

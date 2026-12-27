@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { THINKING_LEVELS } from "../../core/views/thinking-levels.js";
 import { defineCommandSpec } from "../lib/help.js";

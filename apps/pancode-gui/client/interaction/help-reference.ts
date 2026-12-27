@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The in-app reference: what each view is, every chord the app binds, the vocabulary the product
 // insists on, and capability-dependent surfaces. The keyboard section

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The read boundary every telemetry reader opens its paths through, for surfaces that report a store present (#434). */
 export { withinStateRoot } from "../../core/state-boundary.js";

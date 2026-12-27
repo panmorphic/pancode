@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Whether this host can keep the app running at one address from login, and why not when it cannot. */
 export type BackgroundCapability = { available: true } | { available: false; reason: string };

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 const { values, units } = JSON.parse(process.argv[2]);
 if (!Array.isArray(values) || values.length < 1 || values.length > 1000 || !values.every(Number.isFinite))

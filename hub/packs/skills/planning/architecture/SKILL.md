@@ -1,7 +1,7 @@
 ---
 name: architecture
 description: "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product requirements; use prd. Not a typed implementation handoff; use tech-spec."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls git context code_nav web_fetch write ask_user decide
 metadata:
   pancode-triggers: "how should we build this; pick the stack; architecture for this feature; decide the engineering approach; compare architecture options"

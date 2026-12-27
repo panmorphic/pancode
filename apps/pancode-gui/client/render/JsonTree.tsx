@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ReactNode, useState } from "react";
 import { JSON_TREE_PAGE, type JsonContainer, jsonScalar, jsonSummary } from "./json-tree-model.js";

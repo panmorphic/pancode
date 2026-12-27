@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { processBirthToken, type SessionOwner, sessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import { isSafeId } from "../../core/safe-id.js";

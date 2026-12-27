@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { SURFACE_MARKS as SHARED_SURFACE_MARKS, surfaceStateWords } from "../../../../src/core/views/surface-state.js";
 import type { SessionOverviewItem } from "../../contracts/session-overview.js";

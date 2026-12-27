@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export const SEMANTIC_SOURCE_KINDS = ["code", "wiki", "memory", "evidence", "inbox", "recording"] as const;
 export type SemanticSourceKind = (typeof SEMANTIC_SOURCE_KINDS)[number];

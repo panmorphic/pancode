@@ -1,7 +1,7 @@
 ---
 name: context-handoff
 description: Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime.
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls git context write bash ask_user tasks monitor agents self_compact
 metadata:
   pancode-triggers: "session handoff; notes for the next session; handoff to another agent; context is about to be lost; write a continuation brief"

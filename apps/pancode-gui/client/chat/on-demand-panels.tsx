@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Panels that open from a slash action, a pane drill-in or a file link, never on a task's first paint. Their code
 // loads apart from the session route, and `preloadPanels` fetches it once the page is idle so a first open

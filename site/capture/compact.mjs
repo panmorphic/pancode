@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Lossless size reduction for a finished asciicast v2 event list. A streamed
 // chat turn redraws its live region on every chunk, so raw casts run to

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Where the blocks of the relief stand: together as the mark at the top of the page, then area by area on the tiles below it.
 // The pointer raises what is under it, a search raises what it finds. hub-scene.js draws; hub.js says what was found.

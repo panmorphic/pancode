@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What may ride a request as images or text files, decided before any of it is sent. The agent
 // judges each image by its bytes and resizes it again; these rules only keep a request inside the one

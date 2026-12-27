@@ -1,7 +1,7 @@
 ---
 name: pancode-test
 description: Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 metadata:
   pancode-triggers: "verify my PanCode fix; smoke the candidate build; check the live smoke route; choose a focused PanCode test"
   pancode-model-size: "any"

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The activity group is what keeps a forty-tool turn readable. It derives a one-line label and a
 // tone from item statuses alone, decides whether the group opens itself, and names the currently

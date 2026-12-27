@@ -6,7 +6,7 @@
 	"description": "Systems software for coding agents: it drives the model you have, schedules bounded workers and checks finished work against what ran.",
 	"repository": "https://github.com/panmorphic/pancode",
 	"website": "https://pancode.dev",
-	"license": "LicenseRef-PanCode-1.0",
+	"license": "LicenseRef-Panmorphic-1.0",
 	"license_url": "https://github.com/panmorphic/pancode/blob/main/LICENSE",
 	"authors": ["Panmorphic <contact@pancode.dev>"],
 	"distribution": {

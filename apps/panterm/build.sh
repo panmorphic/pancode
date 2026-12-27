@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
 # Build PanTerm from pinned upstream Rio sources and the apps/panterm patch queue.
 #

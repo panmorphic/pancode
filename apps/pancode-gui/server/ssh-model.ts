@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Decisions for reaching a registered fleet host's own GUI over SSH, kept free of processes and
 // sockets so node:test can exercise every branch. The argv shapes follow the worker transport in

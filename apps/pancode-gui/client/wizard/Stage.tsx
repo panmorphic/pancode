@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { PancodeDisplayName, PancodeMarkArt, PancodePulse, PancodeWordmark, PULSE_SIZE } from "../shell/PancodeMark.js";
 import type { SceneId } from "./wizard-model.js";

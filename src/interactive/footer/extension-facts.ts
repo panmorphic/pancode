@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Live extension status facts as the closed footer says them, each with its owner. */
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { terminalBackground, terminalBackgroundColor, terminalColorVersion } from "../../core/terminal-background.js";
 import { type ColorDepth, colorDepth } from "../../core/terminal-preferences.js";

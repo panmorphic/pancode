@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { renderFactField } from "../core/telemetry/render.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";

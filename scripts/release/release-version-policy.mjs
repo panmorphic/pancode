@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** `0.6.0-dev` and `0.6.0-dev.N` are checkout versions with no published artifact. Mirrors src/core/build-info.ts. */
 export const DEV_VERSION = /^\d+\.\d+\.\d+-dev(?:[.+]|$)/;

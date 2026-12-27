@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { quotedFileArg } from "../core/quoted-file-arg.js";
 import { SETTINGS_AREAS } from "../core/settings-areas.js";

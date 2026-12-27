@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: LicenseRef-PanCode-1.0
+# SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 # SPDX-FileCopyrightText: 2026 Anthony Kougkas
 """Pack verified PanTerm build directories into deterministic release archives.
 
@@ -207,7 +207,7 @@ def render_archive_readme(lock: dict, spec: TargetSpec) -> bytes:
                 f"- `panterm/panterm` — Linux x86_64 executable (glibc >= {glibc_floor} floor, "
                 "static C++ runtime with no `libstdc++` dependency)",
                 "- `panterm/LICENSE` — Upstream terminal engine MIT licence",
-                "- `panterm/LICENSE-PanCode.txt` — PanCode License 1.0 (PanCode patches and branding)",
+                "- `panterm/LICENSE-PanCode.txt` — Panmorphic License 1.0 (PanCode patches and branding)",
                 "- `panterm/LICENSE-JetBrainsMono.txt`, `panterm/LICENSE-NerdFonts.txt`, "
                 "`panterm/NOTICE-NerdFonts-Components.txt`, `panterm/LICENSE-DejaVu.txt` — "
                 "Embedded font licences and notices",
@@ -227,7 +227,7 @@ def render_archive_readme(lock: dict, spec: TargetSpec) -> bytes:
                 f"- `panterm/conpty.dll` and `panterm/x64/OpenConsole.exe` — Pinned Microsoft ConPTY {conpty_ver} "
                 "runtime (keep beside `panterm.exe`)",
                 "- `panterm/LICENSE` — Upstream terminal engine MIT licence",
-                "- `panterm/LICENSE-PanCode.txt` — PanCode License 1.0 (PanCode patches and branding)",
+                "- `panterm/LICENSE-PanCode.txt` — Panmorphic License 1.0 (PanCode patches and branding)",
                 "- `panterm/LICENSE-ConPTY.txt` — Microsoft ConPTY MIT licence",
                 "- `panterm/LICENSE-JetBrainsMono.txt`, `panterm/LICENSE-NerdFonts.txt`, "
                 "`panterm/NOTICE-NerdFonts-Components.txt`, `panterm/LICENSE-DejaVu.txt` — "

@@ -1,7 +1,7 @@
 ---
 name: ship
 description: "Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (required for pr mode), POSIX-compatible shell
 allowed-tools: read grep ls git bash verify tasks ask_user
 metadata:

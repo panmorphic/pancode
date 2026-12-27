@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The pictures of the city's stops, drawn by the page itself: node site/render-city.mjs [--only hero,ask] [--url <preview>].
 // They stand in for the scene without WebGL or motion, and the opening's also until the scene can be drawn. Until that one is

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The mark as engraved enamel: four facets and the sign between them, each a stack of thin plates. createEnamel(canvas) draws any
 // set of plates with one light, their shadows on each other and, tinted by the enamel, on the page behind. research-home.js opens

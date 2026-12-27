@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What a run's journal says, before any of it is drawn: its status, the read model's totals, where each call and
 // stage falls on the run's span, and what each timeline entry is called. Pure, so ordering and wording are testable

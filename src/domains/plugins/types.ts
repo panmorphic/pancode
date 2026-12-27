@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { LifecycleContext } from "../../core/hub-receipts.js";
 import type { PackIdentity } from "../../core/pack-identity.js";

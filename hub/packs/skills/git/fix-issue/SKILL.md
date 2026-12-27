@@ -1,7 +1,7 @@
 ---
 name: fix-issue
 description: "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, reproduces it, fixes it and proves the fix against the acceptance criteria, ending with one local commit on a topic branch. Not for filing; use file-ticket. Not for pushing or PRs; use ship."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 compatibility: git >=2.30.0, gh CLI >=2.0.0 (authenticated for issue viewing), POSIX-compatible shell
 allowed-tools: read grep find ls git bash verify context code_nav dispatch tasks write edit
 metadata:

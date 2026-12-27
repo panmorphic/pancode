@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { EditorTheme, MarkdownTheme, SelectListTheme, TuiAltScreenOptions } from "../../engine/tui.js";
 import { stripTerminalSequences } from "../../engine/tui.js";

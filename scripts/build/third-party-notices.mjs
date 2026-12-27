@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Generates THIRD-PARTY-NOTICES.md: the license and NOTICE text of every
@@ -296,7 +296,7 @@ function render(components) {
 		"# Third-party notices",
 		"",
 		"PanCode's npm package includes the third-party code and assets below in `dist/`. Each component remains under",
-		"its own license, reproduced here with any upstream NOTICE text. PanCode itself is under the PanCode License 1.0",
+		"its own license, reproduced here with any upstream NOTICE text. PanCode itself is under the Panmorphic License 1.0",
 		"in LICENSE, except the extension API (pancode/sdk), which is under the Apache License 2.0 alone; NOTICE says which",
 		"code is which and carries PanCode's own attributions.",
 		"",

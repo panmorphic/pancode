@@ -79,7 +79,7 @@ these conditions:
 
 ## Licenses and terms
 
-The pack itself is under the PanCode License 1.0. It bundles no third-party code or data, and it
+The pack itself is under the Panmorphic License 1.0. It bundles no third-party code or data, and it
 queries no external data service, so no data terms of use apply. The tools it
 drives keep their own licenses: Lmod (MIT), Environment Modules (GPL-2.0 or
 later), Spack (Apache-2.0 or MIT), Darshan (its own copyright notice), and the

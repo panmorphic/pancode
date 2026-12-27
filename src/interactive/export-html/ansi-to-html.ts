@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Terminal ANSI to HTML conversion adapted from pi-coding-agent 0.84.0's

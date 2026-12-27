@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PathIndex, PathObservation } from "../../../src/domains/context/working-set/path-index.js";
 import type { SessionEntry } from "../../../src/domains/session/entries.js";

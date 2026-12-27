@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { gitCallIdentity } from "../../core/git-inspect.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";

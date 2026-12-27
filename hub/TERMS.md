@@ -42,7 +42,7 @@ PanCode; it may not use the PanCode name or marks in a way that suggests the mai
 
 ## Licenses
 
-The pack's own license governs its code, data and text; the PanCode License does not reach it. Every community listing
+The pack's own license governs its code, data and text; the Panmorphic License does not reach it. Every community listing
 states the pack's license as an SPDX license identifier or SPDX expression, matching the license file in the pack. A
 pack without a stated license is not listed.
 
@@ -50,7 +50,7 @@ These licenses qualify a pack for the verified tier: `MIT`, `Apache-2.0`, `BSD-2
 `MPL-2.0`, `CC-BY-4.0` and `CC0-1.0`. A pack under any other license can be listed only in the listed tier, and PanCode
 shows its license identifier plainly next to the pack, so an operator reads it before installing.
 
-First-party packs are published by `pancode` under the PanCode License 1.0 (`LicenseRef-PanCode-1.0`), like the rest of
+First-party packs are published by `pancode` under the Panmorphic License 1.0 (`LicenseRef-Panmorphic-1.0`), like the rest of
 PanCode.
 
 ## Tiers

@@ -79,7 +79,7 @@ pancode hub install plugin:hpc --project
       "description": "A small local status command and ambient status example.",
       "origin": "catalog",
       "publisher": "pancode",
-      "license": "LicenseRef-PanCode-1.0",
+      "license": "LicenseRef-Panmorphic-1.0",
       "tier": "core",
       "category": "developer-tools",
       "lineage": { "kind": "native" },

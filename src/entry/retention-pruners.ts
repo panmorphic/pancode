@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { pruneWorkerObservations } from "../domains/context/worker/observation-retention.js";
 import { pruneWorkerContextSeeds } from "../domains/context/worker/store.js";

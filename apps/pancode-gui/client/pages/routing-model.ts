@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Pure decisions of the "Who does what" page. Names, groups and pin words arrive said, from `src/core/route-jobs.ts`. */
 

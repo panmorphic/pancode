@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // One run of the configure child, from the browser's side: start it, read each step, send an answer,
 // go back, cancel. The child and its prompts are the server's (server/services/setup.ts); this hook

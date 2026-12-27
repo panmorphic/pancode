@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // `pnpm run check:lane`: one pre-READY command for a lane branch. Runs the
 // gates a landing fails on most, in order, for the diff against the lane's

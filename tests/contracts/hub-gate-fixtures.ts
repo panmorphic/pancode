@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
@@ -130,7 +130,7 @@ export function makePairedCatalogDoc(o: PairedOpts): { entries: Rec[]; revoked: 
 		const { name = "core-base", sha256, sourceUrl = "packs/skills/core-base" } = o.coreSkill;
 		const head = { kind: "skill", publisher: "pancode", name, description: "Bundled fixture skill." };
 		const body = { category: "developer-tools", lineage: { kind: "native" }, audit: "pass", version: "1.0.0" };
-		entries.push({ ...head, ...body, sourceUrl, sha256, license: "LicenseRef-PanCode-1.0", tier: "core" });
+		entries.push({ ...head, ...body, sourceUrl, sha256, license: "LicenseRef-Panmorphic-1.0", tier: "core" });
 	}
 	if (o.plugin) {
 		const { requires, mcpDigest } = o.plugin;

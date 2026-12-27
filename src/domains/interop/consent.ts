@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { stringify as stringifyYaml } from "yaml";
 import { type PancodeSettings, readSettings, type SettingsMutator, updateSettings } from "../../core/config.js";

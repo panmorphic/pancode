@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What a launch does when the background app is already running, kept free of processes and sockets so
 // node:test can exercise every branch. A window left on screen by a server that restarted only says it

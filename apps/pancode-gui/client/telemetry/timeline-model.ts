@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What a session's timeline says, before any of it is drawn (#434 §11.3): one row per journal entry, in the read
 // model's order, with its kind word, a title from the closed vocabularies the journal records, and the server's

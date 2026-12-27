@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The modal dialog and its slide-in drawer sibling. Both claim a keyboard layer, trap Tab, close on
 // the declared Escape binding and restore focus to whatever opened them. A dialog opened on top of

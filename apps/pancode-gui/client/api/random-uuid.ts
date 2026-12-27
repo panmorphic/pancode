@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // A page another machine loads over plain HTTP (`pancode gui --listen`) is not a secure context, where a
 // browser withholds `crypto.randomUUID` but keeps `crypto.getRandomValues`. Idempotency keys and local ids

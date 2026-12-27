@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { PANTERM_REFRESH_MODE, reportRefreshRate, reportTerminalVersion, terminalHost } from "./terminal-host.js";

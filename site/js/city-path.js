@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The way through: past the two front walls, in along the canal, once around the tower at roof height, straight up until
 // the plan is the mark, then down and once around the outer walls to where it began.

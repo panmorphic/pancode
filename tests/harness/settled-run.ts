@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { RunIntegrity } from "../../src/domains/evidence/trust-status.js";
 import { adaptRunTrustStatus } from "../../src/domains/evidence/trust-status.js";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { VLLM_GPT_OSS_SERVE_FLAGS } from "../../harmony-server.js";
 import { isHarmonyModelId } from "../../model-family.js";

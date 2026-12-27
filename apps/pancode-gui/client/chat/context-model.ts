@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What the context window view says, before any of it is drawn. Every number is PanCode's own
 // accounting; this module only words it, and says "not reported" where the ledger has no value

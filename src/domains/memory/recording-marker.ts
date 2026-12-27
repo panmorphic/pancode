@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionContract } from "../session/contract.js";
 import { MEMORY_OFF_ENTRY_TYPE } from "../session/index.js";

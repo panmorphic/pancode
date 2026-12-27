@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The single declared table of keyboard chords. Handlers match against entries here, never against
 // key literals, so a shortcut and the help reference that prints it can never drift apart.

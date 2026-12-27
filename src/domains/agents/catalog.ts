@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { DISPATCH_JOB_TABLE_TEXT } from "./dispatch-jobs.js";
 import type { AgentSpec } from "./spec.js";

@@ -1,7 +1,7 @@
 ---
 name: panvoice
 description: "Puts a PanCode session on the operator's phone with PanVoice: installs the daemon, opens the phone line with /attach pair, and explains what a call can do, including which approvals a spoken yes may answer. Not for building a voice client; read references/attach-line.md for the attach wire."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 metadata:
   pancode-triggers: "set up panvoice; call panos from my phone; voice line to this session; phone approvals; push notifications for approvals"
   pancode-model-size: "any"

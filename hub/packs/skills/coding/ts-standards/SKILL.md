@@ -1,7 +1,7 @@
 ---
 name: ts-standards
 description: Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls code_nav bash write edit git verify
 metadata:
   pancode-triggers: "TypeScript coding standards; errors as values; parse don't validate; illegal states unrepresentable; functional core imperative shell"

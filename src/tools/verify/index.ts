@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Derived from pi-coding-agent packages/coding-agent/src/core/messages.ts at v1.0.0 (MIT license).
 export const COMPACTION_SUMMARY_PREFIX = `The conversation history before this point was compacted into the following summary:

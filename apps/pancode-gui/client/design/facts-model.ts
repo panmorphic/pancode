@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Turns a wire record into labelled facts. The records that reach an inspector are often
 // `Record<string, unknown>` on the contract, so the rules here are about the value and the key's

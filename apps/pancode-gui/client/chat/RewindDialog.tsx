@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // "Restore workspace files" and the transcript downloads. Both open from the URL (`?rewind=1`,
 // `?download=html|markdown`), so the task menu, the command palette and the `/rewind` alias share one path.

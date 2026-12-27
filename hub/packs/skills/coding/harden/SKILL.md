@@ -1,7 +1,7 @@
 ---
 name: harden
 description: "Audits a repository, runtime and optional hosts across five hardening surfaces (outbound traffic, listeners, trust roots, data at rest and agent boundaries), checks hybrid TLS and cryptographic primitives by call site, and delivers an evidence-grounded fix plan with verify and rollback steps. Not for general diff or PR review; use code-review."
-license: LicenseRef-PanCode-1.0
+license: LicenseRef-Panmorphic-1.0
 allowed-tools: read grep find ls code_nav context bash dispatch monitor verify web_fetch web_read ask_user
 metadata:
   pancode-triggers: "harden this repo; hardening audit; check post-quantum readiness; check hybrid TLS; audit what leaves the machine; check signing keys and trust roots; check plaintext HTTP and stored secrets"

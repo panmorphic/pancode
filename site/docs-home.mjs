@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Fills docs-home.html, the entry to every guide and tutorial, from content/steps.json and the two catalogs. The
 // pieces a browser without WebGL shows are drawn flat from the same outlines as the scene.

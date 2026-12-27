@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { taskCommitSubject } from "../../core/commit-message.js";
 import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
