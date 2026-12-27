@@ -519,7 +519,7 @@ a turn is refused for that reason, remove `connections:` from the project file o
 | `data` | `yours`, `no-retention`, `hosted`, or a map of model id to one of them. Undeclared: `yours` only for a local server on loopback, else `hosted`. |
 | `funding` | `{pool: <id>}` ([funding](#funding-facts)) |
 | `maxConcurrentRequests` | request slots, overriding discovery |
-| `cache` | `retention` (`none`, `short`, `long`), `deployment`, `warm` ([prompt cache](../architecture/model-catalog.md#prompt-cache-retention-and-keepalive)) |
+| `cache` | `retention` (`none`, `short`, `long`), `deployment`, `warm` ([prompt cache](../architecture/provider-cache-matrix.md#cache-retention-short-or-long)) |
 | `trustedUnmediated` | whether a CLI runtime that runs its own tools may edit: default yes for `claude-code` and `codex-cli` in user settings, no for `opencode-cli` and `pi-cli`, never from a project file |
 | `lmstudio`, `litellm`, `ollama` | [server options](#local-model-settings) |
 | `contextTier` | `copilot-sdk` only: `long_context` (default) or `default` |
@@ -581,8 +581,8 @@ models:
         toolCallFormat: openai
 ```
 
-A wrong field or entry is dropped and reported as `[providers:profiles]`; a file that does not parse is ignored. PanCode
-rereads it when `/model` opens or on `r` there.
+A wrong field or entry is dropped and reported as `[providers:profiles]`; a file that does not parse is ignored. The
+file is read at start; restart PanCode after an edit.
 
 ## Pricing and cost provenance
 
