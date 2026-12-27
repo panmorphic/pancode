@@ -27,6 +27,7 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { attachSocketReady } from "../domains/attach/socket.js";
 import { releaseCapacityLeasesOwnedBy } from "../domains/dispatch/capacity-lease.js";
 import { expireDispatchReservationsOwnedBy } from "../domains/dispatch/reservation-store.js";
+import type { SessionMeta } from "../domains/session/contract.js";
 import {
 	canonicalDirOrResolve,
 	endAbandonedSession,
@@ -154,7 +155,14 @@ function writeAlignedTable(rows: ReadonlyArray<ReadonlyArray<string>>): void {
 	}
 }
 
-function projectUnifiedSessionRow(entry: WorkspaceSessionEntry, lookup: PersistentHostLookup): Record<string, unknown> {
+/**
+ * One session as `session list --json` prints it, with or without `--include-saved`. Every field is named here, so a new
+ * field of the heartbeat record or of the session's meta never becomes part of the document by itself.
+ */
+function sessionRow(
+	entry: Omit<WorkspaceSessionEntry, "saved"> & { saved: Partial<SessionMeta> | null },
+	lookup: PersistentHostLookup,
+): Record<string, unknown> {
 	const { live, saved, owner } = entry;
 	const liveRecord = live?.record ?? null;
 	const isLive = owner !== null;
@@ -169,7 +177,6 @@ function projectUnifiedSessionRow(entry: WorkspaceSessionEntry, lookup: Persiste
 			: "saved";
 	const control = liveOwnerControl(live, owner);
 	return {
-		...(liveRecord ? liveRecord : {}),
 		id: entry.id,
 		cwd: entry.cwd,
 		host: liveRecord?.host ?? owner?.host ?? null,
@@ -194,8 +201,21 @@ function projectUnifiedSessionRow(entry: WorkspaceSessionEntry, lookup: Persiste
 		...(liveRecord?.connection || saved?.currentConnection || saved?.connection
 			? { connection: liveRecord?.connection ?? saved?.currentConnection ?? saved?.connection }
 			: {}),
+		...(liveRecord?.activity ? { activity: liveRecord.activity } : {}),
 		...(live ? { ageMs: Math.round(live.ageMs), skewMs: Math.round(live.skewMs) } : {}),
 		control,
+	};
+}
+
+function liveEntry(view: LiveSessionView): WorkspaceSessionEntry {
+	const { record } = view;
+	return {
+		id: record.id,
+		cwd: canonicalDirOrResolve(record.cwd),
+		saved: null,
+		live: view,
+		owner: record,
+		lastActivityAt: record.at || record.startedAt,
 	};
 }
 
@@ -239,15 +259,7 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 		}
 		for (const view of liveListed.sessions) {
 			if (entriesById.has(view.record.id) || ownerOnThisHost(view) === "gone") continue;
-			const { record } = view;
-			entriesById.set(record.id, {
-				id: record.id,
-				cwd: canonicalDirOrResolve(record.cwd),
-				saved: null,
-				live: view,
-				owner: record,
-				lastActivityAt: record.at || record.startedAt,
-			});
+			entriesById.set(view.record.id, liveEntry(view));
 		}
 	}
 	const filtered = [...entriesById.values()]
@@ -266,7 +278,7 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 				stateDir: pancodeStateDir(),
 				staleAfterMs: HEARTBEAT_STALE_MS,
 				...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
-				sessions: filtered.map((entry) => projectUnifiedSessionRow(entry, persistentLookup)),
+				sessions: filtered.map((entry) => sessionRow(entry, persistentLookup)),
 				unreadable,
 				malformed,
 				clockOffsetMs,
@@ -337,15 +349,10 @@ function runList(args: ReadonlyArray<string>): number {
 				stateDir: pancodeStateDir(),
 				staleAfterMs: HEARTBEAT_STALE_MS,
 				...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
-				sessions: views.map((view) => ({
-					...view.record,
-					ageMs: Math.round(view.ageMs),
-					skewMs: Math.round(view.skewMs),
-					state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
-					attachAvailable: attachSocketReady(view.record.id),
-					persistent: persistent(view, persistentLookup),
-					control: liveOwnerControl(view, null),
-				})),
+				// The meta alone: a client polls this list, and opening every ledger is what --include-saved is for.
+				sessions: views.map((view) =>
+					sessionRow({ ...liveEntry(view), saved: savedMeta(view.record.id) }, persistentLookup),
+				),
 				malformed: listed.malformed,
 				clockOffsetMs,
 			}),
