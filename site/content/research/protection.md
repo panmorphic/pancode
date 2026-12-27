@@ -7,9 +7,9 @@ This page describes PanCode 0.9.18, read from its source. A call goes through up
 1. **Fixed blocks.** A short list of actions is refused whatever anyone says, such as wiping your home folder or changing PanCode's own credentials.
 2. **The sandbox.** On Linux and WSL 2, a shell command can write to the project and the temporary folders, and little else. The usual places for keys and logins are hidden from it. PanCode's proxy asks you before it reaches a new address. What runs in here needs no approval.
 3. **The safety judge.** A push, a publication or a cloud command goes to a model. It reads your own messages, the call, and facts PanCode worked out. It does not read what Panos wrote or what a tool returned, so a web page cannot talk it round.
-4. **You.** The judge hands over what it cannot decide, and the next call after repeated refusals. Some questions never go to it. The main one is a rerun outside the sandbox: only you can allow that.
+4. **You.** The judge hands over what it cannot decide, and the next call after repeated refusals. Some questions never go to it. The main one is a rerun outside the sandbox: only you can allow that. In a run nobody watches, whatever would reach you is refused.
 
-PanCode also takes a snapshot before a change, so `/rewind` can bring files back.
+In a Git project, PanCode also takes a snapshot before a turn first changes something, so `/rewind` can bring files back.
 
 ## Source map
 
@@ -32,7 +32,7 @@ A project's own settings can make autonomy, the sandbox and the network stricter
 
 ## Reading a command is hard
 
-A script pasted into a command raises an honest question: is this text a command, or data? A Python program that contains the words `git push` in a string pushes nothing. The same words sent to a shell do.
+A script pasted into a command raises a question: is this text a command, or data? A Python program that contains the words `git push` in a string pushes nothing. The same words sent to a shell do.
 
 PanCode asks which program will read the text. For a shell, it judges the text as commands. For Python, Node or a database client, it treats it as that program's own text, as long as a sandbox holds the call. When it cannot tell who reads it, it assumes a shell.
 

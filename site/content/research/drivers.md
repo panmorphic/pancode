@@ -8,9 +8,9 @@ The parts of the prompt that never change come first: who Panos is, the rules, t
 
 While a turn waits on its own tools, PanCode can replay the last request with a tiny output limit, shortly before the cache entry would expire. It does so only when the refresh is expected to save clearly more than it costs, and stops when a refresh reads nothing from the cache.
 
-A model gets the prompt that suits it. Some Claude models and Qwen 4 receive a short note of their own. When a local server leaves a model's private reasoning or its tool calls inside the answer text, PanCode sorts them out before the next step.
+A model gets the prompt that suits it. Some Claude models and Qwen 4 receive a short note of their own. When a local server leaves a model's private reasoning or its tool calls inside the answer text, PanCode sorts them out before the next step, for the models whose format it knows.
 
-What the server reports about a model outranks what a list says about it. Your settings can lower a reported context window or output limit. They cannot raise one.
+What the server reports about a model outranks what a list says about it. Your settings can lower a reported context window or output limit. They cannot raise one that the server reported.
 
 ## Source map
 
