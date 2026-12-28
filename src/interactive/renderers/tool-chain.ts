@@ -6,7 +6,6 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString, redactStreamingSecretString, redactToolArgsOnce } from "../../lib/secrets/redaction.js";
 import {
 	chainStepToolCallId,
-	type GatewayChainStep,
 	gatewayChainPending,
 	gatewayChainPlan,
 	gatewayChainSteps,
@@ -56,56 +55,56 @@ import {
 	settledStatus,
 } from "./tool-subline.js";
 
-/** A settled chain step as the call a direct invocation of its capability would have recorded. */
-function chainStepCall(parent: ToolExecutionFinished, step: GatewayChainStep): ToolExecutionFinished {
-	return {
-		toolCallId: chainStepToolCallId(parent.toolCallId, step.id),
-		toolName: step.capability,
-		args: step.args,
-		result: step.result,
-		isError: step.isError,
-		...(step.outcome === "blocked" ? { outcome: "blocked" as const } : {}),
-		...(step.blockReason !== undefined ? { blockReason: step.blockReason } : {}),
-		...(step.actionClass !== undefined ? { actionClass: step.actionClass } : {}),
-		// The chain's own cut, which the step's details cannot know about.
-		...(step.truncated === true ? { resultSummary: { truncated: true } } : {}),
-	};
-}
-
 function settledChainSteps(
 	finished: ToolExecutionFinished,
 ): Array<{ id: string; call: ToolExecutionFinished; unresolved: boolean }> {
-	return gatewayChainSteps(finished.toolName, finished.result).map((step) => ({
-		id: step.id,
-		call: chainStepCall(finished, step),
-		unresolved: step.bindingError !== undefined,
-	}));
+	const plan = gatewayChainPlan(finished.toolName, finished.args);
+	return gatewayChainSteps(finished.toolName, finished.result).map((step) => {
+		const stepFact = finished.fact?.steps?.[plan.findIndex((planned) => planned.id === step.id)];
+		return {
+			id: step.id,
+			unresolved: step.bindingError !== undefined,
+			call: {
+				toolCallId: chainStepToolCallId(finished.toolCallId, step.id),
+				toolName: step.capability,
+				args: step.args,
+				result: step.result,
+				isError: step.isError,
+				...(stepFact !== undefined ? { fact: stepFact } : {}),
+				...(step.outcome === "blocked" ? { outcome: "blocked" as const } : {}),
+				...(step.blockReason !== undefined ? { blockReason: step.blockReason } : {}),
+				...(step.actionClass !== undefined ? { actionClass: step.actionClass } : {}),
+				...(step.truncated === true ? { resultSummary: { truncated: true } } : {}),
+			},
+		};
+	});
 }
 
-/** The width a nested step row's object is budgeted against: the body column, not the gutter row. */
 function stepObjectWidth(width: number): number {
 	return Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH + CONTENT_INDENT_WIDTH);
 }
 
-/**
- * One settled step: its status glyph, the capability, the object a direct call
- * of it states (a path, a pattern, a command) and its outcome facts.
- */
+function stepGlyph(status: ReturnType<typeof settledStatus>): string {
+	if (status === undefined) return toolMeta(GLYPH.toolHeader);
+	if (status === "ok") return green(STATUS_OK_GLYPH);
+	if (status === "cancelled") return toolMeta(GLYPH.cancelled);
+	if (status === "unfinished") return theme.fg("warning", GLYPH.warn);
+	return red(STATUS_ERROR_GLYPH);
+}
+
 function settledStepLine(step: ToolExecutionFinished, width: number, unresolved = false): string {
 	const row = resolveRow(step);
-	const glyph = step.isError ? red(STATUS_ERROR_GLYPH) : green(STATUS_OK_GLYPH);
+	const status = settledStatus(step);
 	const name = verbText(theme, rowActs(row), sanitizeCallTargetText(row.externalLabel ?? step.toolName));
 	const object = row.externalLabel === null ? rowObject(row, step, stepObjectWidth(width)) : "";
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
 	const scope = scopeText === null ? "" : ` in ${truncate(sanitizeCallTargetText(scopeText), ARG_PREVIEW_LIMIT)}`;
-	// A step whose `$from` input could not be resolved never ran; its object
-	// is the unresolved request, so say so instead of implying execution.
 	const blocked = unresolved
 		? toolMeta(`${SEP}input unresolved, not run`)
-		: step.outcome === "blocked"
+		: status === "error" && step.outcome === "blocked"
 			? toolMeta(`${SEP}blocked`)
 			: "";
-	return `${glyph} ${name}${object.length > 0 ? ` ${object}` : ""}${scope}${blocked}${unresolved ? "" : ledgerTail(step, row).facts}`;
+	return `${stepGlyph(status)} ${name}${object.length > 0 ? ` ${object}` : ""}${scope}${blocked}${unresolved ? "" : ledgerTail(step, row).facts}`;
 }
 
 /** A step that has not run: queued while the chain runs, `not run` once it settled without it. */
@@ -145,10 +144,14 @@ function chainStepRows(call: ToolExecutionStart | ToolExecutionFinished, width: 
 function chainOutputRows(finished: ToolExecutionFinished, width: number, failure: boolean): string[] {
 	const rows: string[] = [];
 	for (const { id, call } of settledChainSteps(finished)) {
-		if (failure && !call.isError) continue;
+		const stepError = settledStatus(call) === "error";
+		if (failure && !stepError) continue;
 		const command = resolveRow(call).spec.class === "execute";
-		const shown = call.isError && command ? withoutCommandStatus(call.result) : call.result;
-		const { body } = splitModelNotes(resultText(unwrapResultEnvelope(shown), Number.POSITIVE_INFINITY));
+		const unwrapped =
+			stepError && command
+				? withoutCommandStatus(call.result, call.fact, call.toolName)
+				: unwrapResultEnvelope(call.result, call.fact, call.toolName);
+		const { body } = splitModelNotes(resultText(unwrapped, Number.POSITIVE_INFINITY));
 		const tidy = tidyPreviewText(body);
 		if (tidy.trim().length === 0) continue;
 		rows.push(
@@ -167,7 +170,7 @@ export function renderChainPreview(
 	options: ToolBodyRenderOptions & { terminalRows?: number; partialResult?: unknown },
 ): string[] {
 	const finished = "result" in call ? call : undefined;
-	const failure = finished?.isError === true || finished?.outcome !== undefined;
+	const failure = finished !== undefined && settledStatus(finished) === "error";
 	const rail = failure ? RAIL_ERROR() : RAIL_NORMAL();
 	const rows = previewActionRows(call, width, undefined, tierPolicy(detail.style));
 	const unrun = finished !== undefined && gatewayChainPending(finished.result).length > 0;
@@ -194,7 +197,10 @@ export function renderChainPreview(
 	// its own text (the refusal, or the running step's partial output) is the body.
 	if (body.length === 0 && (finished === undefined || settledChainSteps(finished).length === 0)) {
 		const result = finished?.result ?? options.partialResult;
-		const text = result === undefined ? "" : resultText(unwrapResultEnvelope(result), Number.POSITIVE_INFINITY);
+		const text =
+			result === undefined
+				? ""
+				: resultText(unwrapResultEnvelope(result, finished?.fact, finished?.toolName), Number.POSITIVE_INFINITY);
 		body =
 			text.trim().length === 0
 				? []
@@ -211,6 +217,7 @@ export function renderChainExecution(
 	opts: ToolBodyRenderOptions,
 ): string[] {
 	const status = settledStatus(finished);
+	const errorTone = status === "error";
 	const statusMeta: StatusMeta = {
 		durationMs: finished.durationMs,
 		parkedMs: finished.parkedMs,
@@ -219,23 +226,24 @@ export function renderChainExecution(
 		blockReason: finished.blockReason,
 	};
 	const out = [...cardHead(headerLine(finished, status, statusMeta, width), "", width)];
-	out.push(...approvalReceiptRows(finished, width, finished.isError));
-	out.push(...chainStepRows(finished, width, finished.isError));
+	out.push(...approvalReceiptRows(finished, width, errorTone));
+	out.push(...chainStepRows(finished, width, errorTone));
 	const steps = settledChainSteps(finished);
 	if (steps.length === 0) {
-		out.push(...renderOutputMeta(finished, width, finished.isError));
-		out.push(...renderResultBlock(finished.result, finished.isError, width, opts));
+		out.push(...renderOutputMeta(finished, width, errorTone));
+		out.push(...renderResultBlock(finished.result, errorTone, width, opts, finished.fact, finished.toolName));
 		return out;
 	}
 	for (const { id, call } of steps) {
-		out.push(...renderOutputMeta(call, width, call.isError, `${call.toolName}${SEP}${id}`));
+		const stepError = settledStatus(call) === "error";
+		out.push(...renderOutputMeta(call, width, stepError, `${call.toolName}${SEP}${id}`));
 		const bashArgs = resolveRow(call).spec.class === "execute" ? asBashArgs(redactToolArgsOnce(call.args)) : null;
 		out.push(
 			...(bashArgs === null
-				? renderResultBlock(call.result, call.isError, width, opts)
-				: renderBashResultBlock(bashArgs, call.result, width, call.isError, opts)),
+				? renderResultBlock(call.result, stepError, width, opts, call.fact, call.toolName)
+				: renderBashResultBlock(bashArgs, call.result, width, stepError, opts, call.fact)),
 		);
-		out.push(...renderOutputFooter(call, width, call.isError));
+		out.push(...renderOutputFooter(call, width, stepError));
 	}
 	return out;
 }

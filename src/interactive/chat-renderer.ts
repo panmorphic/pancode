@@ -963,6 +963,7 @@ function replayEntries(
 							...(evictedReason !== undefined ? { evictedReason } : {}),
 							...(cutOff ? { notRun: "output_limit" } : {}),
 							...(result.protocolRetry === true ? { protocolRetry: true } : {}),
+							...(result.fact !== undefined ? { fact: result.fact } : {}),
 						} as ChatLoopEvent);
 					} else {
 						chatPanel.appendReplayBlock((width, detail, unbounded) =>
@@ -979,6 +980,7 @@ function replayEntries(
 									...(result.actionClass !== undefined ? { actionClass: result.actionClass } : {}),
 									...(result.autoApproved !== undefined ? { autoApproved: result.autoApproved } : {}),
 									...(evictedReason !== undefined ? { evictedReason } : {}),
+									...(result.fact !== undefined ? { fact: result.fact } : {}),
 								},
 								width,
 								{ unbounded: unbounded || options.unboundedToolBodies === true, detail },

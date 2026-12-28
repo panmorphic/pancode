@@ -8,6 +8,7 @@ import {
 	turnAnswer,
 } from "../../core/answer-segments.js";
 import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
+import { type CallFact, callFactRowState, isCallFact } from "../../core/call-fact.js";
 import { stampLocal } from "../../core/format-time.js";
 import {
 	openRouterUpstreamSummary,
@@ -20,9 +21,7 @@ import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
-import { isRecord } from "../../core/type-guards.js";
 import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
-import { resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
 import type { SafetyBlockedAttempt, ToolCallStat } from "../../domains/dispatch/types.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
 import { CITATION_CHECK_PREFIX } from "../../domains/safety/citation-grounding.js";
@@ -44,6 +43,7 @@ import {
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
+import { gatewayChainPlan } from "../../tools/gateway-display.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
 	currentPlacementChangedPaths,
@@ -180,10 +180,16 @@ export function turnEndAfterCitationCheck(frame: RunJsonMainFrame, checked: stri
 	return { ...frame, message: { ...frame.message, content: merged } };
 }
 
+function eventCallFact(event: ChatLoopEvent): CallFact | undefined {
+	const raw = (event as { fact?: unknown }).fact;
+	return isCallFact(raw) ? raw : undefined;
+}
+
 export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgentResult): HeadlessMainAgentResult {
 	if (event.type === "tool_execution_end") {
 		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
-		const terminate = result?.terminate === true && !event.isError;
+		const fact = eventCallFact(event);
+		const terminate = result?.terminate === true && fact !== undefined && callFactRowState(fact) === "ran";
 		const completion = terminate ? completionOfToolResult(event.toolName, event.result) : null;
 		return {
 			...current,
@@ -325,10 +331,12 @@ export function recordToolEnd(
 ): void {
 	if (event.type === "tool_execution_start") {
 		const call = effectiveToolCall(event.toolName, event.args);
+		const plan = gatewayChainPlan(event.toolName, event.args);
 		stats.pendingCalls.set(event.toolCallId, {
 			tool: call.toolName,
 			reads: callRepeatsAsRead(event.toolName, event.args, () => undefined),
 			mayChange: isMutatingToolCall(event.toolName, event.args, declaredReadOnly),
+			...(plan.length > 0 ? { planStepIds: plan.map((step) => step.id) } : {}),
 		});
 		if (call.toolName === ToolNames.Verify) stats.pendingVerifyCalls.set(event.toolCallId, verifyCallStart(call.args));
 		return;
@@ -342,11 +350,12 @@ export function recordToolEnd(
 		stats.pendingVerifyCalls.delete(event.toolCallId);
 		return;
 	}
-	// Fold completed child operations into accounting only. The provider and
-	// session history retain the real aggregate call/result pair.
+	const eventFact = eventCallFact(event);
 	const children = gatewayChainReceipts(event.toolName, event.result);
+	const planStepIds = pending?.planStepIds ?? [];
 	for (const child of children) {
 		const toolCallId = `${event.toolCallId}:${child.id}`;
+		const childFact = eventFact?.steps?.[planStepIds.indexOf(child.id)];
 		recordToolEnd(
 			stats,
 			{ type: "tool_execution_start", toolCallId, toolName: child.capability, args: child.args },
@@ -359,49 +368,42 @@ export function recordToolEnd(
 			isError: child.admission.outcome !== "ok",
 			result: { ...child.result, terminate: child.admission.terminate === true },
 			...child.admission,
+			...(childFact !== undefined ? { fact: childFact } : {}),
 		} as ChatLoopEvent);
 	}
-	// Registry settlement is authoritative; an event without an outcome exposes only isError.
 	const outcome = (event as { outcome?: unknown }).outcome;
-	// A chain's settled steps were just counted as the calls they are. Counting
-	// the wrapper too made an N-step chain N + 1 calls and one failed step two
-	// errors (bt-14); a chain none of whose steps settled still counts once.
+	const state = eventFact === undefined ? undefined : callFactRowState(eventFact);
+	const refusedState = state === "refused" || (state === "withheld" && outcome === "blocked");
+	const failedState = state === "failed" || state === "timed_out" || state === "stopped" || state === "held";
+	const failedDirectState = eventFact?.of === undefined && failedState;
+	const ranOrDelegatedState = state === "ran" || (eventFact?.of !== undefined && failedState);
 	if (children.length === 0) {
 		const stat = stats.toolStats.get(tool) ?? blankToolStat(tool);
 		const okBefore = stat.ok;
 		stat.count += 1;
 		const durationMs = durationMsFromEvent(event);
 		if (durationMs !== undefined) stat.totalDurationMs += durationMs;
-		// A notice the spent observation pool returned in place of the call is withheld, not ok (C-17).
-		const rawDetails = (event.result as { details?: unknown } | null | undefined)?.details;
-		const withheld =
-			resultNotExecuted(event.result) === "observation_budget" || (isRecord(rawDetails) && rawDetails.unresolved === true);
-		const failed = outcome === "error" || (outcome === undefined && event.isError);
-		// PanCode's own gates refuse a `finish`; any other tool's error, an extension's included, is a failed call.
-		if (outcome === "blocked" || (failed && tool === ToolNames.Finish)) stat.blocked += 1;
-		else if (failed) stat.errors += 1;
-		else if (withheld) stat.withheld = (stat.withheld ?? 0) + 1;
-		else stat.ok += 1;
+		if (refusedState || (failedDirectState && tool === ToolNames.Finish)) stat.blocked += 1;
+		else if (failedDirectState) stat.errors += 1;
+		else if (state === "withheld" || state === "still_running") stat.withheld = (stat.withheld ?? 0) + 1;
+		else if (ranOrDelegatedState) stat.ok += 1;
 		stats.toolStats.set(tool, stat);
 		if (tool === ToolNames.Limitation && stat.ok > okBefore && recordedLimitationReason(event.result) !== "no-runner")
 			stats.incompleteLimitations += 1;
 	}
 	if (tool === ToolNames.Verify) {
+		const verifyOutcome =
+			eventFact?.delivery === "not_started"
+				? "unresolved"
+				: refusedState
+					? "blocked"
+					: ranOrDelegatedState
+						? "ok"
+						: failedDirectState
+							? "error"
+							: null;
 		stats.verifyCalls.push(
-			settledVerifyCall(
-				stats.pendingVerifyCalls.get(event.toolCallId),
-				// A check name that resolved to nothing ran nothing, as in a worker's receipt, so it seals no failed validation.
-				outcome === "error" && (event as { unresolved?: unknown }).unresolved === true
-					? "unresolved"
-					: outcome === "ok" || outcome === "error" || outcome === "blocked"
-						? outcome
-						: outcome === undefined
-							? event.isError
-								? "error"
-								: "ok"
-							: null,
-				event.toolCallId,
-			),
+			settledVerifyCall(stats.pendingVerifyCalls.get(event.toolCallId), verifyOutcome, event.toolCallId),
 		);
 		stats.pendingVerifyCalls.delete(event.toolCallId);
 	}
@@ -495,9 +497,9 @@ export function recordToolEnd(
 	// part of the task. The refusal stays in the run's blocked attempts.
 	const readOnlyCeiling = detail.reasonCode === "task:read_only" || detail.denial?.code === "task:read_only";
 	const effectiveAction = pending?.reads === true ? "read" : action;
-	if (outcome === "blocked" || decision === "blocked") {
+	if (refusedState || decision === "blocked") {
 		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(effectiveAction);
-	} else if (outcome === "ok" || (outcome === undefined && !event.isError)) {
+	} else if (ranOrDelegatedState) {
 		// An artifact writes a report/plan/review rather than a workspace change.
 		if (!terminating && !isArtifact && pending?.mayChange === true && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
@@ -526,12 +528,12 @@ export function recordToolEnd(
 	const reported = (event.result as { details?: { paths?: unknown } } | undefined)?.details?.paths;
 	if ((terminating || isArtifact) && Array.isArray(reported))
 		for (const target of reported) stats.reportPaths.add(String(target));
-	if (outcome === "ok" && tool === ToolNames.Dispatch)
+	if (ranOrDelegatedState && tool === ToolNames.Dispatch)
 		stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
 	if (tool === ToolNames.Dispatch) {
 		for (const target of currentPlacementChangedPaths(event.result)) stats.delegatedChangedPaths.add(target);
-		if (outcome === "ok" || (outcome === undefined && !event.isError)) stats.failedDispatch = null;
-		else if (outcome === "error" || outcome === undefined)
+		if (ranOrDelegatedState) stats.failedDispatch = null;
+		else if (failedDirectState)
 			stats.failedDispatch = { reason: dispatchFailureReason(event), started: dispatchStartedRuns(event) };
 	}
 	if (tool === ToolNames.Context) {

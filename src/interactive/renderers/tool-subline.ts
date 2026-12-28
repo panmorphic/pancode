@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { callFactRowState } from "../../core/call-fact.js";
 import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import type { TierPolicy } from "../../core/presentation-tier.js";
 import type { SkillLoadRefusal } from "../../core/skill-activation.js";
@@ -364,7 +365,8 @@ export function resolveRow(call: ToolExecutionStart | ToolExecutionFinished): Re
 	}
 	const details = detailsOf(finished?.result);
 	const refusedGateway =
-		finished?.isError === true &&
+		finished?.fact !== undefined &&
+		callFactRowState(finished.fact) === "refused" &&
 		call.viaGateway === true &&
 		(finished.outcome === "blocked" ||
 			details?.nestedBlockedVerdict !== undefined ||
@@ -499,7 +501,13 @@ export function displayText(value: string, style?: "code" | "url" | "path"): str
  * nothing.
  */
 export function resolvedPairs(row: ResolvedToolRow, finished: ToolExecutionFinished | null): readonly ToolRowPair[] {
-	if (finished === null || finished.isError || finished.outcome !== undefined || row.spec.pairs === undefined) return [];
+	if (
+		finished === null ||
+		finished.fact === undefined ||
+		callFactRowState(finished.fact) !== "ran" ||
+		row.spec.pairs === undefined
+	)
+		return [];
 	return row.spec.pairs(row.args, detailsOf(finished.result));
 }
 
@@ -601,7 +609,9 @@ export function sublineParts(
 	// the row must not read "edited" or "completed" beside its error glyph.
 	const failedChange = !notRun && status === "error" && row.spec.class === "mutate";
 	const usePastVerb = settled && (status !== "error" || row.spec.class === "execute" || tallied);
-	const namesTool = status === "forming" || status === "ready" || (notRun && finished?.outcome === "blocked");
+	const unjudged = finished !== null && status === undefined;
+	const namesTool =
+		status === "forming" || status === "ready" || unjudged || (notRun && finished?.outcome === "blocked");
 	const verb = namesTool
 		? sanitizeCallTargetText(row.toolName)
 		: notRun
@@ -716,27 +726,24 @@ function dispatchErrorStatus(finished: ToolExecutionFinished): "error" | "partia
 	return refusedTasksOf(finished.result).length > 0 ? "unfinished" : "error";
 }
 
-/** A question the operator dismissed finished cleanly, but nothing was answered, so its mark is not a success. */
+/** A settled call's header status, read from its host CallFact. Without a Fact, no judgment is shown. */
 export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
 	if (finished.notRunCause !== undefined) return "not_run";
-	// verify in a workspace that declares and derives no check ran nothing and failed nothing (its result stays an error
-	// so it never reads as a pass); a red `✗ failed` told the user something broke.
-	if (detailsOf(finished.result)?.noChecksDeclared === true) return "no_checks";
-	// A delegation whose worker was cancelled did not fail; its card under the row already says who stopped it.
-	if (finished.isError) {
-		const details = detailsOf(finished.result);
+	if (finished.fact === undefined) return undefined;
+	const details = detailsOf(finished.result);
+	if (finished.fact.delivery === "not_started" && details?.noChecksDeclared === true) return "no_checks";
+	const state = callFactRowState(finished.fact);
+	if (state === "ran")
+		return resolveRow(finished).spec.class === "interaction" && details?.cancelled === true ? "cancelled" : "ok";
+	if (state === "stopped") return "cancelled";
+	if (state === "still_running") return "unfinished";
+	if (state === "withheld") return finished.outcome === "blocked" ? "error" : "unfinished";
+	if (state === "timed_out") return resolveRow(finished).spec.class === "execute" ? "error" : "unfinished";
+	if (state === "failed") {
 		if (details?.outcome === "canceled" || finished.cardsSettled === "canceled") return "cancelled";
-		// A command the run ended under, by a stop or the host, did not fail on its own: it wears ⊘ like the turn's
-		// receipt beside it rather than ✗. Its own timeout is still a failure.
-		if (details?.aborted === true && details.timedOut !== true && resolveRow(finished).spec.class === "execute")
-			return "cancelled";
 		return resolveRow(finished).spec.class === "delegate" ? dispatchErrorStatus(finished) : "error";
 	}
-	const details = detailsOf(finished.result);
-	if (resolveRow(finished).spec.class === "interaction" && details?.cancelled === true) return "cancelled";
-	// A wait that ran out its own timeout (monitor wait or collect, a pane wait) returned, but what it waited on has
-	// not settled: `timed out ✓` read as the work being done.
-	return details?.timedOut === true ? "unfinished" : "ok";
+	return "error";
 }
 
 function sublineStatus(call: ToolExecutionStart | ToolExecutionFinished): HeaderStatus {

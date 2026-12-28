@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { basename, dirname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { callFactRowState, isCallFact } from "../core/call-fact.js";
 import type { CallFailureRecord } from "../core/call-failure.js";
 import { messageCallsForAccounting } from "../core/message-accounting.js";
 import { type ModelRouteRefusal, modelRouteRefusalOf } from "../core/response-model-id.js";
@@ -784,18 +785,28 @@ export function outputText(value: unknown): string {
 	}
 }
 
-/**
- * Why a settled call never ran, from the facts its end event and its ledger row share; undefined for a call that ran.
- * An `operator_approval` refusal with no `unapproved` note is one a person gave (`src/domains/safety/denial.ts`).
- */
-export function toolNotRun(call: AcpEventRecord): AcpNotRun | undefined {
-	if (call.notRun === "output_limit") return "output_limit";
-	if (call.outcome === "blocked") {
+/** ACP terminal status and `notRun` reason from a settled call's host CallFact; absent Fact carries no judgment. */
+export function acpToolSettlement(call: AcpEventRecord): { failed: boolean; notRun?: AcpNotRun } {
+	if (call.notRun === "output_limit") return { failed: false, notRun: "output_limit" };
+	const fact = isCallFact(call.fact) ? call.fact : undefined;
+	if (fact === undefined) return { failed: false };
+	const state = callFactRowState(fact);
+	if (state === "refused" || (state === "withheld" && call.outcome === "blocked")) {
 		const denial = isRecord(call.denial) ? call.denial : null;
-		return denial?.layer === "operator_approval" && denial.unapproved === undefined ? "denied" : "refused";
+		return {
+			failed: true,
+			notRun: denial?.layer === "operator_approval" && denial.unapproved === undefined ? "denied" : "refused",
+		};
 	}
-	const details = isRecord(call.result) ? call.result.details : undefined;
-	return isRecord(details) && details.noChecksDeclared === true ? "no_checks" : undefined;
+	if (fact.delivery === "not_started") {
+		const details = isRecord(call.result) ? call.result.details : undefined;
+		return isRecord(details) && details.noChecksDeclared === true
+			? { failed: true, notRun: "no_checks" }
+			: { failed: true };
+	}
+	return {
+		failed: !(fact.of !== undefined || state === "ran" || state === "still_running" || state === "withheld"),
+	};
 }
 
 function eventString(event: AcpEventRecord, ...keys: string[]): string | undefined {
@@ -1316,9 +1327,7 @@ export function handleChatEvent(
 		const output = boundString(redactUrlCredentials(outputText(event.result)), ACP_MAX_CHUNK_BYTES);
 		const content = toolResultContent(output, event.result);
 		const started = active.toolCallSnapshots.get(toolCallId);
-		const notRun = toolNotRun(event);
-		// A call the output limit cut off is no error (bt-39 a).
-		const failed = event.isError === true && notRun !== "output_limit";
+		const { failed, notRun } = acpToolSettlement(event);
 		sendUpdate(
 			transport,
 			sessionId,

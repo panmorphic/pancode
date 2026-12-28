@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { callFactRowState, isCallFact } from "../../core/call-fact.js";
 import { unclassifiedAfterLastCheck } from "../../domains/dispatch/run-findings.js";
-import { validationCommandOf } from "../../domains/safety/check-classifier.js";
-import { capabilityEntries } from "../../domains/safety/finish-entries.js";
 import { standingDispatchRuns } from "../../domains/safety/observed-checks.js";
 import type { RunEffects } from "../../domains/safety/run-effects.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 
-/**
- * What the harness itself saw a headless main-agent run do, beside the model's own account of it: tool calls,
- * refusals, successful writes, and the checks that stand at the end of the run. The checks are the run-effects
- * recorder's own outcomes, the ones the sealed receipt reads, so this line never reports a pass the receipt refuses
- * (x4-1). A check the recorder does not recognise or could not attribute is absent, never invented. A passing dispatch
- * run record still standing joins them from the task board's fold over the same entries, since the recorder reads a
- * dispatch only as a write (bt-verify7a).
- * `noChecksDeclared` and `unvalidated` are the turn seal's own facts, so this line and the answer's `Not verified:` block agree.
- * `unclassifiedAfterLastCheck` counts the calls the check classifier could not read that ran after the oldest check
- * outcome still standing: they neither settled nor cleared it, so the line names them beside it. `unclassifiedFailed`
- * names the ones that ran and failed, standing check or not, and the count leaves them out (x8-2).
- */
 interface HeadlessObserved {
 	toolCalls: number;
 	refused: number;
-	/** The files a write or edit failed on that nothing wrote since. */
 	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	checks: Array<{ name: string; passed: boolean }>;
@@ -30,33 +16,33 @@ interface HeadlessObserved {
 	unvalidated?: boolean;
 	unclassifiedAfterLastCheck?: number;
 	unclassifiedFailed?: { count: number; commands: string[] };
-	/** The completion the agent declared through `finish` (fleet design 4.3); absent when it declared none. */
 	completion?: "done" | "partly_done" | "not_done";
 }
 
 const NAME_LIMIT = 80;
 const NAMES_SHOWN = 3;
 
-/** The check ids the run's `verify` calls named, as the recorder files their outcomes. */
-function verifyCheckIds(entries: ReadonlyArray<unknown>): Set<string> {
-	const ids = new Set<string>();
-	for (const entry of capabilityEntries(entries)) {
-		const item = entry as { kind?: unknown; role?: unknown; payload?: { name?: unknown; args?: { check?: unknown } } };
-		if (item?.kind !== "message" || item.role !== "tool_call" || item.payload?.name !== "verify") continue;
-		const check = item.payload.args?.check;
-		if (typeof check === "string" && check.trim().length > 0) ids.add(check.trim());
+function standingChecksFromFacts(entries: ReadonlyArray<unknown>): Array<{ name: string; passed: boolean }> {
+	let latest = 0;
+	const byId = new Map<string, { name: string; passed: boolean; rev: number }>();
+	for (const entry of entries) {
+		const row = entry as { kind?: unknown; role?: unknown; payload?: { fact?: unknown } } | null;
+		if (row?.kind !== "message" || row.role !== "tool_result" || !isCallFact(row.payload?.fact)) continue;
+		const fact = row.payload.fact;
+		for (const item of fact.steps?.length ? fact.steps : [fact]) {
+			const rev = item.revisionAfter ?? item.revision;
+			if (rev > latest) latest = rev;
+			if (item.check?.settled)
+				byId.set(item.check.identity, { name: item.check.name, passed: callFactRowState(item) === "ran", rev });
+		}
 	}
-	return ids;
+	return [...byId.values()].filter((c) => c.rev === latest).map(({ name, passed }) => ({ name, passed }));
 }
 
 export function observeHeadlessRun(input: {
 	entries: ReadonlyArray<unknown>;
 	start: number;
-	/** The run's recorded effects: bash checks under their full command, verify checks under their id (x4-1). */
-	effects: Pick<
-		RunEffects,
-		"validationOutcomes" | "checkOutcomes" | "unclassifiedAfterLastCheck" | "unclassifiedFailed"
-	>;
+	effects: Pick<RunEffects, "unclassifiedAfterLastCheck" | "unclassifiedFailed">;
 	toolCalls: number;
 	refused: number;
 	/** The files a write or edit failed on that nothing wrote since. */
@@ -69,18 +55,7 @@ export function observeHeadlessRun(input: {
 	gitHelpers?: boolean;
 }): HeadlessObserved {
 	const own = input.entries.slice(Math.max(0, input.start));
-	const verifyChecks = input.toolCalls > 0 ? verifyCheckIds(own) : new Set<string>();
-	// A verify outcome is also filed under the command it resolved to; its id names it once.
-	const checks =
-		input.toolCalls > 0
-			? [...input.effects.checkOutcomes].flatMap(([key, passed]) =>
-					input.effects.validationOutcomes.has(key)
-						? [{ name: key, passed }]
-						: verifyChecks.has(key)
-							? [{ name: validationCommandOf("verify", { check: key }, "grounding") ?? `verify ${key}`, passed }]
-							: [],
-				)
-			: [];
+	const checks = input.toolCalls > 0 ? standingChecksFromFacts(own) : [];
 	if (input.toolCalls > 0 && input.workspaceRoot !== undefined)
 		for (const run of standingDispatchRuns(
 			input.entries,

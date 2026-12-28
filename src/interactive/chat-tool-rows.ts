@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /** Tool segments as transcript rows: forming previews, folded call families and queued dispatch runs. */
+import { callFactRowState } from "../core/call-fact.js";
 import { type RunFacts, runIdentityWidth, runRow } from "../core/run-row.js";
 import { rawDurationMs } from "../core/timers.js";
 import { ToolNames } from "../core/tool-names.js";
@@ -49,6 +50,7 @@ export function renderToolSegmentLines(
 		...call,
 		result: seg.result,
 		isError: seg.isError,
+		...(seg.fact !== undefined ? { fact: seg.fact } : {}),
 		durationMs: seg.durationMs,
 		...(seg.parkedMs !== undefined ? { parkedMs: seg.parkedMs } : {}),
 		...(seg.hookMs !== undefined ? { hookMs: seg.hookMs } : {}),
@@ -147,6 +149,7 @@ export function finishedCall(seg: ToolSegment, nameRequester = true): ToolExecut
 		args: shownArgs(seg),
 		result: seg.result,
 		isError: seg.isError,
+		...(seg.fact !== undefined ? { fact: seg.fact } : {}),
 		durationMs: seg.durationMs,
 		...(seg.parkedMs !== undefined ? { parkedMs: seg.parkedMs } : {}),
 		...(seg.hookMs !== undefined ? { hookMs: seg.hookMs } : {}),
@@ -175,7 +178,8 @@ export function foldFamily(seg: AssistantSegment | undefined): ToolFoldFamily | 
 	if (seg?.kind !== "tool" || !seg.finished) return null;
 	if (
 		seg.operatorGrant !== undefined ||
-		seg.isError ||
+		seg.fact === undefined ||
+		callFactRowState(seg.fact) !== "ran" ||
 		seg.settlement !== undefined ||
 		seg.blockReason !== undefined ||
 		seg.notRun === true
@@ -202,7 +206,9 @@ export function toolBlockGap(
 
 /** A settled call that failed or was refused, whose reason rows hang under its row. */
 export function failedCall(seg: ToolSegment): boolean {
-	return seg.finished && (seg.isError || seg.settlement !== undefined || seg.blockReason !== undefined);
+	if (!seg.finished || seg.fact === undefined) return false;
+	const state = callFactRowState(seg.fact);
+	return state === "failed" || state === "timed_out" || state === "refused" || state === "held";
 }
 
 /** A task a dispatch call names, for its row before its worker exists. */

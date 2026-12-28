@@ -6,6 +6,7 @@
  * streaming progress, and settling with its result and the chat loop's verdict.
  */
 
+import { isCallFact } from "../../core/call-fact.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { changeSettledCall } from "../chat-tool-rows.js";
 import { findToolSegmentOwner, toolSettlement } from "../chat-transcript-model.js";
@@ -140,7 +141,9 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 				evictedReason?: unknown;
 				actionClass?: unknown;
 				autoApproved?: unknown;
+				fact?: unknown;
 			};
+			tool.fact = isCallFact(enriched.fact) ? enriched.fact : undefined;
 			if (typeof enriched.actionClass === "string" && enriched.actionClass.length > 0) {
 				tool.actionClass = enriched.actionClass;
 			}

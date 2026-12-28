@@ -4,6 +4,7 @@
 /** The chat transcript's entries and assistant segments, and the pure reads and edits on them. */
 import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import type { AssistantProseProjection } from "../core/assistant-prose.js";
+import type { CallFact } from "../core/call-fact.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../core/message-accounting.js";
 import { SKILL_SUGGESTION_PREFIX } from "../core/skill-activation.js";
 import type { Markdown } from "../engine/tui-markdown.js";
@@ -263,6 +264,7 @@ export type ToolSegment = {
 	settledWithoutResult?: boolean | undefined;
 	/** True when the finished result was an error. Meaningful only after `finished`. */
 	isError: boolean;
+	fact?: CallFact | undefined;
 	/** Wall-clock start time captured by the chat panel for live duration display. */
 	startedAtMs?: number;
 	/** Completed call duration in milliseconds (event-supplied or measured locally). */

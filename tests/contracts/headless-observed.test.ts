@@ -7,6 +7,7 @@ import { formatHeadlessObservedLine, observeHeadlessRun } from "../../src/cli/mo
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { formatTrustSummary } from "../../src/domains/evidence/trust-projection.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createStandingChecks, standingChecks, standingChecksFrom } from "../../src/domains/safety/observed-checks.js";
 import { readRunJournal } from "../harness/run-journal.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -79,12 +80,29 @@ test("the observed line omits a run with no tool calls and names a write with no
 		"pancode run: observed: 2 tool calls, 1 refused · 1 write · no check observed after the last write",
 	);
 	// An unclassified call after the last check is named beside the standing check, which it leaves in place.
+	const pytestFailed = {
+		kind: "message",
+		role: "tool_result",
+		timestamp: "t",
+		payload: {
+			toolCallId: "b1",
+			outcome: "error",
+			isError: true,
+			result: { details: { exitCode: 1 } },
+			fact: {
+				v: 1,
+				delivery: "ran",
+				outcome: "failed",
+				revision: 1,
+				changes: { kind: "none" },
+				check: { identity: "pytest", name: "pytest", settled: true, declared: [], authored: [] },
+			},
+		},
+	};
 	const after = observeHeadlessRun({
-		entries: [...edit, ...failingCheck],
+		entries: [...edit, call("b1", "bash", { command: "pytest" }), pytestFailed],
 		start: 0,
 		effects: {
-			validationOutcomes: new Map([["pytest", false]]),
-			checkOutcomes: new Map([["pytest", false]]),
 			unclassifiedAfterLastCheck: ["node codemod.mjs"],
 		},
 		toolCalls: 3,
@@ -107,7 +125,7 @@ test("the observed line omits a run with no tool calls and names a write with no
 			},
 		},
 	];
-	const effects = { validationOutcomes: new Map(), checkOutcomes: new Map() };
+	const effects = {};
 	const observe = (entries: object[]) =>
 		observeHeadlessRun({ entries, start: 0, effects, toolCalls: 2, refused: 0, writes: 1, workspaceRoot: root }).checks;
 	deepStrictEqual(observe([...edit, ...dispatched]), [{ name: "run r1 agent coder", passed: true }]);
@@ -121,8 +139,6 @@ test("the observed line omits a run with no tool calls and names a write with no
 		entries: [],
 		start: 0,
 		effects: {
-			validationOutcomes: new Map(),
-			checkOutcomes: new Map(),
 			unclassifiedAfterLastCheck: ["node e2e.mjs"],
 			unclassifiedFailed: ["node e2e.mjs"],
 		},
@@ -146,9 +162,10 @@ async function headlessRun(
 	mode: "text" | "json",
 	calls: ReadonlyArray<StubCall> = WROTE_THEN_FAILED_CHECK,
 	snapshot: object | null = null,
-	sessionEntries: ReadonlyArray<object> = [...edit, ...failingCheck],
+	sessionEntries?: ReadonlyArray<object>,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
 	const entries: object[] = [{ kind: "message", role: "user", payload: {} }];
+	const producer = createCallFactProducer({ cwd: root });
 	let handler: (event: unknown) => void = () => {};
 	const answer = {
 		role: "assistant",
@@ -164,8 +181,19 @@ async function headlessRun(
 		getSessionId: () => null,
 		submit: async () => {
 			handler({ type: "agent_start" });
+			const producedEntries: object[] = [];
 			for (const [id, tool, actionClass, outcome, args] of calls) {
-				handler({ type: "tool_execution_start", toolCallId: id, toolName: tool, args: args ?? {} });
+				const callArgs = args ?? {};
+				const verdictOutcome = outcome === "ok" || outcome === "error" || outcome === "blocked" ? outcome : "error";
+				const token = verdictOutcome === "blocked" ? undefined : producer.start(tool, callArgs);
+				const fact = producer.settle(token, {
+					toolCallId: id,
+					tool,
+					args: callArgs,
+					verdictOutcome,
+					result: { kind: verdictOutcome === "ok" ? "ok" : "error", details: { exitCode: verdictOutcome === "ok" ? 0 : 1 } },
+				});
+				handler({ type: "tool_execution_start", toolCallId: id, toolName: tool, args: callArgs });
 				handler({
 					type: "tool_execution_end",
 					toolCallId: id,
@@ -173,10 +201,24 @@ async function headlessRun(
 					actionClass,
 					outcome,
 					isError: outcome !== "ok",
+					fact,
 					result: {},
 				});
+				producedEntries.push(call(id, tool, callArgs), {
+					kind: "message",
+					role: "tool_result",
+					timestamp: "t",
+					payload: {
+						toolCallId: id,
+						toolName: tool,
+						outcome,
+						isError: outcome !== "ok",
+						fact,
+						result: { details: { exitCode: verdictOutcome === "ok" ? 0 : 1 } },
+					},
+				});
 			}
-			entries.push(...sessionEntries);
+			entries.push(...(sessionEntries ?? producedEntries));
 			handler({ type: "message_end", message: answer });
 			handler({ type: "agent_end", messages: [answer] });
 		},

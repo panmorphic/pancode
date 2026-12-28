@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { CallFact } from "../../core/call-fact.js";
 import { formatElapsed } from "../../core/format-time.js";
 import { LONG_TOOL_DURATION_MS, type ToolDurationBudget } from "../../core/presentation-tier.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -76,6 +77,7 @@ export interface ToolExecutionFinished {
 	args?: unknown;
 	result: unknown;
 	isError: boolean;
+	fact?: CallFact | undefined;
 	durationMs?: number | undefined;
 	parkedMs?: number | undefined;
 	hookMs?: number | undefined;
@@ -304,8 +306,14 @@ export function countSummary(observation: Record<string, unknown>): string | nul
  * did: its verb is `blocked`, and the ledger byte count is suppressed because
  * those bytes are the denial text, not output.
  */
-export function didNotRun(finished: Pick<ToolExecutionFinished, "outcome" | "notRun"> | null | undefined): boolean {
-	return finished?.outcome === "blocked" || finished?.notRun === true;
+export function didNotRun(
+	finished: Pick<ToolExecutionFinished, "outcome" | "notRun" | "fact"> | null | undefined,
+): boolean {
+	if (finished == null) return false;
+	if (finished.notRun === true) return true;
+	if (finished.fact === undefined) return false;
+	const d = finished.fact.delivery;
+	return d === "refused" || d === "held" || d === "not_started" || (d === "withheld" && finished.outcome === "blocked");
 }
 
 export function contentWidth(width: number): number {

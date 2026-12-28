@@ -217,7 +217,7 @@ export interface HeadlessMainAgentRunStats {
 	 * In-flight calls: the tool each runs, whether the loop guard reads it as a read (`callRepeatsAsRead`), such as a
 	 * read-only shell command (C-37), and whether it may change something (`isMutatingToolCall`).
 	 */
-	pendingCalls: Map<string, { tool: string; reads: boolean; mayChange: boolean }>;
+	pendingCalls: Map<string, { tool: string; reads: boolean; mayChange: boolean; planStepIds?: readonly string[] }>;
 	pendingVerifyCalls: Map<string, VerifyCallStart>;
 	verifyCalls: VerifyCallOutcome[];
 	/** The run's workspace mutations, so a check is judged against the tree it ran on (bt-27c). */
