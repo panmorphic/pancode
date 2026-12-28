@@ -196,6 +196,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				// the seal, so a resumed receipt states the end state the live one did.
 				const lowered =
 					replayed === undefined ? loweredCompletion(options.getTurnCompletion?.()) : (replayed.assessed ?? null);
+				const doubt = replayed === undefined ? (options.getTurnDoubt?.() ?? null) : (replayed.doubt ?? null);
 				const commandsLeft =
 					replayed !== undefined
 						? (replayed.commandsLeft ?? 0)
@@ -228,6 +229,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					...(scope.runMovedTo !== undefined ? { movedTo: scope.runMovedTo } : {}),
 					...(ending === null ? {} : { ending }),
 					...(commandsLeft > 0 ? { commandsLeft } : {}),
+					...(doubt !== null && doubt.length > 0 ? { doubt } : {}),
 					outcome:
 						run.outcome ??
 						abortOutcome(abortReason) ??

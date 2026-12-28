@@ -658,6 +658,17 @@ export async function collectRuns(
 					evidenceVerification: evidenceRun?.facts.verification ?? UNVERIFIABLE_RUN_VERIFICATION,
 					hostVerification: evidenceRun?.facts.hostVerification ?? null,
 					context: evidenceRun?.facts.context ?? null,
+					...(evidenceRun?.delivered?.worktree !== undefined || evidenceRun?.delivered?.checkoutChanges !== undefined
+						? {
+								placement: evidenceRun.delivered.worktree
+									? { mode: "worktree" as const, ...evidenceRun.delivered.worktree }
+									: {
+											mode: "current" as const,
+											cwd: evidenceRun.delivered.checkoutChanges?.cwd ?? null,
+											changedPaths: evidenceRun.delivered.checkoutChanges?.changedPaths ?? [],
+										},
+							}
+						: {}),
 					...(output ? { output: { state: output.state, bytes: output.bytes, truncated: output.truncated } } : {}),
 				};
 			}),

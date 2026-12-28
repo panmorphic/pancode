@@ -39,7 +39,10 @@ function executedCodeFailures(receipt: RunResult): string[] {
 
 /** What the sealed result leaves unverified: its report's own limits, then each host check no toolchain could run (#102). */
 function sealedResultLimitations(receipt: RunResult): string[] {
-	return [...reportLimitations(receipt), ...unavailableHostChecks(receipt.hostVerification?.checks)];
+	const notes = [...reportLimitations(receipt), ...unavailableHostChecks(receipt.hostVerification?.checks)];
+	if (receipt.authoredCheckNotice && !notes.includes(receipt.authoredCheckNotice))
+		notes.push(receipt.authoredCheckNotice);
+	return notes;
 }
 
 /** DF-6: project only contract fields from the sealed result, never infer limits from narration. */
