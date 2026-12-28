@@ -490,14 +490,6 @@ function prepareWithoutRefused(
 	if (args.writers === 1 && mode !== "parallel") {
 		return shapeRejection(args, "dispatch: writers is supported only for parallel dispatch");
 	}
-	// A detached batch launches every task at once and never reads writers,
-	// so accepting both would silently drop the serialization asked for.
-	if (args.writers === 1 && args.detach === true) {
-		return shapeRejection(
-			args,
-			"dispatch: writers: 1 cannot combine with detach: true; a detached batch starts every task at once. Dispatch serialized writers attached, or detach writers that use worktree: true or disjoint intent.write_roots.",
-		);
-	}
 	const envelopeResult = envelopeSettingsFromArgs(args);
 	if (!envelopeResult.ok) return shapeRejection(args, envelopeResult.message);
 	const specs = deps.getAgentSpecs();
@@ -570,7 +562,8 @@ function prepareWithoutRefused(
 	// A detach the runner cannot honour is refused here, with the runner's own words, so normalize notices
 	// describing rewrites of a request that never runs are dropped with it (CLI-P34).
 	if (args.detach === true) {
-		if (mode !== "parallel") return shapeRejection(args, `dispatch: detach only supports parallel mode; got '${mode}'`);
+		if (mode === "compete" || mode === "council")
+			return shapeRejection(args, `dispatch: detach does not support '${mode}' mode`);
 		if (reviewResult.review !== undefined) {
 			return shapeRejection(args, "dispatch: detach cannot combine with a review gate; run gated dispatch attached");
 		}

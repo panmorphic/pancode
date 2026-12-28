@@ -1,187 +1,611 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { isRefusalToolResultError } from "../../tools/result-disposition.js";
+import type { CallFact, CallFactProducer } from "../../core/call-fact.js";
+import { withoutLeadingCdTo } from "../../core/leading-cd.js";
+import { shellJoin } from "../../core/shell-quote.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
+import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import type { ObservedCheck } from "../session/task-board.js";
+import { createCallFactProducer } from "./call-fact-producer.js";
+import { validationCommandOf } from "./check-classifier.js";
+import { checkRunsOutside, finalListAfterPlainSteps } from "./check-command-shape.js";
+import { readCommand } from "./command-reading.js";
+import { type DeclaredVerifierCommand, declaredCheckRuns, declaredVerifierCommands } from "./declared-checks.js";
+import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";
 import {
-	type CallClassification,
-	type CheckOutputReader,
-	classifyCall,
-	echoedCheckExit,
-	settleCheckCall,
-} from "./check-classifier.js";
-import { validationWrappersInForce } from "./check-prefix.js";
-import { type DeclaredVerifierCommand, declaredVerifierCommands } from "./declared-checks.js";
-import type { SessionVerifier } from "./finish-contract.js";
-import { capabilityEntries, validationCheckId } from "./finish-entries.js";
+	asRecord,
+	callFactOf,
+	capabilityEntries,
+	packageScriptId,
+	pushEvidence,
+	stringFromFirst,
+	turnIdOf,
+	validationCheckId,
+} from "./finish-entries.js";
+import { limitationEvidence } from "./finish-limitations.js";
 import { dispatchRunRecordEvidence } from "./finish-validation-evidence.js";
-import { checkOutputReader, gitRunsConfiguredHelpers } from "./run-effects.js";
+import { checkIdentity, observedValidationCommand } from "./protected-artifacts.js";
+import { runScriptCommand } from "./run-script-command.js";
 
 /**
- * The checks standing behind one task, folded from the session path. A note can
- * say anything; this reads only what the tools recorded. A refused call ran
- * nothing and counts for nothing. A later call that could have written retires
- * earlier passes, since they no longer describe the tree, and a failure stands
- * until the same check passes again.
- *
- * Each call is read and settled by the run-effects recorder's own rules, so a pass
- * the sealed receipt refuses never stands here (x4-1): a check sharing its call
- * with a change, a status that is a later command's, a red a later pipe stage can
- * cause, and a pass outside the workspace settle nothing, and a bash check is
- * filed under its full command, so a narrower pass never answers a wider red.
- *
- * A check the project catalog or the session declares (`run --verify`) is read as one by the same classifier (x7-5).
- *
- * Only the task's own stretch of work counts: from when it became active, or for
- * a task closed without a start, from the board's last change. A check run for
- * an earlier task does not speak for this one.
+ * The one fold over host-authored CallFacts, shared by live `run-effects.ts` and every window replay.
+ * Rows without a valid CallFact count as unknown, never as passed; operator `!` (`bashExecution`) rows
+ * delegate exit/abort settlement to `createCallFactProducer`.
  */
+interface FactFoldOptions {
+	cwd: string;
+	declared?: ReadonlyArray<DeclaredVerifierCommand> | undefined;
+	scratchRoots?: ReadonlyArray<string> | undefined;
+	env?: NodeJS.ProcessEnv | undefined;
+	fileCalls?: FileCall[];
+}
 
-interface TrackedCall {
+export interface FileCall {
 	tool: string;
-	name: string | null;
-	check?: string;
-	reading: CallClassification;
-	/** False when a bash call's exit status is only a later command's. */
-	statusAttributable: boolean;
-	/** The count of changes already settled when the call started. */
-	revision: number;
-	dispatch: boolean;
+	args: Record<string, unknown> | undefined;
+	fact: CallFact;
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: null;
+interface FactFoldStep {
+	id: string;
+	tool: string;
+	args?: Record<string, unknown> | undefined;
+	fact: CallFact;
+	startedAtMutation?: number | undefined;
+	at?: string | undefined;
+	turnId?: string | null | undefined;
+	result?: unknown;
+	operatorBash?: { excludeFromContext: boolean } | undefined;
 }
 
-function text(value: unknown): string | null {
-	return typeof value === "string" && value.length > 0 ? value : null;
+export interface StandingPassRecord {
+	readonly check: ObservedCheck;
+	readonly tool: string;
+	readonly args: Record<string, unknown> | undefined;
+	readonly result: unknown;
+	readonly turnId: string | null;
+	readonly declared: ReadonlyArray<DeclaredVerifierCommand>;
+	readonly operatorBash?: { excludeFromContext: boolean } | undefined;
+	readonly dispatchEvidence?: FinishContractEvidence | undefined;
 }
 
-/**
- * What the replays within one run share (x6-7): the git helper answer, git's ignore and tracking answers, and each
- * call's reading by its id. `key` names the run and every input a reading depends on, so nothing outlives the run.
- */
-interface RunReplayCache {
-	key: string;
-	gitHelpers: boolean;
-	gitAnswers: Map<string, boolean>;
-	readings: Map<string, { fingerprint: string; reading: CallClassification }>;
+interface StandingEntry extends Omit<StandingPassRecord, "check"> {
+	name: string;
+	identity: string;
+	checkId?: string | undefined;
+	passed: boolean;
+	observedAt: string;
+	sealed: boolean;
+	fresh?: boolean;
+	outsideCwd?: boolean;
+	mutatedSelf?: boolean;
+	sequence: number;
+	callId?: string | undefined;
+	dispatch?: boolean;
+	receiptKeys: string[];
+	receiptLabel?: string | undefined;
 }
 
-interface Replay {
-	root: string;
-	gitHelpers: boolean;
-	outputTarget: CheckOutputReader;
-	declared: ReadonlyArray<DeclaredVerifierCommand>;
-	readings?: RunReplayCache["readings"];
-}
-
-/** A call's reading, kept by its id unless it asked where output lands, which depends on this replay's own changes. */
-function readCall(
-	tool: string,
-	args: Record<string, unknown> | undefined,
-	replay: Replay,
-	id: string | null,
-): CallClassification {
-	const fingerprint = `${tool}\0${JSON.stringify(args ?? null)}`;
-	const known = id === null ? undefined : replay.readings?.get(id);
-	if (known?.fingerprint === fingerprint) return known.reading;
-	let asked = false;
-	const outputTarget: CheckOutputReader = Object.assign(
-		(base: string, logs?: ReadonlySet<string>) => {
-			asked = true;
-			return replay.outputTarget(base, logs);
-		},
-		{
-			changed: (paths: Iterable<string>) => replay.outputTarget.changed(paths),
-			outside: (base: string) => replay.outputTarget.outside(base),
-		},
-	);
-	const reading = classifyCall(tool, args, {
-		cwd: replay.root,
-		gitHelpers: replay.gitHelpers,
-		outputTarget,
-		declaredChecks: replay.declared,
+/** Settle an operator `!` (`bashExecution`) row through `createCallFactProducer`; cancelled rows settle nothing. */
+function operatorBashFact(entry: Record<string, unknown>, producer: CallFactProducer): CallFact | null {
+	const command = typeof entry.command === "string" && entry.command ? entry.command : null;
+	if (!command || entry.cancelled === true) return null;
+	const cwd = typeof entry.cwd === "string" && entry.cwd ? entry.cwd : undefined;
+	return producer.settle(undefined, {
+		tool: ToolNames.Bash,
+		args: cwd ? { command, cwd } : { command },
+		verdictOutcome: "ok",
+		result: { kind: "ok", details: entry },
 	});
-	if (!asked && id !== null) replay.readings?.set(id, { fingerprint, reading });
-	return reading;
 }
 
-function trackCall(
+const effectiveBase = (root: string, args: Record<string, unknown> | undefined) =>
+	typeof args?.cwd === "string" && args.cwd ? path.resolve(root, args.cwd) : root;
+
+const normalizedCommand = (tool: string, args: Record<string, unknown> | undefined, base: string) =>
+	tool === ToolNames.Bash
+		? typeof args?.command === "string" && args.command
+			? withoutLeadingCdTo(args.command, base)
+			: null
+		: tool === ToolNames.RunScript
+			? runScriptCommand(args)
+			: null;
+
+function verifyResolvedCommand(
+	args: Record<string, unknown> | undefined,
+	result: unknown,
+	base: string,
+): string | null {
+	const d = asRecord(asRecord(result)?.details);
+	if (typeof d?.command === "string" && d.command) return d.command;
+	if (Array.isArray(d?.argv) && d.argv.length && d.argv.every((a) => typeof a === "string")) return shellJoin(d.argv);
+	if (!args) return null;
+	try {
+		const argv = verifyResolutionArgv(resolveVerifyCall(base, args), args, base);
+		return argv ? shellJoin(argv) : null;
+	} catch {
+		return null;
+	}
+}
+
+function addNotRunAliases(
 	tool: string,
 	args: Record<string, unknown> | undefined,
-	replay: Replay,
-	revision: number,
-	id: string | null = null,
-): TrackedCall {
-	const { root } = replay;
-	const reading = readCall(tool, args, replay, id);
-	const check =
-		reading.check !== null &&
-		reading.base === root &&
-		reading.shell?.outsideCwd !== true &&
-		reading.shell?.outsideLockedEnv !== true
-			? validationCheckId(reading.check)
-			: undefined;
+	checkName: string,
+	verifyCommand: string | null,
+	aliasesMap: Map<string, Set<string>>,
+	notRun: Set<string>,
+): void {
+	const key =
+		tool === ToolNames.Bash
+			? checkName
+			: tool === ToolNames.Verify && typeof args?.check === "string"
+				? args.check.trim()
+				: "";
+	if (!key) return;
+	const aliases = new Set<string>(tool === ToolNames.Bash ? [checkName] : (aliasesMap.get(key) ?? []));
+	if (tool === ToolNames.Bash) {
+		const first = readCommand(checkName).checkSteps[0];
+		if (first?.joinedBy === ";") aliases.add(checkName.slice(0, first.tokens.at(-1)?.end));
+	} else {
+		const argv = prepareVerifyArguments(args ?? {}).args;
+		const spell =
+			Array.isArray(argv) && argv.length && argv.every((a) => typeof a === "string") ? `${key} ${shellJoin(argv)}` : null;
+		for (const k of [key, ...(spell ? [spell] : [])]) aliases.add(k).add(`${ToolNames.Verify} ${k}`);
+		if (verifyCommand) aliases.add(observedValidationCommand(verifyCommand));
+	}
+	aliasesMap.set(key, aliases);
+	for (const a of aliases) notRun.add(a);
+}
+
+function resolveCheck(
+	check: CallFact["check"],
+	tool: string,
+	args: Record<string, unknown> | undefined,
+	base: string,
+	root: string,
+	command: string | null,
+	verifyCommand: string | null,
+	declared: ReadonlyArray<DeclaredVerifierCommand>,
+	canSettle: boolean,
+) {
+	const cmd = command ?? verifyCommand;
+	const runs = cmd
+		? declaredCheckRuns(cmd, base, declared)
+				.map((run) => run.check)
+				.filter(({ id }) => !check || tool === ToolNames.Verify || check.declared.includes(id))
+		: [];
+	// Only the reader knows the operator's acceptance scripts. A matching step inside a
+	// larger shell command cannot establish that the script judged the final tree.
+	if (!check) {
+		const script = command && base === root ? packageScriptId(command.trim()) : undefined;
+		if (!script || !runs.some((check) => check.session && check.id === script)) return null;
+	}
+	const name = check?.name ?? observedValidationCommand(command ?? "");
+	const outsideCwd = base !== root || (!!command && !runs.length && checkRunsOutside(command, base, root));
+	const grounding = !outsideCwd ? (validationCommandOf(tool, args, "grounding") ?? name) : null;
 	return {
-		tool,
-		name: reading.name,
-		...(check ? { check } : {}),
-		reading,
-		statusAttributable: reading.shell?.statusAttributable ?? true,
-		revision,
-		dispatch: tool === "dispatch",
+		identity: check?.identity ?? checkIdentity(name),
+		name,
+		settled: (check?.settled ?? true) && canSettle,
+		declared: runs,
+		checkId: grounding ? validationCheckId(grounding) : undefined,
+		outsideCwd,
+		readerPromoted: !check,
 	};
 }
 
-/** Whether a result came from a call that really ran, and whether that run came back clean. */
-function resultStanding(payload: Record<string, unknown>): "passed" | "failed" | "refused" {
-	const result = record(payload.result);
-	const details = record(result?.details);
-	const admission = record(details?.chainAdmission)?.outcome ?? payload.outcome;
-	if (admission === "blocked" || isRefusalToolResultError(result)) return "refused";
-	// A verify call that could not run (refused up front, runner unavailable, or its runner's usage error) judged nothing,
-	// so it settles no outcome, as the run-effects recorder seals it (L10).
-	if (payload.unresolved === true || details?.unresolved === true) return "refused";
-	// `check; echo "EXIT=$?"` exits as echo did; the status it printed is the check's own.
-	const exitCode = echoedCheckExit(details) ?? details?.exitCode;
-	const nonZero = typeof exitCode === "number" && exitCode !== 0;
-	const failed =
-		payload.isError === true ||
-		payload.error === true ||
-		admission === "error" ||
-		result?.kind === "error" ||
-		details?.kind === "error" ||
-		nonZero;
-	if (!failed) return "passed";
-	// Failed with no outcome at all is a call the engine answered without reaching its tool.
-	return admission === "error" || admission === "ok" || nonZero ? "failed" : "refused";
+/** Live events step directly; each replay owns its window and only pairs calls inside it. */
+export function createFactFold(options: FactFoldOptions) {
+	const root = path.resolve(options.cwd);
+	const declared = options.declared ?? [];
+	const entries = new Map<string, StandingEntry>();
+	const limitations: FinishContractEvidence[] = [];
+	const seenLimitations = new Set<string>();
+	const protectedArtifacts: FinishContractEvidence[] = [];
+	const seenArtifacts = new Set<string>();
+	const notRunChecks = new Set<string>();
+	const notRunAliases = new Map<string, Set<string>>();
+	const checkingCalls = new Map<string, "ok" | "error" | "blocked" | null>();
+	const unclassifiedCalls: Array<{ sequence: number; label: string; failed: boolean }> = [];
+	const mutationPathsByCount = new Map<number, string[]>();
+	type Start = {
+		tool: string;
+		args: Record<string, unknown> | undefined;
+		mutationCount: number;
+		turnId?: string | null;
+	};
+	const launched = new Map<string, Start>();
+	const collected = new Set<string>();
+	const pendingCalls = new Map<string, Start>();
+	let retired: { checks: string[]; change: string } | null = null;
+	let mutationCount = 0;
+	let passRetired = false;
+	let sequence = 0;
+	let latestRev: number | null = null;
+	let foldedEntries = 0;
+	let operatorProducer: CallFactProducer | undefined;
+	const lazyProducer = () => {
+		operatorProducer ??= createCallFactProducer({
+			cwd: root,
+			...(options.env ? { env: options.env } : {}),
+			...(options.scratchRoots ? { scratchRoots: options.scratchRoots } : {}),
+			sessionVerifiers: declared
+				.filter((c) => c.session)
+				.map((c) => ({ id: c.id, command: c.segments.map((s) => shellJoin(s)).join(" && ") })),
+		});
+		return operatorProducer;
+	};
+
+	const step = (input: FactFoldStep) => {
+		const { fact } = input;
+		if (fact.steps?.length || (fact.of && collected.has(fact.of))) return null;
+		// Authorship may annotate an ordinary script. It is not a classifier check.
+		const check = fact.check?.observedOnly ? undefined : fact.check;
+		const at = input.at ?? "";
+		const revEnd = fact.revisionAfter ?? fact.revision;
+		const running = fact.delivery === "running";
+		const origin = fact.of !== undefined ? launched.get(fact.of) : undefined;
+		const effectiveTool = running
+			? input.tool
+			: (origin?.tool ?? (fact.of && input.tool === ToolNames.Monitor ? ToolNames.Bash : input.tool));
+		const details = fact.of && !running ? asRecord(asRecord(input.result)?.details) : null;
+		const effectiveArgs = running
+			? input.args
+			: (origin?.args ??
+				(typeof details?.command === "string" && details.command
+					? { command: details.command, ...(typeof details.cwd === "string" && details.cwd ? { cwd: details.cwd } : {}) }
+					: undefined) ??
+				input.args);
+		const launchMutationCount = origin?.mutationCount ?? input.startedAtMutation ?? mutationCount;
+		const base = effectiveBase(root, effectiveArgs);
+		const effectiveCommand = normalizedCommand(effectiveTool, effectiveArgs, base);
+		const verifyCommand =
+			!running && effectiveTool === ToolNames.Verify ? verifyResolvedCommand(effectiveArgs, input.result, base) : null;
+		const out = (mutated: boolean, checkSettled: boolean) => ({
+			mutated,
+			checkSettled,
+			launchMutationCount,
+			effectiveTool,
+			effectiveArgs,
+			effectiveCommand,
+			verifyCommand,
+		});
+		if (running) {
+			if (fact.of === undefined) {
+				launched.set(input.id, { tool: input.tool, args: input.args, mutationCount: launchMutationCount });
+				if (check) checkingCalls.set(input.id, null);
+			}
+			if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, fact.revision);
+			return out(false, false);
+		}
+		if (fact.of !== undefined && fact.delivery === "ran") {
+			collected.add(fact.of);
+			launched.delete(fact.of);
+		}
+		const onCurrentTree =
+			(input.operatorBash !== undefined || latestRev === null || fact.revision >= latestRev) &&
+			launchMutationCount === mutationCount;
+		const changePaths = fact.changes.kind !== "none" && fact.changes.paths ? fact.changes.paths : undefined;
+		let mutated =
+			fact.delivery !== "refused" &&
+			fact.delivery !== "held" &&
+			fact.delivery !== "not_started" &&
+			fact.changes.kind !== "none" &&
+			(fact.changes.kind === "paths" ||
+				Boolean(changePaths?.length) ||
+				revEnd > (input.operatorBash ? fact.revision : Math.max(latestRev ?? 0, fact.revision)));
+		const checkInfo =
+			fact.delivery === "ran"
+				? resolveCheck(
+						check,
+						effectiveTool,
+						effectiveArgs,
+						base,
+						root,
+						effectiveCommand,
+						verifyCommand,
+						declared,
+						fact.outcome === "failed" || onCurrentTree,
+					)
+				: null;
+		if (checkInfo?.readerPromoted && fact.changes.kind === "unknown" && !changePaths?.length) mutated = false;
+		if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, revEnd);
+
+		if (mutated) {
+			const cleared = new Set<string>();
+			for (const [name, e] of entries) {
+				if (e.passed) {
+					cleared.add(e.checkId ?? name);
+					if (!e.dispatch) passRetired = true;
+					entries.delete(name);
+				} else {
+					e.sealed = e.fresh = false;
+				}
+			}
+			if (cleared.size) {
+				const target =
+					changePaths?.[0] ?? (typeof effectiveArgs?.path === "string" ? path.resolve(root, effectiveArgs.path) : undefined);
+				retired = {
+					checks: [...cleared],
+					change:
+						effectiveCommand ??
+						verifyCommand ??
+						(target ? `${effectiveTool} ${path.relative(root, target) || target}` : effectiveTool),
+				};
+			}
+			notRunAliases.clear();
+			notRunChecks.clear();
+			unclassifiedCalls.length = 0;
+			mutationPathsByCount.set(++mutationCount, changePaths ? [...changePaths] : []);
+		}
+
+		if (fact.delivery !== "ran") {
+			if (check) {
+				checkingCalls.set(fact.of ?? input.id, "blocked");
+				if (fact.delivery === "not_started" && onCurrentTree)
+					addNotRunAliases(effectiveTool, effectiveArgs, check.name, verifyCommand, notRunAliases, notRunChecks);
+			}
+			return out(mutated, false);
+		}
+
+		options.fileCalls?.push({ tool: effectiveTool, args: effectiveArgs, fact });
+		sequence += 1;
+		if (checkInfo) checkingCalls.set(fact.of ?? input.id, fact.outcome === "passed" ? "ok" : "error");
+
+		let checkSettled = false;
+		if (checkInfo?.settled && (fact.outcome === "passed" || fact.outcome === "failed")) {
+			checkSettled = true;
+			const passed = fact.outcome === "passed";
+			const proofCheck =
+				effectiveTool === ToolNames.Verify && typeof effectiveArgs?.check === "string" ? effectiveArgs.check.trim() : "";
+			const receiptKeys =
+				effectiveTool === ToolNames.Verify
+					? proofCheck
+						? [proofCheck, ...(verifyCommand ? [observedValidationCommand(verifyCommand)] : [])]
+						: []
+					: [checkInfo.name];
+			const label = validationCommandOf(effectiveTool, effectiveArgs, "finish-contract");
+			const receiptLabel =
+				verifyCommand && label?.startsWith("npm run ") && !packageScriptId(verifyCommand)
+					? verifyCommand
+					: label || !checkInfo.declared.length
+						? checkInfo.name
+						: undefined;
+			const affected = new Set(receiptKeys);
+			for (const earlier of entries.values()) {
+				if (earlier.identity !== checkInfo.identity || earlier.name === checkInfo.name) continue;
+				for (const k of earlier.receiptKeys) affected.add(k);
+				if (earlier.passed !== passed) {
+					earlier.passed = passed;
+					earlier.observedAt = at;
+					earlier.callId = undefined;
+					earlier.fresh = false;
+				}
+				earlier.sealed = true;
+				earlier.sequence = sequence;
+			}
+			for (const [check, aliases] of notRunAliases) {
+				if (![...affected].some((k) => aliases.has(k) || aliases.has(`${ToolNames.Verify} ${k}`))) continue;
+				for (const a of aliases) notRunChecks.delete(a);
+				notRunAliases.delete(check);
+			}
+			entries.set(checkInfo.name, {
+				name: checkInfo.name,
+				identity: checkInfo.identity,
+				checkId: checkInfo.checkId,
+				passed,
+				observedAt: at,
+				sealed: true,
+				fresh: onCurrentTree && (!mutated || passed),
+				outsideCwd: checkInfo.outsideCwd,
+				mutatedSelf: mutated,
+				sequence,
+				callId: input.id,
+				tool: effectiveTool,
+				args: effectiveArgs,
+				result: input.result,
+				turnId: input.turnId ?? null,
+				declared: checkInfo.declared,
+				operatorBash: input.operatorBash,
+				receiptKeys,
+				receiptLabel,
+			});
+		} else if (fact.changes.kind === "unknown" && !mutated && !checkInfo) {
+			const failed = fact.outcome !== "passed" && fact.outcome !== "none";
+			if (failed || entries.size)
+				unclassifiedCalls.push({
+					sequence,
+					label: effectiveTool === ToolNames.Bash ? (effectiveCommand ?? effectiveTool) : effectiveTool,
+					failed,
+				});
+		}
+
+		if (effectiveTool === ToolNames.Tasks && fact.outcome === "passed")
+			for (const item of limitationEvidence(effectiveArgs, input.result, input.turnId))
+				pushEvidence(limitations, seenLimitations, item);
+
+		if (effectiveTool === ToolNames.Dispatch && fact.outcome === "passed") {
+			const dispatchEvidence = dispatchRunRecordEvidence(input.result, effectiveArgs, input.turnId ?? null);
+			const run = dispatchEvidence?.summary.replace(/^dispatch run record passed: /u, "");
+			if (dispatchEvidence && run)
+				entries.set(run, {
+					name: run,
+					identity: `dispatch:${run}`,
+					passed: true,
+					observedAt: at,
+					sealed: false,
+					sequence,
+					callId: input.id,
+					dispatch: true,
+					tool: effectiveTool,
+					args: effectiveArgs,
+					result: input.result,
+					turnId: input.turnId ?? null,
+					declared: [],
+					dispatchEvidence,
+					receiptKeys: [],
+				});
+		}
+		return out(mutated, checkSettled);
+	};
+
+	const addEntry = (entry: unknown, index: number): void => {
+		const item = asRecord(entry);
+		if (!item) return;
+		const at = typeof item.timestamp === "string" ? item.timestamp : "";
+		if (item.kind === "protectedArtifact" && item.action === "protect") {
+			const p = asRecord(item.artifact)?.path;
+			const turnId = turnIdOf(entry);
+			if (typeof p === "string" && p.trim())
+				pushEvidence(protectedArtifacts, seenArtifacts, {
+					kind: "protected_artifact",
+					summary: `protected artifact recorded: ${p.trim()}`,
+					...(turnId !== null ? { turnId } : {}),
+				});
+			return;
+		}
+		if (item.kind === "bashExecution") {
+			const fact = operatorBashFact(item, lazyProducer());
+			if (!fact) return;
+			const cwd = typeof item.cwd === "string" && item.cwd ? item.cwd : undefined;
+			step({
+				id: `#${index}`,
+				tool: ToolNames.Bash,
+				args: cwd ? { command: item.command as string, cwd } : { command: item.command as string },
+				fact,
+				at,
+				turnId: turnIdOf(entry),
+				operatorBash: { excludeFromContext: item.excludeFromContext === true },
+			});
+			return;
+		}
+		const p = item.kind === "message" ? asRecord(item.payload) : null;
+		const id = p ? stringFromFirst(p, ["toolCallId", "tool_call_id", "id"]) : null;
+		if (!p || !id) return;
+		if (item.role === "tool_call") {
+			const tool = stringFromFirst(p, ["name", "toolName", "tool"]);
+			if (tool)
+				pendingCalls.set(id, {
+					tool,
+					mutationCount,
+					args: asRecord(p.args ?? p.arguments ?? p.input) ?? undefined,
+					turnId: turnIdOf(entry),
+				});
+		} else if (item.role === "tool_result") {
+			const fact = callFactOf(entry);
+			const call = pendingCalls.get(id);
+			pendingCalls.delete(id);
+			if (fact && call) step({ id, ...call, startedAtMutation: call.mutationCount, fact, at, result: p.result });
+		}
+	};
+
+	return {
+		step,
+		addEntries: (list: ReadonlyArray<unknown>) => {
+			for (const entry of capabilityEntries(list)) addEntry(entry, foldedEntries++);
+		},
+		currentMutationCount: () => mutationCount,
+		read() {
+			const all = [...entries.values()];
+			const redIds = new Set(all.flatMap((e) => (!e.passed && e.checkId ? [e.checkId] : [])));
+			const checks: ObservedCheck[] = [];
+			const standingPasses = new Map<string, StandingPassRecord>();
+			const dispatchRuns = new Set<string>();
+			for (const e of all) {
+				const checkId = e.passed && e.checkId && redIds.has(e.checkId) ? undefined : e.checkId;
+				const observed: ObservedCheck = {
+					name: e.name,
+					...(checkId ? { check: checkId } : {}),
+					passed: e.passed,
+					observedAt: e.observedAt,
+				};
+				checks.push(observed);
+				if (e.dispatch) dispatchRuns.add(e.name);
+				if (e.passed && e.callId !== undefined) standingPasses.set(e.callId, { ...e, check: observed });
+			}
+			const sealed = all.filter((e) => e.sealed).sort((a, b) => a.sequence - b.sequence);
+			const checkOutcomes = new Map<string, boolean>();
+			const validationOutcomes = new Map<string, boolean>();
+			const validationCommands = new Set<string>();
+			const failedBashChecks = new Map<string, string>();
+			for (const e of sealed) {
+				for (const k of e.receiptKeys) checkOutcomes.set(k, e.passed);
+				if (e.tool !== ToolNames.Verify) validationOutcomes.set(e.name, e.passed);
+				if (e.passed && e.fresh && !e.outsideCwd) {
+					for (const check of e.declared) validationCommands.add(check.id);
+					if (e.receiptLabel) validationCommands.add(e.receiptLabel);
+				}
+				if (
+					!e.passed &&
+					e.fresh &&
+					!e.mutatedSelf &&
+					e.tool !== ToolNames.Verify &&
+					effectiveBase(root, e.args) === root &&
+					!e.outsideCwd
+				) {
+					const first = readCommand(e.name).checkSteps[0];
+					failedBashChecks.set(
+						e.name,
+						observedValidationCommand(
+							finalListAfterPlainSteps(e.name) ??
+								(first?.joinedBy === ";" ? e.name.slice(0, first.tokens.at(-1)?.end) : e.name),
+						),
+					);
+				}
+			}
+			const oldest = sealed[0]?.sequence ?? Number.POSITIVE_INFINITY;
+			return {
+				checks,
+				standingPasses,
+				failing: sealed.filter((e) => !e.passed).map((e) => e.name),
+				failedAfterChange: sealed.filter((e) => !e.passed && e.fresh && !e.outsideCwd).map((e) => e.name),
+				dispatchRuns,
+				retired,
+				limitations,
+				protectedArtifacts,
+				mutationCount,
+				passRetired,
+				mutationPathsByCount,
+				validationCommands,
+				validationOutcomes,
+				failedBashChecks,
+				checkOutcomes,
+				notRunChecks: new Set([...notRunChecks].filter((k) => !checkOutcomes.has(k))),
+				checksAllBlocked: checkingCalls.size > 0 && [...checkingCalls.values()].every((v) => v === "blocked"),
+				unclassifiedAfterLastCheck: unclassifiedCalls.filter((c) => c.failed || c.sequence > oldest).map((c) => c.label),
+				unclassifiedFailed: unclassifiedCalls.filter((c) => c.failed).map((c) => c.label),
+			};
+		},
+	};
 }
 
-/** Where a task's stretch of work opens: the first snapshot of the trailing run that leaves its state unchanged. */
+function foldEntries(list: ReadonlyArray<unknown>, options: FactFoldOptions) {
+	const fold = createFactFold(options);
+	fold.addEntries(list);
+	return fold.read();
+}
+
 function workWindowStart(entries: ReadonlyArray<unknown>, boardId: string, taskId: string): number {
-	const statuses = (entry: Record<string, unknown>): Map<string, unknown> =>
+	const statuses = (entry: Record<string, unknown>) =>
 		new Map(
-			(Array.isArray(entry.subgoals) ? entry.subgoals : []).flatMap((goal) => {
-				const item = record(goal);
+			(Array.isArray(entry.subgoals) ? entry.subgoals : []).flatMap((g) => {
+				const item = asRecord(g);
 				return item && typeof item.id === "string" ? [[item.id, item.status] as const] : [];
 			}),
 		);
-	const sameStatuses = (left: Map<string, unknown>, right: Map<string, unknown>): boolean =>
-		left.size === right.size && [...left].every(([id, status]) => right.get(id) === status);
 	let start = -1;
 	let latest: Map<string, unknown> | null = null;
-	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const item = record(entries[index]);
+	for (let i = entries.length - 1; i >= 0; i -= 1) {
+		const item = asRecord(entries[i]);
 		if (item?.kind !== "taskLedger" || item.boardId !== boardId) continue;
-		const current = statuses(item);
-		latest ??= current;
-		const belongs = latest.get(taskId) === "active" ? current.get(taskId) === "active" : sameStatuses(current, latest);
-		if (!belongs) break;
-		start = index;
+		const cur = statuses(item);
+		latest ??= cur;
+		const same = cur.size === latest.size && [...cur].every(([id, s]) => latest?.get(id) === s);
+		if (!(latest.get(taskId) === "active" ? cur.get(taskId) === "active" : same)) break;
+		start = i;
 	}
 	return start;
 }
@@ -194,414 +618,90 @@ export function standingChecks(
 	scratchRoots: ReadonlyArray<string> = [],
 	sessionVerifiers: ReadonlyArray<SessionVerifier> = [],
 ): ReadonlyArray<ObservedCheck> {
-	const declared = declaredVerifierCommands(workspaceRoot, sessionVerifiers);
-	return standingChecksWith(entries, boardId, taskId, workspaceRoot, scratchRoots, declared);
-}
-
-function standingChecksWith(
-	entries: ReadonlyArray<unknown>,
-	boardId: string,
-	taskId: string,
-	workspaceRoot: string,
-	scratchRoots: ReadonlyArray<string>,
-	declared: ReadonlyArray<DeclaredVerifierCommand>,
-	cache?: RunReplayCache,
-): ReadonlyArray<ObservedCheck> {
 	const start = workWindowStart(entries, boardId, taskId);
-	if (start === -1) return [];
-	return standingChecksFrom(entries, start, workspaceRoot, scratchRoots, cache, declared);
+	return start === -1
+		? []
+		: standingChecksFrom(
+				entries,
+				start,
+				workspaceRoot,
+				scratchRoots,
+				declaredVerifierCommands(workspaceRoot, sessionVerifiers),
+			);
 }
 
-/** The turn of the session path's last user message, which opens the run now in progress; null before any. */
-function currentRun(entries: ReadonlyArray<unknown>): string | null {
-	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const item = record(entries[index]);
-		if (item?.kind === "message" && item.role === "user") return text(item.turnId);
-	}
-	return null;
-}
+export const createStandingChecks = (): typeof standingChecks => standingChecks;
 
-/**
- * {@link standingChecks} for a board that replays on every `done` and `block`: the replays of one run share its git
- * lookups and each call's reading (x6-7), and a new run, workspace, scratch root, temp dir or declared check starts
- * afresh.
- */
-export function createStandingChecks(): typeof standingChecks {
-	let cache: RunReplayCache | undefined;
-	return (entries, boardId, taskId, workspaceRoot, scratchRoots = [], sessionVerifiers = []) => {
-		const run = currentRun(entries);
-		const root = path.resolve(workspaceRoot);
-		const declared = declaredVerifierCommands(root, sessionVerifiers);
-		const key = JSON.stringify([
-			run,
-			root,
-			scratchRoots,
-			tmpdir(),
-			process.env.HOME,
-			process.env.TMPDIR,
-			declared,
-			validationWrappersInForce(),
-		]);
-		if (run === null) cache = undefined;
-		else if (cache?.key !== key)
-			cache = { key, gitHelpers: gitRunsConfiguredHelpers(root), gitAnswers: new Map(), readings: new Map() };
-		return standingChecksWith(entries, boardId, taskId, workspaceRoot, scratchRoots, declared, cache);
-	};
-}
-
-/**
- * {@link gitRunsConfiguredHelpers} read once per run of the session path, for a hook that assesses every turn end: a
- * new run or workspace reads afresh, and a path with no run yet reads every time.
- */
-export function createRunGitHelpers(): (entries: ReadonlyArray<unknown>, workspaceRoot: string) => boolean {
-	let cache: { key: string; gitHelpers: boolean } | undefined;
-	return (entries, workspaceRoot) => {
-		const run = currentRun(entries);
-		const root = path.resolve(workspaceRoot);
-		if (run === null) {
-			cache = undefined;
-			return gitRunsConfiguredHelpers(root);
-		}
-		const key = JSON.stringify([run, root, process.env.HOME]);
-		if (cache?.key !== key) cache = { key, gitHelpers: gitRunsConfiguredHelpers(root) };
-		return cache.gitHelpers;
-	};
-}
-
-/** A headless run's one git helper answer, handed from its run-effects recorder to the host's finish contract at the same root. */
-export function createRunGitHelpersRelay(): {
-	note(workspaceRoot: string, gitHelpers: boolean): void;
-	read(workspaceRoot: string): boolean | undefined;
-} {
+export function createRunGitHelpersRelay() {
 	let noted: { root: string; gitHelpers: boolean } | undefined;
 	return {
-		note: (workspaceRoot, gitHelpers) => {
+		note: (workspaceRoot: string, gitHelpers: boolean) => {
 			noted = { root: path.resolve(workspaceRoot), gitHelpers };
 		},
-		read: (workspaceRoot) => (noted?.root === path.resolve(workspaceRoot) ? noted.gitHelpers : undefined),
+		read: (workspaceRoot: string) => (noted?.root === path.resolve(workspaceRoot) ? noted.gitHelpers : undefined),
 	};
 }
 
-/** The same fold over any stretch of the session path, from `start` on; `scratchRoots` is `safety.scratchRoots`. */
-export function standingChecksFrom(
+export const standingChecksFrom = (
 	entries: ReadonlyArray<unknown>,
 	start: number,
 	workspaceRoot: string,
 	scratchRoots: ReadonlyArray<string> = [],
-	cache?: RunReplayCache,
 	declared: ReadonlyArray<DeclaredVerifierCommand> = declaredVerifierCommands(workspaceRoot, []),
-): ReadonlyArray<ObservedCheck> {
-	return foldStanding(entries.slice(start), workspaceRoot, scratchRoots, declared, cache, pathStartedAt(entries)).checks;
-}
+): ReadonlyArray<ObservedCheck> =>
+	foldEntries(entries.slice(start), { cwd: workspaceRoot, scratchRoots, declared }).checks;
 
-/**
- * The same fold for a surface that follows one session: `add` takes the entries that are new, in ledger order, and
- * `checks` says what stands after them. `entries` is the ledger at its opening, read only for when the session began. A
- * dispatch run record is no check anyone ran, so it is left out.
- */
 export function followStandingChecks(
-	entries: ReadonlyArray<unknown>,
+	_entries: ReadonlyArray<unknown>,
 	workspaceRoot: string,
 	scratchRoots: ReadonlyArray<string>,
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
-): { add(entries: ReadonlyArray<unknown>): void; checks(): ReadonlyArray<ObservedCheck> } {
-	const fold = openFold(workspaceRoot, scratchRoots, declared, undefined, pathStartedAt(entries));
+) {
+	const fold = createFactFold({ cwd: workspaceRoot, scratchRoots, declared });
 	return {
-		add: fold.add,
-		checks() {
+		add: fold.addEntries,
+		checks: () => {
 			const { checks, dispatchRuns } = fold.read();
-			return checks.filter((check) => !dispatchRuns.has(check.name));
+			return checks.filter((c) => !dispatchRuns.has(c.name));
 		},
 	};
 }
 
-/** When the path's first timestamped entry was written: an untracked check log born before it is not the session's. */
-function pathStartedAt(entries: ReadonlyArray<unknown>): number | undefined {
-	for (const entry of entries) {
-		const at = Date.parse(text(record(entry)?.timestamp) ?? "");
-		if (Number.isFinite(at)) return at;
-	}
-	return undefined;
-}
-
-/**
- * The passing dispatch run records that still stand from `start` on, named as the task board files them: the run-effects
- * recorder reads a dispatch only as an opaque write, so the headless line takes these from the same fold (bt-verify7a).
- */
 export function standingDispatchRuns(
 	entries: ReadonlyArray<unknown>,
 	start: number,
 	workspaceRoot: string,
 	scratchRoots: ReadonlyArray<string> = [],
-	gitHelpers?: boolean,
+	_gitHelpers?: boolean,
 ): string[] {
-	const declared = declaredVerifierCommands(workspaceRoot, []);
-	const fold = foldStanding(
-		entries.slice(start),
-		workspaceRoot,
+	const { checks, dispatchRuns } = foldEntries(entries.slice(start), {
+		cwd: workspaceRoot,
 		scratchRoots,
-		declared,
-		undefined,
-		pathStartedAt(entries),
-		gitHelpers,
-	);
-	return fold.checks.flatMap((check) => (check.passed && fold.dispatchRuns.has(check.name) ? [check.name] : []));
+		declared: declaredVerifierCommands(workspaceRoot, []),
+	});
+	return checks.flatMap((c) => (c.passed && dispatchRuns.has(c.name) ? [c.name] : []));
 }
 
-/** What the same fold says of a finished stretch of work, for the finish contract. */
-export interface RunCheckFacts {
-	/**
-	 * The calls whose passing check still stands: a model call by its id, an operator's `!` run as `#<index>` into
-	 * `capabilityEntries(entries)`, each with the check it settled. A declared check is credited only through it, so the
-	 * gate and the receipt read one change sequence (x7-5). A passing dispatch run record stands here by its call id
-	 * too, with no `check`, so a later change retires it as it retires a check.
-	 */
-	passCalls: ReadonlyMap<string, ObservedCheck>;
-	/**
-	 * Checks whose last outcome since the last change is red, as the run-effects recorder seals them: a change retires
-	 * every outcome and a later run of the same check replaces it (bt-44).
-	 */
-	failing: ReadonlyArray<string>;
-	/**
-	 * The red ones among {@link failing} that ran on the tree the last change left: started after it landed, not a
-	 * check that changed the tree itself, not run outside the workspace. A failure that only settled after the change
-	 * is not one the change met (CLI-P54).
-	 */
-	failedAfterChange: ReadonlyArray<string>;
-	/**
-	 * When no pass stands: the passes the last retiring change cleared and that change, read as the command or the
-	 * tool and path, so the finish notice can say checks ran before it rather than that none ran (FX-5). Raw text; the
-	 * caller makes it operator-safe.
-	 */
-	retired?: { checks: ReadonlyArray<string>; change: string };
-}
+export type RunCheckFacts = ReturnType<typeof runCheckFacts>;
 
 export function runCheckFacts(
 	entries: ReadonlyArray<unknown>,
 	workspaceRoot: string,
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
-	gitHelpers?: boolean,
-): RunCheckFacts {
-	const { passCalls, sealed, freshRed, retired } = foldStanding(
-		entries,
-		workspaceRoot,
-		[],
+) {
+	const fileCalls: FileCall[] = [];
+	const { standingPasses, failing, failedAfterChange, retired, limitations, protectedArtifacts } = foldEntries(entries, {
+		cwd: workspaceRoot,
 		declared,
-		undefined,
-		pathStartedAt(entries),
-		gitHelpers,
-	);
-	const failing = [...sealed].flatMap(([name, passed]) => (passed ? [] : [name]));
+		fileCalls,
+	});
 	return {
-		passCalls,
+		fileCalls,
+		standingPasses,
+		limitations,
+		protectedArtifacts,
 		failing,
-		failedAfterChange: failing.filter((name) => freshRed.has(name)),
-		...(retired !== null && passCalls.size === 0 ? { retired } : {}),
+		failedAfterChange,
+		...(retired && !standingPasses.size ? { retired } : {}),
 	};
-}
-
-interface StandingFold {
-	checks: ObservedCheck[];
-	passCalls: Map<string, ObservedCheck>;
-	sealed: Map<string, boolean>;
-	freshRed: Set<string>;
-	dispatchRuns: Set<string>;
-	retired: { checks: string[]; change: string } | null;
-}
-
-function foldStanding(entries: ReadonlyArray<unknown>, ...how: Parameters<typeof openFold>): StandingFold {
-	const fold = openFold(...how);
-	fold.add(entries);
-	return fold.read();
-}
-
-function openFold(
-	workspaceRoot: string,
-	scratchRoots: ReadonlyArray<string>,
-	declared: ReadonlyArray<DeclaredVerifierCommand>,
-	cache?: RunReplayCache,
-	startedAt?: number,
-	/** The run's own answer at `workspaceRoot`, when the caller already read it this run. */
-	gitHelpers?: boolean,
-): { add(entries: ReadonlyArray<unknown>): void; read(): StandingFold } {
-	const root = path.resolve(workspaceRoot);
-	const helpers = cache?.gitHelpers ?? gitHelpers ?? gitRunsConfiguredHelpers(root);
-	const outputTarget = checkOutputReader(root, process.env, scratchRoots, cache?.gitAnswers, startedAt);
-	const replay: Replay = {
-		root,
-		gitHelpers: helpers,
-		outputTarget,
-		declared,
-		...(cache ? { readings: cache.readings } : {}),
-	};
-	const calls = new Map<string, TrackedCall>();
-	const backgrounded = new Map<string, TrackedCall>();
-	const collectedShells = new Set<string>();
-	const standing = new Map<string, ObservedCheck>();
-	const standingCalls = new Map<string, string>();
-	const sealed = new Map<string, boolean>();
-	// Sealed reds that ran whole on the tree the last change left; a failed settle does not ask for freshness.
-	const freshRed = new Set<string>();
-	// The check each standing name ran, so a later run of it under another spelling re-files it, as the recorder does (SF-2).
-	const identities = new Map<string, string>();
-	const dispatchRuns = new Set<string>();
-	let retired: { checks: string[]; change: string } | null = null;
-	let revision = 0;
-	let folded = 0;
-	const settle = (call: TrackedCall, failed: boolean, at: string, key: string, echoed = false): void => {
-		const settlement = settleCheckCall(call.reading, failed, failed ? "error" : "ok", call.revision === revision);
-		if (settlement.mutation) {
-			outputTarget.changed(call.reading.changedPaths);
-			revision += 1;
-			const cleared = [...standing.values()].flatMap((item) => (item.passed ? [item.check ?? item.name] : []));
-			if (cleared.length > 0) retired = { checks: [...new Set(cleared)], change: changeLabel(call, root) };
-			for (const [name, item] of standing) if (item.passed) standing.delete(name);
-			sealed.clear();
-			freshRed.clear();
-		}
-		if (call.name === null || !(call.statusAttributable || echoed) || !settlement.settled) return;
-		if (failed && settlement.fresh && call.reading.shape !== "mixed" && call.reading.shell?.outsideCwd !== true)
-			freshRed.add(call.name);
-		else freshRed.delete(call.name);
-		const identity = call.reading.identity ?? call.name;
-		identities.set(call.name, identity);
-		// Earlier spellings of this check still standing take its outcome; one that already agrees keeps its own call, and
-		// one that changes keeps no pass call, since `passCalls` credits a declared check only through the call that ran it.
-		for (const [name, ran] of identities) {
-			const earlier = standing.get(name);
-			if (ran !== identity || name === call.name || earlier === undefined || earlier.passed === !failed) continue;
-			sealed.set(name, !failed);
-			standingCalls.delete(name);
-			standing.set(name, { ...earlier, passed: !failed, observedAt: at });
-		}
-		sealed.set(call.name, !failed);
-		standingCalls.set(call.name, key);
-		standing.set(call.name, {
-			name: call.name,
-			...(call.check ? { check: call.check } : {}),
-			passed: !failed,
-			observedAt: at,
-		});
-	};
-	const step = (entry: unknown, index: number): void => {
-		const item = record(entry);
-		const at = text(item?.timestamp) ?? "";
-		if (item?.kind === "bashExecution") {
-			const command = text(item.command);
-			if (command === null || item.cancelled === true || typeof item.exitCode !== "number") return;
-			const args = { command, ...(text(item.cwd) ? { cwd: item.cwd } : {}) };
-			settle(trackCall("bash", args, replay, revision), item.exitCode !== 0, at, `#${index}`);
-			return;
-		}
-		if (item?.kind !== "message") return;
-		const payload = record(item.payload);
-		if (payload === null) return;
-		const id = text(payload.toolCallId) ?? text(payload.tool_call_id) ?? text(payload.id);
-		if (id === null) return;
-		if (item.role === "tool_call") {
-			const tool = text(payload.name) ?? text(payload.toolName) ?? text(payload.tool);
-			if (tool !== null) calls.set(id, trackCall(tool, record(payload.args) ?? undefined, replay, revision, id));
-			return;
-		}
-		if (item.role !== "tool_result") return;
-		const call = calls.get(id);
-		if (call === undefined) return;
-		calls.delete(id);
-		const result = record(payload.result);
-		const details = record(result?.details);
-		if (
-			call.tool === "bash" &&
-			details?.unresolved === true &&
-			details.outcome === "backgrounded" &&
-			typeof details.backgroundId === "string" &&
-			details.backgroundId.length > 0
-		) {
-			backgrounded.set(details.backgroundId, call);
-			return;
-		}
-		if (
-			call.tool === "monitor" &&
-			details?.mode === "collect-shell" &&
-			details.complete === true &&
-			details.shellCollected === true &&
-			typeof details.batchId === "string" &&
-			details.batchId.length > 0
-		) {
-			if (collectedShells.has(details.batchId)) return;
-			const admission = record(details.chainAdmission)?.outcome ?? payload.outcome;
-			if (admission === "blocked" || isRefusalToolResultError(result)) return;
-			collectedShells.add(details.batchId);
-			let bgCall = backgrounded.get(details.batchId);
-			backgrounded.delete(details.batchId);
-			if (bgCall === undefined && typeof details.command === "string" && details.command.length > 0) {
-				bgCall = trackCall(
-					"bash",
-					{
-						command: details.command,
-						...(typeof details.cwd === "string" && details.cwd.length > 0 ? { cwd: details.cwd } : {}),
-					},
-					replay,
-					0,
-				);
-			}
-			if (bgCall === undefined) return;
-			const echoed = echoedCheckExit(details);
-			const hasExit = typeof details.exitCode === "number";
-			const explicitFail =
-				details.shellFailed === true ||
-				details.shellTimedOut === true ||
-				details.shellAborted === true ||
-				(hasExit && details.exitCode !== 0) ||
-				(echoed !== null && echoed !== 0);
-			const explicitPass =
-				!explicitFail && (echoed === 0 || (hasExit && details.exitCode === 0) || details.outcome === "success");
-			if (!explicitFail && !explicitPass) return;
-			settle(bgCall, explicitFail, at, id, echoed !== null);
-			return;
-		}
-		const outcome = resultStanding(payload);
-		if (outcome === "refused") return;
-		settle(call, outcome === "failed", at, id, echoedCheckExit(details) !== null);
-		if (call.dispatch && outcome === "passed") {
-			const summary = dispatchRunRecordEvidence(
-				{ ...item, payload: { ...payload, toolName: "dispatch" } },
-				undefined,
-			)?.summary;
-			const run = summary?.replace(/^dispatch run record passed: /u, "");
-			// Filed under its call id so the finish gate credits the run record only while no later change retired it.
-			if (run) {
-				dispatchRuns.add(run);
-				standingCalls.set(run, id);
-				standing.set(run, { name: run, passed: true, observedAt: at });
-			}
-		}
-	};
-	return {
-		add(entries) {
-			for (const entry of capabilityEntries(entries)) step(entry, folded++);
-		},
-		read() {
-			// Commands filed apart can still run one check id: a red among them answers for it, never a narrower green.
-			const red = new Set([...standing.values()].flatMap((item) => (!item.passed && item.check ? [item.check] : [])));
-			const checks = [...standing.values()].map((item) =>
-				item.passed && item.check !== undefined && red.has(item.check)
-					? { name: item.name, passed: item.passed, observedAt: item.observedAt }
-					: item,
-			);
-			const passCalls = new Map(
-				checks.flatMap((item) => {
-					const key = item.passed ? standingCalls.get(item.name) : undefined;
-					return key === undefined ? [] : [[key, item] as const];
-				}),
-			);
-			return { checks, passCalls, sealed, freshRed, dispatchRuns, retired };
-		},
-	};
-}
-
-/** A change as the operator would name it: its command, or the tool and the first path it changed. */
-function changeLabel(call: TrackedCall, root: string): string {
-	if (call.reading.shellCommand !== null) return call.reading.shellCommand;
-	const target = call.reading.changedPaths[0] ?? call.reading.paths[0];
-	return target === undefined ? call.tool : `${call.tool} ${path.relative(root, target) || target}`;
 }

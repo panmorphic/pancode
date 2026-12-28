@@ -6,31 +6,34 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import type { CallFactStartToken } from "../../src/core/call-fact.js";
 import type { CompletionDeclaration } from "../../src/core/completion.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { effectiveToolCall } from "../../src/core/tool-surface.js";
 import { grade } from "../../src/domains/dispatch/grading.js";
 import {
 	deriveRunVerification,
 	typedValidationFactsFromObservedEffects,
+	type VerifiedCallFact,
 } from "../../src/domains/dispatch/run-findings.js";
-import { recordToolFinish } from "../../src/domains/dispatch/tool-stats.js";
-import type { ToolCallStat } from "../../src/domains/dispatch/types.js";
 import { countCheckingCalls } from "../../src/domains/dispatch/worker-event-fold.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { classifyCall, settleCheckCall } from "../../src/domains/safety/check-classifier.js";
 import type { CompletionEvaluationInput } from "../../src/domains/safety/decision-events.js";
 import { declaredVerifierCommands } from "../../src/domains/safety/declared-checks.js";
 import {
-	assessFinishContract,
 	FINISH_CONTRACT_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_RETIRED_SUFFIX,
 	type FinishContractInput,
-	standingFailedCheck,
+	assessFinishContract as rawAssessFinishContract,
+	standingFailedCheck as rawStandingFailedCheck,
+	type SessionVerifier,
 } from "../../src/domains/safety/finish-contract.js";
-import { createFinishContractRegistration } from "../../src/domains/safety/finish-contract-registration.js";
-import { runCheckFacts } from "../../src/domains/safety/observed-checks.js";
+import { createFinishContractRegistration as rawCreateFinishContractRegistration } from "../../src/domains/safety/finish-contract-registration.js";
+import { runCheckFacts as rawRunCheckFacts } from "../../src/domains/safety/observed-checks.js";
 import { checkOutputReader, createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import { createTaskBoardStore } from "../../src/domains/session/task-board.js";
 import { turnSettlementFromCalls } from "../../src/domains/telemetry/call-facts.js";
@@ -53,6 +56,83 @@ import { createTasksTool } from "../../src/tools/tasks.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 
 const SOURCE = { source: "builtin" } as never;
+
+function stampFacts(
+	entries: ReadonlyArray<unknown>,
+	cwd: string = process.cwd(),
+	sessionVerifiers?: ReadonlyArray<SessionVerifier>,
+): unknown[] {
+	const producer = createCallFactProducer({ cwd, ...(sessionVerifiers ? { sessionVerifiers } : {}) });
+	const pending = new Map<string, { name: string; args: Record<string, unknown>; token: CallFactStartToken }>();
+	return entries.map((entry) => {
+		const rec = entry as { kind?: unknown; role?: unknown; turnId?: unknown; payload?: Record<string, unknown> } | null;
+		if (rec?.kind !== "message" || !rec.payload) return entry;
+		const p = rec.payload;
+		const id = String(p.toolCallId ?? p.tool_call_id ?? p.id ?? rec.turnId ?? "");
+		if (rec.role === "tool_call") {
+			const rawName = String(p.name ?? p.toolName ?? p.tool ?? "");
+			const eff = effectiveToolCall(rawName, p.args ?? p.arguments ?? p.input);
+			const args = eff.args ?? {};
+			pending.set(id, { name: eff.toolName, args, token: producer.start(eff.toolName, args) });
+			return entry;
+		}
+		if (rec.role !== "tool_result" || p.fact !== undefined) return entry;
+		const started = pending.get(id);
+		pending.delete(id);
+		if (!started) return entry;
+		const blocked = p.outcome === "blocked";
+		const rawRes = (p.result as { kind?: "ok" | "error"; details?: Record<string, unknown> } | undefined) ?? {};
+		const isErr = p.isError === true || p.error === true || p.outcome === "error" || rawRes.kind === "error";
+		const unresolved = p.unresolved === true || rawRes.details?.unresolved === true;
+		const details = unresolved ? { ...(rawRes.details ?? {}), unresolved: true } : rawRes.details;
+		const fact = producer.settle(blocked ? undefined : started.token, {
+			toolCallId: id,
+			tool: started.name,
+			args: started.args,
+			verdictOutcome: blocked ? "blocked" : isErr ? "error" : "ok",
+			...(blocked
+				? { blocked: "refused" as const }
+				: { result: { kind: rawRes.kind ?? (isErr ? "error" : "ok"), ...(details ? { details } : {}) } }),
+		});
+		return { ...rec, payload: { ...p, fact } };
+	});
+}
+
+function assessFinishContract(input: FinishContractInput) {
+	return rawAssessFinishContract({
+		...input,
+		...(input.sessionEntries !== undefined
+			? { sessionEntries: stampFacts(input.sessionEntries, input.workspaceRoot, input.sessionVerifiers) }
+			: {}),
+	});
+}
+
+function standingFailedCheck(input: FinishContractInput) {
+	return rawStandingFailedCheck({
+		...input,
+		...(input.sessionEntries !== undefined
+			? { sessionEntries: stampFacts(input.sessionEntries, input.workspaceRoot, input.sessionVerifiers) }
+			: {}),
+	});
+}
+
+function runCheckFacts(
+	entries: ReadonlyArray<unknown>,
+	workspaceRoot: string,
+	declared: Parameters<typeof rawRunCheckFacts>[2],
+) {
+	return rawRunCheckFacts(stampFacts(entries, workspaceRoot), workspaceRoot, declared);
+}
+
+function createFinishContractRegistration(options: Parameters<typeof rawCreateFinishContractRegistration>[0]) {
+	return rawCreateFinishContractRegistration({
+		...options,
+		readSessionEntries: () => {
+			const entries = options.readSessionEntries();
+			return entries === null ? null : stampFacts(entries, process.cwd(), options.readSessionVerifiers?.());
+		},
+	});
+}
 
 function userMessage(turnId: string): unknown {
 	return { kind: "message", role: "user", turnId, payload: { text: "change the file" } };
@@ -88,6 +168,12 @@ function reprompted(effects: ReadonlyArray<{ kind: string }>): boolean {
 }
 
 function toolSteps(id: string, name: string, args: Record<string, unknown>, isError = false) {
+	if (name === ToolNames.Tasks && !isError && Array.isArray(args.ops)) {
+		const limitations = args.ops
+			.filter((op) => op.op === "limit")
+			.map(({ scope, reason, paths = [] }) => ({ scope, reason, paths }));
+		return [toolCall(id, name, args), resultRow(id, name, { result: { kind: "ok", details: { limitations } } })];
+	}
 	return [toolCall(id, name, args), toolResult(id, name, isError)];
 }
 
@@ -657,9 +743,18 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		// The recorder reads a declared run through the same classifier, so the receipt files what the gate credits (x7-5).
 		const filed = (command: string, verifiers = sessionVerifiers) => {
 			const recorder = createRunEffectsRecorder(root, { sessionVerifiers: verifiers });
-			recorder.start("sh-1", ToolNames.Bash, { command });
-			recorder.checkOutcome("sh-1", "ok");
-			recorder.finish("sh-1", false);
+			const producer = createCallFactProducer({ cwd: root, sessionVerifiers: verifiers });
+			const args = { command };
+			const token = producer.start(ToolNames.Bash, args);
+			recorder.start("sh-1", ToolNames.Bash, args);
+			const fact = producer.settle(token, {
+				toolCallId: "sh-1",
+				tool: ToolNames.Bash,
+				args,
+				verdictOutcome: "ok",
+				result: { kind: "ok" },
+			});
+			recorder.finish("sh-1", false, undefined, fact);
 			return [...recorder.snapshot().validationOutcomes.keys()];
 		};
 		deepStrictEqual(filed("./acceptance.sh --strict && echo done"), ["./acceptance.sh --strict && echo done"]);
@@ -668,13 +763,21 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		// A declared pass after the last edit is the receipt's typed fact under its declared id, as board and gate read it (S1).
 		const sealed = (command: string, verifiers = sessionVerifiers) => {
 			const recorder = createRunEffectsRecorder(root, { sessionVerifiers: verifiers });
+			const producer = createCallFactProducer({ cwd: root, sessionVerifiers: verifiers });
 			for (const [id, tool, args] of [
 				["e-1", ToolNames.Edit, { path: "calc.py" }],
 				["sh-1", ToolNames.Bash, { command }],
 			] as const) {
-				recorder.start(id, tool, args);
-				recorder.checkOutcome(id, "ok");
-				recorder.finish(id, false);
+				const token = producer.start(tool, { ...args });
+				recorder.start(id, tool, { ...args });
+				const fact = producer.settle(token, {
+					toolCallId: id,
+					tool,
+					args: { ...args },
+					verdictOutcome: "ok",
+					result: { kind: "ok" },
+				});
+				recorder.finish(id, false, undefined, fact);
 			}
 			return [...recorder.snapshot().validationCommands];
 		};
@@ -856,8 +959,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 				},
 				passed: false,
 			},
-			// Preserve compatibility for historical ledgers without canonical trust fields.
-			{ details: { runId: "old", agentId: "verifier", exitCode: 0 }, passed: true },
+			{ details: { runId: "old", agentId: "verifier", exitCode: 0 }, passed: false },
 		];
 		for (const { details, passed } of candidates) {
 			const entries = [
@@ -903,7 +1005,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		// A standing run record is no declared or acceptance check: it seals no outcome and passes no required check.
 		const facts = runCheckFacts([...edit, ...dispatched], root, []);
 		deepStrictEqual(
-			[...facts.passCalls].map(([id, item]) => [id, item.check]),
+			[...facts.standingPasses].map(([id, item]) => [id, item.check.check]),
 			[["dispatch-1", undefined]],
 		);
 		deepStrictEqual(facts.failing, []);
@@ -992,16 +1094,21 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("does not credit a check when only the missing launcher's status printer ran", async (t) => {
 		const root = workspace(t, "finish-echo-");
-		const stats = new Map<string, ToolCallStat>();
+		const calls: VerifiedCallFact[] = [];
 		const registry = createRegistry({ safety: createWorkerSafety(), autonomy: () => "yolo" });
 		registry.register(builtin(bashTool, SOURCE));
 		const tool = resolveAgentTools({
 			registry,
-			telemetry: { onFinish: (event) => recordToolFinish(stats, event) },
+			telemetry: {
+				onFinish: ({ tool, fact }) => {
+					if (fact) calls.push({ tool, fact });
+				},
+			},
 		}).find((entry) => entry.name === ToolNames.Bash);
 		ok(tool);
 		await tool.execute("missing", { command: `${root}/python -m pytest -q; echo "EXIT:$?"` });
-		strictEqual(countCheckingCalls(stats, []), 0);
+		strictEqual(calls.length, 1);
+		strictEqual(countCheckingCalls(calls), 0);
 	});
 
 	it("distinguishes a missing or non-executable bash check from one that ran and returned 127", async (t) => {
@@ -1009,13 +1116,28 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		const launcher = join(root, "python");
 		const check = `${launcher} -m pytest test_slug.py -q`;
 		const recorder = createRunEffectsRecorder(root);
+		const producer = createCallFactProducer({ cwd: root });
 		const run = async (command: string) => {
-			recorder.start("b", ToolNames.Bash, { command });
-			const result = await bashTool.run({ command });
+			const args = { command };
+			const token = producer.start(ToolNames.Bash, args);
+			recorder.start("b", ToolNames.Bash, args);
+			const result = await bashTool.run(args);
 			const failed = result.kind === "error";
-			recorder.checkOutcome("b", failed ? "error" : "ok", result.details?.unresolved === true);
-			recorder.finish("b", failed, result);
+			const fact = producer.settle(token, {
+				toolCallId: "b",
+				tool: ToolNames.Bash,
+				args,
+				verdictOutcome: failed ? "error" : "ok",
+				result,
+			});
+			recorder.finish("b", failed, result, fact);
 			return recorder.snapshot();
+		};
+		const mutate = (id: string, tool: string, args: Record<string, unknown>) => {
+			const token = producer.start(tool, args);
+			recorder.start(id, tool, args);
+			const fact = producer.settle(token, { toolCallId: id, tool, args, verdictOutcome: "ok", result: { kind: "ok" } });
+			recorder.finish(id, false, undefined, fact);
 		};
 		for (const suffix of ["", " 2>&1 | tail -5", '; echo "EXIT:$?"']) {
 			const effects = await run(check + suffix);
@@ -1033,11 +1155,9 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		chmodSync(launcher, 0o600);
 		strictEqual((await run(check)).checkOutcomes.get(check), false);
 		strictEqual(recorder.snapshot().notRunChecks.size, 0);
-		recorder.start("edit", ToolNames.Write, { path: "slug.py", content: "fixed" });
-		recorder.finish("edit", false);
+		mutate("edit", ToolNames.Write, { path: "slug.py", content: "fixed" });
 		await run(check);
-		recorder.start("next", ToolNames.Edit, { path: "slug.py" });
-		recorder.finish("next", false);
+		mutate("next", ToolNames.Edit, { path: "slug.py" });
 		strictEqual(recorder.snapshot().notRunChecks.size, 0);
 		await run(check);
 		writeFileSync(`${launcher}3`, "#!/bin/bash\nexit 0\n", { mode: 0o755 });

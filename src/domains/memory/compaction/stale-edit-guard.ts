@@ -150,10 +150,8 @@ function staleEditBlockReason(
 
 	const { paths, evicted, visible, recalls } = view(cwd);
 	const index = paths.index;
-	const inSight = (observation: PathObservation): boolean => {
-		if (observation.isError || observation.isBlocked) return false;
-		return visible.has(observation.ref.entry) && !evicted.has(observation.ref.entry);
-	};
+	const inSight = (observation: PathObservation): boolean =>
+		observation.passed && visible.has(observation.ref.entry) && !evicted.has(observation.ref.entry);
 	for (const observation of index.byPath.get(target) ?? []) {
 		if (FRESH_OPS.has(observation.op) && inSight(observation)) return null;
 	}
@@ -164,7 +162,7 @@ function staleEditBlockReason(
 	}
 	// A recall readmits an earlier read at the tail, though the original stays evicted.
 	const readsOfTarget = new Set(
-		(index.byPath.get(target) ?? []).filter((item) => item.op === "read" && !item.isError).map((item) => item.ref.entry),
+		(index.byPath.get(target) ?? []).filter((item) => item.op === "read" && item.passed).map((item) => item.ref.entry),
 	);
 	for (const recall of recalls) {
 		if (!evicted.has(recall.turnId) && readsOfTarget.has(recall.ref)) return null;

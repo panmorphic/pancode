@@ -178,6 +178,7 @@ export function projectMessage(entry: MessageEntry): MessageProjection {
 					result,
 					isError: record?.isError,
 					outcome: record?.outcome,
+					...(record?.fact !== undefined ? { fact: record.fact } : {}),
 				},
 				exact: null,
 				calls: [],

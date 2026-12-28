@@ -99,7 +99,7 @@ export function summarizeTurnCalls(calls: readonly CallFact[]): { effects: CallF
 			checks.clear();
 			revision = after;
 		}
-		if (!call.check || call.delivery !== "ran") return;
+		if (!call.check || call.check.observedOnly || call.delivery !== "ran") return;
 		// A delayed shell can report after a newer check. It cannot clear that check's result.
 		if (call.revision < revision && !(call.changes.kind !== "none" && after === revision && call.check.settled)) {
 			stale ||= call.outcome === "passed" || call.outcome === "failed";

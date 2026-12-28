@@ -3,20 +3,17 @@
 
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { effectiveToolCall, gatewayChainReceipts } from "../../../core/tool-surface.js";
-import { isRecord } from "../../../core/type-guards.js";
+import type { CallFact } from "../../../core/call-fact.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../../lib/secrets/redact.js";
-import { isRefusalToolResultError } from "../../../tools/result-disposition.js";
 import type { MiddlewareHookInput } from "../../middleware/types.js";
-import { callChangesTree, checkPassedForCall } from "../../safety/run-effects.js";
 import {
 	atWorkspaceRoot,
 	type CommandSegment,
+	callFactPassed,
 	commandSegment,
 	commandSegments,
 	verifyReceiptCommand,
-	verifyRunPassed,
 } from "../command-evidence.js";
 import { commandSubject, readInsideRoot, repositoryRelativePath } from "../lesson-evidence.js";
 import { exercisesWork, fixPairOf, type MemoryNoteArgs, type MemoryNoteEvidence } from "../notes.js";
@@ -24,7 +21,6 @@ import { collapseWhitespace } from "../util.js";
 import { noteCommandEvidence } from "./deliveries.js";
 import { settleShownLessons } from "./lessons.js";
 import { type InterventionScope, interventionSettings, setBounded, workspaceRoot } from "./scope.js";
-import { WORKSPACE_CHANGING_CLASSES } from "./tool-step.js";
 
 const VERIFIED_COMMAND_LIMIT = 256;
 /** Line ranges kept per read path, and paths kept, for binding a `memory_note` quote to what a read showed. */
@@ -84,48 +80,23 @@ export function observeDeclaration(scope: InterventionScope, input: MiddlewareHo
 }
 
 /**
- * A call that settled ok and passed a check that speaks for it (the safety domain's reader) is this turn's latest
- * check; any other call that ran and changed the tree, a shell mutation included, is the latest change. A refused or
- * blocked call ran nothing and changes nothing. A chain's steps count each as its own call, in order: every leaf call
- * takes the next number of one sequence, so an edit then a check in one chain leaves the check standing.
+ * A call whose Fact says it ran, passed, and settled a check is this turn's latest check; any other call that ran and
+ * changed the tree is the latest change. A missing Fact, or a call that did not run, is unknown and records nothing.
+ * A chain's steps count in plan order, so an edit then a check in one chain leaves the check standing.
  */
-export function noteCheckOrChange(
-	scope: InterventionScope,
-	toolName: string,
-	rawArgs: Record<string, unknown> | undefined,
-	details: MiddlewareHookInput["toolResultDetails"],
-	settled: { ok: boolean; ran: boolean; actionClass: string | undefined },
-): void {
-	const children = gatewayChainReceipts(toolName, { details });
-	if (children.length > 0) {
-		for (const child of children) {
-			const childDetails = isRecord(child.result.details) ? child.result.details : {};
-			const admitted = child.admission.decision === "allowed" && child.admission.outcome !== "blocked";
-			const ok = admitted && child.admission.outcome === "ok" && childDetails.kind === "ok";
-			const ran = ok || (admitted && !isRefusalToolResultError({ kind: "error", details: childDetails }));
-			noteCheckOrChange(scope, child.capability, child.args, childDetails, {
-				ok,
-				ran,
-				actionClass: child.admission.actionClass,
-			});
-		}
+export function noteCheckOrChange(scope: InterventionScope, fact: CallFact | undefined): void {
+	if (fact === undefined) return;
+	if (fact.steps !== undefined && fact.steps.length > 0) {
+		for (const step of fact.steps) noteCheckOrChange(scope, step);
 		return;
 	}
-	const call = effectiveToolCall(toolName, rawArgs, details);
-	const args = call.args === undefined ? undefined : { ...call.args };
-	const root = workspaceRoot(scope);
-	if (settled.ok && checkPassedForCall(call.toolName, args, details, root)) {
-		scope.evidenceSequence += 1;
-		scope.checkStepThisTurn = scope.evidenceSequence;
-		return;
-	}
-	if (!settled.ran) return;
-	if (
-		(settled.ok && WORKSPACE_CHANGING_CLASSES.has(String(settled.actionClass))) ||
-		callChangesTree(call.toolName, args, root)
-	) {
+	if (fact.changes.kind !== "none") {
 		scope.evidenceSequence += 1;
 		scope.lastTreeChangeStep = scope.evidenceSequence;
+	}
+	if (callFactPassed(fact) && fact.check?.settled) {
+		scope.evidenceSequence += 1;
+		scope.checkStepThisTurn = scope.evidenceSequence;
 	}
 }
 
@@ -266,22 +237,20 @@ function touchBounded<K, V>(map: Map<K, V>, key: K, value: V, capacity: number):
 
 /**
  * A verify run is a receipt for the argv it executed from the root (CLI-P52): a pass vouches for that command as a
- * successful shell receipt of it would. A run that did not pass vouches for nothing; it is kept only so a later
- * memory_note naming its command can say why it is refused.
+ * successful shell receipt of it would. A run that ran and did not pass vouches for nothing; it is kept only so a later
+ * memory_note naming its command can say why it is refused. A call without a Fact or that never ran records nothing.
  */
-export function noteVerifyRun(scope: InterventionScope, settledOk: boolean, details: unknown): void {
+export function noteVerifyRun(scope: InterventionScope, fact: CallFact | undefined, details: unknown): void {
+	if (fact === undefined || fact.delivery !== "ran") return;
 	const root = workspaceRoot(scope);
 	const command = verifyReceiptCommand(details, root);
 	if (command === null) return;
 	const keys = commandSegments(command, root).map((segment) => segment.key);
-	if (verifyRunPassed(settledOk, details)) {
+	if (callFactPassed(fact)) {
 		for (const key of keys) scope.unpassedVerifyChecks.delete(key);
 		rememberSucceededCommand(scope, command, undefined);
 		return;
 	}
-	// A run that never launched (an unavailable runner) did not run the command, so the refusal does not name it.
-	if (!isRecord(details) || details.launched === false) return;
-	if (isRecord(details.judgement) && details.judgement.execution === "unavailable") return;
-	const check = typeof details.check === "string" ? details.check : "";
+	const check = fact.check?.name ?? "";
 	for (const key of keys) setBounded(scope.unpassedVerifyChecks, key, check, VERIFIED_COMMAND_LIMIT);
 }

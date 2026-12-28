@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { runtimeSpeaksResponseSchemaDialect } from "../../core/response-schema.js";
 import { workerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
@@ -13,10 +14,10 @@ import { routeMoveFields, runProvenanceFields } from "./bundle-support.js";
 import { envelopeForPermit } from "./envelope.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import {
+	callFactsPassRetired,
 	createRunResultQuality,
 	deriveRunVerification,
-	typedValidationFactsFromObservedEffects,
-	typedValidationFactsFromVerifyCalls,
+	typedValidationFactsFromCallFacts,
 	unclassifiedAfterLastCheck,
 } from "./run-findings.js";
 import { type FinalizingRun, publishedLineage } from "./run-finish.js";
@@ -79,8 +80,24 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		toolStats,
 		toolTelemetryCoverageOf,
 		upstreamResponses,
-		verifyCalls,
+		workerFacts,
 	} = attempt;
+
+	// The merge gate and the sealed receipt must agree about freshness and independent validation.
+	const workerVerification = (baselineFailures?: ReadonlyMap<string, string>) => {
+		const finalRevision = workerFacts.host.revision();
+		const passRetired = callFactsPassRetired(workerFacts.calls, finalRevision);
+		const checks = turnAuthoredChecks(attempt.finishContractEntries, envelope.cwd);
+		const typedValidations = typedValidationFactsFromCallFacts(workerFacts.calls, finalRevision, baselineFailures).filter(
+			(fact) => !fact.passed || !checks.passingChecks || checks.independent,
+		);
+		const finalToolStats = snapshotToolStats(toolStats);
+		const verification = deriveRunVerification(
+			{ toolStats: finalToolStats, typedValidations },
+			{ capabilityClass: lifecycle.capabilityClass, checkFreshness: { passRetired }, checks },
+		);
+		return { checks, typedValidations, finalToolStats, verification };
+	};
 
 	const buildReceiptDraft = (
 		result: SpawnedWorkerResult,
@@ -104,7 +121,6 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		// A wrapper whose result never arrived still counts once.
 		for (const wrapper of gatewayFinishes.values()) recordToolFinish(toolStats, wrapper);
 		gatewayFinishes.clear();
-		const checkFreshness = runEffects.checkFreshness();
 		const rawToolActivity = summarizeToolActivity(toolStats, (tool) => safety.classify({ tool }).actionClass);
 		const toolActivity =
 			!rawToolActivity.mutatingSucceeded && effectsSnapshot.mutatedPaths.size > 0
@@ -121,11 +137,9 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const finalFailureMessage = mergeWorkerDiagnosticFailure(attempt.failureMessage, result, includeDiagnostics);
 		const safetyMetadata = safety.policy?.metadata() ?? null;
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
-		const finalToolStats = snapshotToolStats(toolStats);
-		const typedValidations = [
-			...typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
-			...typedValidationFactsFromObservedEffects(effectsSnapshot),
-		];
+		const { checks, typedValidations, finalToolStats, verification } = workerVerification(
+			effectsSnapshot.baselineFailures,
+		);
 		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
 		const observedReads =
 			(lifecycle.readOnly || req.council !== undefined) && effectsSnapshot.readPaths.size > 0
@@ -168,6 +182,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			operatorProfileApplied: lifecycle.operatorProfileApplied,
 			...(validationGrounding !== null ? { validationGrounding } : {}),
 			...(unclassified !== null ? { unclassifiedAfterLastCheck: unclassified } : {}),
+			...(checks.doubt ? { authoredCheckNotice: checks.doubt } : {}),
 			...(lifecycle.capabilityMismatch !== null
 				? {
 						capabilityMismatch: {
@@ -205,10 +220,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			toolCalls: countToolCalls(toolStats),
 			toolStats: finalToolStats,
 			toolActivity,
-			verification: deriveRunVerification(
-				{ toolStats: finalToolStats, typedValidations },
-				{ capabilityClass: lifecycle.capabilityClass, checkFreshness },
-			),
+			verification,
 			routingIntent: req.routingIntent ?? defaultRoutingIntent(),
 			effectiveFailover: rt.retry.failoverModeFor(req),
 			quality: createRunResultQuality({
@@ -293,5 +305,5 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 	// Paired with the abandon in dispatch(), which fires the moment
 	// finalPromise settles.
 	settlement?.live(envelope.id);
-	return { buildReceiptDraft, finalizing };
+	return { buildReceiptDraft, finalizing, workerVerification };
 }

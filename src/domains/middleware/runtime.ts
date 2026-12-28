@@ -516,6 +516,7 @@ function cloneHookInput(input: MiddlewareHookInput): MiddlewareHookInput {
 	if (input.metadata !== undefined) cloned.metadata = { ...input.metadata };
 	if (input.toolArgs !== undefined) cloned.toolArgs = { ...input.toolArgs };
 	if (input.toolResultDetails !== undefined) cloned.toolResultDetails = { ...input.toolResultDetails };
+	if (input.fact !== undefined) cloned.fact = input.fact;
 	if (input.toolResultDigest !== undefined) {
 		cloned.toolResultDigest = {
 			text: input.toolResultDigest.text,

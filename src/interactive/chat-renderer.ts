@@ -68,6 +68,7 @@ import {
 } from "../session-control/session-replay-messages.js";
 import { readWorkerRunResultFactsForReplay } from "../session-control/worker-run-results.js";
 import { toolResultPresentationText } from "../tools/result-disposition.js";
+import { readAwaySummary, renderAwayBlock } from "./away-summary.js";
 import { budgetAlertNotice } from "./bus-notices.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";
 import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
@@ -662,7 +663,8 @@ function replayEntries(
 	const runTurns = new Map<string, string>();
 	let userStartedAt: number | undefined;
 	let userTurnId: string | undefined;
-	for (const entry of filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId)) {
+	const activeEntries = filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
+	for (const entry of activeEntries) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
 			const queued = payloadObject(entry.payload)?.queued;
@@ -713,6 +715,16 @@ function replayEntries(
 	const placedAssignments = new Set<string>();
 	// A settled run's duration and operator wait as the live clocks measured them, which ledger rows only approximate.
 	const turnTimings = recordedTurnTimings(selected);
+	// Persisted turn seals from `turnOutcome` custom entries, keyed by turnId, so doubts stand on replay too.
+	const turnDoubts = new Map<string, string>();
+	for (const entry of selected) {
+		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
+		const data = payloadObject(entry.data);
+		const seal = payloadObject(data?.seal);
+		if (typeof data?.turnId === "string" && typeof seal?.doubt === "string" && seal.doubt.length > 0) {
+			turnDoubts.set(data.turnId, seal.doubt);
+		}
+	}
 	// A run's settle waits for the next operator row or the end of the replay.
 	let pendingSettle: (() => void) | null = null;
 	// An attempt the ledger shows being retried reads as it did live: a turn still underway, not a failed one.
@@ -777,6 +789,8 @@ function replayEntries(
 		if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
 		if (timing?.assessed !== undefined) replayed.assessed = timing.assessed;
 		if (timing?.commandsLeft !== undefined) replayed.commandsLeft = timing.commandsLeft;
+		const doubt = runTurnId === undefined ? undefined : turnDoubts.get(runTurnId);
+		if (doubt !== undefined) replayed.doubt = doubt;
 		const messages = runAssistantMessages;
 		const turnId = runTurnId;
 		pendingSettle = () => {
@@ -857,6 +871,10 @@ function replayEntries(
 						} else {
 							chatPanel.appendUser(text, undefined, typeof origin === "string" ? origin : undefined);
 						}
+					}
+					if (!inRunQueued) {
+						const away = readAwaySummary(activeEntries, entry.turnId);
+						if (away !== null) chatPanel.appendReplayBlock((width) => renderAwayBlock(away, width));
 					}
 					break;
 				}
@@ -963,6 +981,7 @@ function replayEntries(
 							...(evictedReason !== undefined ? { evictedReason } : {}),
 							...(cutOff ? { notRun: "output_limit" } : {}),
 							...(result.protocolRetry === true ? { protocolRetry: true } : {}),
+							...(result.fact !== undefined ? { fact: result.fact } : {}),
 						} as ChatLoopEvent);
 					} else {
 						chatPanel.appendReplayBlock((width, detail, unbounded) =>
@@ -979,6 +998,7 @@ function replayEntries(
 									...(result.actionClass !== undefined ? { actionClass: result.actionClass } : {}),
 									...(result.autoApproved !== undefined ? { autoApproved: result.autoApproved } : {}),
 									...(evictedReason !== undefined ? { evictedReason } : {}),
+									...(result.fact !== undefined ? { fact: result.fact } : {}),
 								},
 								width,
 								{ unbounded: unbounded || options.unboundedToolBodies === true, detail },
