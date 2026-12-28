@@ -19,6 +19,7 @@ import { lintFormatScopeArgv } from "../../src/domains/dispatch/host-verificatio
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import type { AskUserQuestion } from "../../src/tools/ask-user.js";
@@ -597,29 +598,28 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		};
 	}
 
-	function toolCallEvents(
-		toolCallId: string,
-		toolName: string,
-		args: Record<string, unknown>,
-		failed = false,
-	): Array<Record<string, unknown>> {
-		return [
-			{ type: "tool_execution_start", toolCallId, toolName, args },
-			{
-				type: "pancode_tool_finish",
-				payload: { tool: toolName, toolCallId, outcome: failed ? "error" : "ok", durationMs: 1 },
-			},
-			{
-				type: "tool_execution_end",
+	function toolCallEvents(cwd: string) {
+		const producer = createCallFactProducer({ cwd });
+		return (toolCallId: string, toolName: string, args: Record<string, unknown>, failed = false) => {
+			const outcome = failed ? "error" : "ok";
+			const result = {
+				content: [{ type: "text", text: failed ? "fail" : "ok" }],
+				...(toolName === "bash" ? { details: { exitCode: failed ? 1 : 0 } } : {}),
+			};
+			const fact = producer.settle(producer.start(toolName, args), {
 				toolCallId,
-				toolName,
-				isError: failed,
-				result: {
-					content: [{ type: "text", text: failed ? "fail" : "ok" }],
-					...(toolName === "bash" ? { details: { exitCode: failed ? 1 : 0 } } : {}),
-				},
-			},
-		];
+				tool: toolName,
+				args,
+				verdictOutcome: outcome,
+				result: { kind: outcome, ...result },
+			});
+			return [
+				{ type: "tool_execution_start", toolCallId, toolName, args },
+				{ type: "pancode_tool_start", payload: { tool: toolName, toolCallId } },
+				{ type: "pancode_tool_finish", payload: { tool: toolName, toolCallId, outcome, durationMs: 1, fact } },
+				{ type: "tool_execution_end", toolCallId, toolName, isError: failed, result },
+			];
+		};
 	}
 
 	it("host replay excuses a remaining old failure, not a new one or a dirty baseline", async () => {
@@ -647,6 +647,7 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		};
 		// "told": the red is known only from the report, under a name with a remark.
 		for (const state of ["fixed", "told", "new", "dirty", "added-test"]) {
+			const call = toolCallEvents(cwd);
 			for (const check of report.validations) check.name = state === "told" ? "unittest (all, after change)" : command;
 			writeFileSync(join(cwd, "input.txt"), state === "dirty" ? "dirty\n" : "base\n");
 			const { receipt } = await settleStubBuilder({
@@ -657,8 +658,8 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 					if (state === "added-test") writeFileSync(join(cwd, "test_added.py"), "\n");
 				},
 				events: [
-					...toolCallEvents("edit", "edit", { path: "input.txt", edits: [] }),
-					...(state === "told" ? [] : toolCallEvents("after", "bash", { command }, true)),
+					...call("edit", "edit", { path: "input.txt", edits: [] }),
+					...(state === "told" ? [] : call("after", "bash", { command }, true)),
 					{ type: "pancode_helper_result", payload: { version: 1, kind: "mutation-report", data: report } },
 				],
 			});
@@ -770,13 +771,14 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 				{ name: "pnpm run check", passed: true, evidence: "exit 0" },
 			],
 		};
+		const exactCall = toolCallEvents(root);
 		const exactRun = await settleStubBuilder({
 			cwd: root,
 			events: [
-				...toolCallEvents("e1", "edit", { path: "input.txt", edits: [] }),
-				...toolCallEvents("b1", "bash", { command: "pnpm run check" }, true),
-				...toolCallEvents("e2", "edit", { path: "input.txt", edits: [] }),
-				...toolCallEvents("b2", "bash", { command: "pnpm run check" }, false),
+				...exactCall("e1", "edit", { path: "input.txt", edits: [] }),
+				...exactCall("b1", "bash", { command: "pnpm run check" }, true),
+				...exactCall("e2", "edit", { path: "input.txt", edits: [] }),
+				...exactCall("b2", "bash", { command: "pnpm run check" }, false),
 				helperResult(exactReport),
 			],
 			report: exactReport,
@@ -795,13 +797,14 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 				{ name: "pnpm run check", passed: true, evidence: "exit 0" },
 			],
 		};
+		const bashCall = toolCallEvents(root);
 		const bashRun = await settleStubBuilder({
 			cwd: root,
 			events: [
-				...toolCallEvents("e3", "edit", { path: "input.txt", edits: [] }),
-				...toolCallEvents("b3", "bash", { command: "pnpm run check" }, true),
-				...toolCallEvents("e4", "edit", { path: "input.txt", edits: [] }),
-				...toolCallEvents("b4", "bash", { command: "pnpm run check" }, false),
+				...bashCall("e3", "edit", { path: "input.txt", edits: [] }),
+				...bashCall("b3", "bash", { command: "pnpm run check" }, true),
+				...bashCall("e4", "edit", { path: "input.txt", edits: [] }),
+				...bashCall("b4", "bash", { command: "pnpm run check" }, false),
 				helperResult(bashReport),
 			],
 			report: bashReport,
@@ -822,13 +825,14 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 				{ name: "verify check", passed: true, evidence: "exit 0" },
 			],
 		};
+		const verifyCall = toolCallEvents(root);
 		const verifyRun = await settleStubBuilder({
 			cwd: root,
 			events: [
-				...toolCallEvents("e5", "edit", { path: "input.txt", edits: [] }),
-				...toolCallEvents("v1", "verify", { check: "check" }, true),
-				...toolCallEvents("e6", "edit", { path: "input.txt", edits: [] }),
-				...toolCallEvents("v2", "verify", { check: "check" }, false),
+				...verifyCall("e5", "edit", { path: "input.txt", edits: [] }),
+				...verifyCall("v1", "verify", { check: "check" }, true),
+				...verifyCall("e6", "edit", { path: "input.txt", edits: [] }),
+				...verifyCall("v2", "verify", { check: "check" }, false),
 				helperResult(verifyReport),
 			],
 			report: verifyReport,
