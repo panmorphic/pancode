@@ -1031,6 +1031,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 				...(lim ? { envelope: lim } : {}),
 			});
 		}
+		const meta = { group, root, autonomy, candidates: compete.candidates, team: teamSize };
 		const launchInput: detach.DispatchPlanLaunchInput = {
 			deps,
 			requests,
@@ -1043,7 +1044,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 			turnConstraints: input.turnConstraints,
 			hostRun: input.hostRun,
 			deadlineAt,
-			compete: contest ? undefined : { group, root, autonomy, candidates: compete.candidates, team: teamSize },
+			compete: contest ? { ...meta, contest: contest.id } : meta,
 			reservationOwnerId: ownerId || undefined,
 			timeoutMs: effTimeout,
 			signal,
