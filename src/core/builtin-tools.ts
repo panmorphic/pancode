@@ -93,8 +93,6 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	[ToolNames.Arrange]: row("orchestrate", "read", "sequential", "gateway", "orchestrator"),
 	// Hands mail and tasks to owned sessions and workers like steer; sequential so two sends arrive in order.
 	[ToolNames.Agents]: row("orchestrate", "dispatch", "sequential", "gateway", "orchestrator"),
-	// Records one typed receipt in the session ledger with no filesystem or shell effect; pure and idempotent.
-	[ToolNames.Limitation]: row("orchestrate", "read", "parallel", "direct", "every"),
 	// Declares how the turn ended in the ledger; only the orchestrator declares completion here.
 	[ToolNames.Finish]: row("orchestrate", "read", "sequential", "direct", "orchestrator"),
 	// Appends one decision-board entry to the session ledger; sequential so two decisions never race supersede lookup.

@@ -346,11 +346,11 @@ export function workerSandboxLine(spec: WorkerSandboxSpec | undefined, availabil
 			: ` These write-root files do not exist yet and shell commands cannot create them, so create each with the write tool before any command writes to it: ${missing.join(", ")}.`;
 	// bwrap mounts an exact-file write root inside a read-only parent directory,
 	// so shell unlink fails with EROFS; the host removes admitted paths requested
-	// through limitation(reason: "remove") when the attempt ends.
+	// through tasks op="limit" with reason "remove" when the attempt ends.
 	const removeExactFiles =
 		exactFileRoots.length === 0
 			? ""
-			: ' Shell commands cannot remove exact-file writable roots; to remove one, call limitation with reason "remove" and paths naming it, and PanCode removes it when the run ends.';
+			: ' Shell commands cannot remove exact-file writable roots; to remove one, call tasks with ops=[{op:"limit", reason:"remove", paths:["<file>"], scope:"<why>"}], and PanCode removes it when the run ends.';
 	const backend = seatbelt ? "seatbelt (experimental, unverified macOS profile)" : availability.backend;
 	const partial =
 		availability.degraded !== undefined ? ` It is partial: no seccomp baseline (${availability.degraded}).` : "";

@@ -6,6 +6,8 @@ import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
 import { asRecord } from "../../core/type-guards.js";
 import {
 	boundedFile,
@@ -312,31 +314,57 @@ export function assessQualityPolicy(
 	const calls = new Map<string, { name: string; args: Record<string, unknown> }>();
 	const latest = new Map<string, Record<string, unknown>>();
 	const limited = new Set<string>();
-	for (const entry of entries) {
+	for (const entry of expandChainMessages(entries)) {
 		const row = asRecord(entry);
 		const payload = asRecord(row?.payload);
 		if (row?.kind !== "message" || !payload || typeof payload.toolCallId !== "string") continue;
 		if (row.role === "tool_call") {
-			const args = asRecord(payload.args);
-			if (typeof payload.name === "string" && args) calls.set(payload.toolCallId, { name: payload.name, args });
+			const rawName = typeof payload.name === "string" ? payload.name : null;
+			if (rawName === null) continue;
+			const eff = effectiveToolCall(rawName, payload.args ?? payload.arguments ?? payload.input);
+			if (eff.args) calls.set(payload.toolCallId, { name: eff.toolName, args: eff.args });
 		} else if (row.role === "tool_result") {
 			const call = calls.get(payload.toolCallId);
 			if (!call) continue;
+			calls.delete(payload.toolCallId);
 			const result = asRecord(payload.result);
-			if (call.name === "verify" && typeof call.args.check === "string") {
+			const detail = asRecord(result?.details);
+			const admission = asRecord(detail?.chainAdmission);
+			const failed =
+				payload.isError === true ||
+				payload.error === true ||
+				payload.outcome === "blocked" ||
+				payload.outcome === "error" ||
+				payload.unresolved === true ||
+				detail?.unresolved === true ||
+				detail?.notExecuted !== undefined ||
+				result?.kind === "error" ||
+				detail?.kind === "error" ||
+				(admission !== null &&
+					(admission.outcome !== "ok" || admission.decision !== "allowed" || admission.unresolved === true));
+			if (call.name === ToolNames.Verify && typeof call.args.check === "string") {
 				latest.set(call.args.check.trim(), {
 					...result,
-					isError: payload.isError === true || payload.error === true,
+					isError: failed,
 					args: call.args,
 				});
 			} else if (
-				call.name === "limitation" &&
-				(result?.kind === "ok" || asRecord(result?.details)?.kind === "ok") &&
-				payload.isError !== true &&
-				payload.error !== true &&
-				Array.isArray(call.args.paths)
+				call.name === ToolNames.Tasks &&
+				(result?.kind === "ok" || detail?.kind === "ok") &&
+				!failed &&
+				Array.isArray(call.args.ops) &&
+				call.args.ops.some((op) => asRecord(op)?.op === "limit")
 			) {
-				for (const check of call.args.paths) if (typeof check === "string") limited.add(check);
+				const detailLimitations = detail?.limitations;
+				const limitItems = Array.isArray(detailLimitations)
+					? detailLimitations
+					: call.args.ops.filter((op) => asRecord(op)?.op === "limit");
+				for (const item of limitItems) {
+					const paths = asRecord(item)?.paths;
+					if (Array.isArray(paths)) {
+						for (const check of paths) if (typeof check === "string") limited.add(check);
+					}
+				}
 			}
 		}
 	}

@@ -79,7 +79,6 @@ const PROGRESS_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.Tasks,
 	ToolNames.AskUser,
 	ToolNames.Finish,
-	ToolNames.Limitation,
 	ToolNames.Decide,
 	ToolNames.Artifact,
 	ToolNames.RunScript,
@@ -302,8 +301,15 @@ export function createReadStreakRegistration(deps: {
 		const name = input.toolName ?? "";
 		const call = effectiveToolCall(name, input.toolArgs);
 		if (PROGRESS_TOOLS.has(call.toolName)) {
-			// Listing the board reads it; any other action records the plan.
-			return call.toolName === ToolNames.Tasks && call.args?.action === "list" ? "other" : "progress";
+			// Listing the board reads it; any other op records the plan or a limitation.
+			if (call.toolName === ToolNames.Tasks) {
+				const ops = Array.isArray(call.args?.ops) ? call.args.ops : [];
+				const listOnly =
+					ops.length > 0 &&
+					ops.every((item) => item !== null && typeof item === "object" && (item as { op?: unknown }).op === "list");
+				return listOnly ? "other" : "progress";
+			}
+			return "progress";
 		}
 		if (call.toolName === ToolNames.Dispatch) return call.args?.list === true ? "other" : "progress";
 		const root = deps.workspaceRoot?.() ?? process.cwd();

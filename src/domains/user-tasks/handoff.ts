@@ -8,7 +8,7 @@ export function formatUserTaskHandoff(task: Pick<UserTask, "id" | "title" | "not
 	const acceptance = task.acceptance ? ` Acceptance: ${JSON.stringify(task.acceptance)}.` : "";
 	return (
 		`Operator task ${task.id}: ${task.title}.${note}${acceptance} ` +
-		`Before working this task, call tasks action="pick" id="${task.id}" and confirm its durable session/board link. ` +
+		`Before working this task, call tasks ops=[{op:"pick", id:"${task.id}"}] and confirm its durable session/board link. ` +
 		"Use the returned linked tN for start and done; do not replace the pickup with a self-created plan or pick unrelated inbox tasks. " +
 		"Respect the task's authorized scope, including proposal-only limits. If pickup fails, report the actual state and stop this task's work. " +
 		"After work and required verification, call tasks done on that linked tN with concrete evidence, then tasks list. " +

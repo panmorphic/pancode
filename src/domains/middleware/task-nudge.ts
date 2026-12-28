@@ -56,10 +56,10 @@ function buildOpenTasksMessage(board: TaskBoardSnapshot): string {
 		`Continue only work already authorized by the operator. This reminder and a self-created plan are not authorization ` +
 		`to implement a proposal. An explicit request to start a demo or inspection authorizes read-only work within that request's scope; ` +
 		`start and perform that work without asking again. For unrequested file changes or a task awaiting a real operator decision, ` +
-		`use tasks action="block" with a note naming that pending operator decision, or action="drop". ` +
+		`use tasks ops=[{op:"block", id:"...", note:"<pending operator decision>"}] or op="drop". ` +
 		`Wait for an explicit operator go-ahead only on those tasks, and continue other authorized work. ` +
 		`A skill-install choice does not authorize implementation. Otherwise record the honest state on the board: ` +
-		`tasks action="done" with note="<observed work and check results>", action="block" with note="<reason>", or action="drop". ` +
+		`tasks ops=[{op:"done", id:"...", note:"<observed work and check results>"}], op="block" with note="<reason>", or op="drop". ` +
 		`Do not end the turn with a stale board.`
 	);
 }

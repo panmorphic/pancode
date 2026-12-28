@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { lastTurnReply } from "../../core/answer-segments.js";
+import { type CallFact, isCallFact } from "../../core/call-fact.js";
 import { runtimeModelField } from "../../core/model-tier.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { turnAllowsContinuation } from "../../core/turn-constraints.js";
+import { type CompletionFact, factsRaiseDoubt, summarizeTurnCalls } from "../../core/turn-end.js";
 import { turnOriginMetadata } from "../../core/turn-origin.js";
+import { isRecord } from "../../core/type-guards.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareMetadataValue } from "../../domains/middleware/index.js";
 import { MIDDLEWARE_HOOK_TEXT_MAX_CHARS } from "../../domains/middleware/index.js";
 import { STALLED_TURN_REQUEST_CONTINUATION_MESSAGE } from "../../domains/middleware/stalled-turn.js";
-import type { AgentMessage } from "../../engine/types.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
+import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
 import { sealCompletion } from "../../tools/finish.js";
 import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
@@ -19,33 +24,20 @@ import type { createEffectAppliers } from "./effects.js";
 import { type createHookRunners, NO_HOOK_RESULT } from "./hooks.js";
 import type { PendingReminder, TurnMiddlewareScope } from "./scope.js";
 
-const lastAssistantMessage = (messages: ReadonlyArray<AgentMessage>): AgentMessage | null => {
-	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		const message = messages[index];
-		if (message && typeof message === "object" && "role" in message && message.role === "assistant") {
-			return message;
+/** Read only host facts anchored to this submit, never the projected (possibly compacted) model context. */
+export function turnCallFacts(entries: readonly SessionEntry[], userTurnId: string | null, leaf: string | null) {
+	const branch = activePath(entries, leaf ?? undefined);
+	const start = branch.findIndex((row) => row.turnId === userTurnId);
+	const calls: CallFact[] = [];
+	if (start >= 0) {
+		for (let index = start + 1; index < branch.length; index++) {
+			const row = branch[index];
+			if (row?.kind !== "message" || row.role !== "tool_result") continue;
+			if (isRecord(row.payload) && isCallFact(row.payload.fact)) calls.push(row.payload.fact);
 		}
 	}
-	return null;
-};
-
-/**
- * The newest reply text of this turn: a pinned `finish` round may carry none, so the reply it declares is the text
- * before it. Host reminder inserts are crossed; the operator's own message ends the search.
- */
-const lastAssistantReplyText = (messages: ReadonlyArray<AgentMessage>): string => {
-	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		const message = messages[index];
-		if (!message || typeof message !== "object" || !("role" in message)) continue;
-		if (message.role === "assistant") {
-			const text = extractText(message);
-			if (text.trim().length > 0) return text;
-		} else if (message.role === "user" && !extractText(message).trimStart().startsWith("<system-reminder>")) {
-			return "";
-		}
-	}
-	return "";
-};
+	return summarizeTurnCalls(calls);
+}
 
 /** The turn_end hook: the host's seal of the ended turn, and the effects that carry the turn on or close it. */
 export function createTurnEnd(
@@ -85,19 +77,21 @@ export function createTurnEnd(
 		terminalToolResult,
 		pinFinishRound,
 	): Promise<boolean> => {
-		// Fleet design 4.3: the host seals every ended turn, the claim beside its assessment from the turn's facts.
-		state.turnSealedCompletion = sealCompletion(
-			state.turnCompletion,
-			deps.hostCompletionFacts?.() ?? [],
-			deps.missingOutputs?.() ?? [],
-		);
+		const observed = turnCallFacts(deps.session?.readEntries?.() ?? [], state.activeUserTurnId, state.lastTurnId);
+		const collectAssessment = (facts: CompletionFact[] = []) => {
+			state.turnSealedCompletion = sealCompletion(
+				state.turnCompletion,
+				[...facts, ...observed.facts, ...(deps.hostCompletionFacts?.() ?? [])],
+				deps.missingOutputs?.() ?? [],
+			);
+		};
+		collectAssessment();
 		if (!deps.middleware) return false;
-		// A turn `finish` ended closes on the reply the model wrote beside it (fleet design 4.3): that text is the
-		// final answer, as a settled stop turn's would be. Any other terminal tool's result stands in for the reply.
 		const declared = terminalToolResult?.toolName === ToolNames.Finish;
-		const message = terminalToolResult === undefined ? lastAssistantMessage(messages) : null;
+		const assistant = findLastEntry(messages, (message) => message?.role === "assistant") ?? null;
+		const message = terminalToolResult === undefined ? assistant : null;
 		if (message === null && terminalToolResult === undefined) return false;
-		const text = declared ? lastAssistantReplyText(messages) : message === null ? "" : extractText(message);
+		const text = declared ? (lastTurnReply(messages)?.text ?? "") : message === null ? "" : extractText(message);
 		// Empty error/abort completions still close a tool-bearing turn. Let
 		// lifecycle observers settle their state even without final prose.
 		const stopReason = message === null ? "stop" : (message as { stopReason?: unknown }).stopReason;
@@ -126,7 +120,7 @@ export function createTurnEnd(
 		};
 		// The final call's input includes cache tokens and measures the context
 		// a plan-close continuation would repeat (#431).
-		const contextMessage = message ?? lastAssistantMessage(messages);
+		const contextMessage = assistant;
 		if (contextMessage !== null && "usage" in contextMessage && contextMessage.usage) {
 			const usage = normalizeTokenUsage(contextMessage.usage as unknown as Record<string, unknown>);
 			if (usage.observed) metadata.contextTokens = usage.input + usage.cacheRead + usage.cacheWrite;
@@ -170,14 +164,14 @@ export function createTurnEnd(
 				? [effect.fact]
 				: [],
 		);
-		state.turnSealedCompletion = sealCompletion(
-			state.turnCompletion,
-			[...facts, ...(deps.hostCompletionFacts?.() ?? [])],
-			deps.missingOutputs?.() ?? [],
-		);
-		// `finish` is turn-terminal: a declared turn never continues, and what a nudge would have asked is sealed
-		// as a fact above. An undeclared turn keeps today's continuations.
+		collectAssessment(facts);
 		const declaredTurn = state.turnCompletion !== null;
+		const watched = deps.headless === false;
+		const suppressesDoubtContinuation = (effect: MiddlewareEffect) =>
+			effect.kind === "request_continuation" &&
+			effect.fact !== undefined &&
+			(watched ||
+				(state.finishRoundSpent && !(effect.reserved === "verification" && state.continuation.verificationNudgeSpent)));
 		/** Esc can arrive while a hook is running, after the assistant already reported a normal stop. */
 		const cutShort = (): boolean => {
 			const interrupted = stopReason === "aborted" || state.activeInterruptReason !== null;
@@ -199,7 +193,8 @@ export function createTurnEnd(
 		// footer advisories included, or voices a continuation the turn drops) is sealed, not delivered: the operator
 		// reads the assessment in one footer line and the model is not reminded. A model-only fact is context for the
 		// next turn and still rides its request; a factless advisory the footer already carries stays there.
-		if (declaredTurn) announceAssessment(effects);
+		const watchedDoubt = watched && factsRaiseDoubt(state.turnSealedCompletion?.facts ?? []);
+		if (declaredTurn || watchedDoubt) announceAssessment(effects);
 		let yieldedToFinish: string | null = null;
 		const apply = (effects: ReadonlyArray<MiddlewareEffect>): void => {
 			// A continuation paired with a reminder of the same text is written to the ledger by the reminder alone.
@@ -209,10 +204,14 @@ export function createTurnEnd(
 				),
 			);
 			const voiced = new Set(
-				declaredTurn ? effects.flatMap((effect) => (effect.kind === "request_continuation" ? [effect.message] : [])) : [],
+				effects.flatMap((effect) =>
+					effect.kind === "request_continuation" && (declaredTurn || suppressesDoubtContinuation(effect))
+						? [effect.message]
+						: [],
+				),
 			);
 			const sealedOnly = (effect: MiddlewareEffect): boolean =>
-				declaredTurn &&
+				(declaredTurn || watchedDoubt) &&
 				effect.kind === "inject_reminder" &&
 				effect.audience !== "model" &&
 				effect.severity !== "hard-block" &&
@@ -225,6 +224,7 @@ export function createTurnEnd(
 					(effect) =>
 						effect.kind === "request_continuation" &&
 						effect.message !== STALLED_TURN_REQUEST_CONTINUATION_MESSAGE &&
+						!suppressesDoubtContinuation(effect) &&
 						!sealedOnly(effect) &&
 						turnAllowsContinuation(state.currentTurnConstraints) &&
 						(effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock)),
@@ -245,7 +245,7 @@ export function createTurnEnd(
 					enter(effect, carried);
 					continue;
 				}
-				if (effect.kind === "request_continuation" && declaredTurn) continue;
+				if (effect.kind === "request_continuation" && (declaredTurn || suppressesDoubtContinuation(effect))) continue;
 				// Memory design 4.6 (MD14): on an unattended turn the stalled-turn nudge yields to the turn's pinned `finish`
 				// round, which asks for the typed declaration instead of prose. Its firing rides that round's request. Where no
 				// pinned round can go out (an attended turn, a spent round, locked tools, no `finish`), the nudge stands.
@@ -266,17 +266,17 @@ export function createTurnEnd(
 				if (effect.kind === "request_continuation" && turnAllowsContinuation(state.currentTurnConstraints)) {
 					// A locked request cannot call the tool a nudge asks for: a plan close
 					// here reasoned over that conflict for 131k tokens until max_tokens.
-					if (effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock))
-						enter(
-							effect,
-							applyRequestContinuation(
-								effect.message,
-								effect.note,
-								effect.reserved,
-								paired.has(effect.message),
-								firings.get(effect),
-							),
+					if (effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock)) {
+						const requested = applyRequestContinuation(
+							effect.message,
+							effect.note,
+							effect.reserved,
+							paired.has(effect.message),
+							firings.get(effect),
 						);
+						if (requested && effect.fact && !effect.toolFree) state.finishRoundSpent = true;
+						enter(effect, requested);
+					}
 					continue;
 				}
 				if (effect.kind === "notify_operator") notifyOperator(effect.message, effect.key);

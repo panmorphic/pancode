@@ -4,7 +4,7 @@ name: Documenter
 description: Writes docs and examples from source. No shell; verification uses declared checks.
 tools:
   required: [read, {anyOf: [write, edit]}]
-  optional: [grep, find, ls, git, verify, code_nav, context, ledger, limitation]
+  optional: [grep, find, ls, git, verify, code_nav, context, ledger, tasks]
 skills: []
 audience: base
 category: implement

@@ -95,12 +95,12 @@ export function taskBoardPlacement(input: MiddlewareHookInput): "direct" | "gate
 export function taskBoardSteps(placement: "direct" | "gateway"): string {
 	const plan =
 		placement === "gateway"
-			? 'gateway(op="call", capability="tasks", args={action:"plan", title:"<board>", tasks:["<step>"]}); use that route for every board action'
-			: 'tasks action="plan" with a title and checkable steps';
+			? 'gateway(op="call", capability="tasks", args={ops:[{op:"plan", title:"<board>", tasks:["<step>"]}, {op:"start", id:"t1"}]}); use that route for every board action'
+			: 'tasks ops=[{op:"plan", title:"<board>", tasks:["<step>"]}, {op:"start", id:"t1"}]';
 	return (
 		`Before work, reuse the current task board; if none exists, call ${plan}. ` +
-		'Use action="start" before work, then action="done" as soon as you check the result, with id and note naming what you observed and any failed or unrun checks. ' +
-		"At most one done per model response. Read the returned board: add newly needed authorized steps and drop moot ones."
+		'Use op="start" before work, then op="done" as soon as you check the result, with id and note naming what you observed and any failed or unrun checks (done starts the next pending row unless the call starts another). ' +
+		"Read the returned board: add newly needed authorized steps and drop moot ones."
 	);
 }
 

@@ -563,8 +563,8 @@ async function runWikiDispatch(input: {
 			denyTools: repair
 				? ALL_TOOL_NAMES.filter((tool) => tool !== ToolNames.Read && tool !== ToolNames.Grep && tool !== ToolNames.Edit)
 				: input.planner
-					? [ToolNames.Git, ToolNames.Limitation, ToolNames.Grep, ToolNames.Find, ToolNames.Ls, ToolNames.CodeNav]
-					: [ToolNames.Git, ToolNames.Limitation],
+					? [ToolNames.Git, ToolNames.Tasks, ToolNames.Grep, ToolNames.Find, ToolNames.Ls, ToolNames.CodeNav]
+					: [ToolNames.Git, ToolNames.Tasks],
 			...(repair ? { budget: { toolCalls: 10 } } : input.planner ? { budget: { toolCalls: 2 } } : {}),
 			// Only an explicit caller deadline constrains admission; recipe estimates
 			// must not become assignment deadlines or restart for each page.

@@ -21,7 +21,12 @@ import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
-import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
+import {
+	settledTaskLimits,
+	settledVerifyCall,
+	taskLimitOps,
+	verifyCallStart,
+} from "../../domains/dispatch/run-findings.js";
 import { recordToolFinish, resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
 import type { SafetyBlockedAttempt } from "../../domains/dispatch/types.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
@@ -188,14 +193,20 @@ function eventCallFact(event: ChatLoopEvent): CallFact | undefined {
 
 export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgentResult): HeadlessMainAgentResult {
 	if (event.type === "tool_execution_end") {
-		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
-		const terminate = result?.terminate === true && callFactRowState(eventCallFact(event)) === "ran";
+		const result = event.result as { terminate?: boolean; details?: unknown } | undefined;
+		const ran = callFactRowState(eventCallFact(event)) === "ran";
+		const terminate = result?.terminate === true && ran;
 		const completion = terminate ? completionOfToolResult(event.toolName, event.result) : null;
-		return {
+		const next = {
 			...current,
 			...(completion !== null ? { completion } : {}),
 			sawTerminatingToolResult: terminate,
 		};
+		// A refused `finish` call (for instance when a sibling `tasks` call failed) stamped its assistant message
+		// `pancodeFinishRefused`; recompute the turn answer so its rejected reply never leaks into stdout or run_end.
+		return !ran && effectiveToolCall(event.toolName, undefined, result?.details).toolName === ToolNames.Finish
+			? withAnswerEntries(next, next.answerEntries)
+			: next;
 	}
 	if (event.type === "notice") {
 		if (event.surface !== "transcript") return current;
@@ -294,12 +305,6 @@ export function recordRunEffect(recorder: RunEffectsRecorder, event: ChatLoopEve
 	recordToolExecutionEffects(recorder, event);
 }
 
-/** The typed reason a `limitation` result recorded in its details, or undefined when it carries none. */
-function recordedLimitationReason(result: unknown): unknown {
-	const details = (result as { details?: { limitation?: { reason?: unknown } } } | null | undefined)?.details;
-	return details?.limitation?.reason;
-}
-
 /**
  * A provider wait as its stderr line, or null for one too short to tell. Every output format gets it: `json` writes
  * nothing to stdout until the run ends, so an hour's wait there read as a hang. A stall is told however short the wait
@@ -328,6 +333,7 @@ export function recordToolEnd(
 			reads: callRepeatsAsRead(event.toolName, event.args, () => undefined),
 			mayChange: isMutatingToolCall(event.toolName, event.args, declaredReadOnly),
 			...(plan.length > 0 ? { planStepIds: plan.map((step) => step.id) } : {}),
+			...(call.toolName === ToolNames.Tasks ? { limits: taskLimitOps(call.args) } : {}),
 		});
 		if (call.toolName === ToolNames.Verify) stats.pendingVerifyCalls.set(event.toolCallId, verifyCallStart(call.args));
 		return;
@@ -380,8 +386,11 @@ export function recordToolEnd(
 			notExecuted: state === "withheld" ? resultNotExecuted(event.result) : undefined,
 			unresolved: state === "still_running",
 		});
-		if (tool === ToolNames.Limitation && state === "ran" && recordedLimitationReason(event.result) !== "no-runner")
-			stats.incompleteLimitations += 1;
+		if (tool === ToolNames.Tasks && state === "ran" && (event as { unresolved?: unknown }).unresolved !== true) {
+			for (const limit of settledTaskLimits(pending?.limits ?? [], event.result)) {
+				if (limit.reason !== "no-runner") stats.incompleteLimitations += 1;
+			}
+		}
 	}
 	if (tool === ToolNames.Verify) {
 		const verifyOutcome = eventFact?.delivery !== "ran" ? (blocked ? "blocked" : "unresolved") : (outcome ?? null);

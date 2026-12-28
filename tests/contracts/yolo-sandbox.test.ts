@@ -3031,7 +3031,7 @@ function finishGateTurn(
 		runtimeResolution: {},
 		agent: {
 			state: {
-				tools: (options.tools ?? [ToolNames.Bash, ToolNames.Limitation]).map((name) => ({ name })),
+				tools: (options.tools ?? [ToolNames.Bash, ToolNames.Tasks]).map((name) => ({ name })),
 				messages: [],
 			},
 		},
