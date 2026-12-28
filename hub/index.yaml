@@ -392,9 +392,9 @@ entries:
       - add an extension hook
       - create an extension workspace
       - debug extension reload
-    version: 0.1.17
+    version: 0.1.18
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: f0580cf235cc58dd59e4be8f6bfb863af93de5d662f3311db96bc4318696a9f4
+    sha256: 8f9c8c223d11eb4f4990ec8805ac53aecdd1fb8350b46b53687714224deea547
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -1396,9 +1396,9 @@ entries:
       - lead a multi-lane effort
       - coordinate peer sessions in worktrees
       - orchestrate implement and review lanes
-    version: 0.1.4
+    version: 0.1.5
     sourceUrl: packs/skills/workflow/team-lead
-    sha256: c3e6ec09f83818e1b536249f84d87c45fee8cde72a137f27562bb6a8cfd762c1
+    sha256: 2194d1da255f97b38c132455cb0b13c6b7d10663d8a18c9b5baee304fc2b3ca7
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:

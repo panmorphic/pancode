@@ -98,7 +98,7 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	// Appends one decision-board entry to the session ledger; sequential so two decisions never race supersede lookup.
 	[ToolNames.Decide]: row("orchestrate", "read", "sequential", "direct", "every"),
 	// Queries the bound decision model with text and redacted heads and changes nothing; independent and bounded.
-	[ToolNames.Consult]: row("orchestrate", "read", "parallel", "direct", "orchestrator"),
+	[ToolNames.Consult]: row("orchestrate", "read", "parallel", "gateway", "orchestrator"),
 	// Writes one unverified note to PanCode's own memory store and no workspace file; sequential for store lock order.
 	[ToolNames.MemoryNote]: row("orchestrate", "read", "sequential", "direct", "orchestrator"),
 	// Bound only when the session configures a separate image model.

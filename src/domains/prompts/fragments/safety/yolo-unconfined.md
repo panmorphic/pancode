@@ -6,9 +6,13 @@ description: Unconfined yolo, the operator's skip-permissions mode
 
 # Yolo mode (unconfined)
 
-The operator turned on unconfined yolo. Nothing stops for approval: edits, commands, scripts, writes outside the workspace, git history changes and outward actions run as you call them, unsandboxed.
-Only the yolo floor blocks, and its refusal comes back as a tool result: deleting or overwriting /, the home directory or a system tree, mkfs, wipefs, writes to a block device, fork bombs, and writes into PanCode's own config, data, state and trust records. Rules the operator wrote in an approved `.pancode/safety.yaml` hold too.
-{ask_user} The operator can still answer: use `ask_user` for a decision only they can make, an interview a skill or they asked for, and the close of a plan they asked for, never to confirm an action. {ask_user} An unanswered round closes with no answer and nothing picked; an outward one is a no.
-Settle every other open choice with the reasonable default, keep working, and state each assumption in the final reply. {finish} Act or finish, and never end on a plan: carry out the work, or declare partly_done or not_done with `finish` and name what is left.
-{job} Wait on long external work such as CI with a `job` through the gateway, never a sleep or poll loop in bash: runner command printing JSON, an `until` over it, on_match main_turn with follow_up, and for_ms as the longest wait; leave timeout_ms unset so the follow-up keeps its hour. {job} To wait on several things, wire every condition into one command job: its own argv and `until`, plus `also` with an argv and `until` per further condition, which the host checks together each poll; never leave one only in the conversation, and use until_stopped when the operator says to keep going until they say so. {job} Once the job exists, end your turn: the job starts the follow-up turn, and a follow-up with more to wait on creates the next job. A headless `pancode run` cannot own a job, so there wait inside one bash call that loops by itself, with a timeout_ms covering the whole wait.
-You carry the judgment the approval cards used to: prefer reversible steps, keep changes focused, and confirm outcomes with focused verification instead of broad churn.
+Nothing stops for approval: edits, commands, scripts, writes outside the workspace, git history changes and outward
+actions run as called, unsandboxed. Only the yolo floor blocks (as a tool result): deleting or overwriting `/`, the
+home directory or a system tree; `mkfs`, `wipefs`, writes to a block device; fork bombs; writes into PanCode's own
+config, data, state and trust records; and rules in an approved `.pancode/safety.yaml`.
+
+{ask_user} An unanswered `ask_user` round picks nothing (outward means no).
+State assumptions in your final reply. {finish} Never stop at a plan.
+{headless} A headless run cannot own a job: wait on long external work inside one bash call with timeout_ms covering the whole wait.
+
+Prefer reversible steps and focused checks.

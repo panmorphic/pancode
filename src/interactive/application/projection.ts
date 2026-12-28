@@ -16,6 +16,7 @@ import { isArcadeTrigger } from "../../domains/session/easter-eggs.js";
 import { filterEntriesToActivePath, type SessionEntry } from "../../domains/session/index.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
+import { readAwaySummary, renderAwayBlock } from "../away-summary.js";
 import { appendNotice } from "../command-output.js";
 import { dockTop } from "../dock.js";
 import { expandInteractiveSubmitAsync, type InteractiveSubmitExpansion } from "../interactive-deps.js";
@@ -123,6 +124,8 @@ export function createAppProjection(scope: ApplicationScope) {
 	const { operatorExtensions, turnObservations, devSession } = scope.appExtensions;
 	/** Whether a run is live: only a steer it delivers between `agent_start` and `agent_end` is a committed turn. */
 	let inRun = false;
+	/** Last operator turn id checked for an away summary, so retries never duplicate the block. */
+	let lastAwayTurnId: string | null = null;
 	/** Active turn metadata for `#55` next-prompt suggestions. */
 	let activeSuggestionTurn: { turnId: string | null; synthetic: boolean; aborted: boolean } | null = null;
 	/** Monotonic generation invalidating deferred `#55` suggestion triggers across new turns, aborts, session changes, and dispose. */
@@ -133,6 +136,7 @@ export function createAppProjection(scope: ApplicationScope) {
 	const stopSuggestionSessionWatchers = (["session.reattached", "session.parked", "session.turn_switched"] as const)
 		.map((channel) =>
 			deps.bus?.subscribe?.(channel, () => {
+				lastAwayTurnId = null;
 				activeSuggestionTurn = null;
 				invalidatePendingSuggestionSettle();
 			}),
@@ -161,6 +165,21 @@ export function createAppProjection(scope: ApplicationScope) {
 			scope.suggestionController?.onTurnStart();
 			if (start.synthetic !== true) {
 				sessionTranscript.recordCommittedTurn(turnId ?? undefined);
+				if (turnId !== null && turnId !== lastAwayTurnId) {
+					lastAwayTurnId = turnId;
+					const sessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? null;
+					if (sessionId !== null) {
+						try {
+							const summary = readAwaySummary(sessionTranscript.readStructuredEntries(sessionId), turnId);
+							if (summary !== null) {
+								const cwd = deps.session?.current()?.cwd ?? process.cwd();
+								chatRenderer.mutate(() => chatPanel.appendReplayBlock((width) => renderAwayBlock(summary, width, cwd)));
+							}
+						} catch {
+							// Best effort: an unreadable ledger must never block the live turn.
+						}
+					}
+				}
 			}
 			sessionTranscript.refreshTurnCount();
 		} else if (event.type === "queued_user_turn") {
@@ -179,6 +198,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		notify,
 		statusController,
 		presentation,
+		chatPanel,
 		chatRenderer,
 		followUpQueuePanel,
 		agentProgress,
