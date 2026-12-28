@@ -115,7 +115,10 @@ export function describedGatewaySpec(
 	if (actions) {
 		const base = authority.indexOf(autonomyNote(spec.baseActionClass));
 		const summary = Object.entries(actions)
-			.map(([a, p]) => `${a}=${p.actionClass}/${p.executionMode}${p.readOnlyAdmitted ? "(read-only ok)" : ""}`)
+			.map(([a, entry]) => {
+				const p = typeof entry === "function" ? entry({}) : entry;
+				return `${a}=${p.actionClass}/${p.executionMode}${p.readOnlyAdmitted ? "(read-only ok)" : typeof entry === "function" ? "(target-scoped)" : ""}`;
+			})
 			.join(", ");
 		authority.splice(base < 0 ? authority.length : base, base < 0 ? 0 : 1, `Per action: ${summary}.`);
 	}

@@ -933,7 +933,7 @@ function resolveTarget(raw: string, deps: MonitorToolDeps, sessionId: string | u
 	}
 	if (raw.startsWith(BACKGROUND_SHELL_PREFIX)) return { kind: "shell", id: raw };
 	if (raw.startsWith("job:")) return { kind: "job", id: raw.slice(4).trim() };
-	if (raw.startsWith("job-") || deps.jobs?.status(raw) != null) return { kind: "job", id: raw };
+	if (raw.startsWith("job-")) return { kind: "job", id: raw };
 	if (raw === "creator" || raw.startsWith("session:")) return { kind: "peer", address: raw };
 	if (raw.startsWith("task:")) return { kind: "peer-task", taskId: raw.slice(5).trim() };
 	if (isFleetRootId(raw)) return { kind: "fleet", rootId: raw };
@@ -1016,6 +1016,7 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 	return {
 		...monitorToolSurface,
 		async run(args, options): Promise<ToolResult> {
+			if (args.mode !== undefined) return err("use action, not mode");
 			const rawTargets = Array.isArray(args.target)
 				? args.target.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((s) => s.trim())
 				: null;

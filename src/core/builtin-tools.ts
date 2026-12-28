@@ -22,25 +22,48 @@ export interface BuiltinActionPolicy {
 	mutates?: false;
 }
 
+type BuiltinActionEntry = BuiltinActionPolicy | ((args: Record<string, unknown>) => BuiltinActionPolicy);
+
 interface BuiltinToolRow {
 	plane: ToolPlane;
 	actionClass: "read" | "write" | "execute" | "dispatch";
 	executionMode: "sequential" | "parallel";
 	placement: "direct" | "gateway";
 	host: ToolHost;
-	actions?: Readonly<Record<string, BuiltinActionPolicy>>;
+	actions?: Readonly<Record<string, BuiltinActionEntry>>;
 }
 
 const READ_P: BuiltinActionPolicy = { actionClass: "read", executionMode: "parallel" };
 const DISPATCH_S: BuiltinActionPolicy = { actionClass: "dispatch", executionMode: "sequential" };
-const CANCEL_S: BuiltinActionPolicy = {
+const EXECUTE_S: BuiltinActionPolicy = { actionClass: "execute", executionMode: "sequential" };
+const CANCEL_RUN_S: BuiltinActionPolicy = {
 	actionClass: "dispatch",
 	executionMode: "sequential",
 	readOnlyAdmitted: true,
 	mutates: false,
 };
 
-export const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
+function monitorCancelPolicy(args: Record<string, unknown>): BuiltinActionPolicy {
+	const raw = args.target;
+	if (typeof raw !== "string") {
+		if (raw !== undefined) return EXECUTE_S;
+		return typeof args.batch_id === "string" && args.batch_id.trim().startsWith("sh-") ? EXECUTE_S : DISPATCH_S;
+	}
+	const t = raw.trim();
+	if (
+		!t ||
+		t.startsWith("job-") ||
+		t.startsWith("job:") ||
+		t === "creator" ||
+		t.startsWith("session:") ||
+		t.startsWith("task:")
+	)
+		return DISPATCH_S;
+	if (t.startsWith("sh-")) return EXECUTE_S;
+	return CANCEL_RUN_S;
+}
+
+export const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionEntry>> = {
 	list: READ_P,
 	status: READ_P,
 	peek: READ_P,
@@ -50,14 +73,14 @@ export const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>
 	wait: READ_P,
 	collect: READ_P,
 	guide: DISPATCH_S,
-	cancel: CANCEL_S,
+	cancel: monitorCancelPolicy,
 	approve: DISPATCH_S,
 	deny: DISPATCH_S,
 };
-export const GRAPH_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
+export const GRAPH_ACTION_POLICY: Readonly<Record<string, BuiltinActionEntry>> = {
 	revise: DISPATCH_S,
 	rewire: DISPATCH_S,
-	cancel: CANCEL_S,
+	cancel: CANCEL_RUN_S,
 	admit_proposal: DISPATCH_S,
 	refuse_proposal: DISPATCH_S,
 };
@@ -68,7 +91,7 @@ const row = (
 	executionMode: BuiltinToolRow["executionMode"],
 	placement: BuiltinToolRow["placement"],
 	host: ToolHost,
-	actions?: Readonly<Record<string, BuiltinActionPolicy>>,
+	actions?: Readonly<Record<string, BuiltinActionEntry>>,
 ): BuiltinToolRow => ({ plane, actionClass, executionMode, placement, host, ...(actions ? { actions } : {}) });
 
 /**
@@ -163,14 +186,20 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 export function builtinActionPolicy(tool: string, args?: unknown): BuiltinActionPolicy | null {
 	if (!Object.hasOwn(BUILTIN_TOOLS, tool)) return null;
 	const entry = BUILTIN_TOOLS[tool as BuiltinToolName];
-	const raw =
-		entry.actions && args && typeof args === "object" && !Array.isArray(args)
-			? (args as Record<string, unknown>).action
-			: undefined;
-	if (raw !== undefined) {
-		if (typeof raw === "string" && entry.actions && Object.hasOwn(entry.actions, raw))
-			return entry.actions[raw] as BuiltinActionPolicy;
-		return DISPATCH_S;
+	if (entry.actions && args && typeof args === "object" && !Array.isArray(args)) {
+		const rec = args as Record<string, unknown>;
+		const fromAction = rec.action !== undefined;
+		const raw = fromAction ? rec.action : rec.mode;
+		if (raw !== undefined) {
+			if (typeof raw === "string" && Object.hasOwn(entry.actions, raw)) {
+				const found = entry.actions[raw] as BuiltinActionEntry;
+				const resolved = typeof found === "function" ? found(rec) : found;
+				return fromAction || resolved.actionClass === "read"
+					? resolved
+					: { actionClass: resolved.actionClass, executionMode: resolved.executionMode };
+			}
+			return tool === ToolNames.Monitor && monitorCancelPolicy(rec).actionClass === "execute" ? EXECUTE_S : DISPATCH_S;
+		}
 	}
 	return { actionClass: entry.actionClass, executionMode: entry.executionMode };
 }
