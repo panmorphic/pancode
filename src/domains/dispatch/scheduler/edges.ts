@@ -45,7 +45,7 @@ export function dependencyBlocks(run: SchedulerRun, dependency: string, dependen
 	if (result === undefined) return true;
 	if (!result.integrityValid) return true;
 	if (result.succeeded) return false;
-	return !(source?.kind === "code" && plan.onFailure === "continue");
+	return !((source?.kind === "code" || plan.topology === "council") && plan.onFailure === "continue");
 }
 
 /**

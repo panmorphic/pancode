@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { ownerState } from "../core/process-identity.js";
+import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { foldLedger, readLedgerSource } from "../domains/agentives/index.js";
+import { type CollectiveView, foldLedger, readLedgerSource } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
@@ -33,17 +34,18 @@ import {
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { ABANDONED_RUN_DETAIL } from "../domains/dispatch/run-result-facts.js";
-import type { RunGateSubjectRef, RunResult } from "../domains/dispatch/types.js";
+import type { RunEnvelope, RunGateSubjectRef, RunResult } from "../domains/dispatch/types.js";
 import {
 	competeCandidateTag,
 	parseCompeteBranch,
 	settleRecoveredCompeteDecision,
 } from "../domains/dispatch/worktree/compete-worktrees.js";
 import { protectedPathsChangedByWorktreeBranch } from "../domains/dispatch/worktree/worktree-branch-diff.js";
-import { readVerifiedRun } from "../domains/telemetry/index.js";
+import { readSettledRun, readVerifiedRun } from "../domains/telemetry/index.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import type { EventSummary } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
+import { runResultPath } from "./worker-evidence.js";
 
 /** The recipe facts a gate builder's role is resolved from (DESIGN 4.2). */
 export function dispatchRoleFacts(
@@ -442,54 +444,74 @@ export function pipelineFailureReason(receipt: Pick<GateRunFacts, "exitCode" | "
 	return `exit=${receipt.exitCode}`;
 }
 
-/** Re-admitting the same review after startup recovery continues only its dead owner's interrupted collective. */
-export function recoverReview(deps: DispatchToolDeps, ledger: string, prefix: string) {
+export type VerifiedGateRun = NonNullable<ReturnType<typeof readVerifiedGateRun>>;
+
+export function gateResultPath(run: RunResult | VerifiedGateRun): string {
+	if (!("row" in run)) return runResultPath(run);
+	const dir = telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), run.runId));
+	return join(dir, `${run.record.settled.result.id}.json`);
+}
+
+/** Re-admit only the dead owner's interrupted collective, from sealed evidence. */
+export function recoverGate(
+	deps: DispatchToolDeps,
+	ledger: string,
+	prefix: string,
+	label: string,
+	stepIdOf: (receipt: VerifiedGateRun, runs: ReadonlyMap<string, VerifiedGateRun>) => string | null,
+	opts?: {
+		closed?: (view: CollectiveView, group: string, last: RunEnvelope) => boolean;
+		keepFailed?: (receipt: VerifiedGateRun) => boolean;
+	},
+) {
 	const source = readLedgerSource(ledger);
-	if ("damage" in source && source.damage) throw new Error(`review recovery: damaged ledger ${ledger}`);
+	if ("damage" in source && source.damage) throw new Error(`${label} recovery: damaged ledger ${ledger}`);
 	const view = foldLedger(source.entries)
 		.collectives.reverse()
 		.find((v) => v.policy.origin.startsWith(prefix));
-	const last = view?.attempts.filter((a) => a.run).at(-1)?.run ?? view?.policy.resumes?.replayed.at(-1)?.run;
-	if (!view || !last) return;
+	if (!view) return;
+	// A kill can leave the last join durable before its run row. It is not evidence of a completed seat.
+	const joined = view.attempts.filter(
+		({ run, end }) =>
+			run && (label !== "council" || end || deps.dispatch.getRun(run) || readSettledRun(pancodeStateDir(), run)),
+	);
+	const last = joined.at(-1)?.run ?? view.policy.resumes?.replayed.at(-1)?.run;
+	if (!last) return;
 	const row = deps.dispatch.getRun(last);
+	if (!row && label === "council" && !view.close) throw new Error(`council recovery: cannot verify ${last}`);
 	if (!row?.owner || ownerState(row.owner) !== "gone") return;
-	if (view.close && (view.close.outcome === "canceled" || view.verdicts.at(-1)?.cycle === row.gate?.cycle)) return;
 	const group = view.policy.origin.slice(prefix.length);
+	if (view.close?.outcome === "canceled" || opts?.closed?.(view, group, row)) return;
 	const owner = dispatchOwnership(dispatchOwnerOf(deps.dispatch));
-	const decisions = readGateDecisionArtifacts(group);
-	if (view.verdicts.some((v) => !decisions.some((d) => d.artifact.id === v.decision)))
-		throw new Error(`review recovery: missing decision for ${group}`);
-	const runs = new Map<string, NonNullable<ReturnType<typeof readVerifiedGateRun>>>();
+	const runs = new Map<string, VerifiedGateRun>();
+	const byRunId = new Map<string, VerifiedGateRun>();
 	const replayed = new Map<string, ExecutionStepResult>();
-	const attempts = [
-		...(view.policy.resumes?.replayed ?? []).map(({ run }) => ({ run, end: undefined })),
-		...view.attempts,
-	];
+	const attempts = [...(view.policy.resumes?.replayed ?? []).map(({ run }) => ({ run, end: undefined })), ...joined];
 	for (const { run, end } of attempts) {
 		if (!run) continue;
 		const receipt = readVerifiedGateRun(deps, run, end?.settlement);
 		const gate = receipt?.row.gate;
 		if (!receipt || !gate || gate.group !== group || !owner.ownsRun(receipt.row) || !owner.inProject(receipt.row.cwd))
-			throw new Error(`review recovery: cannot verify ${run} in ${group}`);
+			throw new Error(`${label} recovery: cannot verify ${run} in ${group}`);
 		const succeeded = !isPipelineStepFailure(receipt);
-		if (!succeeded && !decisions.some(({ artifact }) => artifact.decider?.runId === run)) {
-			if (receipt.row.outcomeDetail === ABANDONED_RUN_DETAIL || run !== last) continue;
-			throw new Error(`review recovery: ${run} ended without a decision`);
+		if (!succeeded) {
+			if (receipt.row.outcomeDetail === ABANDONED_RUN_DETAIL) continue;
+			if (opts?.keepFailed && !opts.keepFailed(receipt)) {
+				if (run !== last) continue;
+				throw new Error(`${label} recovery: ${run} ended without a decision`);
+			}
 		}
-		const stepId = `${gate.role}-${gate.cycle}`;
+		const stepId = stepIdOf(receipt, runs);
 		const { result, settled } = receipt.record;
-		const expected = `${runs.size % 2 ? "reviewer" : "builder"}-${Math.floor(runs.size / 2) + 1}`;
-		if (stepId !== expected || (succeeded && result?.state !== "resolved"))
-			throw new Error(`review recovery: invalid result for ${run}`);
-		const predecessor = [...runs.values()].at(-1);
-		if (
-			succeeded &&
-			predecessor &&
-			(gate.subjects?.[0]?.runId !== predecessor.runId ||
-				!settled.hashes.some((h) => h.field === "gate.subjects[0].digest" && h.hash === predecessor.digest))
-		)
-			throw new Error(`review recovery: broken evidence link at ${run}`);
+		if (stepId === null || (succeeded && result?.state !== "resolved"))
+			throw new Error(`${label} recovery: invalid result for ${run}`);
+		for (const [i, subject] of (gate.subjects ?? []).entries()) {
+			const prev = byRunId.get(subject.runId);
+			if (!prev || !settled.hashes.some((h) => h.field === `gate.subjects[${i}].digest` && h.hash === prev.digest))
+				throw new Error(`${label} recovery: broken evidence link at ${run}`);
+		}
 		runs.set(stepId, receipt);
+		byRunId.set(receipt.runId, receipt);
 		const output = result?.state === "resolved" ? (result.value.output?.text ?? "") : "";
 		replayed.set(stepId, {
 			stepId,
@@ -501,9 +523,42 @@ export function recoverReview(deps: DispatchToolDeps, ledger: string, prefix: st
 			integrityValid: true,
 		});
 	}
+	return { group, view, runs, replayed, resumedFrom: `${ledger}/${view.id}` };
+}
+
+/** Re-admitting the same review after startup recovery continues only its dead owner's interrupted collective. */
+export function recoverReview(deps: DispatchToolDeps, ledger: string, prefix: string) {
+	let decisions: ReturnType<typeof readGateDecisionArtifacts> = [];
+	const recovered = recoverGate(
+		deps,
+		ledger,
+		prefix,
+		"review",
+		(receipt, runs) => {
+			const gate = receipt.row.gate;
+			const stepId = gate ? `${gate.role}-${gate.cycle}` : null;
+			const expected = `${runs.size % 2 ? "reviewer" : "builder"}-${Math.floor(runs.size / 2) + 1}`;
+			if (stepId !== expected) return null;
+			const prev = [...runs.values()].at(-1);
+			if (!isPipelineStepFailure(receipt) && prev && gate?.subjects?.[0]?.runId !== prev.runId)
+				throw new Error(`review recovery: broken evidence link at ${receipt.runId}`);
+			return stepId;
+		},
+		{
+			closed: (view, group, row) => {
+				if (view.close && view.verdicts.at(-1)?.cycle === row.gate?.cycle) return true;
+				decisions = readGateDecisionArtifacts(group);
+				if (view.verdicts.some((v) => !decisions.some((d) => d.artifact.id === v.decision)))
+					throw new Error(`review recovery: missing decision for ${group}`);
+				return false;
+			},
+			keepFailed: (receipt) => decisions.some(({ artifact }) => artifact.decider?.runId === receipt.runId),
+		},
+	);
+	if (!recovered) return;
 	for (const { artifact: d } of decisions) {
-		const builder = runs.get(`builder-${d.cycle}`);
-		const reviewer = runs.get(`reviewer-${d.cycle}`);
+		const builder = recovered.runs.get(`builder-${d.cycle}`);
+		const reviewer = recovered.runs.get(`reviewer-${d.cycle}`);
 		if (
 			!builder ||
 			!reviewer ||
@@ -514,5 +569,5 @@ export function recoverReview(deps: DispatchToolDeps, ledger: string, prefix: st
 		)
 			throw new Error(`review recovery: inconsistent decision ${d.id}`);
 	}
-	return { group, runs, decisions, replayed, resumedFrom: `${ledger}/${view.id}` };
+	return { ...recovered, decisions };
 }

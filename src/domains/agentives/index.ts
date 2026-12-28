@@ -10,7 +10,6 @@ export type {
 	ContestSettings,
 	ContestStop,
 	ContestView,
-	CouncilBoard,
 } from "./contests.js";
 export {
 	awaitsVote,
@@ -23,7 +22,6 @@ export {
 	ledgerOutcomeOf,
 	normalizeLedgerId,
 	openContestBoard,
-	openCouncilBoard,
 	readContest,
 	readContests,
 	renderCollectiveBoard,

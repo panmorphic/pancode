@@ -417,13 +417,14 @@ async function openPlanLedger(
 		step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id),
 	);
 	if (steps.length === 0) return undefined;
-	const board = forcePeerBoard === true || hasConcurrentAgentSteps(plan, agentSteps);
+	const council = plan.topology === "council";
+	const board = !council && (forcePeerBoard === true || hasConcurrentAgentSteps(plan, agentSteps));
 	const index = new Map(steps.map((step, at) => [step.id, at]));
 	const input = {
 		ledger: ledgerId ?? `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`,
 		origin: ledgerOrigin ?? `plan ${plan.hash.slice(0, 12)}`,
 		plan: plan.hash,
-		...(plan.writers === undefined ? {} : { writers: plan.writers }),
+		...(council ? { writers: 0 } : plan.writers === undefined ? {} : { writers: plan.writers }),
 		...(ledgerEnvelope === undefined ? {} : { envelope: ledgerEnvelope }),
 		...(ledgerIsolation === undefined ? {} : { isolation: ledgerIsolation }),
 		...(fleetRoot === undefined ? {} : { root: fleetRoot.id }),
@@ -459,9 +460,9 @@ async function openPlanLedger(
 		const opened = await openCollective({
 			...input,
 			policy: {
-				form: board ? "peers" : "serialized",
-				audience: "all",
-				carry: board || plan.edgePolicy === "sequential" ? "none" : "output",
+				form: board || council ? "peers" : "serialized",
+				audience: council ? "round" : "all",
+				carry: council ? "output" : board || plan.edgePolicy === "sequential" ? "none" : "output",
 				failure: plan.edgePolicy === "pipeline" || plan.topology === "review" ? "halt-on-quality" : plan.onFailure,
 				settle: { kind: "all" },
 				workers: Math.max(1, plan.maxWorkers),

@@ -136,6 +136,20 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 		if (rawAdd.length === 0 && rawRevise.length === 0 && rawRewire.length === 0 && rawCancel.length === 0) {
 			return { ok: false, reason: "graph edit must include at least one add, revise, rewire, or cancel operation" };
 		}
+		if (
+			livePlan.topology === "council" &&
+			(rawAdd.length > 0 ||
+				rawRewire.length > 0 ||
+				rawRevise.some(
+					(change) =>
+						change.writes !== undefined ||
+						change.dependencies !== undefined ||
+						change.checks !== undefined ||
+						change.task === undefined,
+				))
+		) {
+			return { ok: false, reason: "a council takes only revised text and cancels" };
+		}
 
 		// Resolve all step ids and ledger task ids up front.
 		const resolvedCancel: Array<{ stepId: string; taskId: string }> = [];
@@ -192,6 +206,9 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			}
 			const onRunning = change.onRunning ?? "refuse";
 			const started = ctx.running.has(stepId) || taskView.state === "running" || taskView.state === "assigned";
+			if (livePlan.topology === "council" && started) {
+				return { ok: false, reason: "a council takes only revised text and cancels" };
+			}
 			if (livePlan.topology === "review" && existingStep.loop?.role === "check") {
 				if (change.writes?.length) return { ok: false, reason: "a reviewer must remain read-only" };
 				if (started && onRunning === "restart")

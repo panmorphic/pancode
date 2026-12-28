@@ -6,14 +6,20 @@
  * Lifted from createDispatchBundle; the bundle passes its ledger, bus and reproducibility collector.
  */
 import type { DomainContext } from "../../core/domain-loader.js";
+import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { type TelemetryContext, type WorkerTelemetryContext, workerAgent } from "../../core/telemetry/context.js";
 import type { DispatchRunIdentity } from "../../core/telemetry/live-events.js";
 import { noCallRunUsageFacts, spendSumsOf } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
+import { COUNCIL_SEAT_NOT_RUN_WORDS, type CouncilReport, isCouncilSeatNotRun } from "../agents/index.js";
+import { type BriefingNotice, type BriefingPart, type BuiltBriefing, buildBriefing } from "../context/index.js";
 import { telemetryRunDirectory } from "../telemetry/index.js";
+import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { type DispatchIntent, declaredScopeIntent, narrowDispatchIntentToReadOnly } from "./intent.js";
+import { resolveDispatchPathScope } from "./path-scope.js";
 import type { collectReproducibilityMetadata } from "./reproducibility.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import { createRunResultQuality } from "./run-findings.js";
@@ -200,4 +206,143 @@ export async function sealCouncilSynthesis(
 		});
 		throw error;
 	}
+}
+
+export const COUNCIL_BRIEFING_MAX_BYTES = 8 * 1024;
+const COUNCIL_FRAMING =
+	"[council] You are advising a council read-only: read and search the code, then answer the question. Do not edit files, run builds or commit; no write tool is available in this seat.";
+const COUNCIL_PROSE = "Your recipe's own result shape does not apply to this run: reply in plain prose, never JSON.";
+const clipNotice: BriefingNotice = (o, t) => `\n[pancode: ${o} of ${t} bytes omitted from this excerpt]\n`;
+
+export function councilScopeIntent(base: DispatchRequest): DispatchIntent {
+	if (base.intent) return narrowDispatchIntentToReadOnly(base.intent);
+	const declared = declaredScopeIntent({ relevantPaths: resolveDispatchPathScope(base).workingContextPaths });
+	if (declared.ok) return declared.intent;
+	const empty = declaredScopeIntent({});
+	if (!empty.ok) throw new Error(`dispatch: council scope: ${empty.message}`);
+	return empty.intent;
+}
+
+function councilJsonField(text: string, key: "verdict" | "text"): string | undefined {
+	const p = parseJsonObjectPayload(text);
+	const v = p.ok && typeof p.value[key] === "string" ? p.value[key].trim() : "";
+	return v || undefined;
+}
+
+interface CouncilSeat {
+	label: string;
+	round: number;
+	down: string | undefined;
+	answer:
+		| { runId: string; text: string; failure: string | null; detail: string | null | undefined; path: string | null }
+		| undefined;
+}
+
+export function buildCouncilSeatBriefing(
+	judge: boolean,
+	synthesis: "none" | "judge" | "vote",
+	originalBriefing: string | undefined,
+	peers: readonly CouncilSeat[],
+): BuiltBriefing {
+	const parts: BriefingPart[] = judge
+		? []
+		: [{ kind: "framing", lead: synthesis === "vote" ? COUNCIL_FRAMING : `${COUNCIL_FRAMING} ${COUNCIL_PROSE}` }];
+	if (!judge && originalBriefing !== undefined)
+		parts.push({ kind: "task", lead: peers.length ? "[original briefing] " : "", body: originalBriefing });
+	for (const { label, answer: ev, down } of peers) {
+		const lead = `[${label}] failed${judge ? "; no final answer" : " in prior round; no answer"} contributed.`;
+		if (!ev) {
+			const body = down ?? (judge ? "seat not run" : undefined);
+			parts.push(body === undefined ? { kind: "evidence", lead } : { kind: "evidence", lead: `${lead} Reason: `, body });
+		} else if (ev.failure) {
+			const c = Array.from((ev.detail ?? "").replace(/\s+/gu, " ").trim());
+			const cause = !c.length
+				? ev.failure
+				: `${ev.failure}: ${c.length > 300 ? `${c.slice(0, 299).join("")}…` : c.join("")}`;
+			parts.push({ kind: "evidence", lead: `${lead} Reason: `, body: cause });
+		} else {
+			const notice: BriefingNotice = ev.path
+				? (o, t) =>
+						`\n[pancode: ${o} of ${t} bytes omitted from this excerpt; read output.text in ${ev.path} for the whole answer]\n`
+				: clipNotice;
+			parts.push({
+				kind: "evidence",
+				lead: `[${label}] `,
+				body: judge ? (councilJsonField(ev.text, "text") ?? ev.text) : ev.text,
+				notice,
+			});
+		}
+	}
+	return buildBriefing(parts, COUNCIL_BRIEFING_MAX_BYTES, clipNotice);
+}
+
+export function buildCouncilReport(
+	seats: readonly CouncilSeat[],
+	kind: "none" | "judge" | "vote",
+	notRunId: string,
+	verdictKey: (raw: string) => string,
+	timedOut: ReadonlySet<string>,
+	judge: CouncilSeat["answer"],
+): CouncilReport {
+	const members: CouncilReport["members"] = seats.map(({ label, round, answer, down }) => {
+		if (!answer) return { label, round, runId: notRunId, answer: "", failed: { reason: down ?? "seat not run" } };
+		const raw = councilJsonField(answer.text, "verdict");
+		return {
+			label,
+			runId: answer.runId,
+			round,
+			answer: councilJsonField(answer.text, "text") ?? answer.text,
+			...(raw ? { verdict: verdictKey(raw) } : {}),
+			...(answer.failure ? { failed: { reason: answer.failure } } : {}),
+		};
+	});
+	let synthesis: CouncilReport["synthesis"] = { kind };
+	if (kind === "vote") {
+		const ok = members.filter((m) => m.round === seats.at(-1)?.round && !m.failed);
+		const tally: Record<string, number> = {};
+		for (const { verdict } of ok)
+			if (verdict) tally[verdict] = Object.hasOwn(tally, verdict) ? (tally[verdict] ?? 0) + 1 : 1;
+		const top = Object.entries(tally).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+		synthesis = {
+			kind: "vote",
+			verdict: !top ? "no_verdict_field" : top[1] > ok.length / 2 ? top[0] : "no_majority",
+			tally,
+		};
+	} else if (kind === "judge" && judge) {
+		const raw = councilJsonField(judge.text, "verdict");
+		synthesis = {
+			kind: "judge",
+			text: councilJsonField(judge.text, "text") ?? judge.text,
+			...(raw ? { verdict: verdictKey(raw) } : {}),
+			judgeRunId: judge.runId,
+		};
+	}
+	return { members, synthesis, ...(timedOut.size ? { partial: { timedOut: [...timedOut].sort() } } : {}) };
+}
+
+export function formatCouncilSections(
+	report: CouncilReport,
+	routes: ReadonlyMap<string, { connectionId?: string; wireModelId?: string }>,
+	isolation: "enforced" | "unenforced",
+	timedOut: ReadonlySet<string>,
+	synthesisFailed: boolean,
+): { sections: string[]; failed: boolean } {
+	const last = report.members.filter((m) => m.round === report.members.at(-1)?.round);
+	const sections = last.map((m) => {
+		if (isCouncilSeatNotRun(m))
+			return `[${m.label}] ${COUNCIL_SEAT_NOT_RUN_WORDS}: ${(m.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "")}`;
+		const r = routes.get(m.runId);
+		return !r && m.failed
+			? `[${m.label}] ${m.failed.reason}`
+			: `[${m.label}] ${r?.connectionId ?? "unknown"}/${r?.wireModelId ?? "unknown"}\n${m.answer}`;
+	});
+	sections.push(`[synthesis] ${report.synthesis.kind}\n${report.synthesis.text ?? report.synthesis.verdict ?? "none"}`);
+	if (isolation === "unenforced") sections.push("isolation: unenforced (sandbox off or unavailable)");
+	const finals = last.filter((m) => !isCouncilSeatNotRun(m));
+	if (timedOut.size)
+		sections.unshift(
+			`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed; ${finals.filter((m) => !m.failed).length} of ${finals.length} members answered`,
+		);
+	const answered = finals.some((m) => !m.failed);
+	return { sections, failed: finals.some((m) => m.failed && !(answered && timedOut.has(m.label))) || synthesisFailed };
 }

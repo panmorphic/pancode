@@ -43,15 +43,27 @@ import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
 
+export interface CouncilPlanResumeState {
+	group: string;
+	labels: ReadonlyArray<string>;
+	rounds: number;
+	synthesis: "none" | "judge" | "vote";
+	briefing?: string | undefined;
+	memberDeadlineMs?: number | undefined;
+	downSeats?: ReadonlyArray<{ label: string; reason: string }> | undefined;
+	rootRequestOrigin?: DispatchRequest["rootRequestOrigin"] | undefined;
+}
+
 export interface DispatchPlanOptions {
 	turnId?: string | undefined;
-	mode: "parallel" | "sequential" | "pipeline";
+	mode: "parallel" | "sequential" | "pipeline" | "council";
 	writers?: 1 | undefined;
 	envelope?: { deadlineMs?: number; tokens?: number; runs?: number } | undefined;
 	select?: DispatchSelectRule | undefined;
 	deadlineAt?: number | undefined;
 	turnConstraints?: TurnConstraints | undefined;
 	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
+	council?: CouncilPlanResumeState | undefined;
 }
 
 export interface DispatchPlanState extends DispatchPlanOptions {
