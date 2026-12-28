@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isCallFact } from "../../core/call-fact.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
-import { successfulShellReceipt, verifyRunPassed } from "./command-evidence.js";
+import { callFactFailed, callFactPassed } from "./command-evidence.js";
 import type { ObservationSource, ObservationSourceUnit } from "./contract.js";
 import { observationDigest } from "./observations.js";
 import { memoryTerms } from "./relevance.js";
@@ -76,35 +77,20 @@ export function exchangeEvidence(unit: ObservationSourceUnit): Evidence | null {
 			if (!indexedTools.has(toolName)) return null;
 			const subject = args?.command ?? args?.check ?? args?.path ?? args?.pattern;
 			const shown = resultText(result);
-			const settled = unit.successfulResultRefs.includes(ref);
-			const succeeded =
-				toolName === ToolNames.Bash
-					? successfulShellReceipt(settled, details)
-					: toolName === ToolNames.Verify
-						? verifyRunPassed(settled, details)
-						: settled;
-			const judgement = isRecord(details) && isRecord(details.judgement) ? details.judgement : undefined;
-			const failed =
-				m.outcome === "error" ||
-				m.isError === true ||
-				(isRecord(result) && result.isError === true) ||
-				(isRecord(details) &&
-					(details.kind === "error" ||
-						details.aborted === true ||
-						details.timedOut === true ||
-						(typeof details.exitCode === "number" && details.exitCode !== 0) ||
-						judgement?.execution === "failed" ||
-						judgement?.validation === "failed"));
-			const outcome = succeeded ? "succeeded" : failed ? "failed" : "not confirmed successful";
+			const fact = isCallFact(m.fact) ? m.fact : undefined;
+			const succeeded = callFactPassed(fact);
+			const stopped = fact?.delivery === "ran" && fact.outcome === "stopped";
+			const failed = callFactFailed(fact);
+			const outcome = succeeded ? "succeeded" : stopped ? "stopped" : failed ? "failed" : "not confirmed successful";
 			// Key on model-visible content, not volatile per-call details (elapsedMs, observation budget counters).
 			const visibleResult =
 				isRecord(result) && (Array.isArray(result.content) || typeof result.text === "string")
-					? { content: result.content, text: result.text, isError: result.isError }
+					? { content: result.content, text: result.text }
 					: result;
 			return {
 				ref,
 				succeeded,
-				key: observationDigest([call, toolName, visibleResult, m.outcome, m.isError, m.toolName]),
+				key: observationDigest([call, toolName, visibleResult, fact?.delivery, fact?.outcome, m.toolName]),
 				text: [
 					`${toolName}${typeof subject === "string" ? ` ${excerpt(subject, 180)}` : ""}: ${outcome}`,
 					excerpt(shown, 220),

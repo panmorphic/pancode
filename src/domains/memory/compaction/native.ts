@@ -13,7 +13,6 @@ import { openCallScope } from "../../telemetry/index.js";
 import {
 	conversationMessages,
 	cutUserContext,
-	extractFileOps,
 	extractOperatorNotes,
 	formatOperatorNotes,
 	nativeSkipReason,
@@ -95,7 +94,7 @@ export async function compactNatively(
 			providerCheckpoint: prepared.handle,
 			publishProviderCheckpoint: prepared.publish,
 			checkpointParentTurnId: cutCursor,
-			summary: `Native Codex checkpoint; original history is retained for recall.${formatOperatorNotes(extractOperatorNotes(input.entries, input.instructions))}${formatExactFacts(extractFileOps(input.entries), input.entries, input.cwd, recallableRefs(input.entries, foldWorkingSet(input.entries), { keptFrom: input.entries.length }))}`,
+			summary: `Native Codex checkpoint; original history is retained for recall.${formatOperatorNotes(extractOperatorNotes(input.entries, input.instructions))}${formatExactFacts(input.entries, input.cwd, recallableRefs(input.entries, foldWorkingSet(input.entries), { keptFrom: input.entries.length }))}`,
 			firstKeptEntryIndex: input.entries.length,
 			firstKeptTurnId: null,
 			tokensBefore: calculateContextTokens(input.entries, getLastAssistantUsage(input.entries)),

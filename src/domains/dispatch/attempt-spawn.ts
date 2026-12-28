@@ -40,7 +40,6 @@ import type {
 } from "./types.js";
 import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
-import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker, SshDeliverySpawnContext } from "./worker-spawn.js";
 import { buildWorkReturnPolicy } from "./worker-spec.js";
 import { overlayTaskWorktree } from "./worktree/task-worktree-overlay.js";
@@ -514,7 +513,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const upstreamResponses: RunResultUpstreamResponse[] = [];
 	const skillActivations: SkillActivation[] = [];
 	const finishContractEntries: unknown[] = [];
-	const verifyCalls: VerifyCallLog = { pending: new Map(), calls: [] };
 	const pendingCapabilities = new Map<string, string>();
 	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
 	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
@@ -632,7 +630,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		upstreamResponses,
 		skillActivations,
 		finishContractEntries,
-		verifyCalls,
 		pendingCapabilities,
 		pendingBashCalls,
 		refusedPackageChecks,

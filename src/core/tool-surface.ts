@@ -17,6 +17,7 @@
  */
 
 import { BUILTIN_TOOLS } from "./builtin-tools.js";
+import { type CallFact, isCallFact } from "./call-fact.js";
 import { normalizeGatewayArguments } from "./gateway-envelope.js";
 import {
 	type BuiltinToolName,
@@ -204,6 +205,11 @@ export interface GatewayChainReceipt {
 	result: Record<string, unknown>;
 	/** The chain cut this step's output; `result.content` holds only the part the model saw. */
 	truncated?: true;
+	/** Plan-order slot in `fact.steps`, when resolved. */
+	stepIndex?: number;
+	isError?: true;
+	/** Step's own CallFact from the aggregate's `fact.steps`, when present. */
+	fact?: CallFact;
 	admission: {
 		outcome: "ok" | "error" | "blocked";
 		decision: "allowed" | "blocked" | "permission_requested";
@@ -218,7 +224,7 @@ export interface GatewayChainReceipt {
 }
 
 /** Settled, admitted children of a real gateway aggregate, for receipt accounting. */
-export function gatewayChainReceipts(toolName: string, result: unknown): GatewayChainReceipt[] {
+export function gatewayChainReceipts(toolName: string, result: unknown, fact?: CallFact): GatewayChainReceipt[] {
 	const details = isRecord(result) && isRecord(result.details) ? result.details : undefined;
 	if (
 		toolName !== ToolNames.Gateway ||
@@ -255,6 +261,8 @@ export function gatewayChainReceipts(toolName: string, result: unknown): Gateway
 			typeof admission.actionClass !== "string"
 		)
 			return [];
+		const stepIndex = typeof child.stepIndex === "number" ? child.stepIndex : -1;
+		const childFact = fact?.steps?.[stepIndex];
 		return [
 			{
 				id: child.id,
@@ -262,6 +270,8 @@ export function gatewayChainReceipts(toolName: string, result: unknown): Gateway
 				args: child.args,
 				result: child.result,
 				...(cut.has(child.id) ? { truncated: true as const } : {}),
+				...(child.isError === true ? { isError: true as const } : {}),
+				...(childFact ? { stepIndex, fact: childFact } : {}),
 				admission: {
 					outcome: admission.outcome,
 					decision: admission.decision,
@@ -327,6 +337,7 @@ export function expandChainMessages<T>(entries: ReadonlyArray<T>): ReadonlyArray
 			!Array.isArray(details.chainResults)
 		)
 			return [entry];
+		const stepFacts = isCallFact(payload.fact) ? payload.fact.steps : undefined;
 		const children = details.chainResults.slice(0, 16).flatMap((child): T[] => {
 			if (
 				!isRecord(child) ||
@@ -338,12 +349,19 @@ export function expandChainMessages<T>(entries: ReadonlyArray<T>): ReadonlyArray
 			)
 				return [];
 			const toolCallId = `${String(payload.toolCallId ?? entry.turnId)}:${child.id}`;
+			const childFact = typeof child.stepIndex === "number" ? stepFacts?.[child.stepIndex] : undefined;
 			return [
 				{ ...entry, role: "tool_call", payload: { toolCallId, name: child.capability, args: child.args } } as T,
 				{
 					...entry,
 					role: "tool_result",
-					payload: { toolCallId, toolName: child.capability, result: child.result, isError: child.isError },
+					payload: {
+						toolCallId,
+						toolName: child.capability,
+						result: child.result,
+						isError: child.isError,
+						...(childFact !== undefined ? { fact: childFact } : {}),
+					},
 				} as T,
 			];
 		});

@@ -12,9 +12,8 @@ import { grade } from "../../src/domains/dispatch/grading.js";
 import {
 	deriveRunVerification,
 	typedValidationFactsFromObservedEffects,
+	type VerifiedCallFact,
 } from "../../src/domains/dispatch/run-findings.js";
-import { recordToolFinish } from "../../src/domains/dispatch/tool-stats.js";
-import type { ToolCallStat } from "../../src/domains/dispatch/types.js";
 import { countCheckingCalls } from "../../src/domains/dispatch/worker-event-fold.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { classifyCall, settleCheckCall } from "../../src/domains/safety/check-classifier.js";
@@ -992,16 +991,21 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("does not credit a check when only the missing launcher's status printer ran", async (t) => {
 		const root = workspace(t, "finish-echo-");
-		const stats = new Map<string, ToolCallStat>();
+		const calls: VerifiedCallFact[] = [];
 		const registry = createRegistry({ safety: createWorkerSafety(), autonomy: () => "yolo" });
 		registry.register(builtin(bashTool, SOURCE));
 		const tool = resolveAgentTools({
 			registry,
-			telemetry: { onFinish: (event) => recordToolFinish(stats, event) },
+			telemetry: {
+				onFinish: ({ tool, fact }) => {
+					if (fact) calls.push({ tool, fact });
+				},
+			},
 		}).find((entry) => entry.name === ToolNames.Bash);
 		ok(tool);
 		await tool.execute("missing", { command: `${root}/python -m pytest -q; echo "EXIT:$?"` });
-		strictEqual(countCheckingCalls(stats, []), 0);
+		strictEqual(calls.length, 1);
+		strictEqual(countCheckingCalls(calls), 0);
 	});
 
 	it("distinguishes a missing or non-executable bash check from one that ran and returned 127", async (t) => {

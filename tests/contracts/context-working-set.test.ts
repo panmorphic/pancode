@@ -211,6 +211,7 @@ describe("context fold witnesses", () => {
 		return message(turnId, parentTurnId, "tool_result", {
 			toolCallId: id,
 			toolName,
+			fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 			result: { content: [{ type: "text", text }], ...(details === undefined ? {} : { details }) },
 		});
 	}
@@ -2178,6 +2179,7 @@ describe("working-set core", () => {
 						isError: true,
 						outcome: "error",
 						blockReason: "exit 1",
+						fact: { v: 1, delivery: "ran", outcome: "failed", revision: 0, changes: { kind: "none" } },
 					},
 				},
 			];

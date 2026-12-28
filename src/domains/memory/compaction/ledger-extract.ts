@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ToolNames } from "../../../core/tool-names.js";
-import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
+import { effectiveToolCall } from "../../../core/tool-surface.js";
 import { asRecord } from "../../../core/type-guards.js";
 import { pancodeDataDir } from "../../../core/xdg.js";
 import { foldWorkingSet, recallableRefs } from "../../context/index.js";
 import {
 	DEFAULT_RESERVE_TOKENS,
 	estimateTokens,
-	type FileOperations,
 	findLastEntry,
 	formatExactFacts,
 	isOperatorMessage,
 	OPERATOR_NOTE_ENTRY,
 	operatorMessageText,
 	type PreservedUserContext,
-	recordPriorFileOperations,
 	type SessionEntry,
 	standingOperatorNotes,
 	stripEchoedExactFacts,
@@ -226,63 +224,10 @@ export function formatOperatorNotes(notes: ReadonlyArray<string>): string {
 	return `\n\n<operator-notes encoding="xml">\n${notes.map((note) => `- ${escapeOperatorNote(note)}`).join("\n")}\n</operator-notes>`;
 }
 
-function createFileOps(): FileOperations {
-	return { read: new Set(), modified: new Set() };
-}
-
-function recordFileOperation(fileOps: FileOperations, operation: unknown, filePath: unknown): void {
-	if (typeof filePath !== "string" || filePath.trim().length === 0) return;
-	const normalized = filePath.trim();
-	if (operation === "read") {
-		fileOps.read.add(normalized);
-		return;
-	}
-	if (operation === "write" || operation === "edit" || operation === "create" || operation === "delete") {
-		fileOps.modified.add(normalized);
-	}
-}
-
 export function contentBlocks(payload: unknown): ReadonlyArray<Record<string, unknown>> {
 	const content = asRecord(payload)?.content;
 	if (!Array.isArray(content)) return [];
 	return content.filter((block): block is Record<string, unknown> => !!block && typeof block === "object");
-}
-
-function extractPathArg(args: unknown): string | null {
-	const obj = asRecord(args);
-	if (!obj) return null;
-	const candidate = obj.path ?? obj.file_path ?? obj.filePath;
-	return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : null;
-}
-
-function extractFileOpsFromMessage(entry: SessionEntry, fileOps: FileOperations): void {
-	if (entry.kind !== "message") return;
-	if (entry.role === "tool_call") {
-		const obj = asRecord(entry.payload);
-		if (!obj) return;
-		const name = typeof obj.name === "string" ? obj.name : typeof obj.toolName === "string" ? obj.toolName : "";
-		recordFileOperation(fileOps, name, extractPathArg(obj.args ?? obj.arguments ?? obj.input));
-		return;
-	}
-	if (entry.role !== "assistant") return;
-	for (const block of contentBlocks(entry.payload)) {
-		if (block.type !== "toolCall") continue;
-		const name = typeof block.name === "string" ? block.name : "";
-		recordFileOperation(fileOps, name, extractPathArg(block.arguments ?? block.args ?? block.input));
-	}
-}
-
-export function extractFileOps(entries: ReadonlyArray<SessionEntry>): FileOperations {
-	const fileOps = createFileOps();
-	// Chained read, write and edit steps touch files the summary must name.
-	for (const entry of expandChainMessages(entries)) {
-		if (entry.kind === "compactionSummary") {
-			recordPriorFileOperations(entry.summary, (operation, filePath) => recordFileOperation(fileOps, operation, filePath));
-			continue;
-		}
-		extractFileOpsFromMessage(entry, fileOps);
-	}
-	return fileOps;
 }
 
 /**
@@ -375,6 +320,6 @@ export function hostCheckpoint(
 		}
 		userContext = carriedUserContext(entries, prior);
 	}
-	const summary = `${carried.length > 0 ? `${carried}\n\n---\n\n` : ""}${lead}${formatOperatorNotes(extractOperatorNotes(entries))}${formatExactFacts(extractFileOps(entries), entries, cwd, recallableRefs(entries, foldWorkingSet(entries), { keptFrom: entries.length }))}`;
+	const summary = `${carried.length > 0 ? `${carried}\n\n---\n\n` : ""}${lead}${formatOperatorNotes(extractOperatorNotes(entries))}${formatExactFacts(entries, cwd, recallableRefs(entries, foldWorkingSet(entries), { keptFrom: entries.length }))}`;
 	return { summary, ...(userContext !== undefined ? { userContext } : {}) };
 }

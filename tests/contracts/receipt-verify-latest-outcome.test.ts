@@ -19,6 +19,7 @@ import { verifyCheckIdentity } from "../../src/domains/dispatch/run-findings.js"
 
 import type { RunResult } from "../../src/domains/dispatch/types.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
@@ -37,6 +38,10 @@ function verifyCallEvents(call: VerifyCall): unknown[] {
 	const toolCallId = `verify-call-${callCounter}`;
 	const id = call.anonymous === true ? {} : { toolCallId };
 	const toolName = call.viaGateway ? "gateway" : "verify";
+	const producer = createCallFactProducer({ cwd: process.cwd() });
+	const stepFact = producer.settle(undefined, { tool: "verify", args: call.args, verdictOutcome: call.outcome });
+	const fact = call.viaGateway === "chain" ? producer.settleChain(0, [stepFact], call.outcome !== "ok") : stepFact;
+	const withFact = call.anonymous === true ? {} : { fact };
 	const args =
 		call.viaGateway === "call"
 			? { op: "call", capability: "verify", args: call.args }
@@ -50,6 +55,7 @@ function verifyCallEvents(call: VerifyCall): unknown[] {
 					chainResults: [
 						{
 							id: "check",
+							stepIndex: 0,
 							capability: "verify",
 							args: call.args,
 							isError: call.outcome !== "ok",
@@ -73,7 +79,7 @@ function verifyCallEvents(call: VerifyCall): unknown[] {
 		{ type: "pancode_tool_start", payload: { tool: toolName, ...id, posture: "operating", startedAt: Date.now() } },
 		{
 			type: "pancode_tool_finish",
-			payload: { tool: toolName, ...id, posture: "operating", durationMs: 5, outcome: call.outcome },
+			payload: { tool: toolName, ...id, posture: "operating", durationMs: 5, outcome: call.outcome, ...withFact },
 		},
 		{
 			type: "tool_execution_end",
@@ -212,10 +218,12 @@ describe("typed validation follows each check's latest run (BT-017)", () => {
 
 	it("a frontend check on another artifact is another check", async () => {
 		const receipt = await sealedReceipt([
+			// A frontend observation alone cannot establish independent validation.
+			{ args: { check: "test" }, outcome: "ok" },
 			{ args: { check: "frontend", path: "site/a.html" }, outcome: "error" },
 			{ args: { check: "frontend", path: "site/b.html" }, outcome: "ok" },
 		]);
-		deepStrictEqual(verdicts(receipt), [false, true]);
+		deepStrictEqual(verdicts(receipt), [false, true, true]);
 	});
 
 	it("a blocked retry neither clears a failure nor overturns a pass", async () => {
@@ -233,13 +241,13 @@ describe("typed validation follows each check's latest run (BT-017)", () => {
 		deepStrictEqual(verdicts(neverRan), []);
 	});
 
-	it("a finish that cannot be tied to its check keeps the conservative aggregate", async () => {
+	it("a call without a Fact counts as unknown, never as passed or failed", async () => {
 		const receipt = await sealedReceipt([
 			{ args: { check: "test" }, outcome: "error", anonymous: true },
 			{ args: { check: "test" }, outcome: "ok", anonymous: true },
 		]);
-		deepStrictEqual(verdicts(receipt), [false]);
-		deepStrictEqual(receipt.verification, { state: "unverified", basis: "validation-tool" });
+		deepStrictEqual(verdicts(receipt), []);
+		deepStrictEqual(receipt.verification, { state: "unverified", basis: "no-validation-tool" });
 	});
 
 	// bt-19: `verify {check:""}` only lists the declared checks, so it ran nothing and seals no validation.
