@@ -2,14 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
-import type { CallFact } from "../core/call-fact.js";
-import { isCallFact } from "../core/call-fact.js";
+import { type CallFact, isCallFact } from "../core/call-fact.js";
 import type { TurnEnd, TurnEndRunningHandle } from "../core/turn-end.js";
 import { selfSentHeading } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import { countNoun } from "../core/views/count-words.js";
-import type { SessionEntry } from "../domains/session/index.js";
-import { activePath } from "../domains/session/index.js";
+import { activePath, type SessionEntry } from "../domains/session/index.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { CARD_CALLOUT_MAX_WIDTH, CARD_GUTTER } from "./card.js";
@@ -71,35 +69,24 @@ export function readAwaySummary(
 	activeTargetIndex?: number,
 ): AwaySummary | null {
 	const branch = activeTargetIndex !== undefined ? entries : activePath(entries, operatorTurnId);
-	let target = activeTargetIndex ?? -1;
-	if (target < 0) {
-		for (let i = branch.length - 1; i >= 0; i -= 1) {
-			const e = branch[i] as SessionEntry;
-			if (e.kind === "message" && e.turnId === operatorTurnId) {
-				target = i;
-				break;
-			}
-		}
-	}
+	const target = activeTargetIndex ?? branch.findIndex((e) => e.kind === "message" && e.turnId === operatorTurnId);
 	const targetEntry = branch[target];
 	if (targetEntry?.kind !== "message" || targetEntry.turnId !== operatorTurnId || userKind(targetEntry) !== "operator")
 		return null;
 
+	const turnEnds = new Map<string, TurnEnd>();
 	let firstAway = -1;
 	for (let i = target - 1; i >= 0; i -= 1) {
-		const kind = userKind(branch[i] as SessionEntry);
+		const e = branch[i] as SessionEntry;
+		const kind = userKind(e);
 		if (kind === "operator") break;
 		if (kind === "away") firstAway = i;
-	}
-	if (firstAway < 0) return null;
-
-	const turnEnds = new Map<string, TurnEnd>();
-	for (let i = firstAway + 1; i < target; i += 1) {
-		const e = branch[i] as SessionEntry;
 		if (e.kind === "custom" && e.customType === "turnOutcome" && isRecord(e.data)) {
-			if (typeof e.data.turnId === "string" && isTurnEnd(e.data.turnEnd)) turnEnds.set(e.data.turnId, e.data.turnEnd);
+			const { turnId, turnEnd } = e.data;
+			if (typeof turnId === "string" && !turnEnds.has(turnId) && isTurnEnd(turnEnd)) turnEnds.set(turnId, turnEnd);
 		}
 	}
+	if (firstAway < 0) return null;
 
 	const awayTurns: Array<{ end: TurnEnd; calls: CallFact[] }> = [];
 	const seen = new Set<string>();

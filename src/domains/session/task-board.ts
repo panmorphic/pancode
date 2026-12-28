@@ -2,15 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { TASK_BOARD_COMPLETION_CLAIM_PREFIX } from "../../core/task-board-claims.js";
-import { isRecord } from "../../core/type-guards.js";
+import type { UserTaskBatchTransition } from "../user-tasks/store.js";
 import {
+	activeLeafOf,
 	isSessionEntry,
 	type TaskLedgerEntry,
 	type TaskLedgerGoal,
 	type TaskLedgerStatus,
 	type TaskLedgerValidationEvidence,
 } from "./entries.js";
-import { findLastEntry } from "./tree/active-path.js";
 
 /**
  * The session task board: the live state behind the `tasks` tool, the footer
@@ -157,15 +157,12 @@ export type TaskBoardMutationResult =
 	| { ok: true; board: TaskBoardSnapshot; notes: ReadonlyArray<string> }
 	| { ok: false; message: string };
 
-export interface PreparedBoardLinkedStep {
+interface PreparedBoardLinkedStep {
 	readonly mutationIndex: number;
-	readonly transition:
-		| { readonly kind: "pick"; readonly id: string; readonly boardTaskId: string }
-		| { readonly kind: "done"; readonly id: string; readonly boardTaskId: string; readonly evidence: string }
-		| { readonly kind: "block"; readonly id: string; readonly boardTaskId: string; readonly reason: string };
+	readonly transition: UserTaskBatchTransition;
 }
 
-export interface PreparedTaskBoardBatch {
+interface PreparedTaskBoardBatch {
 	readonly notes: ReadonlyArray<string>;
 	/** Next pending row started automatically by `done` when no explicit `start` ran in the same batch. */
 	readonly autoStartedId: string | null;
@@ -175,7 +172,7 @@ export interface PreparedTaskBoardBatch {
 	commit(): TaskBoardMutationResult;
 }
 
-export type TaskBoardBatchPrepareResult =
+type TaskBoardBatchPrepareResult =
 	| { ok: true; prepared: PreparedTaskBoardBatch | null }
 	| { ok: false; failedIndex: number; message: string };
 
@@ -185,15 +182,7 @@ export type TaskBoardBatchPrepareResult =
  * snapshot to the active branch leaf (or null before any message turn), so
  * `/tree`, `/rewind`, fork and resume restore the exact branch's board.
  */
-export interface TaskLedgerEntryFields {
-	kind: "taskLedger";
-	parentTurnId: string | null;
-	boardId: string;
-	goals: TaskLedgerGoal[];
-	subgoals: TaskLedgerGoal[];
-	activeRunIds: string[];
-	requiredValidationEvidence: TaskLedgerValidationEvidence[];
-}
+type TaskLedgerEntryFields = Omit<TaskLedgerEntry, "turnId" | "timestamp">;
 
 interface TaskBoardStoreDeps {
 	/**
@@ -742,13 +731,7 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				const explicit = deps.getActiveLeafTurnId();
 				if (explicit) return { ok: true, leaf: explicit };
 			}
-			if (!deps.readEntries) return { ok: true, leaf: null };
-			const last = findLastEntry(
-				deps.readEntries(),
-				(e): e is { kind: "message"; turnId: string } =>
-					isRecord(e) && e.kind === "message" && typeof e.turnId === "string" && e.turnId.length > 0,
-			);
-			return { ok: true, leaf: last?.turnId ?? null };
+			return { ok: true, leaf: activeLeafOf(deps.readEntries?.() ?? []) };
 		} catch (error) {
 			return {
 				ok: false,
@@ -856,11 +839,11 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			allNotes.push(...result.notes);
 		}
 
-		const settled = working as TaskBoardSnapshot;
+		if (working === null) return { ok: true, prepared: null };
 		// A close followed by a restart can leave two consecutive snapshots active.
 		// The host's ordinary status-based window cannot see that intervening close.
-		if (preCallBoard && settled.boardId === preCallBoard.boardId && startedInCall.size > 0) {
-			for (const row of settled.tasks) {
+		if (preCallBoard && working.boardId === preCallBoard.boardId && startedInCall.size > 0) {
+			for (const row of working.tasks) {
 				if (row.status !== "active" || !startedInCall.has(row.id)) continue;
 				if (!preCallBoard.tasks.some((prior) => prior.id === row.id && prior.status === "active")) continue;
 				const last = deps.readEntries?.().at(-1);
@@ -868,26 +851,23 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			}
 		}
 		let autoStartedId: string | null = null;
-		const startedAnother = settled.tasks.some((task) => task.status === "active" && explicitStarts.has(task.id));
-		let finalBoard = settled;
+		const startedAnother = working.tasks.some((task) => task.status === "active" && explicitStarts.has(task.id));
 		if (options.autoStartAfterDone !== false && lastDoneId !== null && !startedAnother) {
-			const doneIndex = settled.tasks.findIndex((task) => task.id === lastDoneId);
+			const doneIndex = working.tasks.findIndex((task) => task.id === lastDoneId);
 			const nextPending =
-				(doneIndex >= 0 ? settled.tasks.slice(doneIndex + 1).find((task) => task.status === "pending") : undefined) ??
-				settled.tasks.find((task) => task.status === "pending");
+				(doneIndex >= 0 ? working.tasks.slice(doneIndex + 1).find((task) => task.status === "pending") : undefined) ??
+				working.tasks.find((task) => task.status === "pending");
 			if (nextPending !== undefined) {
-				const started = applyMutation(settled, { op: "start", id: nextPending.id }, []);
+				const started = applyMutation(working, { op: "start", id: nextPending.id }, []);
 				if (!("error" in started)) {
-					finalBoard = started.board;
+					working = started.board;
 					autoStartedId = nextPending.id;
 					allNotes.push(...started.notes);
 				}
 			}
 		}
 
-		const nextBoard = finalBoard.boardId
-			? finalBoard
-			: { ...finalBoard, boardId: deps.createBoardId?.() ?? randomUUID() };
+		const nextBoard = working.boardId ? working : { ...working, boardId: deps.createBoardId?.() ?? randomUUID() };
 		return {
 			ok: true,
 			prepared: {

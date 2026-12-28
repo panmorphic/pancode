@@ -140,9 +140,20 @@ function typedVerifyFact(
 
 /** Headless run records' verify-call projection (kept until the headless lane folds onto CallFact). */
 export function typedValidationFactsFromVerifyCalls(
+	toolStats: RunResultDraft["toolStats"],
 	calls: ReadonlyArray<VerifyCallOutcome>,
 	freshness: CheckFreshness,
 ): RunResultTypedValidationFact[] {
+	if (!calls.some((call) => call.check !== null && call.outcome !== null)) {
+		if (freshness.mutationObserved && !freshness.tools.has(ToolNames.Verify)) return [];
+		return toolStats
+			.filter((stat) => stat.tool === ToolNames.Verify && stat.count > stat.blocked)
+			.map((stat) => ({
+				sourceId: "tool:verify",
+				validatorDigest: sha256Hex(canonicalJsonStrict(stat)),
+				passed: stat.ok === stat.count - stat.blocked && stat.errors === 0,
+			}));
+	}
 	const byCheck = new Map<string, Array<"ok" | "error">>();
 	const unattributed: Array<string | null> = [];
 	for (const call of calls) {

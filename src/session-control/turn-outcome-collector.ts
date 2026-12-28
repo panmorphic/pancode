@@ -164,7 +164,6 @@ function callFact(
 	args: Readonly<Record<string, unknown>> | undefined,
 	details: MiddlewareHookInput["toolResultDetails"],
 	root: string,
-	hostFact?: MiddlewareHookInput["fact"],
 ): CallFact | null {
 	if (toolName === ToolNames.Finish) {
 		const state = completionOfToolResult(toolName, { details })?.state;
@@ -177,26 +176,21 @@ function callFact(
 	// (a declared one or one behind a declared wrapper included; a bash check needs its zero-exit receipt).
 	const check =
 		(toolName === ToolNames.Tasks && hasTasksLimitOp(args, details)) ||
-		checkPassedForCall(toolName, args === undefined ? undefined : { ...args }, details, root, hostFact);
+		checkPassedForCall(toolName, args === undefined ? undefined : { ...args }, details, root);
 	if (!progress && !check) return null;
 	return { kind: "receipt", progress, check, unfinished: false };
 }
 
 /** A step of a gateway chain that settled ok and passed a check: the finish gate's fact, as the same check alone is. */
-function chainPassedCheck(
-	toolName: string,
-	details: MiddlewareHookInput["toolResultDetails"],
-	root: string,
-	hostFact?: MiddlewareHookInput["fact"],
-): boolean {
-	return gatewayChainReceipts(toolName, { details }, hostFact).some((child) => {
+function chainPassedCheck(toolName: string, details: MiddlewareHookInput["toolResultDetails"], root: string): boolean {
+	return gatewayChainReceipts(toolName, { details }).some((child) => {
 		const childDetails = child.result.details as Record<string, unknown> | undefined;
 		return (
 			child.admission.outcome === "ok" &&
 			child.admission.decision === "allowed" &&
 			childDetails?.kind === "ok" &&
 			((child.capability === ToolNames.Tasks && hasTasksLimitOp(child.args, childDetails)) ||
-				checkPassedForCall(child.capability, child.args, childDetails, root, child.fact))
+				checkPassedForCall(child.capability, child.args, childDetails, root))
 		);
 	});
 }
@@ -622,8 +616,8 @@ export function createTurnOutcomeCollector(options: { workspaceRoot?: () => stri
 				}
 			} else if (input.hook === "after_tool" && input.metadata?.resultKind === "ok" && input.toolName !== undefined) {
 				const root = workspaceRoot();
-				let call = callFact(toolName, args, input.toolResultDetails, root, input.fact);
-				if (call?.check !== true && chainPassedCheck(input.toolName, input.toolResultDetails, root, input.fact))
+				let call = callFact(toolName, args, input.toolResultDetails, root);
+				if (call?.check !== true && chainPassedCheck(input.toolName, input.toolResultDetails, root))
 					call = { kind: "receipt", progress: call?.progress ?? false, check: true, unfinished: false };
 				if (call !== null)
 					credit(

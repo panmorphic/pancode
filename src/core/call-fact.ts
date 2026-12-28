@@ -14,7 +14,7 @@ import { isRecord } from "./type-guards.js";
 export const CALL_FACT_VERSION = 1 as const;
 
 export const CALL_FACT_DELIVERIES = ["ran", "running", "refused", "held", "withheld", "not_started"] as const;
-export type CallFactDelivery = (typeof CALL_FACT_DELIVERIES)[number];
+type CallFactDelivery = (typeof CALL_FACT_DELIVERIES)[number];
 
 export const CALL_FACT_OUTCOMES = ["passed", "failed", "timed_out", "stopped", "capped", "none"] as const;
 export type CallFactOutcome = (typeof CALL_FACT_OUTCOMES)[number];
@@ -47,7 +47,6 @@ export function callFactFailed(fact: CallFact | undefined): boolean {
 }
 
 export const CALL_FACT_CHANGE_KINDS = ["none", "paths", "unknown"] as const;
-export type CallFactChangeKind = (typeof CALL_FACT_CHANGE_KINDS)[number];
 
 export type CallFactChanges =
 	| { readonly kind: "none" }
@@ -87,13 +86,8 @@ export interface CallFact {
 }
 
 /** Content-free citation carried by `tool.settled`: paths and command strings never enter the journal. */
-export interface CallFactCitation {
-	readonly v: typeof CALL_FACT_VERSION;
-	readonly delivery: CallFactDelivery;
-	readonly outcome: CallFactOutcome;
-	readonly of?: string;
-	readonly revision: number;
-	readonly changes: CallFactChangeKind;
+interface CallFactCitation extends Pick<CallFact, "v" | "delivery" | "outcome" | "of" | "revision"> {
+	readonly changes: CallFactChanges["kind"];
 	readonly changedCount?: number;
 	readonly checkSettled?: boolean;
 }
@@ -284,17 +278,14 @@ export interface CallFactToolResultView {
 }
 
 /** Trusted running-shell handoff or poll record. */
-export interface RunningShellFactInput {
+interface RunningShellFactInput {
 	readonly id: string;
 	readonly command: string;
 	readonly cwd?: string;
 }
 
 /** Trusted completed-shell collection record. */
-export interface CollectedShellFactInput {
-	readonly id: string;
-	readonly command: string;
-	readonly cwd?: string;
+interface CollectedShellFactInput extends RunningShellFactInput {
 	readonly storedResult: CallFactToolResultView;
 }
 

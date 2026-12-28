@@ -114,14 +114,13 @@ function renderMutation(params: {
 
 function admissionRefusal(
 	tool: "terminal" | "arrange",
-	admission: { kind: string; reason?: string; message?: string } | undefined,
-): ToolResult | null {
+	admission: { kind: "unavailable"; reason: string } | { kind: "refused"; message: string } | undefined,
+): ToolResult {
 	if (admission === undefined)
 		return { kind: "error", message: `${tool}: this call reached the tool without its admission; call it again` };
 	if (admission.kind === "unavailable")
 		return { kind: "error", message: `terminal unavailable: ${admission.reason}`, details: { available: false } };
-	if (admission.kind === "refused") return { kind: "error", message: `${tool}: ${admission.message}` };
-	return null;
+	return { kind: "error", message: `${tool}: ${admission.message}` };
 }
 
 async function runArrange(
@@ -272,8 +271,7 @@ export function createArrangeTool(deps: TerminalToolDeps): BuiltinToolSurface {
 		...createArrangeAdmissionHooks(deps),
 		async run(args): Promise<ToolResult> {
 			const admission = admittedArrangeCall(args);
-			const denied = admissionRefusal("arrange", admission);
-			if (denied !== null || admission?.kind !== "arrange") return denied as ToolResult;
+			if (admission?.kind !== "arrange") return admissionRefusal("arrange", admission);
 			return await runArrange(host, admission.op, admission.snapshot, deps.sessionId(), runState);
 		},
 	};
@@ -287,9 +285,8 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 		...createTerminalAdmissionHooks(deps),
 		async run(args, options): Promise<ToolResult> {
 			const admission = admittedTerminalCall(args);
-			const denied = admissionRefusal("terminal", admission);
-			if (denied !== null || !admission || admission.kind === "unavailable" || admission.kind === "refused")
-				return denied as ToolResult;
+			if (!admission || admission.kind === "unavailable" || admission.kind === "refused")
+				return admissionRefusal("terminal", admission);
 			if (admission.kind === "list") {
 				const listed = await host.snapshot();
 				if (!listed.ok) return failed(listed, "list");

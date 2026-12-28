@@ -22,7 +22,7 @@ import { shellStatusMasked } from "./check-command-shape.js";
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
-import { mutationPathsForTool } from "./finish-mutations.js";
+import { expandShellTarget, mutationPathsForTool } from "./finish-mutations.js";
 import { statSync } from "./judged-files.js";
 import { createFactFold } from "./observed-checks.js";
 import { detectAllValidationCommands } from "./protected-artifacts.js";
@@ -78,7 +78,6 @@ interface RunEffectsRecorderOptions {
 }
 
 export interface RunEffectsRecorder {
-	started(toolCallId: string): boolean;
 	start(toolCallId: string, toolName: string, args: Record<string, unknown> | undefined): void;
 	finish(toolCallId: string, failed: boolean, result?: unknown, fact?: CallFact): void;
 	snapshot(): RunEffects;
@@ -120,14 +119,6 @@ export function pathStatFingerprint(target: string): string | null {
 	} catch {
 		return null;
 	}
-}
-
-/** A shell target with `~`, `$TMPDIR` and `$HOME` expanded, or null while it still names a variable or substitution. */
-export function expandShellTarget(target: string, env: NodeJS.ProcessEnv = process.env): string | null {
-	const out = target
-		.replace(/^~(?=\/|$)/u, "$HOME")
-		.replace(/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu, (_, b, bare) => env[b ?? bare] || "\0");
-	return /[$`\0]/u.test(out) ? null : out;
 }
 
 function parseGitHelpers(listing: string): boolean {
@@ -173,9 +164,9 @@ export function checkOutputReader(
 	cwd: string,
 	env: NodeJS.ProcessEnv = process.env,
 	configuredScratchRoots: ReadonlyArray<string> = [],
-	gitAnswers = new Map<string, boolean>(),
 	startedAt?: number,
 ): CheckOutputReader & { outsideOrScratch(base: string, countExternal?: boolean): (target: string) => boolean } {
+	const gitAnswers = new Map<string, boolean>();
 	const git = (args: string[], target: string, answer: (status: number | null) => boolean): boolean => {
 		const key = `${args[0]}\0${target}`;
 		let known = gitAnswers.get(key);
@@ -265,16 +256,13 @@ export function callChangesTree(
 	return classifyCall(toolName, args, { cwd, outputTarget, gitHelpers: options.gitHelpers === true }).changesTree;
 }
 
-/** Whether a settled call passed a check that speaks for it; legacy callers without a Fact delegate to the producer. */
+/** Whether a settled call passed a check that speaks for it. */
 export function checkPassedForCall(
 	toolName: string,
 	args: Record<string, unknown> | undefined,
 	details: Readonly<Record<string, unknown>> | undefined,
 	cwd: string,
-	fact?: CallFact,
 ): boolean {
-	const ok = (f: CallFact) => f.delivery === "ran" && f.outcome === "passed" && f.check?.settled === true;
-	if (fact !== undefined) return isCallFact(fact) && ok(fact);
 	if (details?.unresolved === true || details?.kind === "error") return false;
 	const collect =
 		toolName === ToolNames.Monitor &&
@@ -284,16 +272,13 @@ export function checkPassedForCall(
 		typeof details.command === "string";
 	const tool = collect ? ToolNames.Bash : toolName;
 	if (tool === ToolNames.Bash && (details?.outcome !== "success" || details.exitCode !== 0)) return false;
-	return ok(
-		createCallFactProducer({ cwd }).settle(undefined, {
-			tool,
-			args: collect
-				? { command: details.command, ...(typeof details.cwd === "string" ? { cwd: details.cwd } : {}) }
-				: args,
-			verdictOutcome: "ok",
-			result: { kind: "ok", ...(details ? { details } : {}) },
-		}),
-	);
+	const fact = createCallFactProducer({ cwd }).settle(undefined, {
+		tool,
+		args: collect ? { command: details.command, ...(typeof details.cwd === "string" ? { cwd: details.cwd } : {}) } : args,
+		verdictOutcome: "ok",
+		result: { kind: "ok", ...(details ? { details } : {}) },
+	});
+	return fact.delivery === "ran" && fact.outcome === "passed" && fact.check?.settled === true;
 }
 
 export const sessionChangesTree =
@@ -436,7 +421,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env);
 			return cachedGitHelpers;
 		},
-		started: (id) => pending.has(id),
 		start(id, tool, args) {
 			const proofCheck = tool === ToolNames.Verify && typeof args?.check === "string" ? args.check.trim() : null;
 			if (proofCheck !== null) {
@@ -492,9 +476,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				if (effectiveTool === ToolNames.Verify) verifyCallsRanAt.set(id, rev);
 				if (fact.of && call.tool !== effectiveTool) toolsRanAt.set(call.tool, rev);
 			}
+			const targets = new Set([...call.targetPaths, ...(fact.changes.kind === "none" ? [] : (fact.changes.paths ?? []))]);
 			if (fact.outcome !== "passed") {
 				const opaque = isOpaqueTool(effectiveTool, effectiveArgs);
-				const targets = new Set([...call.targetPaths, ...(fact.changes.kind === "none" ? [] : (fact.changes.paths ?? []))]);
 				for (const t of targets) {
 					if (opaque && call.beforeStats?.has(t) && pathStatFingerprint(t) !== call.beforeStats.get(t)) continue;
 					failedMutationPaths.add(t);
@@ -509,10 +493,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				if (proof && proofRoot) proofs.set(call.proofCheck, { observed: proof, root: proofRoot });
 			}
 			if (mutated) options.onWorkspaceChange?.(id);
-			for (const t of [
-				...call.targetPaths,
-				...(fact.changes.kind !== "none" && fact.changes.paths ? fact.changes.paths : []),
-			]) {
+			for (const t of targets) {
 				mutatedPaths.add(t);
 				failedWrites.delete(t);
 			}

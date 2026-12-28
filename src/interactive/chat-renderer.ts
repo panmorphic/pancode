@@ -665,8 +665,7 @@ function replayEntries(
 	let userTurnId: string | undefined;
 	const activeEntries = activePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
 	const activeUserIndex = new Map<string, number>();
-	for (let index = 0; index < activeEntries.length; index += 1) {
-		const entry = activeEntries[index] as SessionEntry;
+	for (const [index, entry] of activeEntries.entries()) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
 			activeUserIndex.set(entry.turnId, index);

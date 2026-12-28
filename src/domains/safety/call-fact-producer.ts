@@ -213,20 +213,10 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 	const readSessionVerifiers = (): ReadonlyArray<SessionVerifier> =>
 		typeof options.sessionVerifiers === "function" ? options.sessionVerifiers() : (options.sessionVerifiers ?? []);
 
-	const gitHelpers = (cwd: string): boolean => {
-		cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env);
-		return cachedGitHelpers;
-	};
-
-	const outputTarget = (cwd: string): CheckOutputReader => {
-		cachedOutputTarget ??= checkOutputReader(cwd, options.env, readScratchRoots(), undefined, Date.now());
-		return cachedOutputTarget;
-	};
-
-	const declaredChecks = (cwd: string): ReadonlyArray<DeclaredVerifierCommand> => {
-		cachedDeclared ??= declaredVerifierCommands(cwd, readSessionVerifiers());
-		return cachedDeclared;
-	};
+	const gitHelpers = (cwd: string) => (cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env));
+	const outputTarget = (cwd: string) =>
+		(cachedOutputTarget ??= checkOutputReader(cwd, options.env, readScratchRoots(), Date.now()));
+	const declaredChecks = (cwd: string) => (cachedDeclared ??= declaredVerifierCommands(cwd, readSessionVerifiers()));
 
 	const classify = (tool: string, args: Record<string, unknown> | undefined): CallClassification => {
 		const cwd = currentCwd();

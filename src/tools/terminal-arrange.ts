@@ -113,12 +113,12 @@ export function parseFloatRectArg(raw: unknown): PantermFloatRect | string | und
 	if (raw === undefined) return undefined;
 	if (!isRecord(raw)) return "rect is an object with integer x, y, width, height (thousandths, 0..1000)";
 	const { x, y, width, height } = raw;
-	if (![x, y, width, height].every((v): v is number => typeof v === "number" && Number.isInteger(v)))
+	const integer = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
+	if (!integer(x) || !integer(y) || !integer(width) || !integer(height))
 		return "rect x, y, width and height must be integers";
-	const [rx, ry, rw, rh] = [x as number, y as number, width as number, height as number];
-	if (rx < 0 || ry < 0 || rw <= 0 || rh <= 0 || rx + rw > 1000 || ry + rh > 1000)
+	if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1000 || y + height > 1000)
 		return "rect must have positive width and height and fit within 0..1000";
-	return { x: rx, y: ry, width: rw, height: rh };
+	return { x, y, width, height };
 }
 
 function tabAsk(verb: string, entry: TerminalEntry, helpers: ArrangeHelpers): string[] {

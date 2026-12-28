@@ -50,7 +50,7 @@ function boundedAlternatives(value: unknown): string[] {
 		throw new Error("decide: alternatives must list at least one option you rejected");
 	if (value.length > DECIDE_CAPS.alternatives)
 		throw new Error(`decide: alternatives exceeds the ${DECIDE_CAPS.alternatives}-entry cap (${value.length} entries)`);
-	return value.map((entry, index) => boundedText(entry, `alternatives[${index}]`, DECIDE_CAPS.alternativeBytes));
+	return Array.from(value, (entry, index) => boundedText(entry, `alternatives[${index}]`, DECIDE_CAPS.alternativeBytes));
 }
 
 export function createDecideTool(deps: { decisionBoard?: DecisionBoardStore } = {}): BuiltinToolSurface {

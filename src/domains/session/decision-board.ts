@@ -2,27 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { isRecord } from "../../core/type-guards.js";
-import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
-import { type DecisionLedgerEntry, type DecisionRecord, type DecisionSource, decisionRef } from "./entries.js";
+import {
+	activeLeafOf,
+	type DecisionLedgerEntry,
+	type DecisionRecord,
+	type DecisionSource,
+	decisionRef,
+} from "./entries.js";
 import { operatorTypedText } from "./listing-scan.js";
-import { findLastEntry } from "./tree/active-path.js";
 
-export interface DecisionLedgerEntryFields {
-	kind: "decisionLedger";
-	parentTurnId: string;
-	origin?: "interview" | "agent";
-	interviewId: string;
-	interviewStatus: "complete" | "cancelled";
-	startedAt: string;
-	endedAt: string;
-	roundCount: number;
-	summary?: string;
-	questions?: string[];
-	transcriptPath?: string;
-	exposure?: AutonomyExposure;
-	decisions: DecisionRecord[];
-}
+type DecisionLedgerEntryFields = Omit<DecisionLedgerEntry, "turnId" | "timestamp"> & { parentTurnId: string };
 
 interface DecisionBoardStoreDeps {
 	/** Current session id, used to keep the in-memory fold scoped to one ledger. */
@@ -37,7 +27,7 @@ interface DecisionBoardStoreDeps {
 }
 
 /** One design choice the model records itself through the `decide` tool. */
-export interface AgentDecisionInput {
+interface AgentDecisionInput {
 	key: string;
 	value: string;
 	alternatives: ReadonlyArray<string>;
@@ -73,7 +63,7 @@ function operatorSaid(entries: ReadonlyArray<unknown>, quote: string): boolean {
 	return false;
 }
 
-export interface AgentDecisionOutcome {
+interface AgentDecisionOutcome {
 	/** The appended agent decision set; `decisionRef(entry.interviewId, key)` cites it. */
 	entry: DecisionLedgerEntryFields;
 	/** The earlier active record with the same key that this decision superseded, when there was one. */
@@ -207,13 +197,6 @@ export function foldDecisionBoard(entries: ReadonlyArray<unknown>): DecisionLedg
 		})
 		.map(({ entry }) => entry);
 }
-
-const activeLeafOf = (entries: ReadonlyArray<unknown>): string | null =>
-	findLastEntry(
-		entries,
-		(e): e is { kind: "message"; turnId: string } =>
-			isRecord(e) && e.kind === "message" && typeof e.turnId === "string" && e.turnId.length > 0,
-	)?.turnId ?? null;
 
 export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): DecisionBoardStore {
 	let cachedSessionId: string | null | undefined;

@@ -89,19 +89,6 @@ interface StandingEntry extends Omit<StandingPassRecord, "check"> {
 	receiptLabel?: string | undefined;
 }
 
-/** Settle an operator `!` (`bashExecution`) row through `createCallFactProducer`; cancelled rows settle nothing. */
-function operatorBashFact(entry: Record<string, unknown>, producer: CallFactProducer): CallFact | null {
-	const command = typeof entry.command === "string" && entry.command ? entry.command : null;
-	if (!command || entry.cancelled === true) return null;
-	const cwd = typeof entry.cwd === "string" && entry.cwd ? entry.cwd : undefined;
-	return producer.settle(undefined, {
-		tool: ToolNames.Bash,
-		args: cwd ? { command, cwd } : { command },
-		verdictOutcome: "ok",
-		result: { kind: "ok", details: entry },
-	});
-}
-
 const effectiveBase = (root: string, args: Record<string, unknown> | undefined) =>
 	typeof args?.cwd === "string" && args.cwd ? path.resolve(root, args.cwd) : root;
 
@@ -228,17 +215,6 @@ export function createFactFold(options: FactFoldOptions) {
 	let latestRev: number | null = null;
 	let foldedEntries = 0;
 	let operatorProducer: CallFactProducer | undefined;
-	const lazyProducer = () => {
-		operatorProducer ??= createCallFactProducer({
-			cwd: root,
-			...(options.env ? { env: options.env } : {}),
-			...(options.scratchRoots ? { scratchRoots: options.scratchRoots } : {}),
-			sessionVerifiers: declared
-				.filter((c) => c.session)
-				.map((c) => ({ id: c.id, command: c.segments.map((s) => shellJoin(s)).join(" && ") })),
-		});
-		return operatorProducer;
-	};
 
 	const step = (input: FactFoldStep) => {
 		const { fact } = input;
@@ -469,14 +445,27 @@ export function createFactFold(options: FactFoldOptions) {
 			return;
 		}
 		if (item.kind === "bashExecution") {
-			const fact = operatorBashFact(item, lazyProducer());
-			if (!fact) return;
-			const cwd = typeof item.cwd === "string" && item.cwd ? item.cwd : undefined;
+			const { command, cwd } = item;
+			if (typeof command !== "string" || !command || item.cancelled === true) return;
+			operatorProducer ??= createCallFactProducer({
+				cwd: root,
+				...(options.env ? { env: options.env } : {}),
+				...(options.scratchRoots ? { scratchRoots: options.scratchRoots } : {}),
+				sessionVerifiers: declared
+					.filter((c) => c.session)
+					.map((c) => ({ id: c.id, command: c.segments.map((s) => shellJoin(s)).join(" && ") })),
+			});
+			const args = typeof cwd === "string" && cwd ? { command, cwd } : { command };
 			step({
 				id: `#${index}`,
 				tool: ToolNames.Bash,
-				args: cwd ? { command: item.command as string, cwd } : { command: item.command as string },
-				fact,
+				args,
+				fact: operatorProducer.settle(undefined, {
+					tool: ToolNames.Bash,
+					args,
+					verdictOutcome: "ok",
+					result: { kind: "ok", details: item },
+				}),
 				at,
 				turnId: turnIdOf(entry),
 				operatorBash: item.excludeFromContext === true,

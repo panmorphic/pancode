@@ -485,10 +485,8 @@ export function createPathIndexBuilder(options?: PathIndexOptions): PathIndexBui
 				// A compound receipt has multiple facts under one recallable body.
 				// Never identify that entire body with its last child operation.
 				if (entryObservations.length === 1) byRef.set(observation.ref.entry, observation);
-				const paths =
-					observation.mutated && observation.fact?.changes.kind !== "none"
-						? (observation.fact?.changes.paths ?? [])
-						: [observation.path];
+				const changes = observation.fact?.changes;
+				const paths = changes && changes.kind !== "none" ? (changes.paths ?? []) : [observation.path];
 				for (const target of new Set(paths.map((p) => canonicalize(p, cwd)).filter(Boolean))) {
 					const bucket = byPath.get(target);
 					if (bucket === undefined) byPath.set(target, [observation]);
