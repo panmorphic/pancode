@@ -6,7 +6,7 @@ import type { WorkerHookResultFrame } from "../../lib/worker-wire/protocol.js";
 import type { DirectiveRecorder } from "../agentives/index.js";
 import type { FlowRestrictionSet } from "../safety/information-flow.js";
 import type { TelemetrySessionLease } from "../telemetry/session-journals.js";
-import type { admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
+import type { acquireAttemptLaunch, admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
 import type { createAttemptFold } from "./attempt-fold.js";
 import type { gradeAttemptResult } from "./attempt-grade.js";
 import type { landAttemptWorktree } from "./attempt-land.js";
@@ -17,6 +17,7 @@ import type { openAttemptRun } from "./attempt-run.js";
 import type { spawnAttemptWorker } from "./attempt-spawn.js";
 import type { verifyAttemptOnHost } from "./attempt-verify.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
+import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { CheckoutSnapshot } from "./checkout-changes.js";
 import type {
@@ -122,9 +123,23 @@ export interface NativeAttemptState {
 	assignmentCompleted?: boolean;
 }
 
+/** Admission facts returned by an attempt driver before the shared pipeline acquires capacity and opens telemetry. */
+export interface DriverAdmission {
+	req: DispatchRequest;
+	routeResolution: RouteResolutionSummary;
+	readOnly: boolean;
+	host: RunHostIdentity;
+	launchHost: RunHostIdentity | null;
+	launchEndpoint: Parameters<DispatchRuntime["capacity"]["acquireDispatchLaunch"]>[4];
+	queuedIdentity: Parameters<DispatchRuntime["capacity"]["acquireDispatchLaunch"]>[1];
+	beforeQueueGrant?: () => Promise<void>;
+}
+
 export type OpenedAttempt = NativeAttemptState & ReturnType<typeof openAttemptAdmission>;
 
-export type AdmittedAttempt = OpenedAttempt & Awaited<ReturnType<typeof admitAttemptRoute>>;
+export type LaunchedAttempt = OpenedAttempt & Awaited<ReturnType<typeof acquireAttemptLaunch>>;
+
+export type AdmittedAttempt = LaunchedAttempt & Awaited<ReturnType<typeof admitAttemptRoute>>;
 
 export type PreparedAttempt = AdmittedAttempt & Awaited<ReturnType<typeof prepareAttemptWorker>>;
 

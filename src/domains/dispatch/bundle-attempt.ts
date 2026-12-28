@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { asDispatchAdmissionError } from "./admission-error.js";
-import { admitAttemptRoute, delegateToAcpPeer, openAttemptAdmission } from "./attempt-admit.js";
+import { acquireAttemptLaunch, admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
 import { createAttemptFold } from "./attempt-fold.js";
 import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
 import { prepareAttemptWorker } from "./attempt-prepare.js";
@@ -47,19 +47,37 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		} catch (error) {
 			throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
 		}
-		const delegated = await delegateToAcpPeer(rt, openedAttempt);
-		if (delegated !== undefined) return delegated;
 		// Seated before capacity admission, so a request that times out in the queue ends its attempt there.
 		attempt.ledgerSeat = await seatRequest(openedAttempt.req);
-		const runningAttempt = await (async () => {
+		if (openedAttempt.req.delegationAgentId) {
 			try {
-				let admittedRoute: Awaited<ReturnType<typeof admitAttemptRoute>>;
+				let acpAdmitted: Awaited<ReturnType<typeof rt.acp.admit>>;
+				let launched: Awaited<ReturnType<typeof acquireAttemptLaunch>>;
 				try {
-					admittedRoute = await admitAttemptRoute(rt, openedAttempt);
+					acpAdmitted = await rt.acp.admit(openedAttempt);
+					launched = await acquireAttemptLaunch(rt, openedAttempt, acpAdmitted.driverAdmission);
 				} catch (error) {
 					throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
 				}
-				const admittedAttempt = Object.assign(openedAttempt, admittedRoute);
+				const launchedAttempt = Object.assign(openedAttempt, launched);
+				const delegated = await rt.acp.runAdmitted(launchedAttempt, acpAdmitted.acp);
+				return { ...delegated, effectiveRequest: launchedAttempt.req };
+			} catch (error) {
+				failAttemptSeat(attempt.ledgerSeat, error, preparation?.signal?.aborted);
+				throw error;
+			}
+		}
+		const runningAttempt = await (async () => {
+			try {
+				let admittedRoute: Awaited<ReturnType<typeof admitAttemptRoute>>;
+				let launched: Awaited<ReturnType<typeof acquireAttemptLaunch>>;
+				try {
+					admittedRoute = await admitAttemptRoute(rt, openedAttempt);
+					launched = await acquireAttemptLaunch(rt, openedAttempt, admittedRoute.driverAdmission);
+				} catch (error) {
+					throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
+				}
+				const admittedAttempt = Object.assign(openedAttempt, launched, admittedRoute);
 				const preparedAttempt = Object.assign(admittedAttempt, await prepareAttemptWorker(rt, admittedAttempt));
 				const spawnedAttempt = Object.assign(preparedAttempt, await spawnAttemptWorker(rt, preparedAttempt));
 				const foldingAttempt = Object.assign(spawnedAttempt, createAttemptFold(rt, spawnedAttempt));

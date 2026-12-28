@@ -4,14 +4,12 @@
 import { sha256Hex } from "../../core/hash.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
-import { pancodeStateDir } from "../../core/xdg.js";
 import { WORKER_PERMISSION_HOLD_VERSION, type WorkerPermissionHoldFrame } from "../../lib/worker-wire/protocol.js";
 import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import { INTERNAL_HELPER_RESULT_KINDS, validateStructuredHelperResult } from "../agents/result-contract.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import { mergeFlowRestrictions } from "../safety/information-flow.js";
 import { createRunEffectsRecorder, gitRunsConfiguredHelpersAsync } from "../safety/run-effects.js";
-import { telemetryRunDirectory } from "../telemetry/index.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { PreparedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -29,7 +27,6 @@ import {
 	startAfterPrefixHold,
 	waitForPrefixLeader,
 } from "./prefix-stagger.js";
-import { openRunTelemetry } from "./run-telemetry.js";
 import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
 import type {
 	RunHostIdentity,
@@ -198,25 +195,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	let gitHelpers: boolean;
 
 	try {
-		if (attempt.spec.telemetryContext) {
-			try {
-				attempt.runJournal = await openRunTelemetry(
-					attempt.spec.telemetryContext,
-					telemetryRunDirectory(pancodeStateDir(), attempt.spec.telemetryContext.runId),
-				);
-				if (req.ownerSessionId && req.ownerSessionCwdHash) {
-					attempt.parentJournal = await context
-						.getContract("telemetry")
-						?.acquireTelemetrySession?.(
-							{ id: req.ownerSessionId, cwdHash: req.ownerSessionCwdHash },
-							attempt.spec.telemetryContext.agent,
-						);
-					if (attempt.parentJournal) attempt.runJournal.linkSession(attempt.parentJournal.context);
-				}
-			} catch (error) {
-				reportDispatchDiagnostic("open run telemetry journal", error);
-			}
-		}
 		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
 		attempt.host = placement?.host ?? LOCAL_RUN_HOST;

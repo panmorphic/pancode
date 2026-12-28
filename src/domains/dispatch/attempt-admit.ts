@@ -5,12 +5,15 @@ import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { splitRouteReason } from "../../core/routes.js";
 import { requirePricedRefusal } from "../../core/run-overrides.js";
+import { workerAgent } from "../../core/telemetry/context.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import type { WorkerGrantBinding } from "../../lib/worker-wire/spec-contract.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";
 import { persistWorkerContextSeed } from "../context/worker/store.js";
 import { mainGrantsUnavailable, withoutExecuteAutonomy } from "../safety/worker-permit.js";
 import { MeteredConnectionApprovalError, type MeteredTarget, resolveMeteredRouteFacts } from "../scheduling/index.js";
+import { telemetryRunDirectory } from "../telemetry/index.js";
 import { withAcpDelegationRoute } from "./acp-delegation-lifecycle.js";
 import {
 	EXTERNAL_READ_APPROVAL_REQUIRED,
@@ -19,30 +22,36 @@ import {
 	sharedStoreGrantFor,
 } from "./admission-scope.js";
 import { recordEnvelopeStop } from "./attempt-ledger.js";
-import type { NativeAttemptState, OpenedAttempt } from "./attempt-state.js";
+import type { DriverAdmission, NativeAttemptState, OpenedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	admissionMaxOutputTokens,
 	attemptEventIdentity,
 	conservativeRouteAdmissionEstimateUsd,
 	fleetBoardFields,
-	UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD,
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { type EffectiveSettings, judgeRoutedPermit, operatorAdmissionAutonomy } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import { routeAroundCoolingConnection } from "./retry-route-plan.js";
-import { parseRouteOriginString, type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
-import { assertPlannedHostIdentity, assertResponseSchemaEnforceable } from "./runtime-enforceability.js";
+import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
+import { createRunCallUsage } from "./run-call-usage.js";
+import { openRunTelemetry } from "./run-telemetry.js";
+import {
+	assertMainGrantRoutable,
+	assertPlannedHostIdentity,
+	assertResponseSchemaEnforceable,
+} from "./runtime-enforceability.js";
 import { newRunId } from "./state.js";
 import type { RunPhaseMarks, SafetyBlockedAttempt } from "./types.js";
 import { type JobSpec, validateJobSpec } from "./validation.js";
 import type { RunTokenMeter } from "./worker-event-fold.js";
-import { protectedArtifactStateForRequest } from "./worker-spec.js";
+import { hookExtensionIds, protectedArtifactStateForRequest } from "./worker-spec.js";
 
 /**
  * Strip host-owned fields before validating a dispatch request as a model-authored `JobSpec`, then restore them onto
@@ -301,46 +310,63 @@ async function snapshotSharedCheckout(rt: DispatchRuntime, req: DispatchRequest)
 	if (req.taskWorktree === undefined) await rt.options?.checkoutSnapshot?.().catch(() => undefined);
 }
 
-export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAttempt) {
-	const { hostRun, observer, preparation, probeClaims, protectedArtifactState, req, settings, settlement, timing } =
-		attempt;
-
-	if (req.delegationAgentId) {
-		rt.preview.assertAcpDelegationAdmissible(req, req.delegationAgentId, protectedArtifactState, settings);
-		await rt.capacity.rebindReservationSlot(req, "local", null, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD, settings);
-		const routeResolution: RouteResolutionSummary = req.routeResolution ?? {
-			role: req.agentId,
-			target: {
-				connection: `delegation:${req.delegationAgentId}`,
-				model: req.model ?? req.delegationAgentId,
-				thinkingLevel: req.thinkingLevel ?? null,
-				host: "local",
-			},
-			origin: parseRouteOriginString(req.routeFrom),
-			position: 0,
-			order: "listed",
-			reasons: [],
-		};
-		attempt.routeResolution = routeResolution;
-		rt.route.recordRouteResolution(req, routeResolution);
-		if (req.readOnly !== true) await snapshotSharedCheckout(rt, req);
-		const delegated = await rt.acp.dispatchAcpDelegation(
-			req,
-			settings,
-			timing,
-			routeResolution,
-			probeClaims,
-			observer,
-			hostRun,
-			preparation?.signal,
-			attempt.admissionTicket,
-		);
-		// An ACP member never runs host verification, so it can only ever leave
-		// the barrier. It still edits the checkout, so the barrier has to wait
-		// for it; dispatch() releases it when its finalPromise settles.
-		settlement?.live(delegated.runId);
-		return { ...delegated, effectiveRequest: req };
+/**
+ * Shared post-admission launch acquisition: records route resolution, persists
+ * any context seed, waits in the capacity queue for a lease and ledger ref,
+ * snapshots an unisolated local checkout, and opens the run's telemetry journal.
+ */
+export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedAttempt, admission: DriverAdmission) {
+	const { context } = rt;
+	const req = admission.req;
+	attempt.req = req;
+	attempt.routeResolution = admission.routeResolution;
+	rt.route.recordRouteResolution(req, admission.routeResolution);
+	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
+	const launch = await rt.capacity.acquireDispatchLaunch(
+		req,
+		admission.queuedIdentity,
+		admission.launchHost,
+		attempt.timing,
+		admission.launchEndpoint,
+		attempt.preparation?.signal,
+		attempt.admissionTicket,
+		admission.beforeQueueGrant,
+	);
+	const runRegistryRef = launch.ledger;
+	if (!admission.readOnly && admission.host.kind === "local") await snapshotSharedCheckout(rt, req);
+	const telemetryContext = req.runIdHint
+		? {
+				sessionId: req.ownerSessionId ?? null,
+				runId: req.runIdHint,
+				agent: workerAgent(req.runIdHint),
+				...(req.lineage?.parentRunId ? { parentRunId: req.lineage.parentRunId } : {}),
+			}
+		: undefined;
+	const callUsage = telemetryContext ? createRunCallUsage(telemetryContext) : undefined;
+	const closeRunJournal = async () => {
+		try {
+			await attempt.runJournal?.close();
+		} finally {
+			await attempt.parentJournal?.release();
+		}
+	};
+	if (telemetryContext) {
+		try {
+			attempt.runJournal = await openRunTelemetry(
+				telemetryContext,
+				telemetryRunDirectory(pancodeStateDir(), telemetryContext.runId),
+			);
+			if (req.ownerSessionId && req.ownerSessionCwdHash) {
+				attempt.parentJournal = await context
+					.getContract("telemetry")
+					?.acquireTelemetrySession?.({ id: req.ownerSessionId, cwdHash: req.ownerSessionCwdHash }, telemetryContext.agent);
+				if (attempt.parentJournal) attempt.runJournal.linkSession(attempt.parentJournal.context);
+			}
+		} catch (error) {
+			reportDispatchDiagnostic("open run telemetry journal", error);
+		}
 	}
+	return { admission, launch, runRegistryRef, telemetryContext, callUsage, closeRunJournal };
 }
 
 function reverifyQueuedMeteredLaunch(input: {
@@ -383,6 +409,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		agents,
 		assertConnectionNotCoolingDown,
 		cooldownKey,
+		firstNotice,
 		getEffectiveSettings,
 		now,
 		previewHost,
@@ -394,7 +421,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	} = rt.core;
 	const { options } = rt;
 	let req = attempt.req;
-	const { checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
+	const { checkoutRoot, preparation, probeClaims, requestedAt, settings } = attempt;
 	// Cooling reroute, measured ordering, and live selection share one snapshot.
 	const reads = rt.route.routeReads(checkoutRoot, settings);
 
@@ -622,10 +649,6 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					thinkingLevel: lifecycle.connection.thinkingLevel,
 					host: placed.id,
 				});
-	attempt.routeResolution = routeResolution;
-	rt.route.recordRouteResolution(req, routeResolution);
-
-	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
 	const queuedIdentity =
 		req.lineage === undefined && req.runIdHint !== undefined
 			? // The session follows the run id, the key order journals and the dispatch golden record.
@@ -635,44 +658,12 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					fleetBoardFields(req, lifecycle, endpoint, placement),
 				)
 			: null;
-	const launch = await rt.capacity.acquireDispatchLaunch(
-		req,
-		queuedIdentity,
-		placement?.host ?? null,
-		timing,
-		endpoint,
-		preparation?.signal,
-		attempt.admissionTicket,
-		async () => {
-			// The runs this attempt queued behind may have spent what was left under the ceiling.
-			await rt.budget.assertCeilingAdmitsRoute(
-				lifecycle.connection.effectivePricing,
-				preparation?.signal,
-				preQueueFacts === null ? {} : { route: preQueueFacts.budgetRoute },
-			);
-			// Recheck session ownership, policy and connection identity too, without re-asking an already-granted Allow
-			// once (#90).
-			if (meteredAdmissionEnabled && meteredTarget !== undefined)
-				reverifyQueuedMeteredLaunch({
-					target: meteredTarget,
-					signal: preparation?.signal,
-					postSettings: getEffectiveSettings() ?? settings,
-					preQueueConnectionConfigured,
-					preQueueOwner,
-					preQueueIdentity: preQueueFacts?.connectionIdentity ?? null,
-					reqOwnerSessionId: req.ownerSessionId,
-					liveOwner: options?.getSessionOrigin?.()?.id ?? options?.getSessionId?.() ?? null,
-				});
-		},
-	);
-	const runRegistryRef = launch.ledger;
-	if (!lifecycle.readOnly && placed.kind === "local") await snapshotSharedCheckout(rt, req);
 	// The permit was resolved before capacity admission and launch
 	// preparation, both of which may wait. A dispatcher that left yolo
 	// meanwhile launches its worker without the yolo grant, and every record
-	// from then on carries the narrowed permit. Checked here and again right
-	// before spawn, after the last wait, against fresh settings: the live
-	// level and the live confinement, since contained yolo grants no yolo.
+	// from then on carries the narrowed permit. Checked after queue wait and
+	// again right before spawn against fresh settings: the live level and
+	// live confinement, since contained yolo grants no yolo.
 	attempt.specAutonomySettings = withLiveAutonomy(lifecycle.settings);
 	const narrowPermitToLiveLevel = (): boolean => {
 		if (lifecycle.permit.allowance.executeAutonomy !== "yolo") return false;
@@ -682,7 +673,6 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		attempt.specAutonomySettings = live;
 		return true;
 	};
-	narrowPermitToLiveLevel();
 	const tokenMeter: RunTokenMeter = {};
 	const safetyDecisionCounts = { allowed: 0, blocked: 0, guardBlocked: 0, permissionRequested: 0 };
 	const escalationCounts = { requested: 0, approved: 0, denied: 0, timedOut: 0 };
@@ -704,17 +694,58 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		judgeRouted &&
 		options?.workerAskJudge !== undefined &&
 		(placement === null || (placement.host.kind === "local" && placement.spawn === undefined));
+	if (!judgeRouted)
+		assertMainGrantRoutable(req, lifecycle.connection.runtime, lifecycle.permit, placement?.host ?? null);
+	if (grantAttempt !== undefined && placement?.spawn !== undefined && !judgeRouted) {
+		throw new Error(
+			"dispatch: fleet.permissions.mode=main routes worker asks to the main agent, but this placement launches through a remote transport, which cannot carry a bound grant yet; use fleet.permissions.mode escalate or deny for this work",
+		);
+	}
+	const unhooked = rt.preview.assertWorkerHooksCarried(lifecycle.connection.runtime, lifecycle.admission.allowedTools);
+	if (unhooked.length > 0) {
+		const notice = `extension tool hooks of ${hookExtensionIds(unhooked)} do not run for ${lifecycle.connection.runtime.id} workers; their tool calls are unhooked`;
+		if (firstNotice(`unhooked\0${notice}`)) options?.workerHooks?.notify?.(notice);
+	}
+	const driverAdmission: DriverAdmission = {
+		req,
+		routeResolution,
+		readOnly: lifecycle.readOnly,
+		host: placed,
+		launchHost: placement?.host ?? null,
+		launchEndpoint: endpoint,
+		queuedIdentity,
+		beforeQueueGrant: async () => {
+			// The runs this attempt queued behind may have spent what was left under the ceiling.
+			await rt.budget.assertCeilingAdmitsRoute(
+				lifecycle.connection.effectivePricing,
+				preparation?.signal,
+				preQueueFacts === null ? {} : { route: preQueueFacts.budgetRoute },
+			);
+			// Recheck session ownership, policy and connection identity too, without re-asking an already-granted Allow
+			// once (#90).
+			if (meteredAdmissionEnabled && meteredTarget !== undefined)
+				reverifyQueuedMeteredLaunch({
+					target: meteredTarget,
+					signal: preparation?.signal,
+					postSettings: getEffectiveSettings() ?? settings,
+					preQueueConnectionConfigured,
+					preQueueOwner,
+					preQueueIdentity: preQueueFacts?.connectionIdentity ?? null,
+					reqOwnerSessionId: req.ownerSessionId,
+					liveOwner: options?.getSessionOrigin?.()?.id ?? options?.getSessionId?.() ?? null,
+				});
+		},
+	};
 
 	attempt.req = req;
 	attempt.remoteReturn = remoteReturn;
 	return {
+		driverAdmission,
 		lifecycle,
 		placement,
 		sharedStoreGrant,
 		endpoint,
 		placed,
-		launch,
-		runRegistryRef,
 		narrowPermitToLiveLevel,
 		tokenMeter,
 		safetyDecisionCounts,

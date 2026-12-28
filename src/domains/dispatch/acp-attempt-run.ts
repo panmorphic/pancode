@@ -245,7 +245,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		host: null,
 		state: WORKING,
 		stallTimeoutMs: lifecycle.agentConfig.stallTimeoutMs ?? DEFAULT_ACP_STALL_TIMEOUT_MS,
-		peerQuestionOpen: () => delegation.peerQuestionsOpen > 0,
+		peerQuestionOpen: () => delegation.peerQuestions.open > 0,
 		// ACP delegation is admitted as unpriced.
 		budgetExempt: true,
 		lineage,
