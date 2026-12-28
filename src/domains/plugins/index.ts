@@ -34,7 +34,7 @@ export {
 	isHubKind,
 } from "./hub-types.js";
 export { pluginContentDigest } from "./integrity.js";
-export { pluginBaseDir, pluginDataDir } from "./paths.js";
+export { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 export {
 	committedPluginResourceRoots,
 	committedPluginSnapshot,
@@ -46,16 +46,19 @@ export {
 export { readServedPlugins } from "./served-plugins.js";
 export { type OfferedStarter, offeredStarters } from "./starters.js";
 export {
+	assignExtensionModel,
 	auditPluginInstallRecords,
 	disablePlugin,
 	enablePlugin,
 	installHubPack,
 	installPlugin,
+	installStateKey,
 	listInstalledPlugins,
 	newlyBrokenDependents,
 	observePluginCopy,
 	type PluginDependentBreak,
 	PluginWriterRefusal,
+	readPackageManifest,
 	readPluginInstallRecord,
 	readPluginInstallState,
 	recordPluginEgressPresetsAdded,

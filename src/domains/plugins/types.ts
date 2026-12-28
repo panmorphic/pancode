@@ -27,6 +27,8 @@ export type PluginDiagnosticCode = "stale_plan" | "locked" | "dependents";
 export interface PluginExpectedCopy {
 	scope: PluginScope;
 	id: string;
+	/** Set to `"extension"` for extension copies so absent copies observe `extensions/<id>` and `extension:<id>`. */
+	namespace?: "plugin" | "extension";
 	/**
 	 * A full snapshot (default) also fails when a fact appears or disappears.
 	 * `partial` checks only the facts listed; reserved for the digest-only
@@ -134,6 +136,8 @@ export interface PluginProvenance {
 export interface InstalledPlugin {
 	id: string;
 	kind?: HubEntryKind;
+	/** Extension copy only: the plugin name this extension serves. */
+	plugin?: string;
 	trust?: PackTrust;
 	/** Where the install record says the package came from. */
 	origin?: PluginOrigin;
@@ -174,6 +178,7 @@ export interface PluginListOptions {
 	cwd?: string;
 	scope?: PluginScope;
 	all?: boolean;
+	kind?: HubEntryKind;
 }
 
 export interface PluginMutationOptions extends PluginListOptions {
@@ -186,6 +191,10 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	expectedDigest?: string;
 	expectedId?: string;
 	expectedVersion?: string;
+	/** Extension capability envelope reviewed by the operator (`null` means declared none; absent means unbound). */
+	expectedEnvelopeDigest?: string | null;
+	/** Durable source recorded in install state when `sourcePath` is only a staged working copy. */
+	source?: string;
 	origin?: PluginOrigin;
 	trust?: PackTrust;
 	expectedKind?: HubEntryKind;
@@ -221,6 +230,10 @@ export interface PluginInstallRecord {
 	contentDigest: string;
 	trust: PackTrust;
 	publisher: string;
+	/** Extension only: digest of the capability envelope reviewed at install; absent without an api 2 runtime. */
+	envelopeDigest?: string;
+	/** Extension only: the operator's choices for the host services the envelope declares. */
+	services?: { model?: import("../extensions/types.js").ExtensionModelAssignment };
 	/** The packs whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
 	requiredBy?: HubRequirementRef[];
 	/** Egress presets added to user settings when this pack was approved; absent when none were added. */

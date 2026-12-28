@@ -94,21 +94,32 @@ export function installStatePath<R>(layout: InstallStateLayout<R>, scope: Instal
  * project link into user scope, or any link below the boundary, would carry
  * package bytes and install state to another trust domain.
  */
-export function assertManagedBase<R>(layout: InstallStateLayout<R>, scope: InstallScope, cwd: string): void {
+export function assertManagedDir(
+	scope: InstallScope,
+	cwd: string,
+	dir: "extensions" | "plugins",
+	base: string,
+	noun: "extension" | "plugin" = "plugin",
+): void {
 	const boundary =
-		scope === "user" ? path.resolve(pancodeConfigPath()) : pancodeProjectRoot(cwd, path.join(layout.dir, "state.json"));
-	const base = layout.baseDir(scope, cwd);
+		scope === "user"
+			? path.resolve(pancodeConfigPath())
+			: pancodeProjectRoot(cwd, path.join("plugins", "state.json"), path.join(dir, "state.json"));
 	let cursor = boundary;
 	for (const part of path.relative(boundary, base).split(path.sep)) {
 		cursor = path.join(cursor, part);
 		try {
 			const stat = lstatSync(cursor);
 			if (stat.isSymbolicLink() || !stat.isDirectory())
-				throw new Error(`${layout.noun} managed path must be a directory without symbolic links: ${cursor}`);
+				throw new Error(`${noun} managed path must be a directory without symbolic links: ${cursor}`);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 	}
+}
+
+export function assertManagedBase<R>(layout: InstallStateLayout<R>, scope: InstallScope, cwd: string): void {
+	assertManagedDir(scope, cwd, layout.dir, layout.baseDir(scope, cwd), layout.noun);
 }
 
 /** A hidden sibling of `target` no other operation can collide with. */
