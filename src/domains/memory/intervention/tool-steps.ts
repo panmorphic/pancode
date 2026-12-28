@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { callFactFailed, callFactPassed } from "../../../core/call-fact.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { gatewayChainReceipts } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../middleware/types.js";
-import { callFactFailed, callFactPassed } from "../command-evidence.js";
 import { recordObservedRead, repositoryRelativePath } from "../lesson-evidence.js";
 import { shortText } from "../util.js";
 import { noteReadEvidence } from "./deliveries.js";

@@ -21,7 +21,6 @@
  */
 
 import { isAbsolute, resolve } from "node:path";
-import type { CallFact } from "../../core/call-fact.js";
 import { readWrapper, wrappedCommand } from "../../core/command-token.js";
 import { commandName } from "../../core/command-words.js";
 import { sha256Hex } from "../../core/hash.js";
@@ -465,19 +464,4 @@ export function verifyReceiptCommand(details: unknown, workspaceRoot: string | u
 	return segment.argv.length === expected.length && segment.argv.every((word, index) => word === expected[index])
 		? command
 		: null;
-}
-
-/** An unattributable shell status cannot ground a command lesson. */
-export function callFactPassed(fact: CallFact | undefined): boolean {
-	return (
-		fact?.delivery === "ran" &&
-		fact.outcome === "passed" &&
-		(!fact.check || fact.check.settled || fact.check.observedOnly === true)
-	);
-}
-
-export function callFactFailed(fact: CallFact | undefined): boolean {
-	return (
-		fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped")
-	);
 }

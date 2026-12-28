@@ -45,24 +45,6 @@ export interface VerifiedCallFact {
 	readonly checkIdentity?: string | null;
 }
 
-/** Whether the tool's latest executed call ran on the run's final tree, so its aggregate can speak for that tree. */
-function toolRanOnFinalTree(freshness: CheckFreshness, tool: string): boolean {
-	return !freshness.mutationObserved || freshness.tools.has(tool);
-}
-
-function typedValidationFactsFromToolStats(
-	toolStats: ReadonlyArray<Pick<RunResultDraft["toolStats"][number], "tool" | "count" | "ok" | "errors" | "blocked">>,
-	freshness: CheckFreshness,
-): RunResultTypedValidationFact[] {
-	return toolStats
-		.filter((stat) => stat.tool === "verify" && stat.count > stat.blocked && toolRanOnFinalTree(freshness, stat.tool))
-		.map((stat) => ({
-			sourceId: "tool:verify",
-			validatorDigest: sha256Hex(canonicalJsonStrict(stat)),
-			passed: stat.ok === stat.count - stat.blocked && stat.errors === 0,
-		}));
-}
-
 /** One finished `verify` call (still consumed by headless run records until that lane folds onto CallFact). */
 export interface VerifyCallOutcome {
 	toolCallId?: string;
@@ -126,14 +108,13 @@ function verifyScriptArgs(value: unknown): unknown {
  * arguments are not an object or cannot be represented.
  */
 export function verifyCheckIdentity(args: unknown): string | null {
-	if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
-	const record = args as Record<string, unknown>;
+	if (!isRecord(args)) return null;
 	const identity: Record<string, unknown> = {};
 	for (const field of VERIFY_IDENTITY_FIELDS) {
-		const value = record[field];
+		const value = args[field];
 		if (typeof value === "string" && value.trim().length > 0) identity[field] = value.trim();
 	}
-	const scriptArgs = verifyScriptArgs(record.args);
+	const scriptArgs = verifyScriptArgs(args.args);
 	if (scriptArgs !== undefined && !(Array.isArray(scriptArgs) && scriptArgs.length === 0)) identity.args = scriptArgs;
 	try {
 		return canonicalJsonStrict(identity);
@@ -159,12 +140,9 @@ function typedVerifyFact(
 
 /** Headless run records' verify-call projection (kept until the headless lane folds onto CallFact). */
 export function typedValidationFactsFromVerifyCalls(
-	toolStats: ReadonlyArray<Pick<RunResultDraft["toolStats"][number], "tool" | "count" | "ok" | "errors" | "blocked">>,
 	calls: ReadonlyArray<VerifyCallOutcome>,
 	freshness: CheckFreshness,
 ): RunResultTypedValidationFact[] {
-	if (!calls.some((call) => call.check !== null && call.outcome !== null))
-		return typedValidationFactsFromToolStats(toolStats, freshness);
 	const byCheck = new Map<string, Array<"ok" | "error">>();
 	const unattributed: Array<string | null> = [];
 	for (const call of calls) {

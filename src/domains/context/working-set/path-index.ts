@@ -23,14 +23,14 @@
  */
 
 import { basename, isAbsolute, join, normalize, resolve } from "node:path";
-import type { CallFact } from "../../../core/call-fact.js";
+import { type CallFact, callFactFailed, callFactPassed } from "../../../core/call-fact.js";
 import { canonicalJson } from "../../../core/canonical-json.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
 import { asRecord, isRecord } from "../../../core/type-guards.js";
 import type { MessageEntry, SessionEntry, WorkingSetRef } from "../../session/entries.js";
 import { isTurnStart } from "./horizon.js";
-import { callFactOf, factChangedPaths, isFailedFact, isPassedFact, isRefusedFact, toolResultText } from "./payload.js";
+import { callFactOf, isRefusedFact, toolResultText } from "./payload.js";
 
 /**
  * The observing verb. PanCode's `git` and `verify` are command runners with an
@@ -370,7 +370,7 @@ function chainMember(child: MessageEntry, observation: PathObservation | null): 
 		toolCallId: stringField(obj, "toolCallId") ?? "",
 		capability: stringField(obj, "toolName") ?? "tool",
 		observation,
-		isError: isFailedFact(fact),
+		isError: callFactFailed(fact),
 		isBlocked: isRefusedFact(fact),
 		result: obj?.result,
 	};
@@ -396,7 +396,7 @@ function toolResultObservation(
 	if (op === undefined) return null;
 	const args = call !== undefined && isRecord(call.args) ? call.args : null;
 	const fact = callFactOf(obj);
-	const passed = isPassedFact(fact);
+	const passed = callFactPassed(fact);
 	const path = observedPath(op, args, context.cwd);
 	const named = op === "read" && Array.isArray(args?.paths) ? args.paths : null;
 	const surfaced =
@@ -416,7 +416,7 @@ function toolResultObservation(
 		fact,
 		passed,
 		mutated: fact !== undefined && fact.changes.kind !== "none",
-		isError: isFailedFact(fact),
+		isError: callFactFailed(fact),
 		isBlocked: isRefusedFact(fact),
 		turnIndex: context.turnIndex,
 		entryIndex: context.entryIndex,
@@ -485,7 +485,10 @@ export function createPathIndexBuilder(options?: PathIndexOptions): PathIndexBui
 				// A compound receipt has multiple facts under one recallable body.
 				// Never identify that entire body with its last child operation.
 				if (entryObservations.length === 1) byRef.set(observation.ref.entry, observation);
-				const paths = observation.mutated ? factChangedPaths(observation.fact) : [observation.path];
+				const paths =
+					observation.mutated && observation.fact?.changes.kind !== "none"
+						? (observation.fact?.changes.paths ?? [])
+						: [observation.path];
 				for (const target of new Set(paths.map((p) => canonicalize(p, cwd)).filter(Boolean))) {
 					const bucket = byPath.get(target);
 					if (bucket === undefined) byPath.set(target, [observation]);

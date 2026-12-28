@@ -261,7 +261,7 @@ export async function recordHeadlessMainAgentRun(input: {
 	const checkFreshness = input.stats.runEffects.checkFreshness();
 	const checks = input.chat.lastTurnAuthoredChecks?.();
 	const typedValidations = [
-		...typedValidationFactsFromVerifyCalls(toolStats, input.stats.verifyCalls, checkFreshness),
+		...typedValidationFactsFromVerifyCalls(input.stats.verifyCalls, checkFreshness),
 		...typedValidationFactsFromObservedEffects(input.stats.runEffects.snapshot()),
 	].filter((fact) => !fact.passed || !checks?.passingChecks || checks.independent);
 	const unclassified = unclassifiedAfterLastCheck(input.stats.runEffects.snapshot());

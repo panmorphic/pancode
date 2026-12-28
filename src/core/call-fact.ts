@@ -31,6 +31,21 @@ export function callFactRowState(fact: CallFact | undefined) {
 
 export type CallFactRowState = NonNullable<ReturnType<typeof callFactRowState>>;
 
+/** A call that ran, passed, and (if a classifier check) settled or was observed-only. */
+export function callFactPassed(fact: CallFact | undefined): boolean {
+	return (
+		fact?.delivery === "ran" &&
+		fact.outcome === "passed" &&
+		(!fact.check || fact.check.settled || fact.check.observedOnly === true)
+	);
+}
+
+export function callFactFailed(fact: CallFact | undefined): boolean {
+	return (
+		fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped")
+	);
+}
+
 export const CALL_FACT_CHANGE_KINDS = ["none", "paths", "unknown"] as const;
 export type CallFactChangeKind = (typeof CALL_FACT_CHANGE_KINDS)[number];
 
