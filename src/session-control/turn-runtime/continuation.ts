@@ -279,7 +279,8 @@ export function createContinuation(scope: AgentBuildScope) {
 					review: rev,
 				})
 			: (state.turnSealedCompletion?.doubts ?? []);
-		if (!doubts.length || !(state.turnCalledWork || stalledYield) || locked) return undefined;
+		if (!doubts.length || !(state.turnCalledWork || stalledYield) || locked || facts.includes("observation_budget"))
+			return undefined;
 		if (stopAtBoundary(false)) return { action: "end" };
 		state.finishRoundSpent = true;
 		state.turnCompletion = null;
