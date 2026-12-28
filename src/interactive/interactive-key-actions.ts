@@ -27,6 +27,7 @@ export interface KeyBindingDeps {
 	backgroundDispatch: () => void;
 	sendBackDoubt?: () => boolean;
 	openTurnRecord?: () => void;
+	openOpenPoints?: () => void;
 	openModelSelector: () => void;
 	openHub: () => void;
 	openTree: () => void;
@@ -130,6 +131,10 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 		case "pancode.turn.record":
 			if (!deps.openTurnRecord) return false;
 			deps.openTurnRecord();
+			return true;
+		case "pancode.openpoints.open":
+			if (!deps.openOpenPoints) return false;
+			deps.openOpenPoints();
 			return true;
 		case "pancode.model.select":
 			deps.openModelSelector();

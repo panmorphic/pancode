@@ -21,11 +21,12 @@ import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-h
 import type { HubContract } from "../domains/hub/index.js";
 import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "../domains/hub/submit-expansion.js";
 import type { InteropContract } from "../domains/interop/index.js";
-import type { NextPromptSuggestionService, TaskMemoryOperatorStatus } from "../domains/memory/index.js";
+import type { TaskMemoryOperatorStatus, TurnReaderService } from "../domains/memory/index.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
+import type { OperatorDecisionInput } from "../domains/session/decision-board.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { SessionContract, SessionEntry, TaskBoardSnapshot } from "../domains/session/index.js";
 import type { ShareArchiver } from "../domains/share/index.js";
@@ -134,6 +135,8 @@ export interface InteractiveDeps {
 	absorbFlow?: (set: FlowRestrictionSet) => void;
 	/** Whether a session carries an information-flow restriction; `/memory` will not promote out of one. */
 	sessionFlowRestricted?: (sessionId: string) => boolean;
+	/** Append a confirmed operator decision (e.g. from the open-points review dialog). */
+	recordOperatorDecision?: (input: OperatorDecisionInput) => { ref: string };
 	/** Append an acknowledged operator-authored decision revision. */
 	supersedeDecision?: (interviewId: string, key: string, correction?: string) => unknown;
 	/** Project-scoped operator task inbox used by `/tasks` subcommands. */
@@ -144,8 +147,8 @@ export interface InteractiveDeps {
 	userTasksInbox?: UserTasksInboxWatcher;
 	/** Live, read-only task-memory state for status surfaces and the /memory overlay. */
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
-	/** Background next-prompt suggestion service for interactive TUI sessions (#55). */
-	readonly nextPromptSuggestions?: NextPromptSuggestionService;
+	/** Single post-turn reader for open points, next steps, session titles, and phone spoken words. */
+	readonly turnReader?: TurnReaderService;
 	/** Newest structured handoff available for an opt-in seed, when enabled. */
 	getTaskMemorySeedOffer?: () => { source: string; count: number } | null;
 	/** Merge the newest structured handoff into the current task bank. */

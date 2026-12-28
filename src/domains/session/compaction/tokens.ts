@@ -179,6 +179,7 @@ export function estimateTokens(entry: SessionEntry): number {
 		// projection accounts for marker cost on the projected messages.
 		case "contextEviction":
 		case "contextRecall":
+		case "openPoints":
 			return 0;
 	}
 }

@@ -312,6 +312,7 @@ Tap `Ctrl+Space` to start and again to stop, or hold it while you speak. The tex
 | `Alt+B` | `b` | Send the innermost running command or dispatch to the background | |
 | `Alt+V` | `v` | Send Panos back with the last turn's standing doubt facts | |
 | `Alt+H` | `h` | Show the full TurnEnd record, facts, and checks of the last turn | |
+| `Alt+F` | `f` | Review open questions and decisions Panos made without you | |
 | — | `x` | Dismiss one notification | |
 | — | `y` | Toggle default and yolo autonomy for this session. Lowering is immediate. Raising opens a review that starts on keeping the current level and changes it only on **Raise to YOLO for this session**; the first switch to yolo shows its acceptance card instead | |
 <!-- keyboard-model:end -->

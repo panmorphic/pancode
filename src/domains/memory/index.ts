@@ -25,14 +25,6 @@ export { lessonSubject } from "./lesson-evidence.js";
 export { type LessonUse, readLessonUse } from "./lesson-use.js";
 export { createTaskMemoryTelemetrySink, type TaskMemoryTelemetryDecision } from "./memory-events.js";
 export {
-	createNextPromptSuggestionService,
-	type NextPromptSuggestionInput,
-	type NextPromptSuggestionOutcome,
-	type NextPromptSuggestionService,
-	type NextPromptSuggestions,
-	sanitizeSuggestionText,
-} from "./next-prompt-suggestions.js";
-export {
 	approveMemoryRecord,
 	type ClearedMemoryRegressions,
 	canonicalMemoryRepositoryIdentity,
@@ -85,12 +77,6 @@ export {
 	setScratchpadEntry,
 } from "./scratchpad.js";
 export {
-	generateSemanticSessionTitle,
-	prepareSemanticTitleInput,
-	type SemanticSessionTitle,
-	type SemanticTitleInput,
-} from "./semantic-title.js";
-export {
 	inspectMemoryStoreRepair,
 	loadMemoryRecords,
 	loadMemoryRecordsSync,
@@ -118,6 +104,19 @@ export {
 	taskMemoryBankSize,
 } from "./task-memory-status.js";
 export { createTaskMemoryTrace } from "./task-memory-trace.js";
+export {
+	createTurnReaderService,
+	LONG_REPLY_CHARS,
+	type RecordedDecisionRef,
+	readTurnWithClient,
+	sanitizeSuggestionText,
+	type TurnReaderFinding,
+	type TurnReaderInput,
+	type TurnReaderOutcome,
+	type TurnReaderResult,
+	type TurnReaderService,
+	type TurnReaderTitle,
+} from "./turn-reader.js";
 export type {
 	MemoryAgentIdentity,
 	MemoryProposalResult,

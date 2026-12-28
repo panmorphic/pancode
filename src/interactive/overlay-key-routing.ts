@@ -28,6 +28,7 @@ export type OverlayState =
 	| "thinking-level"
 	| "tasks"
 	| "decisions"
+	| "open-points"
 	| "memory"
 	| "board"
 	| "view"
@@ -404,6 +405,7 @@ const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
 	"thinking-level": "focus-owner",
 	tasks: "focus-owner",
 	decisions: "focus-owner",
+	"open-points": "focus-owner",
 	memory: "focus-owner",
 	board: "focus-owner",
 	view: "focus-owner",

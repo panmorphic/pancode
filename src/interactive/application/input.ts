@@ -14,7 +14,13 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import { deriveTurnEndLabel, formatDoubtReturnMessage, type TurnEnd } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
-import type { SessionEntry } from "../../domains/session/entries.js";
+import type { OpenPointsEntry, SessionEntry } from "../../domains/session/entries.js";
+import {
+	foldOpenPoints,
+	formatOpenPointsLine,
+	openPointsForTurnEnd,
+	visibleQuestions,
+} from "../../domains/session/open-points.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
@@ -41,6 +47,7 @@ import { APPLICATION_DOUBLE_TAP_MS } from "../interrupt-window.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
+import { type OpenPointTarget, openOpenPointsOverlay } from "../overlays/open-points.js";
 import { createPantermShellShortcut } from "../panterm-shell.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { renderNoticeRow } from "../renderers/notice.js";
@@ -50,9 +57,10 @@ import type { ApplicationScope } from "./scope.js";
 
 function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[] {
 	const { terminal, claim, reply, assessment, effects, outstanding } = end;
-	const lines = [
-		`Turn ${end.id} (${deriveTurnEndLabel(end)}) · ${terminal.kind}${terminal.cause ? `: ${terminal.cause}` : ""}`,
-	];
+	const points = openPointsForTurnEnd(branch, end.id);
+	const effectiveQuestions = visibleQuestions(end, points);
+	const label = deriveTurnEndLabel({ ...end, outstanding: { ...outstanding, questions: effectiveQuestions } });
+	const lines = [`Turn ${end.id} (${label}) · ${terminal.kind}${terminal.cause ? `: ${terminal.cause}` : ""}`];
 	const list = (label: string, items?: readonly string[]) => {
 		if (items?.length) lines.push(`${label}: ${items.join("; ")}`);
 	};
@@ -91,7 +99,13 @@ function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[
 		}
 		break;
 	}
-	list("questions", outstanding.questions);
+	list("questions", effectiveQuestions);
+	if (points !== null) {
+		const decisions = points.items
+			.filter((item) => item.kind === "decision")
+			.map((item) => `${item.summary} [${item.status}]${item.resolution ? `: ${item.resolution}` : ""}`);
+		list("open-point decisions", decisions);
+	}
 	list("approvals", outstanding.approvals);
 	list(
 		"handles",
@@ -665,7 +679,7 @@ function createSuggestionActions(
 	const stops = (["session.reattached", "session.parked", "session.turn_switched"] as const)
 		.map((channel) =>
 			deps.bus?.subscribe?.(channel, () => {
-				scope.suggestionController?.onSessionChange(deps.session?.current()?.id);
+				scope.suggestionController?.cancel();
 			}),
 		)
 		.filter((stop): stop is () => void => typeof stop === "function");
@@ -797,6 +811,65 @@ function dispatchBoardInputAdapter(scope: ApplicationScope): InteractiveInputRun
 		openTab: () => dispatchBoard.openTab(),
 		offersPopOut: () => dispatchBoard.offersPopOut(),
 		popOut: () => dispatchBoard.popOut(),
+	};
+}
+
+function createOpenPointsOpener(
+	scope: ApplicationScope,
+	notify: (level: "info" | "warning" | "error", text: string, key?: string) => void,
+): () => void {
+	const { deps, tui } = scope;
+	const { footer, keybindings } = scope.appPresentation;
+	const readBranchOpenPoints = (): OpenPointsEntry[] => {
+		if (!deps.session?.current()) return [];
+		return foldOpenPoints(
+			activePath(deps.readSessionEntries?.() ?? deps.session.readEntries(), deps.session.leafId() ?? undefined),
+		);
+	};
+	const commitResolution = (
+		{ entry, item }: OpenPointTarget,
+		status: "answered" | "kept" | "changed",
+		resolution: string,
+	): void => {
+		if (!deps.session || !deps.recordOperatorDecision) {
+			throw new Error("decision board is unavailable in this session");
+		}
+		const latest = readBranchOpenPoints().find((row) => row.turnEndId === entry.turnEndId);
+		const current = latest?.items.find((point) => point.id === item.id);
+		if (!latest || current?.status !== "open" || current.quote !== item.quote) {
+			throw new Error("This point is no longer open on this branch.");
+		}
+		const { ref } = deps.recordOperatorDecision({ turnEndId: latest.turnEndId, item: current, value: resolution });
+		const updatedItems = latest.items.map((point) =>
+			point !== current ? point : { ...point, status, resolution, decisionRef: ref, resolvedAt: new Date().toISOString() },
+		);
+		deps.session.appendEntry({
+			kind: "openPoints",
+			parentTurnId: deps.session.leafId(),
+			turnEndId: latest.turnEndId,
+			userTurnId: latest.userTurnId,
+			items: updatedItems,
+			...(latest.spoken !== undefined ? { spoken: latest.spoken } : {}),
+		});
+		const keyLabel = keybindings.actionLabel("pancode.openpoints.open");
+		scope.appPresentation.chatPanel.setTurnOpenPoints(latest.userTurnId, formatOpenPointsLine(updatedItems, keyLabel));
+		scope.sessionFile.refreshOpenPoints();
+		footer.refresh();
+		tui.requestRender();
+	};
+	return () => {
+		if (!readBranchOpenPoints().some((row) => row.items.length > 0)) {
+			notify("info", "No open questions or unconfirmed decisions on this branch.", "openpoints");
+			return;
+		}
+		scope.overlayLifecycle.openOpenPointsOverlayState(() =>
+			openOpenPointsOverlay(tui, readBranchOpenPoints, {
+				onAnswer: (target, answer) => commitResolution(target, "answered", answer),
+				onKeep: (target) => commitResolution(target, "kept", target.item.quote),
+				onChange: (target, replacement) => commitResolution(target, "changed", replacement),
+				onClose: () => scope.overlayLifecycle.closeOverlay(),
+			}),
+		);
 	};
 }
 
@@ -979,7 +1052,10 @@ export function createAppInput(scope: ApplicationScope) {
 	const openTurnRecord = (): void => {
 		const end = deps.chat.lastTurnEnd?.();
 		const lines = end
-			? turnRecordLines(end, activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? []))
+			? turnRecordLines(
+					end,
+					activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
+				)
 			: ["No turn record yet."];
 		const sink = scope.appPresentation.busNoticeSink;
 		sink.appendReplayBlock((width) =>
@@ -1000,6 +1076,7 @@ export function createAppInput(scope: ApplicationScope) {
 		void deps.chat.submit(formatDoubtReturnMessage(facts));
 		return true;
 	};
+	const openOpenPoints = createOpenPointsOpener(scope, notify);
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
 		onFocusIn: () => {
@@ -1090,6 +1167,7 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			sendBackDoubt,
 			openTurnRecord,
+			openOpenPoints,
 			rotateSuggestion: suggestionActions.rotateSuggestion,
 			dictate: voice.press,
 			isDictationActive: voice.isActive,
