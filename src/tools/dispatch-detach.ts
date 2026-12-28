@@ -19,14 +19,11 @@ import {
 	type ExecutionPlanEdgePolicy,
 	endpointWaveLimit,
 } from "../domains/dispatch/execution-plan.js";
-import {
-	type ExecutionPlanResult,
-	type ExecutionSchedulerAdapter,
-	executePlan,
-} from "../domains/dispatch/execution-scheduler.js";
+import { type ExecutionSchedulerAdapter, executePlan } from "../domains/dispatch/execution-scheduler.js";
 import { type LiveCollectiveHandle, revisedStepRequest } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
 import type { RunResult } from "../domains/dispatch/types.js";
+import { gitHeadCommit } from "../domains/dispatch/worktree/task-worktree.js";
 import {
 	createDispatchAbortGuard,
 	fallbackProgressBus,
@@ -147,10 +144,10 @@ export function watchOperatorMailYield(operatorMail: OperatorMailChannel | undef
 export type DispatchPlanMode = "parallel" | "sequential" | "pipeline";
 
 interface RunDetachedOptions {
-	reservationOwnerId?: string;
-	mode?: DispatchPlanMode;
-	writers?: 1;
-	onUpdate?: (result: ToolResult) => void;
+	reservationOwnerId?: string | undefined;
+	mode?: DispatchPlanMode | undefined;
+	writers?: 1 | undefined;
+	onUpdate?: ((result: ToolResult) => void) | undefined;
 }
 
 export interface DispatchPlanLaunchInput {
@@ -158,36 +155,18 @@ export interface DispatchPlanLaunchInput {
 	requests: ReadonlyArray<DispatchRequest>;
 	mode: DispatchPlanMode;
 	sessionId: string | null | undefined;
-	writers?: 1;
+	writers?: 1 | undefined;
 	detached: boolean;
-	reservationOwnerId?: string;
-	timeoutMs?: number;
-	signal?: AbortSignal;
-	envelope?: DispatchEnvelopeSettings;
-	select?: DispatchSelectRule;
-	onUpdate?: (result: ToolResult) => void;
-	beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"];
+	reservationOwnerId?: string | undefined;
+	timeoutMs?: number | undefined;
+	signal?: AbortSignal | undefined;
+	envelope?: DispatchEnvelopeSettings | undefined;
+	select?: DispatchSelectRule | undefined;
+	onUpdate?: ((result: ToolResult) => void) | undefined;
+	beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"] | undefined;
 }
 
-export interface DispatchPlanLaunch {
-	readonly plan: ExecutionPlan;
-	readonly planPromise: Promise<ExecutionPlanResult>;
-	readonly initialStepIds: ReadonlyArray<string>;
-	/** Created only for detached starts; foreground callers never wait on startup first. */
-	readonly startupPromise?: Promise<void>;
-	/** Resolves once the first live run has received a run id (never rejects). */
-	readonly firstRunStarted: Promise<void>;
-	detachToBackground(): void;
-	disposeForeground(): void;
-	isAbortGuardExpired(): boolean;
-	liveRuns(): DetachedBatchRun[];
-	completedRuns(): CompletedRun[];
-	activeRunIds(): string[];
-	openedHandle(): LiveCollectiveHandle | undefined;
-	hasPeerBoard(): boolean;
-	ledgerUnavailableReason(): string | undefined;
-	startedInitialRuns(): { startedStepIds: string[]; canceledStepIds: string[]; runs: DetachedBatchRun[] };
-}
+export type DispatchPlanLaunch = ReturnType<typeof launchDispatchPlan>;
 
 function receiptHasChanges(receipt: RunResult): boolean {
 	return (
@@ -195,6 +174,18 @@ function receiptHasChanges(receipt: RunResult): boolean {
 		(receipt.worktree?.changedPaths?.length ?? 0) > 0 ||
 		receipt.worktree?.commit !== undefined
 	);
+}
+
+function worktreeStepFacts(wt: NonNullable<RunResult["worktree"]>) {
+	return {
+		applied: wt.applied,
+		branch: wt.branch,
+		...(wt.base !== undefined ? { base: wt.base } : {}),
+		...(wt.commit !== undefined ? { commit: wt.commit } : {}),
+		...(wt.reason !== undefined ? { reason: wt.reason } : {}),
+		...(wt.detail !== undefined ? { detail: wt.detail } : {}),
+		...(wt.changedPaths !== undefined ? { changedPaths: wt.changedPaths } : {}),
+	};
 }
 
 function initialLaunchableStepIds(plan: ExecutionPlan): string[] {
@@ -222,24 +213,44 @@ function initialLaunchableStepIds(plan: ExecutionPlan): string[] {
 function planOriginFor(mode: DispatchPlanMode, writers: 1 | undefined, detached: boolean): string {
 	if (detached && mode === "parallel" && writers !== 1) return "dispatch detached batch";
 	if (mode === "parallel" && writers === 1) return "dispatch writer-limited batch";
-	if (mode === "parallel") return "dispatch parallel batch";
-	return `dispatch ${mode}`;
+	return mode === "parallel" ? "dispatch parallel batch" : `dispatch ${mode}`;
 }
 
 function edgePolicyFor(mode: DispatchPlanMode, stepCount: number): ExecutionPlanEdgePolicy | undefined {
 	if (stepCount <= 1) return undefined;
-	if (mode === "pipeline") {
-		return {
-			chainWorktreeBase: true,
-			carryOutput: "pipeline",
-			partialWorkToReviewer: true,
-			haltOnQualityFail: true,
+	if (mode === "pipeline")
+		return { chainWorktreeBase: true, carryOutput: "pipeline", partialWorkToReviewer: true, haltOnQualityFail: true };
+	return mode === "sequential" ? { chainWorktreeBase: true, carryOutput: "none" } : undefined;
+}
+
+function awaitCollectiveDecisions(handle: LiveCollectiveHandle): Promise<void> {
+	const held = heldLedger(handle.ledgerId);
+	const current = held?.collective(handle.collectiveId);
+	if (!held || !current || current.close !== undefined || pendingGraphProposals(current).length === 0) {
+		return Promise.resolve();
+	}
+	const baselineTaskCount = current.tasks.length;
+	const baselineRevs = new Map(current.tasks.map((task) => [task.id, task.rev]));
+	const shouldWake = (view: ReturnType<typeof held.collective>): boolean =>
+		view === undefined ||
+		view.close !== undefined ||
+		pendingGraphProposals(view).length === 0 ||
+		view.tasks.length > baselineTaskCount ||
+		view.tasks.some((task) => task.rev > (baselineRevs.get(task.id) ?? 0));
+	return new Promise<void>((resolve) => {
+		let settled = false;
+		let unsubscribe = (): void => {};
+		const finish = (): void => {
+			if (settled) return;
+			settled = true;
+			unsubscribe();
+			resolve();
 		};
-	}
-	if (mode === "sequential") {
-		return { chainWorktreeBase: true, carryOutput: "none" };
-	}
-	return undefined;
+		unsubscribe = held.onAppend(() => {
+			if (shouldWake(held.collective(handle.collectiveId))) finish();
+		});
+		if (shouldWake(held.collective(handle.collectiveId))) finish();
+	});
 }
 
 /**
@@ -247,7 +258,7 @@ function edgePolicyFor(mode: DispatchPlanMode, stepCount: number): ExecutionPlan
  * sequential, and pipeline dispatches. Foreground is a detached plan that the caller awaits
  * directly (never waiting on detached startup first, so any pre-launch failure reaches it once).
  */
-export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlanLaunch {
+export function launchDispatchPlan(input: DispatchPlanLaunchInput) {
 	const {
 		deps,
 		requests,
@@ -281,14 +292,13 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 			const resolution = preview?.(request);
 			if (resolution !== undefined) previewCache.set(id, resolution);
 			const prevStep = steps[index - 1];
-			const dependencies = (mode === "sequential" || mode === "pipeline") && prevStep !== undefined ? [prevStep.id] : [];
 			steps.push({
 				kind: "agent",
 				id,
 				agentId: request.agentId,
 				executionRole: request.executionRole ?? (isWorkspace ? "builder" : "explorer"),
 				task: request.task,
-				dependencies,
+				dependencies: (mode === "sequential" || mode === "pipeline") && prevStep !== undefined ? [prevStep.id] : [],
 				scope: isWorkspace ? "workspace" : "readonly",
 				expectedResultContract: isWorkspace ? "code-report" : "scout-report",
 				requestedAuthority: isWorkspace ? "workspace-edit" : "read-only",
@@ -308,14 +318,14 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 		}
 		throw error;
 	}
-	const configuredMaxWorkers = deps.dispatch.maxWorkers?.();
+	const configuredMax = deps.dispatch.maxWorkers?.();
 	const maxWorkers =
 		mode === "sequential" || mode === "pipeline"
 			? 1
 			: Math.max(
 					1,
-					configuredMaxWorkers !== undefined && Number.isInteger(configuredMaxWorkers) && configuredMaxWorkers >= 1
-						? Math.min(steps.length, configuredMaxWorkers)
+					configuredMax !== undefined && Number.isInteger(configuredMax) && configuredMax >= 1
+						? Math.min(steps.length, configuredMax)
 						: steps.length,
 				);
 	const edgePolicy = edgePolicyFor(mode, steps.length);
@@ -344,19 +354,13 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 	let ledgerSettled = false;
 	let ledgerUnavailableReason: string | undefined;
 	let isDetached = initialDetached;
-	let firstStarted = false;
-	let resolveFirstRun: () => void = () => {};
+	let resolveFirstRun = (): void => {};
 	const firstRunStarted = new Promise<void>((resolve) => {
 		resolveFirstRun = resolve;
 	});
-	const markFirstRunStarted = (): void => {
-		if (firstStarted) return;
-		firstStarted = true;
-		resolveFirstRun();
-	};
 
 	let startupDone = false;
-	let resolveStartup: () => void = () => {};
+	let resolveStartup = (): void => {};
 	let rejectStartup: (error: unknown) => void = () => {};
 	const startupPromise = initialDetached
 		? new Promise<void>((resolve, reject) => {
@@ -366,20 +370,19 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 		: undefined;
 	const checkStartupReady = (): void => {
 		if (!initialDetached || startupDone) return;
-		if (ledgerSettled && initialStepIds.every((id) => startedByStep.has(id) || canceledInitialSteps.has(id))) {
-			startupDone = true;
-			if (startedByStep.size > 0) {
-				resolveStartup();
-			} else {
-				const firstCancel = canceledInitialSteps.values().next().value;
-				try {
-					if (providedOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(providedOwnerId);
-				} catch (rollbackError) {
-					reportDispatchDiagnostic("rollback unconsumed detached reservation", rollbackError);
-				} finally {
-					rejectStartup(firstCancel ?? new Error("detached collective canceled before any run started"));
-				}
-			}
+		if (!ledgerSettled || !initialStepIds.every((id) => startedByStep.has(id) || canceledInitialSteps.has(id))) return;
+		startupDone = true;
+		if (startedByStep.size > 0) {
+			resolveStartup();
+			return;
+		}
+		const firstCancel = canceledInitialSteps.values().next().value;
+		try {
+			if (providedOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(providedOwnerId);
+		} catch (rollbackError) {
+			reportDispatchDiagnostic("rollback unconsumed detached reservation", rollbackError);
+		} finally {
+			rejectStartup(firstCancel ?? new Error("detached collective canceled before any run started"));
 		}
 	};
 
@@ -388,33 +391,28 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 		? undefined
 		: createDispatchAbortGuard(deps.dispatch, () => activeRunIdSet, timeoutMs, signal);
 	const forwardAbort = (): void => {
-		if (planAbort !== undefined && !planAbort.signal.aborted) {
-			planAbort.abort(abortGuard?.signal.reason);
-		}
+		if (planAbort !== undefined && !planAbort.signal.aborted) planAbort.abort(abortGuard?.signal.reason);
 	};
 	if (abortGuard !== undefined) {
 		if (abortGuard.signal.aborted) forwardAbort();
 		else abortGuard.signal.addEventListener("abort", forwardAbort, { once: true });
 	}
 	const detachForegroundSignal = (): void => {
-		if (abortGuard !== undefined) {
-			abortGuard.signal.removeEventListener("abort", forwardAbort);
-			abortGuard.dispose();
-		}
+		abortGuard?.signal.removeEventListener("abort", forwardAbort);
+		abortGuard?.dispose();
 	};
 
 	let providedOwnerUsed = false;
 	let syntheticReserveSeq = 0;
+	let initialWorktreeLandBase: string | undefined;
 	const launchedSteps = new Set<string>();
-	const ledgerId = sessionLedgerId(deps.dispatch, sessionId);
-	const startedAtMs = Date.now();
-	const ledgerEnvelope = envelopeLimitsFor(envelope, startedAtMs);
+	const ledgerEnvelope = envelopeLimitsFor(envelope, Date.now());
 	const ledgerIsolation = deps.getSandboxIsolation?.();
 
 	const adapter: ExecutionSchedulerAdapter = {
 		...(deps.dispatch.collectives !== undefined ? { collectives: deps.dispatch.collectives } : {}),
 		ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
-		ledgerId,
+		ledgerId: sessionLedgerId(deps.dispatch, sessionId),
 		ledgerOrigin: planOriginFor(mode, writers, initialDetached),
 		...(ledgerEnvelope !== undefined ? { ledgerEnvelope } : {}),
 		...(ledgerIsolation !== undefined ? { ledgerIsolation } : {}),
@@ -436,47 +434,12 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 			onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
 			checkStartupReady();
 		},
-		awaitPendingDecisions(handle) {
-			// A foreground call holds the main agent's turn, so main cannot answer a graph.propose until it returns.
-			if (!isDetached) return Promise.resolve();
-			const held = heldLedger(handle.ledgerId);
-			const current = held?.collective(handle.collectiveId);
-			if (
-				held === undefined ||
-				current === undefined ||
-				current.close !== undefined ||
-				pendingGraphProposals(current).length === 0
-			) {
-				return Promise.resolve();
-			}
-			const baselineTaskCount = current.tasks.length;
-			const baselineRevs = new Map(current.tasks.map((task) => [task.id, task.rev]));
-			const shouldWake = (view: ReturnType<typeof held.collective>): boolean => {
-				if (view === undefined || view.close !== undefined) return true;
-				if (pendingGraphProposals(view).length === 0) return true;
-				if (view.tasks.length > baselineTaskCount) return true;
-				return view.tasks.some((task) => task.rev > (baselineRevs.get(task.id) ?? 0));
-			};
-			return new Promise<void>((resolve) => {
-				let settled = false;
-				let unsubscribe = (): void => {};
-				const finish = (): void => {
-					if (settled) return;
-					settled = true;
-					unsubscribe();
-					resolve();
-				};
-				unsubscribe = held.onAppend(() => {
-					if (shouldWake(held.collective(handle.collectiveId))) finish();
-				});
-				if (shouldWake(held.collective(handle.collectiveId))) finish();
-			});
-		},
+		// A foreground call holds main's turn, so main cannot answer a graph.propose until it returns.
+		awaitPendingDecisions: (handle) => (isDetached ? awaitCollectiveDecisions(handle) : Promise.resolve()),
 		onEditAddStep(step, request) {
-			if (request !== undefined) {
-				byStep.set(step.id, structuredClone(request));
-				if (!stepOrder.includes(step.id)) stepOrder.push(step.id);
-			}
+			if (request === undefined) return;
+			byStep.set(step.id, structuredClone(request));
+			if (!stepOrder.includes(step.id)) stepOrder.push(step.id);
 		},
 		onEditRollbackStep(stepId) {
 			byStep.delete(stepId);
@@ -493,13 +456,10 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 		preflight(step) {
 			const request = byStep.get(step.id);
 			if (request === undefined) throw new Error(`dispatch plan step '${step.id}' has no request`);
-			const cached = previewCache.get(step.id);
-			if (cached !== undefined) {
-				return { step, costUpperBoundUsd: cached.costUpperBoundUsd, hostId: cached.host.id };
-			}
-			if (preview === undefined) return { step, costUpperBoundUsd: 0, hostId: "local" };
-			const resolution = preview(request);
-			return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
+			const resolution = previewCache.get(step.id) ?? preview?.(request);
+			return resolution === undefined
+				? { step, costUpperBoundUsd: 0, hostId: "local" }
+				: { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
 		},
 		reserve() {
 			if (providedOwnerId !== undefined && !providedOwnerUsed) {
@@ -516,44 +476,37 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 			launchedSteps.add(step.id);
 			const { reservation: _staleReservation, runIdHint: baseRunIdHint, ...cleanBase } = base;
 			const useReservation = providedOwnerId !== undefined && reservation.ownerId === providedOwnerId;
-			const worktreeChain =
-				edge?.worktreeBase !== undefined && cleanBase.worktree === true
+			if (edgePolicy?.chainWorktreeBase === true && cleanBase.worktree === true && initialWorktreeLandBase === undefined) {
+				initialWorktreeLandBase = gitHeadCommit(cleanBase.cwd ?? process.cwd());
+			}
+			const landBase = edge?.worktreeLandBase ?? initialWorktreeLandBase;
+			const request: DispatchRequest = {
+				...cleanBase,
+				...(edge?.worktreeBase !== undefined && cleanBase.worktree === true
 					? {
 							taskWorktreeBase: edge.worktreeBase,
-							...(edge.worktreeLandBase !== undefined ? { taskWorktreeLandBase: edge.worktreeLandBase } : {}),
+							...(landBase !== undefined ? { taskWorktreeLandBase: landBase } : {}),
 						}
-					: {};
-			const edgeInput =
-				edge?.pipelineInput !== undefined
+					: {}),
+				...(edge?.pipelineInput !== undefined
 					? { pipelineInput: edge.pipelineInput }
 					: handoffs.length > 0
 						? { predecessorHandoffs: handoffs }
-						: {};
-			const request: DispatchRequest = {
-				...cleanBase,
-				...worktreeChain,
-				...edgeInput,
+						: {}),
 				...(isFirstLaunch && baseRunIdHint !== undefined ? { runIdHint: baseRunIdHint } : {}),
 				...(useReservation ? { reservation } : {}),
 				...place,
 			};
 			const batched = mode === "parallel" && requests.length > 1;
+			const runSignal = abortGuard?.signal ?? stepSignal;
 			const preparation = isDetached
 				? { detached: true, ...(batched ? { batched: true } : {}) }
-				: {
-						...(batched ? { batched: true } : {}),
-						...(abortGuard !== undefined
-							? { signal: abortGuard.signal }
-							: stepSignal !== undefined
-								? { signal: stepSignal }
-								: {}),
-					};
+				: { ...(batched ? { batched: true } : {}), ...(runSignal !== undefined ? { signal: runSignal } : {}) };
 			let handle: Awaited<ReturnType<typeof deps.dispatch.dispatch>>;
 			try {
 				handle = await deps.dispatch.dispatch(request, undefined, preparation);
 			} catch (error) {
 				if (isDetached && isAdmissionCancellation(error)) {
-					// Keep already-started detached siblings running; settle only this queued step as canceled.
 					const detail = error instanceof Error ? error.message : String(error);
 					if (initialStepIds.includes(step.id)) {
 						canceledInitialSteps.set(step.id, error);
@@ -585,7 +538,7 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 			activeRunIdSet.add(handle.runId);
 			liveByStep.set(step.id, batchRun);
 			if (!isDetached) abortGuard?.adopt(handle.runId);
-			markFirstRunStarted();
+			resolveFirstRun();
 			if (initialStepIds.includes(step.id)) {
 				startedByStep.set(step.id, batchRun);
 				checkStartupReady();
@@ -597,11 +550,8 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 					({ receipt, summary }) => {
 						activeRunIdSet.delete(handle.runId);
 						liveByStep.delete(step.id);
-						const completed = completeRun(deps, receipt, summary);
-						completedByStep.set(step.id, completed);
-						const qualityFailed = receipt.quality?.resultContract?.quality === "fail";
+						completedByStep.set(step.id, completeRun(deps, receipt, summary));
 						const outcomeDetail = receipt.outcomeDetail ?? receipt.failureMessage;
-						const wt = receipt.worktree;
 						return {
 							stepId: step.id,
 							assignmentId: handle.runId,
@@ -610,22 +560,10 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 							output: appendHostHandoffNotes(receipt),
 							succeeded: !isPipelineStepFailure(receipt),
 							integrityValid: true,
-							...(wt !== undefined
-								? {
-										worktree: {
-											...(wt.base !== undefined ? { base: wt.base } : {}),
-											...(wt.commit !== undefined ? { commit: wt.commit } : {}),
-											applied: wt.applied,
-											branch: wt.branch,
-											...(wt.reason !== undefined ? { reason: wt.reason } : {}),
-											...(wt.detail !== undefined ? { detail: wt.detail } : {}),
-											...(wt.changedPaths !== undefined ? { changedPaths: wt.changedPaths } : {}),
-										},
-									}
-								: {}),
+							...(receipt.worktree !== undefined ? { worktree: worktreeStepFacts(receipt.worktree) } : {}),
 							...(receipt.outcomeCode != null ? { outcomeCode: receipt.outcomeCode } : {}),
 							...(outcomeDetail != null ? { outcomeDetail } : {}),
-							...(qualityFailed ? { qualityFailed: true } : {}),
+							...(receipt.quality?.resultContract?.quality === "fail" ? { qualityFailed: true } : {}),
 							...(receiptHasChanges(receipt) ? { hasChanges: true } : {}),
 						};
 					},
@@ -638,16 +576,14 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 			};
 		},
 		cancel: (assignmentId, reason) => {
-			if (canceledAssignmentIds.has(assignmentId)) return;
-			deps.dispatch.abort(assignmentId, reason);
+			if (!canceledAssignmentIds.has(assignmentId)) deps.dispatch.abort(assignmentId, reason);
 		},
 		release: (ownerId) => {
 			if (providedOwnerId !== undefined && ownerId === providedOwnerId) deps.dispatch.reservations?.release(ownerId);
 		},
 		releaseUnconsumed: (ownerId) => {
-			if (providedOwnerId !== undefined && ownerId === providedOwnerId) {
+			if (providedOwnerId !== undefined && ownerId === providedOwnerId)
 				deps.dispatch.reservations?.rollbackUnconsumed(ownerId);
-			}
 		},
 	};
 
@@ -672,18 +608,14 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 	}
 
 	return {
-		plan,
 		planPromise,
-		initialStepIds,
 		...(startupPromise !== undefined ? { startupPromise } : {}),
 		firstRunStarted,
 		detachToBackground() {
 			isDetached = true;
 			detachForegroundSignal();
 		},
-		disposeForeground() {
-			detachForegroundSignal();
-		},
+		disposeForeground: detachForegroundSignal,
 		isAbortGuardExpired: () => abortGuard?.isExpired() === true,
 		liveRuns: () => [...liveByStep.values()],
 		completedRuns: () =>
@@ -698,54 +630,13 @@ export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlan
 		startedInitialRuns() {
 			const startedStepIds = initialStepIds.filter((id) => startedByStep.has(id));
 			const canceledStepIds = initialStepIds.filter((id) => canceledInitialSteps.has(id));
-			const runs = startedStepIds.map((id) => startedByStep.get(id) as DetachedBatchRun);
-			return { startedStepIds, canceledStepIds, runs };
+			return {
+				startedStepIds,
+				canceledStepIds,
+				runs: startedStepIds.map((id) => startedByStep.get(id) as DetachedBatchRun),
+			};
 		},
 	};
-}
-
-async function runDetachedCollective(
-	deps: RegisteredDispatchToolDeps,
-	requests: ReadonlyArray<DispatchRequest>,
-	sessionId: string | null,
-	options?: RunDetachedOptions,
-): Promise<ToolResult> {
-	const detached = deps.dispatch.detached;
-	if (!detached) {
-		return { kind: "error", message: "dispatch: detach is not supported in this context" };
-	}
-	if (deps.dispatch.preview === undefined || deps.dispatch.collectives === undefined) {
-		return { kind: "error", message: "dispatch: detached collective requires preview and collectives support" };
-	}
-	const launch = launchDispatchPlan({
-		deps,
-		requests,
-		mode: options?.mode ?? "parallel",
-		...(options?.writers === 1 ? { writers: 1 as const } : {}),
-		sessionId,
-		detached: true,
-		...(options?.reservationOwnerId !== undefined ? { reservationOwnerId: options.reservationOwnerId } : {}),
-		...(options?.onUpdate !== undefined ? { onUpdate: options.onUpdate } : {}),
-	});
-	await launch.startupPromise;
-
-	const { startedStepIds, canceledStepIds, runs } = launch.startedInitialRuns();
-	const assignmentIds = runs.map((run) => run.assignmentId);
-	const handle = launch.openedHandle();
-	const collectiveRef = handle === undefined ? null : { ledger: handle.ledgerId, collective: handle.collectiveId };
-	const batchId =
-		collectiveRef !== null ? `${collectiveRef.ledger}/${collectiveRef.collective}` : `batch-${Date.now().toString(36)}`;
-	const unavailable = launch.ledgerUnavailableReason();
-	return registerAndFormatDetachedBatch(deps, detached, {
-		batchId,
-		runs,
-		assignmentIds,
-		sessionId,
-		collective: collectiveRef,
-		stepIds: startedStepIds,
-		...(canceledStepIds.length > 0 ? { canceledStepIds } : {}),
-		...(unavailable !== undefined ? { ledgerUnavailable: unavailable } : {}),
-	});
 }
 
 /**
@@ -767,7 +658,33 @@ export async function runDetached(
 		return { kind: "error", message: "dispatch: detach is not supported in this context" };
 	}
 	if (deps.dispatch.collectives !== undefined && deps.dispatch.preview !== undefined) {
-		return runDetachedCollective(deps, requests, sessionId, options);
+		const launch = launchDispatchPlan({
+			deps,
+			requests,
+			mode: options?.mode ?? "parallel",
+			writers: options?.writers,
+			sessionId,
+			detached: true,
+			reservationOwnerId: options?.reservationOwnerId,
+			onUpdate: options?.onUpdate,
+		});
+		await launch.startupPromise;
+		const { startedStepIds, canceledStepIds, runs } = launch.startedInitialRuns();
+		const handle = launch.openedHandle();
+		const collectiveRef = handle === undefined ? null : { ledger: handle.ledgerId, collective: handle.collectiveId };
+		const batchId =
+			collectiveRef !== null ? `${collectiveRef.ledger}/${collectiveRef.collective}` : `batch-${Date.now().toString(36)}`;
+		const unavailable = launch.ledgerUnavailableReason();
+		return registerAndFormatDetachedBatch(deps, detached, {
+			batchId,
+			runs,
+			assignmentIds: runs.map((run) => run.assignmentId),
+			sessionId,
+			collective: collectiveRef,
+			stepIds: startedStepIds,
+			...(canceledStepIds.length > 0 ? { canceledStepIds } : {}),
+			...(unavailable !== undefined ? { ledgerUnavailable: unavailable } : {}),
+		});
 	}
 	// Detached runs are concurrent peers, so two or more share a board; a lone run takes a coord-only seat.
 	const ledger = sessionLedgerId(deps.dispatch, sessionId);

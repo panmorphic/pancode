@@ -31,7 +31,7 @@ import {
 	runDetached,
 } from "./dispatch-detach.js";
 import { recoverPendingGateEvidence } from "./dispatch-gate-runs.js";
-import { PipelineHaltError, runBatch, runPipeline, runSequential, runWriterLimitedBatch } from "./dispatch-modes.js";
+import { PipelineHaltError, runBatch, runPipeline, runSequential } from "./dispatch-modes.js";
 import {
 	type ApprovedExternalReadRoot,
 	type CompletedRun,
@@ -422,6 +422,85 @@ function worktreeConstraintRefusal(
 	return null;
 }
 
+async function runFleetDependencyPlan(
+	deps: RegisteredDispatchToolDeps,
+	admissionState: DispatchAdmissionState,
+	args: Record<string, unknown>,
+	resolvedPlan: ResolvedDispatchPlanArtifact,
+	requests: ReadonlyArray<DispatchRequest>,
+	ctx: {
+		rejectedExternalCount: number;
+		reservationOwnerId: string | undefined;
+		authenticatedApproval: boolean;
+		autonomy: ReturnType<NonNullable<DispatchToolDeps["getAutonomy"]>>;
+		sessionId: string | null | undefined;
+		signal: AbortSignal | undefined;
+		maxOutputBytes: number;
+		resultForm: DispatchResultForm;
+		approvedExternal: ReadonlyArray<ApprovedExternalReadRoot>;
+	},
+): Promise<ToolResult> {
+	if (ctx.rejectedExternalCount > 0)
+		return { kind: "error", message: "dispatch: the dependency plan cannot run without its rejected tasks" };
+	const executionPlan = admissionState.trustedExecutionPlans.get(args);
+	if (executionPlan === undefined || resolvedPlan.source === null || ctx.reservationOwnerId === undefined) {
+		return { kind: "error", message: "dispatch: trusted dependency plan is unavailable" };
+	}
+	if (executionPlan.hash !== sourceExecutionPlanHash(resolvedPlan.source)) {
+		return { kind: "error", message: "dispatch: dependency plan hash drifted after admission" };
+	}
+	if (!dependencyPlanAuthorityGranted(resolvedPlan, ctx.authenticatedApproval, ctx.autonomy === "yolo")) {
+		return { kind: "error", message: "dispatch: dependency plan lacks authenticated authority grants" };
+	}
+	const executable = compileExecutionPlan({
+		topology: executionPlan.topology,
+		rootTask: executionPlan.rootTask,
+		maxWorkers: executionPlan.maxWorkers,
+		...(executionPlan.writers === 1 ? { writers: 1 as const } : {}),
+		onFailure: executionPlan.onFailure,
+		steps: requireAgentSteps(executionPlan.steps).map((step) => ({
+			...step,
+			approvedAuthority: step.requestedAuthority,
+		})),
+	});
+	try {
+		const outcome = await runDependencyPlan({
+			dispatch: deps.dispatch,
+			plan: executable,
+			artifact: resolvedPlan,
+			requests,
+			reservationOwnerId: ctx.reservationOwnerId,
+			ownerSessionId: ctx.sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
+			...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+			register: (handle, agentId) => deps.runEvents.registerSingle(handle, agentId, fallbackProgressBus(deps)).completion,
+			complete: (receipt, summary) => ({ value: completeRun(deps, receipt, summary), integrityValid: true }),
+		});
+		const output = formatDispatchOutput(
+			"fleet",
+			outcome.runs,
+			ctx.maxOutputBytes,
+			null,
+			ctx.resultForm,
+			deps.dispatch.agentTraits?.bind(deps.dispatch),
+			ctx.approvedExternal,
+		);
+		const details = {
+			...dispatchDetails(deps, "fleet", outcome.runs),
+			executionPlanHash: executable.hash,
+			skippedSteps: outcome.skipped,
+			...(outcome.collectiveId === undefined ? {} : { collectiveId: outcome.collectiveId }),
+			...(outcome.ledgerId === undefined ? {} : { ledgerId: outcome.ledgerId }),
+		};
+		const failed = outcome.runs.some((run) => run.receipt.exitCode !== 0) || outcome.skipped.length > 0;
+		return failed ? { kind: "error", message: output, details } : { kind: "ok", output, details };
+	} catch (error) {
+		return {
+			kind: "error",
+			message: `dispatch: dependency plan failed: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+}
+
 export async function runDispatchTool(
 	inputDeps: DispatchToolDeps,
 	admissionState: DispatchAdmissionState,
@@ -608,11 +687,9 @@ export async function runDispatchTool(
 					? "council holds its rounds and synthesis in this turn"
 					: review !== undefined
 						? "a review gate holds its cycle state in this turn"
-						: mode === "pipeline" && requests.length > 1
-							? "a pipeline threads each step's output through this turn"
-							: deps.dispatch.detached === undefined
-								? "detached batch records are unavailable in this context"
-								: null;
+						: deps.dispatch.detached === undefined
+							? "detached batch records are unavailable in this context"
+							: null;
 	// Phase D: a worker ask routed to the main agent needs a caller that can
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
@@ -634,8 +711,8 @@ export async function runDispatchTool(
 	}));
 	// Refuse a detach the runner cannot honour before any outside-root approval is asked.
 	if (snapshot.detach && resolvedPlan?.topology !== "fleet") {
-		if (mode !== "parallel") {
-			return { kind: "error", message: `dispatch: detach only supports parallel mode; got '${mode}'` };
+		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline") {
+			return { kind: "error", message: `dispatch: detach does not support '${mode}' mode` };
 		}
 		if (review !== undefined) {
 			return {
@@ -669,69 +746,17 @@ export async function runDispatchTool(
 	});
 	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
-			if (rejectedExternal.length)
-				return { kind: "error", message: "dispatch: the dependency plan cannot run without its rejected tasks" };
-			const executionPlan = admissionState.trustedExecutionPlans.get(args);
-			if (executionPlan === undefined || resolvedPlan.source === null || reservationOwnerId === undefined) {
-				return { kind: "error", message: "dispatch: trusted dependency plan is unavailable" };
-			}
-			if (executionPlan.hash !== sourceExecutionPlanHash(resolvedPlan.source)) {
-				return { kind: "error", message: "dispatch: dependency plan hash drifted after admission" };
-			}
-			if (!dependencyPlanAuthorityGranted(resolvedPlan, authenticatedApproval !== undefined, autonomy === "yolo")) {
-				return { kind: "error", message: "dispatch: dependency plan lacks authenticated authority grants" };
-			}
-			const executable = compileExecutionPlan({
-				topology: executionPlan.topology,
-				rootTask: executionPlan.rootTask,
-				maxWorkers: executionPlan.maxWorkers,
-				...(executionPlan.writers === 1 ? { writers: 1 as const } : {}),
-				onFailure: executionPlan.onFailure,
-				steps: requireAgentSteps(executionPlan.steps).map((step) => ({
-					...step,
-					approvedAuthority: step.requestedAuthority,
-				})),
+			return runFleetDependencyPlan(deps, admissionState, args, resolvedPlan, requests, {
+				rejectedExternalCount: rejectedExternal.length,
+				reservationOwnerId,
+				authenticatedApproval: authenticatedApproval !== undefined,
+				autonomy,
+				sessionId,
+				signal: options?.signal,
+				maxOutputBytes,
+				resultForm,
+				approvedExternal,
 			});
-			try {
-				const outcome = await runDependencyPlan({
-					dispatch: deps.dispatch,
-					plan: executable,
-					artifact: resolvedPlan,
-					requests,
-					reservationOwnerId,
-					ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
-					...(options?.signal === undefined ? {} : { signal: options.signal }),
-					register: (handle, agentId) =>
-						deps.runEvents.registerSingle(handle, agentId, fallbackProgressBus(deps)).completion,
-					complete: (receipt, summary) => {
-						const completed = completeRun(deps, receipt, summary);
-						return { value: completed, integrityValid: true };
-					},
-				});
-				const output = formatDispatchOutput(
-					"fleet",
-					outcome.runs,
-					maxOutputBytes,
-					null,
-					resultForm,
-					deps.dispatch.agentTraits?.bind(deps.dispatch),
-					approvedExternal,
-				);
-				const details = {
-					...dispatchDetails(deps, "fleet", outcome.runs),
-					executionPlanHash: executable.hash,
-					skippedSteps: outcome.skipped,
-					...(outcome.collectiveId === undefined ? {} : { collectiveId: outcome.collectiveId }),
-					...(outcome.ledgerId === undefined ? {} : { ledgerId: outcome.ledgerId }),
-				};
-				const failed = outcome.runs.some((run) => run.receipt.exitCode !== 0) || outcome.skipped.length > 0;
-				return failed ? { kind: "error", message: output, details } : { kind: "ok", output, details };
-			} catch (error) {
-				return {
-					kind: "error",
-					message: `dispatch: dependency plan failed: ${error instanceof Error ? error.message : String(error)}`,
-				};
-			}
 		}
 
 		if (snapshot.detach) {
@@ -819,45 +844,53 @@ export async function runDispatchTool(
 			const { envelope, select } = snapshot;
 			const yieldMail = grantRouteRefusal === null ? options?.operatorMail : undefined;
 			if (mode === "pipeline" && requests.length > 1) {
-				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
+				runs = await runPipeline({
+					deps,
+					requests,
+					timeoutMs,
+					signal: options?.signal,
+					sessionId,
 					explicitPreserve: args.apply === "preserve",
+					background,
+					operatorMail: yieldMail,
+					reservationOwnerId,
+					onUpdate: options?.onUpdate,
 				});
 			} else if (mode === "sequential" || mode === "pipeline" || (requests.length === 1 && !envelope && !select)) {
 				// A single-task pipeline has nothing to thread, so it degrades to
 				// plain sequential and no pipeline-input message is sent.
-				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId, yieldMail);
+				runs = await runSequential({
+					deps,
+					requests,
+					mode,
+					timeoutMs,
+					signal: options?.signal,
+					background,
+					sessionId,
+					operatorMail: yieldMail,
+					reservationOwnerId,
+					onUpdate: options?.onUpdate,
+				});
 			} else {
-				const batch =
-					snapshot.writers === 1
-						? await runWriterLimitedBatch(
-								deps,
-								requests,
-								effectiveTimeoutMs,
-								options?.signal,
-								sessionId,
-								envelope,
-								select,
-								deadlineAt,
-								background,
-								yieldMail,
-								reservationOwnerId,
-								options?.onUpdate,
-							)
-						: await runBatch(
-								deps,
-								requests,
-								effectiveTimeoutMs,
-								options?.signal,
-								background,
-								sessionId,
-								envelope,
-								select,
-								deadlineAt,
-								yieldMail,
-								reservationOwnerId,
-								options?.onUpdate,
-							);
-				({ runs, board, envelope: envelopeSummary } = batch);
+				({
+					runs,
+					board,
+					envelope: envelopeSummary,
+				} = await runBatch({
+					deps,
+					requests,
+					writers: snapshot.writers,
+					timeoutMs: effectiveTimeoutMs,
+					signal: options?.signal,
+					background,
+					sessionId,
+					envelope,
+					select,
+					deadlineAt,
+					operatorMail: yieldMail,
+					reservationOwnerId,
+					onUpdate: options?.onUpdate,
+				}));
 			}
 			runs = await withNotRetried(deps, runs);
 			const output = formatDispatchOutput(
