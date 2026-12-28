@@ -271,13 +271,9 @@ export async function runHeadlessSurface(
 			const ac = new AbortController();
 			const off = bus.subscribe("shutdown.requested", () => ac.abort());
 			const sid = session?.current()?.id ?? chat.getSessionId();
-			const opts = {
-				bus,
-				constraints,
-				signal: ac.signal,
-				onNotice: (line: string) => writeRunDiagnostic(`pancode run: ${line}\n`),
-			};
-			await resumeInterruptedPlans(dispatch, sid, process.cwd(), opts).finally(off);
+			const onNotice = (line: string) => writeRunDiagnostic(`pancode run: ${line}\n`);
+			const options = { bus, constraints, signal: ac.signal, onNotice };
+			await resumeInterruptedPlans(dispatch, sid, process.cwd(), options).finally(off);
 			if (ac.signal.aborted) return { exitCode: termination.getExitCode(), bootTimeMs: timer.snapshot().totalMs };
 		}
 		const code = await runHeadlessMainAgent(chat, {

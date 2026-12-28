@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
-import { pancodeStateDir } from "../../core/xdg.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { WORKER_PERMISSION_HOLD_VERSION, type WorkerPermissionHoldFrame } from "../../lib/worker-wire/protocol.js";
 import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import { INTERNAL_HELPER_RESULT_KINDS, validateStructuredHelperResult } from "../agents/result-contract.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
-import { mergeFlowRestrictions } from "../safety/information-flow.js";
+import {
+	compileWorkerFlowPolicy,
+	flowTransferRefusal,
+	mergeFlowRestrictions,
+	resolveModelDestination,
+} from "../safety/information-flow.js";
 import { createRunEffectsRecorder, gitRunsConfiguredHelpersAsync } from "../safety/run-effects.js";
-import { telemetryRunDirectory } from "../telemetry/index.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
-import type { PreparedAttempt } from "./attempt-state.js";
+import { type AttemptLedgerSeat, followSeat } from "./attempt-ledger.js";
+import type { DriverSpawned, PreparedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { LOCAL_RUN_HOST } from "./bundle-support.js";
+import { connectionToolCapability } from "./connection-resolution.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { createWorkerOutputCapture, workerOutputCaptureBytes } from "./event-pump.js";
+import { type createWorkerOutputCapture, workerOutputCaptureBytes } from "./event-pump.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { prepareFleetChangeReturn } from "./fleet-change-return.js";
 import { readFleetPreflightRecords } from "./fleet-preflight.js";
@@ -29,18 +37,10 @@ import {
 	startAfterPrefixHold,
 	waitForPrefixLeader,
 } from "./prefix-stagger.js";
-import { openRunTelemetry } from "./run-telemetry.js";
 import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
-import type {
-	RunHostIdentity,
-	RunOutcomeCode,
-	RunResultUpstreamResponse,
-	RunSteeringProvenance,
-	ToolCallStat,
-} from "./types.js";
+import type { RunHostIdentity, RunOutcomeCode } from "./types.js";
 import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
-import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker, SshDeliverySpawnContext } from "./worker-spawn.js";
 import { buildWorkReturnPolicy } from "./worker-spec.js";
 import { overlayTaskWorktree } from "./worktree/task-worktree-overlay.js";
@@ -165,6 +165,52 @@ function handleSshAnnounce(
 	}
 }
 
+function openNativeRunSeat(
+	rt: DispatchRuntime,
+	attempt: PreparedAttempt,
+	runId: string,
+	seat: AttemptLedgerSeat | null,
+	seatCapabilities: DriverSpawned["seatCapabilities"],
+	heldFollower: boolean,
+): void {
+	const { admitLedgerPost, grantAttempt, heldLedgerPosts, lifecycle } = attempt;
+	if (grantAttempt !== undefined) rt.grants.grantRunFallbacks.set(runId, attempt.spec.escalation?.fallback ?? "deny");
+	if (seat === null) return;
+	const http = lifecycle.runtimeKind === "http";
+	// The pager starts at cursor 0, so this worker's first pages are a snapshot of its view whatever its spawn
+	// timing was, then deltas. A held follower has no ledger channel until its worker exists, so that run
+	// subscribes when it starts. An entry carrying flow restrictions is visible only where this run's flow
+	// policy admits it and tracks taint.
+	const flowAdmits = (set: FlowRestrictionSet): boolean => {
+		if (set.restrictions.length === 0) return true;
+		if (attempt.spec.flowPolicy === undefined || !http) return false;
+		return (
+			flowTransferRefusal(
+				compileWorkerFlowPolicy(attempt.spec.flowPolicy),
+				set,
+				resolveModelDestination({
+					connectionId: lifecycle.connection.connection.id,
+					runtimeId: lifecycle.connection.runtime.id,
+					url: lifecycle.connection.connection.url,
+					model: lifecycle.connection.wireModelId,
+				}),
+			) === null
+		);
+	};
+	const subscribeBoard = (): (() => void) | null => {
+		const link = seatCapabilities.readBoard ? (attempt.worker.ledger?.() ?? null) : null;
+		return link === null ? null : followSeat(seat, link, flowAdmits, seatCapabilities.peerData);
+	};
+	if (heldFollower) {
+		attempt.subscribeHeldBoard = () => {
+			attempt.unsubscribeAgentLedger = subscribeBoard();
+		};
+	} else {
+		attempt.unsubscribeAgentLedger = subscribeBoard();
+	}
+	for (const post of heldLedgerPosts.splice(0)) void admitLedgerPost(post.proposal, post.flow).then(post.answer);
+}
+
 export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedAttempt) {
 	const { context } = rt;
 	const { monotonicNow, now, spawnWorker } = rt.core;
@@ -173,10 +219,10 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	let heldFollower = attempt.heldFollower;
 	let prefixLeader: DispatchPrefixGroup | undefined;
 	const {
+		abortSubmit,
 		agentLedgerId,
 		buildSpec,
 		checkoutBaselineTaken,
-		closeRunJournal,
 		endpoint,
 		grantAttempt,
 		launch,
@@ -199,25 +245,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	let gitHelpers: boolean;
 
 	try {
-		if (attempt.spec.telemetryContext) {
-			try {
-				attempt.runJournal = await openRunTelemetry(
-					attempt.spec.telemetryContext,
-					telemetryRunDirectory(pancodeStateDir(), attempt.spec.telemetryContext.runId),
-				);
-				if (req.ownerSessionId && req.ownerSessionCwdHash) {
-					attempt.parentJournal = await context
-						.getContract("telemetry")
-						?.acquireTelemetrySession?.(
-							{ id: req.ownerSessionId, cwdHash: req.ownerSessionCwdHash },
-							attempt.spec.telemetryContext.agent,
-						);
-					if (attempt.parentJournal) attempt.runJournal.linkSession(attempt.parentJournal.context);
-				}
-			} catch (error) {
-				reportDispatchDiagnostic("open run telemetry journal", error);
-			}
-		}
 		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
 		attempt.host = placement?.host ?? LOCAL_RUN_HOST;
@@ -413,11 +440,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		attempt.modelRoute?.close();
 		restorePeerOverlay();
 		prefixLeader?.release();
-		await closeRunJournal();
-		launch.fail();
 		throw error;
 	}
-	if (!heldFollower) timing.workerSpawnedAt = new Date(now()).toISOString();
 	const { modelRoute } = attempt;
 	if (modelRoute !== null) {
 		const closeRoute = (): void => modelRoute.close();
@@ -433,44 +457,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const sendToWorker = worker.send?.bind(worker);
 	attempt.sendToWorker = sendToWorker;
 	attempt.answerHook = sendToWorker;
-	const steeringProvenance: RunSteeringProvenance[] = [];
-	let nextSteerSequence = 0;
-	let steeringProvenanceClosed = false;
-	const steer =
-		sendToWorker && runKindSupportsLiveSteering(lifecycle.runtimeKind)
-			? (text: string): boolean => {
-					if (steeringProvenanceClosed) return false;
-					const canonicalText = text.trim();
-					if (canonicalText.length === 0) return false;
-					nextSteerSequence += 1;
-					const sequence = nextSteerSequence;
-					attempt.directives?.record(sequence, canonicalText);
-					if (!sendToWorker({ type: "steer", text: canonicalText, sequence })) {
-						attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");
-						return false;
-					}
-					steeringProvenance.push({
-						sequence,
-						bytes: Buffer.byteLength(canonicalText, "utf8"),
-						contentHash: sha256Hex(canonicalText),
-						sentAt: new Date().toISOString(),
-						acknowledged: false,
-					});
-					return true;
-				}
-			: undefined;
-	const acknowledgeSteer = (sequence: unknown): void => {
-		if (steeringProvenanceClosed) return;
-		if (!Number.isSafeInteger(sequence) || Number(sequence) <= 0) return;
-		const pending = steeringProvenance.find((entry) => entry.sequence === sequence && !entry.acknowledged);
-		if (pending === undefined) return;
-		pending.acknowledged = true;
-		pending.acknowledgedAt = new Date().toISOString();
-	};
-	const snapshotSteeringProvenance = (): ReadonlyArray<RunSteeringProvenance> => {
-		steeringProvenanceClosed = true;
-		return steeringProvenance.map((entry) => ({ ...entry }));
-	};
 	const resolvePermission = sendToWorker
 		? (requestId: string, decision: "approve" | "deny", binding?: WorkerDecisionBinding, cause?: "timeout") =>
 				sendToWorker({
@@ -495,7 +481,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			}
 		: undefined;
 	const heartbeatAt = worker.heartbeatAt;
-	const workerEvents = worker.events;
 	// Put the harness's files back before anything reads the worktree's change. A held follower writes its overlay
 	// only when it starts, after this line, so the restore is always chained; without an overlay it does nothing.
 	const workerDone = worker.promise.finally(restorePeerOverlay);
@@ -504,17 +489,11 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		workerDone.then(release, release);
 	}
 
-	const toolStats = new Map<string, ToolCallStat>();
-	const inFlightTools = new Map<string, number>();
 	// The calls in flight by id, and the ones the host saw running when its abort started: the abort finishes them
 	// before the seal, so the stop detail reads this snapshot (M-37).
 	const inFlightCalls = new Map<string, InFlightCall>();
 	attempt.callsAtAbort = null;
-	attempt.toolTelemetryIngestionErrors = 0;
-	const upstreamResponses: RunResultUpstreamResponse[] = [];
 	const skillActivations: SkillActivation[] = [];
-	const finishContractEntries: unknown[] = [];
-	const verifyCalls: VerifyCallLog = { pending: new Map(), calls: [] };
 	const pendingCapabilities = new Map<string, string>();
 	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
 	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
@@ -530,7 +509,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// A gateway wrapper's finish waits for its result: a chain's settled steps count as the calls they are, so the
 	// wrapper counts only when none settled. Counting both made an N-step chain N + 1 calls (bt-14).
 	const gatewayFinishes = new Map<string, ToolFinishPayload>();
-	attempt.runIdForPermissionAudit = null;
 	// The worker's own tool calls, folded into what this run changed and what
 	// it validated. The sealed mutation-report contract is measured against
 	// this, so a reported path the run never touched cannot seal as fact.
@@ -547,15 +525,11 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			});
 		},
 	});
-	attempt.finishContractAssistantText = "";
-	attempt.finishContractAssistantTurnId = null;
-
 	attempt.permissionDenialDetail = null;
 	// The worker hit its execute refusal limit, then whether its one report reply arrived.
 	attempt.refusalLimit = null;
 	attempt.providerErrorMessage = null;
 
-	attempt.outcomeCode = null;
 	const trustedOutcomeCodes = new Set<RunOutcomeCode>();
 	// The native worker's own repair-round count; it stays unreported for every other runtime (C-28).
 
@@ -587,7 +561,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// The bound the receipt can seal follows the contract this run will be
 	// validated against; a conforming result never arrives clipped.
 	const helperContract = dispatchResultContract(req, lifecycle.recipe);
-	const outputCapture = createWorkerOutputCapture({
+	const outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0] = {
 		maxBytes: workerOutputCaptureBytes(helperContract),
 		...(attempt.spec.helperResult === true &&
 		acceptsOutcomeCodeEvents &&
@@ -611,28 +585,65 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					},
 				}
 			: {}),
+	};
+	const ledgerAdmitted =
+		attempt.ledgerSeat?.board === true &&
+		connectionToolCapability(lifecycle.connection) &&
+		lifecycle.envelope.tools.direct.includes(ToolNames.Ledger);
+	const seatCapabilities = workerRuntimeCapabilities(lifecycle.connection.runtime, {
+		ledgerAdmitted,
+		steeringEnabled: rt.options?.workerSteering !== false,
 	});
+	const announced = attempt.host.kind === "ssh" ? (worker.attestation?.() ?? null) : null;
+	const spawned: DriverSpawned = {
+		pid: worker.pid,
+		...(worker.processCommand !== undefined ? { processCommand: worker.processCommand } : {}),
+		done: workerDone.finally(abortSubmit),
+		abort: () => {
+			attempt.callsAtAbort ??= [...inFlightCalls.values()];
+			abortSubmit();
+			abort();
+		},
+		kill: () => {
+			abortSubmit();
+			abort();
+		},
+		killOnSetupFailure: () => {
+			abortSubmit();
+			worker.abort();
+		},
+		heartbeatAt,
+		canSteer: sendToWorker !== undefined && runKindSupportsLiveSteering(lifecycle.runtimeKind),
+		heldFollower,
+		...(preparation?.detached ? { detached: true } : {}),
+		...(worker.isDetached ? { isDetached: worker.isDetached } : {}),
+		// A worker refuses a command it cannot sandbox unless admission allowed it to run unconfined.
+		...(attempt.spec.sandbox !== undefined && attempt.spec.sandbox.unconfined !== true
+			? { shellConfined: true as const }
+			: {}),
+		// Preserve null when no fleet host was placed so no-fleet retries never record fromHost:"local".
+		activeHost: placement?.host !== undefined ? attempt.host : null,
+		seatRole: lifecycle.runRole,
+		seatCapabilities,
+		...(req.candidateWorktree !== undefined || req.taskWorktree?.runId === req.runIdHint ? { seatWorktree: true } : {}),
+		ledgerAgent: (runId) => ({ instanceId: runId, revisionHash: lifecycle.recipe?.revisionHash ?? null }),
+		extraLedgerFields: {
+			...(announced !== null ? { remotePid: announced.pid, remoteProcessGroupId: announced.processGroupId } : {}),
+			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
+		},
+		onRunOpened: (runId, seat) => openNativeRunSeat(rt, attempt, runId, seat, seatCapabilities, heldFollower),
+		...(resolvePermission ? { resolvePermission } : {}),
+		...(holdPermission ? { holdPermission } : {}),
+		outputCaptureOptions,
+	};
 	attempt.checkoutBaseline = checkoutBaseline;
 	attempt.worker = worker;
 	attempt.heldFollower = heldFollower;
 	attempt.prefixLeader = prefixLeader;
 	return {
-		abort,
-		steer,
-		acknowledgeSteer,
-		snapshotSteeringProvenance,
-		resolvePermission,
-		holdPermission,
-		heartbeatAt,
-		workerEvents,
-		workerDone,
-		toolStats,
-		inFlightTools,
+		spawned,
 		inFlightCalls,
-		upstreamResponses,
 		skillActivations,
-		finishContractEntries,
-		verifyCalls,
 		pendingCapabilities,
 		pendingBashCalls,
 		refusedPackageChecks,
@@ -644,6 +655,5 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
 		acceptsOutcomeCodeEvents,
-		outputCapture,
 	};
 }

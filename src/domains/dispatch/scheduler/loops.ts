@@ -91,6 +91,8 @@ export async function settleCheck(
 	});
 	checkPassed.set(step.id, decision.resolved);
 	if (decision.findings !== null) loopFindings.set(`${loop.id}:${attempt}`, decision.findings);
+	// A non-passing agent check with no findings is a broken or terminal gate, never a free repair cycle.
+	if (!decision.resolved && decision.findings === null) results.set(step.id, { ...result, unrepairable: true });
 	if (decision.needsDecision !== undefined && decision.needsDecision !== null) {
 		needsDecision.push(decision.needsDecision);
 	}

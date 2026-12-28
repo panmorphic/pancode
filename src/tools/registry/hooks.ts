@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { Value } from "typebox/value";
+import type { CallFact } from "../../core/call-fact.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type {
@@ -98,9 +99,11 @@ export function createRegistryHooks(reg: RegistryScope) {
 		options: ToolInvokeOptions | undefined,
 		result?: ToolResult,
 		resultDigest?: ToolResultDigest,
+		fact?: CallFact,
 	): ReadonlyArray<MiddlewareEffect> => {
 		if (!deps.middleware) return [];
 		const input = hookInput(hook, spec, call, decision, options, result, resultDigest);
+		if (fact) input.fact = structuredClone(fact);
 		const startedAt = performance.now();
 		const ran = deps.middleware.runHook(input);
 		const effects = noteGuardRule(ran);

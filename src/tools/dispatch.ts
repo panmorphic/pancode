@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
 import { canonicalizeExistingPath } from "../core/path-canonical.js";
 import { ToolNames } from "../core/tool-names.js";
-import { DISPATCH_JOB_TABLE_TEXT } from "../domains/agents/dispatch-jobs.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { councilJudgeAgentId, gateDeciderAgentId, reviewDeciderAgentId } from "../domains/dispatch/execution-role.js";
 import { requestedWriteNone } from "../domains/dispatch/obligation.js";
@@ -161,9 +160,9 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 
 	return {
 		name: ToolNames.Dispatch,
-		// The job table leads as the selection cue; detailed coordination and
-		// evidence discipline live in the role prompt.
-		description: `${DISPATCH_JOB_TABLE_TEXT} Delegate work to PanCode workers; configured profiles select their models. tasks sends a batch. Waits for run results unless detach:true, which returns ids to collect with monitor before synthesis. Declare intent on every dispatch. The host commits task worktrees; workers edit and report even when the task says 'and commit'. expected_outputs are repository-relative file paths such as src/duration.js, never commit, prose, or '.'.`,
+		// Agent recipes live in Catalogs; detailed coordination and evidence discipline live in the role prompt.
+		description:
+			"Delegate to PanCode workers (omitted agent picks by job). Waits by default. Declare intent per task; expected_outputs are repo-relative files (e.g. src/a.ts), never commit, prose, or '.'. The host commits task worktrees; workers only edit and report.",
 		// Composed once per session: council, compete, and adaptive-routing fields
 		// are advertised only when the fleet can exercise them (see dispatch-schema.ts).
 		parameters: buildDispatchParameters(deps.getSchemaComposition?.() ?? FULL_DISPATCH_SCHEMA_COMPOSITION),

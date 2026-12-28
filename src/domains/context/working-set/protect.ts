@@ -19,7 +19,7 @@ import { isRecord } from "../../../core/type-guards.js";
 import { latestSkillContextState, type SessionEntry } from "../../session/entries.js";
 import type { PolicyInput } from "./contract.js";
 import type { ChainMember, PathIndex, PathObservation } from "./path-index.js";
-import { isRefusedVerdict, recalledRef, toolResultBodyTokens } from "./payload.js";
+import { callFactOf, isFailedFact, isRefusedFact, recalledRef, toolResultBodyTokens } from "./payload.js";
 
 interface ProtectionContext {
 	entryIndex: number;
@@ -41,24 +41,18 @@ interface ProtectionContext {
 const PATH_IDENTIFIED_OPS = new Set(["read", "grep", "find"]);
 
 function isBlockedResult(payload: unknown): boolean {
-	if (!isRecord(payload)) return false;
-	// The registry's admission verdict, persisted by turn-persistence. A call
-	// the safety rails refused is a decision the session made, not an
-	// observation it can re-fetch.
-	return isRefusedVerdict(payload);
+	return isRefusedFact(callFactOf(payload));
 }
 
 function isErrorResult(payload: unknown): boolean {
-	if (!isRecord(payload)) return false;
-	return payload.isError === true || payload.error === true;
+	return isFailedFact(callFactOf(payload));
 }
 
 /**
  * The later call that resolved this failure: same tool with byte-identical
  * arguments, or, for the path-identified ops, the same file by any route. Null
  * when nothing after it succeeded, which is what keeps the failure protected.
- * A refused call is not a success: the safety rails returned a verdict, not
- * the observation the failure was trying to make.
+ * Only a call whose Fact says it ran and passed resolves a failure.
  *
  * Shared with `structural.ts` rung 3 on purpose: the rule that evicts a
  * resolved failure and the predicate that protects an unresolved one must
@@ -66,7 +60,7 @@ function isErrorResult(payload: unknown): boolean {
  */
 export function findLaterSuccess(observation: PathObservation, index: PathIndex): PathObservation | null {
 	for (const candidate of index.observations) {
-		if (candidate.entryIndex <= observation.entryIndex || candidate.isError || candidate.isBlocked) continue;
+		if (candidate.entryIndex <= observation.entryIndex || !candidate.passed) continue;
 		if (candidate.toolName === observation.toolName && observation.argsKey.length > 0) {
 			if (candidate.argsKey === observation.argsKey) return candidate;
 		}
@@ -83,8 +77,8 @@ export function findLaterSuccess(observation: PathObservation, index: PathIndex)
 }
 
 /**
- * A later call of the same tool with byte-identical arguments, whatever its
- * outcome. The newer run is the live evidence for that command; the older
+ * A later call of the same tool with byte-identical arguments that ran, whatever
+ * its outcome. The newer run is the live evidence for that command; the older
  * output is a claim about a state the session has since re-observed. Shared
  * with `structural.ts` rung 4 and with the unresolved-failure protection below,
  * so a failure that was re-run and failed again is superseded rather than
@@ -93,15 +87,15 @@ export function findLaterSuccess(observation: PathObservation, index: PathIndex)
 export function findLaterRun(observation: PathObservation, index: PathIndex): PathObservation | null {
 	if (observation.argsKey.length === 0) return null;
 	for (const candidate of index.observations) {
-		if (candidate.entryIndex <= observation.entryIndex || candidate.isBlocked) continue;
+		if (candidate.entryIndex <= observation.entryIndex || (!candidate.passed && !candidate.isError)) continue;
 		if (candidate.toolName === observation.toolName && candidate.argsKey === observation.argsKey) return candidate;
 	}
 	return null;
 }
 
-/** A write or edit the turn in flight is still standing on. */
+/** A workspace mutation the turn in flight is still standing on. */
 function isActiveTurnMutation(observation: PathObservation, index: PathIndex): boolean {
-	if (observation.op !== "write" && observation.op !== "edit") return false;
+	if (!observation.mutated) return false;
 	return observation.turnIndex >= index.turnCount;
 }
 
@@ -130,19 +124,12 @@ function isKeptChainMember(member: ChainMember, index: PathIndex): boolean {
 
 /**
  * A failed step the member list cannot account for. A step whose `$from`
- * binding failed never ran, so it is no member, yet the aggregate's failure
- * rests on it. Nothing can say that failure was resolved, so the aggregate
- * stays, exactly as an unindexed standalone failure does.
+ * binding failed never ran, so it is no member, yet the aggregate's Fact failed
+ * without any indexed member failing. Nothing can say that failure was resolved,
+ * so the aggregate stays, exactly as an unindexed standalone failure does.
  */
 function hasUnindexedChainFailure(payload: unknown, members: ReadonlyArray<ChainMember>): boolean {
-	const result = isRecord(payload) && isRecord(payload.result) ? payload.result : null;
-	const steps = result !== null && isRecord(result.details) ? result.details.steps : undefined;
-	if (!Array.isArray(steps)) return false;
-	// Member ids are `<aggregate toolCallId>:<step id>`; step ids never contain a colon.
-	const indexed = new Set(members.map((member) => member.toolCallId.slice(member.toolCallId.lastIndexOf(":") + 1)));
-	return steps.some(
-		(row) => isRecord(row) && row.kind === "error" && typeof row.id === "string" && !indexed.has(row.id),
-	);
+	return isFailedFact(callFactOf(payload)) && !members.some((member) => member.isError);
 }
 
 const activeSkillLoadCache = new WeakMap<ReadonlyArray<SessionEntry>, ReadonlySet<string>>();

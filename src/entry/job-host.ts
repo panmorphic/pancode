@@ -9,6 +9,7 @@ import { ownerTelemetryContext } from "../core/telemetry/context.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { captureProjectSurface } from "../core/workspace-trust.js";
+import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import { createJobController, createJobStore } from "../domains/scheduling/index.js";
 import { createJobTurnIndex } from "../domains/scheduling/job-turns.js";
@@ -18,6 +19,7 @@ import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import type { BuiltinToolSurface } from "../tools/builtin-tool-catalog.js";
+import { resumeInterruptedPlans } from "../tools/dispatch-detach.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
 import { createJobTool } from "../tools/job.js";
 import type { JobOperations } from "../tools/job-types.js";
@@ -69,12 +71,7 @@ interface JobHostDeps {
 	store?: JobStore;
 	/** The MCP gateway an mcp_event job subscribes through; absent or null refuses every event job. */
 	mcpEvents?(): McpCapabilitySource | null;
-	resumeInterruptedPlans?(
-		owner: JobOwner,
-		turns: readonly string[],
-		signal: AbortSignal,
-		constraints?: TurnConstraints,
-	): Promise<void>;
+	dispatch?: DispatchContract;
 }
 
 interface JobHost {
@@ -262,7 +259,8 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			unresolvedCommandCleanup = true;
 		},
 		async resumeInterruptedPlans({ job, signal }: JobExecutionContext, constraints?: TurnConstraints) {
-			await deps.resumeInterruptedPlans?.(job.owner, jobTurns(job.id), signal, constraints);
+			const options = { bus: deps.bus, turns: jobTurns(job.id), signal, constraints };
+			if (deps.dispatch) await resumeInterruptedPlans(deps.dispatch, job.owner.sessionId, cwd, options);
 		},
 		...(admitJobCommands !== undefined
 			? {

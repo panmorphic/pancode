@@ -208,7 +208,7 @@ const consultParameters: TSchema = Type.Object({
 });
 
 const DESCRIPTION =
-	"Get advice from a fast decision model; a design choice you then make goes to `decide`. The strong use is `filter`: score up to 256 things you do not hold (workspace files by what they are for, chunks of an offloaded result, MCP and gateway capabilities, your own items) against one criterion, and read only what matched, because only ids and scores come back. A file carries its path and a digest, so behavior inside a body is a question for `grep`. `questions` asks up to four typed questions (yesNo, pick, rate) over `state` and `paths` you supply; a smart if on something you already read is the weak case, since the model knows less than you do. It is advice and never makes the choice. Each route has its own bound (5 s typed, 30 s LLM) and failover totals 45 s at worst; at most 3 calls per turn.";
+	"Get advice from a fast decision model; record choices you then make with `decide`. Strong use is `filter`: score up to 256 unseen items (workspace files by path + comment/export/import digest, offload chunks, gateway/MCP capabilities, or your own items) against one criterion and read only matches (behavior inside a file body belongs to `grep`; a miss on a partly read item counted in carried.partial does not prove irrelevance). `questions` asks up to 4 typed questions (yesNo, pick, rate) over `state` and `paths`: state outcomes as observable facts (describe what a call does, not severity words), one claim per question, include the prior reply for short follow-ups, keep quoted code out of state. Advice only; bounds 5s typed / 30s LLM (45s failover), max 3 calls/turn.";
 
 function codePoints(value: string): number {
 	return [...value].length;

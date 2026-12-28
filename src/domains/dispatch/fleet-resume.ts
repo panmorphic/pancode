@@ -20,14 +20,8 @@ import { journalStepVerdict } from "./fleet-run/settle.js";
 import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
 import { sealGoneFleetRootJournal } from "./ledger-recovery.js";
 import { openFleetRootTelemetry } from "./run-telemetry.js";
-import {
-	type DispatchPlanState,
-	deleteDispatchPlan,
-	type FleetRunRecord,
-	listFleetRuns,
-	publishDispatchPlan,
-	writeFleetRun,
-} from "./state.js";
+import type { DispatchPlanState, FleetRunRecord } from "./state.js";
+import * as store from "./state.js";
 import { gitCheckoutRoot } from "./worktree/task-worktree.js";
 import { listPreservedTaskWorktrees } from "./worktree/task-worktree-claims.js";
 import { stepStart } from "./worktree/task-worktree-step.js";
@@ -225,7 +219,7 @@ export interface ResumableDispatchPlan {
 	summary: string;
 }
 
-export async function openDispatchPlan(
+export function openDispatchPlan(
 	plan: ExecutionPlan,
 	cwd: string,
 	dispatch: DispatchPlanState,
@@ -251,32 +245,32 @@ export async function openDispatchPlan(
 		dispatch,
 	};
 	writeFleetRootRecord({ rootId: id, playbook: plan.rootTask, cwd, session: dispatch.sessionId });
-	const telemetry = await openFleetRootTelemetry(id, dispatch.sessionId, telemetryRunDirectory(pancodeStateDir(), id));
-	try {
-		// A second crash must leave either the old root or a new one with all its verdicts.
-		for (const { stepId, result } of record.steps) await journalStepVerdict(telemetry, stepId, result);
-		publishDispatchPlan(record);
-	} catch (error) {
-		await telemetry.close();
-		throw error;
-	}
+	const telemetry = openFleetRootTelemetry(id, dispatch.sessionId, telemetryRunDirectory(pancodeStateDir(), id));
 	return {
 		root: { id, resumedFrom },
-		save: () => writeFleetRun(record),
+		ready: telemetry.then(async (writer) => {
+			// A second crash must leave either the old root or a new one with all its verdicts.
+			for (const { stepId, result } of record.steps) await journalStepVerdict(writer, stepId, result);
+			store.publishDispatchPlan(record);
+		}),
+		save(collective: DispatchPlanState["collective"] | null) {
+			if (collective) dispatch.collective = collective;
+			store.writeFleetRun(record);
+		},
 		settle: async (stepId: string, result: ExecutionStepResult) => {
-			await journalStepVerdict(telemetry, stepId, result);
+			await journalStepVerdict(await telemetry, stepId, result);
 			record.steps.push({ stepId, result });
-			writeFleetRun(record);
+			store.writeFleetRun(record);
 		},
 		close: async (keep: boolean) => {
-			await telemetry.close();
-			if (!keep) deleteDispatchPlan(id);
+			await (await telemetry).close();
+			if (!keep) store.deleteDispatchPlan(id);
 		},
 	};
 }
 
 export async function findResumablePlans(sessionId: string | null, cwd: string) {
-	const all = listFleetRuns().filter((r): r is FleetRunRecord & { dispatch: DispatchPlanState } => !!r.dispatch);
+	const all = store.listFleetRuns().filter((r): r is ResumableDispatchPlan["record"] => !!r.dispatch);
 	const superseded = new Set(all.flatMap((r) => (r.resumedFrom ? [r.resumedFrom] : [])));
 	const out: ResumableDispatchPlan[] = [];
 	for (const record of all) {

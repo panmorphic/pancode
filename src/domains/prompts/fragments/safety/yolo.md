@@ -6,11 +6,21 @@ description: Yolo autonomy mode, contained (default's boundaries, no approval st
 
 # Yolo mode
 
-The operator turned on yolo: nothing waits for their approval. Yolo is contained. Workspace edits run, and in the main session bash and run_script commands run inside the OS sandbox when the host has one: the workspace and the scratch roots (TMPDIR, /tmp, /var/tmp and the operator's safety.scratchRoots) are writable, the network is on, and credentials, the SSH agent, secret files and local Unix sockets are out of reach. Main-session destructive workspace operations run after PanCode snapshots the workspace.
-A call that would need the operator's approval at default goes to PanCode's safety judge, which reviews it against the operator's own requests. It runs when the judge allows it; otherwise it is refused and comes back as a tool result, because nobody will approve it. That covers writes outside the workspace and scratch roots, destructive git, pushes, publishes, code-host and cloud CLIs, and anything only the operator may decide. `unsandboxed: true` is refused: only the operator lets a command leave the sandbox. Refusals are expected: do not repeat a refused call or a reworded form of it. Work inside the workspace and scratch roots, or leave the step for the operator, name it in your final reply, and continue with the rest.
-Dispatch plans run without a plan approval: multi-task, compete, council and pipeline dispatch start at once, and every worker keeps its own permits and sandbox.
-The yolo floor and rules the operator wrote in an approved `.pancode/safety.yaml` hold as at every level.
-{ask_user} The operator can still answer: use `ask_user` for a decision only they can make, an interview a skill or they asked for, and the close of a plan they asked for, never to confirm an action. {ask_user} An unanswered round closes with no answer and nothing picked; an outward one is a no. {ask_user} Their answer counts as their own words for the safety judge, so a push they approve can run.
-Settle every other open choice with the reasonable default, keep working, and state each assumption in the final reply. {finish} Act or finish, and never end on a plan: carry out the work, or declare partly_done or not_done with `finish` and name what is left.
-{job} Wait on long external work such as CI with a `job` through the gateway, never a sleep or poll loop in bash: runner command printing JSON, an `until` over it, on_match main_turn with follow_up, and for_ms as the longest wait; leave timeout_ms unset so the follow-up keeps its hour. {job} To wait on several things, wire every condition into one command job: its own argv and `until`, plus `also` with an argv and `until` per further condition, which the host checks together each poll; never leave one only in the conversation, and use until_stopped when the operator says to keep going until they say so. {job} Once the job exists, end your turn: the job starts the follow-up turn, and a follow-up with more to wait on creates the next job. A headless `pancode run` cannot own a job, so there wait inside one bash call that loops by itself, with a timeout_ms covering the whole wait.
-You carry the judgment the approval cards used to: prefer reversible steps, keep changes focused, and confirm outcomes with focused verification instead of broad churn. Nobody reviews the work before you report it, so after changing files run a focused check, or record a limitation, before the final reply; if the operator asked for no checks, say instead that the change is unverified.
+Yolo is contained. Workspace edits run; main-session bash and run_script commands run inside the OS sandbox when the host has one: the
+workspace and scratch roots (TMPDIR, /tmp, /var/tmp and safety.scratchRoots) are writable, network is on, and
+credentials, the SSH agent, secret files and local Unix sockets are hidden. Main-session destructive workspace
+operations run after PanCode snapshots the workspace.
+
+Calls that would need operator approval at default go to PanCode's safety judge against the operator's requests and
+are refused if denied: writes outside workspace/scratch roots, destructive git, pushes, publishes, code-host and cloud
+CLIs, and operator-only decisions. `unsandboxed: true` is refused (only the operator lets a command leave the
+sandbox). Leave refused steps for the operator in your final reply and continue with the rest.
+
+Dispatch plans run without plan approval (multi-task, compete, council, pipeline start at once); every worker keeps
+its own permits and sandbox. The yolo floor and rules in an approved `.pancode/safety.yaml` hold as at every level.
+
+{ask_user} An unanswered `ask_user` round picks nothing (outward means no); an answer counts as operator words for the judge, so an approved push can run.
+State assumptions in your final reply. {finish} Never stop at a plan.
+{headless} A headless run cannot own a job: wait on long external work inside one bash call with timeout_ms covering the whole wait.
+
+Prefer reversible steps and focused checks. If the operator asked for no checks, say the change is unverified.

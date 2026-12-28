@@ -14,7 +14,8 @@
  */
 
 import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
+import { type CallFact, isCallFact } from "../../../core/call-fact.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
@@ -23,11 +24,6 @@ import { shellExitSpeaksForCommand } from "../../../tools/shell-exit-scope.js";
 import type { recallableRefs } from "../../context/working-set/recall.js";
 import type { SessionEntry } from "../entries.js";
 import { toolResultText } from "../message-projection.js";
-
-export interface FileOperations {
-	read: Set<string>;
-	modified: Set<string>;
-}
 
 /** Files measured on disk per checkpoint; later paths are still listed, unmeasured. */
 const MEASURED_FILES_MAX = 24;
@@ -43,17 +39,20 @@ const HASH_CHARS = 12;
 const BLOCK = /\n*<exact-facts\b[^>]*>\n([\s\S]*?)\n<\/exact-facts>\n*/giu;
 const ECHOED_BLOCK = /\n*<exact-facts\b[^>]*>[\s\S]*?(?:<\/exact-facts\s*>|$)\n*/giu;
 const FILE_LINE =
-	/^(read|modified) (.+?)(?: lines=\d+ sha256=[0-9a-f]+| bytes=\d+| missing| unreadable| not-a-file)?(?: ref=\S+)?$/u;
+	/^(read|modified) (.+?)(?: lines=\d+ sha256=[0-9a-f]+| bytes=\d+| missing| unreadable| not-a-file)?(?: ref=(\S+))?$/u;
 const RESULTS_HEADING = "results:";
 const REFS_HEADING = "refs:";
 
 /** Every path the prior block named, with its operation. */
-export function recordPriorFileOperations(summary: string, record: (operation: string, path: string) => void): void {
+export function recordPriorFileOperations(
+	summary: string,
+	record: (operation: string, path: string, ref?: string) => void,
+): void {
 	for (const [, body] of summary.matchAll(BLOCK)) {
 		for (const line of (body ?? "").split("\n")) {
 			if (line === RESULTS_HEADING || line === REFS_HEADING) break;
 			const match = FILE_LINE.exec(line);
-			if (match?.[1] && match[2]) record(match[1] === "read" ? "read" : "edit", match[2]);
+			if (match?.[1] && match[2]) record(match[1] === "read" ? "read" : "edit", match[2], match[3]);
 		}
 	}
 }
@@ -148,99 +147,118 @@ function subjectOf(toolName: string, args: Record<string, unknown> | undefined):
 	return parts.length > 0 ? `${toolName} ${parts.join(" ")}` : toolName;
 }
 
-/** The exact numbers one tool result returned, or null when it returned none worth carrying. */
-function numericResult(payload: Record<string, unknown>, call: CallFacts | undefined): string | null {
-	if (payload.outcome === "blocked") return null;
-	const recorded = typeof payload.toolName === "string" ? payload.toolName : undefined;
-	const toolName = call?.toolName ?? recorded;
-	// A file's line count is measured on disk; a read's own count would go stale.
-	if (toolName === undefined || toolName === "read") return null;
-	const result = isRecord(payload.result) ? payload.result : undefined;
-	const details = isRecord(result?.details) ? result.details : undefined;
+/** Exact facts one settled tool result carries, or null when it has no Fact or nothing worth carrying. */
+function numericResult(payload: Record<string, unknown>, call: CallFacts | undefined, fact: CallFact): string | null {
+	if (fact.delivery !== "ran" && fact.delivery !== "running") return null;
+	const toolName = call?.toolName ?? (typeof payload.toolName === "string" ? payload.toolName : undefined);
+	if (!toolName || toolName === "read") return null;
+	const details = isRecord(payload.result) && isRecord(payload.result.details) ? payload.result.details : undefined;
 	const facts: string[] = [];
-	const command = call?.args?.command ?? call?.args?.cmd;
-	if (typeof details?.exitCode === "number" && (typeof command !== "string" || shellExitSpeaksForCommand(command)))
-		facts.push(`exit=${details.exitCode}`);
-	if (details?.timedOut === true) facts.push("timed-out");
-	const observation = isRecord(details?.observation) ? details.observation : undefined;
-	if (observation && typeof observation.unit === "string" && observation.unit !== "lines") {
-		const total = observation.totalCount;
-		const shown = observation.shownCount;
-		if (typeof total === "number") facts.push(`${total} ${observation.unit}`);
-		else if (typeof shown === "number") facts.push(`${shown}+ ${observation.unit}`);
+	const cmd = !!(fact.check || fact.of || toolName === "bash" || toolName === "verify" || toolName === "run_script");
+	if (fact.delivery === "running") {
+		facts.push("running");
+	} else {
+		if (fact.outcome !== "none" && (fact.outcome !== "passed" || cmd))
+			facts.push(fact.outcome === "timed_out" ? "timed-out" : fact.outcome);
+		// A trailing status printer's exit is not the check's number to quote.
+		const command = call?.args?.command ?? call?.args?.cmd;
+		const exit =
+			details?.checkExitCode ??
+			(typeof command !== "string" || shellExitSpeaksForCommand(command) ? details?.exitCode : undefined);
+		if (typeof exit === "number") facts.push(`exit=${exit}`);
 	}
-	if (typeof details?.exitCode === "number" || toolName === "verify")
-		facts.push(...testCounts(toolResultText(payload.result) ?? ""));
+	if (fact.check && !fact.check.observedOnly)
+		facts.push(`check=${oneLine(fact.check.name)}${fact.check.settled ? "" : " (unsettled)"}`);
+	if (fact.of) facts.push(`of=${oneLine(fact.of)}`);
+	const obs = isRecord(details?.observation) ? details.observation : undefined;
+	if (obs && typeof obs.unit === "string" && obs.unit !== "lines") {
+		if (typeof obs.totalCount === "number") facts.push(`${obs.totalCount} ${obs.unit}`);
+		else if (typeof obs.shownCount === "number") facts.push(`${obs.shownCount}+ ${obs.unit}`);
+	}
+	if (fact.delivery === "ran" && cmd) facts.push(...testCounts(toolResultText(payload.result) ?? ""));
 	if (facts.length === 0) return null;
 	const id = typeof payload.toolCallId === "string" ? ` call=${payload.toolCallId}` : "";
 	return `${subjectOf(toolName, call?.args)}: ${facts.join(", ")}${id}`;
 }
 
-function priorResults(summary: string): string[] {
-	const out: string[] = [];
-	for (const [, body] of summary.matchAll(BLOCK)) {
-		const lines = (body ?? "").split("\n");
-		const start = lines.indexOf(RESULTS_HEADING);
-		if (start >= 0) out.push(...lines.slice(start + 1).filter((line) => line.trim().length > 0));
-	}
-	return out;
+function newest(lines: string[]): string[] {
+	return [...new Set(lines.reverse())].reverse().slice(-RESULTS_MAX);
 }
 
-/** Numeric results in ledger order, prior checkpoints' carried lines first. */
-function collectResults(entries: ReadonlyArray<SessionEntry>): string[] {
-	const expanded = expandChainMessages(entries);
-	const calls = collectCalls(expanded);
-	const out: string[] = [];
-	for (const entry of expanded) {
-		if (entry.kind === "compactionSummary") {
-			out.push(...priorResults(entry.summary));
-			continue;
-		}
-		if (entry.kind !== "message" || entry.role !== "tool_result" || !isRecord(entry.payload)) continue;
-		const id = entry.payload.toolCallId;
-		const line = numericResult(entry.payload, typeof id === "string" ? calls.get(id) : undefined);
-		if (line !== null) out.push(line);
-	}
-	const unique = [...new Set(out.reverse())].reverse();
-	return unique.slice(-RESULTS_MAX);
-}
-
-/** The whole body of a short hidden result, quoted, or "" when it is longer, blocked or empty. */
+/** The whole body of a short hidden result, quoted, or "" when it has no Fact, did not run, is longer or empty. */
 function literalOf(entry: SessionEntry): string {
-	if (entry.kind !== "message" || !isRecord(entry.payload) || entry.payload.outcome === "blocked") return "";
+	if (entry.kind !== "message" || !isRecord(entry.payload)) return "";
+	const fact = isCallFact(entry.payload.fact) ? entry.payload.fact : undefined;
+	if (fact === undefined || fact.delivery !== "ran") return "";
 	const flat = (toolResultText(entry.payload.result) ?? "").replace(/\s+/gu, " ").trim();
 	return flat.length > 0 && flat.length <= LITERAL_MAX_CHARS ? ` value=${JSON.stringify(flat)}` : "";
 }
 
-/**
- * The `<exact-facts>` block for a checkpoint over `entries`: every file
- * `fileOps` names, modified first, measured against `cwd` when it is known,
- * each with the recall ref of its newest hidden read, the newest other hidden
- * results' refs, and the newest numeric tool results. Empty when there is nothing to state.
- */
+/** Only settled observations and prior checkpoints can establish a read or change, never a proposed call. */
 export function formatExactFacts(
-	fileOps: FileOperations,
 	entries: ReadonlyArray<SessionEntry>,
 	cwd: string | undefined,
 	hidden: ReturnType<typeof recallableRefs>,
 ): string {
-	const reads = new Map(
-		hidden.flatMap((row) => (row.toolName === "read" && row.path ? [[row.path.trim(), row.ref]] : [])),
-	);
-	const modified = [...fileOps.modified].sort();
-	const readOnly = [...fileOps.read].filter((filePath) => !fileOps.modified.has(filePath)).sort();
+	const expanded = expandChainMessages(entries);
+	const calls = collectCalls(expanded);
+	const reads = new Set<string>();
+	const changed = new Set<string>();
+	const readRefs = new Map<string, string>();
+	const resultLines: string[] = [];
+	const refLines: string[] = [];
+	const pathOf = (path: string) => {
+		const rel = cwd && isAbsolute(path) ? relative(cwd, path) : "";
+		return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : path.trim();
+	};
+	for (const entry of expanded) {
+		if (entry.kind === "compactionSummary") {
+			recordPriorFileOperations(entry.summary, (op, path, ref) => {
+				(op === "read" ? reads : changed).add(path);
+				if (ref) readRefs.set(path, ref);
+			});
+			for (const [, body] of entry.summary.matchAll(BLOCK)) {
+				const lines = (body ?? "").split("\n");
+				const refs = lines.indexOf(REFS_HEADING);
+				const results = lines.indexOf(RESULTS_HEADING);
+				if (refs >= 0) refLines.push(...lines.slice(refs + 1, results < 0 ? undefined : results));
+				if (results >= 0) resultLines.push(...lines.slice(results + 1));
+			}
+			continue;
+		}
+		if (entry.kind !== "message" || entry.role !== "tool_result" || !isRecord(entry.payload)) continue;
+		const { fact, toolCallId } = entry.payload;
+		if (!isCallFact(fact)) continue;
+		const call = typeof toolCallId === "string" ? calls.get(toolCallId) : undefined;
+		if (fact.changes.kind !== "none") for (const path of fact.changes.paths ?? []) changed.add(pathOf(path));
+		if (call?.toolName === "read" && fact.delivery === "ran" && fact.outcome === "passed") {
+			const path = call.args?.path ?? call.args?.file_path ?? call.args?.filePath;
+			if (typeof path === "string" && path.trim()) reads.add(pathOf(path));
+		}
+		const line = numericResult(entry.payload, call, fact);
+		if (line !== null) resultLines.push(line);
+	}
+	for (const row of hidden) {
+		if (row.toolName === "assistant") continue;
+		if (row.toolName !== "read")
+			refLines.push(`${oneLine(`${row.ref} ${row.toolName} ${row.path ?? ""}`, 240)}${literalOf(row.entry)}`);
+		else if (row.path && row.entry.kind === "message" && isRecord(row.entry.payload)) {
+			const { fact } = row.entry.payload;
+			if (isCallFact(fact) && fact.delivery === "ran" && fact.outcome === "passed")
+				readRefs.set(pathOf(row.path), row.ref);
+		}
+	}
+	const results = newest(resultLines);
+	const refs = newest(refLines);
+	const modified = [...changed].sort();
+	const readOnly = [...reads].filter((filePath) => !changed.has(filePath)).sort();
 	const files = [
 		...modified.map((filePath) => ["modified", filePath] as const),
 		...readOnly.map((filePath) => ["read", filePath] as const),
 	].map(([operation, filePath], index) => {
-		const ref = reads.has(filePath) ? ` ref=${reads.get(filePath)}` : "";
+		const ref = readRefs.has(filePath) ? ` ref=${readRefs.get(filePath)}` : "";
 		return `${operation} ${filePath}${index < MEASURED_FILES_MAX ? measureFile(filePath, cwd) : ""}${ref}`;
 	});
-	const refs = hidden
-		.filter((row) => row.toolName !== "read" && row.toolName !== "assistant")
-		.slice(-RESULTS_MAX)
-		.map((row) => `${oneLine(`${row.ref} ${row.toolName} ${row.path ?? ""}`, 240)}${literalOf(row.entry)}`);
-	const results = collectResults(entries);
 	if (files.length === 0 && refs.length === 0 && results.length === 0) return "";
 	// No re-read advice here: a live 20k-window run took it as an order and re-read whole
 	// files until each read forced another compaction. The edit guard asks at the edit.

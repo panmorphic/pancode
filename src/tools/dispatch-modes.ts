@@ -28,14 +28,11 @@ import { WORKTREE_COMMIT_REFUSED } from "../domains/dispatch/worktree/task-workt
 import { git } from "../domains/dispatch/worktree/worktree-git.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
-import { newGateGroupId } from "./dispatch-call.js";
 import {
 	type BackgroundSwitch,
-	DispatchBackgroundedError,
 	type DispatchPlanLaunchInput,
 	launchDispatchPlan,
-	watchGrantYield,
-	watchOperatorMailYield,
+	waitDispatchPlan,
 } from "./dispatch-detach.js";
 import { isPipelineStepFailure, pipelineFailureReason } from "./dispatch-gate-runs.js";
 import type { CompletedRun } from "./dispatch-output.js";
@@ -271,8 +268,8 @@ function computeBatchEnvelope(
 export async function runForegroundPlan(
 	input: DispatchPlanLaunchInput & {
 		background?: BackgroundSwitch;
-		onLaunch?: (stop: () => void) => void;
 		operatorMail?: OperatorMailChannel | undefined;
+		deadlineAt?: number | undefined;
 		explicitPreserve?: boolean;
 	},
 ): Promise<BatchOutcome> {
@@ -280,7 +277,7 @@ export async function runForegroundPlan(
 	const batch = mode === "parallel" && (requests.length > 1 || envelope !== undefined || select !== undefined);
 	const started = performance.now();
 	let summary: DispatchEnvelopeSummary | undefined;
-	const launch = await launchDispatchPlan(input, false, async (ref) => {
+	const launch = launchDispatchPlan(input, false, async (ref) => {
 		if (!batch) return undefined;
 		const runs = launch.runs();
 		await recordBatchWorktreeSubmissions(ref, runs, select, signal, input.deadlineAt);
@@ -288,83 +285,50 @@ export async function runForegroundPlan(
 		summary = computed?.summary;
 		return computed?.closeEnvelope;
 	});
-	input.onLaunch?.(launch.stop);
-	const grants = watchGrantYield(deps.dispatch, () => [...launch.live.keys()]);
-	const mail = watchOperatorMailYield(input.operatorMail);
-	const bgRequested = input.background?.requested.then(() => ({ kind: "background" as const }));
-	const interrupt = Promise.race([grants.requested, mail.requested, ...(bgRequested ? [bgRequested] : [])]);
-	const completion = launch.done.then((result) => ({ kind: "completed" as const, result }));
-	try {
-		for (;;) {
-			// Mail or a grant may arrive between steps. Only convert once there is a live assignment or open collective.
-			const live = launch.live.size > 0;
-			const canBg = live || launch.collective() !== null;
-			if (live) grants.check();
-			const settled = await Promise.race([
-				completion,
-				launch.nextRun(),
-				...(live ? [interrupt] : canBg && bgRequested ? [bgRequested] : []),
-			]);
-			if (!settled) continue;
-			if (settled.kind !== "completed") {
-				if (settled.kind !== "background" && !launch.live.size) continue;
-				launch.background();
-				const ref = launch.collective();
-				throw new DispatchBackgroundedError(
-					ref ? `${ref.ledger}/${ref.collective}` : newGateGroupId("batch"),
-					[...launch.live.values()],
-					launch.runs(),
-					ref,
-					settled.kind === "yield" ? settled.views : [],
-					settled.kind === "mail",
-					launch.pendingSteps(),
-				);
-			}
-			const runs = launch.runs();
-			const ids = launch.stepIds();
-			const { haltedAt } = settled.result;
-			if (haltedAt && ids.length > 1) {
-				const index = ids.indexOf(haltedAt);
-				const receipt = runs.at(-1)?.receipt;
-				const skipped = ids.length - index - 1;
-				const uncommitted = receipt && skipped ? uncommittedStep(receipt) : null;
-				if (
-					receipt &&
-					(skipped > 0 ||
-						(mode === "pipeline" && (isPipelineStepFailure(receipt) || receipt.quality?.resultContract?.quality === "fail")))
-				) {
-					const reason =
-						uncommitted ?? (isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail");
-					const kept = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
-					throw new PipelineHaltError(
-						`${mode} dispatch halted at step ${index + 1}/${ids.length} (run ${receipt.runId}, ${reason}${kept}); skipped ${skipped} later step(s)`,
-						runs,
-					);
-				}
-			}
-			if ((launch.expired() || signal?.aborted) && runs.length < ids.length) {
-				throw new Error(
-					`${mode} dispatch stopped after ${runs.length}/${ids.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${input.timeoutMs}ms`}`,
-				);
-			}
-			if (
-				mode === "pipeline" &&
-				!launch.expired() &&
-				!signal?.aborted &&
-				requests.length > 1 &&
-				runs.length === requests.length &&
-				launch.plan.hash === settled.result.planHash
-			)
-				await landPipeline(input, runs);
-			const ref = launch.collective();
-			return {
+	const result = await waitDispatchPlan(deps, launch, {
+		background: input.background,
+		operatorMail: input.operatorMail,
+	});
+	const runs = launch.runs();
+	const ids = launch.stepIds();
+	const { haltedAt } = result;
+	if (haltedAt && ids.length > 1) {
+		const index = ids.indexOf(haltedAt);
+		const receipt = runs.at(-1)?.receipt;
+		const skipped = ids.length - index - 1;
+		const uncommitted = receipt && skipped ? uncommittedStep(receipt) : null;
+		if (
+			receipt &&
+			(skipped > 0 ||
+				(mode === "pipeline" && (isPipelineStepFailure(receipt) || receipt.quality?.resultContract?.quality === "fail")))
+		) {
+			const reason =
+				uncommitted ?? (isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail");
+			const kept = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
+			throw new PipelineHaltError(
+				`${mode} dispatch halted at step ${index + 1}/${ids.length} (run ${receipt.runId}, ${reason}${kept}); skipped ${skipped} later step(s)`,
 				runs,
-				board: batch && ref ? renderAgentLedgerSection(ref, answeredOnBoard(deps, ref)) : null,
-				...(summary ? { envelope: summary } : {}),
-			};
+			);
 		}
-	} finally {
-		grants.dispose();
-		mail.dispose();
 	}
+	if ((launch.expired() || signal?.aborted) && runs.length < ids.length) {
+		throw new Error(
+			`${mode} dispatch stopped after ${runs.length}/${ids.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${input.timeoutMs}ms`}`,
+		);
+	}
+	if (
+		mode === "pipeline" &&
+		!launch.expired() &&
+		!signal?.aborted &&
+		requests.length > 1 &&
+		runs.length === requests.length &&
+		launch.plan.hash === result.planHash
+	)
+		await landPipeline(input, runs);
+	const ref = launch.collective();
+	return {
+		runs,
+		board: batch && ref ? renderAgentLedgerSection(ref, answeredOnBoard(deps, ref)) : null,
+		...(summary ? { envelope: summary } : {}),
+	};
 }

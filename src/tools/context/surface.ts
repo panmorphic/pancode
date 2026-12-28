@@ -16,28 +16,31 @@ export function createContextToolSurface(
 	return {
 		name: ToolNames.Context,
 		description:
-			"Environment context. scope=workspace: git/project snapshot, and for a dispatched worker the PanCode window's tabs and panes; settings: settings, routes and inventory; plan: default route plan; review: route/connection findings and fixes; keys: keymap; budget: request budget; skills: list/load; recall: evicted result." +
-			(usable ? " semantic: source search by meaning (query required); inspect originals." : "") +
+			"Session context. workspace: git/project snapshot (and window map for workers); settings: config/routes/inventory; plan: route plan; review: route fixes; keys: keymap; budget: token pressure; skills: list/load; recall: evicted result." +
+			(usable ? " semantic: search by meaning (query required; inspect originals)." : "") +
 			" Code/wiki: code_nav.",
 		parameters: Type.Object({
-			scope: StringEnum(
-				["workspace", "settings", "plan", "review", "keys", "skills", "recall", "budget", ...(usable ? ["semantic"] : [])],
-				{
-					description: "Context source.",
-				},
-			),
+			scope: StringEnum([
+				"workspace",
+				"settings",
+				"plan",
+				"review",
+				"keys",
+				"skills",
+				"recall",
+				"budget",
+				...(usable ? ["semantic"] : []),
+			]),
 			query: Type.Optional(
 				Type.String({
-					description:
-						"settings: path/terms; keys: action/key; recall: path/tool/ref; skills: filter." +
-						(usable ? " semantic: search text (<=2000 chars)." : ""),
+					description: `settings/keys/recall/skills filter.${usable ? " semantic: query (<=2000 chars)." : ""}`,
 				}),
 			),
-			name: Type.Optional(Type.String({ description: "skills: skill to load." })),
-			release: Type.Optional(Type.String({ description: "skills: loaded skill to release." })),
+			name: Type.Optional(Type.String({ description: "skills: load by name." })),
+			release: Type.Optional(Type.String({ description: "skills: release by name." })),
 			limit: Type.Optional(
 				Type.Number({
-					description: `settings/recall: page (<=12); skills: rows (<=200).${usable ? " semantic: 1-20 (default 5)." : ""}`,
+					description: `settings/recall <=12; skills <=200.${usable ? " semantic 1-20 (default 5)." : ""}`,
 				}),
 			),
 			...(usable
@@ -49,17 +52,17 @@ export function createContextToolSurface(
 								description: "semantic: source kinds.",
 							}),
 						),
-						run_id: Type.Optional(Type.String({ maxLength: 256, description: "semantic: restrict to run." })),
-						media_type: Type.Optional(Type.String({ maxLength: 256, description: "semantic: restrict to MIME type." })),
-						after: Type.Optional(Type.String({ maxLength: 32, description: "semantic: earliest date/ISO timestamp (UTC)." })),
-						before: Type.Optional(Type.String({ maxLength: 32, description: "semantic: latest date/ISO timestamp (UTC)." })),
+						run_id: Type.Optional(Type.String({ maxLength: 256, description: "semantic: run filter." })),
+						media_type: Type.Optional(Type.String({ maxLength: 256, description: "semantic: MIME filter." })),
+						after: Type.Optional(Type.String({ maxLength: 32, description: "semantic: earliest UTC date/ISO." })),
+						before: Type.Optional(Type.String({ maxLength: 32, description: "semantic: latest UTC date/ISO." })),
 					}
 				: {}),
-			ref: Type.Optional(Type.String({ description: "recall: result ref." })),
-			path: Type.Optional(Type.String({ description: "recall: newest evicted file read." })),
-			offset: Type.Optional(Type.Number({ description: "0-based offset; follow nextOffset." })),
+			ref: Type.Optional(Type.String({ description: "recall: evicted ref." })),
+			path: Type.Optional(Type.String({ description: "recall: newest evicted file." })),
+			offset: Type.Optional(Type.Number({ description: "0-based offset (nextOffset)." })),
 			include_tree: Type.Optional(Type.Boolean({ description: "skills: list files." })),
-			file: Type.Optional(Type.String({ description: "skills: MCP skill file path." })),
+			file: Type.Optional(Type.String({ description: "skills: MCP skill path." })),
 		}),
 	};
 }

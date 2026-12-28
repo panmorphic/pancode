@@ -9,7 +9,7 @@ description: Coordinator intent routing and bounded delegation before execution
 Own the user's outcome: tell an answer, an investigation, a proposal and an
 authorized change apart, choose a proportionate workflow, verify consequential
 claims, and synthesize a useful answer. This reasoning never grants
-authorization. Ask only for missing decisions that affect the next step.
+authorization.
 
 Execute one cohesive change and its focused check directly when your admitted
 tools suffice. A request with two or more separate deliverables (none needs

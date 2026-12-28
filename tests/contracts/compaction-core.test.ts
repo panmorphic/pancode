@@ -125,7 +125,7 @@ function toolPair(
 	name: string,
 	args: Record<string, unknown>,
 	text: string,
-	opts?: { assistantText?: string; details?: unknown; prefix?: string },
+	opts?: { assistantText?: string; details?: unknown; prefix?: string; fact?: unknown },
 ): SessionEntry[] {
 	const p = opts?.prefix ?? id;
 	const content: Array<Record<string, unknown>> = [];
@@ -138,6 +138,7 @@ function toolPair(
 			toolName: name,
 			result: { content: [{ type: "text", text }], ...(opts?.details !== undefined ? { details: opts.details } : {}) },
 			isError: false,
+			...(opts?.fact !== undefined ? { fact: opts.fact } : {}),
 		}),
 	];
 }
@@ -1638,6 +1639,7 @@ describe("overflow compaction fit", () => {
 					...toolPair(`call_${i}`, "read", { path: `src/mod_${i}.ts` }, `export const mod_${i} = ${i};\n`.repeat(150), {
 						assistantText: `TURN-${i}-CALL ${`inspecting module ${i}. `.repeat(100)}`,
 						prefix: `${i}-call`,
+						fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 					}),
 					message(`a-${i}-done`, "assistant", {
 						content: [{ type: "text", text: `TURN-${i}-DONE ${`completed analysis ${i}. `.repeat(120)}` }],
@@ -1775,6 +1777,7 @@ describe("overflow compaction fit", () => {
 						{
 							assistantText: `STEP-${step}-CALL ${`inspecting pipeline stage ${step}. `.repeat(35)}`,
 							prefix: `step-${step}`,
+							fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 						},
 					),
 				);
@@ -2487,15 +2490,32 @@ describe("compaction exact facts", () => {
 		rmSync(cwd, { recursive: true, force: true });
 	});
 
+	const passedFact = (revision = 0, paths?: string[]) => ({
+		v: 1,
+		delivery: "ran",
+		outcome: "passed",
+		revision,
+		...(paths ? { revisionAfter: revision + 1, changes: { kind: "paths", paths } } : { changes: { kind: "none" } }),
+	});
+	const failedFact = (revision = 0) => ({
+		v: 1,
+		delivery: "ran",
+		outcome: "failed",
+		revision,
+		changes: { kind: "none" },
+	});
+
 	const history = (): SessionEntry[] =>
 		chain([
 			message("u1", "user", { text: "Count the helpers in src/a.ts and run the suite" }),
-			...toolPair("call_read", "read", { path: "src/a.ts" }, helpers(40), { details: {} }),
+			...toolPair("call_read", "read", { path: "src/a.ts" }, helpers(40), { details: {}, fact: passedFact() }),
 			...toolPair("call_grep", "grep", { pattern: "^export function", path: "src/a.ts" }, "matches", {
 				details: { observation: { tool: "grep", unit: "matches", shownCount: 40, totalCount: 40, truncated: false } },
+				fact: passedFact(),
 			}),
 			...toolPair("call_test", "bash", { command: "node check.mjs" }, "suite: 57 passed, 3 failed, 2 skipped (62 total)", {
 				details: { exitCode: 1, outcome: "nonzero" },
+				fact: failedFact(),
 			}),
 			message("a-done", "assistant", { content: [{ type: "text", text: "src/a.ts has 39 helpers." }] }),
 			message("u2", "user", { text: "Now edit the last helper" }),
@@ -2514,7 +2534,7 @@ describe("compaction exact facts", () => {
 			/^refs:\nr-call_grep grep src\/a\.ts value="matches"\nr-call_test bash value="suite: 57 passed, 3 failed, 2 skipped \(62 total\)"\nresults:$/m,
 		);
 		match(block, /^grep `\^export function` src\/a\.ts: 40 matches call=call_grep$/m);
-		match(block, /^bash `node check\.mjs`: exit=1, 57 passed, 3 failed, 2 skipped, 62 total call=call_test$/m);
+		match(block, /^bash `node check\.mjs`: failed, exit=1, 57 passed, 3 failed, 2 skipped, 62 total call=call_test$/m);
 		doesNotMatch(result.summary, /lines=39|<read-files>/);
 		doesNotMatch(block, /re-?read/i);
 	});
@@ -2527,18 +2547,19 @@ describe("compaction exact facts", () => {
 				"bash",
 				{ command: 'node check.mjs; echo "exit=$?"' },
 				"suite: 57 passed, 3 failed\nexit=1",
-				{ details: { exitCode: 0 } },
+				{ details: { exitCode: 0 }, fact: failedFact() },
 			),
 			...toolPair("call_and", "bash", { command: "node check.mjs 2>&1 && echo 'a; b | c'" }, "57 passed, 3 failed", {
 				details: { exitCode: 1 },
+				fact: failedFact(),
 			}),
 			message("u2", "user", { text: "Continue" }),
 		]);
 		const result = await compact({ entries, model: fauxModel(faux), keepRecentTokens: 10, cwd });
-		match(result.summary, /^bash `node check\.mjs; echo "exit=\$\?"`: 57 passed, 3 failed call=call_tail$/m);
+		match(result.summary, /^bash `node check\.mjs; echo "exit=\$\?"`: failed, 57 passed, 3 failed call=call_tail$/m);
 		match(
 			result.summary,
-			/^bash `node check\.mjs 2>&1 && echo 'a; b \| c'`: exit=1, 57 passed, 3 failed call=call_and$/m,
+			/^bash `node check\.mjs 2>&1 && echo 'a; b \| c'`: failed, exit=1, 57 passed, 3 failed call=call_and$/m,
 		);
 	});
 
@@ -2557,7 +2578,10 @@ describe("compaction exact facts", () => {
 				tokensBefore: 1000,
 				messagesSummarized: 8,
 			},
-			...toolPair("call_edit", "edit", { path: "src/a.ts", edits: [] }, "edited src/a.ts", { details: {} }),
+			...toolPair("call_edit", "edit", { path: "src/a.ts", edits: [] }, "edited src/a.ts", {
+				details: {},
+				fact: passedFact(0, [join(cwd, "src/a.ts")]),
+			}),
 			message("a-edit", "assistant", { content: [{ type: "text", text: "Added a helper." }] }),
 			message("u3", "user", { text: "Continue" }),
 		]);
@@ -2566,7 +2590,10 @@ describe("compaction exact facts", () => {
 			second.summary,
 			new RegExp(`^modified src/a\\.ts lines=41 sha256=${short(`${helpers(41)}\n`)} ref=r-call_read$`, "m"),
 		);
-		match(second.summary, /^bash `node check\.mjs`: exit=1, 57 passed, 3 failed, 2 skipped, 62 total call=call_test$/m);
+		match(
+			second.summary,
+			/^bash `node check\.mjs`: failed, exit=1, 57 passed, 3 failed, 2 skipped, 62 total call=call_test$/m,
+		);
 		strictEqual(second.summary.match(/call=call_test/g)?.length, 1);
 	});
 

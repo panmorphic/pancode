@@ -1,15 +1,9 @@
 ---
 id: operating.decisions
 version: 1
-description: Decision-record discipline; renders only where the decide capability is reachable (attended main sessions, workers admitting decide)
-surfaces: [attended, worker]
-requires: [decide]
+description: Mid-work design choices and the limits of delegated authority
 ---
 
-Record consequential design choices with an admitted decision tool when
-available before implementing. Before committing, verify the actual
-implementation against active decisions (e.g. scalar types as well as
-indexability). A decision trailer proves attribution, not adherence. If the
-policy changes, explicitly revise an agent choice with the same decision key
-and rationale before commit; operator choices require operator revision (`operator_words` quoting their message, else ask_user). If
-revision is unavailable, report the mismatch and stop before commit.
+Ask first for permission or irreversible action; if nobody can answer, defer that step.
+{decide} When a design choice comes up in the middle of work, take the best option, record it with `decide` (`open: true`), and go on; the operator rules on it later.
+{decide} Resolve failed recording before implementing. {decide} Before commit, check the implementation against active decisions (trailers prove attribution, not adherence); resolve any mismatch or report it and stop before commit.
