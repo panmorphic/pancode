@@ -273,7 +273,6 @@ export async function runForegroundPlan(
 		background?: BackgroundSwitch;
 		onLaunch?: (stop: () => void) => void;
 		operatorMail?: OperatorMailChannel | undefined;
-		deadlineAt?: number | undefined;
 		explicitPreserve?: boolean;
 	},
 ): Promise<BatchOutcome> {
@@ -281,7 +280,7 @@ export async function runForegroundPlan(
 	const batch = mode === "parallel" && (requests.length > 1 || envelope !== undefined || select !== undefined);
 	const started = performance.now();
 	let summary: DispatchEnvelopeSummary | undefined;
-	const launch = launchDispatchPlan(input, false, async (ref) => {
+	const launch = await launchDispatchPlan(input, false, async (ref) => {
 		if (!batch) return undefined;
 		const runs = launch.runs();
 		await recordBatchWorktreeSubmissions(ref, runs, select, signal, input.deadlineAt);

@@ -34,7 +34,8 @@ import { RunSpendSumsSchema, RunUsageFactsSchema } from "../../core/telemetry/sc
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
-import type { DispatchPreparationOptions, DispatchRequest } from "./contract.js";
+import type { LedgerBoardRef } from "./agent-ledger.js";
+import type { DispatchPreparationOptions, DispatchRequest, DispatchSelectRule } from "./contract.js";
 import type { ExecutionRole } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { pruneGateDecisionArtifacts } from "./gate-decisions.js";
@@ -42,18 +43,24 @@ import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
 
-export interface DispatchPlanState {
-	sessionId: string | null;
+export interface DispatchPlanOptions {
+	turnId?: string | undefined;
 	mode: "parallel" | "sequential" | "pipeline";
-	maxWorkers: number;
 	writers?: 1 | undefined;
-	requests: Record<string, DispatchRequest>;
-	started: Record<string, string>;
-	baseCommit?: string | undefined;
 	envelope?: { deadlineMs?: number; tokens?: number; runs?: number } | undefined;
-	timeoutMs?: number | undefined;
+	select?: DispatchSelectRule | undefined;
+	deadlineAt?: number | undefined;
 	turnConstraints?: TurnConstraints | undefined;
 	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
+}
+
+export interface DispatchPlanState extends DispatchPlanOptions {
+	sessionId: string | null;
+	maxWorkers: number;
+	requests: Record<string, DispatchRequest>;
+	started: Record<string, string>;
+	collective?: LedgerBoardRef;
+	baseCommit?: string | undefined;
 }
 
 /** One fleet root's durable record. */
@@ -195,13 +202,20 @@ export function writeFleetRun(record: FleetRunRecord): string {
 	return text;
 }
 
-export function deleteFleetRun(runId: string, stateDir = pancodeStateDir()): void {
-	for (let id: string | null = runId; id && /^fleet-[A-Za-z0-9._-]{1,120}$/.test(id); ) {
-		const next: string | null = readFleetRun(id, stateDir)?.resumedFrom ?? null;
-		for (const sub of [`${id}.json`, `owners/${id}.json`, `results/${id}.json`])
-			rmSync(join(stateDir, "fleet-runs", sub), { force: true });
-		id = next;
-	}
+export function deleteDispatchPlan(id: string): void {
+	if (!/^fleet-[a-f0-9]{12}$/.test(id) || !readFleetRun(id)?.dispatch) return;
+	for (const sub of ["", "owners", "results"])
+		rmSync(join(pancodeStateDir(), "fleet-runs", sub, `${id}.json`), { force: true });
+}
+
+export function publishDispatchPlan(record: FleetRunRecord): void {
+	const prior = record.resumedFrom;
+	if (!prior) return void writeFleetRun(record);
+	withStateFileLockSync(fleetRunPath(prior), () => {
+		if (!readFleetRun(prior)?.dispatch) throw new Error("Plan was already continued.");
+		writeFleetRun(record);
+		deleteDispatchPlan(prior);
+	});
 }
 
 /**

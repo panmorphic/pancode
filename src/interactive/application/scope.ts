@@ -72,7 +72,6 @@ export interface ApplicationScope {
 	shutdownArmed: string | false;
 	workerStopArmed?: string | false;
 	resumablePlans?: import("../../domains/dispatch/fleet-resume.js").ResumableDispatchPlan[];
-	continueInterruptedPlan?: (planId?: string) => boolean;
 	/** Active local voice state published to footer and Alt+U deck, else null. */
 	voiceState: import("../footer/widgets.js").VoiceChromeState | null;
 	updateTimer: ReturnType<typeof setTimeout> | undefined;

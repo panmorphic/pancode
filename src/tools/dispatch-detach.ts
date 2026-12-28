@@ -2,27 +2,30 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { appendHostHandoffNotes } from "../core/host-verification.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
+import { factKnownValue } from "../core/telemetry/known.js";
 import { getTerminationCoordinator } from "../core/termination.js";
-import type { TurnConstraints } from "../core/turn-constraints.js";
-import { heldLedger, pendingGraphProposals } from "../domains/agentives/index.js";
+import { ToolNames } from "../core/tool-names.js";
+import { narrowTurnConstraints, type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
+import { heldLedger, pendingGraphProposals, readCollective } from "../domains/agentives/index.js";
 import { dispatchJobRecipe } from "../domains/agents/dispatch-jobs.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
+import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
 import type {
 	DispatchContract,
 	DispatchPlanTaskResolution,
 	DispatchPrefixGroup,
 	DispatchPreparationOptions,
 	DispatchRequest,
-	DispatchSelectRule,
 	WorkerGrantView,
 } from "../domains/dispatch/contract.js";
-import type { DetachedBatchRun, RegisterDetachedBatchInput } from "../domains/dispatch/detached-batches.js";
+import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../domains/dispatch/execution-plan.js";
 import { type ExecutionSchedulerAdapter, executePlan } from "../domains/dispatch/execution-scheduler.js";
 import { findResumablePlans, openDispatchPlan, type ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
 import { type LiveCollectiveHandle, revisedStepRequest } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
+import type { DispatchPlanOptions, DispatchPlanState } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { gitHeadCommit } from "../domains/dispatch/worktree/task-worktree.js";
 import { WORKTREE_COMMIT_REFUSED } from "../domains/dispatch/worktree/task-worktree-reasons.js";
@@ -37,7 +40,7 @@ import {
 import { isPipelineStepFailure } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
-import { type DispatchEnvelopeSettings, type DispatchToolDeps, envelopeLimitsFor } from "./dispatch-types.js";
+import { type DispatchToolDeps, envelopeLimitsFor } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -55,19 +58,11 @@ export interface BackgroundSwitch {
 }
 
 export function createBackgroundSwitch(): BackgroundSwitch {
-	let fired = false;
-	let signal = (): void => {};
+	let fire!: () => void;
 	const requested = new Promise<void>((resolve) => {
-		signal = resolve;
+		fire = resolve;
 	});
-	return {
-		requested,
-		fire: () => {
-			if (fired) return;
-			fired = true;
-			signal();
-		},
-	};
+	return { requested, fire };
 }
 
 /**
@@ -139,20 +134,15 @@ export function watchOperatorMailYield(operatorMail: OperatorMailChannel | undef
 	};
 }
 
-export interface DispatchPlanLaunchInput {
+export interface DispatchPlanLaunchInput extends DispatchPlanOptions {
 	deps: RegisteredDispatchToolDeps;
 	requests: ReadonlyArray<DispatchRequest>;
-	mode: "parallel" | "sequential" | "pipeline";
 	sessionId: string | null | undefined;
-	writers?: 1 | undefined;
 	reservationOwnerId?: string | undefined;
 	timeoutMs?: number | undefined;
 	signal?: AbortSignal | undefined;
-	envelope?: DispatchEnvelopeSettings | undefined;
-	select?: DispatchSelectRule | undefined;
-	turnConstraints?: TurnConstraints | undefined;
-	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
 	resume?: ResumableDispatchPlan | undefined;
+	onStarted?: (() => void) | undefined;
 	onUpdate?: ((result: ToolResult) => void) | undefined;
 }
 
@@ -230,37 +220,36 @@ function checkedLaunch(deps: RegisteredDispatchToolDeps, preparation: DispatchPr
 	};
 }
 
-export function launchDispatchPlan(
+export async function launchDispatchPlan(
 	input: DispatchPlanLaunchInput,
 	detached: boolean,
 	beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"],
 ) {
-	const { deps, requests, mode, writers, sessionId, reservationOwnerId } = input;
+	const { deps, requests, mode, writers, sessionId, reservationOwnerId, resume } = input;
 	const { dispatch } = deps;
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
-	const byStep = new Map<string, DispatchRequest>();
+	const byStep = new Map(Object.entries(resume?.record.dispatch.requests ?? {}));
 	const resolutions = new Map<string, DispatchPlanTaskResolution>();
 	const steps: ExecutionPlanAgentStep[] = [];
 	const parallel = mode === "parallel";
 	const batch = parallel && (requests.length > 1 || input.envelope !== undefined || input.select !== undefined);
 	const origin =
-		input.resume?.record.fleet ??
+		resume?.record.fleet ??
 		(parallel ? `dispatch ${writers ? "writer-limited" : detached ? "detached" : "parallel"} batch` : `dispatch ${mode}`);
 	for (const [index, request] of requests.entries()) {
-		const id = input.resume?.record.stepIds[index] ?? request.reservation?.memberId ?? `task-${index + 1}`;
+		if (resume) break;
+		const id = request.reservation?.memberId ?? `task-${index + 1}`;
 		const capability = specs.get(request.agentId)?.capabilityClass;
 		const writer =
 			request.readOnly !== true &&
 			((request.intent?.writeRoots.length ?? 0) > 0 ||
 				(writers === 1 ? capability !== "read-only" : capability === "workspace-edit" || capability === "artifact-write"));
 		let resolution: DispatchPlanTaskResolution | undefined;
-		if (!input.resume?.replayed.has(id)) {
-			try {
-				resolution = dispatch.preview?.(request);
-			} catch (error) {
-				if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
-				throw error;
-			}
+		try {
+			resolution = dispatch.preview?.(request);
+		} catch (error) {
+			if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
+			throw error;
 		}
 		if (resolution) resolutions.set(id, resolution);
 		byStep.set(id, request);
@@ -283,7 +272,7 @@ export function launchDispatchPlan(
 		});
 	}
 	const plan =
-		input.resume?.plan ??
+		resume?.plan ??
 		compileExecutionPlan({
 			topology: mode,
 			rootTask: origin,
@@ -293,28 +282,25 @@ export function launchDispatchPlan(
 			...(!parallel && steps.length > 1 ? { edgePolicy: mode } : {}),
 			onFailure: parallel ? "continue" : "stop",
 		});
-	const ownerSessionId = sessionId ?? dispatch.owner?.().sessionId ?? null;
-	const planCwd = input.resume?.record.cwd ?? requests[0]?.cwd ?? dispatchOwnerOf(dispatch, ownerSessionId).cwd;
-	const baseCommit = input.resume?.record.dispatch.baseCommit ?? gitHeadCommit(planCwd);
-	const fleetRun = openDispatchPlan(
-		plan,
-		planCwd,
-		{
-			sessionId: ownerSessionId,
-			mode,
-			maxWorkers: plan.maxWorkers,
-			writers,
-			requests: Object.fromEntries(byStep),
-			started: {},
-			baseCommit,
-			envelope: input.envelope,
-			timeoutMs: input.timeoutMs,
-			turnConstraints: input.turnConstraints,
-			hostRun: input.hostRun,
-		},
-		input.resume,
-	);
-	const resumeDeadlineAt = input.resume && input.timeoutMs !== undefined ? Date.now() + input.timeoutMs : undefined;
+	const { sessionId: ownerSessionId, cwd: planCwd } = dispatchOwnerOf(dispatch, sessionId);
+	const needsBase = requests.length > 1 && requests.some((r) => r.worktree);
+	const baseCommit = resume ? resume.record.dispatch.baseCommit : needsBase ? gitHeadCommit(planCwd) : undefined;
+	const state: DispatchPlanState = {
+		sessionId: ownerSessionId,
+		turnId: input.turnId,
+		mode,
+		maxWorkers: plan.maxWorkers,
+		writers,
+		requests: Object.fromEntries(byStep),
+		started: {},
+		baseCommit,
+		envelope: input.envelope,
+		select: input.select,
+		deadlineAt: input.deadlineAt,
+		turnConstraints: input.turnConstraints,
+		hostRun: input.hostRun,
+	};
+	const fleetRun = await openDispatchPlan(plan, planCwd, state, resume);
 	const live = new Map<string, DetachedBatchRun>();
 	const completed = new Map<string, CompletedRun>();
 	const launched = new Set<string>();
@@ -329,19 +315,15 @@ export function launchDispatchPlan(
 	let initial: string[] | undefined;
 	const started = new Map<string, DetachedBatchRun>();
 	const canceled = new Map<string, unknown>();
-	let collective: LedgerBoardRef | null = null;
 	let unavailable: string | undefined;
 	let background = detached;
 	let nextRun = createBackgroundSwitch();
 	const planAbort = new AbortController();
-	const turn = createStartupAbortScope(detached && !input.resume ? undefined : input.signal);
+	const turn = createStartupAbortScope(input.signal);
 	const abortSignal = turn.signal ? AbortSignal.any([turn.signal, planAbort.signal]) : planAbort.signal;
 	const guard = createDispatchAbortGuard(dispatch, () => live.keys(), input.timeoutMs, abortSignal);
-	const env =
-		input.envelope?.runs !== undefined && input.resume
-			? { ...input.envelope, runs: Math.max(1, input.envelope.runs - input.resume.replayed.size) }
-			: input.envelope;
-	const envelope = envelopeLimitsFor(env, Date.now());
+	const envelope = envelopeLimitsFor(input.envelope, Date.now());
+	if (envelope?.deadlineAt && input.deadlineAt) envelope.deadlineAt = input.deadlineAt;
 	const sharedVerification = batch && writers === undefined && requests.some((req) => req.resolvedVerification?.length);
 	const prefixGroups =
 		batch && !sharedVerification && readLayeredSettings(process.cwd()).settings.fleet.staggerSharedPrefix
@@ -360,8 +342,8 @@ export function launchDispatchPlan(
 		}
 	};
 	const adapter: ExecutionSchedulerAdapter = {
-		...(input.resume ? { replayed: input.resume.replayed } : {}),
-		...(fleetRun ? { fleetRoot: { id: fleetRun.id, resumedFrom: input.resume?.record.id ?? null } } : {}),
+		...(resume ? { replayed: resume.replayed } : {}),
+		...(fleetRun ? { fleetRoot: fleetRun.root } : {}),
 		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
 		ownerSessionId,
 		ledgerId: sessionLedgerId(dispatch, sessionId),
@@ -376,12 +358,14 @@ export function launchDispatchPlan(
 			return roots?.length ? roots : undefined;
 		},
 		onCollectiveOpened(handle) {
-			collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
+			state.collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
+			fleetRun?.save();
 			nextRun.fire();
 			nextRun = createBackgroundSwitch();
 		},
-		onStepSettled: (step, result) => fleetRun?.settle(step.id, result) ?? Promise.resolve(),
+		onStepSettled: (step, result) => fleetRun?.settle(step.id, result),
 		onLedgerUnavailable(reason) {
+			if (envelope) throw new Error(reason);
 			unavailable = reason;
 			input.onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
 		},
@@ -407,7 +391,7 @@ export function launchDispatchPlan(
 		reserve(reserved, admissions) {
 			// Admission already reserved the original call. A live addition or restart needs its own members.
 			let ownerId = reservationOwnerId;
-			if (reserved !== plan) {
+			if (reserved !== plan || resume) {
 				ownerId = dispatch.reservations?.prepare({
 					topology: mode,
 					tasks: admissions.map(({ step }) => {
@@ -427,19 +411,15 @@ export function launchDispatchPlan(
 		},
 		async run(step, handoffs, reservation, place, signal, upstream) {
 			const { reservation: _old, runIdHint, ...base } = byStep.get(step.id) as DispatchRequest;
-			const wtBase =
-				base.worktree && input.resume && !upstream && baseCommit
-					? { taskWorktreeBase: base.taskWorktreeBase ?? baseCommit }
-					: {};
 			const request: DispatchRequest = {
 				...base,
 				...place,
-				...(base.worktree ? { ...wtBase, ...upstream?.chainBase } : {}),
+				...(base.worktree && fleetRun && baseCommit ? { taskWorktreeBase: base.taskWorktreeBase ?? baseCommit } : {}),
+				...(base.worktree ? upstream?.chainBase : {}),
 				...(handoffs.length ? { predecessorHandoffs: handoffs } : {}),
-				...(!input.resume && !launched.has(step.id) && runIdHint ? { runIdHint } : {}),
+				...(!resume && !launched.has(step.id) && runIdHint ? { runIdHint } : {}),
 				...(owners.has(reservation.ownerId) ? { reservation } : {}),
 			};
-			launched.add(step.id);
 			if (plan.edgePolicy === "pipeline" && upstream) {
 				const ids = [...byStep.keys()];
 				const prefix =
@@ -453,16 +433,15 @@ export function launchDispatchPlan(
 				};
 			}
 			const landBase =
-				upstream?.chainBase?.taskWorktreeLandBase ??
-				(plan.edgePolicy && base.worktree ? (baseCommit ?? gitHeadCommit(base.cwd ?? process.cwd())) : undefined);
+				upstream?.chainBase?.taskWorktreeLandBase ?? (plan.edgePolicy && base.worktree ? baseCommit : undefined);
 			const preparation: DispatchPreparationOptions = {
 				signal: signal ? AbortSignal.any([guard.signal, signal]) : guard.signal,
 				...(background ? { detached: true } : {}),
 				...(batch ? { batched: true } : {}),
 				...(prefixGroups ? { prefixGroups } : {}),
-				...(input.resume && input.turnConstraints ? { turnConstraints: structuredClone(input.turnConstraints) } : {}),
-				...(input.resume && input.hostRun ? { hostRun: structuredClone(input.hostRun) } : {}),
-				...(resumeDeadlineAt !== undefined ? { deadlineAt: resumeDeadlineAt } : {}),
+				...(resume && input.turnConstraints ? { turnConstraints: input.turnConstraints } : {}),
+				...(resume && input.hostRun ? { hostRun: input.hostRun } : {}),
+				...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
 			};
 			let registered: ReturnType<typeof deps.runEvents.registerSingle>;
 			try {
@@ -493,8 +472,10 @@ export function launchDispatchPlan(
 			}
 			const { runId, completion } = registered;
 			const member = { runId, assignmentId: runId, agentId: request.agentId };
+			launched.add(step.id);
 			live.set(runId, member);
-			fleetRun?.markStarted(step.id, runId);
+			state.started[step.id] = runId;
+			fleetRun?.save();
 			guard.adopt(runId);
 			nextRun.fire();
 			nextRun = createBackgroundSwitch();
@@ -548,8 +529,7 @@ export function launchDispatchPlan(
 		turn.detach();
 		for (const group of prefixGroups?.values() ?? []) group.release();
 		const term = getTerminationCoordinator();
-		const keep = term.getPhase() !== "idle" && !planAbort.signal.aborted && (background || term.getExitCode() === 129);
-		await fleetRun?.close(keep);
+		await fleetRun?.close(term.getPhase() !== "idle" && term.getExitCode() === 129 && !planAbort.signal.aborted);
 	});
 	if (startup) {
 		done.then(
@@ -569,12 +549,12 @@ export function launchDispatchPlan(
 		canceled,
 		startup,
 		nextRun: () => nextRun.requested,
-		collective: () => collective,
+		collective: () => state.collective ?? null,
 		unavailable: () => unavailable,
 		expired: guard.isExpired,
 		stop: () => {
 			planAbort.abort();
-			const c = collective;
+			const c = state.collective;
 			if (c) void dispatch.detached?.markCollected(`${c.ledger}/${c.collective}`, ownerSessionId).catch(() => null);
 		},
 		background() {
@@ -584,39 +564,59 @@ export function launchDispatchPlan(
 		},
 		runs: () => [...byStep.keys()].flatMap((id) => completed.get(id) ?? []),
 		stepIds: () => [...byStep.keys()],
-		pendingSteps: () => [...byStep.keys()].filter((id) => !launched.has(id) && !input.resume?.replayed.has(id)),
+		pendingSteps: () => [...byStep.keys()].filter((id) => !launched.has(id)),
 	};
 }
 
-async function registerBatch(dispatch: DispatchContract, batch: RegisterDetachedBatchInput) {
-	await dispatch.assignments?.flushWrites?.();
-	await dispatch.detached?.register(batch);
+async function registerBatch(
+	dispatch: DispatchContract,
+	sessionId: string | null,
+	batchId: string,
+	runs: readonly DetachedBatchRun[],
+	collective: LedgerBoardRef | null,
+): Promise<ToolResult | null> {
+	const cwd = dispatchOwnerOf(dispatch, sessionId).cwd;
+	try {
+		await dispatch.assignments?.flushWrites?.();
+		if (!dispatch.detached) throw new Error("Detached batch records are unavailable in this context.");
+		await dispatch.detached.register({ batchId, runs, sessionId, cwd, ...(collective ? { collective } : {}) });
+		return null;
+	} catch (err) {
+		const assignmentIds = runs.map((run) => run.assignmentId);
+		return {
+			kind: "error",
+			message: `dispatch: detached assignments started (batch=${batchId}, assignments=${assignmentIds.join(", ")}) but the durable batch record failed: ${err instanceof Error ? err.message : String(err)}`,
+			details: { mode: "detached", batchId, assignmentIds },
+		};
+	}
 }
 
 export async function runDetached(input: DispatchPlanLaunchInput): Promise<ToolResult> {
 	const { deps } = input;
 	if (!deps.dispatch.detached) return { kind: "error", message: "dispatch: detach is not supported in this context" };
-	const launch = launchDispatchPlan(input, true);
+	const launch = await launchDispatchPlan(input, true);
 	await launch.startup;
 	const collective = launch.collective();
 	const batchId = collective ? `${collective.ledger}/${collective.collective}` : `batch-${Date.now().toString(36)}`;
 	const stepIds = launch.stepIds().filter((id) => launch.started.has(id));
 	const runs = stepIds.map((id) => launch.started.get(id) as DetachedBatchRun);
+	if (input.resume)
+		for (const [id, result] of input.resume.replayed)
+			runs.push({
+				runId: result.terminalRunId,
+				assignmentId: result.assignmentId,
+				agentId: input.resume.record.dispatch.requests[id]?.agentId ?? "agent",
+			});
+	const failure = await registerBatch(deps.dispatch, input.sessionId ?? null, batchId, runs, collective);
+	if (failure) return failure;
+	if (input.resume) {
+		input.onStarted?.();
+		await launch.done;
+		return { kind: "ok", output: batchId };
+	}
 	const assignmentIds = runs.map((run) => run.assignmentId);
 	const canceledStepIds = [...launch.canceled.keys()];
 	const ledgerUnavailable = launch.unavailable();
-	const sessionId = input.sessionId ?? null;
-	const cwd = dispatchOwnerOf(deps.dispatch, sessionId).cwd;
-	try {
-		await registerBatch(deps.dispatch, { batchId, runs, sessionId, cwd, ...(collective ? { collective } : {}) });
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		return {
-			kind: "error",
-			message: `dispatch: detached assignments started (batch=${batchId}, assignments=${assignmentIds.join(", ")}) but the durable batch record failed: ${message}`,
-			details: { mode: "detached", batchId, assignmentIds },
-		};
-	}
 	const collectiveTag = collective !== null ? ` collective=${collective.collective}` : "";
 	const canceledTag =
 		canceledStepIds.length > 0 ? ` (${canceledStepIds.length} queued canceled: ${canceledStepIds.join(", ")})` : "";
@@ -687,7 +687,7 @@ export function registerBackgroundControl(
 		toolCallId,
 		level: "dispatch",
 		label: plan.label,
-		canConvert: plan.refusal === null,
+		...(plan.refusal === null && plan.stop ? { stop: plan.stop } : {}),
 		convert: () => {
 			if (plan.refusal !== null) {
 				return { ok: false, message: `${plan.label} cannot be backgrounded: ${plan.refusal}` };
@@ -696,11 +696,7 @@ export function registerBackgroundControl(
 			// attached dispatch instead of re-firing a converted one.
 			release();
 			plan.fire();
-			return {
-				ok: true,
-				message: `${plan.label} is moving to the background as a detached batch`,
-				...(plan.stop ? { stop: plan.stop } : {}),
-			};
+			return { ok: true, message: `${plan.label} is moving to the background as a detached batch` };
 		},
 	});
 	return () => release();
@@ -745,46 +741,20 @@ export async function backgroundedDispatchResult(
 	mode: string,
 	sessionId: string | null,
 ): Promise<ToolResult> {
-	const liveIds = converted.live.map((run) => run.assignmentId);
-	const detached = deps.dispatch.detached;
-	if (!detached) {
-		return {
-			kind: "error",
-			message: `dispatch: the operator moved this call to the background, but detached batch records are unavailable in this context; ${liveIds.join(", ")} keep running and can only be reached with monitor(mode="wait", run_id=<id>)`,
-			details: { mode: "detached", assignmentIds: liveIds },
-		};
-	}
-	const cwd = dispatchOwnerOf(deps.dispatch, sessionId).cwd;
-	try {
-		const { batchId, live: runs, collective } = converted;
-		await registerBatch(deps.dispatch, { batchId, runs, sessionId, cwd, ...(collective ? { collective } : {}) });
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		return {
-			kind: "error",
-			message: `dispatch: the operator moved this call to the background (batch=${converted.batchId}, assignments=${liveIds.join(", ")}) but the durable batch record failed: ${message}`,
-			details: { mode: "detached", batchId: converted.batchId, assignmentIds: liveIds },
-		};
-	}
-	const yielded = converted.yielded;
-	const lines =
-		yielded.length > 0
-			? [
-					`dispatch (${mode}) yielded to you: a worker is waiting for your permission decision. batch=${converted.batchId} holds ${converted.live.length} still-running assignment(s)`,
-					...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
-					"",
-					...yielded.flatMap((view) => grantRequestLines(view)),
-				]
-			: converted.operatorMailPending
-				? [
-						`dispatch (${mode}) yielded early because an operator message is pending; background runs continue independently. batch=${converted.batchId} holds ${converted.live.length} still-running assignment(s)`,
-						...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
-					]
-				: [
-						`dispatch (${mode}): the wait ended; workers keep running in the background. batch=${converted.batchId} (${converted.live.length} running${converted.pending.length ? `, ${converted.pending.length} queued` : ""}):`,
-						...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId} (running)`),
-						...converted.pending.map((stepId) => `- ${stepId} (waiting)`),
-					];
+	const { batchId, live, collective, yielded, operatorMailPending, pending } = converted;
+	const failure = await registerBatch(deps.dispatch, sessionId, batchId, live, collective);
+	if (failure) return failure;
+	const reason = yielded.length
+		? "yielded to you: a worker is waiting for your permission decision"
+		: operatorMailPending
+			? "yielded early because an operator message is pending; background runs continue independently"
+			: "the wait ended; workers keep running in the background";
+	const lines = [
+		`dispatch (${mode}) ${reason}. batch=${batchId} holds ${live.length} still-running assignment(s)`,
+		...live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
+		...pending.map((id) => `- ${id} (waiting)`),
+		...yielded.flatMap(grantRequestLines),
+	];
 	if (converted.settled.length > 0) {
 		lines.push(
 			`${converted.settled.length} earlier ${mode} step(s) had already finished: ${converted.settled.map((run) => run.receipt.runId).join(", ")}. Read them with monitor(mode="record", run_id=<id>).`,
@@ -792,9 +762,9 @@ export async function backgroundedDispatchResult(
 	}
 	lines.push(
 		"",
-		yielded.length > 0 || converted.operatorMailPending
-			? detachedNextStep(converted.batchId)
-			: "Their results will arrive automatically when ready. Do not start the same work again, do not re-dispatch these tasks, and do not poll or wait on them; answer the operator or work on something else.",
+		yielded.length || operatorMailPending
+			? detachedNextStep(batchId)
+			: "Results will arrive automatically. Do not start the same work again, poll or wait on it.",
 	);
 	return {
 		kind: "ok",
@@ -805,48 +775,78 @@ export async function backgroundedDispatchResult(
 				yielded.length > 0 ? "permission-yield" : converted.operatorMailPending ? "operator-mail" : "operator-backgrounded",
 			...(yielded.length > 0 ? { pendingPermissions: yielded.map((view) => ({ ...view })) } : {}),
 			...(converted.operatorMailPending ? { operatorMailPending: true } : {}),
-			batchId: converted.batchId,
-			assignmentIds: liveIds,
-			runs: converted.live.map((run) => ({ runId: run.runId, assignmentId: run.assignmentId, agentId: run.agentId })),
+			batchId,
+			assignmentIds: live.map((run) => run.assignmentId),
+			runs: live,
 			settledRunIds: converted.settled.map((run) => run.receipt.runId),
 			undispatchedAgentIds: [],
 		},
 	};
 }
 
-type ResumePlanOpts = { bus?: DispatchToolDeps["bus"]; signal?: AbortSignal; onNotice?: (line: string) => void };
+type ResumePlanOpts = {
+	bus?: DispatchToolDeps["bus"];
+	signal?: AbortSignal;
+	onNotice?: (line: string) => void;
+	onStarted?: () => void;
+	turns?: readonly string[];
+	constraints?: TurnConstraints | undefined;
+};
 
-export async function resumeDispatchPlan(dispatch: DispatchContract, item: ResumableDispatchPlan, o?: ResumePlanOpts) {
-	const d = item.record.dispatch;
-	await dispatch.awaitStartupRecovery?.();
-	const [runEvents, getAgentSpecs, bus] = [createDispatchRunEventRegistry(), () => [], o?.bus];
-	const deps: RegisteredDispatchToolDeps = { dispatch, getAgentSpecs, runEvents, ...(bus ? { bus } : {}) };
-	const requests = item.record.stepIds.flatMap((id) => (d.requests[id] ? [d.requests[id]] : []));
-	const launch = launchDispatchPlan({ ...d, deps, requests, signal: o?.signal, resume: item }, true);
-	await launch.startup;
-	const c = launch.collective();
-	const batchId = c ? `${c.ledger}/${c.collective}` : `batch-${Date.now().toString(36)}`;
-	const runs: DetachedBatchRun[] = [...launch.started.values()];
-	for (const [id, r] of item.replayed)
-		runs.unshift({ runId: r.terminalRunId, assignmentId: r.assignmentId, agentId: d.requests[id]?.agentId ?? "agent" });
-	const { sessionId } = d;
-	const { cwd } = item.record;
-	await registerBatch(dispatch, { batchId, runs, sessionId, cwd, ...(c ? { collective: c } : {}) });
-	await launch.done;
+export async function resumeDispatchPlan(
+	dispatch: DispatchContract,
+	item: ResumableDispatchPlan,
+	options: ResumePlanOpts,
+) {
+	const saved = item.record.dispatch;
+	const { collective, deadlineAt } = saved;
+	const timeoutMs = deadlineAt === undefined ? undefined : deadlineAt - Date.now();
+	const envelope = saved.envelope && { ...saved.envelope };
+	if (collective) {
+		const view = readCollective(collective.ledger, collective.collective);
+		if (!view || view.policy.root !== item.record.id || view.tasks.some((t) => t.rev > 1 || t.state === "cancelled"))
+			throw new Error("The recorded collective is unavailable or its graph changed.");
+		if (envelope?.runs !== undefined) envelope.runs -= collectiveRunsUsed(view.attempts);
+		if (envelope?.tokens !== undefined)
+			for (const attempt of view.attempts) {
+				if (!attempt.run) continue;
+				const usage = dispatch.getRun(attempt.run)?.spendSums.usage;
+				if (!usage) throw new Error(`Missing usage for ${attempt.run}.`);
+				envelope.tokens -= factKnownValue(usage.input) + factKnownValue(usage.output);
+			}
+	}
+	if ((timeoutMs ?? 1) <= 0 || (envelope?.runs ?? 1) <= 0 || (envelope?.tokens ?? 1) <= 0)
+		throw new Error("The original dispatch budget is exhausted.");
+	const requests = item.plan.steps.map((step) => {
+		const req = saved.requests[step.id];
+		if (!req || step.kind !== "agent" || req.agentId !== step.agentId || req.task !== step.task)
+			throw new Error(`Missing or inconsistent request for ${step.id}.`);
+		return req;
+	});
+	const turnConstraints = narrowTurnConstraints(saved.turnConstraints, options.constraints);
+	if (!turnAllowsTool(turnConstraints, ToolNames.Dispatch)) throw new Error("Dispatch is not permitted in this turn.");
+	const ceiling = requests[0]?.plan?.costCeilingUsd;
+	const current = dispatch.costCeilingUsd?.();
+	if (ceiling && (!current || current > ceiling))
+		throw new Error("Restore the original session cost ceiling to resume.");
+	const runEvents = createDispatchRunEventRegistry();
+	const deps = { dispatch, runEvents, getAgentSpecs: () => [], ...(options.bus ? { bus: options.bus } : {}) };
+	const input = { ...saved, deps, requests, timeoutMs, envelope, turnConstraints, resume: item };
+	const result = await runDetached({ ...input, signal: options.signal, onStarted: options.onStarted });
+	if (result.kind === "error") throw new Error(result.message);
 }
 
 export async function resumeInterruptedPlans(
 	dispatch: DispatchContract,
 	sid: string | null,
 	cwd: string,
-	o?: ResumePlanOpts,
+	options: ResumePlanOpts,
 ) {
 	await dispatch.awaitStartupRecovery?.();
 	for (const item of await findResumablePlans(sid, cwd)) {
-		if (o?.signal?.aborted) break;
-		o?.onNotice?.(`Resuming ${item.summary}`);
-		await resumeDispatchPlan(dispatch, item, o).catch((e) =>
-			o?.onNotice?.(`Resumed plan ${item.record.id} failed: ${String(e)}`),
-		);
+		if (options.signal?.aborted) break;
+		if (options.turns && !options.turns.includes(item.record.dispatch.turnId ?? "")) continue;
+		options.onNotice?.(`Resuming ${item.summary}`);
+		await resumeDispatchPlan(dispatch, item, options);
 	}
 }

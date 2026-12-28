@@ -20,7 +20,14 @@ import { journalStepVerdict } from "./fleet-run/settle.js";
 import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
 import { sealGoneFleetRootJournal } from "./ledger-recovery.js";
 import { openFleetRootTelemetry } from "./run-telemetry.js";
-import { type DispatchPlanState, deleteFleetRun, type FleetRunRecord, listFleetRuns, writeFleetRun } from "./state.js";
+import {
+	type DispatchPlanState,
+	deleteDispatchPlan,
+	type FleetRunRecord,
+	listFleetRuns,
+	publishDispatchPlan,
+	writeFleetRun,
+} from "./state.js";
 import { gitCheckoutRoot } from "./worktree/task-worktree.js";
 import { listPreservedTaskWorktrees } from "./worktree/task-worktree-claims.js";
 import { stepStart } from "./worktree/task-worktree-step.js";
@@ -218,10 +225,15 @@ export interface ResumableDispatchPlan {
 	summary: string;
 }
 
-export function openDispatchPlan(plan: ExecutionPlan, cwd: string, d: DispatchPlanState, r?: ResumableDispatchPlan) {
+export async function openDispatchPlan(
+	plan: ExecutionPlan,
+	cwd: string,
+	dispatch: DispatchPlanState,
+	resume?: ResumableDispatchPlan,
+) {
 	if (plan.steps.length < 2) return null;
 	const id = `fleet-${randomBytes(6).toString("hex")}`;
-	const replayed = r?.replayed;
+	const resumedFrom = resume?.record.id ?? null;
 	const record: FleetRunRecord = {
 		version: 1,
 		id,
@@ -234,33 +246,31 @@ export function openDispatchPlan(plan: ExecutionPlan, cwd: string, d: DispatchPl
 		vars: {},
 		startedAt: new Date().toISOString(),
 		endedAt: null,
-		resumedFrom: r?.record.id ?? null,
-		steps: [...(replayed ?? [])].map(([stepId, result]) => ({ stepId, result })),
-		dispatch: d,
+		resumedFrom,
+		steps: [...(resume?.replayed ?? [])].map(([stepId, result]) => ({ stepId, result })),
+		dispatch,
 	};
-	writeFleetRootRecord({ rootId: id, playbook: plan.rootTask, cwd, session: d.sessionId });
-	writeFleetRun(record);
-	const telemetry = openFleetRootTelemetry(id, d.sessionId, telemetryRunDirectory(pancodeStateDir(), id))
-		.then(async (rt) => {
-			for (const [stepId, res] of replayed ?? []) await journalStepVerdict(rt, stepId, res);
-			return rt;
-		})
-		.catch(() => null);
+	writeFleetRootRecord({ rootId: id, playbook: plan.rootTask, cwd, session: dispatch.sessionId });
+	const telemetry = await openFleetRootTelemetry(id, dispatch.sessionId, telemetryRunDirectory(pancodeStateDir(), id));
+	try {
+		// A second crash must leave either the old root or a new one with all its verdicts.
+		for (const { stepId, result } of record.steps) await journalStepVerdict(telemetry, stepId, result);
+		publishDispatchPlan(record);
+	} catch (error) {
+		await telemetry.close();
+		throw error;
+	}
 	return {
-		id,
-		markStarted: (stepId: string, runId: string) => {
-			d.started[stepId] = runId;
-			writeFleetRun(record);
-		},
+		root: { id, resumedFrom },
+		save: () => writeFleetRun(record),
 		settle: async (stepId: string, result: ExecutionStepResult) => {
-			const rt = await telemetry;
-			if (rt) await journalStepVerdict(rt, stepId, result);
+			await journalStepVerdict(telemetry, stepId, result);
 			record.steps.push({ stepId, result });
 			writeFleetRun(record);
 		},
 		close: async (keep: boolean) => {
-			await (await telemetry)?.close().catch(() => null);
-			if (!keep) deleteFleetRun(id);
+			await telemetry.close();
+			if (!keep) deleteDispatchPlan(id);
 		},
 	};
 }
@@ -268,12 +278,11 @@ export function openDispatchPlan(plan: ExecutionPlan, cwd: string, d: DispatchPl
 export async function findResumablePlans(sessionId: string | null, cwd: string) {
 	const all = listFleetRuns().filter((r): r is FleetRunRecord & { dispatch: DispatchPlanState } => !!r.dispatch);
 	const superseded = new Set(all.flatMap((r) => (r.resumedFrom ? [r.resumedFrom] : [])));
-	const canonCwd = canonicalPath(cwd);
 	const out: ResumableDispatchPlan[] = [];
 	for (const record of all) {
 		const d = record.dispatch;
-		const ok = sessionId !== null ? d.sessionId === sessionId : !d.sessionId && canonicalPath(record.cwd) === canonCwd;
-		if (superseded.has(record.id) || record.endedAt !== null || liveFleetRoot(record.id) || !ok) continue;
+		if (d.sessionId !== sessionId || superseded.has(record.id) || record.endedAt !== null || liveFleetRoot(record.id))
+			continue;
 		await sealGoneFleetRootJournal(record.id);
 		const plan = compileExecutionPlan({
 			topology: d.mode,
@@ -284,8 +293,10 @@ export async function findResumablePlans(sessionId: string | null, cwd: string) 
 			...(d.mode !== "parallel" && record.planSteps.length > 1 ? { edgePolicy: d.mode } : {}),
 			onFailure: d.mode === "parallel" ? "continue" : "stop",
 		});
-		const planned = planFleetResume(record, plan, { name: record.fleet }, {}, record.cwd, { verifySealed: true });
+		const planned = planFleetResume(record, plan, { name: record.fleet }, {}, cwd, { verifySealed: true });
 		if (!planned.ok || planned.replayed.size >= plan.steps.length) continue;
+		if (record.steps.some(({ stepId, result }) => result.succeeded && !planned.replayed.has(stepId)))
+			throw new Error(`Cannot verify completed steps of ${record.id}; refusing to repeat them.`);
 		const root = gitCheckoutRoot(record.cwd);
 		const wt = root ? listPreservedTaskWorktrees(root, allowedWorktreeParents(configuredWorktreeRoot(root), root)) : [];
 		const kept = new Map(wt.filter((e) => !e.stale).map((e) => [e.runId, e]));

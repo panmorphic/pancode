@@ -730,7 +730,6 @@ function dispatchBoardInputAdapter(scope: ApplicationScope): InteractiveInputRun
 		armCancel: (on) => dispatchBoard.armCancel(on),
 		isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
 		markFailuresRead: () => dispatchBoard.markFailuresRead(),
-		resumeSelectedPlan: () => scope.continueInterruptedPlan?.(dispatchBoard.selectedRow()?.runId ?? "") === true,
 		offersTab: () => dispatchBoard.offersTab(),
 		openTab: () => dispatchBoard.openTab(),
 		offersPopOut: () => dispatchBoard.offersPopOut(),
@@ -913,20 +912,6 @@ export function createAppInput(scope: ApplicationScope) {
 		tui.requestRender();
 		return false;
 	};
-	scope.continueInterruptedPlan = (id?: string): boolean => {
-		const list = scope.resumablePlans ?? [];
-		const at = id === undefined ? 0 : list.findIndex((x) => x.record.id === id);
-		const item = at >= 0 ? list.splice(at, 1)[0] : undefined;
-		if (!item) return false;
-		notify("info", `Continuing ${item.record.fleet} (${item.replayed.size} kept).`, "dispatch:resume");
-		footer.refresh();
-		tui.requestRender();
-		void resumeDispatchPlan(deps.dispatch, item, { bus: deps.bus })
-			.then(() => detachedBatchWake.poke())
-			.catch((e) => notify("error", `Continue failed: ${e instanceof Error ? e.message : String(e)}`, "dispatch:resume"));
-		setTimeout(() => detachedBatchWake.poke(), 300).unref();
-		return true;
-	};
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
@@ -1069,20 +1054,29 @@ export function createAppInput(scope: ApplicationScope) {
 				if (deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
 				return true;
 			}
-			const out = deps.backgroundWork?.backgroundDispatch?.();
-			if (!out?.ok) return false;
-			const n = Math.max(1, deps.dispatch.snapshot().running.length);
-			const w = n === 1 ? "worker" : "workers";
-			notify("info", `Panos freed — ${n} ${w} still running. Esc again stops them.`, "escape-workers");
+			const stop = deps.backgroundWork?.backgroundDispatch?.();
+			if (!stop) return false;
+			notify("info", "Panos freed — workers still running. Esc again stops them.", "escape-workers");
 			scope.workerStopArmed = `Workers still running ${GLYPH.sep} Esc again stops them`;
 			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
-			workerStop = { at: Date.now(), stop: out.stop ?? (() => {}), timer };
+			workerStop = { at: Date.now(), stop, timer };
 			footer.refresh();
 			tui.requestRender();
 			setTimeout(() => detachedBatchWake.poke(), 150).unref();
 			return true;
 		},
-		continueInterruptedPlan: () => scope.continueInterruptedPlan?.() === true,
+		continueInterruptedPlan() {
+			const item = scope.resumablePlans?.shift();
+			if (!item || item.record.dispatch.sessionId !== (deps.session?.current()?.id ?? deps.chat.getSessionId()))
+				return false;
+			notify("info", `Continuing ${item.record.fleet} (${item.replayed.size} kept).`, "dispatch:resume");
+			footer.refresh();
+			tui.requestRender();
+			void resumeDispatchPlan(deps.dispatch, item, { bus: deps.bus, onStarted: detachedBatchWake.poke })
+				.then(detachedBatchWake.poke)
+				.catch((e) => notify("error", `Continue failed: ${e instanceof Error ? e.message : String(e)}`, "dispatch:resume"));
+			return true;
+		},
 		editor,
 		editorSubmit,
 		requestRender: () => tui.requestRender(),

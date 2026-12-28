@@ -5,6 +5,7 @@ import { renderPricingSum } from "../core/telemetry/render.js";
 import { yieldToInput } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { readFleetEventJournal } from "../domains/dispatch/fleet-event-journal.js";
+import { liveFleetRoot } from "../domains/dispatch/fleet-root-record.js";
 import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { FleetRunRecord, RunRegistry } from "../domains/dispatch/state.js";
@@ -162,7 +163,7 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 		succeededStepCount,
 		...(loopIds.length > 0 ? { loops: { resolved: resolvedLoops, total: loopIds.length } } : {}),
 		costText: recordedCost(record, steps, readLedger),
-		...(!ended ? { failure: record.dispatch ? "interrupted — press r to continue" : "no end recorded" } : {}),
+		...(!ended ? { failure: record.dispatch ? "interrupted" : "no end recorded" } : {}),
 		earlier: true,
 	};
 }
@@ -173,6 +174,7 @@ export function readDurableFleetPlans(cwd: string, worktreeRoot?: string): Fleet
 	const plans: FleetPlanRunView[] = [];
 	for (const record of listFleetRuns()) {
 		if (plans.length >= DURABLE_PLAN_LIMIT) break;
+		if (record.dispatch && liveFleetRoot(record.id)) continue;
 		// Old roots recorded no cwd, so nothing places them in this project.
 		if (record.cwd === undefined || !ownership.inProject(record.cwd)) continue;
 		try {

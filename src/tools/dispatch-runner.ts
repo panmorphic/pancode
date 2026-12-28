@@ -662,7 +662,7 @@ export async function runDispatchTool(
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
-		stop: () => stopPlan(),
+		...(!snapshot.detach ? { stop: () => stopPlan() } : {}),
 	});
 	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
@@ -798,6 +798,8 @@ export async function runDispatchTool(
 				requests,
 				mode,
 				sessionId,
+				turnId: options?.turnId,
+				deadlineAt,
 				reservationOwnerId,
 				timeoutMs: effectiveTimeoutMs,
 				writers: snapshot.writers,
@@ -820,7 +822,6 @@ export async function runDispatchTool(
 				onLaunch: (stop) => {
 					stopPlan = stop;
 				},
-				deadlineAt,
 				signal: options?.signal,
 				explicitPreserve: args.apply === "preserve",
 				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,

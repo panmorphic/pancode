@@ -214,21 +214,26 @@ export function createAppStartup(scope: ApplicationScope) {
 		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
 		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
 	};
-	const shownPlans = new Set<string>();
+	const sessionId = () => deps.session?.current()?.id ?? deps.chat.getSessionId();
 	const pollResumablePlans = () =>
 		void (async () => {
+			scope.resumablePlans = [];
 			await deps.dispatch.awaitStartupRecovery?.();
-			const sid = deps.session?.current()?.id ?? deps.chat.getSessionId();
+			const sid = sessionId();
 			const found = await findResumablePlans(sid, process.cwd());
-			if (startupAbort.signal.aborted) return;
+			if (startupAbort.signal.aborted || sid !== sessionId()) return;
 			scope.resumablePlans = found;
 			for (const item of found)
-				if (!shownPlans.has(item.record.id) && shownPlans.add(item.record.id))
-					appendNotice("info", `Interrupted ${item.summary}. Press Enter to continue.`, busNoticeSink);
+				appendNotice("info", `Interrupted ${item.summary}. Press Enter to continue.`, busNoticeSink);
 			footer.refresh();
 			tui.requestRender();
-		})().catch(() => null);
-	getTerminationCoordinator().onDrain(deps.bus.subscribe("session.reattached", pollResumablePlans));
+		})().catch((e) => notify("error", e instanceof Error ? e.message : String(e), "dispatch:resume"));
+	operatorSubscriptions.push(
+		deps.bus.subscribe("session.reattached", pollResumablePlans),
+		deps.bus.subscribe("session.parked", () => {
+			scope.resumablePlans = [];
+		}),
+	);
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;
 		// One task per loop iteration, so a key typed after the first frame waits for one of them at most.

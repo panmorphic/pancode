@@ -198,7 +198,6 @@ export interface InteractiveInputRuntimeDeps {
 		armCancel?(on: boolean): void;
 		isInlineSteerOpen?(): boolean;
 		markFailuresRead?(): void;
-		resumeSelectedPlan?(): boolean;
 		offersTab?(): boolean;
 		openTab?(): void;
 		offersPopOut?(): boolean;
@@ -389,7 +388,6 @@ function buildOverlayKeyDeps(
 					},
 				}
 			: {}),
-		...(deps.dispatchBoard.resumeSelectedPlan ? { resumeSelectedPlan: deps.dispatchBoard.resumeSelectedPlan } : {}),
 		...(deps.dispatchBoard.offersTab
 			? {
 					openSelectedDispatchTab: () => {

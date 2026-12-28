@@ -441,12 +441,6 @@ function registerHostControlRpcs(
 
 export function createAcpServerControl(scope: AcpServerScope, attachObserver?: AcpAttachObserverHandle) {
 	const { options } = scope;
-	let workerStop: { sessionId: string; at: number; stop: () => void } | null = null;
-	const say = (sessionId: string, text: string) =>
-		options.transport.notify("session/update", {
-			sessionId,
-			update: { sessionUpdate: "session_info_update", _meta: { [ACP_NOTICE_META_KEY]: { level: "info", text } } },
-		});
 	const cancelSession = (session: AcpServerSession, reason: string, operationId?: string): boolean => {
 		if (operationId !== undefined) {
 			if (session.id !== scope.boundSessionId) return false;
@@ -467,23 +461,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 				if (options.cancelContextOperation?.(session.id, scope.canonicalCwd, operationId) !== true) return false;
 				if (runsInBackground(operation)) return true;
 			} else if (operation.kind !== "compaction") return false;
-		} else {
-			const stop = workerStop?.sessionId === session.id && scope.now() - workerStop.at <= 3_000 ? workerStop.stop : null;
-			workerStop = null;
-			if (stop) {
-				stop();
-				say(session.id, "Workers stopped.");
-				if (!session.activePrompt) return true;
-			} else if (session.activePrompt) {
-				const d = options.backgroundWork?.backgroundWork?.backgroundDispatch?.();
-				if (d?.ok) {
-					workerStop = { sessionId: session.id, at: scope.now(), stop: d.stop ?? (() => {}) };
-					say(session.id, "Panos freed — workers still running. Send cancel again within a moment to stop them.");
-					return true;
-				}
-			}
-			if (session.id === scope.boundSessionId) options.cancelContextOperation?.(session.id, scope.canonicalCwd);
-		}
+		} else if (session.id === scope.boundSessionId) options.cancelContextOperation?.(session.id, scope.canonicalCwd);
 		// A shell line never runs beside a prompt, so this stops whichever of the two is running.
 		if (scope.activeShell?.sessionId === session.id) scope.activeShell.abort.abort();
 		if (scope.activeSessionId === session.id || scope.activeSessionId === null) scope.permission.cancelPending(reason);
