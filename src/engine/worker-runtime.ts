@@ -272,10 +272,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 			emit({ type: "pancode_tool_start", payload: event });
 		},
 		onFinish(event) {
-			if (event.toolCallId !== undefined) {
-				if (event.fact !== undefined) noteToolSettled(event.toolCallId, event.fact);
-				runEffects.checkOutcome(event.toolCallId, event.outcome, event.unresolved);
-			}
+			if (event.toolCallId !== undefined && event.fact !== undefined) noteToolSettled(event.toolCallId, event.fact);
 			emit({ type: "pancode_tool_finish", payload: event });
 			if (event.outcome !== "blocked" || typeof event.reason !== "string") return;
 			observeBoundReason(event.reason);

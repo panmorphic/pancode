@@ -88,7 +88,7 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 		// admitted child, once each. Provider replay keeps the wire records.
 		// The result submission is this run's handoff, never a workspace call, so it opens no write record (C-14).
 		if (
-			(event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
+			event.type === "tool_execution_start" &&
 			!(scope.helperToolAvailable && event.toolName === INTERNAL_HELPER_RESULT_TOOL)
 		) {
 			recordToolExecutionEffects(runEffects, event);
@@ -159,6 +159,7 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 					);
 				}
 			}
+			if (fact) recordToolExecutionEffects(runEffects, { ...event, fact });
 			const passed = fact?.delivery === "ran" && fact.outcome === "passed";
 			const request = pendingReadCitations.get(event.toolCallId);
 			pendingReadCitations.delete(event.toolCallId);
