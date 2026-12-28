@@ -19,7 +19,7 @@ const theme = pancodeTheme();
 const MAX_ITEMS = 6;
 const MAX_QUESTIONS = 3;
 
-export interface AwaySummary {
+interface AwaySummary {
 	readonly turns: number;
 	readonly stopped: number;
 	readonly files: readonly string[];
@@ -30,7 +30,6 @@ export interface AwaySummary {
 	readonly unvalidated: boolean;
 	readonly unavailableCheck: boolean;
 	readonly noChecksDeclared: boolean;
-	readonly missingOutputs: readonly string[];
 	readonly questions: readonly string[];
 	readonly approvals: readonly string[];
 	readonly running: readonly TurnEndRunningHandle[];
@@ -108,7 +107,6 @@ export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTu
 	if (awayTurns.length === 0) return null;
 
 	const files = new Set<string>();
-	const missingOutputs = new Set<string>();
 	const questions = new Set<string>();
 	const checks = new Map<string, { name: string; passed: boolean }>();
 	let filesUnknown = false;
@@ -145,23 +143,15 @@ export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTu
 		const { facts } = end.assessment;
 		if (facts.includes("failed_check") && turnFailed === 0) failedCheckUnknown = true;
 		if (facts.includes("unvalidated_mutation")) unvalidated = true;
+		else if (turnChecks.size > 0 && turnFailed === 0 && !facts.includes("failed_check")) unvalidated = false;
 		if (facts.includes("unavailable_check")) unavailableCheck = true;
 		if (facts.includes("no_checks_declared")) noChecksDeclared = true;
-		for (const missing of end.assessment.missingOutputs ?? []) missingOutputs.add(missing);
 		for (const q of end.outstanding.questions) if (q.trim().length > 0) questions.add(q.trim());
 	}
 
 	const passedChecks = [...checks.values()].filter((c) => c.passed).map((c) => c.name);
 	const failedChecks = [...checks.values()].filter((c) => !c.passed).map((c) => c.name);
 	const lastEnd = awayTurns[awayTurns.length - 1]?.end as TurnEnd;
-	if (
-		passedChecks.length > 0 &&
-		failedChecks.length === 0 &&
-		!failedCheckUnknown &&
-		!lastEnd.assessment.facts.includes("unvalidated_mutation") &&
-		awayTurns.at(-1)?.calls.some((call) => call.check?.settled)
-	)
-		unvalidated = false;
 
 	return {
 		turns: awayTurns.length,
@@ -174,7 +164,6 @@ export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTu
 		unvalidated,
 		unavailableCheck,
 		noChecksDeclared,
-		missingOutputs: [...missingOutputs],
 		questions: [...questions],
 		approvals: [...new Set(lastEnd.outstanding.approvals)],
 		running: [...lastEnd.outstanding.handles],
@@ -192,7 +181,7 @@ function limitList(items: readonly string[], limit: number): string {
 	return items.length <= limit ? items.join(", ") : `${items.slice(0, limit).join(", ")}, +${items.length - limit} more`;
 }
 
-function formatChecks(s: AwaySummary, cwd: string): string {
+function formatChecks(s: AwaySummary): string {
 	const parts: string[] = [];
 	if (s.passedChecks.length > 0)
 		parts.push(`passed: ${limitList(s.passedChecks.map(sanitizeCallTargetText), MAX_ITEMS)}`);
@@ -200,13 +189,6 @@ function formatChecks(s: AwaySummary, cwd: string): string {
 	if (failed.length > 0) parts.push(`failed: ${limitList(failed, MAX_ITEMS)}`);
 	if (s.unvalidated) parts.push("unvalidated");
 	if (s.unavailableCheck) parts.push("unavailable");
-	if (s.missingOutputs.length > 0)
-		parts.push(
-			`missing outputs: ${limitList(
-				s.missingOutputs.map((f) => displayPath(f, cwd)),
-				4,
-			)}`,
-		);
 	return parts.length > 0 ? parts.join(` ${GLYPH.sep} `) : s.noChecksDeclared ? "none declared" : "none";
 }
 
@@ -215,12 +197,14 @@ function formatWaiting(s: AwaySummary): string {
 	if (s.questions.length > 0) parts.push(countNoun(s.questions.length, "question"));
 	if (s.approvals.length > 0) parts.push(countNoun(s.approvals.length, "approval"));
 	if (s.running.length > 0) {
-		const counts = new Map<TurnEndRunningHandle["kind"], number>();
-		for (const h of s.running) counts.set(h.kind, (counts.get(h.kind) ?? 0) + 1);
-		const detail =
-			s.running.length <= 3
-				? s.running.map((h) => `${h.kind} ${sanitizeCallTargetText(h.id)}`).join(", ")
-				: [...counts].map(([k, n]) => countNoun(n, k, k === "dispatch" ? "dispatches" : `${k}s`)).join(", ");
+		let detail: string;
+		if (s.running.length <= 3) {
+			detail = s.running.map((h) => `${h.kind} ${sanitizeCallTargetText(h.id)}`).join(", ");
+		} else {
+			const counts = new Map<TurnEndRunningHandle["kind"], number>();
+			for (const h of s.running) counts.set(h.kind, (counts.get(h.kind) ?? 0) + 1);
+			detail = [...counts].map(([k, n]) => countNoun(n, k, k === "dispatch" ? "dispatches" : `${k}s`)).join(", ");
+		}
 		parts.push(`${s.running.length} running (${detail})`);
 	}
 	return parts.length > 0 ? parts.join(` ${GLYPH.sep} `) : "none";
@@ -235,7 +219,7 @@ export function renderAwayBlock(summary: AwaySummary, width: number, cwd = proce
 				? "unknown"
 				: "none"
 			: `${limitList(shownFiles, MAX_ITEMS)}${summary.filesUnknown ? ", unknown" : ""}`;
-	const checksText = formatChecks(summary, cwd);
+	const checksText = formatChecks(summary);
 	const waitingText = formatWaiting(summary);
 	const alert = summary.failedChecks.length > 0 || summary.failedCheckUnknown || summary.stopped > 0;
 	const token: PancodeToken = alert ? "warning" : "info";
