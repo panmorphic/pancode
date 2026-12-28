@@ -590,6 +590,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	);
 	// Fleet design 4.3: the envelope carries the host's seal of the typed declaration, never a reading of the answer:
 	// the claim, its assessment from the turn's facts, and state = assessed.
+	const authoredNotice = observed?.authoredCheck ?? null;
 	noteRunCompletion({
 		declared: sealedCompletion.declared,
 		claimed: sealedCompletion.claimed,
@@ -597,7 +598,9 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		state: sealedCompletion.assessed,
 		...(sealedCompletion.facts.length > 0 ? { facts: sealedCompletion.facts } : {}),
 		limitations: sealedCompletion.limitations,
-		unverified: [...new Set([...sealedCompletion.unverified, ...notRunLines])],
+		unverified: [
+			...new Set([...sealedCompletion.unverified, ...notRunLines, ...(authoredNotice !== null ? [authoredNotice] : [])]),
+		],
 		...(sealedCompletion.remaining !== undefined ? { remaining: sealedCompletion.remaining } : {}),
 	});
 	if (options.outputSchema !== undefined) {

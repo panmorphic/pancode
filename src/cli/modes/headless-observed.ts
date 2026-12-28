@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { unclassifiedAfterLastCheck } from "../../domains/dispatch/run-findings.js";
 import { validationCommandOf } from "../../domains/safety/check-classifier.js";
 import { capabilityEntries } from "../../domains/safety/finish-entries.js";
@@ -26,6 +27,7 @@ interface HeadlessObserved {
 	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	checks: Array<{ name: string; passed: boolean }>;
+	authoredCheck?: string;
 	noChecksDeclared?: boolean;
 	unvalidated?: boolean;
 	unclassifiedAfterLastCheck?: number;
@@ -97,12 +99,14 @@ export function observeHeadlessRun(input: {
 		unclassifiedAfterLastCheck: [...new Set(input.effects.unclassifiedFailed ?? [])],
 	});
 	const unclassified = (unclassifiedAfterLastCheck(input.effects)?.count ?? 0) - failedCount;
+	const authoredCheck = input.toolCalls > 0 ? turnAuthoredChecks(own, input.workspaceRoot ?? process.cwd()).doubt : null;
 	return {
 		toolCalls: input.toolCalls,
 		refused: input.refused,
 		...(input.failedWrites !== undefined ? { failedWrites: input.failedWrites } : {}),
 		writes: input.writes,
 		checks,
+		...(authoredCheck !== null ? { authoredCheck } : {}),
 		...(unclassified > 0 ? { unclassifiedAfterLastCheck: unclassified } : {}),
 		...(failed !== null ? { unclassifiedFailed: failed } : {}),
 	};
@@ -125,7 +129,11 @@ export function formatHeadlessObservedLine(observed: HeadlessObserved): string |
 	if (observed.failedWrites?.length) parts.push(`write failed: ${names(observed.failedWrites)}`);
 	const passed = observed.checks.filter((check) => check.passed).map((check) => check.name);
 	const failed = observed.checks.filter((check) => !check.passed).map((check) => check.name);
-	if (passed.length > 0) parts.push(`check${passed.length === 1 ? "" : "s"} passed: ${names(passed)}`);
+	if (observed.authoredCheck !== undefined) {
+		parts.push(observed.authoredCheck);
+	} else if (passed.length > 0) {
+		parts.push(`check${passed.length === 1 ? "" : "s"} passed: ${names(passed)}`);
+	}
 	if (failed.length > 0) parts.push(`check${failed.length === 1 ? "" : "s"} failed: ${names(failed)}`);
 	const red = observed.unclassifiedFailed;
 	if (red !== undefined && red.count > 0)
@@ -135,7 +143,8 @@ export function formatHeadlessObservedLine(observed: HeadlessObserved): string |
 		parts.push(`${unclassified} unclassified command${unclassified === 1 ? "" : "s"} ran after a standing check`);
 	if (observed.noChecksDeclared) parts.push("no checks declared in the workspace");
 	else if (observed.unvalidated) parts.push("missing a passing check for the last change");
-	else if (observed.writes > 0 && observed.checks.length === 0) parts.push("no check observed after the last write");
+	else if (observed.writes > 0 && observed.checks.length === 0 && observed.authoredCheck === undefined)
+		parts.push("no check observed after the last write");
 	if (observed.completion !== undefined) parts.push(`completion ${observed.completion}`);
 	return `pancode run: observed: ${parts.join(" · ")}`;
 }

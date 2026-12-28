@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lastTurnReply } from "../../core/answer-segments.js";
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
 import { newTurnEndId, type TurnEnd, type TurnEndTerminal } from "../../core/turn-end.js";
 import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
-import { findLastEntry } from "../../domains/session/tree/active-path.js";
+import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
 import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
@@ -254,6 +255,11 @@ export async function settleSubmittedTurn(
 			const submitMessages = evidence.messages();
 			const finalMessage = findLastEntry(submitMessages, (message) => message.role === "assistant");
 			const entriesAtSettle = deps.readSessionEntries?.() ?? deps.session.readEntries();
+			const seal = turnAuthoredChecks(
+				activePath(entriesAtSettle, lastTurnIdAtSettle ?? undefined),
+				deps.session.current()?.cwd ?? process.cwd(),
+				userTurnId,
+			);
 			const finalEntry = entriesAtSettle.find((entry) => entry.turnId === lastTurnIdAtSettle);
 			const finalPayload =
 				finalEntry?.kind === "message" && finalEntry.role === "assistant"
@@ -345,6 +351,7 @@ export async function settleSubmittedTurn(
 			if (!sameSession()) return true;
 			const record = reduceTurnOutcome({
 				...collected,
+				seal,
 				turnId: userTurnId,
 				turnIndex,
 				continuation,

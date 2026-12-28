@@ -5,6 +5,7 @@
  * are its assessment's, journaled as evidence.assessed (src/domains/evidence/assessment.ts, #434).
  */
 
+import type { TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
@@ -372,13 +373,21 @@ function typedFactsBasis(facts: ReadonlyArray<RunResultTypedValidationFact>): Ru
  */
 export function deriveRunVerification(
 	draft: Pick<RunResultDraft, "toolStats"> & { typedValidations?: ReadonlyArray<RunResultTypedValidationFact> },
-	context: { capabilityClass?: string | null; acpDelegation?: boolean; checkFreshness?: CheckFreshness } = {},
+	context: {
+		capabilityClass?: string | null;
+		acpDelegation?: boolean;
+		checkFreshness?: CheckFreshness;
+		checks?: TurnAuthoredCheckSummary | undefined;
+	} = {},
 ): RunResultVerification {
 	if (context.capabilityClass === "read-only") {
 		return { state: "not_applicable", basis: "read-only-agent" };
 	}
 	const failed = draft.typedValidations?.filter((fact) => !fact.passed) ?? [];
 	if (failed.length > 0) return { state: "unverified", basis: typedFactsBasis(failed) };
+	const checks = context.checks;
+	if (checks?.passingChecks && !checks.independent)
+		return { state: "unknown", basis: "host-observed-command", ...(checks.doubt ? { detail: checks.doubt } : {}) };
 	const passed = draft.typedValidations?.filter((fact) => fact.passed) ?? [];
 	if (passed.length > 0) return { state: "verified", basis: typedFactsBasis(passed) };
 	if (hasPassingValidation(draft.toolStats, draft.typedValidations, context.checkFreshness)) {

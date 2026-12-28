@@ -8,6 +8,8 @@
  * tool/engine/session layer can share it. A Fact is an observation, never a verdict; readers decide whether it counts
  * for a task, a turn, or a run.
  */
+import { relative } from "node:path";
+import { isRecord } from "./type-guards.js";
 
 export const CALL_FACT_VERSION = 1 as const;
 
@@ -31,6 +33,10 @@ export interface CallFactCheck {
 	readonly settled: boolean;
 	readonly declared: readonly string[];
 	readonly authored: readonly string[];
+	readonly workers?: Readonly<Record<string, string>>;
+	readonly independent?: true;
+	/** A script observation, not a classifier verdict. Never settles a completion obligation. */
+	readonly observedOnly?: true;
 }
 
 export interface CallFact {
@@ -46,6 +52,8 @@ export interface CallFact {
 	/** A delayed command can change the tree more than one revision after launch. */
 	readonly revisionAfter?: number;
 	readonly changes: CallFactChanges;
+	readonly workerWrites?: Readonly<Record<string, string>>;
+	readonly changedScripts?: readonly string[];
 	readonly check?: CallFactCheck;
 	/** Plan order identifies each step without copying the model's labels. */
 	readonly steps?: readonly CallFact[];
@@ -87,6 +95,10 @@ function isStringArray(value: unknown): value is readonly string[] {
 	return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
+function isWorkerMap(value: unknown): boolean {
+	return isRecord(value) && Object.values(value).every((id) => typeof id === "string" && id.length > 0);
+}
+
 function isOneOf<T extends string>(value: unknown, values: readonly T[]): value is T {
 	return typeof value === "string" && (values as readonly string[]).includes(value);
 }
@@ -112,6 +124,8 @@ export function isCallFact(value: unknown): value is CallFact {
 	if (changes.kind === "none" && changes.paths !== undefined) return false;
 	if (changes.kind === "paths" && !isStringArray(changes.paths)) return false;
 	if (changes.kind === "unknown" && changes.paths !== undefined && !isStringArray(changes.paths)) return false;
+	if (rec.workerWrites !== undefined && !isWorkerMap(rec.workerWrites)) return false;
+	if (rec.changedScripts !== undefined && !isStringArray(rec.changedScripts)) return false;
 	if (rec.check !== undefined) {
 		if (typeof rec.check !== "object" || rec.check === null || Array.isArray(rec.check)) return false;
 		const check = rec.check as Record<string, unknown>;
@@ -120,7 +134,10 @@ export function isCallFact(value: unknown): value is CallFact {
 			typeof check.name !== "string" ||
 			typeof check.settled !== "boolean" ||
 			!isStringArray(check.declared) ||
-			!isStringArray(check.authored)
+			!isStringArray(check.authored) ||
+			(check.workers !== undefined && !isWorkerMap(check.workers)) ||
+			(check.independent !== undefined && check.independent !== true) ||
+			(check.observedOnly !== undefined && check.observedOnly !== true)
 		)
 			return false;
 	}
@@ -128,23 +145,61 @@ export function isCallFact(value: unknown): value is CallFact {
 	return true;
 }
 
-/**
- * Next tree revision after existing session rows that already carry a host `fact`.
- * Rows from before have no `fact` and are ignored as unknown.
- */
+export function* callFactsIn(entries: readonly unknown[]): Generator<CallFact> {
+	for (const entry of entries) {
+		const fact =
+			isRecord(entry) && entry.kind === "message" && entry.role === "tool_result" && isRecord(entry.payload)
+				? entry.payload.fact
+				: entry;
+		if (!isCallFact(fact)) continue;
+		if (fact.steps?.length) yield* callFactsIn(fact.steps);
+		yield fact;
+	}
+}
+
 export function nextRevisionFromCallFacts(entries: ReadonlyArray<unknown>): number {
 	let next = 0;
-	for (const entry of entries) {
-		if (typeof entry !== "object" || entry === null) continue;
-		const row = entry as { kind?: unknown; role?: unknown; payload?: unknown };
-		if (row.kind !== "message" || row.role !== "tool_result") continue;
-		if (typeof row.payload !== "object" || row.payload === null) continue;
-		const fact = (row.payload as { fact?: unknown }).fact;
-		if (!isCallFact(fact)) continue;
-		next = Math.max(next, fact.revisionAfter ?? fact.revision);
-	}
+	for (const fact of callFactsIn(entries)) next = Math.max(next, fact.revisionAfter ?? fact.revision);
 	return next;
 }
+
+/** Who checked the final revision of this turn? Missing provenance never establishes independence. */
+export function turnAuthoredChecks(entries: readonly unknown[], cwd: string, turnId?: string) {
+	let start = entries.length;
+	while (start > 0) {
+		const row = entries[--start];
+		if (!isRecord(row) || row.kind !== "message" || row.role !== "user") continue;
+		if (turnId ? row.turnId === turnId : !isRecord(row.payload) || (!row.payload.synthetic && !row.payload.queued)) break;
+	}
+	const standing = new Map<string, CallFactCheck>();
+	let revision = 0;
+	for (const fact of callFactsIn(entries.slice(start))) {
+		const after = fact.revisionAfter ?? fact.revision;
+		if (after > revision) standing.clear();
+		revision = Math.max(revision, after);
+		const check = fact.check;
+		if (after < revision || fact.delivery !== "ran" || !(check?.settled || check?.observedOnly)) continue;
+		if (fact.outcome === "passed") standing.set(check.identity, check);
+		else if (fact.outcome === "failed") standing.delete(check.identity);
+	}
+	const passing = [...standing.values()];
+	const files = [...new Set(passing.flatMap((check) => check.authored))].map((file) => relative(cwd, file));
+	const parts = files.length ? [`its own script ${files.join(", ")}`] : [];
+	for (const check of passing) {
+		for (const [file, worker] of Object.entries(check.workers ?? {}))
+			parts.push(`worker ${worker} script ${relative(cwd, file)}`);
+	}
+	const line = `checked by ${[...new Set(parts)].join("; ")}`.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+	return {
+		allPassingSelfWritten: passing.length > 0 && passing.every((check) => check.authored.length > 0 && !check.workers),
+		files,
+		doubt: parts.length ? line.slice(0, 480) : null,
+		independent: passing.some((check) => check.independent === true),
+		passingChecks: passing.length,
+	};
+}
+
+export type TurnAuthoredCheckSummary = ReturnType<typeof turnAuthoredChecks>;
 
 /**
  * Trusted in-process settlement signals bound to host result objects by WeakMap so neither tool arguments,
@@ -266,5 +321,5 @@ export interface CallFactProducer {
 	/** Combine step facts of a gateway chain into the outer chain CallFact without re-classifying. */
 	settleChain(startRevision: number, steps: ReadonlyArray<CallFact>, failed: boolean): CallFact;
 	/** Reset tracked state for a new or resumed session. */
-	reset(initialRevision?: number): void;
+	reset(initialRevision?: number, entries?: readonly unknown[]): void;
 }

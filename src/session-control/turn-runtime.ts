@@ -176,7 +176,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		callFacts,
 		resetCallFacts(entries) {
 			startedCallArgs.clear();
-			callFacts.reset(nextRevisionFromCallFacts(entries));
+			callFacts.reset(nextRevisionFromCallFacts(entries), entries);
 		},
 		takeSettledCalls(userTurnId) {
 			const calls = turnCalls.get(userTurnId) ?? [];
