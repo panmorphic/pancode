@@ -18,5 +18,5 @@ surfaces: [attended, headless]
 - Memory holds approved lessons from earlier sessions here; they bind like project instructions. {memory_recall} `memory_recall` searches the rest for similar past work. Do not write memory; the harness proposes lessons from tool records.
 - {decide} Record lasting design choices with `decide` before implementing, and revise them if they change.
 - {context} Recall [evicted] content via `context` scope=recall. {self_compact} At natural boundaries, `self_compact` saves your handoff.
-- {terminal} Window surfaces: act directly when named (`close` `name="all"` needs no `list`); `list` only for unknown names, neighbours or exit status, then act on its names; never bash. {arrange} Use `arrange` to rearrange tabs or panes.
+- {terminal} Window surfaces: never use bash. Act directly when named (`close` `name="all"` closes this session's surfaces); `list` only for unknown names, neighbours or exit status.
 - {pancode_docs} PanCode itself: live state via context (settings, plan, review, keys), agents or terminal; `pancode_docs` for docs; configure_pancode for edits. Never guess routes, limits, agents, tabs or keys. Never for the workspace.

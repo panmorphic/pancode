@@ -4,6 +4,7 @@ import { isAbsolute, resolve } from "node:path";
 import { separateGitDir, separateGitDirText } from "../../core/sandbox/worktree-git.js";
 import type { PendingSkillToolPolicy, SkillToolSurfaceViolation } from "../../core/skill-activation.js";
 import { evaluateSkillToolSurface } from "../../core/skill-activation.js";
+import { toolLimitListMatches } from "../../core/tool-limit-flags.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { turnAllowsTool } from "../../core/turn-constraints.js";
@@ -586,8 +587,11 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	) {
 		return deny("read_only", `${call.tool} denied: this run is read-only`, decision);
 	}
+	// Moving window actions behind the gateway must not lift a task or skill denial of terminal.
+	const arranging = call.tool === ToolNames.Arrange;
 	if (
 		!turnAllowsTool(constraints.turnConstraints, call.tool) ||
+		(arranging && toolLimitListMatches(constraints.turnConstraints?.deniedTools ?? [], ToolNames.Terminal)) ||
 		(constraints.allowedTools !== undefined &&
 			!turnAllowsTool(
 				{ allowedTools: [...constraints.allowedTools] as NonNullable<TurnConstraints["allowedTools"]> },
@@ -603,7 +607,9 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	) {
 		return deny("skills_disabled", "Skills are disabled for this task.", decision);
 	}
-	const surfaceViolation = evaluateSkillToolSurface(constraints.pendingSkillPolicy, call.tool);
+	const surfaceViolation =
+		evaluateSkillToolSurface(constraints.pendingSkillPolicy, call.tool) ??
+		(arranging ? evaluateSkillToolSurface(constraints.pendingSkillPolicy, ToolNames.Terminal) : null);
 	if (surfaceViolation) {
 		return deny("skill_surface", `${call.tool} blocked: outside active skill tool surface`, decision, {
 			skillViolation: surfaceViolation,

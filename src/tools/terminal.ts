@@ -198,12 +198,8 @@ async function runArrange(
 	switch (op.action) {
 		case "resize": {
 			res = await host.resize(op.entry, op.ratio);
-			const readBackShare = res.ok
-				? (() => {
-						const updated = res.snapshot.find(op.entry.name);
-						return updated?.share !== undefined ? (updated.share / 1000).toFixed(2) : String(op.ratio);
-					})()
-				: String(op.ratio);
+			const share = res.ok ? res.snapshot.find(op.entry.name)?.share : undefined;
+			const readBackShare = share === undefined ? op.ratio : (share / 1000).toFixed(2);
 			sentence = `arrange: resized ${op.entry.name} to ${readBackShare}.`;
 			break;
 		}
