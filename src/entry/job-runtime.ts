@@ -286,7 +286,7 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					kind: "job",
 					label: `job ${context.job.id} (${phase})`,
 					result: text,
-					displayLine: `job ${context.job.id} ${phase === "delivery" ? "matched" : "ran"}`,
+					displayLine: phase === "delivery" ? `job ${context.job.id} matched` : prompt,
 				})
 			: await chat.submitMachineTurn({ ...common, text });
 		if (result.status === "refused")

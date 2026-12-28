@@ -19,6 +19,7 @@ export interface WakeSurface {
 	operatorIdle?: () => boolean;
 	stillRunning?: () => ReadonlyArray<string>;
 	showTurn?: (text: string, origin: string) => void;
+	submit?: ChatLoop["submit"];
 }
 
 export interface WakeQueue {
@@ -150,7 +151,7 @@ export function createWakeQueue(deps: { chat: () => WakeChat; coalesceMs?: numbe
 				if (chat.submitMachineTurn && sessionId !== null) result = await chat.submitMachineTurn(req);
 			} else {
 				let admitted = false;
-				await chat.submit(req.text, {
+				await (surface.submit ?? chat.submit)(req.text, {
 					...(req.display ? { display: req.display } : {}),
 					origin: req.origin,
 					...(req.announcedWork ? { announcedWork: req.announcedWork } : {}),
