@@ -420,6 +420,9 @@ export function createBackgroundWork(): BackgroundWork {
 		},
 		stop(id, why) {
 			const abort = aborts.get(id);
+			// A shell told to stop is ending now, so its limit is no longer what ends it.
+			const shell = shells.get(id);
+			if (abort !== undefined && shell !== undefined) delete shell.limit;
 			abort?.(why);
 			return abort !== undefined;
 		},

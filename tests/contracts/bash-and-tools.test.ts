@@ -260,10 +260,7 @@ describe("bash-exec-settlement", () => {
 
 			const killed = await bashTool.run({ command: `kill ${id}` }, options);
 			ok(killed.kind === "ok");
-			match(
-				killed.output,
-				/command stopped at the agent's request after \d+s of its 1m time limit\. Its output may be partial\./u,
-			);
+			match(killed.output, /command stopped at the agent's request after \d+s\. Its output may be partial\./u);
 			doesNotMatch(killed.output, /host/iu);
 		});
 

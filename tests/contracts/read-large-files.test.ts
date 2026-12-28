@@ -122,6 +122,25 @@ describe("read windowed reader", () => {
 		match(refusedImage.output, /The image was not delivered\. Read it again by itself next turn\./u);
 		doesNotMatch(refusedImage.output, /offset|limit\b|grep/u);
 
+		// A worker's pool is its run's and never refills, so the notice must not promise a retry.
+		const worker = { runId: "r1", observationRunPool: { limitBytes: 64 * 1024, resultCapBytes: 32 * 1024 } };
+		for (let round = 0; round < 8; round += 1) {
+			const reservation = reserveObservation(64 * 1024, worker);
+			if (reservation.exhausted) break;
+			finalizeObservation({
+				tool: "read",
+				unit: "lines",
+				output: "x".repeat(reservation.callCapBytes),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation,
+			});
+		}
+		const refusedInRun = await readTool.run({ path: image }, worker);
+		ok(refusedInRun.kind === "ok");
+		match(refusedInRun.output, /this run's budget does not refill: report it as unread\./u);
+
 		const text = join(scratch.dir, "notes.txt");
 		writeFileSync(text, "one\ntwo\n");
 		const refusedText = await readTool.run({ path: text }, options);

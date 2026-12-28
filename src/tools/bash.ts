@@ -536,9 +536,9 @@ const AGENT_STOP_CAUSE = "stopped by the agent";
  * (#445). The agent's own `kill <id>` is neither.
  */
 function bashAbortStatus(elapsedMs: number, timeoutMs: number, cause: string | null): string {
-	const span = `after ${Math.round(elapsedMs / 1000)}s of its ${limitWords(timeoutMs)} time limit`;
 	if (cause === AGENT_STOP_CAUSE)
-		return `bash: command stopped at the agent's request ${span}. Its output may be partial.`;
+		return `bash: command stopped at the agent's request after ${Math.round(elapsedMs / 1000)}s. Its output may be partial.`;
+	const span = `after ${Math.round(elapsedMs / 1000)}s of its ${limitWords(timeoutMs)} time limit`;
 	return cause === null
 		? `bash: command aborted ${span}. The host ended the run and recorded no cause.`
 		: `bash: command aborted ${span}. The host ended the run: ${cause}`;
