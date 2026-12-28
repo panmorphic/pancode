@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
 import {
 	carriesToolResultNote,
 	recordedToolResultNotes,
@@ -287,11 +288,14 @@ export async function runGatewayChain(
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		const hint = nulledNestedFieldHint(reason, { steps: value });
-		return {
+		const invalid: ToolResult = {
 			kind: "error",
 			message: `gateway: invalid chain: ${reason}${hint !== null ? `\n${hint}` : ""}`,
 		};
+		const fact = options?.callFacts?.settlePreExecution(options.toolCallId, ToolNames.Gateway, undefined, "refused");
+		return fact !== undefined ? recordDelegatedCallFact(invalid, fact) : invalid;
 	}
+	const startRevision = options?.callFacts?.revision() ?? 0;
 	const results = new Map<string, ToolResult>();
 	const executedArgs = new Map<string, Record<string, unknown>>();
 	/** Steps whose `$from` binding failed: they settled as failures without ever running. */
@@ -504,6 +508,24 @@ export async function runGatewayChain(
 					images: chainImages,
 					...(terminal ? { terminate: true } : {}),
 				};
+		if (options?.callFacts !== undefined) {
+			const callFacts = options.callFacts;
+			const stepFacts = steps.map((step) => {
+				const stepCallId = options.toolCallId !== undefined ? `${options.toolCallId}:${step.id}` : undefined;
+				const result = results.get(step.id);
+				if (bindingErrors.has(step.id) || result === undefined)
+					return callFacts.settlePreExecution(stepCallId, step.capability, step.args, "not_started");
+				return (
+					delegatedCallFactOf(result) ??
+					callFacts.settle(undefined, {
+						tool: step.capability,
+						args: executedArgs.get(step.id),
+						verdictOutcome: result.kind,
+					})
+				);
+			});
+			recordDelegatedCallFact(chainResult, callFacts.settleChain(startRevision, stepFacts, failed));
+		}
 		return registerChainObservationSteps(chainResult, output, observationSteps);
 	} catch (error) {
 		// Release any deferred step observation holds if aggregation threw unexpectedly (#66).

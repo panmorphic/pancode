@@ -8,6 +8,7 @@
  */
 
 import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
+import type { CallFact } from "../core/call-fact.js";
 import type { PancodeSettings } from "../core/config.js";
 import { messageUsageForAccounting } from "../core/message-accounting.js";
 import type { PackIdentity } from "../core/pack-identity.js";
@@ -128,6 +129,7 @@ export interface TurnPersistence {
 			unresolved?: true;
 			protocolRetry?: true;
 		},
+		fact?: CallFact,
 	): { result?: unknown; resultSummary?: unknown };
 	/** Synthesized terminal row for a turn ended by a terminating tool result. */
 	appendTerminalToolAssistantTurn(terminal: { toolCallId: string; toolName: string }): string | undefined;
@@ -447,7 +449,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			shownToolCalls.set(event.toolCallId, shown);
 		},
 
-		appendToolResultTurn(event) {
+		appendToolResultTurn(event, fact) {
 			if (!deps.session) return {};
 			const owner = toolOwners.get(event.toolCallId);
 			toolOwners.delete(event.toolCallId);
@@ -476,6 +478,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (event.unresolved === true) payload.unresolved = true;
 			// A finish the completion protocol refused, so a replay keeps its row out of the transcript as the live panel did (R2-F15).
 			if (event.protocolRetry === true) payload.protocolRetry = true;
+			if (fact !== undefined) payload.fact = fact;
 			const turn = appendTurn(deps.session, {
 				kind: "tool_result",
 				payload,
