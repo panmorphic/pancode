@@ -68,6 +68,7 @@ import {
 } from "../session-control/session-replay-messages.js";
 import { readWorkerRunResultFactsForReplay } from "../session-control/worker-run-results.js";
 import { toolResultPresentationText } from "../tools/result-disposition.js";
+import { readAwaySummary, renderAwayBlock } from "./away-summary.js";
 import { budgetAlertNotice } from "./bus-notices.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";
 import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
@@ -662,7 +663,8 @@ function replayEntries(
 	const runTurns = new Map<string, string>();
 	let userStartedAt: number | undefined;
 	let userTurnId: string | undefined;
-	for (const entry of filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId)) {
+	const activeEntries = filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
+	for (const entry of activeEntries) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
 			const queued = payloadObject(entry.payload)?.queued;
@@ -857,6 +859,10 @@ function replayEntries(
 						} else {
 							chatPanel.appendUser(text, undefined, typeof origin === "string" ? origin : undefined);
 						}
+					}
+					if (!inRunQueued) {
+						const away = readAwaySummary(activeEntries, entry.turnId);
+						if (away !== null) chatPanel.appendReplayBlock((width) => renderAwayBlock(away, width));
 					}
 					break;
 				}
