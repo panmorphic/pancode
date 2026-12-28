@@ -288,23 +288,27 @@ export async function runForegroundPlan(
 		summary = computed?.summary;
 		return computed?.closeEnvelope;
 	});
+	input.background?.bindStop(launch.stop);
 	const grants = watchGrantYield(deps.dispatch, () => [...launch.live.keys()]);
 	const mail = watchOperatorMailYield(input.operatorMail);
-	const interrupt = Promise.race([
-		grants.requested,
-		mail.requested,
-		...(input.background ? [input.background.requested.then(() => ({ kind: "background" as const }))] : []),
-	]);
+	const bgRequested = input.background?.requested.then(() => ({ kind: "background" as const }));
+	const interrupt = Promise.race([grants.requested, mail.requested, ...(bgRequested ? [bgRequested] : [])]);
 	const completion = launch.done.then((result) => ({ kind: "completed" as const, result }));
 	try {
 		for (;;) {
-			// Mail or a grant may arrive between steps. Only convert once there is a live assignment to collect.
+			// Mail or a grant may arrive between steps. Only convert once there is a live assignment or open collective.
 			const live = launch.live.size > 0;
+			const canBg = live || launch.collective() !== null;
 			if (live) grants.check();
-			const settled = await Promise.race([completion, launch.nextRun(), ...(live ? [interrupt] : [])]);
+			const settled = await Promise.race([
+				completion,
+				launch.nextRun(),
+				...(live ? [interrupt] : canBg && bgRequested ? [bgRequested] : []),
+			]);
 			if (!settled) continue;
 			if (settled.kind !== "completed") {
-				if (!launch.live.size) continue;
+				if (settled.kind !== "background" && !launch.live.size) continue;
+				if (!canBg) continue;
 				launch.background();
 				const ref = launch.collective();
 				throw new DispatchBackgroundedError(
@@ -314,6 +318,7 @@ export async function runForegroundPlan(
 					ref,
 					settled.kind === "yield" ? settled.views : [],
 					settled.kind === "mail",
+					launch.pendingSteps(),
 				);
 			}
 			const runs = launch.runs();

@@ -149,6 +149,14 @@ export interface ApplicationControllerDeps {
 	hasStoppableCommand?: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
+	/** Detach waiting workers on first Esc (frees Panos only); null when not waiting on detachable workers. */
+	detachWaitingWorkers?: () => { ok: boolean; stop?: () => void } | null;
+	/** Second-Esc stop-workers window opened, ticked, or closed. */
+	onWorkerStopArmedChange?: (armed: boolean, detail?: { secondsLeft: number }) => void;
+	/** Called right after a second Esc stops the detached workers. */
+	onWorkersStoppedByEscape?: () => void;
+	/** Enter on an empty idle composer continues a crashed plan; false when none is waiting. */
+	continueInterruptedPlan?: () => boolean;
 	getEditorText: () => string;
 	/** Empty the composer; false when there was no draft. */
 	clearDraft: () => boolean;
@@ -226,11 +234,47 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	let shuttingDown = false;
 	let exitArm: ExitArm = EXIT_IDLE;
 	let armedIndicator: ApplicationIntervalHandle | null = null;
+	let workerStopArm: { at: number; stop: () => void } | null = null;
+	let workerStopTimer: ApplicationIntervalHandle | null = null;
 
 	const clearArmedIndicatorTimer = (): void => {
 		if (!armedIndicator) return;
 		deps.intervals.clearInterval(armedIndicator);
 		armedIndicator = null;
+	};
+
+	const clearWorkerStopTimer = (): void => {
+		if (!workerStopTimer) return;
+		deps.intervals.clearInterval(workerStopTimer);
+		workerStopTimer = null;
+	};
+
+	const disarmWorkerStop = (): void => {
+		if (workerStopArm === null && workerStopTimer === null) return;
+		workerStopArm = null;
+		clearWorkerStopTimer();
+		deps.onWorkerStopArmedChange?.(false);
+		deps.requestRender();
+	};
+
+	const armWorkerStop = (stop: () => void): void => {
+		clearWorkerStopTimer();
+		workerStopArm = { at: deps.clock.now(), stop };
+		let ticksLeft = Math.ceil(APPLICATION_DOUBLE_TAP_MS / ARMED_TICK_MS);
+		const announce = (): void =>
+			deps.onWorkerStopArmedChange?.(true, { secondsLeft: Math.ceil((ticksLeft * ARMED_TICK_MS) / 1000) });
+		workerStopTimer = deps.intervals.setInterval(() => {
+			ticksLeft -= 1;
+			if (ticksLeft <= 0) {
+				disarmWorkerStop();
+				return;
+			}
+			announce();
+			deps.requestRender();
+		}, ARMED_TICK_MS);
+		workerStopTimer.unref?.();
+		announce();
+		deps.requestRender();
 	};
 
 	/**
@@ -328,6 +372,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			// against a terminal that is about to stop. Released silently: there is
 			// no frame left to repaint it out of.
 			release("armed indicator", clearArmedIndicatorTimer);
+			release("worker stop timer", clearWorkerStopTimer);
 			for (const interval of deps.intervalsToClear) {
 				release("owned interval", () => deps.intervals.clearInterval(interval));
 			}
@@ -360,6 +405,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	};
 
 	const handleCtrlC = (): void => {
+		disarmWorkerStop();
 		// An open action menu is what this press closes; a running turn keeps running.
 		if (deps.leaderKeys.isPending()) {
 			deps.leaderKeys.reset();
@@ -478,6 +524,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		// Any other key means the operator went on working, so a later Ctrl+C
 		// must not quit on the strength of the earlier one.
 		disarmExit();
+		if (!isEscapeKey(data)) disarmWorkerStop();
 		// A live microphone stops from any surface, including while Ctrl+G leader is armed; starting stays composer-only.
 		if (
 			deps.isDictationActive?.() === true &&
@@ -556,8 +603,36 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			return { consume: true };
 		}
 		if (isEscapeKey(data) && deps.cancelActiveEditorBash()) return { consume: true };
+		if (
+			isEscapeKey(data) &&
+			workerStopArm !== null &&
+			deps.clock.now() - workerStopArm.at <= APPLICATION_DOUBLE_TAP_MS
+		) {
+			const { stop } = workerStopArm;
+			disarmWorkerStop();
+			stop();
+			if (deps.isStreaming()) deps.cancelActiveRun();
+			deps.onWorkersStoppedByEscape?.();
+			return { consume: true };
+		}
 		if (isEscapeKey(data) && deps.isStreaming()) {
+			const detached = deps.detachWaitingWorkers?.() ?? null;
+			if (detached?.ok === true) {
+				armWorkerStop(detached.stop ?? (() => {}));
+				return { consume: true };
+			}
 			deps.cancelActiveRun();
+			return { consume: true };
+		}
+		if (
+			deps.getOverlayState() === "closed" &&
+			!deps.isAutocompleteVisible() &&
+			!deps.isStreaming() &&
+			deps.getEditorText().trim().length === 0 &&
+			matchesKey(data, "enter") &&
+			!isKeyRepeat(data) &&
+			deps.continueInterruptedPlan?.() === true
+		) {
 			return { consume: true };
 		}
 		// pi-tui's dedicated history actions are editor actions even when an

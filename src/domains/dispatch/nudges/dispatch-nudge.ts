@@ -372,7 +372,8 @@ function incrementTerminalOutcome(counts: DetachedTerminalOutcomeCounts, outcome
  * to collect results it knew nothing about.
  */
 export function openDetachedBatchViews(
-	dispatch: Pick<DispatchContract, "detached" | "getRun" | "owner" | "assignments">,
+	dispatch: Pick<DispatchContract, "detached" | "getRun" | "owner" | "assignments"> &
+		Partial<Pick<DispatchContract, "collectives">>,
 	only?: Iterable<string>,
 	snapshot?: ReadonlyArray<DetachedBatchRecord>,
 ): DetachedBatchNudgeView[] {
@@ -415,7 +416,19 @@ export function openDetachedBatchViews(
 				incrementTerminalOutcome(terminalOutcomes, row.outcome ?? "unknown");
 			}
 		}
-		return { id: record.id, total: record.runs.length, terminal, terminalOutcomes };
+		const liveKey = record.board
+			? `${record.board.ledger}:${record.board.collective}`
+			: record.id.includes("/")
+				? record.id.replace("/", ":")
+				: null;
+		const livePending =
+			record.closed !== true &&
+			(record.pendingTasks ?? 0) > 0 &&
+			liveKey !== null &&
+			dispatch.collectives?.get(liveKey) !== undefined
+				? (record.pendingTasks ?? 0)
+				: 0;
+		return { id: record.id, total: Math.max(record.runs.length, terminal + livePending), terminal, terminalOutcomes };
 	});
 }
 

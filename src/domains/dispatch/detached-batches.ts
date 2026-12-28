@@ -79,6 +79,10 @@ export interface DetachedBatchRecord {
 	 * can happen in a later process, which reads the board from here; the collective itself closes when its runs settle.
 	 */
 	board?: LedgerBoardRef;
+	/** Collective tasks still pending/ready/assigned/running while the collective stays open. */
+	pendingTasks?: number;
+	/** True once `collective.close` has landed on the ledger. */
+	closed?: boolean;
 }
 
 export interface RegisterDetachedBatchInput {
@@ -147,6 +151,13 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 	if (detached === undefined) return null;
 	const collectedBy =
 		view.collectedBy !== undefined && view.collectedBy !== SESSIONLESS_COLLECTOR ? view.collectedBy : undefined;
+	const pendingTasks =
+		view.close === undefined
+			? view.tasks.filter(
+					(task) =>
+						task.state === "pending" || task.state === "ready" || task.state === "assigned" || task.state === "running",
+				).length
+			: 0;
 	return {
 		id: detached.batchId ?? collectiveBatchId(ledgerId, view.id),
 		runs: projectRuns(view),
@@ -160,6 +171,8 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 		...(collectedBy !== undefined ? { collectedBy } : {}),
 		...(view.toldAt !== undefined ? { ownerToldAt: view.toldAt } : {}),
 		...(view.policy.form === "peers" ? { board: { ledger: ledgerId, collective: view.id } } : {}),
+		...(pendingTasks > 0 ? { pendingTasks } : {}),
+		...(view.close !== undefined ? { closed: true } : {}),
 	};
 }
 

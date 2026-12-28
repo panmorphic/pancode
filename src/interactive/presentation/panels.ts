@@ -190,7 +190,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 	};
 	const dispatchBoardStore = createDispatchBoardStore(
 		deps.telemetry,
-		() => readDurableFleetPlans(process.cwd(), deps.getSettings?.().fleet.worktrees.root),
+		() => readDurableFleetPlans(process.cwd(), deps.getSettings?.().fleet.worktrees.root, deps.chat.getSessionId()),
 		() => readDurableWorkerRuns(process.cwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory),
 		recordedRunUsage,
 		() => deps.chat.getSessionId(),

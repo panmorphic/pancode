@@ -69,6 +69,8 @@ interface JobHostDeps {
 	store?: JobStore;
 	/** The MCP gateway an mcp_event job subscribes through; absent or null refuses every event job. */
 	mcpEvents?(): McpCapabilitySource | null;
+	/** Auto-resume crashed dispatch plans before a job turn submits. */
+	resumeInterruptedPlans?(sessionId: string, cwd: string, signal: AbortSignal): Promise<void>;
 }
 
 interface JobHost {
@@ -255,6 +257,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		onUnresolvedCommandCleanup: () => {
 			unresolvedCommandCleanup = true;
 		},
+		...(deps.resumeInterruptedPlans !== undefined ? { resumeInterruptedPlans: deps.resumeInterruptedPlans } : {}),
 		...(admitJobCommands !== undefined
 			? {
 					admitCommand: (effects: ReadonlyArray<HostEffectCall>, constraints?: TurnConstraints) =>

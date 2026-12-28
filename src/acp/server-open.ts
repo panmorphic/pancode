@@ -27,7 +27,7 @@ import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import { loadFailure, resolveDynamicToolActionClass, unreadableLoadFailure } from "./server-tool-updates.js";
 import { trustResultMeta } from "./trust-notice.js";
-import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES, ACP_SESSION_META_KEY } from "./types.js";
+import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES, ACP_NOTICE_META_KEY, ACP_SESSION_META_KEY } from "./types.js";
 
 export async function attachClientMcpServers(
 	options: PancodeAcpServerOptions,
@@ -244,6 +244,25 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 		if (options.transport.closed || scope.boundSessionId !== session.id) return;
 		// A restored session's meter goes out even when no history replays (session/resume), as session/load sends it.
 		scope.telemetry.bind(replay !== undefined, true);
+		if (options.interruptedPlanNotices) {
+			void options.interruptedPlanNotices(session.id, session.cwd).then(
+				(notices) => {
+					if (options.transport.closed || scope.boundSessionId !== session.id) return;
+					for (const text of notices) {
+						options.transport.notify("session/update", {
+							sessionId: session.id,
+							update: {
+								sessionUpdate: "session_info_update",
+								_meta: { [ACP_NOTICE_META_KEY]: { level: "info", text } },
+							},
+						});
+					}
+				},
+				() => {
+					// Advisory notice only; never fails session restore.
+				},
+			);
+		}
 	};
 
 	const isHeldElsewhere = (meta: SessionMeta): boolean => sessionLiveOwner(meta) !== null;

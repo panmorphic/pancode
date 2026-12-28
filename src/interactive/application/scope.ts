@@ -70,6 +70,12 @@ export interface ApplicationScope {
 	 * APPLICATION_DOUBLE_TAP_MS (3 s) window. Owned here for the same reason as the leader flag above.
 	 */
 	shutdownArmed: string | false;
+	/** Armed second-Esc stop-workers hint shown at the left end of the footer. */
+	workerStopArmed?: string | false;
+	/** Crashed/interrupted dispatch plans waiting on this session until the operator continues them. */
+	interruptedPlans?: import("../../domains/dispatch/fleet-resume.js").InterruptedDispatchPlan[];
+	/** Continue an interrupted plan (by id, or the newest one) on one keypress. */
+	continueInterruptedPlan?: (planId?: string) => boolean;
 	/** Active local voice state published to footer and Alt+U deck, else null. */
 	voiceState: import("../footer/widgets.js").VoiceChromeState | null;
 	updateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -158,6 +164,7 @@ export function operatorIdle(scope: ApplicationScope, options: OperatorIdleOptio
 			scope.editor.getText().length > 0 ||
 			scope.leaderArmed ||
 			scope.shutdownArmed ||
+			scope.workerStopArmed ||
 			scope.appExtensions.operatorExtensions?.busy === true
 		) {
 			return false;

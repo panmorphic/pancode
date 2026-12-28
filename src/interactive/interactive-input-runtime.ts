@@ -178,6 +178,13 @@ export interface InteractiveInputRuntimeDeps {
 	onLeaderStateChange?: (pending: boolean) => void;
 	/** Armed/disarmed transitions of the Ctrl+C double tap, for the same indicator row. */
 	onShutdownArmedChange?: (armed: boolean, detail?: import("./application-controller.js").ShutdownArmDetail) => void;
+	/** Detach foreground worker wait on first Esc; null when not waiting on detachable workers. */
+	detachWaitingWorkers?: () => { ok: boolean; stop?: () => void } | null;
+	/** Armed/disarmed transitions of the Esc second-press stop-workers window. */
+	onWorkerStopArmedChange?: (armed: boolean, detail?: { secondsLeft: number }) => void;
+	onWorkersStoppedByEscape?: () => void;
+	/** Enter on an empty idle composer continues an interrupted plan. */
+	continueInterruptedPlan?: () => boolean;
 	dispatchBoard: {
 		selectedRow?(): { readonly runId: string } | null;
 		selectedHiddenTab?(): { readonly tab: { readonly id: string }; readonly armed: boolean } | null;
@@ -196,6 +203,7 @@ export interface InteractiveInputRuntimeDeps {
 		armCancel?(on: boolean): void;
 		isInlineSteerOpen?(): boolean;
 		markFailuresRead?(): void;
+		resumeSelectedPlan?(): boolean;
 		offersTab?(): boolean;
 		openTab?(): void;
 		offersPopOut?(): boolean;
@@ -383,6 +391,15 @@ function buildOverlayKeyDeps(
 					markDispatchFailuresRead: () => {
 						deps.dispatchBoard.markFailuresRead?.();
 						deps.requestRender();
+					},
+				}
+			: {}),
+		...(deps.dispatchBoard.resumeSelectedPlan
+			? {
+					resumeSelectedPlan: () => {
+						const resumed = deps.dispatchBoard.resumeSelectedPlan?.() === true;
+						if (resumed) deps.requestRender();
+						return resumed;
 					},
 				}
 			: {}),
@@ -948,6 +965,17 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		cancelActiveEditorBash: deps.cancelActiveEditorBash,
 		isStreaming: deps.isStreaming,
 		cancelActiveRun: deps.cancelActiveRun,
+		...(deps.detachWaitingWorkers ? { detachWaitingWorkers: deps.detachWaitingWorkers } : {}),
+		...(deps.onWorkerStopArmedChange
+			? {
+					onWorkerStopArmedChange: (armed, detail) => {
+						deps.onWorkerStopArmedChange?.(armed, detail);
+						deps.refreshFooter();
+					},
+				}
+			: {}),
+		...(deps.onWorkersStoppedByEscape ? { onWorkersStoppedByEscape: deps.onWorkersStoppedByEscape } : {}),
+		...(deps.continueInterruptedPlan ? { continueInterruptedPlan: deps.continueInterruptedPlan } : {}),
 		getEditorText: () => deps.editor.getText(),
 		clearDraft,
 		requestRender: deps.requestRender,

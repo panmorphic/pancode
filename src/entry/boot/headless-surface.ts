@@ -5,6 +5,7 @@ import { runHeadlessMainAgent } from "../../cli/modes/print.js";
 import { startRunOutput, writeLocalAnswer, writeRunDiagnostic } from "../../cli/run-failure.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../core/headless-permission.js";
 import { recordPackActivity } from "../../core/pack-activity.js";
+import { sandboxIsolation } from "../../core/sandbox/availability.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { narrowTurnConstraints, templateTurnConstraints } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -27,6 +28,7 @@ import type { ReloadTarget } from "../../session-control/reload-report.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
 import { createSessionExtensionHosting } from "../session-extension-hosting.js";
+import { resumeInterruptedSessionPlans } from "../../tools/dispatch-detach.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
 
 /** A headless `pancode run`: one prompt against the wired session, then shutdown. `headless` is `options.headless`, narrowed. */
@@ -266,6 +268,29 @@ export async function runHeadlessSurface(
 		};
 		bus.subscribe("run.completed", noteFreedHost);
 		bus.subscribe("run.failed", noteFreedHost);
+		if (dispatch) {
+			const resumeAbort = new AbortController();
+			const stopResume = bus.subscribe("shutdown.requested", () => resumeAbort.abort());
+			try {
+				await resumeInterruptedSessionPlans({
+					deps: {
+						dispatch,
+						bus,
+						getAgentSpecs: () => surface.agents?.listSpecs() ?? [],
+						getAutonomy: surface.resolveEffectiveAutonomy,
+						getSandboxIsolation: () => sandboxIsolation(getCurrentSettings().safety.sandbox),
+						getDecisionBoard: () => surface.decisionBoard.snapshot(),
+						backgroundWork: surface.backgroundWork,
+					},
+					sessionId: session?.current()?.id ?? chat.getSessionId(),
+					cwd: process.cwd(),
+					signal: resumeAbort.signal,
+					onNotice: (line) => writeRunDiagnostic(`pancode run: ${line}\n`),
+				});
+			} finally {
+				stopResume();
+			}
+		}
 		const code = await runHeadlessMainAgent(chat, {
 			prompt: fileExpansion.text,
 			...(display ? { display } : {}),
