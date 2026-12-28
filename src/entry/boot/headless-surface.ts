@@ -24,6 +24,7 @@ import {
 	resolveSessionCollectivesScope,
 } from "../../session-control/collectives-view.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
+import { resumeInterruptedPlans } from "../../tools/dispatch-detach.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
 import { createSessionExtensionHosting } from "../session-extension-hosting.js";
@@ -266,6 +267,13 @@ export async function runHeadlessSurface(
 		};
 		bus.subscribe("run.completed", noteFreedHost);
 		bus.subscribe("run.failed", noteFreedHost);
+		if (dispatch) {
+			const ac = new AbortController();
+			const off = bus.subscribe("shutdown.requested", () => ac.abort());
+			const sid = session?.current()?.id ?? chat.getSessionId();
+			const opts = { bus, signal: ac.signal, onNotice: (l: string) => writeRunDiagnostic(`pancode run: ${l}\n`) };
+			await resumeInterruptedPlans(dispatch, sid, process.cwd(), opts).finally(off);
+		}
 		const code = await runHeadlessMainAgent(chat, {
 			prompt: fileExpansion.text,
 			...(display ? { display } : {}),

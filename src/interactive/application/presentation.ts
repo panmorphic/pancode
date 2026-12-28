@@ -245,7 +245,12 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(threadHeader ? { getThreadTitle: () => threadHeader.title(), getThreadLink: () => threadHeader.link() } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
-		getShutdownArmed: () => scope.shutdownArmed || scope.workerStopArmed || false,
+		getShutdownArmed: () =>
+			scope.shutdownArmed ||
+			scope.workerStopArmed ||
+			(scope.resumablePlans?.length && deps.chat.turnPhase().kind === "idle"
+				? "Interrupted plan · Enter continues"
+				: false),
 		getVoiceState: () => scope.voiceState,
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
 		isApprovalWaiting: () => (scope.overlayLifecycle?.permissionCards().waiting() ?? 0) > 0,

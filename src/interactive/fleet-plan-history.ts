@@ -87,7 +87,8 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 		const planned = plannedStepOf(entry);
 		if (planned === null) return [];
 		const result = results.get(planned.id);
-		const detail = result === undefined ? undefined : recordedDetail(result);
+		const broken = result === undefined && record.dispatch?.started[planned.id] !== undefined;
+		const detail = result === undefined ? (broken ? "broken off" : undefined) : recordedDetail(result);
 		// The route the step's run recorded, so an earlier plan reads the model each step called.
 		const run =
 			planned.kind === "agent" && typeof result?.terminalRunId === "string"
@@ -98,7 +99,7 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 				stepId: planned.id,
 				kind: planned.kind,
 				label: planned.label,
-				state: result === undefined ? "pending" : result.succeeded ? "passed" : "failed",
+				state: result === undefined ? (broken ? "failed" : "pending") : result.succeeded ? "passed" : "failed",
 				...(detail !== undefined ? { detail } : {}),
 				...(run !== null ? { route: { connectionId: run.connectionId, model: run.wireModelId } } : {}),
 			},
@@ -161,7 +162,7 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 		succeededStepCount,
 		...(loopIds.length > 0 ? { loops: { resolved: resolvedLoops, total: loopIds.length } } : {}),
 		costText: recordedCost(record, steps, readLedger),
-		...(!ended ? { failure: "no end recorded" } : {}),
+		...(!ended ? { failure: record.dispatch ? "interrupted — press r to continue" : "no end recorded" } : {}),
 		earlier: true,
 	};
 }

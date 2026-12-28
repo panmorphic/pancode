@@ -149,8 +149,7 @@ export interface ApplicationControllerDeps {
 	hasStoppableCommand?: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
-	detachWaitingWorkers?: () => { ok: boolean; stop?: () => void } | null;
-	onWorkerStopArmed?: (armed: boolean, stopped?: boolean) => void;
+	handleEscape?: (pressed: boolean) => boolean;
 	getEditorText: () => string;
 	/** Empty the composer; false when there was no draft. */
 	clearDraft: () => boolean;
@@ -228,14 +227,6 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	let shuttingDown = false;
 	let exitArm: ExitArm = EXIT_IDLE;
 	let armedIndicator: ApplicationIntervalHandle | null = null;
-	let workerStop: { at: number; stop: () => void; timer: ApplicationIntervalHandle } | null = null;
-	const disarmWorkerStop = (stopped = false): void => {
-		if (!workerStop) return;
-		deps.intervals.clearInterval(workerStop.timer);
-		workerStop = null;
-		deps.onWorkerStopArmed?.(false, stopped);
-		deps.requestRender();
-	};
 
 	const clearArmedIndicatorTimer = (): void => {
 		if (!armedIndicator) return;
@@ -338,9 +329,6 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			// against a terminal that is about to stop. Released silently: there is
 			// no frame left to repaint it out of.
 			release("armed indicator", clearArmedIndicatorTimer);
-			release("worker stop timer", () => {
-				if (workerStop) deps.intervals.clearInterval(workerStop.timer);
-			});
 			for (const interval of deps.intervalsToClear) {
 				release("owned interval", () => deps.intervals.clearInterval(interval));
 			}
@@ -373,7 +361,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	};
 
 	const handleCtrlC = (): void => {
-		disarmWorkerStop();
+		deps.handleEscape?.(false);
 		// An open action menu is what this press closes; a running turn keeps running.
 		if (deps.leaderKeys.isPending()) {
 			deps.leaderKeys.reset();
@@ -492,7 +480,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		// Any other key means the operator went on working, so a later Ctrl+C
 		// must not quit on the strength of the earlier one.
 		disarmExit();
-		if (!isEscapeKey(data)) disarmWorkerStop();
+		if (!isEscapeKey(data)) deps.handleEscape?.(false);
 		// A live microphone stops from any surface, including while Ctrl+G leader is armed; starting stays composer-only.
 		if (
 			deps.isDictationActive?.() === true &&
@@ -571,24 +559,8 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			return { consume: true };
 		}
 		if (isEscapeKey(data) && deps.cancelActiveEditorBash()) return { consume: true };
-		if (isEscapeKey(data) && workerStop && deps.clock.now() - workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
-			const { stop } = workerStop;
-			disarmWorkerStop(true);
-			stop();
-			if (deps.isStreaming()) deps.cancelActiveRun();
-			return { consume: true };
-		}
+		if (isEscapeKey(data) && deps.handleEscape?.(true)) return { consume: true };
 		if (isEscapeKey(data) && deps.isStreaming()) {
-			const detached = deps.detachWaitingWorkers?.() ?? null;
-			if (detached?.ok) {
-				disarmWorkerStop();
-				const timer = deps.intervals.setInterval(() => disarmWorkerStop(), APPLICATION_DOUBLE_TAP_MS);
-				timer.unref?.();
-				workerStop = { at: deps.clock.now(), stop: detached.stop ?? (() => {}), timer };
-				deps.onWorkerStopArmed?.(true);
-				deps.requestRender();
-				return { consume: true };
-			}
 			deps.cancelActiveRun();
 			return { consume: true };
 		}

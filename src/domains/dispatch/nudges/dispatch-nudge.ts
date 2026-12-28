@@ -416,13 +416,8 @@ export function openDetachedBatchViews(
 				incrementTerminalOutcome(terminalOutcomes, row.outcome ?? "unknown");
 			}
 		}
-		const liveKey = record.board
-			? `${record.board.ledger}:${record.board.collective}`
-			: record.id.includes("/")
-				? record.id.replace("/", ":")
-				: null;
-		const livePending =
-			!record.closed && record.pendingTasks && liveKey && dispatch.collectives?.get(liveKey) ? record.pendingTasks : 0;
+		const liveKey = record.board ? `${record.board.ledger}:${record.board.collective}` : record.id.replace("/", ":");
+		const livePending = record.pendingTasks && dispatch.collectives?.get(liveKey) ? record.pendingTasks : 0;
 		return { id: record.id, total: Math.max(record.runs.length, terminal + livePending), terminal, terminalOutcomes };
 	});
 }

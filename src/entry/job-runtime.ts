@@ -77,6 +77,7 @@ interface JobRuntimeDeps {
 	): { kind: "allow" } | { kind: "needs_judge"; reason: string } | { kind: "deny"; reason: string };
 	/** True only while running a registry invocation that the safety judge allowed. */
 	isRegistryJudged?(): boolean;
+	resumeInterruptedPlans?(sessionId: string, cwd: string, signal: AbortSignal): Promise<void>;
 	notice(text: string): void;
 }
 
@@ -258,6 +259,8 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 			return admission.status === "wait"
 				? { outcome: "deferred", summary: admission.reason }
 				: { outcome: "failed", summary: admission.reason, errorClass: "permission" };
+		await deps.resumeInterruptedPlans?.(context.job.owner.sessionId, context.job.owner.cwd, context.signal);
+		if (context.signal.aborted) return { outcome: "deferred", summary: "Cancelled while resuming interrupted plans." };
 		const constraints = jobTurnConstraints(context.job.spec.constraints, deps.constraints());
 		const result = await chat.submitMachineTurn({
 			jobId: context.job.id,

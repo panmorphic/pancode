@@ -468,19 +468,16 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 				if (runsInBackground(operation)) return true;
 			} else if (operation.kind !== "compaction") return false;
 		} else {
-			if (workerStop && workerStop.sessionId === session.id && scope.now() - workerStop.at <= 3_000) {
-				const { stop } = workerStop;
-				workerStop = null;
+			const stop = workerStop?.sessionId === session.id && scope.now() - workerStop.at <= 3_000 ? workerStop.stop : null;
+			workerStop = null;
+			if (stop) {
 				stop();
 				say(session.id, "Workers stopped.");
 				if (!session.activePrompt) return true;
-			} else {
-				workerStop = null;
-				const detached = session.activePrompt
-					? (options.backgroundWork?.backgroundWork?.backgroundDispatch?.() ?? null)
-					: null;
-				if (detached?.ok) {
-					workerStop = { sessionId: session.id, at: scope.now(), stop: detached.stop ?? (() => {}) };
+			} else if (session.activePrompt) {
+				const d = options.backgroundWork?.backgroundWork?.backgroundDispatch?.();
+				if (d?.ok) {
+					workerStop = { sessionId: session.id, at: scope.now(), stop: d.stop ?? (() => {}) };
 					say(session.id, "Panos freed — workers still running. Send cancel again within a moment to stop them.");
 					return true;
 				}

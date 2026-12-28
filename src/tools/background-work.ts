@@ -362,12 +362,11 @@ export function createBackgroundWork(): BackgroundWork {
 			if (next === undefined || next === target) return outcome;
 			return { ...outcome, message: `${outcome.message}; ${next.label} is still in front` };
 		},
-		backgroundDispatch() {
-			let target: BackgroundControl | undefined;
-			for (const control of controls.values())
-				if (control.level === "dispatch" && control.canConvert !== false) target = control;
-			return target ? target.convert() : null;
-		},
+		backgroundDispatch: () =>
+			[...controls.values()]
+				.reverse()
+				.find((c) => c.level === "dispatch" && c.canConvert !== false)
+				?.convert() ?? null,
 		foreground: () => innermost()?.label ?? null,
 		dispatchCount() {
 			let count = 0;

@@ -271,6 +271,7 @@ function computeBatchEnvelope(
 export async function runForegroundPlan(
 	input: DispatchPlanLaunchInput & {
 		background?: BackgroundSwitch;
+		onLaunch?: (stop: () => void) => void;
 		operatorMail?: OperatorMailChannel | undefined;
 		deadlineAt?: number | undefined;
 		explicitPreserve?: boolean;
@@ -288,7 +289,7 @@ export async function runForegroundPlan(
 		summary = computed?.summary;
 		return computed?.closeEnvelope;
 	});
-	input.background?.bindStop(launch.stop);
+	input.onLaunch?.(launch.stop);
 	const grants = watchGrantYield(deps.dispatch, () => [...launch.live.keys()]);
 	const mail = watchOperatorMailYield(input.operatorMail);
 	const bgRequested = input.background?.requested.then(() => ({ kind: "background" as const }));
@@ -308,7 +309,6 @@ export async function runForegroundPlan(
 			if (!settled) continue;
 			if (settled.kind !== "completed") {
 				if (settled.kind !== "background" && !launch.live.size) continue;
-				if (!canBg) continue;
 				launch.background();
 				const ref = launch.collective();
 				throw new DispatchBackgroundedError(

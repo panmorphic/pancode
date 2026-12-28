@@ -657,11 +657,12 @@ export async function runDispatchTool(
 	// Review and Scout both execute under mode=parallel, so the operator-facing
 	// label names the topology they actually asked for.
 	const backgroundLabel = resolvedPlan?.topology === "fleet" ? "fleet" : review !== undefined ? "review" : mode;
+	let stopPlan = () => {};
 	const releaseBackground = registerBackgroundControl(deps, options?.toolCallId, {
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
-		stop: () => background.stop(),
+		stop: () => stopPlan(),
 	});
 	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
@@ -802,6 +803,8 @@ export async function runDispatchTool(
 				writers: snapshot.writers,
 				envelope: snapshot.envelope,
 				select: snapshot.select,
+				turnConstraints: options?.turnConstraints,
+				hostRun: options?.hostRun,
 				onUpdate: options?.onUpdate,
 			} as const;
 			if (snapshot.detach) {
@@ -814,6 +817,9 @@ export async function runDispatchTool(
 			} = await runForegroundPlan({
 				...plan,
 				background,
+				onLaunch: (stop) => {
+					stopPlan = stop;
+				},
 				deadlineAt,
 				signal: options?.signal,
 				explicitPreserve: args.apply === "preserve",

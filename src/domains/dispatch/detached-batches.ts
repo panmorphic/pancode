@@ -80,7 +80,6 @@ export interface DetachedBatchRecord {
 	 */
 	board?: LedgerBoardRef;
 	pendingTasks?: number;
-	closed?: boolean;
 }
 
 export interface RegisterDetachedBatchInput {
@@ -151,11 +150,10 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 		view.collectedBy !== undefined && view.collectedBy !== SESSIONLESS_COLLECTOR ? view.collectedBy : undefined;
 	const pendingTasks =
 		view.close === undefined
-			? view.tasks.filter(
-					(t) => t.state === "pending" || t.state === "ready" || t.state === "assigned" || t.state === "running",
-				).length
+			? view.tasks.filter((t) => ["pending", "ready", "assigned", "running"].includes(t.state)).length
 			: 0;
 	return {
+		...(pendingTasks > 0 ? { pendingTasks } : {}),
 		id: detached.batchId ?? collectiveBatchId(ledgerId, view.id),
 		runs: projectRuns(view),
 		sessionId: detached.session ?? null,
@@ -168,8 +166,6 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 		...(collectedBy !== undefined ? { collectedBy } : {}),
 		...(view.toldAt !== undefined ? { ownerToldAt: view.toldAt } : {}),
 		...(view.policy.form === "peers" ? { board: { ledger: ledgerId, collective: view.id } } : {}),
-		...(pendingTasks > 0 ? { pendingTasks } : {}),
-		...(view.close !== undefined ? { closed: true } : {}),
 	};
 }
 

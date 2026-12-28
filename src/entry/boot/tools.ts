@@ -60,6 +60,7 @@ import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { BackgroundWork } from "../../tools/background-work.js";
 import { registerAllTools } from "../../tools/bootstrap.js";
 import type { KeymapView } from "../../tools/context/harness-review.js";
+import { resumeInterruptedPlans } from "../../tools/dispatch-detach.js";
 import { dispatchSchemaCompositionFor } from "../../tools/dispatch-schema.js";
 import type { MemoryRecallDeps } from "../../tools/memory-recall.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
@@ -262,6 +263,7 @@ export function registerBootTools(input: BootToolsInput) {
 		untilStoppedDefault: () => getCurrentSettings().chat.loopsUntilStopped,
 		createSession: createRoutedSession,
 		mcpEvents: () => toolBootstrap.mcpCapabilities ?? null,
+		resumeInterruptedPlans: (sid, cwd, signal) => resumeInterruptedPlans(dispatch, sid, cwd, { bus, signal }),
 		notice: (text) => {
 			(cells.deferredWatchdogNoticeSink ?? ((msg: string) => bootStderr(`${msg}\n`)))(text);
 		},
