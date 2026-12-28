@@ -6,13 +6,21 @@ import { resolve } from "node:path";
 import { isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { readCollective } from "../domains/agentives/index.js";
+import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import {
+	type ExecutionPlan,
+	type ExecutionPlanStep,
+	executionPlanAncestors,
+} from "../domains/dispatch/execution-plan.js";
 import {
 	type AgentRoleFactsResolver,
 	agentRoleFactsResolver,
 	gateRouteCorrelation,
 	type RouteCorrelationFacts,
 } from "../domains/dispatch/execution-role.js";
+import type { ExecutionStepResult } from "../domains/dispatch/execution-scheduler.js";
 import {
 	decideReviewGate,
 	type GateDecisionCorrelation,
@@ -37,7 +45,7 @@ import {
 	settleRecoveredCompeteDecision,
 } from "../domains/dispatch/worktree/compete-worktrees.js";
 import { protectedPathsChangedByWorktreeBranch } from "../domains/dispatch/worktree/worktree-branch-diff.js";
-import { readVerifiedRun } from "../domains/telemetry/index.js";
+import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import type { EventSummary } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
@@ -73,6 +81,7 @@ export async function consumeGateSensitiveDispatchEvents(
 		const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
 		if (type === "attempt_start" && isRecord(event) && typeof event.runId === "string" && event.runId.length > 0) {
 			summary.terminalAttemptRunId = event.runId;
+			summary.lastAssistantText = "";
 		}
 		const text = durableAssistantTextFromEvent(event);
 		if (text.trim().length > 0) summary.lastAssistantText = text;
@@ -80,6 +89,28 @@ export async function consumeGateSensitiveDispatchEvents(
 		if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });
 	}
 	return summary;
+}
+
+export async function runGateSensitive(
+	deps: RegisteredDispatchToolDeps,
+	handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
+	agentId: string,
+	stage: (summary: EventSummary) => PendingGateDecisionHandle | undefined,
+) {
+	void handle.finalPromise.catch(() => {});
+	const summary = await consumeGateSensitiveDispatchEvents(deps, handle.runId, agentId, handle.events);
+	try {
+		const pendingGate = stage(summary);
+		return { receipt: await handle.finalPromise, summary, ...(pendingGate ? { pendingGate } : {}) };
+	} catch (error) {
+		try {
+			deps.dispatch.abort(handle.runId);
+		} catch {
+			/* Receipt barrier still observes admitted process. */
+		}
+		await Promise.allSettled([handle.finalPromise]);
+		throw error;
+	}
 }
 
 export function subjectRef(receipt: Pick<GateRunFacts, "runId" | "digest">): RunGateSubjectRef {
@@ -115,10 +146,13 @@ type GateRunFacts = Pick<
 	RunResult,
 	"runId" | "digest" | "agentId" | "connectionId" | "wireModelId" | "runtimeId" | "outcome"
 > & {
+	cwd?: string;
 	exitCode: number | null;
+	outcomeDetail?: string | null;
 	host?: { id: string };
 	inspection?: ReviewerInspection;
 	gateWorktreeBranch?: string;
+	record?: SettledRunRecord;
 };
 
 type GateRecoveryDeps = {
@@ -144,7 +178,7 @@ function markDurableCompeteReconciled(key: string): void {
 }
 
 /** A finished run read back from its sealed run scope for gate recovery; null when it has not settled under a verified seal. */
-function readVerifiedGateRun(deps: GateRecoveryDeps, runId: string): GateRunFacts | null {
+export function readVerifiedGateRun(deps: Pick<GateRecoveryDeps, "dispatch">, runId: string): GateRunFacts | null {
 	const runRecord = deps.dispatch.getRun(runId);
 	if (runRecord === null) return null;
 	const run = readVerifiedRun(pancodeStateDir(), runId);
@@ -152,16 +186,19 @@ function readVerifiedGateRun(deps: GateRecoveryDeps, runId: string): GateRunFact
 	const settled = run.settled;
 	return {
 		runId,
+		cwd: runRecord.cwd,
 		digest: settled.digest,
 		agentId: settled.agentId,
 		connectionId: settled.route.connectionId,
 		wireModelId: settled.route.wireModelId,
 		runtimeId: settled.route.runtimeId,
 		outcome: settled.outcome,
+		outcomeDetail: settled.outcomeDetail,
 		exitCode: settled.exitCode,
 		...(settled.host ? { host: { id: settled.host.id } } : {}),
 		inspection: reviewerInspectionOf({ outcomeCode: settled.outcomeCode, verdict: settled.verdict ?? null }),
 		...(runRecord.gate?.worktree?.branch !== undefined ? { gateWorktreeBranch: runRecord.gate.worktree.branch } : {}),
+		record: run,
 	};
 }
 
@@ -235,6 +272,9 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 		let draft: GateDecisionDraft;
 		if (record.topology === "review") {
 			if (isPipelineStepFailure(deciderReceipt)) {
+				const uncited = deciderReceipt.inspection?.obligationUnmet
+					? (deciderReceipt.outcomeDetail ?? "obligation cited-evidence unmet")
+					: null;
 				draft = {
 					group: record.group,
 					topology: "review",
@@ -243,7 +283,7 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 					subjects: record.subjects,
 					decider,
 					correlation: recoveredCorrelation(deps, record.subjects, deciderReceipt),
-					detail: `reviewer ended ${pipelineFailureReason(deciderReceipt)}`,
+					detail: uncited ?? `reviewer ended ${pipelineFailureReason(deciderReceipt)}`,
 				};
 			} else {
 				draft = decideReviewGate({
@@ -394,4 +434,43 @@ export function isPipelineStepFailure(receipt: Pick<GateRunFacts, "exitCode" | "
 export function pipelineFailureReason(receipt: Pick<GateRunFacts, "exitCode" | "outcome">): string {
 	if (receipt.outcome !== undefined && receipt.outcome !== "succeeded") return `outcome=${receipt.outcome}`;
 	return `exit=${receipt.exitCode}`;
+}
+
+export function replayCollectivePrefix(
+	ref: LedgerBoardRef,
+	plan: ExecutionPlan,
+	settledCheck?: (step: ExecutionPlanStep, runId: string) => boolean,
+) {
+	const view = readCollective(ref.ledger, ref.collective);
+	if (!view) return null;
+	const ids = new Set(plan.steps.map((s) => s.id));
+	const byTask = new Map(view.tasks.map((t) => [t.id, t.def.title.split(":")[0]?.trim() ?? ""]));
+	const seen = new Map<string, { runId: string; digest?: string }>();
+	for (const p of view.policy.resumes?.replayed ?? []) if (ids.has(p.step)) seen.set(p.step, { runId: p.run });
+	for (const { task, run, end } of view.attempts) {
+		const id = task ? byTask.get(task) : undefined;
+		if (id && ids.has(id) && run && end)
+			seen.set(id, { runId: run, ...(end.settlement ? { digest: end.settlement } : {}) });
+	}
+	const replayed = new Map<string, ExecutionStepResult>();
+	for (const step of plan.steps) {
+		const e = seen.get(step.id);
+		if (!e || [...executionPlanAncestors(plan, step.id)].some((a) => !replayed.has(a))) continue;
+		const v = readVerifiedRun(pancodeStateDir(), e.runId, e.digest);
+		const ok = v !== null && v.settled.outcome === "succeeded" && v.settled.exitCode === 0;
+		if (!v || (!ok && (step.loop?.role !== "check" || !settledCheck?.(step, e.runId)))) continue;
+		const output = v.result?.state === "resolved" ? (v.result.value.output?.text ?? "") : "";
+		const stepId = step.id;
+		const runId = e.runId;
+		replayed.set(stepId, {
+			stepId,
+			assignmentId: runId,
+			terminalRunId: runId,
+			runDigest: v.settled.digest,
+			output,
+			succeeded: ok,
+			integrityValid: true,
+		});
+	}
+	return { replayed, resumedFrom: `${ref.ledger}/${ref.collective}` };
 }

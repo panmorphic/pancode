@@ -57,6 +57,8 @@ export interface ExecutionStepResult extends ExecutionHandoff {
 	boundaryViolated?: boolean;
 	/** A failed check that no repair edit can change, such as a changed test whose runner needs provisioning. */
 	unrepairable?: true;
+	/** Set when the scheduler itself canceled this step in flight. */
+	canceled?: true;
 	failureReason?: string;
 	/** A code step's command record: the run journal holding its `code_step.settled` and that record's report digest. */
 	commandRecord?: { journal: string; digest: string };
@@ -157,6 +159,8 @@ export interface ExecutionSchedulerAdapter {
 	forcePeerBoard?: boolean;
 	/** The fleet root the plan runs, and the root it resumes, which its collective names so either id finds it. */
 	fleetRoot?: { id: string; resumedFrom: string | null };
+	/** Prior collective or root this resumed plan continues when not owned by a fleet root. */
+	resumedFrom?: string;
 	preflight(step: ExecutionPlanAgentStep): ExecutionPlanAdmission;
 	reserve(plan: ExecutionPlan, admissions: ReadonlyArray<ExecutionPlanAdmission>): { ownerId: string };
 	run(
@@ -410,6 +414,7 @@ async function openPlanLedger(
 ): Promise<PlanLedger | string | undefined> {
 	const { ledgerId, ledgerOrigin, ledgerEnvelope, ledgerIsolation, forcePeerBoard, fleetRoot, initialStepWrites } =
 		adapter;
+	const resumedFrom = adapter.resumedFrom ?? fleetRoot?.resumedFrom ?? null;
 	const steps = plan.steps.filter((step) =>
 		step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id),
 	);
@@ -424,11 +429,11 @@ async function openPlanLedger(
 		...(ledgerEnvelope === undefined ? {} : { envelope: ledgerEnvelope }),
 		...(ledgerIsolation === undefined ? {} : { isolation: ledgerIsolation }),
 		...(fleetRoot === undefined ? {} : { root: fleetRoot.id }),
-		...(fleetRoot?.resumedFrom == null
+		...(resumedFrom === null
 			? {}
 			: {
 					resumes: {
-						root: fleetRoot.resumedFrom,
+						root: resumedFrom,
 						replayed: [...replayed].flatMap(([step, result]) =>
 							result.terminalRunId.length > 0 ? [{ step, run: result.terminalRunId }] : [],
 						),
@@ -459,7 +464,7 @@ async function openPlanLedger(
 				form: board ? "peers" : "serialized",
 				audience: "all",
 				carry: board || plan.edgePolicy === "sequential" ? "none" : "output",
-				failure: plan.edgePolicy === "pipeline" ? "halt-on-quality" : plan.onFailure,
+				failure: plan.edgePolicy === "pipeline" || plan.topology === "review" ? "halt-on-quality" : plan.onFailure,
 				settle: { kind: "all" },
 				workers: Math.max(1, plan.maxWorkers),
 			},
@@ -863,7 +868,12 @@ export async function executePlan(
 			const result = await handle.result;
 			if (!owned.canceled) return result;
 			canceledSteps.add(step.id);
-			return { ...result, succeeded: false, failureReason: result.failureReason ?? "execution plan cancelled this step" };
+			return {
+				...result,
+				succeeded: false,
+				canceled: true as const,
+				failureReason: result.failureReason ?? "execution plan cancelled this step",
+			};
 		} finally {
 			if (!synthetic) {
 				await adapter.drainMember?.(id);
@@ -926,12 +936,18 @@ export async function executePlan(
 		if (step.loop?.role === "repair") repairsRun.set(step.loop.loopId, (repairsRun.get(step.loop.loopId) ?? 0) + 1);
 		if (!canceledSteps.has(step.id)) await settleCheck(run, step, result);
 		else if (step.loop?.role === "check") attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
+		if (ledger !== undefined) {
+			const id = ledger.ledger;
+			await heldLedger(id)
+				?.flush()
+				.catch((e) => reportDispatchDiagnostic(`flush plan ledger ${id} after step ${step.id}`, e));
+		}
 		const loop = step.loop?.role === "check" ? loopOf(run, step) : null;
 		if (
 			loop &&
 			step.loop &&
-			step.loop.attempt >= loop.maxAttempts &&
 			!loopResolved(run, loop) &&
+			(step.loop.attempt >= loop.maxAttempts || results.get(step.id)?.unrepairable === true) &&
 			run.plan.onFailure === "stop"
 		)
 			cancelOwned();
