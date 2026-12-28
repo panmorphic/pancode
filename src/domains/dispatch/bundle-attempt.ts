@@ -3,14 +3,29 @@
 
 import { asDispatchAdmissionError } from "./admission-error.js";
 import { acquireAttemptLaunch, admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
-import { createAttemptFold } from "./attempt-fold.js";
+import {
+	createAttemptFold,
+	createAttemptMeters,
+	createAttemptSteering,
+	createNativeAttemptStream,
+} from "./attempt-fold.js";
 import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
 import { prepareAttemptWorker } from "./attempt-prepare.js";
 import { createAttemptReceiptDraft } from "./attempt-receipt.js";
 import { openAttemptRun } from "./attempt-run.js";
 import { startAttemptSettlement } from "./attempt-settle.js";
 import { spawnAttemptWorker } from "./attempt-spawn.js";
-import type { NativeAttemptState } from "./attempt-state.js";
+import type {
+	AdmittedAttempt,
+	DriverSpawned,
+	DriverSpawnedAttempt,
+	DriverStream,
+	LaunchedAttempt,
+	NativeAttemptState,
+	RunningAttempt,
+	SpawnedAttempt,
+} from "./attempt-state.js";
+import type { AcpDriverState } from "./bundle-acp.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
@@ -20,6 +35,30 @@ import type { RunResult } from "./types.js";
 import { type CheckoutRootLookup, createAsyncCheckoutRootLookup } from "./worktree/task-worktree.js";
 
 export function createNativeAttempt(rt: DispatchRuntime) {
+	const nativeDriver = {
+		async admit(attempt: Parameters<typeof admitAttemptRoute>[1]) {
+			const route = await admitAttemptRoute(rt, attempt);
+			return { admission: route.driverAdmission, state: route };
+		},
+		async spawn(attempt: LaunchedAttempt, state: Awaited<ReturnType<typeof admitAttemptRoute>>): Promise<DriverSpawned> {
+			const admitted: AdmittedAttempt = Object.assign(attempt, state);
+			const prepared = Object.assign(admitted, await prepareAttemptWorker(rt, admitted));
+			const spawned = Object.assign(prepared, await spawnAttemptWorker(rt, prepared));
+			return spawned.spawned;
+		},
+		stream(attempt: DriverSpawnedAttempt): DriverStream {
+			return createNativeAttemptStream(rt, attempt as SpawnedAttempt);
+		},
+		steer(attempt: DriverSpawnedAttempt, _state: unknown, text: string, sequence: number): boolean {
+			attempt.directives?.record(sequence, text);
+			if (!attempt.sendToWorker?.({ type: "steer", text, sequence })) {
+				attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");
+				return false;
+			}
+			return true;
+		},
+	};
+
 	async function admitDispatchAttempt(
 		req: DispatchRequest,
 		probeClaims: ProbeClaim[],
@@ -47,40 +86,43 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		} catch (error) {
 			throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
 		}
+		const isAcp = openedAttempt.req.delegationAgentId !== undefined;
+		const driver = isAcp ? rt.acp : nativeDriver;
 		// Seated before capacity admission, so a request that times out in the queue ends its attempt there.
 		attempt.ledgerSeat = await seatRequest(openedAttempt.req);
-		if (openedAttempt.req.delegationAgentId) {
+		let driverState: unknown;
+		const runningAttempt = await (async () => {
 			try {
-				let acpAdmitted: Awaited<ReturnType<typeof rt.acp.admit>>;
+				let admitted: { admission: Awaited<ReturnType<typeof driver.admit>>["admission"]; state: unknown };
 				let launched: Awaited<ReturnType<typeof acquireAttemptLaunch>>;
 				try {
-					acpAdmitted = await rt.acp.admit(openedAttempt);
-					launched = await acquireAttemptLaunch(rt, openedAttempt, acpAdmitted.driverAdmission);
+					admitted = await driver.admit(openedAttempt);
+					driverState = admitted.state;
+					launched = await acquireAttemptLaunch(rt, openedAttempt, admitted.admission);
 				} catch (error) {
 					throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
 				}
 				const launchedAttempt = Object.assign(openedAttempt, launched);
-				const delegated = await rt.acp.runAdmitted(launchedAttempt, acpAdmitted.acp);
-				return { ...delegated, effectiveRequest: launchedAttempt.req };
-			} catch (error) {
-				failAttemptSeat(attempt.ledgerSeat, error, preparation?.signal?.aborted);
-				throw error;
-			}
-		}
-		const runningAttempt = await (async () => {
-			try {
-				let admittedRoute: Awaited<ReturnType<typeof admitAttemptRoute>>;
-				let launched: Awaited<ReturnType<typeof acquireAttemptLaunch>>;
-				try {
-					admittedRoute = await admitAttemptRoute(rt, openedAttempt);
-					launched = await acquireAttemptLaunch(rt, openedAttempt, admittedRoute.driverAdmission);
-				} catch (error) {
-					throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
-				}
-				const admittedAttempt = Object.assign(openedAttempt, launched, admittedRoute);
-				const preparedAttempt = Object.assign(admittedAttempt, await prepareAttemptWorker(rt, admittedAttempt));
-				const spawnedAttempt = Object.assign(preparedAttempt, await spawnAttemptWorker(rt, preparedAttempt));
-				const foldingAttempt = Object.assign(spawnedAttempt, createAttemptFold(rt, spawnedAttempt));
+				const spawned = await driver.spawn(launchedAttempt, driverState as never);
+				if (!spawned.heldFollower) launchedAttempt.timing.workerSpawnedAt = new Date(rt.core.now()).toISOString();
+				attempt.toolTelemetryIngestionErrors = 0;
+				attempt.finishContractAssistantText = "";
+				attempt.finishContractAssistantTurnId = null;
+				attempt.outcomeCode = null;
+				attempt.runIdForPermissionAudit = null;
+				const meters = createAttemptMeters(spawned.outputCaptureOptions);
+				const spawnedAttempt: DriverSpawnedAttempt = Object.assign(
+					launchedAttempt,
+					{ spawned },
+					meters,
+					createAttemptSteering(
+						spawned.canSteer
+							? (text, sequence) => driver.steer(spawnedAttempt, driverState as never, text, sequence)
+							: undefined,
+					),
+				);
+				const stream = driver.stream(spawnedAttempt, driverState as never);
+				const foldingAttempt = Object.assign(spawnedAttempt, { stream }, createAttemptFold(rt, spawnedAttempt, stream));
 				return Object.assign(foldingAttempt, await openAttemptRun(rt, foldingAttempt));
 			} catch (error) {
 				attempt.prelaunched?.discard();
@@ -89,7 +131,14 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 				throw error;
 			}
 		})();
-		const finalizingAttempt = Object.assign(runningAttempt, createAttemptReceiptDraft(rt, runningAttempt));
+		if (isAcp) {
+			const settled = await rt.acp.settleRunning(runningAttempt, driverState as AcpDriverState);
+			return { ...settled, effectiveRequest: runningAttempt.req };
+		}
+		const finalizingAttempt = Object.assign(
+			runningAttempt as RunningAttempt,
+			createAttemptReceiptDraft(rt, runningAttempt as RunningAttempt),
+		);
 		return await startAttemptSettlement(rt, finalizingAttempt);
 	}
 

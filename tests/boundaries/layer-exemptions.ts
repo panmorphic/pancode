@@ -30,7 +30,7 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/dispatch -> src/domains/prompts", 1],
 		["src/domains/dispatch -> src/domains/providers", 17],
 		["src/domains/dispatch -> src/domains/quota", 10],
-		["src/domains/dispatch -> src/domains/safety", 27],
+		["src/domains/dispatch -> src/domains/safety", 26],
 		["src/domains/dispatch -> src/domains/scheduling", 3],
 		["src/domains/dispatch -> src/domains/session", 3],
 		["src/domains/dispatch -> src/domains/telemetry", 15],

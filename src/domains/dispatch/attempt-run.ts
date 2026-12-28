@@ -1,202 +1,124 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
-import { ToolNames } from "../../core/tool-names.js";
-import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
-import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
 import { activeRunStoppable, WORKING } from "./active-run-state.js";
 import { collectiveMemberTokenBudget } from "./attempt-admit.js";
-import { followSeat, joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledger.js";
-import type { FoldingAttempt } from "./attempt-state.js";
+import { joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledger.js";
+import type { DriverFoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import {
-	assignmentScopeFor,
-	attemptEventIdentity,
-	budgetExemptRoute,
-	fleetBoardFields,
-	LOCAL_RUN_HOST,
-	rootOriginFields,
-	routeMoveFields,
-	runProvenanceFields,
-} from "./bundle-support.js";
+import { assignmentScopeFor, rootOriginFields, routeMoveFields, runProvenanceFields } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
-import { connectionToolCapability } from "./connection-resolution.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { startDispatchEventPump } from "./event-pump.js";
 import { withAttemptRole } from "./execution-role.js";
-import { hostComponentRemedyEvent } from "./failure-classification.js";
 import { runLedgerProjection } from "./path-scope.js";
 import { publishedLineage } from "./run-finish.js";
-import { malformedWorkerStdoutLineCount } from "./run-outcome-detail.js";
 import type { RunEnvelope, RunResult } from "./types.js";
-import type { SpawnedWorker, SpawnedWorkerResult } from "./worker-spawn.js";
 
-/** Bounded per-session dedupe for repeated `thinking ... resolved to ...` route warnings across workers. */
-const announcedThinkingWarnings = new Set<string>();
-
-export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttempt) {
+export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFoldingAttempt) {
 	const { recordingJournal } = rt.core;
 	const { context } = rt;
-	let subscribeHeldBoard = attempt.subscribeHeldBoard;
 	const {
-		abort,
-		abortSubmit,
-		admitLedgerPost,
+		admission,
 		closeRunJournal,
-		endpoint,
-		foldWorkerEvent,
-		grantAttempt,
-		heartbeatAt,
-		heldFollower,
-		heldLedgerPosts,
-		holdPermission,
+		foldEvent,
 		hostRun,
-		inFlightCalls,
 		launch,
-		runRegistryRef,
-		lifecycle,
 		observer,
-		placed,
-		placement,
-		preparation,
 		req,
-		resolvePermission,
+		runRegistryRef,
+		settlement,
+		spawned,
 		steer,
+		stream,
 		timing,
 		tokenMeter,
-		worker,
-		workerDone,
-		workerEvents,
 	} = attempt;
 
-	// The worker is already live; any failure to establish its tracking row
+	// The worker or peer is already live; any failure to establish its tracking row
 	// must not leave an orphaned subprocess holding a concurrency slot.
 	let envelope!: RunEnvelope;
 	let runningRowPersisted: Promise<void> = Promise.resolve();
-
 	let identity!: ReturnType<typeof detectRunIdentity>;
+	const eventIdentity = {
+		agentId: req.agentId,
+		task: req.task,
+		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
+		requestOrigin: admission.requestOrigin,
+		connectionId: admission.connectionId,
+		wireModelId: admission.wireModelId,
+		runtimeId: admission.runtimeId,
+		runtimeKind: admission.runtimeKind,
+	};
 	try {
 		envelope = runRegistryRef.create({
-			projection: runLedgerProjection(req, lifecycle.pathScope, lifecycle.envelope.withheld),
+			projection: runLedgerProjection(req, admission.pathScope, admission.withheldPaths),
 			...(req.runIdHint !== undefined ? { id: req.runIdHint } : {}),
 			agentId: req.agentId,
 			executionRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
-			agentAudience: lifecycle.agentAudience,
-			requestOrigin: lifecycle.requestOrigin,
+			...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
+			requestOrigin: admission.requestOrigin,
 			...rootOriginFields(req),
 			task: req.task,
-			...(attempt.ledgerSeat === null
-				? {}
-				: {
-						ledgerLocator: {
-							ledger: attempt.ledgerSeat.ref.id,
-							collective: attempt.ledgerSeat.ref.collective,
-							member: attempt.ledgerSeat.member,
-						},
-					}),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
-			budget: lifecycle.budgetEnvelope,
-			connectionId: lifecycle.connection.connection.id,
-			wireModelId: lifecycle.connection.wireModelId,
-			runtimeId: lifecycle.connection.runtime.id,
-			runtimeKind: lifecycle.runtimeKind,
-			...(lifecycle.connection.routeWarning !== undefined ? { routeWarning: lifecycle.connection.routeWarning } : {}),
+			budget: admission.budgetEnvelope,
+			connectionId: admission.connectionId,
+			wireModelId: admission.wireModelId,
+			runtimeId: admission.runtimeId,
+			runtimeKind: admission.runtimeKind,
+			...(admission.routeWarning !== undefined ? { routeWarning: admission.routeWarning } : {}),
 			timing,
 			sessionId: req.ownerSessionId ?? null,
-			cwd: lifecycle.cwd,
-			sessionShellHash: lifecycle.sessionShellHash,
-			dynamicHash: lifecycle.dynamicHash,
-			promptSignature: lifecycle.promptSignature,
-			toolSignature: lifecycle.toolSignature,
+			cwd: admission.cwd,
+			sessionShellHash: admission.hashes.sessionShellHash,
+			dynamicHash: admission.hashes.dynamicHash,
+			promptSignature: admission.hashes.promptSignature,
+			toolSignature: admission.hashes.toolSignature,
 		});
 		if (req.record === true)
 			runRegistryRef.update(envelope.id, {
-				recording: recordingJournal.start(envelope.id, placement?.host ?? LOCAL_RUN_HOST),
+				recording: recordingJournal.start(envelope.id, admission.host),
 			});
 		attempt.runIdForPermissionAudit = envelope.id;
-		if (grantAttempt !== undefined)
-			rt.grants.grantRunFallbacks.set(envelope.id, attempt.spec.escalation?.fallback ?? "deny");
 		attempt.lineage = rt.control.lineageFor(req, envelope.id);
 		const queuedAs = rt.capacity.adoptLaunchLease(req, launch, attempt.lineage);
 		const seat = attempt.ledgerSeat;
-		if (seat !== null) {
-			const http = lifecycle.runtimeKind === "http";
-			const ledgerAdmitted =
-				seat.board &&
-				connectionToolCapability(lifecycle.connection) &&
-				lifecycle.envelope.tools.direct.includes(ToolNames.Ledger);
-			const capabilities = workerRuntimeCapabilities(lifecycle.connection.runtime, {
-				ledgerAdmitted,
-				steeringEnabled: rt.options?.workerSteering !== false,
-			});
+		const joined =
+			seat !== null &&
 			joinAttemptSeat(seat, {
 				agent: req.agentId,
-				role: lifecycle.runRole,
+				role: spawned.seatRole,
 				run: envelope.id,
 				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
-				host: placed.id,
-				route: { connection: lifecycle.connection.connection.id, model: lifecycle.connection.wireModelId },
-				capabilities,
-				...(req.candidateWorktree !== undefined || req.taskWorktree?.runId === envelope.id ? { worktree: true } : {}),
+				host: admission.host.id,
+				route: { connection: admission.connectionId, model: admission.wireModelId },
+				capabilities: spawned.seatCapabilities,
+				...(spawned.seatWorktree ? { worktree: true } : {}),
 			});
-			// The pager starts at cursor 0, so this worker's first pages are a
-			// snapshot of its view whatever its spawn timing was, then deltas. A
-			// held follower has no ledger channel until its worker exists, so that
-			// run subscribes when it starts. An entry carrying flow restrictions is
-			// visible only where this run's flow policy admits it and tracks taint.
-			const flowAdmits = (set: FlowRestrictionSet): boolean => {
-				if (set.restrictions.length === 0) return true;
-				if (attempt.spec.flowPolicy === undefined || !http) return false;
-				return (
-					flowTransferRefusal(
-						compileWorkerFlowPolicy(attempt.spec.flowPolicy),
-						set,
-						resolveModelDestination({
-							connectionId: lifecycle.connection.connection.id,
-							runtimeId: lifecycle.connection.runtime.id,
-							url: lifecycle.connection.connection.url,
-							model: lifecycle.connection.wireModelId,
-						}),
-					) === null
-				);
-			};
-			const subscribeBoard = (): (() => void) | null => {
-				const link = capabilities.readBoard ? (attempt.worker.ledger?.() ?? null) : null;
-				return link === null ? null : followSeat(seat, link, flowAdmits, capabilities.peerData);
-			};
-			if (heldFollower) {
-				subscribeHeldBoard = () => {
-					attempt.unsubscribeAgentLedger = subscribeBoard();
-				};
-			} else {
-				attempt.unsubscribeAgentLedger = subscribeBoard();
-			}
-			for (const post of heldLedgerPosts.splice(0)) void admitLedgerPost(post.proposal, post.flow).then(post.answer);
-		}
+		spawned.onRunOpened?.(envelope.id, joined ? seat : null);
 		identity = detectRunIdentity();
 		const ledgerLineage = publishedLineage(attempt.lineage, hostRun);
-		const announced = attempt.host.kind === "ssh" ? (worker.attestation?.() ?? null) : null;
+		const ledgerAgent = spawned.ledgerAgent(envelope.id);
 		runRegistryRef.update(envelope.id, {
-			agent: { instanceId: envelope.id, revisionHash: lifecycle.recipe?.revisionHash ?? null },
+			...(joined ? { ledgerLocator: { ledger: seat.ref.id, collective: seat.ref.collective, member: seat.member } } : {}),
+			...(ledgerAgent !== undefined ? { agent: ledgerAgent } : {}),
 			status: "running",
-			pid: worker.pid,
+			pid: spawned.pid,
 			lineage: ledgerLineage,
 			assignmentScope: assignmentScopeFor(req, ledgerLineage.depth),
 			identity,
 			host: attempt.host,
-			...(announced !== null ? { remotePid: announced.pid, remoteProcessGroupId: announced.processGroupId } : {}),
-			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
-			...runProvenanceFields(req, lifecycle),
-			...(heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(heartbeatAt) } : {}),
+			...spawned.extraLedgerFields,
+			...runProvenanceFields(req, admission.provenance),
+			...(spawned.heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(spawned.heartbeatAt) } : {}),
 		});
 		attempt.envelope = envelope;
 		observer?.onAdmitted({
 			runId: envelope.id,
-			pid: worker.pid,
-			runtimeKind: lifecycle.runtimeKind,
+			pid: spawned.pid,
+			runtimeKind: admission.runtimeKind,
 		});
 		// One durable write at start so sibling processes (pancode fleet status)
 		// can observe the running row; finalization persists the terminal state.
@@ -205,27 +127,25 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		// A failed write leaves the row dirty for the terminal persist (#428).
 		runningRowPersisted = rt.runs.persistLedgerInBackground(runRegistryRef, envelope.id);
 
-		// Fleet-visibility facts for the board: host placement, gate role,
-		// reroute lineage depth, and the model context window for the
-		// per-worker meter. All optional so consumers degrade to local/plain.
+		const runId = envelope.id;
 		const fleetIdentity = {
 			sessionId: req.ownerSessionId ?? null,
 			...rootOriginFields(req),
-			...fleetBoardFields(req, lifecycle, endpoint, placement),
+			budget: admission.budgetEnvelope,
+			...admission.fleetBoardExtras,
 		};
-		const runId = envelope.id;
-		const eventIdentity = attemptEventIdentity(runId, req, lifecycle);
 		const startedLineage = attempt.lineage;
 		const journalContext = attempt.runJournal?.context ?? rt.route.sinklessRunContext(runId, req.ownerSessionId);
-		const publishStarted = (live: SpawnedWorker): void => {
+		const publishStarted = (pid: number | null, processCommand?: string): void => {
 			context.bus.emit(
 				"run.started",
 				{
+					runId,
 					...eventIdentity,
-					pid: live.pid,
-					...(live.processCommand !== undefined ? { processCommand: live.processCommand } : {}),
+					pid,
+					...(processCommand !== undefined ? { processCommand } : {}),
 					...fleetIdentity,
-					...routeMoveFields(req, lifecycle.connection.connection.id, lifecycle.connection.wireModelId),
+					...routeMoveFields(req, admission.connectionId, admission.wireModelId),
 					assignmentId: startedLineage.rootRunId,
 					assignmentScope: assignmentScopeFor(req, startedLineage.depth),
 					attempt: startedLineage.attempt,
@@ -235,17 +155,18 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			);
 		};
 		// A held follower is admitted with its row, but run.started waits for its child process to be live.
-		if (req.lineage !== undefined || heldFollower) {
+		if (req.lineage !== undefined || spawned.heldFollower) {
 			context.bus.emit(
 				"run.enqueued",
 				{
+					runId,
 					...eventIdentity,
 					...fleetIdentity,
 				},
 				attempt.runJournal?.context,
 			);
 		}
-		if (heldFollower) {
+		if (spawned.heldFollower) {
 			attempt.onFollowerStarted = (started) => {
 				try {
 					// Replace only this process's own vouch: a row written after the start already names the
@@ -256,49 +177,29 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 						runRegistryRef.update(runId, { pid: started.pid, heartbeatAt: rt.heartbeat.heartbeatIso(started.heartbeatAt) });
 						void rt.runs.persistLedgerInBackground(runRegistryRef, runId);
 					}
-					subscribeHeldBoard?.();
-					publishStarted(started);
+					attempt.subscribeHeldBoard?.();
+					publishStarted(started.pid, started.processCommand);
 				} catch (error) {
 					// The worker is already live; its run settles through the worker as any other does.
 					reportDispatchDiagnostic("record a held follower's start", error);
 				}
 			};
 			if (attempt.followerWorker !== null) attempt.onFollowerStarted(attempt.followerWorker);
-		} else publishStarted(worker);
+		} else publishStarted(spawned.pid, spawned.processCommand);
 	} catch (error) {
 		// A capture started above would otherwise keep its manifest at "recording".
 		if (envelope !== undefined) recordingJournal.terminal(envelope.id, "failed");
-		abortSubmit();
 		try {
-			worker.abort();
-		} catch (abortError) {
-			reportDispatchDiagnostic("abort orphaned worker after ledger failure", abortError);
+			spawned.killOnSetupFailure();
+		} catch (killError) {
+			reportDispatchDiagnostic("stop orphaned worker after ledger failure", killError);
 		}
 		await closeRunJournal();
 		launch.fail();
 		throw error;
 	}
 
-	// Domain-owned ingestion starts here, whether or not any external
-	// consumer ever iterates the returned stream: meters, tool stats, finish
-	// contract state, permission audit events, and output capture fold in
-	// the pump; consumers get a bounded replay tee. Events the worker
-	// emitted before this point are still queued in the spawn channel.
-	const sessionKey = req.ownerSessionId ?? "default";
-	const rawWarnings = [
-		...(lifecycle.connection.routeWarning !== undefined ? [lifecycle.connection.routeWarning] : []),
-		...(lifecycle.connection.resolutionWarnings ?? []),
-	];
-	const routeWarnings = rawWarnings.filter((message) => {
-		if (!/^thinking\s+\S+\s+resolved to\s+/u.test(message)) return true;
-		const key = `${sessionKey}:${message}`;
-		if (announcedThinkingWarnings.has(key)) return false;
-		if (announcedThinkingWarnings.size >= 128) announcedThinkingWarnings.clear();
-		announcedThinkingWarnings.add(key);
-		return true;
-	});
 	const startedAt = envelope.startedAt;
-
 	const finalPromise = new Promise<RunResult>((res, rej) => {
 		attempt.resolveFinal = res;
 		attempt.rejectFinal = rej;
@@ -308,55 +209,41 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		runId: envelope.id,
 		req,
 		ledgerSeat: attempt.ledgerSeat,
-		abort: () => {
-			attempt.callsAtAbort ??= [...inFlightCalls.values()];
-			abortSubmit();
-			abort();
-		},
-		kill: () => {
-			abortSubmit();
-			abort();
-		},
+		abort: spawned.abort,
+		kill: spawned.kill,
 		...(steer ? { steer } : {}),
-		...(resolvePermission ? { resolvePermission } : {}),
-		...(holdPermission ? { holdPermission } : {}),
-		promise: workerDone.then(
-			() => {
-				abortSubmit();
-			},
-			() => {
-				abortSubmit();
-			},
+		...(spawned.resolvePermission ? { resolvePermission: spawned.resolvePermission } : {}),
+		...(spawned.holdPermission ? { holdPermission: spawned.holdPermission } : {}),
+		promise: spawned.done.then(
+			() => undefined,
+			() => undefined,
 		),
-		recipe: lifecycle.recipe,
-		permit: lifecycle.permit,
-		...(preparation?.detached ? { detached: true } : {}),
+		recipe: admission.recipe,
+		...(admission.permit ? { permit: admission.permit } : {}),
+		...(spawned.detached ? { detached: true } : {}),
 		startedAt,
 		timing,
-		connectionId: lifecycle.connection.connection.id,
-		wireModelId: lifecycle.connection.wireModelId,
-		runtimeId: lifecycle.connection.runtime.id,
-		runtimeKind: lifecycle.runtimeKind,
-		agentAudience: lifecycle.agentAudience,
-		requestOrigin: lifecycle.requestOrigin,
+		connectionId: admission.connectionId,
+		wireModelId: admission.wireModelId,
+		runtimeId: admission.runtimeId,
+		runtimeKind: admission.runtimeKind,
+		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
+		requestOrigin: admission.requestOrigin,
 		agentId: req.agentId,
 		task: req.task,
-		budget: lifecycle.budgetEnvelope,
-		cwd: lifecycle.cwd,
-		// Preserve null when no fleet host was placed so no-fleet retries never record fromHost:"local".
-		host: placement?.host !== undefined ? attempt.host : null,
+		budget: admission.budgetEnvelope,
+		cwd: admission.cwd,
+		host: spawned.activeHost,
 		state: WORKING,
-		stallTimeoutMs: null,
-		budgetExempt: budgetExemptRoute(lifecycle.connection.effectivePricing),
+		stallTimeoutMs: admission.stallTimeoutMs,
+		...(spawned.peerQuestionOpen ? { peerQuestionOpen: spawned.peerQuestionOpen } : {}),
+		budgetExempt: admission.budgetExempt,
 		lineage: attempt.lineage,
 		...(hostRun === undefined ? {} : { hostRun }),
-		heartbeatAt,
+		heartbeatAt: spawned.heartbeatAt,
 		heartbeatStatus: "alive",
-		...(worker.isDetached ? { isDetached: worker.isDetached } : {}),
-		// A worker refuses a command it cannot sandbox unless admission allowed it to run unconfined.
-		...(attempt.spec.sandbox !== undefined && attempt.spec.sandbox.unconfined !== true
-			? { shellConfined: true as const }
-			: {}),
+		...(spawned.isDetached ? { isDetached: spawned.isDetached } : {}),
+		...(spawned.shellConfined ? { shellConfined: true as const } : {}),
 		meter: tokenMeter,
 		finalPromise,
 	};
@@ -382,26 +269,19 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		rt.contract.contract.abort(envelope.id, { cause: "budget", detail: reason });
 	};
 
+	// Domain-owned ingestion starts here, whether or not any external consumer ever iterates the returned stream.
 	const eventPump = startDispatchEventPump(
-		workerEvents,
+		stream.events,
 		(raw) => {
-			foldWorkerEvent(raw);
+			foldEvent(raw);
 			enforceEnvelopeTokenShare();
 		},
 		{
-			...(routeWarnings.length > 0
-				? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
-				: {}),
-			onEvent: (workerEvent) => {
-				// A host worker words its missing-component remedy for its own machine.
-				const event =
-					placement?.host && placement.host.kind !== "local"
-						? hostComponentRemedyEvent(workerEvent, placement.host.id)
-						: workerEvent;
-				context.bus.emit("run.progressed", {
-					...attemptEventIdentity(envelope.id, req, lifecycle),
-					event,
-				});
+			...(stream.prelude && stream.prelude.length > 0 ? { prelude: stream.prelude } : {}),
+			onEvent: (rawEvent) => {
+				const event = stream.progress ? stream.progress(rawEvent) : rawEvent;
+				if (event === null) return;
+				context.bus.emit("run.progressed", { runId: envelope.id, ...eventIdentity, event });
 			},
 			onError: (error) => {
 				attempt.toolTelemetryIngestionErrors += 1;
@@ -410,19 +290,9 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		},
 	);
 
-	const toolTelemetryCoverageOf = (
-		ingestionErrors: number,
-		unfinishedCount: number,
-	): "complete" | "partial" | "unavailable" =>
-		lifecycle.runtimeKind === "subprocess"
-			? "unavailable"
-			: ingestionErrors > 0 || unfinishedCount > 0
-				? "partial"
-				: "complete";
-	const telemetryIngestionErrorsOf = (result: SpawnedWorkerResult): number =>
-		attempt.toolTelemetryIngestionErrors +
-		malformedWorkerStdoutLineCount(result) +
-		(result.evidenceIncomplete !== undefined ? 1 : 0);
+	// The worker or peer is live and its ledger row exists, so from here it can write and the batch barrier
+	// has to wait for it. Registered after the try/catch above, so a failed setup never marks the barrier live.
+	settlement?.live(envelope.id);
 	attempt.envelope = envelope;
 	attempt.runningRowPersisted = runningRowPersisted;
 	attempt.identity = identity;
@@ -432,7 +302,5 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		finalPromise,
 		activeRun,
 		enforceEnvelopeTokenShare,
-		toolTelemetryCoverageOf,
-		telemetryIngestionErrorsOf,
 	};
 }

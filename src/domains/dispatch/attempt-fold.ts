@@ -18,10 +18,11 @@ import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { WORKER_REFUSAL_LIMIT_PREFIX } from "../../lib/worker-wire/spec-contract.js";
 import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv, resolveVerifyJudgment } from "../safety/index.js";
 import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
-import type { SpawnedAttempt } from "./attempt-state.js";
+import type { DriverSpawnedAttempt, DriverStream, SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createWorkerOutputCapture } from "./event-pump.js";
+import { hostComponentRemedyEvent } from "./failure-classification.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";
 import type { createRunCallUsage } from "./run-call-usage.js";
 import { compactDiagnosticText, MAX_WORKER_OUTCOME_DETAIL_BYTES } from "./run-outcome-detail.js";
@@ -263,7 +264,7 @@ export function createAttemptSteering(send: ((text: string, sequence: number) =>
 }
 
 /** Shared event ingestion before driver-specific folding: telemetry, output capture, steer ack, tool starts/completions, model calls. */
-export function foldSharedAttemptEvent(
+function foldSharedAttemptEvent(
 	rt: DispatchRuntime,
 	state: {
 		runJournal: RunTelemetryJournal | undefined;
@@ -300,7 +301,15 @@ export function foldSharedAttemptEvent(
 	driverFold(raw);
 }
 
-export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) {
+/** Bounded per-session dedupe for repeated `thinking ... resolved to ...` route warnings across workers. */
+const announcedThinkingWarnings = new Set<string>();
+
+export function createAttemptFold(rt: DispatchRuntime, attempt: DriverSpawnedAttempt, stream: DriverStream) {
+	const foldEvent = (raw: unknown): void => foldSharedAttemptEvent(rt, attempt, raw, stream.fold);
+	return { foldEvent };
+}
+
+export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedAttempt): DriverStream {
 	const { context } = rt;
 	const {
 		acceptsOutcomeCodeEvents,
@@ -316,6 +325,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		outputLimitCalls,
 		pendingCapabilities,
 		permissionRequestedAttempts,
+		placement,
 		prefixLeader,
 		reachedTool,
 		req,
@@ -328,8 +338,10 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
 		upstreamResponses,
+		workerEvents,
 	} = attempt;
 	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
+	attempt.workerFacts = workerFacts;
 
 	const foldNativeDriverEvent = (raw: unknown): void => {
 		if (
@@ -723,6 +735,27 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			);
 		}
 	};
-	const foldWorkerEvent = (raw: unknown): void => foldSharedAttemptEvent(rt, attempt, raw, foldNativeDriverEvent);
-	return { foldWorkerEvent, workerFacts };
+	const sessionKey = req.ownerSessionId ?? "default";
+	const rawWarnings = [
+		...(lifecycle.connection.routeWarning !== undefined ? [lifecycle.connection.routeWarning] : []),
+		...(lifecycle.connection.resolutionWarnings ?? []),
+	];
+	const routeWarnings = rawWarnings.filter((message) => {
+		if (!/^thinking\s+\S+\s+resolved to\s+/u.test(message)) return true;
+		const key = `${sessionKey}:${message}`;
+		if (announcedThinkingWarnings.has(key)) return false;
+		if (announcedThinkingWarnings.size >= 128) announcedThinkingWarnings.clear();
+		announcedThinkingWarnings.add(key);
+		return true;
+	});
+	const remoteHostId = placement?.host && placement.host.kind !== "local" ? placement.host.id : null;
+	return {
+		events: workerEvents,
+		...(routeWarnings.length > 0
+			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
+			: {}),
+		fold: foldNativeDriverEvent,
+		// A host worker words its missing-component remedy for its own machine.
+		...(remoteHostId !== null ? { progress: (ev: unknown) => hostComponentRemedyEvent(ev, remoteHostId) } : {}),
+	};
 }

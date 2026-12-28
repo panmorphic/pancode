@@ -27,6 +27,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	admissionMaxOutputTokens,
 	attemptEventIdentity,
+	budgetExemptRoute,
 	conservativeRouteAdmissionEstimateUsd,
 	fleetBoardFields,
 } from "./bundle-support.js";
@@ -318,6 +319,7 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 	const { context } = rt;
 	const req = admission.req;
 	attempt.req = req;
+	attempt.host = admission.host;
 	attempt.routeResolution = admission.routeResolution;
 	rt.route.recordRouteResolution(req, admission.routeResolution);
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
@@ -699,14 +701,54 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		const notice = `extension tool hooks of ${hookExtensionIds(unhooked)} do not run for ${lifecycle.connection.runtime.id} workers; their tool calls are unhooked`;
 		if (firstNotice(`unhooked\0${notice}`)) options?.workerHooks?.notify?.(notice);
 	}
+	const { budget: _boardBudget, ...fleetBoardExtras } = fleetBoardFields(req, lifecycle, endpoint, placement);
 	const driverAdmission: DriverAdmission = {
 		req,
 		routeResolution,
+		connectionId: lifecycle.connection.connection.id,
+		wireModelId: lifecycle.connection.wireModelId,
+		runtimeId: lifecycle.connection.runtime.id,
+		runtimeKind: lifecycle.runtimeKind,
+		requestOrigin: lifecycle.requestOrigin,
+		agentAudience: lifecycle.agentAudience,
+		routeFrom: lifecycle.connection.routeFrom,
+		routeSkipped: lifecycle.connection.routeSkipped,
+		...(lifecycle.connection.routeWarning !== undefined ? { routeWarning: lifecycle.connection.routeWarning } : {}),
+		...(lifecycle.connection.resolutionWarnings !== undefined
+			? { resolutionWarnings: lifecycle.connection.resolutionWarnings }
+			: {}),
+		cwd: lifecycle.cwd,
 		readOnly: lifecycle.readOnly,
+		budgetEnvelope: lifecycle.budgetEnvelope,
+		answerBudgetBytes: lifecycle.answerBudgetBytes,
+		pathScope: lifecycle.pathScope,
+		withheldPaths: lifecycle.envelope.withheld,
+		hashes: {
+			compiledPromptHash: lifecycle.compiledPromptHash,
+			staticCompositionHash: lifecycle.staticCompositionHash,
+			sessionShellHash: lifecycle.sessionShellHash,
+			dynamicHash: lifecycle.dynamicHash,
+			promptSignature: lifecycle.promptSignature,
+			toolSignature: lifecycle.toolSignature,
+		},
+		provenance: {
+			pipeline: lifecycle.pipeline,
+			briefing: lifecycle.briefing,
+			personaOverride: lifecycle.personaOverride,
+			decisionRefs: lifecycle.decisionRefs,
+			projectContext: lifecycle.projectContext,
+			rulesApplied: lifecycle.rulesApplied,
+			operatorProfileApplied: lifecycle.operatorProfileApplied,
+		},
+		recipe: lifecycle.recipe,
+		permit: lifecycle.permit,
 		host: placed,
 		launchHost: placement?.host ?? null,
 		launchEndpoint: endpoint,
 		queuedIdentity,
+		fleetBoardExtras,
+		budgetExempt: budgetExemptRoute(lifecycle.connection.effectivePricing),
+		stallTimeoutMs: null,
 		beforeQueueGrant: async () => {
 			// The runs this attempt queued behind may have spent what was left under the ceiling.
 			await rt.budget.assertCeilingAdmitsRoute(

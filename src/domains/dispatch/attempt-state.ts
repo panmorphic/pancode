@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import type { detectRunIdentity } from "../../core/run-identity.js";
+import type { RunAgent } from "../../core/telemetry/run-schemas.js";
+import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 import type { WorkerHookResultFrame } from "../../lib/worker-wire/protocol.js";
 import type { DirectiveRecorder } from "../agentives/index.js";
+import type { AgentRecipe } from "../agents/recipe.js";
+import type { AgentAudience } from "../agents/spec.js";
 import type { FlowRestrictionSet } from "../safety/information-flow.js";
+import type { WorkerPermit } from "../safety/worker-permit.js";
 import type { TelemetrySessionLease } from "../telemetry/session-journals.js";
 import type { acquireAttemptLaunch, admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
-import type { createAttemptFold } from "./attempt-fold.js";
+import type { createAttemptFold, createAttemptMeters, createAttemptSteering } from "./attempt-fold.js";
 import type { gradeAttemptResult } from "./attempt-grade.js";
 import type { landAttemptWorktree } from "./attempt-land.js";
 import type { AttemptLedgerSeat } from "./attempt-ledger.js";
@@ -18,7 +24,7 @@ import type { spawnAttemptWorker } from "./attempt-spawn.js";
 import type { verifyAttemptOnHost } from "./attempt-verify.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import type { ProbeClaim } from "./bundle-types.js";
+import type { ActiveRun, ProbeClaim } from "./bundle-types.js";
 import type { CheckoutSnapshot } from "./checkout-changes.js";
 import type {
 	DispatchAdmissionObserver,
@@ -27,23 +33,34 @@ import type {
 	DispatchRequest,
 } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
+import type { createWorkerOutputCapture } from "./event-pump.js";
+import type { ExecutionRole } from "./execution-role.js";
 import type { FleetChangeImport, FleetChangeReturn } from "./fleet-change-return.js";
 import type { GradeVerdict } from "./grading.js";
+import type { HeartbeatStamp } from "./heartbeat.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
+import type { DispatchPathScope, runLedgerProjection } from "./path-scope.js";
 import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RunTelemetryJournal } from "./run-telemetry.js";
 import type { InFlightCall } from "./tool-stats.js";
 import type {
+	DispatchRequestOrigin,
+	RunBriefingProvenance,
 	RunEnvelope,
 	RunHostIdentity,
+	RunKind,
 	RunLineage,
 	RunOutcome,
 	RunOutcomeCode,
+	RunPersonaOverride,
+	RunPipelineProvenance,
+	RunProjectContextProvenance,
 	RunResult,
 	RunResultContractFact,
 	RunResultDraft,
 } from "./types.js";
+import type { createWorkerFactFold } from "./worker-event-fold.js";
 import type { PrelaunchedWorker, SpawnedWorker, WorkerSpec } from "./worker-spawn.js";
 import type { CheckoutRootLookup } from "./worktree/task-worktree.js";
 import type { TaskWorktreeOverlay } from "./worktree/task-worktree-overlay.js";
@@ -112,6 +129,7 @@ export interface NativeAttemptState {
 	trustedFlow: FlowRestrictionSet | null;
 	reportedUntrustedOutcome: boolean;
 	workerPolicyPermissionCounter: number;
+	workerFacts: ReturnType<typeof createWorkerFactFold>;
 	envelope: RunEnvelope;
 	runningRowPersisted: Promise<void>;
 	lineage: RunLineage;
@@ -127,25 +145,114 @@ export interface NativeAttemptState {
 export interface DriverAdmission {
 	req: DispatchRequest;
 	routeResolution: RouteResolutionSummary;
+	connectionId: string;
+	wireModelId: string;
+	runtimeId: string;
+	runtimeKind: RunKind;
+	requestOrigin: DispatchRequestOrigin;
+	agentAudience?: AgentAudience;
+	routeFrom?: string;
+	routeSkipped: ReadonlyArray<{ target: string; reason: string }>;
+	routeWarning?: string;
+	resolutionWarnings?: ReadonlyArray<string>;
+	cwd: string;
 	readOnly: boolean;
+	budgetEnvelope: RunToolBudgetEnvelope;
+	answerBudgetBytes: number;
+	pathScope: DispatchPathScope;
+	withheldPaths?: Parameters<typeof runLedgerProjection>[2];
+	hashes: {
+		compiledPromptHash: string | null;
+		staticCompositionHash: string | null;
+		sessionShellHash: string | null;
+		dynamicHash: string | null;
+		promptSignature: string | null;
+		toolSignature: string | null;
+	};
+	provenance: {
+		pipeline: RunPipelineProvenance | null;
+		briefing: RunBriefingProvenance | null;
+		personaOverride: RunPersonaOverride | null;
+		decisionRefs: ReadonlyArray<string> | null;
+		projectContext: RunProjectContextProvenance;
+		rulesApplied: string[];
+		operatorProfileApplied: boolean;
+	};
+	recipe: AgentRecipe | null;
+	permit?: WorkerPermit;
 	host: RunHostIdentity;
 	launchHost: RunHostIdentity | null;
 	launchEndpoint: Parameters<DispatchRuntime["capacity"]["acquireDispatchLaunch"]>[4];
 	queuedIdentity: Parameters<DispatchRuntime["capacity"]["acquireDispatchLaunch"]>[1];
+	fleetBoardExtras?: Record<string, unknown>;
+	budgetExempt: boolean;
+	stallTimeoutMs: number | null;
 	beforeQueueGrant?: () => Promise<void>;
+}
+
+/** Live handle returned by `driver.spawn` for the shared run-opening and settlement pipeline. */
+export interface DriverSpawned {
+	pid: number | null;
+	processCommand?: string;
+	done: Promise<unknown>;
+	abort(): void;
+	kill(): void;
+	killOnSetupFailure(): void;
+	heartbeatAt: HeartbeatStamp;
+	canSteer: boolean;
+	peerQuestionOpen?: () => boolean;
+	heldFollower: boolean;
+	detached?: boolean;
+	isDetached?: () => boolean;
+	shellConfined?: true;
+	activeHost: RunHostIdentity | null;
+	seatRole: ExecutionRole;
+	seatCapabilities: BodyOf<"member.join">["capabilities"];
+	seatWorktree?: boolean;
+	ledgerAgent(runId: string): RunAgent | undefined;
+	extraLedgerFields?: Partial<RunEnvelope>;
+	onRunOpened?(runId: string, seat: AttemptLedgerSeat | null): void;
+	resolvePermission?: ActiveRun["resolvePermission"];
+	holdPermission?: ActiveRun["holdPermission"];
+	outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0];
+}
+
+/** Event stream and driver-specific fold/progress hooks returned by `driver.stream`. */
+export interface DriverStream {
+	events: AsyncIterable<unknown>;
+	prelude?: ReadonlyArray<unknown>;
+	fold(raw: unknown): void;
+	/** Transform an event before `run.progressed`, or return `null` to omit it. */
+	progress?(event: unknown): unknown | null;
 }
 
 export type OpenedAttempt = NativeAttemptState & ReturnType<typeof openAttemptAdmission>;
 
 export type LaunchedAttempt = OpenedAttempt & Awaited<ReturnType<typeof acquireAttemptLaunch>>;
 
+export type DriverSpawnedAttempt = LaunchedAttempt & {
+	spawned: DriverSpawned;
+} & ReturnType<typeof createAttemptMeters> &
+	ReturnType<typeof createAttemptSteering>;
+
+export type DriverFoldingAttempt = DriverSpawnedAttempt & {
+	stream: DriverStream;
+} & ReturnType<typeof createAttemptFold>;
+
+export type DriverRunningAttempt = DriverFoldingAttempt & Awaited<ReturnType<typeof openAttemptRun>>;
+
 export type AdmittedAttempt = LaunchedAttempt & Awaited<ReturnType<typeof admitAttemptRoute>>;
 
 export type PreparedAttempt = AdmittedAttempt & Awaited<ReturnType<typeof prepareAttemptWorker>>;
 
-export type SpawnedAttempt = PreparedAttempt & Awaited<ReturnType<typeof spawnAttemptWorker>>;
+export type SpawnedAttempt = PreparedAttempt &
+	Awaited<ReturnType<typeof spawnAttemptWorker>> &
+	ReturnType<typeof createAttemptMeters> &
+	ReturnType<typeof createAttemptSteering>;
 
-export type FoldingAttempt = SpawnedAttempt & ReturnType<typeof createAttemptFold>;
+export type FoldingAttempt = SpawnedAttempt & {
+	stream: DriverStream;
+} & ReturnType<typeof createAttemptFold>;
 
 export type RunningAttempt = FoldingAttempt & Awaited<ReturnType<typeof openAttemptRun>>;
 

@@ -22,6 +22,7 @@ import {
 } from "./run-findings.js";
 import { type FinalizingRun, publishedLineage } from "./run-finish.js";
 import {
+	malformedWorkerStdoutLineCount,
 	mergeRouteWarningDetail,
 	mergeWorkerDiagnosticDetail,
 	mergeWorkerDiagnosticFailure,
@@ -72,16 +73,27 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		req,
 		runEffects,
 		safetyDecisionCounts,
-		settlement,
 		skillActivations,
 		startedAt,
-		telemetryIngestionErrorsOf,
 		tokenMeter,
 		toolStats,
-		toolTelemetryCoverageOf,
 		upstreamResponses,
 		workerFacts,
 	} = attempt;
+
+	const toolTelemetryCoverageOf = (
+		ingestionErrors: number,
+		unfinishedCount: number,
+	): "complete" | "partial" | "unavailable" =>
+		lifecycle.runtimeKind === "subprocess"
+			? "unavailable"
+			: ingestionErrors > 0 || unfinishedCount > 0
+				? "partial"
+				: "complete";
+	const telemetryIngestionErrorsOf = (result: SpawnedWorkerResult): number =>
+		attempt.toolTelemetryIngestionErrors +
+		malformedWorkerStdoutLineCount(result) +
+		(result.evidenceIncomplete !== undefined ? 1 : 0);
 
 	// The merge gate and the sealed receipt must agree about freshness and independent validation.
 	const workerVerification = (baselineFailures?: ReadonlyMap<string, string>) => {
@@ -298,12 +310,11 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		hostRun,
 	};
 
-	// The worker is spawned and its ledger row exists, so from here it can
-	// write and the batch barrier has to wait for it. Registered after
-	// openAttemptRun's try/catch, which aborts the worker and releases the
-	// lease on failure, so a run that never reaches the barrier is never made live.
-	// Paired with the abandon in dispatch(), which fires the moment
-	// finalPromise settles.
-	settlement?.live(envelope.id);
-	return { buildReceiptDraft, finalizing, workerVerification };
+	return {
+		buildReceiptDraft,
+		finalizing,
+		workerVerification,
+		toolTelemetryCoverageOf,
+		telemetryIngestionErrorsOf,
+	};
 }

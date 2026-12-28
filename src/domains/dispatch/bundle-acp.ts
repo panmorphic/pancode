@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { AcpDelegationRunHandle, AcpPeerQuestion } from "../../acp/adapter.js";
+import { type AcpDelegationRunHandle, type AcpPeerQuestion, acpDelegationCapabilities } from "../../acp/adapter.js";
 import { claudeAuthEnvironment, withClaudeCredential } from "../../core/claude-environment.js";
 import { resolveToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import { requirePricedRefusal } from "../../core/run-overrides.js";
@@ -9,16 +9,23 @@ import { emitApproval } from "../../core/telemetry/approvals.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { isBuiltinClaudeAcp, resolveClaudeLaunchCredential } from "../providers/auth/index.js";
-import { openAcpRun } from "./acp-attempt-run.js";
 import { settleAcpRun } from "./acp-attempt-settle.js";
-import type { AcpDelegationState, AdmittedDelegation } from "./acp-attempt-state.js";
+import type { RunningDelegation } from "./acp-attempt-state.js";
 import { resolveAcpContinuation } from "./acp-continuation.js";
 import { resolveAcpDelegationLifecycle } from "./acp-delegation-lifecycle.js";
 import { DispatchAdmissionError } from "./admission-error.js";
-import { createAttemptMeters, createAttemptSteering, foldSharedAttemptEvent } from "./attempt-fold.js";
-import type { DriverAdmission, LaunchedAttempt, OpenedAttempt } from "./attempt-state.js";
+import type {
+	DriverAdmission,
+	DriverRunningAttempt,
+	DriverSpawned,
+	DriverSpawnedAttempt,
+	DriverStream,
+	LaunchedAttempt,
+	OpenedAttempt,
+} from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
+	DEFAULT_ACP_STALL_TIMEOUT_MS,
 	LOCAL_RUN_HOST,
 	operatorContainedYolo,
 	PEER_QUESTION_SCREEN_RETRY_MS,
@@ -27,7 +34,8 @@ import {
 } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { workerOutputCaptureBytes } from "./event-pump.js";
-import { dispatchResultContract } from "./execution-role.js";
+import { dispatchResultContract, withAttemptRole } from "./execution-role.js";
+import { sealedAnswerBudgetBytes } from "./handback.js";
 import { assertAcpWorkerIsolationAdmitted } from "./model-route-binding.js";
 import { parseRouteOriginString, type RouteResolutionSummary } from "./route-decision.js";
 import { recordToolFinish } from "./tool-stats.js";
@@ -35,11 +43,16 @@ import type { RunResult } from "./types.js";
 import { appendDispatchFinishContractEntry, foldAssistantCall, foldToolDecision } from "./worker-event-fold.js";
 import { workerToolCallHardCap } from "./worker-spec.js";
 
-export type AcpAdmittedPayload = Awaited<ReturnType<ReturnType<typeof createAcpDelegation>["admit"]>>["acp"];
-export type AcpSpawnedPayload = Awaited<ReturnType<ReturnType<typeof createAcpDelegation>["spawn"]>>;
+export interface AcpDriverState {
+	lifecycle: ReturnType<typeof resolveAcpDelegationLifecycle>;
+	continuation: ReturnType<typeof resolveAcpContinuation> | null;
+	askPeerQuestion: (question: AcpPeerQuestion, signal: AbortSignal) => Promise<string | null>;
+	peerQuestions: { open: number };
+	acp?: AcpDelegationRunHandle;
+}
 
 export function createAcpDelegation(rt: DispatchRuntime) {
-	async function admit(attempt: OpenedAttempt) {
+	async function admit(attempt: OpenedAttempt): Promise<{ admission: DriverAdmission; state: AcpDriverState }> {
 		const { agents, assertConnectionNotCoolingDown, getEffectiveSettings, projectContext, safety, withLiveAutonomy } =
 			rt.core;
 		const { options } = rt;
@@ -183,46 +196,57 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 			}
 		};
 
-		const driverAdmission: DriverAdmission = {
+		const admission: DriverAdmission = {
 			req,
 			routeResolution,
+			connectionId,
+			wireModelId,
+			runtimeId,
+			runtimeKind: "acp-delegation",
+			requestOrigin: lifecycle.requestOrigin,
+			...(req.routeFrom !== undefined ? { routeFrom: req.routeFrom } : {}),
+			routeSkipped: req.routeSkipped ?? [],
+			cwd: lifecycle.cwd,
 			readOnly: lifecycle.readOnly,
+			budgetEnvelope,
+			answerBudgetBytes: sealedAnswerBudgetBytes(req.answerBudgetBytes),
+			pathScope: lifecycle.pathScope,
+			hashes: {
+				compiledPromptHash: lifecycle.compiledPromptHash,
+				staticCompositionHash: lifecycle.staticCompositionHash,
+				sessionShellHash: lifecycle.sessionShellHash,
+				dynamicHash: lifecycle.dynamicHash,
+				promptSignature: lifecycle.promptSignature,
+				toolSignature: lifecycle.toolSignature,
+			},
+			provenance: {
+				pipeline: lifecycle.pipeline,
+				briefing: lifecycle.briefing,
+				personaOverride: lifecycle.personaOverride,
+				decisionRefs: lifecycle.decisionRefs,
+				projectContext: lifecycle.projectContext,
+				rulesApplied: lifecycle.rulesApplied,
+				operatorProfileApplied: lifecycle.operatorProfileApplied,
+			},
+			recipe: null,
 			host: LOCAL_RUN_HOST,
 			launchHost: null,
 			launchEndpoint: null,
 			queuedIdentity,
+			budgetExempt: true,
+			stallTimeoutMs: lifecycle.agentConfig.stallTimeoutMs ?? DEFAULT_ACP_STALL_TIMEOUT_MS,
 		};
 		return {
-			driverAdmission,
-			acp: {
-				lifecycle,
-				budgetEnvelope,
-				continuation,
-				connectionId,
-				runtimeId,
-				wireModelId,
-				askPeerQuestion,
-				peerQuestions,
-			},
+			admission,
+			state: { lifecycle, continuation, askPeerQuestion, peerQuestions },
 		};
 	}
 
-	async function spawn(delegation: AdmittedDelegation, signal?: AbortSignal) {
+	async function spawn(attempt: LaunchedAttempt, state: AcpDriverState): Promise<DriverSpawned> {
 		const { agents, monotonicNow, now, safety, startAcpRun } = rt.core;
-		const { context } = rt;
-		const {
-			askPeerQuestion,
-			closeRunJournal,
-			connectionId,
-			continuation,
-			launch,
-			lifecycle,
-			req,
-			runtimeId,
-			telemetryContext,
-			timing,
-			wireModelId,
-		} = delegation;
+		const { admission, closeRunJournal, launch, preparation, req, telemetryContext } = attempt;
+		const { askPeerQuestion, continuation, lifecycle, peerQuestions } = state;
+		const signal = preparation?.signal;
 		let acp: AcpDelegationRunHandle;
 		try {
 			let environment: Record<string, string> | undefined;
@@ -241,10 +265,10 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 							telemetry: {
 								context: telemetryContext,
 								connection: {
-									connectionId,
-									runtimeId,
+									connectionId: admission.connectionId,
+									runtimeId: admission.runtimeId,
 									api: "acp",
-									requestedModel: req.model ?? wireModelId,
+									requestedModel: req.model ?? admission.wireModelId,
 									reportedModel: { kind: "unknown" as const, reason: "not-observed" as const },
 								},
 							},
@@ -271,169 +295,171 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 			launch.fail();
 			throw error;
 		}
-		timing.workerSpawnedAt = new Date(now()).toISOString();
-
-		const meters = createAttemptMeters({
-			maxBytes: workerOutputCaptureBytes(dispatchResultContract(req, req.agentId ? agents.getSpec(req.agentId) : null)),
-		});
-		const peerSteer = acp.steer;
-		const steering = createAttemptSteering(peerSteer ? (text) => peerSteer(text) : undefined);
-		delegation.toolTelemetryIngestionErrors = 0;
-		delegation.finishContractAssistantText = "";
-		delegation.finishContractAssistantTurnId = null;
-		delegation.outcomeCode = null;
-		delegation.runIdForPermissionAudit = null;
-		let reportedSpoofedOutcome = false;
-
-		const foldAcpDriverEvent = (raw: unknown): void => {
-			const event = raw as {
-				type?: string;
-				message?: {
-					role?: string;
-					usage?: unknown;
-					failure?: unknown;
-					model?: unknown;
-					responseModelIdObservation?: unknown;
-					responseModel?: unknown;
-					responseId?: unknown;
-					stopReason?: unknown;
-					errorMessage?: unknown;
-				};
-				payload?: {
-					tool?: string;
-					posture?: string;
-					durationMs?: number;
-					outcome?: "ok" | "error" | "blocked";
-					decision?: "allowed" | "blocked" | "permission_requested";
-					actionClass?: string;
-					ruleId?: string;
-					reasonCode?: string;
-					policySource?: string;
-					reason?: string;
-					requestId?: string;
-				};
-			};
-			// ACP is an external protocol peer, never an authority for PanCode's deterministic terminal taxonomy.
-			if (event.type === "pancode_run_outcome" && !reportedSpoofedOutcome) {
-				reportedSpoofedOutcome = true;
-				reportDispatchDiagnostic("ACP outcome event", new Error("ignored untrusted pancode_run_outcome assertion"));
-			}
-			if (isRecord(event)) {
-				const finishEntry = appendDispatchFinishContractEntry(meters.finishContractEntries, event);
-				if (finishEntry !== null) {
-					delegation.finishContractAssistantText = finishEntry.assistantText;
-					delegation.finishContractAssistantTurnId = finishEntry.assistantTurnId;
-				}
-			}
-			if (event.type === "message_end" && event.message?.role === "assistant") {
-				const errorMessage = foldAssistantCall(event.message, meters.tokenMeter, meters.upstreamResponses, null);
-				if (errorMessage !== null) delegation.failureMessage = errorMessage;
-			}
-			if (event.type === "pancode_permission_resolved" && event.payload && typeof event.payload.tool === "string") {
-				const requestId =
-					typeof event.payload.requestId === "string" ? event.payload.requestId : `delegation-permission-${Date.now()}`;
-				const origin =
-					delegation.runIdForPermissionAudit !== null
-						? `delegation:${delegation.runIdForPermissionAudit}`
-						: "delegation:unknown";
-				const actionClass = typeof event.payload.actionClass === "string" ? event.payload.actionClass : "unknown";
-				const reason =
-					typeof event.payload.reason === "string" ? event.payload.reason : `${event.payload.tool} requires approval`;
-				emitApproval(context.bus, "approval.requested", {
-					tool: event.payload.tool,
-					actionClass,
-					requestId,
-					...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
-					origin,
-					...(delegation.runIdForPermissionAudit !== null ? { requestedBy: delegation.runIdForPermissionAudit } : {}),
-					rejection: { short: reason, detail: reason, hints: [] },
-				});
-				emitApproval(context.bus, "approval.resolved", {
-					status: "denied",
-					tool: event.payload.tool,
-					requestId,
-					...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
-					origin,
-					decidedBy: "policy:no-operator",
-					actionClass,
-					reason,
-					...(delegation.runIdForPermissionAudit !== null ? { requestedBy: delegation.runIdForPermissionAudit } : {}),
-				});
-			}
-			if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-				recordToolFinish(meters.toolStats, event.payload);
-				foldToolDecision(
-					event.payload,
-					event.payload.tool,
-					meters.safetyDecisionCounts,
-					meters.blockedAttempts,
-					meters.guardBlockedAttempts,
-					meters.permissionRequestedAttempts,
-				);
-			}
-		};
-
-		const foldAcpEvent = (raw: unknown): void =>
-			foldSharedAttemptEvent(
-				rt,
-				{
-					runJournal: delegation.runJournal,
-					callUsage: delegation.callUsage,
-					tokenMeter: meters.tokenMeter,
-					outputCapture: meters.outputCapture,
-					acknowledgeSteer: steering.acknowledgeSteer,
-					inFlightTools: meters.inFlightTools,
-					upstreamResponses: meters.upstreamResponses,
-				},
-				raw,
-				foldAcpDriverEvent,
-			);
-
-		delegation.acp = acp;
+		state.acp = acp;
 		return {
-			...meters,
-			...steering,
-			foldAcpEvent,
+			pid: acp.pid,
+			processCommand: JSON.stringify([lifecycle.agentConfig.command, ...(lifecycle.agentConfig.args ?? [])]),
+			done: acp.promise,
+			abort: acp.abort,
+			kill: acp.kill,
+			killOnSetupFailure: acp.kill,
+			heartbeatAt: acp.heartbeatAt,
+			canSteer: acp.steer !== undefined,
+			peerQuestionOpen: () => peerQuestions.open > 0,
+			heldFollower: false,
+			activeHost: null,
+			seatRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
+			seatCapabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
+			// A reopened peer session still holds the prompt its first run sent, so the agent and its revision are that run's.
+			ledgerAgent: (runId) =>
+				continuation?.kind === "reopen"
+					? continuation.agent
+					: { instanceId: runId, revisionHash: lifecycle.recipeRevisionHash },
+			outputCaptureOptions: {
+				maxBytes: workerOutputCaptureBytes(dispatchResultContract(req, req.agentId ? agents.getSpec(req.agentId) : null)),
+			},
 		};
 	}
 
-	async function runAdmitted(
-		attempt: LaunchedAttempt,
-		acpAdmitted: AcpAdmittedPayload,
+	function stream(attempt: DriverSpawnedAttempt, state: AcpDriverState): DriverStream {
+		const { context } = rt;
+		const {
+			blockedAttempts,
+			finishContractEntries,
+			guardBlockedAttempts,
+			permissionRequestedAttempts,
+			req,
+			safetyDecisionCounts,
+			tokenMeter,
+			toolStats,
+			upstreamResponses,
+		} = attempt;
+		const acp = state.acp;
+		if (acp === undefined) throw new Error("ACP peer has not spawned");
+		let reportedSpoofedOutcome = false;
+
+		return {
+			events: acp.events,
+			progress: (event) => (isRecord(event) && event.type === "heartbeat" ? null : event),
+			fold: (raw) => {
+				const event = raw as {
+					type?: string;
+					message?: {
+						role?: string;
+						usage?: unknown;
+						failure?: unknown;
+						model?: unknown;
+						responseModelIdObservation?: unknown;
+						responseModel?: unknown;
+						responseId?: unknown;
+						stopReason?: unknown;
+						errorMessage?: unknown;
+					};
+					payload?: {
+						tool?: string;
+						posture?: string;
+						durationMs?: number;
+						outcome?: "ok" | "error" | "blocked";
+						decision?: "allowed" | "blocked" | "permission_requested";
+						actionClass?: string;
+						ruleId?: string;
+						reasonCode?: string;
+						policySource?: string;
+						reason?: string;
+						requestId?: string;
+					};
+				};
+				// ACP is an external protocol peer, never an authority for PanCode's deterministic terminal taxonomy.
+				if (event.type === "pancode_run_outcome" && !reportedSpoofedOutcome) {
+					reportedSpoofedOutcome = true;
+					reportDispatchDiagnostic("ACP outcome event", new Error("ignored untrusted pancode_run_outcome assertion"));
+				}
+				if (isRecord(event)) {
+					const finishEntry = appendDispatchFinishContractEntry(finishContractEntries, event);
+					if (finishEntry !== null) {
+						attempt.finishContractAssistantText = finishEntry.assistantText;
+						attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
+					}
+				}
+				if (event.type === "message_end" && event.message?.role === "assistant") {
+					const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, null);
+					if (errorMessage !== null) attempt.failureMessage = errorMessage;
+				}
+				if (event.type === "pancode_permission_resolved" && event.payload && typeof event.payload.tool === "string") {
+					const requestId =
+						typeof event.payload.requestId === "string" ? event.payload.requestId : `delegation-permission-${Date.now()}`;
+					const origin =
+						attempt.runIdForPermissionAudit !== null ? `delegation:${attempt.runIdForPermissionAudit}` : "delegation:unknown";
+					const actionClass = typeof event.payload.actionClass === "string" ? event.payload.actionClass : "unknown";
+					const reason =
+						typeof event.payload.reason === "string" ? event.payload.reason : `${event.payload.tool} requires approval`;
+					emitApproval(context.bus, "approval.requested", {
+						tool: event.payload.tool,
+						actionClass,
+						requestId,
+						...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
+						origin,
+						...(attempt.runIdForPermissionAudit !== null ? { requestedBy: attempt.runIdForPermissionAudit } : {}),
+						rejection: { short: reason, detail: reason, hints: [] },
+					});
+					emitApproval(context.bus, "approval.resolved", {
+						status: "denied",
+						tool: event.payload.tool,
+						requestId,
+						...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
+						origin,
+						decidedBy: "policy:no-operator",
+						actionClass,
+						reason,
+						...(attempt.runIdForPermissionAudit !== null ? { requestedBy: attempt.runIdForPermissionAudit } : {}),
+					});
+				}
+				if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
+					recordToolFinish(toolStats, event.payload);
+					foldToolDecision(
+						event.payload,
+						event.payload.tool,
+						safetyDecisionCounts,
+						blockedAttempts,
+						guardBlockedAttempts,
+						permissionRequestedAttempts,
+					);
+				}
+			},
+		};
+	}
+
+	function steer(_attempt: DriverSpawnedAttempt, state: AcpDriverState, text: string, _sequence: number): boolean {
+		return state.acp?.steer?.(text) === true;
+	}
+
+	async function settleRunning(
+		attempt: DriverRunningAttempt,
+		state: AcpDriverState,
 	): Promise<{
 		runId: string;
 		events: AsyncIterableIterator<unknown>;
 		finalPromise: Promise<RunResult>;
 	}> {
-		const delegation = {} as AcpDelegationState;
-		delegation.req = attempt.req;
-		delegation.ledgerSeat = attempt.ledgerSeat;
-		delegation.timing = attempt.timing;
-		delegation.routeResolution = attempt.routeResolution;
-		delegation.observer = attempt.observer;
-		delegation.hostRun = attempt.hostRun;
-		delegation.runJournal = attempt.runJournal;
-		delegation.peerQuestions = acpAdmitted.peerQuestions;
-		const admitted: AdmittedDelegation = Object.assign(delegation, acpAdmitted, {
-			launch: attempt.launch,
-			runRegistryRef: attempt.runRegistryRef,
-			telemetryContext: attempt.telemetryContext,
-			callUsage: attempt.callUsage,
-			closeRunJournal: attempt.closeRunJournal,
+		const acp = state.acp;
+		if (acp === undefined) throw new Error("ACP peer has not spawned");
+		const running: RunningDelegation = Object.assign(attempt, {
+			acp,
+			lifecycle: state.lifecycle,
+			continuation: state.continuation,
+			budgetEnvelope: attempt.admission.budgetEnvelope,
+			connectionId: attempt.admission.connectionId,
+			runtimeId: attempt.admission.runtimeId,
+			wireModelId: attempt.admission.wireModelId,
 		});
-		const spawned = Object.assign(admitted, await spawn(admitted, attempt.preparation?.signal));
-		const running = Object.assign(spawned, await openAcpRun(rt, spawned));
-		const settled = await settleAcpRun(rt, running);
-		// An ACP member never runs host verification, so it can only ever leave
-		// the barrier. It still edits the checkout, so the barrier has to wait
-		// for it; dispatch() releases it when its finalPromise settles.
-		attempt.settlement?.live(settled.runId);
-		return settled;
+		return await settleAcpRun(rt, running);
 	}
 
 	return {
 		admit,
 		spawn,
-		runAdmitted,
+		stream,
+		steer,
+		settleRunning,
 	};
 }

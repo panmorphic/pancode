@@ -2,54 +2,18 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { AcpDelegationRunHandle } from "../../acp/adapter.js";
-import type { detectRunIdentity } from "../../core/run-identity.js";
-import type { openAcpRun } from "./acp-attempt-run.js";
-import type { AttemptLedgerSeat } from "./attempt-ledger.js";
-import type { LaunchedAttempt } from "./attempt-state.js";
-import type { AcpAdmittedPayload, AcpSpawnedPayload } from "./bundle-acp.js";
-import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
-import type { ResolvedTerminalReason } from "./outcome.js";
-import type { RouteResolutionSummary } from "./route-decision.js";
-import type { RunTelemetryJournal } from "./run-telemetry.js";
-import type { RunEnvelope, RunLineage, RunOutcomeCode, RunPhaseMarks, RunResult } from "./types.js";
+import type { RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
+import type { resolveAcpContinuation } from "./acp-continuation.js";
+import type { resolveAcpDelegationLifecycle } from "./acp-delegation-lifecycle.js";
+import type { DriverRunningAttempt } from "./attempt-state.js";
 
-/**
- * One ACP delegation, built phase by phase in bundle-acp.ts.
- * Temporary bridge state while run and settle unify onto NativeAttemptState.
- */
-export interface AcpDelegationState {
-	req: DispatchRequest;
-	/** This delegation's seat on its collective; the peer joins with a delegated capability row. */
-	ledgerSeat: AttemptLedgerSeat | null;
-	timing: RunPhaseMarks;
-	routeResolution: RouteResolutionSummary;
-	observer: DispatchAdmissionObserver | undefined;
-	hostRun: DispatchPreparationOptions["hostRun"] | undefined;
-	runJournal: RunTelemetryJournal | undefined;
-	resolvedTerminal: ResolvedTerminalReason | undefined;
+/** Temporary bridge type while settleAcpRun unifies into attempt-settle.ts / attempt-seal.ts. */
+export type RunningDelegation = DriverRunningAttempt & {
 	acp: AcpDelegationRunHandle;
-	peerQuestions: { open: number };
-	toolTelemetryIngestionErrors: number;
-	finishContractAssistantText: string;
-	finishContractAssistantTurnId: string | null;
-	failureMessage: string | undefined;
-	outcomeCode: RunOutcomeCode | null;
-	runIdForPermissionAudit: string | null;
-	envelope: RunEnvelope;
-	runningRowPersisted: Promise<void>;
-	lineage: RunLineage;
-	identity: ReturnType<typeof detectRunIdentity>;
-	resolveFinal: (receipt: RunResult) => void;
-	rejectFinal: (error: unknown) => void;
-	connectionOutcomeRecorded?: boolean;
-	terminalEventEmitted?: boolean;
-	assignmentCompleted?: boolean;
-}
-
-export type AdmittedDelegation = AcpDelegationState &
-	AcpAdmittedPayload &
-	Pick<LaunchedAttempt, "launch" | "runRegistryRef" | "telemetryContext" | "callUsage" | "closeRunJournal">;
-
-export type SpawnedDelegation = AdmittedDelegation & AcpSpawnedPayload;
-
-export type RunningDelegation = SpawnedDelegation & Awaited<ReturnType<typeof openAcpRun>>;
+	lifecycle: ReturnType<typeof resolveAcpDelegationLifecycle>;
+	continuation: ReturnType<typeof resolveAcpContinuation> | null;
+	budgetEnvelope: RunToolBudgetEnvelope;
+	connectionId: string;
+	runtimeId: string;
+	wireModelId: string;
+};
