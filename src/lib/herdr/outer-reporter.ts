@@ -16,7 +16,7 @@ import { selfStateFor } from "../../core/agent-self-state.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { OuterHerdrCoords } from "../../core/terminal-host.js";
 import { asRecord } from "../../core/type-guards.js";
-import { herdrCall, isUnknownMethodError, wireParams } from "./rpc.js";
+import { HERDR_PANE_ID_RE, herdrCall, isUnknownMethodError, wireParams } from "./rpc.js";
 
 const OUTER_HERDR_SOURCE = "pancode";
 const OUTER_HERDR_AGENT = "pancode";
@@ -155,6 +155,12 @@ export interface OuterHerdrReporter {
 }
 
 export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHerdrReporter {
+	if (!HERDR_PANE_ID_RE.test(deps.coords.paneId)) {
+		return {
+			release: () => Promise.resolve(),
+			dispose() {},
+		};
+	}
 	const client: OuterHerdrSocket = deps.client ?? createOuterHerdrSocket(deps.coords.socketPath);
 
 	let stopped = false;
