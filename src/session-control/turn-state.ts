@@ -24,6 +24,7 @@ import type { PancodeSettings } from "../core/config.js";
 import type { PendingSkillToolPolicy } from "../core/skill-activation.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import type { TurnEndReview } from "../core/turn-end.js";
 import type { TurnOrigin } from "../core/turn-origin.js";
 import type {
 	AuthResolution,
@@ -435,8 +436,8 @@ export interface ChatTurnState {
 	turnCalledWork: boolean;
 	/** Verification, a missing output, a pinned finish and a declared return share this prompt's one round. */
 	finishRoundSpent: boolean;
-	/** True while the one pinned `finish` doubt-return round is in flight; when it settles the turn ends in any case. */
-	pinnedFinishInFlight: boolean;
+	/** Self-written-check review record for this prompt, persisted on TurnEnd. */
+	turnReview: TurnEndReview | null;
 	/**
 	 * An assistant reply segment settled in the current user turn (`replySegment !== null`): `finish.run` accepts a
 	 * declaration once this turn has replied, and `finishRoundDue` pins a declaration round only after it. Reset on
@@ -564,7 +565,7 @@ export type TurnRuntimeState = TurnStateView<
 	| "turnCompletion"
 	| "turnCalledWork"
 	| "finishRoundSpent"
-	| "pinnedFinishInFlight"
+	| "turnReview"
 	| "turnReplied"
 >;
 
@@ -582,6 +583,7 @@ export type TurnMiddlewareState = TurnStateView<
 	| "turnSharedWorkerNote"
 	| "turnCollectedDetachedBatch"
 	| "turnCompletion"
+	| "turnReview"
 	| "turnToolCalls"
 	| "turnToolNames",
 	"finishRoundSpent" | "toolProseAbortReason" | "turnSealedCompletion"
@@ -660,7 +662,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "budgetRoll"
 	| "currentTurnOrigin"
 	| "finishRoundSpent"
-	| "pinnedFinishInFlight"
+	| "turnReview"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
 	| "lastMainRequest"
@@ -755,7 +757,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "currentTurnConstraints"
 	| "currentTurnOrigin"
 	| "finishRoundSpent"
-	| "pinnedFinishInFlight"
+	| "turnReview"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
 	| "lastHistoricalImageNoticeKey"
@@ -894,6 +896,7 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "submitGeneration"
 	| "finishRoundSpent"
 	| "turnCompletion"
+	| "turnReview"
 	| "turnSealedCompletion"
 >;
 
@@ -967,7 +970,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		turnSealedCompletion: null,
 		turnCalledWork: false,
 		finishRoundSpent: false,
-		pinnedFinishInFlight: false,
+		turnReview: null,
 		turnReplied: false,
 		currentPendingSkillPolicy: undefined,
 		currentTurnConstraints: undefined,
@@ -1048,10 +1051,10 @@ export function beginSubmit(
 		never,
 		| RoundAccounting
 		| "finishRoundSpent"
-		| "pinnedFinishInFlight"
 		| "turnCalledWork"
 		| "turnCompletion"
 		| "turnReplied"
+		| "turnReview"
 		| "turnSealedCompletion"
 	>,
 	kind: "prompt" | "continuation",
@@ -1059,10 +1062,10 @@ export function beginSubmit(
 	beginRound(state);
 	state.turnCompletion = null;
 	state.turnSealedCompletion = null;
-	state.pinnedFinishInFlight = false;
 	if (kind !== "prompt") return;
 	state.turnCalledWork = false;
 	state.finishRoundSpent = false;
+	state.turnReview = null;
 	state.turnReplied = false;
 }
 

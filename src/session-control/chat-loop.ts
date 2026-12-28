@@ -42,7 +42,7 @@ import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../core/turn-constraints.js";
-import { deriveTurnEndLabel, type TurnEnd, type TurnEndLabel } from "../core/turn-end.js";
+import { type DoubtReviewer, deriveTurnEndLabel, type TurnEnd, type TurnEndLabel } from "../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
@@ -823,6 +823,7 @@ export interface CreateChatLoopDeps {
 	 * session or when the session contract is absent.
 	 */
 	readSessionEntries?: () => ReadonlyArray<SessionEntry>;
+	reviewSelfWrittenChecks?: DoubtReviewer;
 	/**
 	 * Information-flow admission of each model request; see TurnRuntimeDeps.admitFlow. It also admits
 	 * /btw, /draft, /handoff and the pre-warm, which send the live runtime's history.

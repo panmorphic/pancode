@@ -12,7 +12,7 @@ import {
 } from "../core/completion.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
-import { COMPLETION_FACT_NOTES, type CompletionFact, factsRaiseDoubt } from "../core/turn-end.js";
+import { COMPLETION_FACT_NOTES, type CompletionFact, factsRaiseDoubt, type TurnEndReview } from "../core/turn-end.js";
 import { isRecord } from "../core/type-guards.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -41,6 +41,8 @@ export function sealCompletion(
 	facts: ReadonlyArray<CompletionFact>,
 	missingOutputs: ReadonlyArray<string> = [],
 	checks?: TurnAuthoredCheckSummary,
+	review?: TurnEndReview | null,
+	includeReviewText = false,
 ): SealedCompletion {
 	const unique = [
 		...new Set<CompletionFact>([...facts, ...(missingOutputs.length > 0 ? ["missing_output" as const] : [])]),
@@ -53,7 +55,11 @@ export function sealCompletion(
 			if (fact === "missing_output" && missing.length) doubts.push(...missing);
 			else doubts.push(COMPLETION_FACT_NOTES[fact]);
 		}
-		if (checks.allPassingSelfWritten && checks.doubt) doubts.push(checks.doubt);
+		if (checks.allPassingSelfWritten && review?.status !== "passed" && checks.doubt) doubts.push(checks.doubt);
+		if (review?.status === "failed") {
+			const why = includeReviewText ? review.findings?.join("; ") || review.reason : "";
+			doubts.push(why ? `reviewer flagged: ${why}` : "reviewer flagged defects");
+		}
 	}
 	const base = { facts: unique, ...(doubts.length ? { doubts } : {}) };
 	if (declaration === null)

@@ -308,6 +308,10 @@ export async function settleSubmittedTurn(
 					? cached
 					: turnCallFacts(entriesAtSettle, userTurnId, lastTurnIdAtSettle, deps.session.current()?.cwd ?? process.cwd());
 			const { seal } = observed;
+			const origin = deps.session.current();
+			const capture = origin !== null && deps.telemetry?.telemetryCapture?.(origin).capture.content === true;
+			const strip = ({ reason: _r, findings: _f, ...rest }: NonNullable<typeof state.turnReview>) => rest;
+			const storedReview = state.turnReview && !capture ? strip(state.turnReview) : state.turnReview;
 			const missing = loop.missingOutputs();
 			const settledSealed = sealCompletion(
 				state.turnCompletion,
@@ -319,6 +323,8 @@ export async function settleSubmittedTurn(
 				],
 				missing,
 				seal,
+				storedReview,
+				capture,
 			);
 			const external = agentRuntime.runtimeResolution.runtime.externalAgentLoop !== undefined;
 			const attached = agentRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish);
@@ -348,6 +354,7 @@ export async function settleSubmittedTurn(
 				outstanding: turnOutstanding(deps, lastTurnIdAtSettle, userTurnId, submittedAt, workerRunIds, questions),
 				...(settledSealed.doubts?.length ? { doubts: settledSealed.doubts } : {}),
 				...(state.finishRoundSpent ? { doubtReturned: true as const } : {}),
+				...(storedReview !== null ? { review: storedReview } : {}),
 			};
 			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
 			if (!sameSession()) return true;

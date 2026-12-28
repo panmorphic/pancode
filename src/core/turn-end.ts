@@ -60,6 +60,24 @@ export interface TurnEndOutstanding {
 	readonly handles: readonly TurnEndRunningHandle[];
 }
 
+export interface TurnEndReview {
+	readonly id: string;
+	readonly status: "passed" | "failed" | "timed_out" | "cancelled" | "blocked" | "unparsable" | "error";
+	readonly model?: string;
+	readonly sameModel?: boolean;
+	readonly reason?: string;
+	readonly findings?: readonly string[];
+}
+export type DoubtReviewer = (input: {
+	cwd: string;
+	request: string;
+	claim: string;
+	facts: readonly string[];
+	changedPaths: readonly string[];
+	author: { connection: string; model: string };
+	signal?: AbortSignal;
+}) => Promise<TurnEndReview>;
+
 export interface TurnEnd {
 	/** Stable identifier on its branch, so a row written after settlement can refer to it later. */
 	readonly id: string;
@@ -71,6 +89,7 @@ export interface TurnEnd {
 	readonly outstanding: TurnEndOutstanding;
 	readonly doubts?: readonly string[];
 	readonly doubtReturned?: true;
+	readonly review?: TurnEndReview;
 }
 
 export const TURN_END_LABELS = ["stopped", "asking", "waiting", "delivered", "answered"] as const;

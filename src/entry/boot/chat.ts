@@ -17,6 +17,7 @@ import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { type getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../../core/termination.js";
+import type { DoubtReviewer } from "../../core/turn-end.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import type { ContextContract } from "../../domains/context/contract.js";
@@ -145,6 +146,7 @@ interface BootChatInput {
 	protectedArtifactsGuard: ProtectedArtifactsRegistration;
 	providers: ProvidersContract;
 	readCurrentSessionEntries: () => ReadonlyArray<SessionEntry>;
+	reviewSelfWrittenChecks?: DoubtReviewer;
 	readOrchTurnToolCallBudget: typeof readOrchTurnToolCallBudget;
 	releasePancodeLoadedModelsOnExit: typeof releasePancodeLoadedModelsOnExit;
 	buildResumedMessages: ReturnType<typeof prepareBootReplay>;
@@ -285,6 +287,7 @@ export function startBootChat(input: BootChatInput) {
 	const {
 		acpInterviews,
 		acpMode,
+		cells,
 		admitModelFlow,
 		askUserBridge,
 		autonomyWindow,
@@ -344,7 +347,6 @@ export function startBootChat(input: BootChatInput) {
 		turnOutcomeCollector,
 		visionSidecar,
 	} = input;
-	const { cells } = input;
 	let backgroundLifecycle: ReturnType<typeof wireBackgroundShellLifecycle> | undefined;
 	// No boundary from here to `lease.adopt`. The chat loop starts a connection probe
 	// and a prewarm timer whose notices, like the lease diagnostics taken below,
@@ -355,6 +357,7 @@ export function startBootChat(input: BootChatInput) {
 		turnControl,
 		turnOutcomeCollector,
 		hostCompletionFacts: () => cells.declaredCompletionFacts,
+		...(input.reviewSelfWrittenChecks ? { reviewSelfWrittenChecks: input.reviewSelfWrittenChecks } : {}),
 		teamRoutes: input.teamRoutes,
 		...(dispatch ? { outcomeDispatch: dispatch } : {}),
 		jobOperations: jobHost.operations,
@@ -363,11 +366,7 @@ export function startBootChat(input: BootChatInput) {
 		getReadySkillCount,
 		isSkillStillAvailable,
 		pinnedContext: () => runtimeHooks.pinned(),
-		...(options.headless === undefined
-			? {
-					getRouteSources: () => routeSourcesFor(getCurrentSettings()),
-				}
-			: {}),
+		...(options.headless === undefined ? { getRouteSources: () => routeSourcesFor(getCurrentSettings()) } : {}),
 		interactiveGuidance: !options.headless && !options.acp,
 		// Headless binds its single task's ceiling after template expansion (#423).
 		...(options.headless === undefined && options.toolLimits !== undefined
