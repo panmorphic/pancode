@@ -615,9 +615,9 @@ export async function runDispatchTool(
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
 	const mainCanSteer =
-		turnAllowsTool(options?.turnConstraints, ToolNames.Steer) &&
-		(options?.allowedTools === undefined || options.allowedTools.includes(ToolNames.Steer)) &&
-		evaluateSkillToolSurface(options?.pendingSkillPolicy, ToolNames.Steer) === null;
+		turnAllowsTool(options?.turnConstraints, ToolNames.Monitor) &&
+		(options?.allowedTools === undefined || options.allowedTools.includes(ToolNames.Monitor)) &&
+		evaluateSkillToolSurface(options?.pendingSkillPolicy, ToolNames.Monitor) === null;
 	requests = requests.map(({ mainGrantRoute: _route, ...request }) => ({
 		...request,
 		// No route makes resolveDispatchPermit apply unavailable-responder deny

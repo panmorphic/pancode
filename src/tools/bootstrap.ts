@@ -37,6 +37,7 @@ import { createFleetTransferTool } from "./fleet-transfer.js";
 import type { McpCapabilitySource } from "./gateway/index.js";
 import { createMcpCapabilitySource } from "./gateway/mcp-capabilities.js";
 import { askUserElicitationHost } from "./gateway/mcp-elicitation-prompt.js";
+import { graphToolSurface } from "./graph-surface.js";
 import { registerHarnessExtensionTools } from "./harness-extensions.js";
 import type { JobOperations } from "./job-types.js";
 import { lazyTool } from "./lazy-tool.js";
@@ -49,7 +50,6 @@ import type { ReportToolDeps } from "./report.js";
 import { reportToolSurface } from "./report-surface.js";
 import { createScratchpadTool, type ScratchpadToolDeps } from "./scratchpad.js";
 import { selfCompactTool } from "./self-compact.js";
-import { steerToolSurface } from "./steer-surface.js";
 import {
 	arrangeToolSurface,
 	createArrangeAdmissionHooks,
@@ -278,6 +278,8 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 						...(deps.jobs ? { jobs: deps.jobs } : {}),
 						...(deps.fleetRuns ? { fleetRuns: deps.fleetRuns } : {}),
 						...(deps.backgroundWork !== undefined ? { backgroundWork: deps.backgroundWork } : {}),
+						...(admissionAutonomy ? { getAutonomy: admissionAutonomy } : {}),
+						...(deps.getAutonomy ? { getOperatorAutonomy: deps.getAutonomy } : {}),
 					}),
 				),
 				{
@@ -288,8 +290,8 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 		});
 		registry.register({
 			...builtin(
-				lazyTool(steerToolSurface, async () =>
-					(await import("./steer.js")).createSteerTool({
+				lazyTool(graphToolSurface, async () =>
+					(await import("./graph.js")).createGraphTool({
 						dispatch,
 						...(deps.getAgentSpecs ? { getAgentSpecs: deps.getAgentSpecs } : {}),
 						...(admissionAutonomy ? { getAutonomy: admissionAutonomy } : {}),
@@ -297,7 +299,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 					}),
 				),
 				{
-					path: "src/tools/steer.ts",
+					path: "src/tools/graph.ts",
 					scope: "core",
 				},
 			),

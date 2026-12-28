@@ -133,12 +133,12 @@ describe("monitor and steer tools", () => {
 				f.workers[0]?.finish();
 				strictEqual((await build.finalPromise).outcome, "succeeded");
 				writeFleetRootRecord({ rootId, playbook: "build-review", cwd: process.cwd() });
-				const running = okResult(await f.call(ToolNames.Monitor, { run_id: rootId }));
+				const running = okResult(await f.call(ToolNames.Monitor, { target: rootId }));
 				match(running.output, /fleet build-review root=fleet-t4root00001: running/);
-				const pending = okResult(await f.call(ToolNames.Monitor, { mode: "collect", run_id: rootId, timeout_ms: 20 }));
+				const pending = okResult(await f.call(ToolNames.Monitor, { action: "collect", target: rootId, timeout_ms: 20 }));
 				strictEqual(pending.details?.complete, false);
 				strictEqual(pending.details?.timedOut, true);
-				match(errorMessage(await f.call(ToolNames.Monitor, { mode: "record", run_id: rootId })), /has not sealed/);
+				match(errorMessage(await f.call(ToolNames.Monitor, { action: "record", target: rootId })), /has not sealed/);
 
 				const worktree = {
 					path: "/work/fleet-t4root00001",
@@ -177,7 +177,7 @@ describe("monitor and steer tools", () => {
 				);
 				writeFleetResult(rootId, document);
 
-				const collected = okResult(await f.call(ToolNames.Monitor, { mode: "collect", run_ids: [rootId] }));
+				const collected = okResult(await f.call(ToolNames.Monitor, { action: "collect", target: [rootId] }));
 				strictEqual(collected.details?.complete, true);
 				deepStrictEqual(collected.details?.fleetEnd, JSON.parse(JSON.stringify(document)));
 				match(collected.output, /completed verdict=partial exit=1/);
@@ -189,12 +189,15 @@ describe("monitor and steer tools", () => {
 				match(collected.output, buildAnswer, "collect carries each sealed step answer");
 				doesNotMatch(collected.output, /review answer/, "a step without a sealed run record shows no answer");
 				match(fleetEndAnswer(document), buildAnswer, "a playbook call's answer carries its steps' answers");
-				match(okResult(await f.call(ToolNames.Monitor, { mode: "record", run_id: rootId })).output, /"type": "fleet_end"/);
-				match(errorMessage(await f.call(ToolNames.Monitor, { mode: "peek", run_id: rootId })), /names its step run ids/);
+				match(
+					okResult(await f.call(ToolNames.Monitor, { action: "record", target: rootId })).output,
+					/"type": "fleet_end"/,
+				);
+				match(errorMessage(await f.call(ToolNames.Monitor, { action: "peek", target: rootId })), /names its step run ids/);
 
 				writeFleetRootRecord({ rootId: "fleet-t4other0001", playbook: "build-review", cwd: scratch.dir });
-				match(errorMessage(await f.call(ToolNames.Monitor, { run_id: "fleet-t4other0001" })), /belongs to another project/);
-				match(errorMessage(await f.call(ToolNames.Monitor, { run_id: "fleet-nosuchroot" })), /unknown fleet root/);
+				match(errorMessage(await f.call(ToolNames.Monitor, { target: "fleet-t4other0001" })), /belongs to another project/);
+				match(errorMessage(await f.call(ToolNames.Monitor, { target: "fleet-nosuchroot" })), /unknown fleet root/);
 			} finally {
 				await f.stop();
 			}
@@ -243,7 +246,7 @@ describe("monitor and steer tools", () => {
 					[],
 				);
 				writeFleetResult(rootId, document);
-				const collected = okResult(await f.call(ToolNames.Monitor, { mode: "collect", run_ids: [rootId] }));
+				const collected = okResult(await f.call(ToolNames.Monitor, { action: "collect", target: [rootId] }));
 				const sections = collected.output.split(/\nstep\d+ answer(?=[ (:])/u).slice(1);
 				strictEqual(sections.length, 5);
 				let totalAnswerBytes = 0;
@@ -251,16 +254,16 @@ describe("monitor and steer tools", () => {
 					const body = section.slice(section.indexOf("\n") + 1);
 					const bytes = Buffer.byteLength(body, "utf8");
 					strictEqual(bytes <= 2048, true, `step answer exceeded 2048 bytes: ${bytes}`);
-					match(body, /\[answer cut; monitor\(mode="answer"/u);
+					match(body, /\[answer cut; monitor\(action="answer"/u);
 					totalAnswerBytes += bytes;
 				}
 				strictEqual(totalAnswerBytes <= 8192, true, `total step answers exceeded 8192 bytes: ${totalAnswerBytes}`);
-				match(sections[4] ?? "", /^: monitor\(mode="answer"/u, "fifth step past 8KB budget emits pointer only");
+				match(sections[4] ?? "", /^: monitor\(action="answer"/u, "fifth step past 8KB budget emits pointer only");
 
 				writeFleetResult(rootId, { ...document, causes: [{ code: "fixture", message: "界".repeat(10_000) }] });
-				const oversized = okResult(await f.call(ToolNames.Monitor, { mode: "collect", run_id: rootId }));
+				const oversized = okResult(await f.call(ToolNames.Monitor, { action: "collect", target: rootId }));
 				strictEqual(Buffer.byteLength(oversized.output) <= BATCH_RESULT_BYTES, true);
-				strictEqual(oversized.output.includes(`monitor(mode="record", run_id="${rootId}")`), true);
+				strictEqual(oversized.output.includes(`monitor(action="record", target="${rootId}")`), true);
 			} finally {
 				await f.stop();
 			}

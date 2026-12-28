@@ -28,6 +28,7 @@ import {
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import { closingFinishCall } from "../core/answer-segments.js";
+import { builtinActionPolicy } from "../core/builtin-tools.js";
 import { markPreExecutionSettlement, type PreExecutionSettlement } from "../core/call-fact.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { isMutatingToolCall } from "../domains/safety/mutating-call.js";
@@ -714,7 +715,10 @@ async function executeToolCalls(
 		finish !== null ||
 		config.toolExecution === "sequential" ||
 		mutatingFlags.some(Boolean) ||
-		tools.some((tool) => tool?.executionMode === "sequential");
+		toolCalls.some(
+			(call, index) =>
+				(builtinActionPolicy(call.name, call.arguments)?.executionMode ?? tools[index]?.executionMode) === "sequential",
+		);
 	return sequential
 		? executeSequentially(context, message, toolCalls, mutatingFlags, config, signal, emit, finish)
 		: executeInParallel(context, message, toolCalls, config, signal, emit);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { builtinActionPolicy } from "../../core/builtin-tools.js";
 import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
 import {
 	carriesToolResultNote,
@@ -307,13 +308,15 @@ export async function runGatewayChain(
 	let activationDetails: Record<string, unknown> | undefined;
 	const parallel = (step: Step): boolean => {
 		const spec = deps.getSpec(step.capability);
+		const policy = builtinActionPolicy(step.capability, step.args);
 		// Unknown/MCP operations stay serial. Activation changes the next step's
 		// permission surface; it must not race other operations, even though the
 		// context tool's ordinary observation modes support concurrency.
 		return (
-			spec?.executionMode === "parallel" &&
-			spec.baseActionClass === "read" &&
-			spec.safetyCall === undefined &&
+			spec !== undefined &&
+			(policy?.executionMode ?? spec.executionMode) === "parallel" &&
+			(policy?.actionClass ?? spec.baseActionClass) === "read" &&
+			(spec.safetyCall === undefined || policy !== null) &&
 			step.capability !== ToolNames.Context
 		);
 	};

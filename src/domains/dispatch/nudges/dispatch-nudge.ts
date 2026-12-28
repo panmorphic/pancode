@@ -18,7 +18,7 @@ import {
 import type { DispatchContract } from "../contract.js";
 import type { DetachedBatchRecord } from "../detached-batches.js";
 import { refusedCallsWords } from "../failure-headline.js";
-import { fleetRootResultNotSavedMessage, isFleetRootId } from "../fleet-root-record.js";
+import { fleetRootResultNotSavedMessage } from "../fleet-root-record.js";
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../ownership.js";
 import { readRunResultFacts } from "../run-result-facts.js";
@@ -515,7 +515,7 @@ export function collectedElsewhereLine(view: CollectedElsewhereView): string {
 	return (
 		`- batch ${view.id} was collected by session ${view.collectedBy}: ${runs || "no runs"}. ` +
 		`It is settled, not running in the background; its results went to that session. ` +
-		`monitor(mode="collect", batch_id="${view.id}") re-reads them here.`
+		`monitor(action="collect", target="${view.id}") re-reads them here.`
 	);
 }
 
@@ -533,10 +533,9 @@ const isReady = (view: DetachedBatchNudgeView): boolean =>
 	view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total;
 
 function collectCall(id: string, viaGateway = false): string {
-	const target = isFleetRootId(id) ? "run_id" : "batch_id";
 	return viaGateway
-		? `gateway(op="call", capability="monitor", args=${JSON.stringify({ mode: "collect", [target]: id })})`
-		: `monitor(mode="collect", ${target}=${JSON.stringify(id)})`;
+		? `gateway(op="call", capability="monitor", args=${JSON.stringify({ action: "collect", target: id })})`
+		: `monitor(action="collect", target=${JSON.stringify(id)})`;
 }
 
 function settledBatchNotice(view: DetachedBatchNudgeView): string {
@@ -605,7 +604,7 @@ export function createDetachedDispatchNudgeRegistration(
 					kind: "inject_reminder",
 					audience: "model",
 					severity: "warn",
-					message: `[PanCode] ${listed}. Do not wait for it as running; inspect with monitor mode="collect" or report the persistence failure.`,
+					message: `[PanCode] ${listed}. Do not wait for it as running; inspect with monitor action="collect" or report the persistence failure.`,
 					fact: "uncollected_run",
 				});
 			}

@@ -26,6 +26,7 @@ import { createTurnQueues, heldQueueNotice } from "../turn-queues.js";
 import { createTurnRecovery, type MovedRoute, type RetryForecast, rewriteStallAbortMessage } from "../turn-recovery.js";
 import type { AssistantDeltaEvent } from "../turn-runtime/types.js";
 import type { AgentRuntime, ChatLoopCompositionState, ChatLoopConnection } from "../turn-state.js";
+import { createWakeQueue } from "../wake-queue.js";
 import { createChatLoopTurnContext } from "./compose-context.js";
 import { createChatLoopTurnRuntime } from "./compose-runtime.js";
 import {
@@ -154,7 +155,9 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		headless: deps.headless === true,
 		emitNotice: (text) => emitNotice(text, "warning"),
 	});
+	const wakeQueue = createWakeQueue({ chat: () => loop.late.api });
 	const detachPeerData = (): void => {
+		wakeQueue.dispose();
 		detachLedgerPeerData();
 		detachMail();
 	};
@@ -469,6 +472,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		requestBudgetRoll,
 		routeFit,
 		routeMoveWait,
+		wakeQueue,
 		turnRuntime,
 	};
 }

@@ -341,7 +341,7 @@ async function runApprovedPlaybook(input: {
 			ok: true,
 			rootId,
 			settlement: null,
-			text: `playbook ${preview.name} started root=${rootId}; collect it with monitor(mode="wait" or "collect", run_id="${rootId}")`,
+			text: `playbook ${preview.name} started root=${rootId}; collect it with monitor(action="collect", target="${rootId}")`,
 		};
 	}
 	const stopOnAbort = () => launch.stop("operator");

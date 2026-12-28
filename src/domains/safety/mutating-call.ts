@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { builtinActionPolicy } from "../../core/builtin-tools.js";
 import { checkGitFields, isGitInspectOp } from "../../core/git-inspect.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
 import { isMcpResourceCapability, isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { classify, STEER_CANCEL_REASON } from "./action-classifier.js";
+import { classify } from "./action-classifier.js";
 import { isPureCheckCommand } from "./check-command-shape.js";
 import { shellCommandVerdict } from "./shell-command-verdict.js";
 
@@ -18,10 +19,10 @@ function bashCommandMutates(command: unknown): boolean {
 }
 
 /**
- * Whether one tool call may change state (write, edit, mutating bash/git, dispatch-class except steer cancel,
+ * Whether one tool call may change state (write, edit, mutating bash/git, dispatch-class except run or task cancel,
  * unclassified MCP tools, or a gateway chain with a mutating step). Expects canonical PanCode names (Claude SDK calls
  * map through `mapClaudeToolCall` first) or external `mcp__<server>__<tool>` names. Reads, pure checks, verify,
- * ledger/tasks/finish, and steer cancel return false. The mutation hold (`src/engine/mutation-hold.ts`) and a headless
+ * ledger/tasks/finish, and run or task cancel return false. The mutation hold (`src/engine/mutation-hold.ts`) and a headless
  * run's no-op verdict both read it.
  */
 export function isMutatingToolCall(
@@ -47,9 +48,10 @@ export function isMutatingToolCall(
 		const fields = checkGitFields(args ?? {});
 		return fields.ok && !isGitInspectOp(fields.op);
 	}
+	const action = builtinActionPolicy(name, args);
+	if (action) return action.actionClass !== "read" && action.mutates !== false;
 	if (name === ToolNames.Verify || declaredReadOnly?.(name) === true) return false;
 	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
-	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
 	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.
 	if (classified.actionClass === "unknown") {
 		if (isMcpToolName(name)) return !isMcpResourceCapability(name.slice(name.lastIndexOf("__") + 2));
