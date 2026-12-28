@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isAbsolute, resolve } from "node:path";
+import { builtinActionPolicy } from "../../core/builtin-tools.js";
 import { separateGitDir, separateGitDirText } from "../../core/sandbox/worktree-git.js";
 import type { PendingSkillToolPolicy, SkillToolSurfaceViolation } from "../../core/skill-activation.js";
 import { evaluateSkillToolSurface } from "../../core/skill-activation.js";
@@ -346,9 +347,9 @@ function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerCo
 	if (actionClass === "git_destructive") return false;
 	if (call.tool === ToolNames.Dispatch && actionClass === "dispatch") return true;
 	if (
-		call.tool === ToolNames.Steer &&
 		actionClass === "dispatch" &&
-		decision.classification.reasons.includes(STEER_CANCEL_REASON)
+		(builtinActionPolicy(call.tool, call.args)?.readOnlyAdmitted === true ||
+			(call.tool === ToolNames.Steer && decision.classification.reasons.includes(STEER_CANCEL_REASON)))
 	) {
 		return true;
 	}

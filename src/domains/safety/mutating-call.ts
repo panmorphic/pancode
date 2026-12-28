@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { builtinActionPolicy } from "../../core/builtin-tools.js";
 import { checkGitFields, isGitInspectOp } from "../../core/git-inspect.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
 import { isMcpResourceCapability, isMcpToolName, ToolNames } from "../../core/tool-names.js";
@@ -48,6 +49,7 @@ export function isMutatingToolCall(
 		return fields.ok && !isGitInspectOp(fields.op);
 	}
 	if (name === ToolNames.Verify || declaredReadOnly?.(name) === true) return false;
+	if (builtinActionPolicy(name, args)?.mutates === false) return false;
 	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
 	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
 	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.

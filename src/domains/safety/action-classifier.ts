@@ -3,7 +3,7 @@
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
-import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
+import { BUILTIN_TOOLS, builtinActionPolicy } from "../../core/builtin-tools.js";
 import { expandHome } from "../../core/expand-home.js";
 import {
 	canonicalizeExistingPath,
@@ -1279,6 +1279,16 @@ function classifyCall(rawCall: ClassifierCall, memo: PathWalkMemo | undefined): 
 	const call = normalizeCallPaths(rawCall);
 	if (call.tool === ToolNames.Store) return classifyStore(call.args);
 	if (call.tool === ToolNames.Scratchpad) return classifyScratchpad(call.args);
+	const tableRow = Object.hasOwn(BUILTIN_TOOLS, call.tool) ? BUILTIN_TOOLS[call.tool as BuiltinToolName] : undefined;
+	if (tableRow?.actions !== undefined) {
+		const policy = builtinActionPolicy(call.tool, call.args);
+		if (policy !== null) {
+			return {
+				actionClass: policy.actionClass,
+				reasons: policy.readOnlyAdmitted === true ? [STEER_CANCEL_REASON] : [],
+			};
+		}
+	}
 	// Cancelling a run stops a worker and changes no file, so the read-only gate
 	// admits it (CLI-P38); the steer tool still refuses a run this session did
 	// not dispatch. The class stays dispatch, and guide, approve and deny carry
