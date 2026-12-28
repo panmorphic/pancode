@@ -31,7 +31,7 @@ import {
 	resolveDispatchPathScope,
 } from "../domains/dispatch/path-scope.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
-import { dispatchTaskArgs } from "./dispatch-arguments.js";
+import { dispatchTaskArgs, takeWorkspacePathRepairs } from "./dispatch-arguments.js";
 import type { DispatchMode } from "./dispatch-types.js";
 
 const NOTICE_PREFIX = "[dispatch normalize]";
@@ -136,20 +136,39 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 		dispatchTaskArgs(args, (positions[index] ?? index + 1) - 1);
 
 	for (const [index, request] of requests.entries()) {
-		// Absolute workspace paths only fail a request whose scope is inferred from its prose.
-		if (request.intent !== undefined) continue;
+		const pathRepairs = takeWorkspacePathRepairs(request);
 		const cwd = request.cwd ?? process.cwd();
 		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd);
+		// Briefing prose only enters scope inference when no typed intent is declared.
 		const briefing =
-			request.briefing === undefined ? undefined : relativizeWorkspaceAbsoluteTokens(request.briefing, cwd);
-		const rewrites = [...task.rewrites, ...(briefing?.rewrites ?? [])];
-		if (rewrites.length === 0) continue;
-		requests[index] = { ...request, task: task.text, ...(briefing !== undefined ? { briefing: briefing.text } : {}) };
-		const named = [...new Map(rewrites.map((entry) => [entry.from, entry])).values()]
-			.map((entry) => `${entry.from} -> ${entry.to}`)
-			.join(", ");
+			request.intent === undefined && request.briefing !== undefined
+				? relativizeWorkspaceAbsoluteTokens(request.briefing, cwd)
+				: undefined;
+		const textRewrites = [...task.rewrites, ...(briefing?.rewrites ?? [])];
+		if (textRewrites.length > 0) {
+			requests[index] = {
+				...request,
+				task: task.text,
+				...(briefing !== undefined ? { briefing: briefing.text } : {}),
+			};
+		}
+		if (pathRepairs.length === 0 && textRewrites.length === 0) continue;
+		const droppedReads = pathRepairs.filter((entry) => entry.to === null).map((entry) => entry.from);
+		const relativized = [
+			...new Map([
+				...pathRepairs
+					.filter((entry): entry is typeof entry & { to: string } => entry.to !== null)
+					.map((entry) => [entry.from, `${entry.from} -> ${entry.to}`] as const),
+				...textRewrites.map((entry) => [entry.from, `${entry.from} -> ${entry.to}`] as const),
+			]).values(),
+		];
+		const parts: string[] = [];
+		if (relativized.length > 0)
+			parts.push(`read absolute workspace paths as workspace-relative (${relativized.join(", ")})`);
+		if (droppedReads.length > 0)
+			parts.push(`dropped workspace read root${droppedReads.length === 1 ? "" : "s"} (${droppedReads.join(", ")})`);
 		notices.push(
-			`${NOTICE_PREFIX} ${label(index)}: read absolute workspace paths as workspace-relative (${named}); name workspace paths relative to the workspace root.`,
+			`${NOTICE_PREFIX} ${label(index)}: ${parts.join("; ")}; name workspace paths relative to the workspace root.`,
 		);
 	}
 

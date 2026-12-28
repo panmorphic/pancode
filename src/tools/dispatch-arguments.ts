@@ -23,10 +23,24 @@ import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
-import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
+import {
+	repositorySpanRefusal,
+	scoutReadWorkspace,
+	type WorkspacePathRepair,
+} from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import type { DispatchCouncilSettings } from "./dispatch-types.js";
 import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
+
+/** Intent path repairs performed during argument parsing, read once by `normalizeDispatchAdmission`. */
+const parsedWorkspaceRepairs = new WeakMap<DispatchRequest, ReadonlyArray<WorkspacePathRepair>>();
+
+export function takeWorkspacePathRepairs(request: DispatchRequest): ReadonlyArray<WorkspacePathRepair> {
+	const repairs = parsedWorkspaceRepairs.get(request);
+	if (repairs === undefined) return [];
+	parsedWorkspaceRepairs.delete(request);
+	return repairs;
+}
 
 /**
  * The agent a council seats when the caller names none. Council admission pins
@@ -540,7 +554,11 @@ function dispatchRequestFromArgs(
 	if ((args.mode === "council" && !declaresWrites(args)) || explicitReadOnlyVerification) {
 		request.readOnly = true;
 	}
-	return { ok: true, request: withRunRole(request, options.resolveFacts) };
+	const finalized = withRunRole(request, options.resolveFacts);
+	if (workspace.repairs !== undefined && workspace.repairs.length > 0) {
+		parsedWorkspaceRepairs.set(finalized, workspace.repairs);
+	}
+	return { ok: true, request: finalized };
 }
 
 /**

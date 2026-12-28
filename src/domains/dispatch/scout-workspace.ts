@@ -4,13 +4,20 @@ import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { PATH_BOUNDARY_MAX_ENTRIES } from "../../core/path-boundary.js";
-import { canonicalizeExistingPath } from "../../core/path-canonical.js";
+import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { repositoryIdentity, repositoryRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
 import { defaultPancodePrivateDirs, resolvePancodeDirs } from "../../core/xdg.js";
 import { HOME_SECRET_RELATIVE_PATHS, workerSecretPaths } from "../../lib/secrets/secret-paths.js";
-import { OUTSIDE_READ_FORMS } from "./path-scope.js";
+import { classifyWorkspaceAbsolutePath, OUTSIDE_READ_FORMS } from "./path-scope.js";
+
+export interface WorkspacePathRepair {
+	readonly field: "intent.read_roots" | "intent.write_roots" | "intent.relevant_paths" | "intent.expected_outputs";
+	readonly from: string;
+	/** Workspace-relative form, or null when a read root inside the workspace was dropped. */
+	readonly to: string | null;
+}
 
 const SYSTEM_TREES = ["/proc", "/sys", "/dev", "/run", "/etc"];
 /** Names of credential stores a directory tree may hold anywhere (`.ssh`, `.gnupg`, `.aws`, ...). */
@@ -95,33 +102,123 @@ function outsideDirectory(target: string, label: string, workspace: string): str
 	return sensitive === null ? physical : refuse("external_read_root_invalid", `${label} ${target} ${sensitive}.`);
 }
 
-/** Move absolute read roots out of the repo-relative intent and into the per-root approval path. */
+const INTENT_RELATIVIZED_FIELDS = ["write_roots", "relevant_paths", "expected_outputs"] as const;
+
+function isAbsoluteIntentPath(trimmed: string): boolean {
+	return path.posix.isAbsolute(trimmed) || path.win32.isAbsolute(trimmed);
+}
+
+/**
+ * Repair workspace-internal absolute paths across intent path lists and move genuine
+ * outside read roots into the per-root approval path. Never widens: symlinks out, `..`,
+ * outside paths, credential stores and PanCode config/state stay refused.
+ */
 function grantedReadRoots(
 	raw: unknown,
 	cwd: string,
 	workspace: string,
-): { ok: true; cwd: string; intent: unknown; extraReadRoots?: string[] } | ReturnType<typeof refuse> {
-	if (!isRecord(raw) || !Array.isArray(raw.read_roots)) return { ok: true, cwd, intent: raw };
-	if (raw.read_roots.length > PATH_BOUNDARY_MAX_ENTRIES)
-		return refuse("intent_path_over_cap", `intent.read_roots exceeds the ${PATH_BOUNDARY_MAX_ENTRIES}-entry cap`);
+):
+	| { ok: true; cwd: string; intent: unknown; extraReadRoots?: string[]; repairs?: WorkspacePathRepair[] }
+	| ReturnType<typeof refuse> {
+	if (!isRecord(raw)) return { ok: true, cwd, intent: raw };
+	const repairs: WorkspacePathRepair[] = [];
+	const updated: Record<string, unknown> = { ...raw };
+	let intentChanged = false;
 	const roots = new Set<string>();
-	const relative: unknown[] = [];
-	for (const entry of raw.read_roots) {
-		if (typeof entry !== "string" || !path.isAbsolute(entry.trim())) {
-			relative.push(entry);
-			continue;
+
+	if (Array.isArray(raw.read_roots)) {
+		if (raw.read_roots.length > PATH_BOUNDARY_MAX_ENTRIES)
+			return refuse("intent_path_over_cap", `intent.read_roots exceeds the ${PATH_BOUNDARY_MAX_ENTRIES}-entry cap`);
+		const relative: unknown[] = [];
+		for (const entry of raw.read_roots) {
+			if (typeof entry !== "string" || !isAbsoluteIntentPath(entry.trim())) {
+				relative.push(entry);
+				continue;
+			}
+			const trimmed = entry.trim();
+			if (Buffer.byteLength(trimmed, "utf8") > 512 || trimmed.includes("\\")) {
+				return refuse("intent_path_malformed", "Read roots must be POSIX directory paths within the 512-byte cap.");
+			}
+			const classified = classifyWorkspaceAbsolutePath(trimmed, cwd, workspace);
+			if (classified.kind === "root") {
+				intentChanged = true;
+				repairs.push({ field: "intent.read_roots", from: trimmed, to: null });
+				continue;
+			}
+			if (classified.kind === "inside") {
+				intentChanged = true;
+				relative.push(classified.relative);
+				repairs.push({ field: "intent.read_roots", from: trimmed, to: classified.relative });
+				continue;
+			}
+			if (classified.kind === "sensitive") {
+				return refuse("external_read_root_invalid", `intent.read_roots entry ${trimmed} ${classified.reason}.`);
+			}
+			if (classified.kind === "symlink-out") {
+				return refuse(
+					"external_read_root_invalid",
+					`intent.read_roots entry ${trimmed} resolves outside the workspace through a symbolic link.`,
+				);
+			}
+			if (classified.kind === "parent-traversal") {
+				return refuse("intent_path_escapes_root", `intent.read_roots entry ${trimmed} must not contain '..' segments.`);
+			}
+			const root = outsideDirectory(trimmed, "intent.read_roots entry", workspace);
+			if (typeof root !== "string") return root;
+			roots.add(root);
+			intentChanged = true;
 		}
-		const trimmed = entry.trim();
-		if (Buffer.byteLength(trimmed, "utf8") > 512 || trimmed.includes("\\")) {
-			return refuse("intent_path_malformed", "Read roots must be POSIX directory paths within the 512-byte cap.");
-		}
-		const root = outsideDirectory(trimmed, "intent.read_roots entry", workspace);
-		if (typeof root !== "string") return root;
-		roots.add(root);
+		if (intentChanged) updated.read_roots = relative;
 	}
-	return roots.size === 0
-		? { ok: true, cwd, intent: raw }
-		: { ok: true, cwd, intent: { ...raw, read_roots: relative }, extraReadRoots: [...roots] };
+
+	for (const field of INTENT_RELATIVIZED_FIELDS) {
+		const list = raw[field];
+		if (!Array.isArray(list)) continue;
+		let fieldChanged = false;
+		const nextList: unknown[] = [];
+		const label = `intent.${field}` as WorkspacePathRepair["field"];
+		for (const entry of list) {
+			if (typeof entry !== "string" || !isAbsoluteIntentPath(entry.trim())) {
+				nextList.push(entry);
+				continue;
+			}
+			const trimmed = entry.trim();
+			if (Buffer.byteLength(trimmed, "utf8") > 512 || trimmed.includes("\\")) {
+				nextList.push(entry);
+				continue;
+			}
+			const classified = classifyWorkspaceAbsolutePath(trimmed, cwd, workspace);
+			if (classified.kind === "inside") {
+				fieldChanged = true;
+				nextList.push(classified.relative);
+				repairs.push({ field: label, from: trimmed, to: classified.relative });
+				continue;
+			}
+			if (classified.kind === "root" && field !== "expected_outputs") {
+				fieldChanged = true;
+				nextList.push(".");
+				repairs.push({ field: label, from: trimmed, to: "." });
+				continue;
+			}
+			if (classified.kind === "sensitive") {
+				return refuse("intent_path_protected", `${label} entry ${trimmed} ${classified.reason}.`);
+			}
+			// Outside paths, symlink escapes, and '..' traversals stay untouched so intent normalization refuses them.
+			nextList.push(entry);
+		}
+		if (fieldChanged) {
+			updated[field] = nextList;
+			intentChanged = true;
+		}
+	}
+
+	return {
+		ok: true,
+		cwd,
+		intent: intentChanged ? updated : raw,
+		...(roots.size > 0 ? { extraReadRoots: [...roots] } : {}),
+		...(repairs.length > 0 ? { repairs } : {}),
+	};
 }
 
 /** Only an explicit outside cwd moves a read-only Scout. A read root adds context without moving any worker. */
@@ -133,12 +230,20 @@ export function scoutReadWorkspace(input: {
 	intent: unknown;
 	worktree: boolean;
 }):
-	| { ok: true; cwd: string; intent: unknown; externalReadRoot?: string; extraReadRoots?: string[] }
+	| {
+			ok: true;
+			cwd: string;
+			intent: unknown;
+			externalReadRoot?: string;
+			extraReadRoots?: string[];
+			repairs?: WorkspacePathRepair[];
+	  }
 	| { ok: false; reason: string; message: string } {
 	const raw = input.intent;
 	const requested = path.resolve(input.workspaceRoot, input.cwd ?? ".");
 	const workspace = canonicalizeExistingPath(input.workspaceRoot);
-	if (isSameOrDescendant(canonicalizeExistingPath(requested), workspace))
+	const canonicalRequested = canonicalizeRawPath(input.cwd ?? ".", workspace);
+	if (canonicalRequested !== null && isSameOrDescendant(canonicalRequested, workspace))
 		return grantedReadRoots(raw, requested, workspace);
 	if (!input.readOnlyScout)
 		return refuse(
