@@ -2,7 +2,7 @@
 name: report-writing
 description: "Structures and rewrites reports, briefs, memos, visual summaries, and slide decks around one reader, upfront stakes and thesis, claim-evidence-implication paragraphs, finding titles, and guided-to-open visuals. Adds document craft on top of Panos's fixed Voice. Not for gathering or vetting primary evidence; use deep-research. Not for typed architecture contracts; use tech-spec. Not for a product requirements interview; use prd."
 license: LicenseRef-Panmorphic-1.0
-allowed-tools: read grep find ls code_nav git data write edit artifact verify gateway context limitation ask_user
+allowed-tools: read grep find ls code_nav git data write edit artifact verify gateway context tasks ask_user
 metadata:
   pancode-triggers: "write a report from these findings; draft an executive brief or memo; structure these slides and figure titles; rewrite and tighten this draft; turn this analysis into a visual report"
   pancode-model-size: "any"
@@ -58,7 +58,7 @@ Build each substantive paragraph as a claim, the evidence you checked with
 `read`, `grep`, `data` or `git`, and what that evidence shows for the thesis.
 Open each sentence on something the reader already has from the one before,
 then add the new point; references/argument-and-flow.md shows a broken and a
-repaired pair. Record a missing fact with `limitation` instead of writing
+repaired pair. Record a missing fact with `tasks` (`ops=[{op:"limit", scope:"<gap>", reason:"<reason>"}]`) instead of writing
 around it.
 Exit: every body paragraph has its evidence and its implication.
 
@@ -88,5 +88,5 @@ same way.
 
 Then cross-check every number, path and threshold against its source with
 `read` or `data`. Check an HTML report or deck with
-`verify(check="frontend", path=<file>)`, and list each remaining `limitation`.
+`verify(check="frontend", path=<file>)`, and list each remaining gap recorded with a `tasks` `limit` op.
 Exit: the document in the requested form, its figures checked against source.

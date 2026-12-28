@@ -300,6 +300,7 @@ export function createWorkerToolRegistry(
 	const registration = registerCoreTools(registry, {
 		...(mcpSource !== undefined ? { mcpCapabilities: mcpSource(registry) } : {}),
 		includeLedgerTools: true,
+		tasksLimitOnly: true,
 		...(readOnly === true ? { readOnly: true } : {}),
 		...(storeGrant !== undefined && storeGrant.tags.length > 0 ? { storeGrant } : {}),
 		...(workerRecall ? { workerRecall } : {}),

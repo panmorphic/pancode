@@ -30,6 +30,7 @@ export interface TaskBoardTask {
 	status: TaskLedgerStatus;
 	origin?: "agent" | "user";
 	userTaskId?: string;
+	checkAfter?: string;
 	/** Operator requirements are declarations, not projected verifier execution results. */
 	requiredValidationEvidence?: TaskLedgerValidationEvidence[];
 	/** Block or drop reason; empty for pending/active/completed tasks. */
@@ -153,15 +154,46 @@ export type TaskBoardMutationResult =
 	| { ok: true; board: TaskBoardSnapshot; notes: ReadonlyArray<string> }
 	| { ok: false; message: string };
 
+export type PreparedBoardLinkedStep =
+	| { readonly mutationIndex: number; readonly kind: "pick"; readonly userTaskId: string; readonly rowId: string }
+	| {
+			readonly mutationIndex: number;
+			readonly kind: "done";
+			readonly userTaskId: string;
+			readonly rowId: string;
+			readonly evidence: string;
+	  }
+	| {
+			readonly mutationIndex: number;
+			readonly kind: "block";
+			readonly userTaskId: string;
+			readonly rowId: string;
+			readonly reason: string;
+	  };
+
+export interface PreparedTaskBoardBatch {
+	readonly notes: ReadonlyArray<string>;
+	/** Next pending row started automatically by `done` when no explicit `start` ran in the same batch. */
+	readonly autoStartedId: string | null;
+	/** Operator-task links resolved at each mutation's own step in the batch simulation. */
+	readonly linkedSteps: ReadonlyArray<PreparedBoardLinkedStep>;
+	/** Persist the prepared snapshot as ONE taskLedger row. */
+	commit(): TaskBoardMutationResult;
+}
+
+export type TaskBoardBatchPrepareResult =
+	| { ok: true; prepared: PreparedTaskBoardBatch | null }
+	| { ok: false; failedIndex: number; message: string };
+
 /**
  * The fields a `taskLedger` entry carries beyond the BaseSessionEntry
- * envelope. `appendEntry` fills turnId/timestamp; parentTurnId stays null
- * because ledger snapshots are side-car bookkeeping (like label entries)
- * that never project into the derived turn tree.
+ * envelope. `appendEntry` fills turnId/timestamp; `parentTurnId` anchors the
+ * snapshot to the active branch leaf (or null before any message turn), so
+ * `/tree`, `/rewind`, fork and resume restore the exact branch's board.
  */
 export interface TaskLedgerEntryFields {
 	kind: "taskLedger";
-	parentTurnId: null;
+	parentTurnId: string | null;
 	boardId: string;
 	goals: TaskLedgerGoal[];
 	subgoals: TaskLedgerGoal[];
@@ -178,6 +210,8 @@ interface TaskBoardStoreDeps {
 	getSessionId?: () => string | null;
 	/** Session entries for refolding after a session switch. */
 	readEntries?: () => ReadonlyArray<unknown>;
+	/** Current active branch leaf used to anchor persisted snapshots; falls back to the last message in readEntries. */
+	getActiveLeafTurnId?: () => string | null;
 	/** Persist one full-snapshot taskLedger entry. Absent means in-memory only. */
 	appendEntry?: (entry: TaskLedgerEntryFields) => void;
 	/** The checks standing behind a task on the session path, stamped on it as it closes or blocks. */
@@ -207,6 +241,14 @@ export interface TaskBoardStore {
 	 * {@link takeOperatorEdits}, so the model learns the board moved under it.
 	 */
 	apply(mutation: TaskBoardMutation, by?: "operator"): TaskBoardMutationResult;
+	/**
+	 * Validate and simulate an ordered batch of mutations in memory without persisting anything. Calling `commit()` on
+	 * the returned batch persists ONE `taskLedger` snapshot row. A failure returns `failedIndex` and changes nothing.
+	 */
+	prepareBatch(
+		mutations: ReadonlyArray<TaskBoardMutation>,
+		options?: { by?: "operator"; autoStartAfterDone?: boolean },
+	): TaskBoardBatchPrepareResult;
 	/** The operator's edits since the last call, in words for the model; the caller delivers them. */
 	takeOperatorEdits(): string[];
 	/**
@@ -275,7 +317,7 @@ function boardStatus(tasks: ReadonlyArray<TaskBoardTask>): TaskLedgerStatus {
 	return "pending";
 }
 
-function toTaskLedgerEntryFields(board: TaskBoardSnapshot): TaskLedgerEntryFields {
+function toTaskLedgerEntryFields(board: TaskBoardSnapshot, parentTurnId: string | null): TaskLedgerEntryFields {
 	const evidence: TaskLedgerValidationEvidence[] = [];
 	const subgoals: TaskLedgerGoal[] = board.tasks.map((task) => {
 		evidence.push(...(task.requiredValidationEvidence ?? []).map((item) => ({ ...item })));
@@ -287,6 +329,7 @@ function toTaskLedgerEntryFields(board: TaskBoardSnapshot): TaskLedgerEntryField
 		};
 		if (task.origin) goal.origin = task.origin;
 		if (task.userTaskId) goal.userTaskId = task.userTaskId;
+		if (task.checkAfter) goal.checkAfter = task.checkAfter;
 		if (task.runs?.length) goal.runs = task.runs;
 		if (task.status === "completed" && task.evidence) {
 			goal.description = `${TASK_BOARD_COMPLETION_CLAIM_PREFIX}${task.evidence}`;
@@ -297,13 +340,24 @@ function toTaskLedgerEntryFields(board: TaskBoardSnapshot): TaskLedgerEntryField
 	});
 	return {
 		kind: "taskLedger",
-		parentTurnId: null,
+		parentTurnId,
 		boardId: board.boardId,
 		goals: [{ id: TASK_BOARD_GOAL_ID, title: board.title, status: boardStatus(board.tasks) }],
 		subgoals,
 		activeRunIds: [...board.activeRunIds],
 		requiredValidationEvidence: evidence,
 	};
+}
+
+function activeLeafFromEntries(entries: ReadonlyArray<unknown>): string | null {
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = entries[index];
+		if (entry && typeof entry === "object" && (entry as { kind?: unknown }).kind === "message") {
+			const turnId = (entry as { turnId?: unknown }).turnId;
+			if (typeof turnId === "string" && turnId.length > 0) return turnId;
+		}
+	}
+	return null;
 }
 
 function isTaskLedgerShaped(value: unknown): value is {
@@ -389,6 +443,7 @@ function toEntryView(entry: {
 				origin: goal.origin ?? "agent",
 			};
 			if (goal.userTaskId) task.userTaskId = goal.userTaskId;
+			if (goal.checkAfter) task.checkAfter = goal.checkAfter;
 			// A run still in flight in an old entry ended with the process that dispatched it, unseen.
 			if (goal.runs?.length) task.runs = goal.runs.map((run) => (run.outcome ? run : { ...run, outcome: "unknown" }));
 			const required = entry.requiredValidationEvidence.filter(
@@ -525,7 +580,7 @@ function applyMutation(
 			notes: [],
 		};
 	}
-	if (board === null) return { error: 'no task board yet; declare one with action="plan" first' };
+	if (board === null) return { error: 'no task board yet; declare one with op="plan" first' };
 	const target = board.tasks.find((task) => task.id === mutation.id);
 	if (!target) return { error: `task ${mutation.id} not found on the board` };
 	if (mutation.op === "move") {
@@ -552,7 +607,7 @@ function applyMutation(
 	if (mutation.op === "done" && !mutation.evidence.trim()) {
 		return {
 			error:
-				'done requires note="<what was done and what checks showed>". If the work did not happen, use action="block" with note="<why>" or action="drop".',
+				'done requires note="<what was done and what checks showed>". If the work did not happen, use op="block" with note="<why>" or op="drop".',
 		};
 	}
 	const notes: string[] = [];
@@ -568,11 +623,38 @@ function applyMutation(
 }
 
 /**
+ * Clear earlier observed check rows when a task is started/restarted, keeping
+ * declared acceptance requirements but resetting them back to `required` without
+ * their old results or timestamps.
+ */
+function resetObservedChecks(task: TaskBoardTask): TaskBoardTask {
+	const declared = task.requiredValidationEvidence;
+	if (!declared?.length) return task;
+	const observedPrefix = `${task.id}.observed.`;
+	const acceptancePrefix = `${task.id}.acceptance.`;
+	const retained: TaskLedgerValidationEvidence[] = [];
+	for (const row of declared) {
+		if (row.id.startsWith(observedPrefix)) continue;
+		if (row.id.startsWith(acceptancePrefix)) {
+			const { observedAt: _old, ...rest } = row;
+			retained.push({ ...rest, status: "required" });
+			continue;
+		}
+		retained.push({ ...row });
+	}
+	const next: TaskBoardTask = { ...task };
+	if (retained.length > 0) next.requiredValidationEvidence = retained;
+	else delete next.requiredValidationEvidence;
+	return next;
+}
+
+/**
  * Record what was observed at the moment a task closes or blocks. An acceptance
  * declaration takes the result of the check it names; anything else gets its own
  * row. Rows stay apart from the note, so the ledger keeps claim and check separate.
  */
 function withObservedChecks(task: TaskBoardTask, observed: ReadonlyArray<ObservedCheck>): TaskBoardTask {
+	if (task.status !== "active" && observed.length === 0) return task;
 	const declared = task.requiredValidationEvidence ?? [];
 	const prefix = `${task.id}.observed.`;
 	const answered = new Set<ObservedCheck>();
@@ -595,7 +677,11 @@ function withObservedChecks(task: TaskBoardTask, observed: ReadonlyArray<Observe
 				observedAt: item.observedAt,
 			});
 		});
-	if (rows.length === 0) return task;
+	if (rows.length === 0) {
+		if (task.requiredValidationEvidence === undefined) return task;
+		const { requiredValidationEvidence: _cleared, ...rest } = task;
+		return rest;
+	}
 	return { ...task, requiredValidationEvidence: rows };
 }
 
@@ -605,8 +691,14 @@ function applyStatusMutation(
 	observed: ReadonlyArray<ObservedCheck>,
 ): TaskBoardTask {
 	switch (mutation.op) {
-		case "start":
-			return { ...task, status: "active" };
+		case "start": {
+			if (task.status === "active") return task;
+			const restarted: TaskBoardTask = { ...resetObservedChecks(task), status: "active" };
+			delete restarted.checkAfter;
+			delete restarted.evidence;
+			delete restarted.reason;
+			return restarted;
+		}
 		case "done": {
 			const done: TaskBoardTask = {
 				...withObservedChecks(task, observed),
@@ -669,23 +761,43 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		}
 	};
 
-	const checksFor = (current: TaskBoardSnapshot | null, mutation: TaskBoardMutation): ReadonlyArray<ObservedCheck> => {
-		if (!current || !deps.observeChecks || (mutation.op !== "done" && mutation.op !== "block")) return [];
+	const checksFor = (current: TaskBoardSnapshot, row: TaskBoardTask): ReadonlyArray<ObservedCheck> => {
+		if (!deps.observeChecks) return [];
 		try {
-			return deps.observeChecks(current.boardId, mutation.id);
+			const checks = deps.observeChecks(current.boardId, row.id);
+			const floor = row.checkAfter;
+			return floor ? checks.filter((check) => check.observedAt > floor) : checks;
 		} catch {
 			// A failed fold costs the observation, and the task then reads as a claim only.
 			return [];
 		}
 	};
 
+	const resolveActiveLeaf = (): { ok: true; leaf: string | null } | { ok: false; message: string } => {
+		try {
+			if (deps.getActiveLeafTurnId) {
+				const explicit = deps.getActiveLeafTurnId();
+				if (explicit) return { ok: true, leaf: explicit };
+			}
+			if (!deps.readEntries) return { ok: true, leaf: null };
+			return { ok: true, leaf: activeLeafFromEntries(deps.readEntries()) };
+		} catch (error) {
+			return {
+				ok: false,
+				message: `could not resolve active branch leaf for task board: ${error instanceof Error ? error.message : String(error)}`,
+			};
+		}
+	};
+
 	const persist = (next: TaskBoardSnapshot): string | null => {
 		if (!deps.appendEntry) return "durable task-ledger persistence is unavailable for operator-linked work";
+		const anchor = resolveActiveLeaf();
+		if (!anchor.ok) return anchor.message;
 		try {
-			deps.appendEntry(toTaskLedgerEntryFields(next));
+			deps.appendEntry(toTaskLedgerEntryFields(next, anchor.leaf));
 			return null;
 		} catch (error) {
-			return `could not persist operator-linked task board: ${error instanceof Error ? error.message : String(error)}`;
+			return `could not persist task board: ${error instanceof Error ? error.message : String(error)}`;
 		}
 	};
 
@@ -694,6 +806,129 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		if (mutation.op === "plan") return current?.tasks.some((task) => task.userTaskId && isOpenUserTask(task)) ?? false;
 		if (mutation.op !== "done") return false;
 		return current?.tasks.some((task) => task.id === mutation.id && task.userTaskId) ?? false;
+	};
+
+	const prepareBatch = (
+		mutations: ReadonlyArray<TaskBoardMutation>,
+		options: { by?: "operator"; autoStartAfterDone?: boolean } = {},
+	): TaskBoardBatchPrepareResult => {
+		syncToSession();
+		if (mutations.length === 0) return { ok: true, prepared: null };
+		const preCallBoard = board;
+		let working: TaskBoardSnapshot | null = board;
+		const startedInCall = new Set<string>();
+		const explicitStarts = new Set<string>();
+		let lastDoneId: string | null = null;
+		const allNotes: string[] = [];
+		const linkedSteps: PreparedBoardLinkedStep[] = [];
+		let requiresAck = false;
+		const operatorDescriptions: Array<{ mutation: TaskBoardMutation; before: TaskBoardSnapshot | null }> = [];
+
+		for (let index = 0; index < mutations.length; index += 1) {
+			let mutation = mutations[index] as TaskBoardMutation;
+			if (options.by === "operator" && mutation.op === "add") mutation = { ...mutation, origin: "user" };
+			if (mutationRequiresAcknowledgement(working, mutation)) requiresAck = true;
+			const stepBefore = working;
+			const targetAtStep =
+				mutation.op === "done" || mutation.op === "block"
+					? stepBefore?.tasks.find((task) => task.id === mutation.id)
+					: undefined;
+			// Unchanged rows retain their identity through add, pick and plan. A new row
+			// reusing an old tN or a row restarted in this call has no earlier checks.
+			const observed =
+				targetAtStep?.status === "active" && preCallBoard?.tasks.includes(targetAtStep)
+					? checksFor(preCallBoard, targetAtStep)
+					: [];
+			const result = applyMutation(working, mutation, observed);
+			if ("error" in result) return { ok: false, failedIndex: index, message: result.error };
+			if (options.by === "operator" || (mutation.op === "add" && mutation.origin === "user")) {
+				operatorDescriptions.push({ mutation, before: stepBefore });
+			}
+			if (mutation.op === "plan") {
+				startedInCall.clear();
+				lastDoneId = null;
+				explicitStarts.clear();
+			} else if (mutation.op === "pick") {
+				const pickedRow = result.board.tasks.at(-1);
+				if (pickedRow?.userTaskId !== mutation.userTaskId)
+					return { ok: false, failedIndex: index, message: "pickup did not produce a linked row" };
+				linkedSteps.push({ mutationIndex: index, kind: "pick", userTaskId: mutation.userTaskId, rowId: pickedRow.id });
+			} else if (mutation.op === "start") {
+				const prevRow = working?.tasks.find((task) => task.id === mutation.id);
+				if (prevRow?.status !== "active") startedInCall.add(mutation.id);
+				explicitStarts.add(mutation.id);
+			} else if (mutation.op === "done") {
+				if (targetAtStep?.userTaskId) {
+					linkedSteps.push({
+						mutationIndex: index,
+						kind: "done",
+						userTaskId: targetAtStep.userTaskId,
+						rowId: targetAtStep.id,
+						evidence: mutation.evidence,
+					});
+				}
+				lastDoneId = mutation.id;
+			} else if (mutation.op === "block" && targetAtStep?.userTaskId) {
+				linkedSteps.push({
+					mutationIndex: index,
+					kind: "block",
+					userTaskId: targetAtStep.userTaskId,
+					rowId: targetAtStep.id,
+					reason: mutation.reason,
+				});
+			}
+			working = result.board;
+			allNotes.push(...result.notes);
+		}
+
+		if (working === null) return { ok: true, prepared: null };
+		// A close followed by a restart can leave two consecutive snapshots active.
+		// The host's ordinary status-based window cannot see that intervening close.
+		if (preCallBoard && working.boardId === preCallBoard.boardId && startedInCall.size > 0) {
+			for (const row of working.tasks) {
+				if (row.status !== "active" || !startedInCall.has(row.id)) continue;
+				if (!preCallBoard.tasks.some((prior) => prior.id === row.id && prior.status === "active")) continue;
+				const last = deps.readEntries?.().at(-1);
+				if (isSessionEntry(last)) row.checkAfter = last.timestamp;
+			}
+		}
+		let autoStartedId: string | null = null;
+		const startedAnother = working.tasks.some((task) => task.status === "active" && explicitStarts.has(task.id));
+		if (options.autoStartAfterDone !== false && lastDoneId !== null && !startedAnother) {
+			const doneIndex = working.tasks.findIndex((task) => task.id === lastDoneId);
+			const nextPending =
+				(doneIndex >= 0 ? working.tasks.slice(doneIndex + 1).find((task) => task.status === "pending") : undefined) ??
+				working.tasks.find((task) => task.status === "pending");
+			if (nextPending !== undefined) {
+				const started = applyMutation(working, { op: "start", id: nextPending.id }, []);
+				if (!("error" in started)) {
+					working = started.board;
+					autoStartedId = nextPending.id;
+					allNotes.push(...started.notes);
+				}
+			}
+		}
+
+		const nextBoard = working.boardId ? working : { ...working, boardId: deps.createBoardId?.() ?? randomUUID() };
+		return {
+			ok: true,
+			prepared: {
+				notes: allNotes,
+				autoStartedId,
+				linkedSteps,
+				commit(): TaskBoardMutationResult {
+					const error = persist(nextBoard);
+					if (error && (deps.appendEntry !== undefined || requiresAck)) {
+						return { ok: false, message: error };
+					}
+					for (const item of operatorDescriptions) {
+						operatorEdits.push(describeOperatorEdit(item.mutation, item.before, nextBoard));
+					}
+					board = nextBoard;
+					return { ok: true, board: nextBoard, notes: allNotes };
+				},
+			},
+		};
 	};
 
 	return {
@@ -705,21 +940,15 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			const sessionId = deps.getSessionId?.() ?? null;
 			return !dirty && cachedSessionId === sessionId ? board : null;
 		},
+		prepareBatch,
 		apply(mutation: TaskBoardMutation, by?: "operator"): TaskBoardMutationResult {
-			syncToSession();
-			if (by === "operator" && mutation.op === "add") mutation = { ...mutation, origin: "user" };
-			const result = applyMutation(board, mutation, checksFor(board, mutation));
-			if ("error" in result) return { ok: false, message: result.error };
-			const nextBoard = result.board.boardId
-				? result.board
-				: { ...result.board, boardId: deps.createBoardId?.() ?? randomUUID() };
-			const operator = by === "operator" || (mutation.op === "add" && mutation.origin === "user");
-			const error = persist(nextBoard);
-			if (error && ((operator && deps.appendEntry) || mutationRequiresAcknowledgement(board, mutation)))
-				return { ok: false, message: error };
-			if (operator) operatorEdits.push(describeOperatorEdit(mutation, board, nextBoard));
-			board = nextBoard;
-			return { ok: true, board: nextBoard, notes: result.notes };
+			const prepared = prepareBatch([mutation], {
+				...(by !== undefined ? { by } : {}),
+				autoStartAfterDone: by !== "operator",
+			});
+			if (!prepared.ok) return { ok: false, message: prepared.message };
+			if (prepared.prepared === null) return { ok: false, message: "no mutation to apply" };
+			return prepared.prepared.commit();
 		},
 		attachRun(runId: string, agent = "worker", call?: string, origin?: string): void {
 			if (origin === "internal") return;

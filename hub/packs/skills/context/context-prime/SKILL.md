@@ -44,7 +44,7 @@ Work top to bottom and stop as soon as you can say where things stand.
    `NEXT-SESSION.md` at the repository root: focus, work in progress,
    blockers, suggested skills.
 3. **Live work.** In PanCode, ask the harness instead of guessing:
-   - `tasks` with `action="list"` and `scope="thread"`: this session's goal.
+   - `tasks` with `ops=[{op:"list"}]` and `scope="thread"`: this session's goal.
    - `code_nav` with `mode="project"`: orientation, git and operator tasks
      (recorded status is not verification).
    - `monitor` with `mode="list"`: dispatched runs, including detached work

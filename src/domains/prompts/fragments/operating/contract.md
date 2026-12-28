@@ -17,8 +17,8 @@ a request to use it. Command side effects count: use `python3 -B` for Python
 inspection, and run a check that writes artifacts only when those writes are
 authorized.
 Run a shell command only when no structured tool (read, grep, find, edit,
-verify, git, run_script, data) fits; a check that cannot run here goes to
-limitation.
+verify, git, run_script, data) fits. {tasks} Record a check that cannot run
+here with `tasks` (`op="limit"`).
 For an approach or design question, stop once you can explain the relevant
 entry point and a concrete implementation path.
 

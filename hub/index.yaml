@@ -109,9 +109,9 @@ entries:
       - build the backlog
       - decompose this plan into tickets
       - create GitHub issues from this architecture
-    version: 0.5.2
+    version: 0.5.3
     sourceUrl: packs/skills/planning/backlog
-    sha256: ce36ec06ce630fed50df006b4afe30c8e706db0f310d8cc1f63c8e8d41a5a24b
+    sha256: 5bf38c509be04e7596f6fe9b60d48da681352abef8456801c1d099553a89372e
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -195,9 +195,9 @@ entries:
       - handoff to another agent
       - context is about to be lost
       - write a continuation brief
-    version: 0.6.2
+    version: 0.6.3
     sourceUrl: packs/skills/context/context-handoff
-    sha256: 079e8fffcbf8188580fd702b97799506c4532f13cc9e3b7db4873e9e46af04bf
+    sha256: e9b4d34620705291368e2e5f18c060f65c99c78d0a5a7b43fdd1686cd5a59c8e
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -222,9 +222,9 @@ entries:
       - where were we
       - get up to speed
       - resume repository work after a break
-    version: 0.5.2
+    version: 0.5.3
     sourceUrl: packs/skills/context/context-prime
-    sha256: ca3255c2ce8ac147a7b1306a8b275fa8d2cd4dfad50123ed4802d9da9cd9441d
+    sha256: 872746e16d52c10ce04bece2ed4361b9ee588229f8b5bdb5f5e00c7eefbaca75
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -243,12 +243,12 @@ entries:
       notebook."
     category: science-and-data
     lineage: *a1
-    version: 0.2.5
+    version: 0.2.6
     sourceUrl: packs/plugins/data-analytics
-    sha256: 396fab59b9aab8f589f9d69a7014a2b0bc4be88a0ed4f21a401e0e5fd444ebf0
+    sha256: b608cf604a5054a055629b6c34cfc2d813bb5225d9214a28dc172bf1b515ac41
     license: LicenseRef-Panmorphic-1.0
     tier: core
-    mcpDigest: 442b361f7724ce6a2b658a46af7f438c95264e2e41703a20c6d1bdbaeb87190e
+    mcpDigest: 20ccfac80365419790214eefba5e86b368627a75c6bcf1179e4038cbaa81553d
     provides:
       - kind: agent
         name: dashboard-builder
@@ -345,9 +345,9 @@ entries:
       - evaluate these sources and tradeoffs
       - test alternative explanations for
       - find the switching value for this decision
-    version: 0.1.4
+    version: 0.1.5
     sourceUrl: packs/skills/research/deep-research
-    sha256: 48d6bdd363689372190ecfcde843e98a414d3ba7e66c28cc6d78b1e09e05338f
+    sha256: 071de090ff6d3951ce252622fe426a3696ee9d404e3c6e466e9a57fb2bf0de1e
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -1177,9 +1177,9 @@ entries:
       - structure these slides and figure titles
       - rewrite and tighten this draft
       - turn this analysis into a visual report
-    version: 0.1.3
+    version: 0.1.4
     sourceUrl: packs/skills/research/report-writing
-    sha256: 2d1fa8098df0a732e30906e11684ccb25e6b4b8db0352e654cda848f5578e130
+    sha256: 7ad4b14d90811419a6f76aed1c02ec0e7b59a03918c3a1a451d145a47fc9d962
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -1344,9 +1344,9 @@ entries:
       - make this plan executable
       - turn this milestone into a sprint
       - write dependency-ordered vertical slices
-    version: 0.5.2
+    version: 0.5.3
     sourceUrl: packs/skills/workflow/sprint-plan
-    sha256: 5238c383b3bfc59e6e743bbe4b721ecd9affa148bd4a68001367f97a150ab8a2
+    sha256: 917014cfcea1cb0b60f431e851f028bc3a200bdaaf9cc35f4cf35b0d2b49a3df
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -1442,9 +1442,9 @@ entries:
       steps without changing features, exact types or speed."
     category: developer-tools
     lineage: *a1
-    version: 0.1.3
+    version: 0.1.4
     sourceUrl: packs/plugins/ts-simplify
-    sha256: a00bb05cbd694f9435cff21eb58b9bea46a70e95501cec95beee67c623d88527
+    sha256: 4daa85a1ffc163304f0b8682aae9bb8142b2e7a40226b4ffbb62ae1548f2ead4
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:

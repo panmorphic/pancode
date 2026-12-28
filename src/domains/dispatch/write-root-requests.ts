@@ -16,10 +16,11 @@ import type { DispatchRequest, MainGrantOutcome } from "./contract.js";
 import type { GrantBroker, GrantDecision, GrantRecord } from "./grant-broker.js";
 import { withDispatchIntentWriteRoots } from "./intent.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
+import { settledTaskLimits, taskLimitOps } from "./run-findings.js";
 
 /**
  * A write worker that needs a file outside its write roots records a
- * `limitation` with this reason and the paths it needs, then stops. The write
+ * `limit` op with this reason and the paths it needs, then stops. The write
  * roots are sealed into the attempt's permit, so the request cannot widen the
  * running worker: an approval continues the assignment as a new attempt
  * admitted with the wider roots, and a denial settles it as no work done.
@@ -29,7 +30,7 @@ const WRITE_ROOT_LIMITATION_REASON = "write-root";
 /**
  * A write worker whose exact-file write root is bind-mounted inside a read-only
  * parent directory cannot unlink that file from a shell command (EROFS). It
- * records a `limitation` with this reason and the files to remove, and the host
+ * records a `limit` op with this reason and the files to remove, and the host
  * unlinks each admitted file when the attempt ends.
  */
 export const REMOVE_LIMITATION_REASON = "remove";
@@ -51,16 +52,6 @@ interface WriteRootRequest {
 
 type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false; reason: string };
 
-function isFailedToolResult(payload: Record<string, unknown>): boolean {
-	if (payload.isError === true || payload.error === true) return true;
-	if (payload.outcome === "blocked" || payload.outcome === "error") return true;
-	const result = isRecord(payload.result) ? payload.result : null;
-	const details = result !== null && isRecord(result.details) ? result.details : null;
-	if (result?.kind === "error" || details?.kind === "error") return true;
-	const chainAdmission = details !== null && isRecord(details.chainAdmission) ? details.chainAdmission : null;
-	return chainAdmission?.outcome === "blocked" || chainAdmission?.outcome === "error";
-}
-
 function recordedToolName(payload: Record<string, unknown>): string | null {
 	for (const key of ["name", "toolName", "tool"] as const) {
 		const value = payload[key];
@@ -70,16 +61,16 @@ function recordedToolName(payload: Record<string, unknown>): string | null {
 }
 
 /**
- * The write-root request in a run's tool-call feed, merged across calls, or
- * null. Only a `limitation` call whose result was not an error counts, the
- * same rule the finish contract applies to limitation receipts. Expands
- * `gateway(op="chain")` children and unwraps `gateway(op="call")` envelopes.
+ * Every succeeded `tasks` `op="limit"` entry in a run's tool-call feed, in call and op order. Only a `tasks` call whose
+ * result was not an error counts, the same rule the finish contract applies to limitation receipts. Expands
+ * `gateway(op="chain")` children, unwraps `gateway(op="call")` envelopes, and reads every `limit` op inside a multi-op
+ * `tasks` call.
  */
 export function succeededLimitationArgs(
 	entries: ReadonlyArray<unknown>,
 	accept?: (args: Record<string, unknown>) => boolean,
 ): Array<Record<string, unknown>> {
-	const calls = new Map<string, Record<string, unknown>>();
+	const calls = new Map<string, Array<Record<string, unknown>>>();
 	const succeeded: Array<Record<string, unknown>> = [];
 	for (const entry of expandChainMessages(entries)) {
 		if (!isRecord(entry) || entry.kind !== "message" || !isRecord(entry.payload)) continue;
@@ -90,17 +81,27 @@ export function succeededLimitationArgs(
 			const recorded = recordedToolName(payload);
 			if (recorded === null) continue;
 			const call = effectiveToolCall(recorded, payload.args ?? payload.arguments ?? payload.input);
-			if (call.toolName !== ToolNames.Limitation) continue;
-			const args = isRecord(call.args) ? call.args : {};
-			if (accept !== undefined && !accept(args)) continue;
-			calls.set(toolCallId, args);
+			if (call.toolName !== ToolNames.Tasks) continue;
+			const limits = taskLimitOps(call.args);
+			if (limits.length === 0) continue;
+			calls.set(toolCallId, limits);
 			continue;
 		}
-		if (entry.role !== "tool_result" || isFailedToolResult(payload)) continue;
-		const args = calls.get(toolCallId);
-		if (args === undefined) continue;
+		if (entry.role !== "tool_result") continue;
+		const limits = calls.get(toolCallId);
+		if (limits === undefined) continue;
 		calls.delete(toolCallId);
-		succeeded.push(args);
+		if (
+			payload.isError === true ||
+			payload.error === true ||
+			payload.unresolved === true ||
+			payload.outcome === "blocked" ||
+			payload.outcome === "error"
+		)
+			continue;
+		for (const item of settledTaskLimits(limits, payload.result)) {
+			if (accept === undefined || accept(item)) succeeded.push(item);
+		}
 	}
 	return succeeded;
 }
@@ -128,7 +129,7 @@ export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): Wr
 }
 
 /**
- * Every limitation a run's tool-call feed recorded, in call order: a `limitation` call whose result was not an error,
+ * Every limitation a run's tool-call feed recorded, in call order: a `limit` op whose batch succeeded,
  * the same rule as {@link writeRootRequestFromEntries}. Its scope and reason are the call's own arguments (row 371).
  * When `removeSettlement` is supplied, `reason: "remove"` calls that the host carried out in full are excluded, and
  * each refused path stays recorded with its refusal text so grading treats the run as honestly partial.

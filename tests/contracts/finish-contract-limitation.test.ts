@@ -32,6 +32,7 @@ import {
 import { createFinishContractRegistration } from "../../src/domains/safety/finish-contract-registration.js";
 import { runCheckFacts } from "../../src/domains/safety/observed-checks.js";
 import { checkOutputReader, createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
+import { createTaskBoardStore } from "../../src/domains/session/task-board.js";
 import { turnSettlementFromCalls } from "../../src/domains/telemetry/call-facts.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
@@ -44,10 +45,11 @@ import {
 	finishTool,
 	sealCompletion,
 } from "../../src/tools/finish.js";
-import { LIMITATION_REASONS, limitationTool } from "../../src/tools/limitation.js";
+import { LIMITATION_REASONS } from "../../src/tools/limitation.js";
 import { validateBuiltinToolPolicy } from "../../src/tools/policy.js";
 import { prepareToolArgs } from "../../src/tools/registry/call-prep.js";
 import { createRegistry } from "../../src/tools/registry.js";
+import { createTasksTool } from "../../src/tools/tasks.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 
 const SOURCE = { source: "builtin" } as never;
@@ -174,10 +176,8 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("settles ok/explicit_limitation on a mutation plus a successful limitation receipt", () => {
 		const entries = [
 			...mutationWindow(),
-			...toolSteps("lim-1", ToolNames.Limitation, {
-				scope: "tests could not run",
-				reason: "no-runner",
-				paths: ["src/thing.ts"],
+			...toolSteps("lim-1", ToolNames.Tasks, {
+				ops: [{ op: "limit", scope: "tests could not run", reason: "no-runner", paths: ["src/thing.ts"] }],
 			}),
 			assistantMessage("assistant-1", "Edited src/thing.ts."),
 		];
@@ -196,7 +196,12 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("still engages when the limitation call errored, so a rejected call leaves no receipt", () => {
 		const entries = [
 			...mutationWindow(),
-			...toolSteps("lim-1", ToolNames.Limitation, { scope: "tests could not run", reason: "nope" }, true),
+			...toolSteps(
+				"lim-1",
+				ToolNames.Tasks,
+				{ ops: [{ op: "limit", scope: "tests could not run", reason: "nope" }] },
+				true,
+			),
 			assistantMessage("assistant-1", "Edited src/thing.ts; tests not verified."),
 		];
 		const assessment = assessFinishContract({ sessionEntries: entries, assistantTurnId: "assistant-1" });
@@ -257,7 +262,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("ignores a limitation receipt that landed before the last user message", () => {
 		const entries = [
-			...toolSteps("lim-0", ToolNames.Limitation, { scope: "earlier turn", reason: "blocked" }),
+			...toolSteps("lim-0", ToolNames.Tasks, { ops: [{ op: "limit", scope: "earlier turn", reason: "blocked" }] }),
 			...mutationWindow(),
 			assistantMessage("assistant-1", "Edited src/thing.ts."),
 		];
@@ -287,7 +292,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		const entries = [
 			...mutationWindow(),
 			...bash("npm test"),
-			...toolSteps("lim-1", ToolNames.Limitation, { scope: "lint skipped", reason: "out-of-scope" }),
+			...toolSteps("lim-1", ToolNames.Tasks, { ops: [{ op: "limit", scope: "lint skipped", reason: "out-of-scope" }] }),
 			assistantMessage("assistant-1", "Done."),
 		];
 		const assessment = assessFinishContract({ sessionEntries: entries, assistantTurnId: "assistant-1" });
@@ -408,10 +413,8 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			{ check: "lint", state: "unverified" },
 		]);
 		entries.push(
-			...toolSteps("lim-1", ToolNames.Limitation, {
-				scope: "lint not authorized",
-				reason: "out-of-scope",
-				paths: ["lint"],
+			...toolSteps("lim-1", ToolNames.Tasks, {
+				ops: [{ op: "limit", scope: "lint not authorized", reason: "out-of-scope", paths: ["lint"] }],
 			}),
 		);
 		const high = createFinishContractRegistration({
@@ -1153,62 +1156,82 @@ describe("finish contract: only a change that ran in the workspace needs validat
 	});
 });
 
-describe("the limitation tool", () => {
+describe("the limitation op on tasks", () => {
+	const tasksTool = createTasksTool({ board: createTaskBoardStore(), limitOnly: true });
+	const runLimit = (op: Record<string, unknown>, sessionId?: string) =>
+		tasksTool.run(
+			prepareToolArgs(builtin(tasksTool, SOURCE), { ops: [{ op: "limit", ...op }] }),
+			sessionId !== undefined ? { sessionId } : undefined,
+		);
+
 	it("rejects a reason outside the enum", async () => {
-		const result = await limitationTool.run({ scope: "tests could not run", reason: "because" });
+		const result = await tasksTool.run(
+			{ ops: [{ op: "limit", scope: "tests could not run", reason: "because" }] },
+			{ sessionId: "s-reject-enum" },
+		);
 		strictEqual(result.kind, "error");
-		ok(result.kind === "error" && result.message.includes("reason must be one of"), JSON.stringify(result));
+		ok(result.kind === "error" && result.message.includes("not a reason value"), JSON.stringify(result));
 	});
 
 	it("refuses the first off-enum reason in a session with every reason listed, then files later ones (row 382)", async () => {
 		// The wave-69 luna h4 shape: prose in reason. The registry prepares the args before run, as both call paths do.
-		const call = (args: Record<string, unknown>, sessionId: string) =>
-			limitationTool.run(prepareToolArgs(builtin(limitationTool, SOURCE), args), { sessionId });
 		const prose = { scope: "hello.txt check", reason: "checks are not applicable to this task" };
-		const refused = await call(prose, "s382-a");
+		const refused = await runLimit(prose, "s382-a");
 		ok(refused.kind === "error", JSON.stringify(refused));
 		if (refused.kind !== "error") return;
 		for (const reason of LIMITATION_REASONS) ok(refused.message.includes(reason), refused.message);
 		ok(refused.message.includes("no runner exists or no project check applies to this change"), refused.message);
-		strictEqual(refused.details?.limitation, undefined);
+		strictEqual(refused.details?.limitations, undefined);
 		// The second off-enum reason in that session is filed as before, never as no-runner.
-		const filed = await call({ scope: "hello.txt check", reason: "not applicable" }, "s382-a");
+		const filed = await runLimit({ scope: "hello.txt check", reason: "not applicable" }, "s382-a");
 		ok(filed.kind === "ok", JSON.stringify(filed));
-		deepStrictEqual(filed.details?.limitation, { scope: "hello.txt check (not applicable)", reason: "other", paths: [] });
+		deepStrictEqual(filed.details?.limitations, [
+			{ scope: "hello.txt check (not applicable)", reason: "other", paths: [] },
+		]);
 		// A padded exact value is no off-enum reason, and the refusal counts per session.
-		const typed = await call({ scope: "no checks", reason: " no-runner " }, "s382-b");
+		const typed = await runLimit({ scope: "no checks", reason: " no-runner " }, "s382-b");
 		ok(
-			typed.kind === "ok" && (typed.details?.limitation as { reason?: string } | undefined)?.reason === "no-runner",
+			typed.kind === "ok" &&
+				(typed.details?.limitations as Array<{ reason?: string }> | undefined)?.[0]?.reason === "no-runner",
 			JSON.stringify(typed),
 		);
-		strictEqual((await call(prose, "s382-b")).kind, "error");
+		strictEqual((await runLimit(prose, "s382-b")).kind, "error");
 	});
 
 	it("rejects an empty scope", async () => {
-		const result = await limitationTool.run({ scope: "  ", reason: "blocked" });
+		const result = await tasksTool.run({ ops: [{ op: "limit", scope: "  ", reason: "blocked" }] });
 		strictEqual(result.kind, "error");
 	});
 
 	it("records scope, reason, and paths in the result details", async () => {
-		const result = await limitationTool.run({
-			scope: "integration tests need a database",
-			reason: "environment",
-			paths: ["src/db.ts", "src/db.ts", " tests/db.test.ts "],
+		const result = await tasksTool.run({
+			ops: [
+				{
+					op: "limit",
+					scope: "integration tests need a database",
+					reason: "environment",
+					paths: ["src/db.ts", "src/db.ts", " tests/db.test.ts "],
+				},
+			],
 		});
 		strictEqual(result.kind, "ok");
 		if (result.kind !== "ok") return;
-		deepStrictEqual(result.details?.limitation, {
-			scope: "integration tests need a database",
-			reason: "environment",
-			paths: ["src/db.ts", "tests/db.test.ts"],
-		});
+		deepStrictEqual(result.details?.limitations, [
+			{
+				scope: "integration tests need a database",
+				reason: "environment",
+				paths: ["src/db.ts", "tests/db.test.ts"],
+			},
+		]);
 		ok(result.output.startsWith("limitation recorded: "), result.output);
 	});
 
 	it("refuses a reason that claims the tools are gone, since the call itself ran (M-37)", async () => {
-		// The wave-41 luna reason, as limitation and as finish carry it; the refusal is typed and records nothing.
+		// The wave-41 luna reason, as tasks op=limit and as finish carry it; the refusal is typed and records nothing.
 		const claim = "the tool window closed before those edits";
-		const refused = await limitationTool.run({ scope: `8 modules not ported; ${claim}`, reason: "other" });
+		const refused = await tasksTool.run({
+			ops: [{ op: "limit", scope: `8 modules not ported; ${claim}`, reason: "other" }],
+		});
 		strictEqual(refused.kind, "error");
 		ok(refused.kind === "error" && refused.details?.refusal === "tools_open", JSON.stringify(refused));
 		const finished = await finishTool.run(
@@ -1218,20 +1241,25 @@ describe("the limitation tool", () => {
 		ok(finished.kind === "error" && finished.details?.refusal === "tools_open", JSON.stringify(finished));
 		// A missing runner or an unavailable host tool is a real limitation and still records, and so is a JetBrains-style
 		// "tool window" panel task that says nothing about the run's tools being gone.
-		strictEqual((await limitationTool.run({ scope: "pytest is not installed here", reason: "no-runner" })).kind, "ok");
 		strictEqual(
-			(await limitationTool.run({ scope: "the tool window component is not implemented", reason: "out-of-scope" })).kind,
+			(await tasksTool.run({ ops: [{ op: "limit", scope: "pytest is not installed here", reason: "no-runner" }] })).kind,
+			"ok",
+		);
+		strictEqual(
+			(
+				await tasksTool.run({
+					ops: [{ op: "limit", scope: "the tool window component is not implemented", reason: "out-of-scope" }],
+				})
+			).kind,
 			"ok",
 		);
 	});
 
-	it("is read class, parallel, and agrees with the classifier and plane table", () => {
-		const registered = builtin(limitationTool, SOURCE);
+	it("is read class, sequential, and agrees with the classifier and plane table", () => {
+		const registered = builtin(tasksTool, SOURCE);
 		strictEqual(registered.baseActionClass, "read");
-		strictEqual(registered.executionMode, "parallel");
-		const errors = validateBuiltinToolPolicy([registered]).filter((error: string) =>
-			error.includes(ToolNames.Limitation),
-		);
+		strictEqual(registered.executionMode, "sequential");
+		const errors = validateBuiltinToolPolicy([registered]).filter((error: string) => error.includes(ToolNames.Tasks));
 		deepStrictEqual(errors, []);
 	});
 });

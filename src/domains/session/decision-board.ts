@@ -47,6 +47,11 @@ export interface AgentDecisionInput {
 	 * operator decision with the same key, so a relayed ruling needs no ask_user round (M-3).
 	 */
 	operatorWords?: string;
+	/**
+	 * Panos took this choice without the operator's confirmation. Refused together with `operatorWords`; only a later
+	 * operator ruling on the same key ends it, never a revision the model writes on its own.
+	 */
+	open?: boolean;
 }
 
 /** The shortest quote that can state a ruling; "yes" or "ok" answer something, but name no choice. */
@@ -241,6 +246,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 		key: string,
 		revisionSource: DecisionSource,
 		correction?: string,
+		anchorTurnId?: string,
 	): DecisionLedgerEntryFields => {
 		syncToSession();
 		const interview = interviews.find((candidate) => candidate.interviewId === interviewId);
@@ -250,7 +256,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 		const revisedAt = (deps.now?.() ?? new Date()).toISOString();
 		const normalizedCorrection = correction?.trim();
 		const entries = deps.readEntries?.() ?? [];
-		const parentTurnId = deps.getActiveLeafTurnId?.() ?? activeLeafFromEntries(entries);
+		const parentTurnId = anchorTurnId ?? deps.getActiveLeafTurnId?.() ?? activeLeafFromEntries(entries);
 		if (!parentTurnId) throw new Error("decision board: no active branch leaf is available for the revision");
 		const revision: DecisionLedgerEntryFields = {
 			kind: "decisionLedger",
@@ -285,19 +291,42 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 		recordFinalizedInterview(policy: AskUserToolPolicy): boolean {
 			const entry = finalizedInterviewEntryFields(policy);
 			if (entry === null) return false;
+			// ask_user normalizes keys with underscores. Only harness-derived answers,
+			// not decisions the model supplied to action=complete, can settle an open key.
+			syncToSession();
+			entry.decisions = entry.decisions.filter((decision) => {
+				const key = decision.key.replaceAll("_", "-");
+				for (const interview of interviews) {
+					const prior = interview.decisions.find(
+						(candidate) => candidate.key === key && candidate.status === "active" && candidate.open === true,
+					);
+					if (!prior) continue;
+					if (decision.source === "agent" || !decision.source_question || decision.decidedAt < prior.decidedAt) return false;
+					entry.parentTurnId = deps.getActiveLeafTurnId?.() ?? entry.parentTurnId;
+					revise(interview.interviewId, prior.key, "operator", decision.value, entry.parentTurnId);
+					break;
+				}
+				return true;
+			});
 			append(entry);
 			return true;
 		},
 		recordAgentDecision(input: AgentDecisionInput): AgentDecisionOutcome {
 			syncToSession();
+			const entries = deps.readEntries?.() ?? [];
 			const quote = input.operatorWords !== undefined ? collapse(input.operatorWords) : undefined;
+			if (input.open !== undefined && quote !== undefined) {
+				throw new Error(
+					"decision board: open cannot be combined with operator_words; an operator ruling is already confirmed",
+				);
+			}
 			if (quote !== undefined) {
 				if (Array.from(quote).length < OPERATOR_QUOTE_MIN_CHARS) {
 					throw new Error(
 						`decision board: operator words must quote the sentence that states the choice (at least ${OPERATOR_QUOTE_MIN_CHARS} characters)`,
 					);
 				}
-				if (!operatorSaid(deps.readEntries?.() ?? [], quote)) {
+				if (!operatorSaid(entries, quote)) {
 					throw new Error(
 						"decision board: operator words were not found verbatim in any message the operator typed on this branch; quote their message exactly",
 					);
@@ -305,8 +334,11 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 			}
 			const source: DecisionSource = quote !== undefined ? "operator-message" : "agent";
 			let superseded: AgentDecisionOutcome["superseded"] = null;
+			let priorWasOpen = false;
 			for (const interview of interviews) {
-				const prior = interview.decisions.find((decision) => decision.key === input.key && decision.status === "active");
+				const prior = interview.decisions.find(
+					(decision) => decision.key.replaceAll("_", "-") === input.key && decision.status === "active",
+				);
 				if (prior === undefined) continue;
 				if (quote === undefined && (interview.origin !== "agent" || prior.source !== "agent")) {
 					throw new Error(
@@ -314,15 +346,38 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 					);
 				}
 				superseded = { interviewId: interview.interviewId, key: prior.key };
+				priorWasOpen = prior.open === true;
 				break;
 			}
-			if (superseded !== null) {
-				revise(superseded.interviewId, superseded.key, source, quote !== undefined ? `"${quote}"` : input.rationale);
+			if (priorWasOpen && quote !== undefined && superseded !== null) {
+				let openEntryIndex = -1;
+				for (let index = entries.length - 1; index >= 0; index -= 1) {
+					const candidate = entries[index];
+					if (isDecisionLedgerEntry(candidate) && candidate.interviewId === superseded.interviewId) {
+						openEntryIndex = index;
+						break;
+					}
+				}
+				if (openEntryIndex < 0 || !operatorSaid(entries.slice(openEntryIndex + 1), quote)) {
+					throw new Error(
+						`decision board: '${input.key}' is open and can only be closed by a later message the operator typed on this branch after the open decision was recorded`,
+					);
+				}
 			}
 			const now = (deps.now?.() ?? new Date()).toISOString();
-			const entries = deps.readEntries?.() ?? [];
 			const parentTurnId = deps.getActiveLeafTurnId?.() ?? activeLeafFromEntries(entries);
 			if (!parentTurnId) throw new Error("decision board: no active branch leaf is available for the decision");
+			if (superseded !== null) {
+				revise(
+					superseded.interviewId,
+					superseded.key,
+					source,
+					quote !== undefined ? `"${quote}"` : input.rationale,
+					parentTurnId,
+				);
+			}
+			// Only an operator ruling (`operator-message`) ends an open mark; nothing the model writes on its own does.
+			const isOpen = source === "agent" && (input.open === true || priorWasOpen);
 			const entry: DecisionLedgerEntryFields = {
 				kind: "decisionLedger",
 				parentTurnId,
@@ -342,6 +397,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 						decidedAt: now,
 						source,
 						...(quote !== undefined ? { quote } : {}),
+						...(isOpen ? { open: true as const } : {}),
 						alternatives: [...input.alternatives],
 						rationale: input.rationale,
 					},
