@@ -21,6 +21,7 @@ import {
 	SEALED_CHECK_REPORT_KEYS_MAX,
 	type SealedCheckReport,
 } from "../../core/telemetry/run-schemas.js";
+import type { TurnEndReview } from "../../core/turn-end.js";
 import { createRedactionTally, redactSecretsDeep } from "../../lib/secrets/redact.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { DELIVERY_ID_RE, SHA256_HEX_RE } from "../../lib/worker-wire/delivery-codec.js";
@@ -748,6 +749,7 @@ export function finishRunResult(
 		stepPipeline?: RunSettled["stepPipeline"];
 		askedByTool?: ReadonlyMap<string, number>;
 		repairRounds?: number;
+		review?: TurnEndReview;
 		delivery?: RunDeliveryBinding;
 	},
 ): FinishedRunResult {
@@ -764,7 +766,7 @@ export function finishRunResult(
 			...(delivery !== undefined ? { delivery } : {}),
 			phaseTiming: deriveEnvelopePhaseDurations(row, row.endedAt ?? draft.endedAt),
 		}),
-		assessment: runAssessmentContext(row),
+		assessment: { ...runAssessmentContext(row), ...(input.review ? { review: input.review } : {}) },
 	};
 	const record = runSettledRecord(settlement, telemetryObjectRef("run-result", settlement.result));
 	return {

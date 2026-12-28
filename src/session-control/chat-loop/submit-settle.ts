@@ -319,6 +319,7 @@ export async function settleSubmittedTurn(
 				],
 				missing,
 				seal,
+				state.turnReview,
 			);
 			const external = agentRuntime.runtimeResolution.runtime.externalAgentLoop !== undefined;
 			const attached = agentRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish);
@@ -348,6 +349,8 @@ export async function settleSubmittedTurn(
 				outstanding: turnOutstanding(deps, lastTurnIdAtSettle, userTurnId, submittedAt, workerRunIds, questions),
 				...(settledSealed.doubts?.length ? { doubts: settledSealed.doubts } : {}),
 				...(state.finishRoundSpent ? { doubtReturned: true as const } : {}),
+				...(state.turnReview ? { review: state.turnReview } : {}),
+				...(state.activeMailTasks.length ? { mailTasks: state.activeMailTasks } : {}),
 			};
 			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
 			if (!sameSession()) return true;

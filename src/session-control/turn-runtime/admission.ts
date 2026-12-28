@@ -29,7 +29,7 @@ import { withSettledHistory } from "../message-list-digest.js";
 import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.js";
 import type { ModelRequestFacts } from "../status-types.js";
 import type { AgentBuildScope } from "./scope.js";
-import { attemptToolRounds, finalizeAttempt } from "./stream.js";
+import { attemptToolRounds, finalizeAttempt, withReviewOpinions } from "./stream.js";
 import type { StallWatchdog } from "./watchdog.js";
 
 const LOCAL_API_KEY_FALLBACK = "pancode-local-connection";
@@ -110,7 +110,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 			const anchored = context.anchoredInputTokens?.(scope.localRuntime) ?? null;
 			return { view, resolved, actual, anchored };
 		});
-		const counted = estimateInputTokensFromContext(actual);
+		const counted = estimateInputTokensFromContext(withReviewOpinions(scope, actual));
 		const input =
 			anchored === null
 				? Math.max(counted, view.inputTokens ?? 0)

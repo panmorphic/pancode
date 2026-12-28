@@ -190,6 +190,7 @@ interface MailHostOptions {
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
 	turnAuthoredCheckLine?(): string | null;
+	holdTaskDone?(task: string, note?: string): void;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -1578,6 +1579,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		writer,
 		resolveLaunches,
 		move,
+		holdDone(task, note) {
+			if (!options.holdTaskDone) return false;
+			options.holdTaskDone(taskKey(task.assigner, task.taskId), note);
+			return true;
+		},
 		openGates,
 		forwardSettledDeps,
 		recordAccepted,

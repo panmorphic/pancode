@@ -757,7 +757,10 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 	const canUseTool = buildCanUseTool(permissionGate);
 	const preToolUseHook = buildPreToolUseHook(permissionGate);
 	const postToolUseHook = buildPostToolUseHook(emit, process.cwd(), mutationHold, permissionGate.handledToolDecisions);
-	const repairs = input.resultContract && finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd());
+	const repairs =
+		input.resultContract && !input.budget.returnSpent
+			? finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd())
+			: undefined;
 
 	const postToolBatchHook: HookCallback = async (hookInput) => {
 		if (hookInput.hook_event_name !== "PostToolBatch") return { continue: true };
@@ -991,6 +994,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 					const clean = pendingTurns <= 0 && !resultError(result) && !permissionFailure && !budgetFailure && !aborted;
 					const verdict = clean ? repairs?.(streamState.text || resultText(result)) : null;
 					if (verdict && "repair" in verdict && prompt.push(sdkUserTextMessage(verdict.repair, true))) {
+						emit({ type: "pancode_repair_rounds_started", payload: { started: 1 } });
 						pendingTurns++;
 						permissionGate.repairLocked = true;
 						streamState.text = "";

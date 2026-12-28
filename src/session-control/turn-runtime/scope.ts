@@ -171,6 +171,7 @@ export interface AgentBuildScope {
 	runFirstCallVerdict: BackendCacheVerdict | null;
 	/** The reminder for a tool the next round must call; a pending one carries the run on at finishTurn. */
 	requiredToolReminder: string | null;
+	reviewReturn?: NonNullable<TurnRuntimeDeps["state"]["turnReview"]>;
 	turnEndFiredFor: AgentMessage | null;
 	// `finish`, dismissed/unanswered `ask_user`, and worker result tools set
 	// ToolResult.terminate=true so the agent loop skips the follow-up LLM call
