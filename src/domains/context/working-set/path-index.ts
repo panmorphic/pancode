@@ -20,10 +20,6 @@
  * never defaulted to `process.cwd()`: the live ledger readers strip the JSONL
  * header, and a replay run and a live run must index the same ledger the same
  * way.
- *
- * This is `extractFileOps` in `memory/compaction/compact.ts` generalized: same
- * `path | file_path | filePath` argument reading, same tool-call pairing as
- * `chat-renderer.ts`, plus ranges, listings, failures, and turn positions.
  */
 
 import { basename, isAbsolute, join, normalize, resolve } from "node:path";
@@ -34,15 +30,7 @@ import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surfa
 import { asRecord, isRecord } from "../../../core/type-guards.js";
 import type { MessageEntry, SessionEntry, WorkingSetRef } from "../../session/entries.js";
 import { isTurnStart } from "./horizon.js";
-import {
-	callFactOf,
-	factChangedPaths,
-	isFailedFact,
-	isMutatedFact,
-	isPassedFact,
-	isRefusedFact,
-	toolResultText,
-} from "./payload.js";
+import { callFactOf, factChangedPaths, isFailedFact, isPassedFact, isRefusedFact, toolResultText } from "./payload.js";
 
 /**
  * The observing verb. PanCode's `git` and `verify` are command runners with an
@@ -123,7 +111,6 @@ export interface ChainMember {
 	capability: string;
 	/** The member's own observation; null when its capability observes no path. */
 	observation: PathObservation | null;
-	fact: CallFact | undefined;
 	isError: boolean;
 	/** The step's Fact says it was refused or held. */
 	isBlocked: boolean;
@@ -383,7 +370,6 @@ function chainMember(child: MessageEntry, observation: PathObservation | null): 
 		toolCallId: stringField(obj, "toolCallId") ?? "",
 		capability: stringField(obj, "toolName") ?? "tool",
 		observation,
-		fact,
 		isError: isFailedFact(fact),
 		isBlocked: isRefusedFact(fact),
 		result: obj?.result,
@@ -429,7 +415,7 @@ function toolResultObservation(
 		surfaced,
 		fact,
 		passed,
-		mutated: isMutatedFact(fact),
+		mutated: fact !== undefined && fact.changes.kind !== "none",
 		isError: isFailedFact(fact),
 		isBlocked: isRefusedFact(fact),
 		turnIndex: context.turnIndex,
@@ -499,12 +485,8 @@ export function createPathIndexBuilder(options?: PathIndexOptions): PathIndexBui
 				// A compound receipt has multiple facts under one recallable body.
 				// Never identify that entire body with its last child operation.
 				if (entryObservations.length === 1) byRef.set(observation.ref.entry, observation);
-				for (const target of new Set([
-					...(observation.path ? [observation.path] : []),
-					...factChangedPaths(observation.fact)
-						.map((p) => canonicalize(p, cwd))
-						.filter(Boolean),
-				])) {
+				const paths = observation.mutated ? factChangedPaths(observation.fact) : [observation.path];
+				for (const target of new Set(paths.map((p) => canonicalize(p, cwd)).filter(Boolean))) {
 					const bucket = byPath.get(target);
 					if (bucket === undefined) byPath.set(target, [observation]);
 					else bucket.push(observation);

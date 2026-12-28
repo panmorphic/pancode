@@ -273,6 +273,13 @@ interface RunValidatedToolCallInput {
 	returnDispositionedErrors?: boolean;
 }
 
+export function createToolCallFacts(
+	cwd: string | (() => string) = () => process.cwd(),
+	scratchRoots: readonly string[] = [],
+) {
+	return createCallFactProducer({ cwd, scratchRoots });
+}
+
 /**
  * Settle one CallFact for a registry verdict, shared by outer agent tools and gateway inner capabilities so
  * `classifyCall` and `settleCheckCall` run once per settled call and delegated gateway results reuse their inner fact.
@@ -849,7 +856,7 @@ export function resolveAgentTools(input: ResolveAgentToolsInput): AgentTool[] {
 		if (direct) specs.push(spec);
 	}
 	specs.sort((a, b) => a.name.localeCompare(b.name));
-	const defaultCallFacts = input.callFacts ?? createCallFactProducer({ cwd: () => process.cwd() });
+	const defaultCallFacts = input.callFacts ?? createToolCallFacts();
 	// Bind the same immutable ceiling to execution as to schema selection.
 	// Hiding a schema alone does not protect a retained tool handle or nested call.
 	const invokeOptions = (toolCallId?: string) => {

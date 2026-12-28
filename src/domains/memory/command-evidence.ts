@@ -467,7 +467,13 @@ export function verifyReceiptCommand(details: unknown, workspaceRoot: string | u
 		: null;
 }
 
-/** Whether a settled call ran and passed according to its host-authored Fact; absent Fact is unknown (false). */
+/** An unattributable shell status cannot ground a command lesson. */
 export function callFactPassed(fact: CallFact | undefined): boolean {
-	return fact !== undefined && fact.delivery === "ran" && fact.outcome === "passed";
+	return fact?.delivery === "ran" && fact.outcome === "passed" && fact.check?.settled !== false;
+}
+
+export function callFactFailed(fact: CallFact | undefined): boolean {
+	return (
+		fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped")
+	);
 }

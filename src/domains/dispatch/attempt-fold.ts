@@ -33,14 +33,13 @@ import {
 import { isRunOutcomeCode } from "./types.js";
 import {
 	appendDispatchFinishContractEntry,
+	createWorkerFactFold,
 	foldAssistantCall,
 	foldModelCallEvent,
 	foldToolDecision,
 	readStringArrayOrNull,
 	readStringOrNull,
-	recordVerifiedCallFacts,
 	recordWorkerRunEffect,
-	verifyWorkerCallFact,
 } from "./worker-event-fold.js";
 
 type WorkerFoldEvent = {
@@ -78,11 +77,7 @@ type WorkerFoldEvent = {
 		reasonCode?: string;
 		policySource?: string;
 		reason?: string;
-		unresolved?: boolean;
-		notExecuted?: string;
-		redundantRepeat?: boolean;
 		skillActivation?: unknown;
-		fact?: unknown;
 		// Worker permission-escalation fields (pancode_permission_escalated /
 		// pancode_permission_resolved escalate path).
 		requestId?: string;
@@ -99,7 +94,6 @@ type WorkerFoldEvent = {
 	args?: unknown;
 	result?: unknown;
 	isError?: boolean;
-	fact?: unknown;
 };
 
 /**
@@ -218,11 +212,9 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		grantAttempt,
 		guardBlockedAttempts,
 		holdPermission,
-		hostRevision,
 		inFlightCalls,
 		inFlightTools,
 		lifecycle,
-		observedCallFacts,
 		outputCapture,
 		outputLimitCalls,
 		pendingCapabilities,
@@ -240,8 +232,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		trustedOutcomeDetails,
 		upstreamResponses,
 	} = attempt;
-	const startedCalls = new Map<string, { toolName: string; args: Record<string, unknown> | undefined }>();
-	const pendingFinishes = new Map<string, NonNullable<WorkerFoldEvent["payload"]>>();
+	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
 
 	const foldWorkerEvent = (raw: unknown): void => {
 		if (raw !== null && typeof raw === "object" && "type" in raw && raw.type === "pancode_telemetry") {
@@ -284,10 +275,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			for (const id of outputLimitCutOffToolCallIds(event.message)) outputLimitCalls.add(id);
 		}
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
-			startedCalls.set(event.toolCallId, {
-				toolName: event.toolName,
-				args: isRecord(event.args) ? event.args : undefined,
-			});
 			trackPackageCheckStart(attempt, event.toolCallId, event.toolName, event.args);
 		}
 		if (event.type === "pancode_steer_received") {
@@ -343,30 +330,11 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			}
 		}
 		if (isRecord(event)) {
-			let verifiedFact: ReturnType<typeof verifyWorkerCallFact>;
-			if (event.type === "tool_execution_end") {
-				const callId = readStringOrNull(event.toolCallId);
-				const started = callId === null ? undefined : startedCalls.get(callId);
-				if (callId !== null) startedCalls.delete(callId);
-				const finish = callId === null ? undefined : pendingFinishes.get(callId);
-				if (callId !== null) pendingFinishes.delete(callId);
-				const reached = callId === null ? true : !attempt.startsCarryIds || reachedTool.has(callId) || finish !== undefined;
-				verifiedFact = verifyWorkerCallFact({
-					trusted: acceptsOutcomeCodeEvents,
-					started,
-					reachedTool: reached,
-					outputLimitCutOff: callId !== null && outputLimitCalls.has(callId),
-					...(finish !== undefined ? { finish } : {}),
-					endIsError: event.isError === true,
-					endResult: event.result,
-					...(event.fact !== undefined ? { endFact: event.fact } : {}),
-					hostRevision,
-				});
-				if (verifiedFact !== undefined && callId !== null && started !== undefined) {
-					recordVerifiedCallFacts(observedCallFacts, callId, started, event.result, verifiedFact);
-				}
-			}
-			const finishEntry = appendDispatchFinishContractEntry(finishContractEntries, event, verifiedFact);
+			const finishEntry = appendDispatchFinishContractEntry(
+				finishContractEntries,
+				event,
+				acceptsOutcomeCodeEvents ? workerFacts.observe(event, reachedTool, outputLimitCalls) : undefined,
+			);
 			if (finishEntry !== null) {
 				attempt.finishContractAssistantText = finishEntry.assistantText;
 				attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
@@ -655,7 +623,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			});
 		}
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-			if (typeof event.payload.toolCallId === "string") pendingFinishes.set(event.payload.toolCallId, event.payload);
 			recordToolCompletion(inFlightTools, event.payload);
 			recordCallFinish(inFlightCalls, event.payload);
 			const callId = event.payload.toolCallId ?? "";
@@ -676,5 +643,5 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			);
 		}
 	};
-	return { foldWorkerEvent };
+	return { foldWorkerEvent, workerFacts };
 }

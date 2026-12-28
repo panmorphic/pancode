@@ -87,7 +87,7 @@ export function findLaterSuccess(observation: PathObservation, index: PathIndex)
 export function findLaterRun(observation: PathObservation, index: PathIndex): PathObservation | null {
 	if (observation.argsKey.length === 0) return null;
 	for (const candidate of index.observations) {
-		if (candidate.entryIndex <= observation.entryIndex || candidate.fact?.delivery !== "ran") continue;
+		if (candidate.entryIndex <= observation.entryIndex || (!candidate.passed && !candidate.isError)) continue;
 		if (candidate.toolName === observation.toolName && candidate.argsKey === observation.argsKey) return candidate;
 	}
 	return null;

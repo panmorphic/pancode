@@ -5,7 +5,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
-import { callFactPassed } from "./command-evidence.js";
+import { callFactFailed, callFactPassed } from "./command-evidence.js";
 import type { ObservationSource, ObservationSourceUnit } from "./contract.js";
 import { observationDigest } from "./observations.js";
 import { memoryTerms } from "./relevance.js";
@@ -80,15 +80,12 @@ export function exchangeEvidence(unit: ObservationSourceUnit): Evidence | null {
 			const fact = isCallFact(m.fact) ? m.fact : undefined;
 			const succeeded = callFactPassed(fact);
 			const stopped = fact?.delivery === "ran" && fact.outcome === "stopped";
-			const failed =
-				fact !== undefined &&
-				fact.delivery === "ran" &&
-				(fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
+			const failed = callFactFailed(fact);
 			const outcome = succeeded ? "succeeded" : stopped ? "stopped" : failed ? "failed" : "not confirmed successful";
 			// Key on model-visible content, not volatile per-call details (elapsedMs, observation budget counters).
 			const visibleResult =
 				isRecord(result) && (Array.isArray(result.content) || typeof result.text === "string")
-					? { content: result.content, text: result.text, isError: result.isError }
+					? { content: result.content, text: result.text }
 					: result;
 			return {
 				ref,

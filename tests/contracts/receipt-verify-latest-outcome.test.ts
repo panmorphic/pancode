@@ -19,6 +19,7 @@ import { verifyCheckIdentity } from "../../src/domains/dispatch/run-findings.js"
 
 import type { RunResult } from "../../src/domains/dispatch/types.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
@@ -32,57 +33,14 @@ interface VerifyCall {
 
 let callCounter = 0;
 
-function verifyStepFact(call: VerifyCall) {
-	const checkName = typeof call.args.check === "string" ? call.args.check.trim() : "";
-	const isListing = checkName.length === 0;
-	const command = isListing ? null : `npm run ${checkName}`;
-	const check =
-		isListing || command === null
-			? undefined
-			: {
-					identity: verifyCheckIdentity(call.args) ?? command,
-					name: command,
-					settled: call.outcome !== "blocked",
-					declared: [],
-					authored: [],
-				};
-	if (call.outcome === "blocked") {
-		return {
-			v: 1 as const,
-			delivery: "refused" as const,
-			outcome: "none" as const,
-			revision: 0,
-			changes: { kind: "none" as const },
-			...(check !== undefined ? { check: { ...check, settled: false } } : {}),
-		};
-	}
-	return {
-		v: 1 as const,
-		delivery: "ran" as const,
-		outcome: call.outcome === "ok" ? ("passed" as const) : ("failed" as const),
-		revision: 0,
-		changes: { kind: "none" as const },
-		...(check !== undefined ? { check } : {}),
-	};
-}
-
 function verifyCallEvents(call: VerifyCall): unknown[] {
 	callCounter += 1;
 	const toolCallId = `verify-call-${callCounter}`;
 	const id = call.anonymous === true ? {} : { toolCallId };
 	const toolName = call.viaGateway ? "gateway" : "verify";
-	const stepFact = verifyStepFact(call);
-	const fact =
-		call.viaGateway === "chain"
-			? {
-					v: 1 as const,
-					delivery: "ran" as const,
-					outcome: call.outcome === "ok" ? ("passed" as const) : ("failed" as const),
-					revision: 0,
-					changes: { kind: "none" as const },
-					steps: [stepFact],
-				}
-			: stepFact;
+	const producer = createCallFactProducer({ cwd: process.cwd() });
+	const stepFact = producer.settle(undefined, { tool: "verify", args: call.args, verdictOutcome: call.outcome });
+	const fact = call.viaGateway === "chain" ? producer.settleChain(0, [stepFact], call.outcome !== "ok") : stepFact;
 	const withFact = call.anonymous === true ? {} : { fact };
 	const args =
 		call.viaGateway === "call"
@@ -129,7 +87,6 @@ function verifyCallEvents(call: VerifyCall): unknown[] {
 			toolName,
 			isError: call.outcome !== "ok",
 			result: { content: [{ type: "text", text: call.outcome }], details },
-			...withFact,
 		},
 	];
 }

@@ -302,6 +302,11 @@ export async function gradeAttemptResult(
 					runEffects.start(callId, ToolNames.Edit, { path: lifecycleTarget });
 					runEffects.checkOutcome(callId, "ok");
 					runEffects.finish(callId, false);
+					attempt.workerFacts.host.settle(undefined, {
+						tool: ToolNames.Edit,
+						args: { path: lifecycleTarget },
+						verdictOutcome: "ok",
+					});
 					if (removed.absolutePath !== lifecycleTarget) {
 						const worktreeCallId = `host-remove:${envelope.id}:${index}:worktree`;
 						runEffects.start(worktreeCallId, ToolNames.Edit, { path: removed.absolutePath });
@@ -309,7 +314,6 @@ export async function gradeAttemptResult(
 						runEffects.finish(worktreeCallId, false);
 					}
 				}
-				attempt.hostRevision.current += 1;
 				observedRunEffects = runEffects.snapshot();
 				if (authoredPaths !== null) authoredPaths = observedRunEffects.mutatedPaths;
 			}
@@ -471,7 +475,7 @@ export async function gradeAttemptResult(
 		verifyRuns: freshness.verifyRuns,
 		...(freshness.staleVerifyRuns !== undefined ? { staleVerifyRuns: freshness.staleVerifyRuns } : {}),
 		...(freshness.staleVerificationCommands !== undefined ? { staleCommands: freshness.staleVerificationCommands } : {}),
-		executedCheckingCalls: countCheckingCalls(toolStats, [], attempt.observedCallFacts),
+		executedCheckingCalls: countCheckingCalls(attempt.workerFacts.calls),
 		toolLaneObserved: gradeContract.toolLaneObserved,
 		// The worker derived the same gates from the same task text.
 		...(contractDeclaresTaskGates(appliedResultContract?.kind) ? { taskGates: extractTaskGates(req.task).gates } : {}),

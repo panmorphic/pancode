@@ -283,7 +283,7 @@ export async function confirmWorkerFailures(
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
 	const { context } = rt;
-	const { checkoutBaseline, envelope, hostRevision, lifecycle, observedCallFacts, req, settlement, toolStats } = attempt;
+	const { checkoutBaseline, envelope, lifecycle, req, settlement, toolStats, workerFacts } = attempt;
 	const {
 		appliedResultContract,
 		applyGrade,
@@ -437,10 +437,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
-	const finalRevision = hostRevision.current;
+	const finalRevision = workerFacts.host.revision();
 	const assuranceQuality = {
 		typedValidations: typedValidationFactsFromCallFacts(
-			observedCallFacts,
+			workerFacts.calls,
 			finalRevision,
 			observedRunEffects.baselineFailures,
 		),
@@ -450,7 +450,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		{ toolStats: snapshotToolStats(toolStats), typedValidations: assuranceQuality.typedValidations },
 		{
 			capabilityClass: lifecycle.capabilityClass,
-			checkFreshness: { passRetired: callFactsPassRetired(observedCallFacts, finalRevision) },
+			checkFreshness: { passRetired: callFactsPassRetired(workerFacts.calls, finalRevision) },
 		},
 	);
 	const assurance = receiptAssurance({

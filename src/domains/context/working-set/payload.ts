@@ -17,15 +17,13 @@ import { isRecord } from "../../../core/type-guards.js";
 export const callFactOf = (payload: unknown): CallFact | undefined =>
 	isRecord(payload) && isCallFact(payload.fact) ? payload.fact : undefined;
 export const isPassedFact = (fact: CallFact | undefined): boolean =>
-	fact?.delivery === "ran" && fact.outcome === "passed";
+	fact?.delivery === "ran" && fact.outcome === "passed" && fact.check?.settled !== false;
 export const isFailedFact = (fact: CallFact | undefined): boolean =>
 	fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
 export const isRefusedFact = (fact: CallFact | undefined): boolean =>
 	fact?.delivery === "refused" || fact?.delivery === "held";
-export const isMutatedFact = (fact: CallFact | undefined): boolean =>
-	fact?.delivery === "ran" && fact.changes.kind !== "none";
 export const factChangedPaths = (fact: CallFact | undefined): ReadonlyArray<string> =>
-	fact?.delivery === "ran" && fact.changes.kind !== "none" ? (fact.changes.paths ?? []) : [];
+	fact && fact.changes.kind !== "none" ? (fact.changes.paths ?? []) : [];
 
 interface ToolResultPayload {
 	/** The payload object itself, or a synthetic wrapper when the payload is a bare value. */

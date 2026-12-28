@@ -25,7 +25,6 @@ export {
 } from "./compaction/cut-point.js";
 export { DEFAULT_KEEP_RECENT_TOKENS, DEFAULT_RESERVE_TOKENS } from "./compaction/defaults.js";
 export {
-	type FileOperations,
 	formatExactFacts,
 	recordPriorFileOperations,
 	stripEchoedExactFacts,

@@ -62,12 +62,10 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		gatewayFinishes,
 		grantAttempt,
 		guardBlockedAttempts,
-		hostRevision,
 		hostRun,
 		identity,
 		inFlightTools,
 		lifecycle,
-		observedCallFacts,
 		permissionRequestedAttempts,
 		placement,
 		req,
@@ -81,6 +79,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		toolStats,
 		toolTelemetryCoverageOf,
 		upstreamResponses,
+		workerFacts,
 	} = attempt;
 
 	const buildReceiptDraft = (
@@ -105,11 +104,11 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		// A wrapper whose result never arrived still counts once.
 		for (const wrapper of gatewayFinishes.values()) recordToolFinish(toolStats, wrapper);
 		gatewayFinishes.clear();
-		const finalRevision = hostRevision.current;
-		const passRetired = callFactsPassRetired(observedCallFacts, finalRevision);
+		const finalRevision = workerFacts.host.revision();
+		const passRetired = callFactsPassRetired(workerFacts.calls, finalRevision);
 		const rawToolActivity = summarizeToolActivity(toolStats, (tool) => safety.classify({ tool }).actionClass);
 		const toolActivity =
-			!rawToolActivity.mutatingSucceeded && (finalRevision > 0 || effectsSnapshot.mutatedPaths.size > 0)
+			!rawToolActivity.mutatingSucceeded && effectsSnapshot.mutatedPaths.size > 0
 				? { ...rawToolActivity, mutatingSucceeded: true }
 				: rawToolActivity;
 		// A run that exits 0 with zero successful tool calls keeps its
@@ -125,7 +124,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
 		const finalToolStats = snapshotToolStats(toolStats);
 		const typedValidations = typedValidationFactsFromCallFacts(
-			observedCallFacts,
+			workerFacts.calls,
 			finalRevision,
 			effectsSnapshot.baselineFailures,
 		);

@@ -6,7 +6,7 @@ import { gatewayChainReceipts } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../middleware/types.js";
-import { callFactPassed } from "../command-evidence.js";
+import { callFactFailed, callFactPassed } from "../command-evidence.js";
 import { recordObservedRead, repositoryRelativePath } from "../lesson-evidence.js";
 import { shortText } from "../util.js";
 import { noteReadEvidence } from "./deliveries.js";
@@ -65,11 +65,10 @@ export function observeAfterTool(
 	const prepared = scope.pending.get(key) ?? fallback;
 	scope.pending.delete(key);
 	const fact = input.fact;
-	const ran = fact !== undefined && fact.delivery === "ran";
+	noteCheckOrChange(scope, fact);
+	observeChainSteps(scope, prepared.toolName, input);
 	const passed = callFactPassed(fact);
-	const failed = ran && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
-	const mutated = ran && fact.changes.kind !== "none";
-	const outcome = failed ? "error" : "ok";
+	const failed = callFactFailed(fact);
 	scope.toolStep += 1;
 	scope.toolsSinceMemoryStep += 1;
 	const live = interventionSettings(scope);
@@ -84,6 +83,10 @@ export function observeAfterTool(
 		contextAtRisk(scope)
 	)
 		scope.pendingTriggers.add("interval");
+	const mutated = fact !== undefined && fact.changes.kind !== "none";
+	if (mutated) scope.lastWorkspaceChangeStep = scope.toolStep;
+	if (!passed && !failed) return NO_EFFECTS;
+	const outcome = failed ? "error" : "ok";
 	if (failed) {
 		for (const watch of scope.deliveries) {
 			if (watch.fingerprints.has(prepared.operationFingerprint)) watch.recurrences += 1;
@@ -91,7 +94,7 @@ export function observeAfterTool(
 		scope.consecutiveErrors += 1;
 		if (live.surfaces.correct === "model" && scope.consecutiveErrors >= 2 && !scope.operatorAskedRepeat)
 			scope.pendingTriggers.add("tool_error_streak");
-	} else if (passed) {
+	} else {
 		scope.consecutiveErrors = 0;
 	}
 	const digest = resultDigest(input, outcome);
@@ -107,7 +110,6 @@ export function observeAfterTool(
 		prepared.toolName === ToolNames.Bash && typeof input.toolArgs?.command === "string" ? input.toolArgs.command : null;
 	if (command !== null && passed) rememberSucceededCommand(scope, command, input.toolArgs?.cwd);
 	if (prepared.toolName === ToolNames.Verify) noteVerifyRun(scope, fact, input.toolResultDetails);
-	noteCheckOrChange(scope, fact);
 	const root = workspaceRoot(scope);
 	const readPath =
 		prepared.toolName === ToolNames.Read && passed && typeof input.toolArgs?.path === "string"
@@ -121,12 +123,8 @@ export function observeAfterTool(
 		noteReadEvidence(scope, readPath, readExcerpt, root);
 		recordShownRead(scope, readPath, input.toolResultDetails);
 	}
-	observeChainSteps(scope, prepared.toolName, input);
 	scope.trajectory.push(step);
 	if (scope.trajectory.length > live.windowSteps) scope.trajectory.splice(0, scope.trajectory.length - live.windowSteps);
-	if (mutated) {
-		scope.lastWorkspaceChangeStep = scope.toolStep;
-	}
 	if (passed) {
 		// Only an explicit passing Fact for this exact operation closes its failure
 		// episode and retires its procedural bank entry so post-compaction
@@ -137,8 +135,6 @@ export function observeAfterTool(
 		scope.annotatedThisTurn.delete(step.operationFingerprint);
 		if (scope.lastInjectedOperationFingerprint === step.operationFingerprint)
 			scope.lastInjectedOperationFingerprint = null;
-	}
-	if (passed) {
 		if (prepared.toolName === ToolNames.Verify && verificationGap(input.toolResultDetails)) {
 			const answered = surfaceForVerificationGap(scope);
 			if (answered.length > 0) return answered;
@@ -147,7 +143,6 @@ export function observeAfterTool(
 		if (touched.length > 0) return touched;
 		return mutated && !documentationChange(input.toolArgs) ? surfaceDurableLessons(scope, input.toolArgs) : NO_EFFECTS;
 	}
-	if (!failed) return NO_EFFECTS;
 	rememberFailure(scope, step);
 	if (command !== null) noteFailedForFix(scope, command, input.toolArgs?.cwd);
 	const recipe = command === null ? NO_EFFECTS : surfaceRecipeForFailure(scope, command);

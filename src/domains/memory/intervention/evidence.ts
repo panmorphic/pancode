@@ -4,7 +4,6 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { CallFact } from "../../../core/call-fact.js";
-import { isRecord } from "../../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../../lib/secrets/redact.js";
 import type { MiddlewareHookInput } from "../../middleware/types.js";
@@ -91,15 +90,13 @@ export function noteCheckOrChange(scope: InterventionScope, fact: CallFact | und
 		for (const step of fact.steps) noteCheckOrChange(scope, step);
 		return;
 	}
-	if (fact.delivery !== "ran") return;
-	if (fact.outcome === "passed" && fact.check?.settled === true) {
-		scope.evidenceSequence += 1;
-		scope.checkStepThisTurn = scope.evidenceSequence;
-		return;
-	}
 	if (fact.changes.kind !== "none") {
 		scope.evidenceSequence += 1;
 		scope.lastTreeChangeStep = scope.evidenceSequence;
+	}
+	if (callFactPassed(fact) && fact.check?.settled) {
+		scope.evidenceSequence += 1;
+		scope.checkStepThisTurn = scope.evidenceSequence;
 	}
 }
 
@@ -254,6 +251,6 @@ export function noteVerifyRun(scope: InterventionScope, fact: CallFact | undefin
 		rememberSucceededCommand(scope, command, undefined);
 		return;
 	}
-	const check = fact.check?.name ?? (isRecord(details) && typeof details.check === "string" ? details.check : "");
+	const check = fact.check?.name ?? "";
 	for (const key of keys) setBounded(scope.unpassedVerifyChecks, key, check, VERIFIED_COMMAND_LIMIT);
 }

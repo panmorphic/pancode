@@ -6,15 +6,8 @@
  * pump; none of them holds state of its own.
  */
 
-import {
-	CALL_FACT_VERSION,
-	type CallFact,
-	type CallFactChanges,
-	type CallFactCheck,
-	type CallFactDelivery,
-	type CallFactOutcome,
-	isCallFact,
-} from "../../core/call-fact.js";
+import { isDeepStrictEqual } from "node:util";
+import { type CallFact, type CallFactStartToken, isCallFact } from "../../core/call-fact.js";
 import { readCallFailure } from "../../core/call-failure.js";
 import { modelRoutingObservationFromRecord } from "../../core/model-router-routing.js";
 import { differingResponseModelId, responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
@@ -26,20 +19,13 @@ import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface
 import { isRecord } from "../../core/type-guards.js";
 import type { ToolRoundRecord } from "../../engine/types.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
-import { isRefusalToolResultError } from "../../tools/result-disposition.js";
-import { isVerifyListing } from "../../tools/verify/surface.js";
+import { createToolCallFacts } from "../../tools/agent-tools.js";
 import { type RunEffectsRecorder, recordToolExecutionEffects } from "../safety/run-effects.js";
 import { callSettlementFromMessage } from "../telemetry/call-facts.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";
 import { type RunCallUsage, type RunUsageFacts, unobservedRunUsageFacts } from "./run-call-usage.js";
-import { type VerifiedCallFact, type VerifyCallOutcome, verifyCallStart } from "./run-findings.js";
-import { resultNotExecuted } from "./tool-stats.js";
-import {
-	type RunResultUpstreamResponse,
-	readToolRounds,
-	type SafetyBlockedAttempt,
-	type ToolCallStat,
-} from "./types.js";
+import { type VerifiedCallFact, verifyCheckIdentity } from "./run-findings.js";
+import { type RunResultUpstreamResponse, readToolRounds, type SafetyBlockedAttempt } from "./types.js";
 
 /**
  * What a running worker has spent, as its own call telemetry folds it. Absent until the first frame reaches the
@@ -326,259 +312,139 @@ export function recordWorkerRunEffect(
 	if (typeof event.type === "string") recordToolExecutionEffects(recorder, { ...event, type: event.type });
 }
 
-const CHECK_CAPABLE_TOOLS: ReadonlySet<string> = new Set([ToolNames.Verify, ToolNames.Bash, ToolNames.RunScript]);
-const FILE_WRITING_TOOLS: ReadonlySet<string> = new Set([ToolNames.Write, ToolNames.Edit, ToolNames.Artifact]);
+/** The parent checks the wire observation against the same producer, never a second classifier. */
+export function createWorkerFactFold(cwd: string, scratchRoots: readonly string[]) {
+	const host = createToolCallFacts(cwd, scratchRoots);
+	const calls: VerifiedCallFact[] = [];
+	const pending = new Map<
+		string,
+		{ name: string; tool: string; token: CallFactStartToken; finish?: Record<string, unknown> }
+	>();
 
-const withinWireBounds = (f: CallFact, allowSteps: boolean): boolean =>
-	(f.changes.kind === "none" || (f.changes.paths?.length ?? 0) <= 256) &&
-	(!f.check || (f.check.declared.length <= 64 && f.check.authored.length <= 64)) &&
-	(!f.steps || (allowSteps && f.steps.length <= 16 && f.steps.every((s) => withinWireBounds(s, false))));
-
-const parseWireCallFact = (raw: unknown): CallFact | undefined =>
-	isCallFact(raw) && withinWireBounds(raw, true) ? raw : undefined;
-
-function mergeChangesConservative(a: CallFactChanges, b: CallFactChanges): CallFactChanges {
-	const unique = [
-		...new Set([...(a.kind === "none" ? [] : (a.paths ?? [])), ...(b.kind === "none" ? [] : (b.paths ?? []))]),
-	];
-	if (a.kind === "unknown" || b.kind === "unknown")
-		return unique.length > 0 ? { kind: "unknown", paths: unique } : { kind: "unknown" };
-	return unique.length > 0 ? { kind: "paths", paths: unique } : { kind: "none" };
-}
-
-function verifyLeafCallFact(
-	claimed: CallFact,
-	host: {
-		toolName: string;
-		args: Record<string, unknown> | undefined;
-		reachedTool: boolean;
-		outputLimitCutOff: boolean;
-		blocked?: "refused" | "withheld";
-		unresolved?: boolean;
-		notExecuted?: string;
-		failed: boolean;
-		result: unknown;
-	},
-	hostRevision: { current: number },
-): CallFact {
-	const delivery: CallFactDelivery =
-		host.outputLimitCutOff || !host.reachedTool
-			? "not_started"
-			: host.blocked === "withheld" || host.notExecuted === "observation_budget"
-				? "withheld"
-				: host.blocked === "refused" || isRefusalToolResultError(host.result)
-					? "refused"
-					: host.unresolved && !(claimed.delivery === "ran" && claimed.outcome === "stopped")
-						? "not_started"
-						: claimed.delivery;
-	const outcome: CallFactOutcome =
-		delivery !== "ran"
-			? "none"
-			: host.failed && (claimed.outcome === "passed" || claimed.outcome === "none")
-				? "failed"
-				: claimed.outcome;
-	let changes: CallFactChanges = delivery === "ran" ? claimed.changes : { kind: "none" };
-	const details = isRecord(host.result) && isRecord(host.result.details) ? host.result.details : undefined;
-	if (
-		delivery === "ran" &&
-		outcome === "passed" &&
-		changes.kind === "none" &&
-		FILE_WRITING_TOOLS.has(host.toolName) &&
-		details?.unchanged !== true
+	function leaf(
+		tool: string,
+		token: CallFactStartToken,
+		finish: Record<string, unknown>,
+		result: unknown,
+		error: boolean,
+		claimed?: CallFact,
 	) {
-		const target = typeof host.args?.path === "string" && host.args.path.length > 0 ? host.args.path : undefined;
-		changes = target ? { kind: "paths", paths: [target] } : { kind: "unknown" };
-	}
-	const revision = Math.min(claimed.revision, hostRevision.current);
-	if (delivery === "ran" && changes.kind !== "none") hostRevision.current += 1;
-	const revisionAfter = hostRevision.current !== revision ? hostRevision.current : undefined;
-	const checkAllowed =
-		(CHECK_CAPABLE_TOOLS.has(host.toolName) || (host.toolName === ToolNames.Monitor && claimed.of !== undefined)) &&
-		!(host.toolName === ToolNames.Verify && isVerifyListing(host.args));
-	const check: CallFactCheck | undefined =
-		checkAllowed && claimed.check
-			? {
-					...claimed.check,
-					settled:
-						claimed.check.settled &&
-						delivery === "ran" &&
-						(outcome === "passed" || outcome === "failed") &&
-						revision === hostRevision.current,
-				}
-			: undefined;
-	return {
-		v: CALL_FACT_VERSION,
-		delivery,
-		outcome,
-		...(claimed.of !== undefined ? { of: claimed.of } : {}),
-		revision,
-		...(revisionAfter !== undefined ? { revisionAfter } : {}),
-		changes,
-		...(check ? { check } : {}),
-	};
-}
-
-/** Verify a worker's wire CallFact against parent host observations; a worker cannot claim a better Fact than its host observed. */
-export function verifyWorkerCallFact(input: {
-	trusted: boolean;
-	started: { toolName: string; args: Record<string, unknown> | undefined } | undefined;
-	reachedTool: boolean;
-	outputLimitCutOff: boolean;
-	finish?: {
-		outcome?: "ok" | "error" | "blocked";
-		decision?: unknown;
-		unresolved?: boolean;
-		notExecuted?: string;
-		redundantRepeat?: boolean;
-		fact?: unknown;
-	};
-	endIsError: boolean;
-	endResult: unknown;
-	endFact?: unknown;
-	hostRevision: { current: number };
-}): CallFact | undefined {
-	if (!input.trusted || !input.started) return undefined;
-	// Prefer the authoritative pancode_tool_finish Fact when that frame arrived; never let tool_execution_end upgrade it.
-	const claimed = input.finish !== undefined ? parseWireCallFact(input.finish.fact) : parseWireCallFact(input.endFact);
-	if (!claimed) return undefined;
-	const finish = input.finish;
-	const blocked =
-		finish?.outcome === "blocked" || finish?.decision === "blocked"
-			? finish.redundantRepeat || finish.notExecuted === "observation_budget"
-				? ("withheld" as const)
-				: ("refused" as const)
-			: undefined;
-	const notExecuted = finish?.notExecuted ?? resultNotExecuted(input.endResult);
-	const failed =
-		input.endIsError || finish?.outcome === "error" || (isRecord(input.endResult) && input.endResult.isError === true);
-	if (input.started.toolName === ToolNames.Gateway && claimed.steps) {
-		const children = gatewayChainReceipts(ToolNames.Gateway, input.endResult, claimed);
-		if (children.length > 0) {
-			const revision = Math.min(claimed.revision, input.hostRevision.current);
-			const verifiedSteps: CallFact[] = claimed.steps.map((s) => ({
-				v: CALL_FACT_VERSION,
-				delivery: "not_started",
-				outcome: "none",
-				revision: Math.min(s.revision, input.hostRevision.current),
-				changes: { kind: "none" },
-				...(s.check ? { check: { ...s.check, settled: false } } : {}),
-			}));
-			let anyStepFailed = false;
-			for (const child of children) {
-				if (!child.fact || child.stepIndex === undefined || child.stepIndex >= verifiedSteps.length) continue;
-				const childBlocked =
-					child.admission.outcome === "blocked" || child.admission.decision === "blocked" ? ("refused" as const) : undefined;
-				const childNotExec = resultNotExecuted(child.result);
-				const verified = verifyLeafCallFact(
-					child.fact,
-					{
-						toolName: child.capability,
-						args: child.args,
-						reachedTool: input.reachedTool,
-						outputLimitCutOff: input.outputLimitCutOff,
-						...(childBlocked ? { blocked: childBlocked } : {}),
-						...(child.admission.unresolved === true ? { unresolved: true } : {}),
-						...(childNotExec !== undefined ? { notExecuted: childNotExec } : {}),
-						failed: child.admission.outcome === "error",
-						result: child.result,
-					},
-					input.hostRevision,
-				);
-				verifiedSteps[child.stepIndex] = verified;
-				if (verified.delivery === "ran" && verified.outcome !== "passed" && verified.outcome !== "none")
-					anyStepFailed = true;
-			}
-			const delivery: CallFactDelivery =
-				input.outputLimitCutOff || !input.reachedTool ? "not_started" : (blocked ?? claimed.delivery);
-			const outcome: CallFactOutcome =
-				delivery !== "ran"
-					? "none"
-					: (failed || anyStepFailed) && (claimed.outcome === "passed" || claimed.outcome === "none")
-						? "failed"
-						: claimed.outcome;
-			return {
-				v: CALL_FACT_VERSION,
-				delivery,
-				outcome,
-				revision,
-				...(input.hostRevision.current !== revision ? { revisionAfter: input.hostRevision.current } : {}),
-				changes: verifiedSteps.reduce<CallFactChanges>((acc, s) => mergeChangesConservative(acc, s.changes), {
-					kind: "none",
-				}),
-				steps: verifiedSteps,
-			};
-		}
-	}
-	const eff = effectiveToolCall(
-		input.started.toolName,
-		input.started.args,
-		isRecord(input.endResult) ? input.endResult.details : undefined,
-	);
-	return verifyLeafCallFact(
-		claimed,
-		{
-			toolName: eff.toolName,
-			args: eff.args,
-			reachedTool: input.reachedTool,
-			outputLimitCutOff: input.outputLimitCutOff,
-			...(blocked ? { blocked } : {}),
-			...(finish?.unresolved === true ? { unresolved: true } : {}),
-			...(notExecuted !== undefined ? { notExecuted } : {}),
-			failed,
-			result: input.endResult,
-		},
-		input.hostRevision,
-	);
-}
-
-/** Record verified leaf CallFacts (unrolling gateway chain steps) for receipt validation folding. */
-export function recordVerifiedCallFacts(
-	out: VerifiedCallFact[],
-	callId: string,
-	started: { toolName: string; args: Record<string, unknown> | undefined },
-	result: unknown,
-	verifiedFact: CallFact,
-): void {
-	const push = (id: string, tool: string, args: unknown, fact: CallFact) => {
-		const meta = tool === ToolNames.Verify ? verifyCallStart(args) : undefined;
-		out.push({
-			toolCallId: id,
+		const details = isRecord(result) && isRecord(result.details) ? result.details : {};
+		const blocked = finish.outcome === "blocked" || finish.decision === "blocked";
+		const failed =
+			error || finish.outcome === "error" || details.kind === "error" || (isRecord(result) && result.isError === true);
+		const observed = host.settle(blocked ? undefined : token, {
 			tool,
-			fact,
-			...(meta ? { checkIdentity: meta.check, ...(meta.listing ? { listing: true as const } : {}) } : {}),
+			args: token.args,
+			verdictOutcome: blocked ? "blocked" : failed ? "error" : "ok",
+			result: {
+				kind: failed ? "error" : "ok",
+				details: finish.unresolved === true ? { ...details, unresolved: true } : details,
+			},
+			...(finish.notExecuted === "observation_budget" || details.notExecuted === "observation_budget"
+				? { notExecuted: "observation_budget" }
+				: {}),
+			...(finish.redundantRepeat === true ? { blocked: "redundant-repeat" } : {}),
 		});
-	};
-	const children = gatewayChainReceipts(started.toolName, result, verifiedFact);
-	if (children.length > 0) {
-		for (const child of children) if (child.fact) push(`${callId}:${child.id}`, child.capability, child.args, child.fact);
-		return;
+		// Even a missing or contradictory claim cannot hide a mutation from the parent's revision counter.
+		if (!claimed || (finish.outcome !== "ok" && finish.outcome !== "error" && !blocked)) return undefined;
+		const fact = isDeepStrictEqual(claimed, observed)
+			? claimed
+			: observed.outcome === "passed"
+				? { ...observed, outcome: "none" as const, ...(observed.check && { check: { ...observed.check, settled: false } }) }
+				: observed;
+		calls.push({ tool, fact, ...(tool === ToolNames.Verify ? { checkIdentity: verifyCheckIdentity(token.args) } : {}) });
+		return fact;
 	}
-	const eff = effectiveToolCall(started.toolName, started.args, isRecord(result) ? result.details : undefined);
-	push(callId, eff.toolName, eff.args, verifiedFact);
+
+	function observe(
+		event: Record<string, unknown>,
+		reached: ReadonlySet<string>,
+		cut: ReadonlySet<string>,
+	): CallFact | undefined {
+		if (event.type === "pancode_tool_finish" && isRecord(event.payload) && typeof event.payload.toolCallId === "string") {
+			const start = pending.get(event.payload.toolCallId);
+			if (start && start.name === event.payload.tool && !start.finish) start.finish = event.payload;
+			return;
+		}
+		const id = readStringOrNull(event.toolCallId);
+		if (!id || typeof event.toolName !== "string") return;
+		if (event.type === "tool_execution_start") {
+			const { toolName: tool, args } = effectiveToolCall(event.toolName, event.args);
+			pending.set(id, { name: event.toolName, tool, token: host.start(tool, args ?? {}) });
+			return;
+		}
+		if (event.type !== "tool_execution_end") return;
+		const start = pending.get(id);
+		pending.delete(id);
+		if (!start || event.toolName !== start.name) return;
+		const { tool, token, finish } = start;
+		const wire = finish ? finish.fact : event.fact;
+		// A gateway plan cannot nest another chain. Bound depth before recursive schema validation.
+		const nested =
+			isRecord(wire) &&
+			Array.isArray(wire.steps) &&
+			(wire.steps.length > 16 || wire.steps.some((s) => isRecord(s) && s.steps !== undefined));
+		const claimed = !nested && isCallFact(wire) ? wire : undefined;
+		if (!reached.has(id) || cut.has(id)) {
+			if (!claimed) return;
+			const delivery = claimed.delivery === "held" || claimed.delivery === "refused" ? claimed.delivery : "not_started";
+			return host.settlePreExecution(id, tool, token.args, delivery);
+		}
+		const plan = token.args.steps;
+		if (
+			tool !== ToolNames.Gateway ||
+			token.args.op !== "chain" ||
+			!Array.isArray(plan) ||
+			plan.length > 16 ||
+			finish?.outcome === "blocked" ||
+			finish?.decision === "blocked"
+		)
+			return leaf(tool, token, finish ?? {}, event.result, event.isError === true, finish && claimed);
+
+		const steps = plan.map(() => host.settlePreExecution(undefined, ToolNames.Gateway, undefined, "not_started"));
+		for (const child of gatewayChainReceipts(tool, event.result, claimed)) {
+			const slot = child.stepIndex;
+			const planned = slot === undefined ? undefined : plan[slot];
+			const args = isRecord(planned) && isRecord(planned.args) ? planned.args : undefined;
+			const matches =
+				finish &&
+				args &&
+				planned.capability === child.capability &&
+				claimed?.delivery === "ran" &&
+				Object.keys(args).length === Object.keys(child.args).length &&
+				Object.entries(args).every(
+					([key, value]) =>
+						(isRecord(value) && typeof value.$from === "string" && Object.hasOwn(child.args, key)) ||
+						isDeepStrictEqual(value, child.args[key]),
+				);
+			const fact = leaf(
+				child.capability,
+				host.start(child.capability, child.args),
+				child.admission,
+				child.result,
+				child.isError === true,
+				matches ? child.fact : undefined,
+			);
+			if (slot !== undefined && fact) steps[slot] = fact;
+		}
+		if (!finish || !claimed?.steps) return;
+		return host.settleChain(
+			token.startRevision,
+			steps,
+			event.isError === true ||
+				finish.outcome !== "ok" ||
+				claimed.outcome !== "passed" ||
+				steps.some((step) => step.delivery === "ran" && step.outcome !== "passed"),
+		);
+	}
+	return { host, calls, observe };
 }
 
-/**
- * Successful calls through a channel that could have run a check, judged from
- * parent-verified CallFacts when supplied.
- */
-export function countCheckingCalls(
-	stats: Map<string, ToolCallStat>,
-	verifyCalls: ReadonlyArray<VerifyCallOutcome>,
-	observedCallFacts?: ReadonlyArray<VerifiedCallFact>,
-): number {
-	if (observedCallFacts !== undefined) {
-		let total = 0;
-		for (const { tool, fact, listing } of observedCallFacts) {
-			if (fact.delivery !== "ran" || fact.outcome !== "passed") continue;
-			if (tool === ToolNames.Bash || (tool === ToolNames.Verify && listing !== true && fact.check !== undefined))
-				total += 1;
-		}
-		return total;
-	}
-	let total = 0;
-	for (const stat of stats.values()) {
-		if (stat.tool === ToolNames.Bash || stat.tool === ToolNames.Verify) total += stat.ok;
-	}
-	// A verify call that only listed the checks could not have run one (bt-19).
-	return total - verifyCalls.filter((call) => call.listing === true && call.outcome === "ok").length;
+/** A shell can run a check outside the detector's vocabulary. A verify listing cannot. */
+export function countCheckingCalls(calls: readonly VerifiedCallFact[]): number {
+	return calls.filter(
+		({ tool, fact }) =>
+			fact.delivery === "ran" && fact.outcome === "passed" && (tool === ToolNames.Bash || fact.check?.settled === true),
+	).length;
 }

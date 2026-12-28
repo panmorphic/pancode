@@ -33,6 +33,7 @@ import type { SessionLedgerStat } from "../session/related-ledgers.js";
 import { sessionLedgersForRoots } from "../session/related-ledgers.js";
 import {
 	atWorkspaceRoot,
+	callFactFailed,
 	callFactPassed,
 	commandSegment,
 	commandSegments,
@@ -926,10 +927,9 @@ function renderOutcome(
 	root: string,
 ): RenderedItem {
 	const details = record(result.details);
-	const ran = fact !== undefined && fact.delivery === "ran";
 	const succeeded = callFactPassed(fact);
-	const failed = ran && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
-	const mutated = ran && fact.changes.kind !== "none";
+	const failed = callFactFailed(fact);
+	const mutated = fact !== undefined && fact.changes.kind !== "none";
 	const bashCommand = name === ToolNames.Bash && typeof args.command === "string" ? args.command : null;
 	const verifyCommand = name === ToolNames.Verify ? verifyReceiptCommand(details, root) : null;
 	const command = bashCommand ?? verifyCommand;

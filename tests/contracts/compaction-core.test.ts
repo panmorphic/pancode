@@ -1639,6 +1639,7 @@ describe("overflow compaction fit", () => {
 					...toolPair(`call_${i}`, "read", { path: `src/mod_${i}.ts` }, `export const mod_${i} = ${i};\n`.repeat(150), {
 						assistantText: `TURN-${i}-CALL ${`inspecting module ${i}. `.repeat(100)}`,
 						prefix: `${i}-call`,
+						fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 					}),
 					message(`a-${i}-done`, "assistant", {
 						content: [{ type: "text", text: `TURN-${i}-DONE ${`completed analysis ${i}. `.repeat(120)}` }],
@@ -1776,6 +1777,7 @@ describe("overflow compaction fit", () => {
 						{
 							assistantText: `STEP-${step}-CALL ${`inspecting pipeline stage ${step}. `.repeat(35)}`,
 							prefix: `step-${step}`,
+							fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 						},
 					),
 				);

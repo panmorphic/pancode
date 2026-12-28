@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { isCallFact } from "../../core/call-fact.js";
 import type { ObservationSourceUnit } from "../memory/index.js";
 import type { SessionEntry } from "./entries.js";
-import { payloadObject, projectMessage } from "./message-projection.js";
-
-const object = (value: unknown): Record<string, unknown> => payloadObject(value) ?? {};
+import { projectMessage } from "./message-projection.js";
 
 /**
  * Session supplies immutable source bytes; no memory policy or destructive cut
@@ -20,7 +17,6 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 	let messages: { role: string; material: Record<string, unknown> }[] = [];
 	let pending = new Set<string>();
 	let calls = new Set<string>();
-	let successes: string[] = [];
 	let complete = true;
 	const flush = () => {
 		if (!refs.length) return;
@@ -29,14 +25,12 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 			refs,
 			messages: closed ? messages : [],
 			toolCallIds: [...calls],
-			successfulResultRefs: successes,
 			complete: complete && pending.size === 0,
 		});
 		refs = [];
 		messages = [];
 		pending = new Set();
 		calls = new Set();
-		successes = [];
 		complete = true;
 	};
 	for (const entry of entries) {
@@ -55,7 +49,6 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 			continue;
 		}
 		const projection = projectMessage(entry);
-		const payload = object(entry.payload);
 		if (
 			(entry.role === "user" || entry.role === "assistant") &&
 			pending.size > 0 &&
@@ -69,8 +62,6 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 		}
 		if (entry.role === "tool_result") {
 			if (projection.resolves === null || !pending.delete(projection.resolves)) complete = false;
-			const fact = isCallFact(payload.fact) ? payload.fact : undefined;
-			if (fact !== undefined && fact.delivery === "ran" && fact.outcome === "passed") successes.push(entry.turnId);
 			// A tool that bounded its own output (a ranged or capped read, bounded
 			// shell output) still gave the actor exactly this text, and the ledger
 			// holds that text: the unit is complete as the actor saw it. Coverage

@@ -38,13 +38,10 @@ interface CreateRunResultQualityInput {
 
 /** One parent-verified CallFact settled during a worker run. */
 export interface VerifiedCallFact {
-	readonly toolCallId: string;
 	readonly tool: string;
 	readonly fact: CallFact;
-	/** Canonical `verify` check identity from the call's arguments, when `tool === "verify"`. */
+	/** Keep narrow retries (script args, browser, path) distinct even when verify resolves no argv. */
 	readonly checkIdentity?: string | null;
-	/** True when a `verify` call only listed declared checks. */
-	readonly listing?: true;
 }
 
 /** Whether the tool's latest executed call ran on the run's final tree, so its aggregate can speak for that tree. */
@@ -159,22 +156,6 @@ function typedVerifyFact(
 	};
 }
 
-function foldVerifyCheckMap(
-	byCheck: ReadonlyMap<string, ReadonlyArray<string | null>>,
-	unattributed: ReadonlyArray<string | null>,
-): RunResultTypedValidationFact[] {
-	const facts = [...byCheck].map(([check, outcomes]) => typedVerifyFact(check, outcomes, outcomes.at(-1) === "ok"));
-	if (unattributed.length > 0)
-		facts.push(
-			typedVerifyFact(
-				null,
-				unattributed,
-				unattributed.every((outcome) => outcome === "ok"),
-			),
-		);
-	return facts;
-}
-
 /** Headless run records' verify-call projection (kept until the headless lane folds onto CallFact). */
 export function typedValidationFactsFromVerifyCalls(
 	toolStats: ReadonlyArray<Pick<RunResultDraft["toolStats"][number], "tool" | "count" | "ok" | "errors" | "blocked">>,
@@ -189,10 +170,28 @@ export function typedValidationFactsFromVerifyCalls(
 		if (call.listing === true || call.outcome === "blocked" || call.outcome === "unresolved") continue;
 		if (freshness.mutationObserved && (call.toolCallId === undefined || !freshness.verifyCalls.has(call.toolCallId)))
 			continue;
-		if (call.check === null || call.outcome === null) unattributed.push(call.outcome);
-		else byCheck.set(call.check, [...(byCheck.get(call.check) ?? []), call.outcome]);
+		if (call.check === null || call.outcome === null) {
+			unattributed.push(call.outcome);
+			continue;
+		}
+		const outcomes = byCheck.get(call.check) ?? [];
+		outcomes.push(call.outcome);
+		byCheck.set(call.check, outcomes);
 	}
-	return foldVerifyCheckMap(byCheck, unattributed);
+	const facts = [...byCheck].map(([check, outcomes]) => typedVerifyFact(check, outcomes, outcomes.at(-1) === "ok"));
+	if (unattributed.length > 0)
+		facts.push(
+			typedVerifyFact(
+				null,
+				unattributed,
+				unattributed.every((outcome) => outcome === "ok"),
+			),
+		);
+	return facts;
+}
+
+function checkRevision(fact: CallFact): number {
+	return fact.changes.kind === "none" ? fact.revision : (fact.revisionAfter ?? fact.revision);
 }
 
 /** Typed validation facts (`tool:verify` and `command:*`) from parent-verified CallFacts on `finalRevision`. */
@@ -201,44 +200,23 @@ export function typedValidationFactsFromCallFacts(
 	finalRevision: number,
 	baselineFailures?: ReadonlyMap<string, string>,
 ): RunResultTypedValidationFact[] {
-	const verifyByCheck = new Map<string, Array<"ok" | "error">>();
-	const verifyUnattributed: Array<"ok" | "error"> = [];
-	const commands = new Map<string, { labels: readonly string[]; passed: boolean }>();
-	for (const { tool, fact, checkIdentity, listing } of calls) {
-		if (
-			fact.delivery !== "ran" ||
-			fact.revision !== finalRevision ||
-			(fact.revisionAfter ?? fact.revision) !== finalRevision
-		)
-			continue;
-		if (tool === ToolNames.Verify && listing !== true && fact.outcome !== "stopped" && fact.outcome !== "none") {
-			const verdict: "ok" | "error" = fact.outcome === "passed" && fact.check?.settled !== false ? "ok" : "error";
-			const check = checkIdentity ?? fact.check?.identity ?? null;
-			if (check === null) verifyUnattributed.push(verdict);
-			else verifyByCheck.set(check, [...(verifyByCheck.get(check) ?? []), verdict]);
+	const verify = new Map<string, string[]>();
+	const commands = new Map<string, { name: string; passed: boolean }>();
+	for (const { tool, fact, checkIdentity } of calls) {
+		if (fact.delivery !== "ran" || !fact.check?.settled || checkRevision(fact) !== finalRevision) continue;
+		if (fact.outcome !== "passed" && fact.outcome !== "failed") continue;
+		const passed = fact.outcome === "passed";
+		if (tool === ToolNames.Verify) {
+			const key = checkIdentity ?? fact.check.identity;
+			const outcomes = verify.get(key) ?? [];
+			outcomes.push(passed ? "ok" : "error");
+			verify.set(key, outcomes);
 		}
-		if (fact.check?.settled !== true || (fact.outcome !== "passed" && fact.outcome !== "failed")) continue;
-		const labels =
-			fact.check.declared.length > 0
-				? fact.check.declared
-				: tool === ToolNames.Verify && fact.check.name === "tool:verify"
-					? []
-					: [fact.check.name];
-		if (labels.length > 0) commands.set(fact.check.identity, { labels, passed: fact.outcome === "passed" });
+		commands.set(fact.check.identity, { name: fact.check.name, passed });
 	}
-	const facts = foldVerifyCheckMap(verifyByCheck, verifyUnattributed);
-	const seen = new Set<string>();
-	for (const { labels, passed } of commands.values()) {
-		for (const command of labels) {
-			if ((!passed && baselineFailures?.has(command)) || seen.has(`${command}\0${passed}`)) continue;
-			seen.add(`${command}\0${passed}`);
-			facts.push({
-				sourceId: `${OBSERVED_COMMAND_PREFIX}${JSON.stringify(command).slice(1, -1)}`.slice(0, 512),
-				validatorDigest: sha256Hex(canonicalJsonStrict({ command, passed })),
-				passed,
-			});
-		}
-	}
+	const facts = [...verify].map(([key, outcomes]) => typedVerifyFact(key, outcomes, outcomes.at(-1) === "ok"));
+	for (const { name, passed } of commands.values())
+		if (passed || !baselineFailures?.has(name)) facts.push(typedCommandFact(name, passed));
 	return facts;
 }
 
@@ -249,7 +227,7 @@ export function callFactsPassRetired(calls: ReadonlyArray<VerifiedCallFact>, fin
 			fact.delivery === "ran" &&
 			fact.outcome === "passed" &&
 			fact.check?.settled === true &&
-			fact.revision < finalRevision,
+			checkRevision(fact) < finalRevision,
 	);
 }
 
@@ -286,12 +264,16 @@ export function typedValidationFactsFromObservedEffects(
 		...[...effects.validationCommands].map((command): [string, boolean] => [command, true]),
 		...[...effects.validationOutcomes].filter(([name, passed]) => !passed && !effects.baselineFailures?.has(name)),
 	];
-	return observations.map(([command, passed]) => ({
+	return observations.map(([command, passed]) => typedCommandFact(command, passed));
+}
+
+function typedCommandFact(command: string, passed: boolean): RunResultTypedValidationFact {
+	return {
 		// Trust references are bounded identifiers; the digest still commits to the entire command and outcome.
 		sourceId: `${OBSERVED_COMMAND_PREFIX}${JSON.stringify(command).slice(1, -1)}`.slice(0, 512),
 		validatorDigest: sha256Hex(canonicalJsonStrict({ command, passed })),
 		passed,
-	}));
+	};
 }
 
 const UNCLASSIFIED_SHOWN = 5;

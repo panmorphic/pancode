@@ -12,7 +12,6 @@ import type { TaskMemoryActivityEvent } from "./task-memory-status.js";
 export interface ObservationSourceUnit {
 	readonly refs: readonly string[];
 	readonly toolCallIds: readonly string[];
-	readonly successfulResultRefs: readonly string[];
 	readonly messages: readonly { role: string; material: Record<string, unknown> }[];
 	readonly complete: boolean;
 }

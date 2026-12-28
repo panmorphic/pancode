@@ -7,19 +7,14 @@
  * observations, and the thrash note that tells a stalled run to write or report.
  */
 
-import {
-	type CallFact,
-	citeCallFact,
-	type PreExecutionSettlement,
-	preExecutionSettlementOf,
-} from "../../core/call-fact.js";
+import { type CallFact, citeCallFact, preExecutionSettlementOf } from "../../core/call-fact.js";
 import { observedToolCallOrigin, telemetryContext, withToolTelemetryContext } from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { createCallFactProducer } from "../../domains/safety/call-fact-producer.js";
 import { createRunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
+import { createToolCallFacts } from "../../tools/agent-tools.js";
 import type { AgentEvent } from "../types.js";
 import {
 	chainStepVisibleText,
@@ -56,14 +51,12 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 	const runEffects = createRunEffectsRecorder(contractCwd, {
 		scratchRoots: workerSettings.safety.scratchRoots,
 	});
-	const callFacts = createCallFactProducer({
-		cwd: contractCwd,
-		scratchRoots: workerSettings.safety.scratchRoots,
-	});
+	const callFacts = createToolCallFacts(contractCwd, workerSettings.safety.scratchRoots);
 	const startedCallArgs = new Map<string, unknown>();
 	const settledCallFacts = new Map<string, CallFact>();
 	const noteToolSettled = (toolCallId: string, fact: CallFact): void => {
 		settledCallFacts.set(toolCallId, fact);
+		if (fact.changes.kind !== "none") thrashOutcome.changed(toolCallId);
 	};
 
 	const observeChainChildren = (toolName: string, result: unknown, fact: CallFact | undefined): void => {
@@ -129,13 +122,14 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 			let fact = settledCallFacts.get(event.toolCallId);
 			settledCallFacts.delete(event.toolCallId);
 			if (fact === undefined && !(scope.helperToolAvailable && event.toolName === INTERNAL_HELPER_RESULT_TOOL)) {
-				const delivery: PreExecutionSettlement = preExecutionSettlementOf(event.result) ?? "not_started";
+				const delivery = preExecutionSettlementOf(event.result) ?? "not_started";
 				fact = callFacts.settlePreExecution(
 					event.toolCallId,
 					event.toolName,
 					isRecord(startedArgs) ? startedArgs : undefined,
 					delivery,
 				);
+				Object.assign(event, { fact });
 				const ctx = withToolTelemetryContext(
 					{
 						...(input.telemetryContext !== undefined
@@ -165,11 +159,7 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 					);
 				}
 			}
-			if (fact !== undefined) {
-				Object.assign(event, { fact });
-				if (fact.delivery === "ran" && fact.changes.kind !== "none") thrashOutcome.changed(event.toolCallId);
-			}
-			const passed = fact !== undefined && fact.delivery === "ran" && fact.outcome === "passed";
+			const passed = fact?.delivery === "ran" && fact.outcome === "passed";
 			const request = pendingReadCitations.get(event.toolCallId);
 			pendingReadCitations.delete(event.toolCallId);
 			const grepped = pendingGrepCalls.delete(event.toolCallId);

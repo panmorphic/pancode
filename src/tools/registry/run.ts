@@ -262,8 +262,6 @@ export function settleBodyFact(
 	options: Partial<ToolInvokeOptions> | undefined,
 	mixedMediaWithheld: boolean,
 ): CallFact | undefined {
-	const delegated = delegatedCallFactOf(result);
-	if (delegated !== undefined) return delegated;
 	const producer = options?.callFacts;
 	if (producer === undefined) return undefined;
 	const collected = collectedShellRecord(result);
@@ -289,20 +287,6 @@ export function settleBodyFact(
 		...(mixedMediaWithheld ? { mixedMediaWithheld: true } : {}),
 		...(preExecution ? { preExecution } : {}),
 	});
-}
-
-function finalizeShapedFact(
-	fact: CallFact | undefined,
-	omitted: { readonly omitted: number; readonly total: number } | undefined,
-): CallFact | undefined {
-	return fact?.delivery === "ran" &&
-		fact.changes.kind === "none" &&
-		fact.check === undefined &&
-		omitted !== undefined &&
-		omitted.omitted > 0 &&
-		omitted.omitted === omitted.total
-		? { ...fact, delivery: "withheld", outcome: "none" }
-		: fact;
 }
 
 /**
@@ -386,7 +370,6 @@ export function createRegistryRun(reg: RegistryScope) {
 				result,
 				digest,
 				bodyMs(),
-				fact,
 			);
 			return awaited.then((effects) => [...syncAfter, ...effects]);
 		};
@@ -499,6 +482,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			if (snapshot.note !== null) beforeEffects = [...beforeEffects, snapshot.note];
 			let bodyResult: ToolResult | undefined;
 			let factStart: CallFactStartToken | undefined;
+			let settledFact: CallFact | undefined;
 			const withStart = (verdict: RegistryVerdict): RegistryVerdict => {
 				if (factStart) callFactStarts.set(verdict, factStart);
 				return verdict;
@@ -640,8 +624,10 @@ export function createRegistryRun(reg: RegistryScope) {
 				// exactly as it would label a result.
 				if (nestedBlocked !== null) return nestedBlocked;
 				const labeled = withFlowRestrictions(result, sourceRestrictions);
-				// Settle the call's Fact once before after_tool hooks read it; outer callers reuse it via WeakMap.
-				const settledFact = settleBodyFact(spec.name, factStart, call.args, result, options, mixedMedia?.withheld === true);
+				// Only shaping knows which images reached the model. Never grant early credit for those results.
+				settledFact = delegatedCallFactOf(result);
+				if (deps.middleware && !settledFact && !(result.kind === "ok" && result.images?.length))
+					settledFact = settleBodyFact(spec.name, factStart, call.args, result, options, mixedMedia?.withheld === true);
 				// Use one resolved sizing view for both digest and final shaping (#66).
 				const sizing = resolveResultSizing(spec, options, {
 					...(collectedShell !== undefined ? { collectedShell } : {}),
@@ -676,12 +662,10 @@ export function createRegistryRun(reg: RegistryScope) {
 				const finalResult = sizing.strictFit ? recordResolvedResultSizing(noted, sizing) : noted;
 				// Carry trusted host fact records onto the final returned result object without touching serialized fields.
 				carryBackgroundShellRecords(result, finalResult);
-				const omittedAfterShape = omittedImagesOf(shaped);
-				const finalFact = finalizeShapedFact(settledFact, omittedAfterShape);
-				if (finalFact !== undefined) recordDelegatedCallFact(finalResult, finalFact);
+				if (settledFact !== undefined) recordDelegatedCallFact(finalResult, settledFact);
 				if (preExec !== undefined) markPreExecutionSettlement(finalResult, preExec);
 				if (mixedMedia?.withheld === true) recordMixedMediaWithheld(finalResult);
-				const omittedImages = omittedAfterShape ?? omittedBeforeShape;
+				const omittedImages = omittedImagesOf(shaped) ?? omittedBeforeShape;
 				if (omittedImages !== undefined) recordOmittedImages(finalResult, omittedImages);
 				// The turn pool pays for what the model receives once shaping has cut the result (C-17).
 				// A gateway child (single call or chain step) with a mixed-media MCP observation shrinks its
@@ -701,7 +685,8 @@ export function createRegistryRun(reg: RegistryScope) {
 				const errorWithheld = withheld(ruleRestrictions, "error");
 				if (errorWithheld !== null) return withStart(errorWithheld);
 				const result: ToolResult = withFlowRestrictions({ kind: "error", message }, ruleRestrictions);
-				const errorFact = settleBodyFact(spec.name, factStart, call.args, result, options, false);
+				const errorFact =
+					settledFact ?? (factStart && settleBodyFact(spec.name, factStart, call.args, result, options, false));
 				const errorSizing = resolveResultSizing(spec, options);
 				const after = afterEffects(
 					result,

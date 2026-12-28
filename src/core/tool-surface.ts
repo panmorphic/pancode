@@ -207,6 +207,7 @@ export interface GatewayChainReceipt {
 	truncated?: true;
 	/** Plan-order slot in `fact.steps`, when resolved. */
 	stepIndex?: number;
+	isError?: true;
 	/** Step's own CallFact from the aggregate's `fact.steps`, when present. */
 	fact?: CallFact;
 	admission: {
@@ -222,23 +223,6 @@ export interface GatewayChainReceipt {
 	};
 }
 
-function chainStepSlot(
-	details: Record<string, unknown>,
-	child: Record<string, unknown>,
-	childIndex: number,
-	steps: readonly CallFact[] | undefined,
-): number {
-	if (steps === undefined) return -1;
-	if (typeof child.stepIndex === "number" && Number.isInteger(child.stepIndex)) return child.stepIndex;
-	if (Array.isArray(details.pending) && details.pending.length > 0) return -1;
-	const rows = Array.isArray(details.steps) ? details.steps : [];
-	if (rows.length === steps.length && typeof child.id === "string") {
-		const idx = rows.findIndex((row) => isRecord(row) && row.id === child.id);
-		if (idx >= 0) return idx;
-	}
-	return Array.isArray(details.chainResults) && details.chainResults.length === steps.length ? childIndex : -1;
-}
-
 /** Settled, admitted children of a real gateway aggregate, for receipt accounting. */
 export function gatewayChainReceipts(toolName: string, result: unknown, fact?: CallFact): GatewayChainReceipt[] {
 	const details = isRecord(result) && isRecord(result.details) ? result.details : undefined;
@@ -249,13 +233,12 @@ export function gatewayChainReceipts(toolName: string, result: unknown, fact?: C
 		!Array.isArray(details.chainResults)
 	)
 		return [];
-	const stepFacts = fact !== undefined && isCallFact(fact) ? fact.steps : undefined;
 	const cut = new Set(
 		(Array.isArray(details.steps) ? details.steps : []).flatMap((row) =>
 			isRecord(row) && row.truncated === true && typeof row.id === "string" ? [row.id] : [],
 		),
 	);
-	return details.chainResults.slice(0, 16).flatMap((child, childIndex) => {
+	return details.chainResults.slice(0, 16).flatMap((child) => {
 		// A step whose `$from` binding failed carries no `args` and no admission:
 		// it never ran, so it is never an admitted operation here.
 		if (
@@ -278,8 +261,8 @@ export function gatewayChainReceipts(toolName: string, result: unknown, fact?: C
 			typeof admission.actionClass !== "string"
 		)
 			return [];
-		const slot = chainStepSlot(details, child, childIndex, stepFacts);
-		const childFact = slot >= 0 ? stepFacts?.[slot] : undefined;
+		const stepIndex = typeof child.stepIndex === "number" ? child.stepIndex : -1;
+		const childFact = fact?.steps?.[stepIndex];
 		return [
 			{
 				id: child.id,
@@ -287,8 +270,8 @@ export function gatewayChainReceipts(toolName: string, result: unknown, fact?: C
 				args: child.args,
 				result: child.result,
 				...(cut.has(child.id) ? { truncated: true as const } : {}),
-				...(slot >= 0 ? { stepIndex: slot } : {}),
-				...(childFact !== undefined ? { fact: childFact } : {}),
+				...(child.isError === true ? { isError: true as const } : {}),
+				...(childFact ? { stepIndex, fact: childFact } : {}),
 				admission: {
 					outcome: admission.outcome,
 					decision: admission.decision,
@@ -355,7 +338,7 @@ export function expandChainMessages<T>(entries: ReadonlyArray<T>): ReadonlyArray
 		)
 			return [entry];
 		const stepFacts = isCallFact(payload.fact) ? payload.fact.steps : undefined;
-		const children = details.chainResults.slice(0, 16).flatMap((child, childIndex): T[] => {
+		const children = details.chainResults.slice(0, 16).flatMap((child): T[] => {
 			if (
 				!isRecord(child) ||
 				typeof child.id !== "string" ||
@@ -366,8 +349,7 @@ export function expandChainMessages<T>(entries: ReadonlyArray<T>): ReadonlyArray
 			)
 				return [];
 			const toolCallId = `${String(payload.toolCallId ?? entry.turnId)}:${child.id}`;
-			const slot = chainStepSlot(details, child, childIndex, stepFacts);
-			const childFact = slot >= 0 ? stepFacts?.[slot] : undefined;
+			const childFact = typeof child.stepIndex === "number" ? stepFacts?.[child.stepIndex] : undefined;
 			return [
 				{ ...entry, role: "tool_call", payload: { toolCallId, name: child.capability, args: child.args } } as T,
 				{

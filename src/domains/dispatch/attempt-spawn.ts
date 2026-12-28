@@ -29,7 +29,6 @@ import {
 	startAfterPrefixHold,
 	waitForPrefixLeader,
 } from "./prefix-stagger.js";
-import type { VerifiedCallFact } from "./run-findings.js";
 import { openRunTelemetry } from "./run-telemetry.js";
 import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
 import type {
@@ -514,8 +513,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const upstreamResponses: RunResultUpstreamResponse[] = [];
 	const skillActivations: SkillActivation[] = [];
 	const finishContractEntries: unknown[] = [];
-	const observedCallFacts: VerifiedCallFact[] = [];
-	const hostRevision = { current: 0 };
 	const pendingCapabilities = new Map<string, string>();
 	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
 	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
@@ -633,8 +630,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		upstreamResponses,
 		skillActivations,
 		finishContractEntries,
-		observedCallFacts,
-		hostRevision,
 		pendingCapabilities,
 		pendingBashCalls,
 		refusedPackageChecks,

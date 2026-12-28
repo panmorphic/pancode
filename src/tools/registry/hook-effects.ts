@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { CallFact } from "../../core/call-fact.js";
 import { sha256Hex } from "../../core/hash.js";
 import {
 	carriesHostFraming,
@@ -53,7 +52,6 @@ export function buildToolHookInput(
 	resultDigest: ToolResultDigest | undefined,
 	carriedFlow: FlowRestrictionSet | null,
 	effectiveMetadata: ToolMetadata | undefined,
-	fact?: CallFact,
 ): MiddlewareHookInput {
 	const metadata: Record<string, MiddlewareMetadataValue> = {
 		posture: "operating",
@@ -144,7 +142,6 @@ export function buildToolHookInput(
 	};
 	if (call.args !== undefined) input.toolArgs = call.args;
 	if (result?.details !== undefined) input.toolResultDetails = result.details;
-	if (fact !== undefined) input.fact = fact;
 	if (resultDigest !== undefined) input.toolResultDigest = resultDigest;
 	if (options?.runId !== undefined) input.runId = options.runId;
 	if (options?.sessionId !== undefined) input.sessionId = options.sessionId;
