@@ -72,35 +72,24 @@ interface OpenCollectiveInput extends OpenPeerCollectiveInput {
 	policy: CollectivePolicy;
 }
 
-/**
- * Validate every declared dependency index, refuse missing targets and cycles, and compute a topological order so
- * multi-chunk `graph.revise` opens never cite a task that only appears in a later chunk.
- */
+/** Validate before opening the collective: a later graph edit cannot roll back an earlier one. */
 function resolveTaskGraph(tasks: ReadonlyArray<PeerTask>): { dependsOn: number[][]; topoOrder: number[] } {
 	const count = tasks.length;
-	const dependsOn: number[][] = Array.from({ length: count }, () => []);
+	const dependsOn = Array.from(tasks, (task, index) => {
+		if (task === undefined) throw new AgentLedgerError("refused", `missing task ${index}`);
+		return [...new Set(task.dependsOn)];
+	});
 	const dependents: number[][] = Array.from({ length: count }, () => []);
-	const inDegree = new Array<number>(count).fill(0);
-	for (let index = 0; index < count; index += 1) {
-		const seen = new Set<number>();
-		const deps = dependsOn[index] as number[];
-		for (const at of tasks[index]?.dependsOn ?? []) {
+	const inDegree = dependsOn.map((deps) => deps.length);
+	const topoOrder: number[] = [];
+	for (const [index, deps] of dependsOn.entries()) {
+		if (deps.length === 0) topoOrder.push(index);
+		for (const at of deps) {
 			if (!Number.isInteger(at) || at < 0 || at >= count) {
 				throw new AgentLedgerError("refused", `task ${index} depends on missing task ${String(at)}`);
 			}
-			if (at === index) {
-				throw new AgentLedgerError("refused", `task ${index} forms a dependency cycle with itself`);
-			}
-			if (seen.has(at)) continue;
-			seen.add(at);
-			deps.push(at);
 			(dependents[at] as number[]).push(index);
-			inDegree[index] = (inDegree[index] ?? 0) + 1;
 		}
-	}
-	const topoOrder: number[] = [];
-	for (let index = 0; index < count; index += 1) {
-		if (inDegree[index] === 0) topoOrder.push(index);
 	}
 	for (let head = 0; head < topoOrder.length; head += 1) {
 		const upstream = topoOrder[head] as number;
@@ -110,10 +99,7 @@ function resolveTaskGraph(tasks: ReadonlyArray<PeerTask>): { dependsOn: number[]
 			if (remaining === 0) topoOrder.push(next);
 		}
 	}
-	if (topoOrder.length !== count) {
-		const cycleTask = inDegree.findIndex((degree) => degree > 0);
-		throw new AgentLedgerError("refused", `collective tasks form a dependency cycle through task ${cycleTask}`);
-	}
+	if (topoOrder.length !== count) throw new AgentLedgerError("refused", "collective tasks form a dependency cycle");
 	return { dependsOn, topoOrder };
 }
 
@@ -128,13 +114,12 @@ function chunkGraphAdd(items: ReadonlyArray<IndexedGraphAdd>): IndexedGraphAdd[]
 	let chunk: IndexedGraphAdd[] = [];
 	let bytes = 0;
 	for (const item of items) {
-		const nextBytes = chunk.length === 0 ? item.bytes : bytes + 1 + item.bytes;
-		if (chunk.length > 0 && (chunk.length >= GRAPH_EDIT_MAX_TASKS || nextBytes > GRAPH_EDIT_ADD_MAX_BYTES)) {
+		if (chunk.length > 0 && (chunk.length >= GRAPH_EDIT_MAX_TASKS || bytes + item.bytes > GRAPH_EDIT_ADD_MAX_BYTES)) {
 			chunks.push(chunk);
 			chunk = [];
 			bytes = 0;
 		}
-		bytes = chunk.length === 0 ? item.bytes : bytes + 1 + item.bytes;
+		bytes += item.bytes + 1;
 		chunk.push(item);
 	}
 	if (chunk.length > 0) chunks.push(chunk);
@@ -145,17 +130,11 @@ function chunksHaveForwardCrossEdge(
 	chunks: ReadonlyArray<ReadonlyArray<IndexedGraphAdd>>,
 	dependsOn: ReadonlyArray<ReadonlyArray<number>>,
 ): boolean {
-	if (chunks.length <= 1) return false;
-	const chunkOf = new Map<number, number>();
-	for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
-		for (const item of chunks[chunkIndex] ?? []) chunkOf.set(item.index, chunkIndex);
-	}
-	for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
-		for (const item of chunks[chunkIndex] ?? []) {
-			for (const dep of dependsOn[item.index] ?? []) {
-				if ((chunkOf.get(dep) ?? 0) > chunkIndex) return true;
-			}
-		}
+	// In declaration order, each edit can refer to its own tasks and the entire prefix before it.
+	let end = 0;
+	for (const chunk of chunks) {
+		end += chunk.length;
+		if (chunk.some(({ index }) => dependsOn[index]?.some((dep) => dep >= end))) return true;
 	}
 	return false;
 }
