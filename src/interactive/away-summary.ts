@@ -113,34 +113,35 @@ export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTu
 	const checks = new Map<string, { name: string; passed: boolean }>();
 	let filesUnknown = false;
 	let stopped = 0;
-	let revision = 0;
 	let failedCheckUnknown = false;
 	let unvalidated = false;
 	let unavailableCheck = false;
 	let noChecksDeclared = false;
-	let turnFailed = 0;
-
-	const observe = (call: CallFact): void => {
-		if (call.steps) for (const step of call.steps) observe(step);
-		const after = call.revisionAfter ?? call.revision;
-		if (after > revision) {
-			checks.clear();
-			revision = after;
-		}
-		if (!call.check || call.delivery !== "ran") return;
-		if (call.revision < revision && !(call.changes.kind !== "none" && after === revision && call.check.settled)) return;
-		if (!call.check.settled) return;
-		const passed = call.outcome === "passed";
-		checks.set(call.check.identity, { name: call.check.name, passed });
-		if (!passed) turnFailed += 1;
-	};
 
 	for (const { end, calls } of awayTurns) {
 		if (end.terminal.kind !== "completed") stopped += 1;
 		if (end.effects.kind === "unknown") filesUnknown = true;
 		if (end.effects.kind !== "none") for (const file of end.effects.paths ?? []) files.add(file);
-		turnFailed = 0;
+		let revision = 0;
+		const turnChecks = new Map<string, { name: string; passed: boolean }>();
+		const observe = (call: CallFact): void => {
+			if (call.steps) for (const step of call.steps) observe(step);
+			const after = call.revisionAfter ?? call.revision;
+			if (after > revision) {
+				turnChecks.clear();
+				revision = after;
+			}
+			if (!call.check || call.delivery !== "ran") return;
+			if (call.revision < revision && !(call.changes.kind !== "none" && after === revision && call.check.settled)) return;
+			if (call.check.settled)
+				turnChecks.set(call.check.identity, { name: call.check.name, passed: call.outcome === "passed" });
+		};
 		for (const call of calls) observe(call);
+		let turnFailed = 0;
+		for (const [id, entry] of turnChecks) {
+			checks.set(id, entry);
+			if (!entry.passed) turnFailed += 1;
+		}
 		const { facts } = end.assessment;
 		if (facts.includes("failed_check") && turnFailed === 0) failedCheckUnknown = true;
 		if (facts.includes("unvalidated_mutation")) unvalidated = true;
@@ -157,7 +158,8 @@ export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTu
 		passedChecks.length > 0 &&
 		failedChecks.length === 0 &&
 		!failedCheckUnknown &&
-		!lastEnd.assessment.facts.includes("unvalidated_mutation")
+		!lastEnd.assessment.facts.includes("unvalidated_mutation") &&
+		awayTurns.at(-1)?.calls.some((call) => call.check?.settled)
 	)
 		unvalidated = false;
 
@@ -205,13 +207,7 @@ function formatChecks(s: AwaySummary, cwd: string): string {
 				4,
 			)}`,
 		);
-	return parts.length > 0
-		? parts.join(` ${GLYPH.sep} `)
-		: s.noChecksDeclared
-			? "none declared"
-			: s.filesUnknown
-				? "unknown"
-				: "none";
+	return parts.length > 0 ? parts.join(` ${GLYPH.sep} `) : s.noChecksDeclared ? "none declared" : "none";
 }
 
 function formatWaiting(s: AwaySummary): string {
