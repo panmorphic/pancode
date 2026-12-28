@@ -57,7 +57,17 @@ export function councilSettingsFromArgs(
 ): { ok: true; council: DispatchCouncilSettings } | { ok: false; message: string } {
 	const rosterName = stringArg(args, "roster");
 	const hasMembers = Object.hasOwn(args, "members");
-	if ((rosterName === undefined) === !hasMembers) {
+	if (rosterName === undefined && !hasMembers) {
+		const rosters = Object.keys(deps.getWorkerRosters?.() ?? {});
+		return {
+			ok: false,
+			message:
+				rosters.length === 0
+					? "dispatch: council needs a roster and fleet.rosters has none; the operator adds one there, then a new session offers it"
+					: `dispatch: council needs roster (${rosters.join(", ")}) or members. If your dispatch tool shows no such field, send the call as gateway {"op":"call","capability":"dispatch","args":{"mode":"council","roster":"${rosters[0]}",...}}`,
+		};
+	}
+	if (rosterName !== undefined && hasMembers) {
 		return { ok: false, message: "dispatch: council requires exactly one of roster or members" };
 	}
 	let members: DispatchCouncilSettings["members"];

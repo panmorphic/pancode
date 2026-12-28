@@ -4,7 +4,6 @@ export { checkGraphEdit, writesWiden } from "./admission.js";
 export type { LedgerReader } from "./audience.js";
 export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
 export type {
-	ContestBoard,
 	ContestIsolation,
 	ContestRoundView,
 	ContestSettings,
@@ -21,7 +20,6 @@ export {
 	formatVerdictWinner,
 	ledgerOutcomeOf,
 	normalizeLedgerId,
-	openContestBoard,
 	readContest,
 	readContests,
 	renderCollectiveBoard,
@@ -45,9 +43,14 @@ export {
 	memberPageSource,
 	openCollective,
 	openPeerCollective,
+	openSlotTeamCollectives,
+	recordCompeteVerdict,
+	recordDecision,
 	recordGrant,
+	recordSettledCandidateSeat,
 	recordSubmission,
 	recordVerdict,
+	renderCompetitorsBoard,
 	skipTasks,
 	submissionCheckSummary,
 	submissionGitFacts,

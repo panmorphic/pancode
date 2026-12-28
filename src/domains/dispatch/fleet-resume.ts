@@ -160,7 +160,7 @@ function standingResults(record: FleetRunRecord, plan: ExecutionPlan): Map<strin
 	for (const { id, loop } of plan.steps)
 		if (
 			loop?.role !== "check" &&
-			!(plan.topology === "council" && plan.onFailure === "continue") &&
+			!((plan.topology === "council" || plan.topology === "compete") && plan.onFailure === "continue") &&
 			standing.get(id)?.succeeded === false
 		)
 			standing.delete(id);
@@ -233,7 +233,7 @@ export function openDispatchPlan(
 	if (plan.steps.length < 2) return null;
 	const id = `fleet-${randomBytes(6).toString("hex")}`;
 	const resumedFrom = resume?.resumedFrom ?? null;
-	if (resumedFrom && dispatch.mode === "council") {
+	if (resumedFrom && (dispatch.mode === "council" || dispatch.mode === "compete")) {
 		const prior = /^fleet-[a-f0-9]{12}$/.test(resumedFrom) && store.readFleetRun(resumedFrom);
 		if (
 			!prior ||
@@ -242,7 +242,7 @@ export function openDispatchPlan(
 			liveFleetRoot(resumedFrom) ||
 			prior.steps.some(({ stepId, result }) => resume?.replayed?.get(stepId)?.runDigest !== result.runDigest)
 		)
-			throw new Error("Cannot verify the interrupted council plan.");
+			throw new Error(`Cannot verify the interrupted ${dispatch.mode} plan.`);
 	}
 	const record: FleetRunRecord = {
 		version: 1,
@@ -301,15 +301,14 @@ export async function findResumablePlans(sessionId: string | null, cwd: string) 
 			maxWorkers: d.maxWorkers,
 			...(d.writers ? { writers: d.writers } : {}),
 			...((d.mode === "sequential" || d.mode === "pipeline") && record.planSteps.length > 1 ? { edgePolicy: d.mode } : {}),
-			onFailure: d.mode === "parallel" || d.mode === "council" ? "continue" : "stop",
+			onFailure: d.mode === "parallel" || d.mode === "council" || d.mode === "compete" ? "continue" : "stop",
 		});
 		const planned = planFleetResume(record, plan, { name: record.fleet }, {}, cwd, { verifySealed: true });
 		if (!planned.ok || planned.replayed.size >= plan.steps.length) continue;
 		if (
 			record.steps.some(
 				({ stepId, result }) =>
-					(result.succeeded || (plan.topology === "council" && plan.onFailure === "continue")) &&
-					!planned.replayed.has(stepId),
+					(result.succeeded || d.mode === "council" || d.mode === "compete") && !planned.replayed.has(stepId),
 			)
 		)
 			throw new Error(`Cannot verify completed steps of ${record.id}; refusing to repeat them.`);

@@ -12,8 +12,9 @@ import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileAsync, gitSpawn } from "../../core/internal-git-run.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
-import { LEDGER_ENTRY_MAX_BYTES } from "../../lib/worker-wire/agentives.js";
+import { LEDGER_ENTRY_MAX_BYTES, LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
+import { renderCollectiveBoard } from "./contests.js";
 import { createSubmissionDiffDigester, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
 import { grantOpen } from "./fold.js";
@@ -443,6 +444,170 @@ export function recordVerdict(
 	}).id;
 }
 
+export function recordDecision(
+	ref: { ledger: string; collective: string },
+	verdictId: string,
+	act: BodyOf<"decision">["act"],
+): string | null {
+	const ledger = heldLedger(ref.ledger);
+	if (ledger?.state !== "open" || ledger.collective(ref.collective)?.close !== undefined) return null;
+	return ledger.record({ collective: ref.collective, refs: [verdictId], body: { kind: "decision", act } }).id;
+}
+
+const HEX_64_DIGEST = /^[0-9a-f]{64}$/;
+const digest64 = (v: string | undefined, fb: string) => {
+	const s = v?.startsWith("sha256:") ? v.slice(7) : v;
+	return s && HEX_64_DIGEST.test(s) ? s : sha256Hex(fb);
+};
+
+/** Open per-slot peer collectives under one `competitors` root when `teamSize > 1`. */
+export async function openSlotTeamCollectives(input: {
+	ledger: string;
+	origin: string;
+	root: string;
+	candidates: number;
+	teamSize: number;
+	title: string;
+	writes?: ReadonlyArray<string>;
+	plan?: string;
+	isolation: "enforced" | "unenforced";
+	envelope?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
+}): Promise<Map<number, PeerCollective>> {
+	const teams = new Map<number, PeerCollective>();
+	const n = input.candidates;
+	const lim = input.envelope;
+	const env = lim && {
+		...(lim.deadlineAt !== undefined ? { deadlineAt: lim.deadlineAt } : {}),
+		...(lim.tokens !== undefined ? { tokens: Math.floor(lim.tokens / n) } : {}),
+		...(lim.runs !== undefined ? { runs: Math.floor(lim.runs / n) } : {}),
+	};
+	for (let slot = 1; slot <= input.candidates; slot += 1) {
+		const tasks = Array.from({ length: input.teamSize }, (_, m) => ({
+			title: `${input.title} (slot ${slot} member ${m + 1})`,
+			brief: input.title,
+			...(input.writes ? { writes: input.writes } : {}),
+		}));
+		teams.set(
+			slot,
+			await openPeerCollective({
+				ledger: input.ledger,
+				origin: `${input.origin}:slot-${slot}`,
+				root: input.root,
+				...(input.plan ? { plan: input.plan } : {}),
+				isolation: input.isolation,
+				...(env ? { envelope: env } : {}),
+				tasks,
+			}),
+		);
+	}
+	return teams;
+}
+
+/** The fleet owns the outer collective's root; the slot boards belong to this round alone. */
+export function renderCompetitorsBoard(
+	ref: { ledger: string; collective: string } | null,
+	isolation: "enforced" | "unenforced",
+	teams: Iterable<PeerCollective>,
+): string | null {
+	const view = ref && readCollective(ref.ledger, ref.collective);
+	return view
+		? renderCollectiveBoard(
+				view,
+				isolation,
+				[...teams].flatMap((t) => readCollective(t.ledger, t.collective) ?? []),
+			)
+		: null;
+}
+
+/** Record a compete verdict on an open collective, normalizing digest and bounded score fields. */
+export function recordCompeteVerdict(
+	ref: { ledger: string; collective: string } | null,
+	input: {
+		outcome: "winner" | "no-winner" | "exhausted";
+		decisionId: string;
+		packet: string;
+		winner?: { index: number; member?: number };
+		scores?: ReadonlyArray<{
+			slot: number;
+			member?: number;
+			check: string;
+			metric: string;
+			value: number;
+			receipt: string;
+		}>;
+	},
+): string | null {
+	if (!ref) return null;
+	const scores = input.scores?.length
+		? input.scores.slice(0, LEDGER_VERDICT_MAX_SCORES).map((e) => ({
+				member: `m${e.slot}`,
+				...(e.member !== undefined ? { teamMember: e.member } : {}),
+				check: oneLine(e.check, 256),
+				metric: oneLine(e.metric, 200),
+				value: e.value,
+				receipt: digest64(e.receipt, `${e.slot}:${e.member ?? 0}:${e.check}:${e.metric}:${e.value}`),
+			}))
+		: undefined;
+	return recordVerdict(ref, {
+		outcome: input.outcome,
+		cycle: 1,
+		decision: oneLine(input.decisionId, 200),
+		packet: digest64(input.packet, input.decisionId),
+		...(input.outcome === "winner" && input.winner ? { winner: `m${input.winner.index}` } : {}),
+		...(input.outcome === "winner" && input.winner?.member !== undefined ? { winnerMember: input.winner.member } : {}),
+		...(scores ? { scores } : {}),
+	});
+}
+
+/** Record an already-settled candidate attempt when the worker ran without a direct seat on this collective. */
+export function recordSettledCandidateSeat(
+	ref: { ledger: string; collective: string },
+	position: number,
+	slot: number,
+	run: {
+		runId: string;
+		digest: string;
+		agentId: string;
+		host?: { id: string };
+		connectionId?: string;
+		wireModelId?: string;
+		outcome: BodyOf<"attempt.end">["outcome"];
+		evidence?: string | null | undefined;
+	},
+): void {
+	const ledger = heldLedger(ref.ledger);
+	const view = ledger?.collective(ref.collective);
+	const targetTask = view?.tasks[position]?.id;
+	const member = `m${slot}`;
+	if (
+		!ledger ||
+		!view ||
+		view.close ||
+		!targetTask ||
+		view.attempts.some((a) => a.member === member && a.run === run.runId)
+	)
+		return;
+	const { attempt } = assignSeat(ledger, { id: ref.ledger, collective: ref.collective, task: targetTask, member, slot });
+	joinSeat(ledger, ref.collective, {
+		member,
+		attempt,
+		run: run.runId,
+		agent: oneLine(run.agentId || "candidate", 200),
+		role: "candidate",
+		host: oneLine(run.host?.id ?? "local", 128),
+		route: { connection: oneLine(run.connectionId ?? "default", 200), model: oneLine(run.wireModelId ?? "default", 200) },
+		capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
+	});
+	endSeat(ledger, ref.collective, {
+		member,
+		attempt,
+		run: run.runId,
+		outcome: run.outcome,
+		settlement: run.digest,
+		...(run.evidence ? { evidence: oneLine(run.evidence, 400) } : {}),
+	});
+}
+
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
 export function skipTasks(
 	ledgerId: string,
@@ -464,6 +629,7 @@ function closeOutcome(view: CollectiveView, canceled: boolean): BodyOf<"collecti
 	if (canceled) return "canceled";
 	if (view.policy.origin.startsWith("review:"))
 		return view.verdicts.at(-1)?.outcome === "passed" ? "succeeded" : "failed";
+	if (view.policy.form === "competitors") return view.verdicts.at(-1)?.outcome === "winner" ? "succeeded" : "failed";
 	const ends = view.attempts.flatMap((attempt) => (attempt.end === undefined ? [] : [attempt.end.outcome]));
 	const won = view.tasks.filter((task) =>
 		view.attempts.some((attempt) => attempt.task === task.id && attempt.end?.outcome === "succeeded"),

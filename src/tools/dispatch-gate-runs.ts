@@ -65,7 +65,7 @@ export function normalizedAssistantText(summary: EventSummary): string {
  * and stage pending decision output before awaiting the receipt-facing final
  * promise; the ordinary registry's concurrent join cannot provide that edge.
  */
-export async function consumeGateSensitiveDispatchEvents(
+async function consumeGateSensitiveDispatchEvents(
 	deps: RegisteredDispatchToolDeps,
 	runId: string,
 	agentId: string,
@@ -173,13 +173,23 @@ function markDurableCompeteReconciled(key: string): void {
 /** A finished run read back from its sealed run scope for gate recovery; null when it has not settled under a verified seal. */
 export function readVerifiedGateRun(deps: Pick<GateRecoveryDeps, "dispatch">, runId: string, digest?: string) {
 	const runRecord = deps.dispatch.getRun(runId);
-	if (runRecord === null) return null;
+	if (!runRecord) return null;
+	const facts = readSealedGateRun(runId, digest);
+	if (!facts) return null;
+	return {
+		...facts,
+		row: runRecord,
+		...(runRecord.gate?.worktree?.branch !== undefined ? { gateWorktreeBranch: runRecord.gate.worktree.branch } : {}),
+	};
+}
+
+/** Fleet replay already binds a run and digest; it need not still be in the session's run ring. */
+export function readSealedGateRun(runId: string, digest?: string) {
 	const run = readVerifiedRun(pancodeStateDir(), runId, digest);
 	if (run === null) return null;
 	const settled = run.settled;
 	return {
 		runId,
-		row: runRecord,
 		digest: settled.digest,
 		agentId: settled.agentId,
 		connectionId: settled.route.connectionId,
@@ -191,7 +201,6 @@ export function readVerifiedGateRun(deps: Pick<GateRecoveryDeps, "dispatch">, ru
 		...(settled.host ? { host: { id: settled.host.id } } : {}),
 		outcomeCode: settled.outcomeCode,
 		verdict: settled.verdict ?? null,
-		...(runRecord.gate?.worktree?.branch !== undefined ? { gateWorktreeBranch: runRecord.gate.worktree.branch } : {}),
 		record: run,
 	};
 }
@@ -314,7 +323,10 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 			: parseCompeteGateResult(record.finalOutput, record.subjects.length);
 		const pick = judged?.ok ? judged.result.winner : null;
 		const pickedSubject = pick === null ? undefined : record.subjects[pick - 1];
-		const candidateReceipt = pickedSubject === undefined ? null : readVerifiedGateRun(deps, pickedSubject.runId);
+		const candidateReceipt =
+			pickedSubject === undefined
+				? null
+				: readVerifiedGateRun(deps, pickedSubject.runId, pickedSubject.digest ?? undefined);
 		const root = record.resourceRoot ?? process.cwd();
 		if (pickedSubject !== undefined && candidateReceipt === null) {
 			throw new Error(
@@ -446,8 +458,8 @@ export function pipelineFailureReason(receipt: Pick<GateRunFacts, "exitCode" | "
 
 export type VerifiedGateRun = NonNullable<ReturnType<typeof readVerifiedGateRun>>;
 
-export function gateResultPath(run: RunResult | VerifiedGateRun): string {
-	if (!("row" in run)) return runResultPath(run);
+export function gateResultPath(run: RunResult | NonNullable<ReturnType<typeof readSealedGateRun>>): string {
+	if (!("record" in run)) return runResultPath(run);
 	const dir = telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), run.runId));
 	return join(dir, `${run.record.settled.result.id}.json`);
 }
@@ -471,14 +483,15 @@ export function recoverGate(
 		.find((v) => v.policy.origin.startsWith(prefix));
 	if (!view) return;
 	// A kill can leave the last join durable before its run row. It is not evidence of a completed seat.
+	const parallelSeats = label === "council" || label === "compete";
 	const joined = view.attempts.filter(
 		({ run, end }) =>
-			run && (label !== "council" || end || deps.dispatch.getRun(run) || readSettledRun(pancodeStateDir(), run)),
+			run && (!parallelSeats || end || deps.dispatch.getRun(run) || readSettledRun(pancodeStateDir(), run)),
 	);
 	const last = joined.at(-1)?.run ?? view.policy.resumes?.replayed.at(-1)?.run;
 	if (!last) return;
 	const row = deps.dispatch.getRun(last);
-	if (!row && label === "council" && !view.close) throw new Error(`council recovery: cannot verify ${last}`);
+	if (!row && parallelSeats && !view.close) throw new Error(`${label} recovery: cannot verify ${last}`);
 	if (!row?.owner || ownerState(row.owner) !== "gone") return;
 	const group = view.policy.origin.slice(prefix.length);
 	if (view.close?.outcome === "canceled" || opts?.closed?.(view, group, row)) return;
@@ -488,7 +501,7 @@ export function recoverGate(
 	const replayed = new Map<string, ExecutionStepResult>();
 	const attempts = [...(view.policy.resumes?.replayed ?? []).map(({ run }) => ({ run, end: undefined })), ...joined];
 	for (const { run, end } of attempts) {
-		if (!run) continue;
+		if (!run || byRunId.has(run)) continue;
 		const receipt = readVerifiedGateRun(deps, run, end?.settlement);
 		const gate = receipt?.row.gate;
 		if (!receipt || !gate || gate.group !== group || !owner.ownsRun(receipt.row) || !owner.inProject(receipt.row.cwd))

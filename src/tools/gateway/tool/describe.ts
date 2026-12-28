@@ -83,7 +83,7 @@ export function describedGatewaySpec(
 	const name = spec.name;
 	const kind = gatewayCapabilityKind(spec.name);
 	const authority = direct
-		? [directCallGuidance(spec.name), autonomyNote(spec.baseActionClass)]
+		? [...(spec.modelParameters ? [] : [directCallGuidance(spec.name)]), autonomyNote(spec.baseActionClass)]
 		: admissionNotes(spec.name, spec.baseActionClass);
 	if (spec.name === ToolNames.WebFetch) {
 		authority.push(
@@ -137,7 +137,7 @@ export function describedGatewaySpec(
 	// top-level fields they are, so none reads as a wrapper the call should send.
 	if (direct && spec.modelParameters !== undefined) {
 		authority.push(
-			"parameters is the full schema; the attached schema is a compact subset of it. Every field listed is a top-level argument of the direct call, and canonical validation checks every call.",
+			'parameters is the full schema; the attached schema is a compact subset. Call dispatch directly for attached fields; for fields omitted from the attached schema, send gateway {"op":"call","capability":"dispatch","args":{...}}.',
 		);
 	}
 	const usage = resolveToolPromptHint(spec.metadata?.promptHint, "session");
