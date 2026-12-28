@@ -31,7 +31,7 @@ import {
 	resolveDispatchPathScope,
 } from "../domains/dispatch/path-scope.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
-import { dispatchTaskArgs } from "./dispatch-arguments.js";
+import { dispatchPathRepairs, dispatchTaskArgs } from "./dispatch-arguments.js";
 import type { DispatchMode } from "./dispatch-types.js";
 
 const NOTICE_PREFIX = "[dispatch normalize]";
@@ -136,21 +136,22 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 		dispatchTaskArgs(args, (positions[index] ?? index + 1) - 1);
 
 	for (const [index, request] of requests.entries()) {
-		// Absolute workspace paths only fail a request whose scope is inferred from its prose.
-		if (request.intent !== undefined) continue;
+		if (request.externalReadRoot !== undefined) continue;
+		const repairs = dispatchPathRepairs.get(request) ?? [];
 		const cwd = request.cwd ?? process.cwd();
 		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd);
 		const briefing =
-			request.briefing === undefined ? undefined : relativizeWorkspaceAbsoluteTokens(request.briefing, cwd);
+			request.intent || request.briefing === undefined
+				? undefined
+				: relativizeWorkspaceAbsoluteTokens(request.briefing, cwd);
 		const rewrites = [...task.rewrites, ...(briefing?.rewrites ?? [])];
-		if (rewrites.length === 0) continue;
+		if (!repairs.length && !rewrites.length) continue;
 		requests[index] = { ...request, task: task.text, ...(briefing !== undefined ? { briefing: briefing.text } : {}) };
 		const named = [...new Map(rewrites.map((entry) => [entry.from, entry])).values()]
 			.map((entry) => `${entry.from} -> ${entry.to}`)
 			.join(", ");
-		notices.push(
-			`${NOTICE_PREFIX} ${label(index)}: read absolute workspace paths as workspace-relative (${named}); name workspace paths relative to the workspace root.`,
-		);
+		const parts = named ? [`read absolute workspace paths as workspace-relative (${named})`, ...repairs] : repairs;
+		notices.push(`${NOTICE_PREFIX} ${label(index)}: ${parts.join("; ")}.`);
 	}
 
 	for (const [index, request] of requests.entries()) {
