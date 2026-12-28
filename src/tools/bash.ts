@@ -14,6 +14,7 @@ import {
 	combineLiveBashOutput,
 	runBashCommand,
 } from "../core/bash-exec.js";
+import { markPreExecutionSettlement } from "../core/call-fact.js";
 import { withoutLeadingCdTo } from "../core/leading-cd.js";
 import { neutralizeFraming, TOOL_RESULT_NOTES_SEPARATOR, toolResultNote } from "../core/reminder-framing.js";
 import { combineSafeOutput, resolveSafeCwd } from "../core/safe-exec.js";
@@ -36,6 +37,8 @@ import {
 	backgroundShellDeadlineNote,
 	backgroundShellLabel,
 	formatElapsedSeconds,
+	markKilledShellResult,
+	markRunningShellResult,
 	renderBackgroundShellResult,
 } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
@@ -550,23 +553,26 @@ const BASH_URGENT_MAIL_NOT_STARTED_STATUS =
 	"bash: not started because urgent creator/operator mail is waiting; read the steer before retrying";
 
 function bashUrgentMailNotStartedResult(): ToolResult {
-	return {
-		kind: "error",
-		message: BASH_URGENT_MAIL_NOT_STARTED_STATUS,
-		details: {
-			outcome: "abort",
-			aborted: true,
-			timedOut: false,
-			outputCapped: false,
-			exitCode: null,
-			signal: null,
-			outputBytes: 0,
-			retainedBytes: 0,
-			stdoutBytes: 0,
-			stderrBytes: 0,
-			abortCause: "urgent-mail",
+	return markPreExecutionSettlement(
+		{
+			kind: "error",
+			message: BASH_URGENT_MAIL_NOT_STARTED_STATUS,
+			details: {
+				outcome: "abort",
+				aborted: true,
+				timedOut: false,
+				outputCapped: false,
+				exitCode: null,
+				signal: null,
+				outputBytes: 0,
+				retainedBytes: 0,
+				stdoutBytes: 0,
+				stderrBytes: 0,
+				abortCause: "urgent-mail",
+			},
 		},
-	};
+		"not_started",
+	);
 }
 
 const BASH_WAIT_SLICE_TAIL_BYTES = 4 * 1024;
@@ -579,11 +585,14 @@ interface LiveBashOutputHolder {
 
 function backgroundedBashResult(shell: BackgroundShell, command: string): ToolResult {
 	const { id } = shell;
-	return {
-		kind: "ok",
-		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output; bash command "kill ${id}" stops it.${backgroundShellDeadlineNote(shell)}`,
-		details: { backgroundId: id, outcome: "backgrounded", unresolved: true },
-	};
+	return markRunningShellResult(
+		{
+			kind: "ok",
+			output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output; bash command "kill ${id}" stops it.${backgroundShellDeadlineNote(shell)}`,
+			details: { backgroundId: id, outcome: "backgrounded", unresolved: true },
+		},
+		shell,
+	);
 }
 
 /**
@@ -598,18 +607,24 @@ async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOpt
 	const known = new Set(work?.list(options.sessionId ?? null).map((shell) => shell.id));
 	const unknown = ids.filter((id) => !known.has(id));
 	if (work === undefined || unknown.length > 0)
-		return { kind: "error", message: `bash: no background command ${unknown.join(", ")} here; monitor lists them` };
+		return markKilledShellResult(
+			{ kind: "error", message: `bash: no background command ${unknown.join(", ")} here; monitor lists them` },
+			[],
+		);
 	for (const id of ids) work.stop(id, AGENT_STOP_CAUSE);
-	const ended = await Promise.all(
+	const settled = await Promise.all(
 		ids.map(async (id) => {
 			const shell = await work.wait(id, KILL_BACKGROUND_WAIT_MS, options.signal);
 			const result = work.collect(id);
-			return shell === null || result === null
-				? `${id} was told to stop and has not ended yet; monitor(mode="collect", batch_id="${id}") waits for it`
-				: renderBackgroundShellResult(shell, result);
+			return { id, shell, result };
 		}),
 	);
-	return { kind: "ok", output: ended.join("\n\n") };
+	const ended = settled.map(({ id, shell, result }) =>
+		shell === null || result === null
+			? `${id} was told to stop and has not ended yet; monitor(mode="collect", batch_id="${id}") waits for it`
+			: renderBackgroundShellResult(shell, result),
+	);
+	return markKilledShellResult({ kind: "ok", output: ended.join("\n\n") }, settled);
 }
 
 function waitSlicedBashResult(
@@ -630,20 +645,23 @@ function waitSlicedBashResult(
 	} else if (live.output.trim().length > 0) {
 		lines.push(`tail of output:\n${live.output.trimEnd()}`);
 	}
-	return {
-		kind: "ok",
-		output: lines.join("\n"),
-		details: {
-			backgroundId: id,
-			outcome: "backgrounded",
-			unresolved: true,
-			state: "running",
-			waitSliced: true,
-			elapsedMs,
-			waitSliceMs,
-			outputBytes: live.outputBytes,
+	return markRunningShellResult(
+		{
+			kind: "ok",
+			output: lines.join("\n"),
+			details: {
+				backgroundId: id,
+				outcome: "backgrounded",
+				unresolved: true,
+				state: "running",
+				waitSliced: true,
+				elapsedMs,
+				waitSliceMs,
+				outputBytes: live.outputBytes,
+			},
 		},
-	};
+		shell,
+	);
 }
 
 async function startBash(

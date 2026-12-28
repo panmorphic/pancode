@@ -15,6 +15,7 @@ import { telemetryHub } from "../../core/telemetry/hub.js";
 import { pricesCalls, pricingBasisFields } from "../../core/telemetry/pricing.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { turnTemplateName } from "../../core/turn-constraints.js";
+import { newTurnEndId, type TurnEnd, type TurnEndOutstanding, type TurnEndRunningHandle } from "../../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../../core/turn-origin.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
@@ -27,6 +28,8 @@ import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
 import { sessionCeilingReached } from "../../domains/scheduling/budget.js";
 import type { MeteredRuntimeSummary, MeteredTarget } from "../../domains/scheduling/index.js";
 import type { SessionContract } from "../../domains/session/contract.js";
+import { foldTaskBoard } from "../../domains/session/index.js";
+import { activePath } from "../../domains/session/tree/active-path.js";
 import { turnSettlementFromCalls } from "../../domains/telemetry/call-facts.js";
 import type { AdmissionHold, CallJournalOptions } from "../../domains/telemetry/call-scope.js";
 import type { TurnOutcomeRecord } from "../../lib/turn-control/index.js";
@@ -42,6 +45,56 @@ import type { AgentRuntime, ChatLoopStateMachineState } from "../turn-state.js";
 import { createWorkerReceipts, noOutcomeUsage } from "../worker-receipts.js";
 import { notConfiguredNotice } from "./messages.js";
 import type { ChatLoopAfterBus } from "./scope.js";
+
+/** Take live handles before yielding to the next submit. Only an actual dependency makes a detached run a wait. */
+export function turnOutstanding(
+	deps: CreateChatLoopDeps,
+	leaf: string | null,
+	userTurnId: string | null,
+	submittedAt: number,
+	workerRunIds: readonly string[],
+	questions: string[],
+): TurnEndOutstanding {
+	const sessionId = deps.session?.current()?.id ?? null;
+	const handles: TurnEndRunningHandle[] = [];
+	for (const shell of deps.backgroundWork?.list(sessionId) ?? []) {
+		if (shell.state !== "running" || shell.operator === "private") continue;
+		const dependedOn =
+			userTurnId !== null && !shell.operator && shell.startedAt >= Math.floor(performance.timeOrigin + submittedAt);
+		handles.push({ kind: "shell", id: shell.id, dependedOn });
+	}
+	for (const job of deps.jobOperations?.list() ?? []) {
+		if (job.state !== "active" || job.owner.sessionId !== sessionId) continue;
+		const dependedOn =
+			userTurnId !== null &&
+			job.spec.originTurnId === userTurnId &&
+			(job.spec.runner.kind === "main" || job.spec.onMatch.kind === "main_turn");
+		handles.push({ kind: "job", id: job.id, dependedOn });
+	}
+	const dispatch = deps.outcomeDispatch;
+	const runs = new Set(workerRunIds);
+	const detached = new Set<string>();
+	for (const batch of dispatch?.detached?.list({ owner: { sessionId } }) ?? []) {
+		if (batch.sessionId !== sessionId || batch.collectedAt !== null) continue;
+		for (const run of batch.runs) {
+			detached.add(run.runId);
+			runs.add(run.runId);
+		}
+	}
+	if (dispatch && runs.size) {
+		const board = foldTaskBoard(activePath(deps.readSessionEntries?.() ?? [], leaf ?? undefined));
+		for (const id of runs) {
+			const run = dispatch.getRun(id);
+			if (run?.status !== "running" && run?.status !== "queued") continue;
+			const linked = board?.tasks.some(
+				(task) => (task.status === "active" || task.status === "pending") && task.runs?.some((r) => r.id === id),
+			);
+			handles.push({ kind: "dispatch", id, dependedOn: !!linked || !detached.has(id) || deps.headless === true });
+		}
+	}
+	const approvals = dispatch?.grants?.list({ sessionId, pendingOnly: true }).map((grant) => grant.requestId) ?? [];
+	return { handles, approvals, questions };
+}
 
 /** The endpoint stream slot an out-of-turn round holds; both calls are idempotent (#250). */
 interface EndpointSlot {
@@ -570,6 +623,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 			currentToolInvokeOptions,
 			turnRuntime.toolTelemetry,
 			state.sessionToolLimits,
+			turnRuntime.callFacts,
 		);
 		try {
 			await context.ensureSessionPrompt(runtime, false, undefined, true);
@@ -713,6 +767,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 	const writeTurnOutcome = async (
 		record: TurnOutcomeRecord,
 		settle: {
+			parentTurnId: string | null;
 			stopReason: unknown;
 			retries: number;
 			cause: FailureCause | undefined;
@@ -721,7 +776,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 			missing: ReadonlyArray<string>;
 		},
 	): Promise<void> => {
-		const parentTurnId = state.lastTurnId;
+		const { parentTurnId } = settle;
 		deps.session?.appendEntry({ kind: "custom", customType: "turnOutcome", parentTurnId, display: false, data: record });
 		outcomeCollector.seedClarificationStreak(record.conversation.clarificationStreak);
 		await recordTurnSettled(
@@ -750,16 +805,31 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 	}): Promise<void> => {
 		if (!deps.session?.current()) return;
 		try {
+			const parentTurnIdAtCancel = state.lastTurnId;
+			const generationAtCancel = state.submitGeneration;
+			const sessionIdAtCancel = deps.session.current()?.id ?? null;
+			const turnIndexAtCancel = operatorTurnIndex();
+			const taskEstablishedAtCancel = deps.getTaskEstablished?.() ?? false;
 			if (input.controlRunIds !== null) outcomeCollector.recordControl(input.userTurnId, input.controlRunIds);
 			const collected = outcomeCollector.take(input.userTurnId);
+			const turnEnd: TurnEnd = {
+				id: newTurnEndId(),
+				terminal: { kind: "cancelled", cause: "cancelled_before_admission" },
+				reply: { kind: "none", reason: "cancelled_before_admission" },
+				effects: { kind: "none" },
+				claim: { kind: "none", reason: deps.headless ? "not_given" : "watched" },
+				assessment: { status: "settled", facts: [], verdict: "unknown" },
+				outstanding: turnOutstanding(deps, parentTurnIdAtCancel, null, input.submittedAt, collected.harness.runIds, []),
+			};
 			const missingReceipts = await workerReceipts.awaitSeal(collected.harness.runIds);
+			if (state.submitGeneration !== generationAtCancel || deps.session.current()?.id !== sessionIdAtCancel) return;
 			const record = reduceTurnOutcome({
 				...collected,
 				turnId: input.userTurnId,
-				turnIndex: operatorTurnIndex(),
+				turnIndex: turnIndexAtCancel,
 				continuation: input.continuation,
 				finalAssistantText: "",
-				taskEstablished: deps.getTaskEstablished?.() ?? false,
+				taskEstablished: taskEstablishedAtCancel,
 				canceled: true,
 				tokens: {
 					coordinator: noOutcomeUsage(),
@@ -768,16 +838,22 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 				failure: classifyCallFailure("Cancelled before admission", { invoked: false, aborted: true, retryAttempts: 0 }),
 				stopReason: "aborted",
 				durationMs: Math.max(0, performance.now() - input.submittedAt),
+				turnEnd,
 			});
 			await writeTurnOutcome(record, {
+				parentTurnId: parentTurnIdAtCancel,
 				stopReason: "aborted",
 				retries: 0,
 				cause: "operator_cancel",
 				runIds: collected.harness.runIds,
 				missing: missingReceipts,
 			});
-		} catch {
-			// Measurement must not change how a cancelled turn settles.
+		} catch (error) {
+			emitNotice(
+				`[PanCode] turn end could not be stored: ${error instanceof Error ? error.message : String(error)}`,
+				"warning",
+				"turn-end.write-failed",
+			);
 		}
 	};
 
@@ -809,6 +885,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 				currentToolInvokeOptions,
 				turnRuntime.toolTelemetry,
 				state.sessionToolLimits,
+				turnRuntime.callFacts,
 			);
 		},
 		...(deps.registerPrewarmEndpointSlot ? { registerEndpointSlot: deps.registerPrewarmEndpointSlot } : {}),

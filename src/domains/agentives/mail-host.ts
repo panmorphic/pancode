@@ -189,6 +189,7 @@ interface MailHostOptions {
 	sessionId: string;
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
+	turnAuthoredCheckLine?(): string | null;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -1072,6 +1073,7 @@ interface HeldTaskManagerDeps {
 	deliver(envelope: ReadableMail, task?: string, relayedKind?: "launch" | "peer"): void;
 	getPost(): MailOpsPost | null;
 	interruptTask?: (task: string, notice: string) => Promise<string>;
+	turnAuthoredCheckLine?: () => string | null;
 }
 
 function createHeldTaskManager(deps: HeldTaskManagerDeps) {
@@ -1082,7 +1084,10 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 		next: MailTaskState,
 		note?: string,
 	): Promise<{ sent: Promise<MailSendResult> } | null> => {
-		const trimmed = note?.slice(0, 2000);
+		const line = next === "done" ? deps.turnAuthoredCheckLine?.() : null;
+		let trimmed = note?.slice(0, 2000);
+		if (line && !trimmed?.split("\n").includes(line))
+			trimmed = trimmed ? `${trimmed.slice(0, 1999 - line.length)}\n${line}` : line;
 		await record({
 			kind: "task",
 			assigner: task.assigner,
@@ -1473,6 +1478,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		deliver,
 		getPost: () => postRef,
 		...(options.interruptTask !== undefined ? { interruptTask: options.interruptTask } : {}),
+		...(options.turnAuthoredCheckLine !== undefined ? { turnAuthoredCheckLine: options.turnAuthoredCheckLine } : {}),
 	});
 
 	const after = async (envelope: Envelope, relayedKind?: "launch" | "peer"): Promise<void> => {

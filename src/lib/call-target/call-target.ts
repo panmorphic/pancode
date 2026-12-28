@@ -212,10 +212,10 @@ const CALL_ACTION_VOCABULARY: Readonly<Record<string, { verb: string; field: str
 	gateway: { verb: "calling", field: "capability" },
 	monitor: { verb: "monitoring", field: "run_id" },
 	steer: { verb: "steering", field: "run_id" },
-	tasks: { verb: "tasks", field: "action" },
+	tasks: { verb: "tasks", field: "ops" },
 	terminal: { verb: "terminal", field: "action" },
+	arrange: { verb: "arrange", field: "action" },
 	dispatch: { verb: "dispatching", field: "agent" },
-	limitation: { verb: "recording", field: "scope" },
 	finish: { verb: "declaring", field: "state" },
 	// ACP tool kinds. A peer names its own argument fields, so these rely on
 	// the shared allowlist below rather than on a field this side can predict.
@@ -289,6 +289,7 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	ledger: ["action", "kind", "path", "line", "target", "passed", "since"],
 	// Commands and typed keys stay allowlisted so the approval card renders every character the operator approves.
 	terminal: ["action", "kind", "name", "host", "command", "text", "where", "near", "cwd", "ratio", "run", "session"],
+	arrange: ["action", "name", "where", "near", "ratio", "position", "index", "group", "on", "color", "status"],
 	agents: ["action", "to", "taskId", "state", "inReplyTo"],
 	web_read: ["url", "timeout_ms", "max_bytes", "format"],
 	web_fetch: ["url", "method", "timeout_ms", "max_bytes", "format"],
@@ -370,11 +371,24 @@ export function describeCallAction(
 		const gateway = describeGatewayCall(args);
 		if (gateway !== null) return gateway;
 	}
-	// A limitation records why a check could not run and what it left unverified; the run's record keeps both.
-	if (tool === "limitation" && typeof args?.scope === "string") {
-		const reason = typeof args.reason === "string" && args.reason.trim().length > 0 ? `${args.reason.trim()}: ` : "";
-		const bounded = boundActionObject(`${reason}${args.scope}`);
-		if (bounded !== null) return { verb: "recording", ...describedObject(bounded) };
+	// A tasks call batches board ops and limitations; describe a single limit op with its reason and scope, or name the ops.
+	if (tool === "tasks" && Array.isArray(args?.ops)) {
+		const ops = args.ops.filter(
+			(item): item is Record<string, unknown> => item !== null && typeof item === "object" && !Array.isArray(item),
+		);
+		if (ops.length === 1 && ops[0]?.op === "limit" && typeof ops[0].scope === "string") {
+			const reason =
+				typeof ops[0].reason === "string" && ops[0].reason.trim().length > 0 ? `${ops[0].reason.trim()}: ` : "";
+			const bounded = boundActionObject(`${reason}${ops[0].scope}`);
+			if (bounded !== null) return { verb: "recording", ...describedObject(bounded) };
+		}
+		const names = ops
+			.map((item) => (typeof item.op === "string" ? item.op.trim() : ""))
+			.filter((name) => name.length > 0);
+		if (names.length > 0) {
+			const bounded = boundActionObject(names.join(", "));
+			if (bounded !== null) return { verb: "tasks", ...describedObject(bounded) };
+		}
 	}
 	// A bare verify lists what can be checked; saying it verified something would claim a check that never ran.
 	if (tool === "verify" && args?.check === undefined && args?.path === undefined) {

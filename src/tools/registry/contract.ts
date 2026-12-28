@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { CallFactProducer } from "../../core/call-fact.js";
 import type { EgressCallerSettings } from "../../core/defaults.js";
 import type { ModelRunInfo } from "../../core/model-tier.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
@@ -355,11 +356,10 @@ export interface ToolInvokeOptions {
 	/** Host-owned task scope, preserved on nested gateway calls. */
 	turnConstraints?: TurnConstraints;
 	/**
-	 * Host-owned, finish only: whether this user turn already carries reply text (`state.turnReplied` or the call's own
-	 * assistant message via `replySegment`), so finish ends the turn. Otherwise finish records its declaration and asks
-	 * for the reply (#316), or, on `"short"`, whether the short text beside the call is all of it.
+	 * Host-owned, finish only: whether an earlier assistant message in this user turn already replied, allowing an empty
+	 * `reply` on a pinned declaration round without overwriting that earlier answer.
 	 */
-	finishReplied?: boolean | "short";
+	finishReplied?: boolean;
 	/** Why the host ended this run, read once `signal` has fired; the engine's abort carries no reason (#445). */
 	abortCause?: () => string | null;
 	/** Main session only: cooperative wait-yield channel for pending unheld operator `steer` mail. */
@@ -430,6 +430,8 @@ export interface ToolInvokeOptions {
 	safetyJudgeAllowed?: true;
 	/** Trusted resolved model capability; never read from tool arguments. */
 	supportsImages?: boolean;
+	/** Host-owned CallFact producer for this session or worker run; never read from tool arguments. */
+	callFacts?: CallFactProducer;
 	/** Trusted effective context window in tokens; sizes the per-turn observation pool. */
 	contextWindow?: number;
 	/**

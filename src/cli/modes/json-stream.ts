@@ -93,7 +93,8 @@ export function projectHeadlessJsonEvent(event: ChatLoopEvent): RunJsonChatLoopF
 	if (event.type === "tool_execution_end") {
 		const details = isRecord(event.result) ? event.result.details : undefined;
 		const call = displayToolCall(event.toolName, undefined, details);
-		const end = { ...event, result: withoutTextHunks(event.result) };
+		const { fact: _fact, ...withoutFact } = event as typeof event & { fact?: unknown };
+		const end = { ...withoutFact, result: withoutTextHunks(event.result) };
 		return call.viaGateway ? { ...end, toolName: call.toolName, via: VIA_GATEWAY } : end;
 	}
 	if (event.type === "message_start") return { ...event, message: withoutTextHunks(event.message) };

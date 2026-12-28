@@ -262,7 +262,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 	} = createWorkerGating(scope);
 	const contractCwd = input.cwd ?? process.cwd();
 
-	const { thrashOutcome, runEffects, onToolEvent } = createWorkerEvidence(scope);
+	const { thrashOutcome, runEffects, callFacts, noteToolSettled, onToolEvent } = createWorkerEvidence(scope);
 	const { terminalHandoffActive, pushHelperTool, beforeToolCall, finishTurn, onAssistantBatch, onMessageEnd } =
 		createWorkerResult(scope);
 
@@ -272,7 +272,10 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 			emit({ type: "pancode_tool_start", payload: event });
 		},
 		onFinish(event) {
-			if (event.toolCallId !== undefined) runEffects.checkOutcome(event.toolCallId, event.outcome, event.unresolved);
+			if (event.toolCallId !== undefined) {
+				if (event.fact !== undefined) noteToolSettled(event.toolCallId);
+				runEffects.checkOutcome(event.toolCallId, event.outcome, event.unresolved);
+			}
 			emit({ type: "pancode_tool_finish", payload: event });
 			if (event.outcome !== "blocked" || typeof event.reason !== "string") return;
 			observeBoundReason(event.reason);
@@ -282,6 +285,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		registry,
 		...(input.turnConstraints ? { turnConstraints: input.turnConstraints } : {}),
 		telemetry,
+		callFacts,
 		envelopeTools: activeWorkerTools,
 		agentId: input.agentId,
 		includeInteractiveTools: false,

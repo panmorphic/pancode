@@ -10,6 +10,7 @@
  * `./claude/pancode-tool-bridge.ts`). Copilot SDK parks every declared tool back into `loop.ts`.
  */
 
+import { markPreExecutionSettlement } from "../core/call-fact.js";
 import { isRecord } from "../core/type-guards.js";
 import type { AgentToolResult } from "./types.js";
 
@@ -50,11 +51,14 @@ export class MutationHoldTracker {
 
 	/** Build the canonical error result for a held call. */
 	heldResult(): AgentToolResult<unknown> {
-		return {
-			content: [{ type: "text", text: MUTATION_HOLD_MESSAGE }],
-			details: {},
-			isError: true,
-		};
+		return markPreExecutionSettlement(
+			{
+				content: [{ type: "text", text: MUTATION_HOLD_MESSAGE }],
+				details: {},
+				isError: true,
+			},
+			"held",
+		);
 	}
 
 	/** Clear the hold at a new assistant response or turn boundary. */

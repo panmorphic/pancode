@@ -38,7 +38,7 @@ disjoint questions or disjoint source sets.
 - Forward: where an issue thread, a changelog, a release note, a user-supplied
   citation list or `code_nav` `mode="dependents"` reaches newer work, check
   whether it confirmed, narrowed or refuted the source. Where no forward index
-  is in reach, record that with `limitation`.
+  is in reach, record that with a `tasks` `limit` op.
 
 ## Briefing `researcher`
 

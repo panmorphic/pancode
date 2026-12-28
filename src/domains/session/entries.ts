@@ -592,6 +592,8 @@ export interface TaskLedgerGoal {
 	description?: string;
 	origin?: "agent" | "user";
 	userTaskId?: string;
+	/** Check boundary when an active task closed and restarted within a single snapshot. */
+	checkAfter?: string;
 	/** Dispatch runs started while this task was the active one; `outcome` is absent while a run is in flight. */
 	runs?: ReadonlyArray<{ id: string; agent: string; outcome?: string }>;
 }
@@ -648,6 +650,8 @@ export interface DecisionRecord {
 	alternatives?: string[];
 	/** Why `value` won over `alternatives`. Only agent decisions carry this. */
 	rationale?: string;
+	/** Panos took this choice without the operator's confirmation; only a later operator ruling on the same key ends it. */
+	open?: true;
 	/**
 	 * The operator answered an `ask_user` question marked `operator_only`
 	 * themselves. Only the ask_user harness sets it, from a live answer; `decide`,
@@ -959,6 +963,7 @@ function isTaskLedgerGoal(value: unknown): value is TaskLedgerGoal {
 	if (!isRecord(value)) return false;
 	if (!isString(value.id) || !isString(value.title)) return false;
 	if (!isOneOf(value.status, TASK_LEDGER_STATUSES)) return false;
+	if (!isOptionalString(value.checkAfter)) return false;
 	if (value.parentGoalId !== undefined && !isNullableString(value.parentGoalId)) return false;
 	if (value.origin !== undefined && value.origin !== "agent" && value.origin !== "user") return false;
 	if (
@@ -1002,6 +1007,7 @@ export function isDecisionRecord(value: unknown): value is DecisionRecord {
 	if ((value.source === "operator-message") !== isString(value.quote)) return false;
 	if (value.alternatives !== undefined && !isStringArray(value.alternatives)) return false;
 	if (!isOptionalString(value.rationale)) return false;
+	if (value.open !== undefined && (value.open !== true || value.source !== "agent")) return false;
 	if (value.operator_choice !== undefined && (value.operator_choice !== true || value.source === "agent")) return false;
 	if (value.scripted !== undefined && (!isScriptedSource(value.scripted) || value.source === "agent")) return false;
 	if (!isOptionalString(value.revisedAt) || !isOptionalString(value.correction)) return false;

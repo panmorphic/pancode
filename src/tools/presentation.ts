@@ -371,6 +371,7 @@ const TASK_VERBS: Readonly<Record<string, readonly [string, string]>> = {
 	list: ["listing", "listed"],
 	pick: ["picking", "picked"],
 	drop: ["dropping", "dropped"],
+	limit: ["noting", "noted"],
 };
 
 const DATA_VERBS: Readonly<Record<string, readonly [string, string]>> = {
@@ -556,6 +557,12 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.Terminal),
 		consumes: ["action", "kind", "name", "command"],
 	},
+	[ToolNames.Arrange]: {
+		class: "execute",
+		verbs: CLASS_VERBS.execute,
+		object: shared(ToolNames.Arrange),
+		consumes: ["action", "name"],
+	},
 	[ToolNames.SelfCompact]: {
 		class: "knowledge",
 		verbs: ["compacting", "compacted"],
@@ -707,11 +714,18 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.Tasks]: {
 		class: "delegate",
 		verbs: ["updating", "updated"],
-		verbsFor: (args) => TASK_VERBS[argText(args, "action") ?? ""] ?? null,
-		acts: (args) => args.action !== "list",
+		verbsFor: (args) => {
+			const ops = Array.isArray(args.ops) ? args.ops : [];
+			if (ops.length !== 1 || !isRecord(ops[0])) return null;
+			return TASK_VERBS[argText(ops[0], "op") ?? ""] ?? null;
+		},
+		acts: (args) => {
+			const ops = Array.isArray(args.ops) ? args.ops : [];
+			return ops.length === 0 || !ops.every((entry) => isRecord(entry) && entry.op === "list");
+		},
 		// One task reads as `task t1`, a whole board as `task board "title"`, so a row never says `started tasks t1`.
 		object: shared(ToolNames.Tasks),
-		consumes: ["action", "title", "id"],
+		consumes: ["ops", "scope"],
 	},
 	[ToolNames.Consult]: {
 		class: "delegate",
@@ -771,12 +785,6 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		verbs: ["deciding", "decided"],
 		object: shared(ToolNames.Decide),
 		consumes: ["key", "label", "value"],
-	},
-	[ToolNames.Limitation]: {
-		class: "interaction",
-		verbs: ["noting", "noted"],
-		object: shared(ToolNames.Limitation),
-		consumes: ["scope"],
 	},
 	// The verb already says what was declared, so the row states the state alone: `declared done`, `declared partly done`.
 	[ToolNames.Finish]: {

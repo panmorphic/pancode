@@ -55,6 +55,8 @@ export interface ReplayedRunFacts {
 	assessed?: LoweredCompletion;
 	/** The run's background commands that were still running at its end, as the live settle journaled them. */
 	commandsLeft?: number;
+	/** Standing doubt from the persisted `turnOutcome.seal`, replayed below the reply when it stood. */
+	doubt?: string;
 }
 
 export interface ChatPanelRenderMetrics {
@@ -173,6 +175,8 @@ export interface ChatPanelOptions {
 	fleetOwnsLiveProgress?: () => boolean;
 	/** The host's seal of the turn that just ended: what `finish` claimed beside what the turn's facts assessed. */
 	getTurnCompletion?: () => SealedCompletion | null;
+	/** Standing doubt line from the host's turn seal, or null when nothing stood. */
+	getTurnDoubt?: () => string | null;
 	/** Whether a command that went to the background, by its `sh-<n>` id, is still running. */
 	isCommandRunning?: (id: string) => boolean;
 	/** The telemetry read model's live view, whose turn quantities each turn's receipt reads (#434 §11.3). */

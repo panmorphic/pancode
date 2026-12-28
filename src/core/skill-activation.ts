@@ -281,7 +281,6 @@ export function withModelSkillActivation(
 /** Omission from a workflow allow-list never takes away its coordination tools. Effects and explicit denials still apply. */
 const SKILL_COORDINATION_TOOLS = [
 	"finish",
-	"limitation",
 	"tasks",
 	"monitor",
 	"ask_user",
@@ -291,6 +290,7 @@ const SKILL_COORDINATION_TOOLS = [
 	"agents",
 	"decide",
 	"terminal",
+	"arrange",
 	"steer",
 	"ledger",
 ];

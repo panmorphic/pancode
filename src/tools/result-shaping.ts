@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { readdir, rm, rmdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { BASH_HARD_CAP_BYTES } from "../core/bash-exec.js";
+import { recordOmittedImages } from "../core/call-fact.js";
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
@@ -1892,7 +1893,7 @@ export function shapeToolResult(
 			{ ...resolved, maxBytes: remaining, imageMaxBytes: remaining, strictFit: true },
 		);
 		if (shaped.kind !== "ok") return shaped;
-		return { ...shaped, images };
+		return recordOmittedImages({ ...shaped, images }, { omitted, total: result.images.length });
 	}
 	const remaining = Math.max(1, Math.min(maxBytes, imageMaxBytes - imageBytes));
 	const shaped = shapeTextToolResult(
@@ -1904,10 +1905,13 @@ export function shapeToolResult(
 	if (shaped.kind !== "ok") return shaped;
 	// Byte-cap truncation notices may extend beyond their text allowance; the image
 	// envelope has a strict combined cap, so bound the final projections too.
-	return {
-		...shaped,
-		images,
-		output: truncateUtf8(shaped.output, remaining, ""),
-		...(shaped.modelContext === undefined ? {} : { modelContext: truncateUtf8(shaped.modelContext, remaining, "") }),
-	};
+	return recordOmittedImages(
+		{
+			...shaped,
+			images,
+			output: truncateUtf8(shaped.output, remaining, ""),
+			...(shaped.modelContext === undefined ? {} : { modelContext: truncateUtf8(shaped.modelContext, remaining, "") }),
+		},
+		{ omitted, total: result.images.length },
+	);
 }

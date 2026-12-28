@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { CallFactProducer } from "../../core/call-fact.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
@@ -112,6 +113,8 @@ export interface TurnRuntimeDeps {
 	retrySettings: () => RetrySettings;
 	/** Stable PanCode session id forwarded only to gateway runtimes that understand it. */
 	sessionId?: () => string | undefined;
+	/** Active session workspace root, used to classify tool CallFacts. */
+	sessionCwd?: () => string | undefined;
 	sessionOrigin?: () => TelemetrySessionOrigin | null;
 	/**
 	 * A main-agent request is leaving now, on this attempt: what the run's messages hold, this request carries. Every
@@ -177,6 +180,10 @@ export interface TurnRuntime {
 	 * nonzero; this stream carries the registry's actual verdict.
 	 */
 	toolTelemetry: ToolTelemetry;
+	/** Host-owned CallFact producer shared across every tool call and pre-execution settlement in this session. */
+	callFacts: CallFactProducer;
+	/** Reset CallFact state on session switch or resume, seeding tree revision from rows that carry a `fact`. */
+	resetCallFacts(entries: ReadonlyArray<unknown>): void;
 	/** The journaled main calls whose lease was taken for this user turn, in settle order (#434). */
 	takeSettledCalls(userTurnId: string): CallSettled[];
 	/** How many bare attended finishes this user turn refused (FX-40), cleared as it is read (CLI-P50). */

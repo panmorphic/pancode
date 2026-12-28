@@ -66,7 +66,7 @@ interface HubScopeDeps {
 
 const WORKER_UNAVAILABLE =
 	"pancode_hub is unavailable in this run; a worker has no hub projection of its own and cannot install or activate anything. " +
-	"Work from the resources your assignment already bound, and record the gap with the limitation tool if it blocks the task.";
+	'Work from the resources your assignment already bound, and record the gap with tasks (op="limit") if it blocks the task.';
 
 const OPERATOR_NOTE =
 	"Read-only catalog: this tool does not install or activate. For an operator-requested installation, use pancode hub install kind:name --user or --project through bash with operator approval. /hub is the interactive package manager; /skill <name> activates a skill. A hint row is a catalog claim, not a loaded component, and cannot be invoked.";

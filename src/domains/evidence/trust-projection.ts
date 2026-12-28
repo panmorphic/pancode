@@ -154,6 +154,8 @@ export function validationClause(
 	const word = trustStateWord("validationGrounding", entry.state);
 	if (entry.state === "unknown" && entry.authority.id === "host-verification-baseline-failed")
 		return "check also failed on task base; change validation unknown";
+	if (entry.state === "unknown" && entry.authority.id === "check-authorship")
+		return entry.artifacts.find((artifact) => artifact.kind === "validation_result")?.id ?? "check authorship unknown";
 	const unexecuted = entry.state === "unknown" ? unexecutedHostChecksClause(entry.authority.id) : undefined;
 	if (unexecuted !== undefined) return unexecuted;
 	if (entry.state === "absent") return word;

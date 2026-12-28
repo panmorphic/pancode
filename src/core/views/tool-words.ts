@@ -220,6 +220,7 @@ export const TOOL_SUBJECTS = {
 			argText(args, "command"),
 			args.action === "send" && typeof args.text === "string" ? JSON.stringify(args.text) : null,
 		),
+	arrange: (args) => joinDefined("arrange", argText(args, "action"), argText(args, "name")),
 	agents: (args) => {
 		const action = argText(args, "action");
 		if (action === "list") return "agents";
@@ -230,12 +231,25 @@ export const TOOL_SUBJECTS = {
 		const run = argText(args, "run_id");
 		return run === null ? "a run" : `run ${run}`;
 	},
-	// One task reads as `task t1`, a whole board as `task board "title"`, so a row never says `started tasks t1`.
+	// One task reads as `task t1`, a whole board as `task board "title"`, a limitation as `limitation: <scope>`, and a batch names its ops.
 	tasks: (args) => {
-		const title = argText(args, "title");
-		if (title !== null) return `task board "${title}"`;
-		const id = argText(args, "id");
-		return id === null ? "task board" : `task ${id}`;
+		const ops = Array.isArray(args.ops)
+			? args.ops.map(argRecord).filter((entry): entry is Record<string, unknown> => entry !== null)
+			: [];
+		if (ops.length === 1) {
+			const first = ops[0] as Record<string, unknown>;
+			if (first.op === "limit") return joinDefined("limitation:", argText(first, "scope"));
+			const title = argText(first, "title");
+			if (title !== null) return `task board "${title}"`;
+			const id = argText(first, "id");
+			return id === null ? "task board" : `task ${id}`;
+		}
+		if (ops.length > 1) {
+			if (ops.every((entry) => entry.op === "limit")) return countNoun(ops.length, "limitation");
+			const names = ops.map((entry) => argText(entry, "op")).filter((op): op is string => op !== null);
+			return names.length > 0 ? `${countNoun(ops.length, "op")} (${names.join(", ")})` : countNoun(ops.length, "op");
+		}
+		return "task board";
 	},
 	consult: (args) => {
 		const filter = argRecord(args.filter);
@@ -251,7 +265,6 @@ export const TOOL_SUBJECTS = {
 		const value = argText(args, "value");
 		return subject === null ? value : value === null ? subject : `${subject} → ${value}`;
 	},
-	limitation: (args) => joinDefined("limitation:", argText(args, "scope")),
 	finish: (args) => joinDefined("completion", argText(args, "state")),
 	configure_pancode: (args) => {
 		const path = argText(args, "path");

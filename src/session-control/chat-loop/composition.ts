@@ -111,6 +111,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		emitNotice: (text, level, source) => emitNotice(text, level, undefined, undefined, source),
 		emitFooterNotice,
 		bus: deps.bus,
+		headless: deps.headless === true,
 		stepTurnEnd: () => loop.late.stepTurnEnd(),
 		hostCompletionFacts: () => [
 			...(headlessObservation?.stopped() === true ? (["observation_budget"] as const) : []),
@@ -351,6 +352,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 			currentToolInvokeOptions,
 			turnRuntime.toolTelemetry,
 			state.sessionToolLimits,
+			turnRuntime.callFacts,
 		);
 		const compiled = await context.ensureSessionPrompt(runtime);
 		context.logPromptCompileIfPending();

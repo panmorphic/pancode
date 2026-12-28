@@ -6,6 +6,7 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { SurfaceOutcome, SurfaceSettled } from "../core/telemetry/surface-schemas.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../core/tool-surface.js";
+import { isRecord } from "../core/type-guards.js";
 import { SCOUT_NUDGE_REGISTRATION_ID } from "../domains/dispatch/nudges/scout-nudge.js";
 import { nextFiringId } from "../domains/middleware/fired-record.js";
 import {
@@ -150,6 +151,14 @@ interface CallFact {
 	unfinished: boolean;
 }
 
+function hasTasksLimitOp(
+	args: Readonly<Record<string, unknown>> | undefined,
+	details: MiddlewareHookInput["toolResultDetails"],
+): boolean {
+	if (Array.isArray(details?.limitations) && details.limitations.length > 0) return true;
+	return Array.isArray(args?.ops) && args.ops.some((item) => isRecord(item) && item.op === "limit");
+}
+
 function callFact(
 	toolName: string,
 	args: Readonly<Record<string, unknown>> | undefined,
@@ -163,10 +172,10 @@ function callFact(
 	}
 	// MD12's progress rule, unchanged for every surface: a `verify` receipt or any non-read call, a limitation included.
 	const progress = toolName === ToolNames.Verify || !isReadOnlyCall(toolName, args);
-	// The finish gate's own fact: a limitation, or a check the safety domain's reader says passed and speaks for itself
+	// The finish gate's own fact: a `tasks` `limit` op, or a check the safety domain's reader says passed and speaks for itself
 	// (a declared one or one behind a declared wrapper included; a bash check needs its zero-exit receipt).
 	const check =
-		toolName === ToolNames.Limitation ||
+		(toolName === ToolNames.Tasks && hasTasksLimitOp(args, details)) ||
 		checkPassedForCall(toolName, args === undefined ? undefined : { ...args }, details, root);
 	if (!progress && !check) return null;
 	return { kind: "receipt", progress, check, unfinished: false };
@@ -180,7 +189,8 @@ function chainPassedCheck(toolName: string, details: MiddlewareHookInput["toolRe
 			child.admission.outcome === "ok" &&
 			child.admission.decision === "allowed" &&
 			childDetails?.kind === "ok" &&
-			checkPassedForCall(child.capability, child.args, childDetails, root)
+			((child.capability === ToolNames.Tasks && hasTasksLimitOp(child.args, childDetails)) ||
+				checkPassedForCall(child.capability, child.args, childDetails, root))
 		);
 	});
 }

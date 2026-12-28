@@ -1592,11 +1592,16 @@ describe("dispatch write-root requests", () => {
 					send: () => true,
 					events: (async function* () {
 						if (asking) {
-							yield { type: "tool_execution_start", toolCallId: "c1", toolName: "limitation", args: ASK };
+							yield {
+								type: "tool_execution_start",
+								toolCallId: "c1",
+								toolName: "tasks",
+								args: { ops: [{ op: "limit", ...ASK }] },
+							};
 							yield {
 								type: "tool_execution_end",
 								toolCallId: "c1",
-								toolName: "limitation",
+								toolName: "tasks",
 								isError: false,
 								result: { content: [{ type: "text", text: "limitation recorded" }] },
 							};

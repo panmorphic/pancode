@@ -43,6 +43,7 @@ import {
 	backgroundShellLabel,
 	backgroundShellLiveOutput,
 	markCollectedShellResult,
+	markRunningShellResult,
 	renderBackgroundShellResult,
 } from "./background-work.js";
 import {
@@ -328,18 +329,21 @@ export async function collectBackgroundShell(
 			return { kind: "error", message: "monitor: collect aborted" };
 		}
 		if (mailYielded && operatorMail?.hasPendingSteer() === true) {
-			return {
-				kind: "ok",
-				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).${limitSentence}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
-				details: {
-					mode: "collect-shell",
-					batchId,
-					complete: false,
-					timedOut: false,
-					operatorMailPending: true,
-					waitedMs,
+			return markRunningShellResult(
+				{
+					kind: "ok",
+					output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).${limitSentence}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
+					details: {
+						mode: "collect-shell",
+						batchId,
+						complete: false,
+						timedOut: false,
+						operatorMailPending: true,
+						waitedMs,
+					},
 				},
-			};
+				shell,
+			);
 		}
 		if (waitSliceMs !== undefined) {
 			const live = backgroundShellLiveOutput(shell);
@@ -356,34 +360,40 @@ export async function collectBackgroundShell(
 			} else if (live !== null && live.output.trim().length > 0) {
 				lines.push(`tail of output:\n${live.output.trimEnd()}`);
 			}
-			return {
+			return markRunningShellResult(
+				{
+					kind: "ok",
+					output: lines.join("\n"),
+					details: {
+						mode: "collect-shell",
+						batchId,
+						complete: false,
+						timedOut: true,
+						waitedMs,
+						elapsedMs: totalElapsedMs,
+						state: "running",
+						waitSliced: true,
+						waitSliceMs,
+						...(live !== null ? { outputBytes: live.outputBytes } : {}),
+					},
+				},
+				shell,
+			);
+		}
+		return markRunningShellResult(
+			{
 				kind: "ok",
-				output: lines.join("\n"),
+				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.${limitSentence}`,
 				details: {
 					mode: "collect-shell",
 					batchId,
 					complete: false,
 					timedOut: true,
 					waitedMs,
-					elapsedMs: totalElapsedMs,
-					state: "running",
-					waitSliced: true,
-					waitSliceMs,
-					...(live !== null ? { outputBytes: live.outputBytes } : {}),
 				},
-			};
-		}
-		return {
-			kind: "ok",
-			output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.${limitSentence}`,
-			details: {
-				mode: "collect-shell",
-				batchId,
-				complete: false,
-				timedOut: true,
-				waitedMs,
 			},
-		};
+			shell,
+		);
 	}
 	const result = backgroundWork.collect(batchId);
 	if (result === null) {
@@ -648,6 +658,17 @@ export async function collectRuns(
 					evidenceVerification: evidenceRun?.facts.verification ?? UNVERIFIABLE_RUN_VERIFICATION,
 					hostVerification: evidenceRun?.facts.hostVerification ?? null,
 					context: evidenceRun?.facts.context ?? null,
+					...(evidenceRun?.delivered?.worktree !== undefined || evidenceRun?.delivered?.checkoutChanges !== undefined
+						? {
+								placement: evidenceRun.delivered.worktree
+									? { mode: "worktree" as const, ...evidenceRun.delivered.worktree }
+									: {
+											mode: "current" as const,
+											cwd: evidenceRun.delivered.checkoutChanges?.cwd ?? null,
+											changedPaths: evidenceRun.delivered.checkoutChanges?.changedPaths ?? [],
+										},
+							}
+						: {}),
 					...(output ? { output: { state: output.state, bytes: output.bytes, truncated: output.truncated } } : {}),
 				};
 			}),

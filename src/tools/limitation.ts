@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { Type } from "typebox";
-import { ToolNames } from "../core/tool-names.js";
-import { StringEnum } from "../engine/ai.js";
-import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import type { ToolResult } from "./tool-spec.js";
 
 /**
- * The typed limitation signal the finish contract reads. Calling the tool
- * records a `limitation` tool_call and tool_result pair in the session ledger,
- * and that successful receipt is what `assessFinishContract` accepts in place
- * of validation evidence. The tool is pure: it touches no filesystem and runs
- * no shell, so the receipt itself is its whole effect.
+ * Shared limitation vocabulary and validation helpers used by `tasks` (`op="limit"`)
+ * and `finish` (`claimsToolsGone`, `TOOLS_OPEN_REFUSAL`). The standalone `limitation`
+ * tool is deleted; limitations are recorded as `limit` ops on `tasks`.
  */
 
 export const LIMITATION_REASONS = [
@@ -26,7 +19,7 @@ export const LIMITATION_REASONS = [
 
 type LimitationReason = (typeof LIMITATION_REASONS)[number];
 
-interface LimitationRecord {
+export interface LimitationRecord {
 	scope: string;
 	reason: LimitationReason;
 	paths: string[];
@@ -58,7 +51,7 @@ export function claimsToolsGone(text: string): boolean {
 	return TOOLS_GONE_CLAIMS.some((pattern) => pattern.test(text));
 }
 
-/** The typed refusal of a tools-gone reason, for the limitation and finish tools. */
+/** The typed refusal of a tools-gone reason, for `tasks` (`op="limit"`) and `finish`. */
 export const TOOLS_OPEN_REFUSAL =
 	"refused (tools_open): the reason says the run's tools are gone, but this call ran, so its tools are open and nothing was recorded. Keep working on the task with your tools; when it is time to hand back, the host asks for your report in its own message.";
 
@@ -86,7 +79,7 @@ const LIMITATION_REASON_MEANINGS: Readonly<Record<LimitationReason, string>> = {
 	other: "none of the above",
 };
 
-const LIMITATION_REASON_TEXT = LIMITATION_REASONS.map((reason) =>
+export const LIMITATION_REASON_TEXT = LIMITATION_REASONS.map((reason) =>
 	reason === "other" ? reason : `${reason}: ${LIMITATION_REASON_MEANINGS[reason]}`,
 );
 
@@ -95,9 +88,9 @@ const LIMITATION_REASON_TEXT = LIMITATION_REASONS.map((reason) =>
  * filed reason from a typed one. Preparation runs on the direct path, again on the gateway path and again in the
  * registry, so the key survives every pass and never doubles the scope.
  */
-const OFF_ENUM_REASON = "offEnumReason";
+export const OFF_ENUM_REASON = "offEnumReason";
 
-function prepareLimitationArguments(args: Record<string, unknown>): Record<string, unknown> {
+export function prepareLimitationOp(args: Record<string, unknown>): Record<string, unknown> {
 	const reason = args.reason;
 	if (typeof reason !== "string" || isLimitationReason(reason)) return args;
 	const text = reason.trim();
@@ -130,52 +123,27 @@ function firstOffEnumReason(sessionKey: string): boolean {
 
 function offEnumRefusal(text: string): string {
 	const values = LIMITATION_REASONS.map((reason) => `${reason} (${LIMITATION_REASON_MEANINGS[reason]})`).join("; ");
-	return `limitation: reason ${JSON.stringify(text)} is not a reason value and nothing was recorded. The reason must be one of: ${values}. Call limitation again with reason set to exactly one of these values and the explanation in scope.`;
+	return `reason ${JSON.stringify(text)} is not a reason value and nothing was recorded. The reason must be one of: ${values}. Call tasks again with op="limit", reason set to exactly one of these values, and the explanation in scope.`;
 }
 
-export const limitationTool: BuiltinToolSurface = {
-	name: ToolNames.Limitation,
-	description:
-		"Record a check this turn needed but could not run here, and why: call it once before your final reply, including when you changed files but could not run validation. The receipt stands in for validation evidence at the finish gate.",
-	parameters: Type.Object({
-		scope: Type.String({ description: "What could not be verified, in one sentence." }),
-		reason: StringEnum(LIMITATION_REASONS, {
-			description: `${LIMITATION_REASON_TEXT.join("; ")}.`,
-		}),
-		paths: Type.Optional(
-			Type.Array(Type.String(), {
-				description:
-					"Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
-			}),
-		),
-	}),
-	// Small models write the reason as prose ("safety posture restricts git"),
-	// fail validation, repeat it, and then invent a report file in the task
-	// worktree instead. Keep the prose in scope and file it under the closest
-	// category so the call passes the schema; run then refuses the first such
-	// reason in a session with the reason list (row 382) and files later ones.
-	prepareArguments: prepareLimitationArguments,
-	async run(rawArgs, options): Promise<ToolResult> {
-		const { [OFF_ENUM_REASON]: offEnum, ...args } = prepareLimitationArguments(rawArgs);
-		const scope = trimString(args.scope);
-		if (scope === null) return { kind: "error", message: "limitation: scope is required" };
-		if (claimsToolsGone(scope)) {
-			return { kind: "error", message: `limitation: ${TOOLS_OPEN_REFUSAL}`, details: { refusal: "tools_open" } };
-		}
-		if (!isLimitationReason(args.reason)) {
-			return { kind: "error", message: `limitation: reason must be one of ${LIMITATION_REASONS.join(", ")}` };
-		}
-		if (typeof offEnum === "string" && firstOffEnumReason(options?.sessionId ?? options?.runId ?? "")) {
-			return { kind: "error", message: offEnumRefusal(offEnum), details: { refusal: "reason_off_enum" } };
-		}
-		const paths = normalizePaths(args.paths);
-		if (paths === null) return { kind: "error", message: "limitation: paths must be an array of non-empty strings" };
-		const limitation: LimitationRecord = { scope, reason: args.reason, paths };
-		const pathSuffix = paths.length > 0 ? ` paths=${paths.join(",")}` : "";
-		return {
-			kind: "ok",
-			output: `limitation recorded: ${scope} (reason=${limitation.reason}${pathSuffix})\n`,
-			details: { limitation },
-		};
-	},
-};
+export type ValidateLimitationResult =
+	| { ok: true; limitation: LimitationRecord }
+	| { ok: false; message: string; refusal?: "tools_open" | "reason_off_enum" };
+
+export function validateLimitationOp(rawArgs: Record<string, unknown>, sessionKey: string): ValidateLimitationResult {
+	const { [OFF_ENUM_REASON]: offEnum, ...args } = prepareLimitationOp(rawArgs);
+	const scope = trimString(args.scope);
+	if (scope === null) return { ok: false, message: "scope is required" };
+	if (claimsToolsGone(scope)) {
+		return { ok: false, message: TOOLS_OPEN_REFUSAL, refusal: "tools_open" };
+	}
+	if (!isLimitationReason(args.reason)) {
+		return { ok: false, message: `reason must be one of ${LIMITATION_REASONS.join(", ")}` };
+	}
+	if (typeof offEnum === "string" && firstOffEnumReason(sessionKey)) {
+		return { ok: false, message: offEnumRefusal(offEnum), refusal: "reason_off_enum" };
+	}
+	const paths = normalizePaths(args.paths);
+	if (paths === null) return { ok: false, message: "paths must be an array of non-empty strings" };
+	return { ok: true, limitation: { scope, reason: args.reason, paths } };
+}
