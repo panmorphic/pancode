@@ -24,7 +24,6 @@ import {
 	type PreExecutionSettlement,
 } from "../../core/call-fact.js";
 import { sha256Hex } from "../../core/hash.js";
-import { judgeByText } from "../../core/path-canonical.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
@@ -41,8 +40,8 @@ import {
 import { type DeclaredVerifierCommand, declaredVerifierCommands, shellAndSegments } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { executedFiles } from "./finish-executed-files.js";
-import { statSync } from "./judged-files.js";
-import { checkOutputReader, gitRunsConfiguredHelpers } from "./run-effects.js";
+import { mutationPathsForTool } from "./finish-mutations.js";
+import { checkOutputReader, gitRunsConfiguredHelpers, pathStatFingerprint } from "./run-effects.js";
 import { shellWritesOnlyNamedTargets } from "./shell-command-verdict.js";
 import { packageScriptRun, VALIDATION_COMMAND_LABELS, validationMatch } from "./validation-check-match.js";
 
@@ -58,9 +57,9 @@ interface LaunchedShell {
 	readonly toolCallId?: string;
 	readonly startRevision: number;
 	readonly reading: CallClassification;
+	readonly beforeStats?: ReadonlyMap<string, string | null>;
 }
 
-const NON_OPAQUE_WRITERS: ReadonlySet<string> = new Set([ToolNames.Edit, ToolNames.Write, ToolNames.Artifact]);
 const SUITES: ReadonlySet<string> = new Set(VALIDATION_COMMAND_LABELS);
 
 function workerPaths(runs: unknown, cwd: string): Record<string, string> {
@@ -78,7 +77,12 @@ function workerPaths(runs: unknown, cwd: string): Record<string, string> {
 	return paths;
 }
 
-function checkFiles(reading: CallClassification, writers: Iterable<string>, scripts: ReadonlySet<string>, cwd: string) {
+function checkFiles(
+	reading: CallClassification,
+	created: ReadonlySet<string>,
+	scripts: ReadonlySet<string>,
+	cwd: string,
+) {
 	const { shellCommand: command, base } = reading;
 	const files = new Set(command ? executedFiles(command, base, cwd) : []);
 	const single = command ? shellAndSegments(command) : null;
@@ -91,21 +95,12 @@ function checkFiles(reading: CallClassification, writers: Iterable<string>, scri
 	}
 	const suite = SUITES.has(validationMatch(program, args) ?? "") || run?.script.startsWith("test:") === true;
 	if (suite) {
-		for (const file of writers) {
+		for (const file of created) {
 			const rel = path.relative(base, file);
 			if (!rel.startsWith("..") && isTestFilePath(rel.split(path.sep).join("/"))) files.add(file);
 		}
 	}
 	return { files, suite };
-}
-
-function pathStatFingerprint(target: string): string | null {
-	try {
-		const stats = judgeByText(() => statSync(target));
-		return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
-	} catch {
-		return null;
-	}
 }
 
 function checkFactOf(reading: CallClassification, settled: boolean): CallFactCheck | undefined {
@@ -126,8 +121,7 @@ function commandOutcomeOf(
 ): { outcome: CallFactOutcome; echoed: number | null } {
 	const details = result?.details;
 	if (verdictOutcome === "blocked" || details?.lost === true) return { outcome: "none", echoed: null };
-	const judged = isRecord(details?.judgement) ? details.judgement : null;
-	const execution = judged?.execution;
+	const execution = isRecord(details?.judgement) ? details.judgement.execution : undefined;
 	// A stop landing while a timer fires sets both flags; `details.outcome` names the one the result reports.
 	if (details?.outcome === "abort" || execution === "aborted") return { outcome: "stopped", echoed: null };
 	if (details?.outcome === "timeout" || execution === "timed-out") return { outcome: "timed_out", echoed: null };
@@ -149,19 +143,14 @@ function commandOutcomeOf(
 
 function mergeChanges(list: ReadonlyArray<CallFactChanges>): CallFactChanges {
 	let unknown = false;
-	const paths: string[] = [];
+	const paths = new Set<string>();
 	for (const item of list) {
-		if (item.kind === "unknown") {
-			unknown = true;
-			if (item.paths !== undefined) paths.push(...item.paths);
-		} else if (item.kind === "paths") {
-			paths.push(...item.paths);
-		}
+		if (item.kind === "unknown") unknown = true;
+		if (item.kind !== "none") for (const p of item.paths ?? []) paths.add(p);
 	}
-	const unique = [...new Set(paths)];
+	const unique = [...paths];
 	if (unknown) return unique.length > 0 ? { kind: "unknown", paths: unique } : { kind: "unknown" };
-	if (unique.length > 0) return { kind: "paths", paths: unique };
-	return { kind: "none" };
+	return unique.length > 0 ? { kind: "paths", paths: unique } : { kind: "none" };
 }
 
 function chainFailureOutcome(steps: ReadonlyArray<CallFact>): CallFactOutcome {
@@ -204,12 +193,17 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 	let cachedOutputTarget: CheckOutputReader | undefined;
 	let cachedDeclared: ReadonlyArray<DeclaredVerifierCommand> | undefined;
 	const writers = new Map<string, string | null>();
+	const createdFiles = new Set<string>();
 	const scripts = new Set<string>();
 	const manifests = new Map<string, Record<string, unknown>>();
-	const remember = (fact: Pick<CallFact, "changes" | "workerWrites" | "changedScripts">) => {
-		const { changes, workerWrites, changedScripts } = fact;
+	const remember = (fact: Pick<CallFact, "changes" | "created" | "workerWrites" | "changedScripts">) => {
+		const { changes, created, workerWrites, changedScripts } = fact;
 		if (changes.kind !== "none") for (const file of changes.paths ?? []) writers.set(file, null);
-		for (const [file, worker] of Object.entries(workerWrites ?? {})) writers.set(file, worker);
+		for (const file of created ?? []) createdFiles.add(file);
+		for (const [file, worker] of Object.entries(workerWrites ?? {})) {
+			createdFiles.delete(file);
+			writers.set(file, worker);
+		}
 		for (const script of changedScripts ?? []) scripts.add(script);
 	};
 
@@ -230,20 +224,10 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 	const readSessionVerifiers = (): ReadonlyArray<SessionVerifier> =>
 		typeof options.sessionVerifiers === "function" ? options.sessionVerifiers() : (options.sessionVerifiers ?? []);
 
-	const gitHelpers = (cwd: string): boolean => {
-		cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env);
-		return cachedGitHelpers;
-	};
-
-	const outputTarget = (cwd: string): CheckOutputReader => {
-		cachedOutputTarget ??= checkOutputReader(cwd, options.env, readScratchRoots(), undefined, Date.now());
-		return cachedOutputTarget;
-	};
-
-	const declaredChecks = (cwd: string): ReadonlyArray<DeclaredVerifierCommand> => {
-		cachedDeclared ??= declaredVerifierCommands(cwd, readSessionVerifiers());
-		return cachedDeclared;
-	};
+	const gitHelpers = (cwd: string) => (cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env));
+	const outputTarget = (cwd: string) =>
+		(cachedOutputTarget ??= checkOutputReader(cwd, options.env, readScratchRoots(), Date.now()));
+	const declaredChecks = (cwd: string) => (cachedDeclared ??= declaredVerifierCommands(cwd, readSessionVerifiers()));
 
 	const classify = (tool: string, args: Record<string, unknown> | undefined): CallClassification => {
 		const cwd = currentCwd();
@@ -263,7 +247,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		result: CallFactToolResultView | undefined,
 		beforeStats?: ReadonlyMap<string, string | null>,
 		input?: CallFactSettlementInput,
-	): Pick<CallFact, "changes" | "check" | "workerWrites" | "changedScripts"> => {
+	): Pick<CallFact, "changes" | "created" | "check" | "workerWrites" | "changedScripts"> => {
 		const cwd = currentCwd();
 		const failed = outcome !== "passed";
 		// A post-execution flow block withholds the result, not any writes the body already made.
@@ -303,12 +287,14 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		} else if (reading.verdict === "unknown") {
 			changes = { kind: "unknown" };
 		}
+		const changed = changes.kind === "none" ? [] : (changes.paths ?? []);
+		const created = changed.filter((file) => beforeStats?.get(file) === null && pathStatFingerprint(file) !== null);
 		const workerWrites =
 			input?.tool === ToolNames.Dispatch || input?.tool === ToolNames.Monitor
 				? workerPaths(result?.details?.runs, cwd)
 				: {};
 		const changedScripts: string[] = [];
-		for (const file of [...(changes.kind === "none" ? [] : (changes.paths ?? [])), ...Object.keys(workerWrites)]) {
+		for (const file of [...changed, ...Object.keys(workerWrites)]) {
 			const before = manifests.get(file);
 			if (!before) continue;
 			const after = parsePackageJson(file, cwd);
@@ -319,6 +305,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		}
 		const observed = {
 			changes,
+			...(created.length ? { created } : {}),
 			...(Object.keys(workerWrites).length ? { workerWrites } : {}),
 			...(changedScripts.length ? { changedScripts } : {}),
 		};
@@ -327,7 +314,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const verdictReached = outcome === "passed" || outcome === "failed";
 		let check = checkFactOf(reading, verdictReached && settlement.settled && statusAttributable);
 		const command = reading.shellCommand;
-		const { files, suite } = checkFiles(reading, writers.keys(), scripts, cwd);
+		const { files, suite } = checkFiles(reading, createdFiles, scripts, cwd);
 		if (input?.tool === ToolNames.RunScript && typeof input.args?.script === "string")
 			files.add(path.resolve(reading.base, input.args.script));
 		// Keep arbitrary script executions out of the completion classifier and its exit codes.
@@ -395,7 +382,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const { check, ...observed } =
 			reading === null
 				? { changes: { kind: "none" } as const, check: undefined }
-				: settleExecutedReading(reading, outcome, echoed, startRevision, storedResult);
+				: settleExecutedReading(reading, outcome, echoed, startRevision, storedResult, launched?.beforeStats);
 		const fact: CallFact = {
 			v: CALL_FACT_VERSION,
 			delivery: "ran",
@@ -410,6 +397,42 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		return fact;
 	};
 
+	const runningFact = (
+		revision: number,
+		of: string | undefined,
+		reading: CallClassification | undefined,
+		extra: Pick<CallFact, "revisionAfter" | "changes"> = { changes: { kind: "none" } },
+	): CallFact => {
+		const check = reading ? checkFactOf(reading, false) : undefined;
+		return {
+			v: CALL_FACT_VERSION,
+			delivery: "running",
+			outcome: "none",
+			...(of !== undefined ? { of } : {}),
+			revision,
+			...extra,
+			...(check !== undefined ? { check } : {}),
+		};
+	};
+
+	const nonRunFact = (
+		reading: CallClassification,
+		delivery: PreExecutionSettlement | "withheld",
+		revision: number,
+		fresh: boolean,
+	): CallFact => {
+		settleCheckCall(reading, true, "blocked", fresh);
+		const check = checkFactOf(reading, false);
+		return {
+			v: CALL_FACT_VERSION,
+			delivery,
+			outcome: "none",
+			revision,
+			changes: { kind: "none" },
+			...(check !== undefined ? { check } : {}),
+		};
+	};
+
 	const settleKilledShells = (killed: ReadonlyArray<KilledShellFactInput>, fallbackRevision: number): CallFact => {
 		if (killed.length === 0) {
 			return {
@@ -421,60 +444,35 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			};
 		}
 		if (killed.length === 1) {
-			const [entry] = killed;
-			if (entry !== undefined) {
-				if (entry.storedResult === null) {
-					const launched = backgroundedShells.get(entry.id);
-					const check = launched ? checkFactOf(launched.reading, false) : undefined;
-					return {
-						v: CALL_FACT_VERSION,
-						delivery: "running",
-						outcome: "none",
-						...(launched?.toolCallId !== undefined ? { of: launched.toolCallId } : {}),
-						revision: launched?.startRevision ?? fallbackRevision,
-						changes: { kind: "none" },
-						...(check !== undefined ? { check } : {}),
-					};
-				}
+			const entry = killed[0] as KilledShellFactInput;
+			if (entry.storedResult !== null)
 				return settleStoppedOrCollectedShell(entry.id, entry.command, entry.cwd, entry.storedResult);
-			}
+			const launched = backgroundedShells.get(entry.id);
+			return runningFact(launched?.startRevision ?? fallbackRevision, launched?.toolCallId, launched?.reading);
 		}
 		const perShell: CallFact[] = [];
 		let stillRunning = false;
 		let firstOf: string | undefined;
-		let earliestRevision = fallbackRevision;
-		let hasRevision = false;
+		let earliestRevision: number | undefined;
+		const noteRev = (rev: number) => {
+			if (earliestRevision === undefined || rev < earliestRevision) earliestRevision = rev;
+		};
 		for (const entry of killed) {
 			if (entry.storedResult === null) {
 				stillRunning = true;
 				const launched = backgroundedShells.get(entry.id);
-				if (firstOf === undefined && launched?.toolCallId !== undefined) firstOf = launched.toolCallId;
-				if (launched !== undefined && (!hasRevision || launched.startRevision < earliestRevision)) {
-					earliestRevision = launched.startRevision;
-					hasRevision = true;
-				}
+				firstOf ??= launched?.toolCallId;
+				if (launched !== undefined) noteRev(launched.startRevision);
 				continue;
 			}
 			const fact = settleStoppedOrCollectedShell(entry.id, entry.command, entry.cwd, entry.storedResult);
 			perShell.push(fact);
-			if (firstOf === undefined && fact.of !== undefined) firstOf = fact.of;
-			if (!hasRevision || fact.revision < earliestRevision) {
-				earliestRevision = fact.revision;
-				hasRevision = true;
-			}
+			firstOf ??= fact.of;
+			noteRev(fact.revision);
 		}
+		const revision = earliestRevision ?? fallbackRevision;
 		const changes = mergeChanges(perShell.map((fact) => fact.changes));
-		if (stillRunning) {
-			return {
-				v: CALL_FACT_VERSION,
-				delivery: "running",
-				outcome: "none",
-				...(firstOf !== undefined ? { of: firstOf } : {}),
-				revision: earliestRevision,
-				revisionAfter: currentRevision,
-				changes,
-			};
-		}
+		if (stillRunning) return runningFact(revision, firstOf, undefined, { revisionAfter: currentRevision, changes });
 		const outcome = perShell.some((fact) => fact.outcome === "stopped")
 			? "stopped"
 			: (perShell.find((fact) => fact.outcome !== "passed")?.outcome ?? "passed");
@@ -483,7 +481,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			delivery: "ran",
 			outcome,
 			...(firstOf !== undefined ? { of: firstOf } : {}),
-			revision: earliestRevision,
+			revision,
 			revisionAfter: currentRevision,
 			changes,
 		};
@@ -504,15 +502,13 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				const pkg = parsePackageJson(file, cwd);
 				manifests.set(file, pkg.ok ? pkg.scripts : {});
 			}
-			let beforeStats: Map<string, string | null> | undefined;
-			if (NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0) {
-				const abs = path.resolve(currentCwd(), args.path);
-				beforeStats = new Map([[abs, pathStatFingerprint(abs)]]);
-			}
+			const base = typeof args.cwd === "string" ? path.resolve(cwd, args.cwd) : cwd;
+			const targets = mutationPathsForTool(tool, args).map((target) => path.resolve(base, target));
+			const beforeStats = new Map(targets.map((target) => [target, pathStatFingerprint(target)]));
 			return {
 				args,
 				startRevision: currentRevision,
-				...(beforeStats !== undefined ? { beforeStats } : {}),
+				...(beforeStats.size ? { beforeStats } : {}),
 			};
 		},
 
@@ -520,12 +516,9 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			const startRevision = token?.startRevision ?? currentRevision;
 			const details = input.result?.details;
 
-			// 1. Pre-execution settlement signalled by a trusted host tool (e.g. bash urgent-mail before spawn).
-			if (input.preExecution !== undefined) {
+			if (input.preExecution !== undefined)
 				return this.settlePreExecution(input.toolCallId, input.tool, input.args, input.preExecution);
-			}
 
-			// 2. Trusted completed background shell collection (`monitor(mode="collect", batch_id="sh-N")`).
 			if (input.collectedShell !== undefined && input.verdictOutcome !== "blocked") {
 				return settleStoppedOrCollectedShell(
 					input.collectedShell.id,
@@ -535,97 +528,42 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				);
 			}
 
-			// 3. Trusted background shell kill (`bash(command="kill sh-N")`).
-			if (input.killedShells !== undefined && input.verdictOutcome !== "blocked") {
+			if (input.killedShells !== undefined && input.verdictOutcome !== "blocked")
 				return settleKilledShells(input.killedShells, startRevision);
-			}
 
-			// 4. Trusted running background shell launch or still-running poll.
 			if (input.runningShell !== undefined && input.verdictOutcome !== "blocked") {
 				const { id, command, cwd: shellCwd } = input.runningShell;
 				if (input.tool === ToolNames.Bash) {
 					const reading = classify(ToolNames.Bash, input.args);
 					backgroundedShells.set(id, {
 						...(input.toolCallId !== undefined ? { toolCallId: input.toolCallId } : {}),
+						...(token?.beforeStats ? { beforeStats: token.beforeStats } : {}),
 						startRevision,
 						reading,
 					});
-					const check = checkFactOf(reading, false);
-					return {
-						v: CALL_FACT_VERSION,
-						delivery: "running",
-						outcome: "none",
-						revision: startRevision,
-						changes: { kind: "none" },
-						...(check !== undefined ? { check } : {}),
-					};
+					return runningFact(startRevision, undefined, reading);
 				}
 				const launched = backgroundedShells.get(id);
-				const check = launched
-					? checkFactOf(launched.reading, false)
-					: checkFactOf(classify(ToolNames.Bash, { command, ...(shellCwd !== undefined ? { cwd: shellCwd } : {}) }), false);
-				return {
-					v: CALL_FACT_VERSION,
-					delivery: "running",
-					outcome: "none",
-					...(launched?.toolCallId !== undefined ? { of: launched.toolCallId } : {}),
-					revision: launched?.startRevision ?? startRevision,
-					changes: { kind: "none" },
-					...(check !== undefined ? { check } : {}),
-				};
+				const reading =
+					launched?.reading ?? classify(ToolNames.Bash, { command, ...(shellCwd !== undefined ? { cwd: shellCwd } : {}) });
+				return runningFact(launched?.startRevision ?? startRevision, launched?.toolCallId, reading);
 			}
 
 			const reading = classify(input.tool, input.args);
+			const fresh = startRevision === currentRevision;
 
-			// 5. Withheld by host budget, redundant-repeat guard, or withheld/omitted image.
-			if (isWithheldCall(input, reading)) {
-				settleCheckCall(reading, true, "blocked", startRevision === currentRevision);
-				const check = checkFactOf(reading, false);
-				return {
-					v: CALL_FACT_VERSION,
-					delivery: "withheld",
-					outcome: "none",
-					revision: startRevision,
-					changes: { kind: "none" },
-					...(check !== undefined ? { check } : {}),
-				};
-			}
+			if (isWithheldCall(input, reading)) return nonRunFact(reading, "withheld", startRevision, fresh);
 
-			// 6. Refused by safety policy, denied approval park, or structured tool refusal.
-			if ((input.verdictOutcome === "blocked" && !token) || isRefusalToolResultError(input.result)) {
-				settleCheckCall(reading, true, "blocked", startRevision === currentRevision);
-				const check = checkFactOf(reading, false);
-				return {
-					v: CALL_FACT_VERSION,
-					delivery: "refused",
-					outcome: "none",
-					revision: startRevision,
-					changes: { kind: "none" },
-					...(check !== undefined ? { check } : {}),
-				};
-			}
+			if ((input.verdictOutcome === "blocked" && !token) || isRefusalToolResultError(input.result))
+				return nonRunFact(reading, "refused", startRevision, fresh);
 
-			// 7. Unresolved check that never started (e.g. undeclared check, unavailable runner, missing launcher).
 			// Aborted checks also carry `unresolved: true`, so check abort first so a stopped check records `stopped`.
 			const aborted =
 				details?.outcome === "abort" ||
 				details?.aborted === true ||
 				(isRecord(details?.judgement) && details.judgement.execution === "aborted");
-			const unresolvedNotStarted = details?.unresolved === true && !aborted;
-			if (unresolvedNotStarted) {
-				settleCheckCall(reading, true, "blocked", startRevision === currentRevision);
-				const check = checkFactOf(reading, false);
-				return {
-					v: CALL_FACT_VERSION,
-					delivery: "not_started",
-					outcome: "none",
-					revision: startRevision,
-					changes: { kind: "none" },
-					...(check !== undefined ? { check } : {}),
-				};
-			}
+			if (details?.unresolved === true && !aborted) return nonRunFact(reading, "not_started", startRevision, fresh);
 
-			// 8. Executed call: classify command outcome, settle once via `settleCheckCall`.
 			const { outcome, echoed } = commandOutcomeOf(input.result, input.verdictOutcome, reading.verdict === "check");
 			const observed = settleExecutedReading(
 				reading,
@@ -648,17 +586,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 
 		settlePreExecution(_toolCallId, tool, args, delivery: PreExecutionSettlement) {
 			const effective = effectiveToolCall(tool, args);
-			const reading = classify(effective.toolName, effective.args);
-			settleCheckCall(reading, true, "blocked", true);
-			const check = checkFactOf(reading, false);
-			return {
-				v: CALL_FACT_VERSION,
-				delivery,
-				outcome: "none",
-				revision: currentRevision,
-				changes: { kind: "none" },
-				...(check !== undefined ? { check } : {}),
-			};
+			return nonRunFact(classify(effective.toolName, effective.args), delivery, currentRevision, true);
 		},
 
 		settleChain(startRevision, steps, failed) {
@@ -675,6 +603,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 
 		reset(initialRevision = 0, entries = []) {
 			writers.clear();
+			createdFiles.clear();
 			manifests.clear();
 			scripts.clear();
 			for (const fact of callFactsIn(entries)) if (!fact.steps?.length) remember(fact);

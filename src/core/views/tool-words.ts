@@ -205,10 +205,9 @@ export const TOOL_SUBJECTS = {
 		joinDefined("git", argText(args, "op"), argText(args, "rev"), pathArg(args, "path", context, null)),
 	dispatch: dispatchSubject,
 	monitor: (args) => {
-		const run = argText(args, "run_id");
-		const batch = argText(args, "batch_id");
-		const runs = words(args.run_ids).length;
-		return run !== null ? `run ${run}` : batch !== null ? `batch ${batch}` : runs > 0 ? countNoun(runs, "run") : "runs";
+		const target = argText(args, "target");
+		const targets = words(args.target);
+		return target !== null ? target : targets.length > 0 ? countNoun(targets.length, "target") : "running work";
 	},
 	// A send names the keys it types, and a named command tab still names its command.
 	terminal: (args) =>
@@ -227,9 +226,9 @@ export const TOOL_SUBJECTS = {
 		if (action === "status") return argText(args, "taskId") === null ? "agent tasks" : `task ${argText(args, "taskId")}`;
 		return argText(args, "to") ?? (action === "reply" ? `mail ${argText(args, "inReplyTo") ?? ""}`.trim() : "an agent");
 	},
-	steer: (args) => {
-		const run = argText(args, "run_id");
-		return run === null ? "a run" : `run ${run}`;
+	graph: (args) => {
+		const target = argText(args, "target");
+		return target === null ? "a plan" : `plan ${target}`;
 	},
 	// One task reads as `task t1`, a whole board as `task board "title"`, a limitation as `limitation: <scope>`, and a batch names its ops.
 	tasks: (args) => {

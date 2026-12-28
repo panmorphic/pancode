@@ -50,6 +50,14 @@ export interface MessageEntry extends BaseSessionEntry {
 	payload: unknown;
 }
 
+export function activeLeafOf(entries: ReadonlyArray<unknown>): string | null {
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const row = entries[i];
+		if (isRecord(row) && row.kind === "message" && typeof row.turnId === "string" && row.turnId) return row.turnId;
+	}
+	return null;
+}
+
 export interface BashExecutionEntry extends BaseSessionEntry {
 	kind: "bashExecution";
 	command: string;

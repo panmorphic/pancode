@@ -57,11 +57,7 @@ export function retiredChecksNote(retired: { checks: ReadonlyArray<string>; chan
 	return `${first}${more} passed before ${retired.change}, and no check ran after it`;
 }
 
-export type FinishContractEvidenceKind =
-	| "validation_command"
-	| "protected_artifact"
-	| "dispatch_run_record"
-	| "limitation";
+type FinishContractEvidenceKind = "validation_command" | "protected_artifact" | "dispatch_run_record" | "limitation";
 
 export interface ValidationExecutionEvidence {
 	source?: DeclaredCheckSourceRef;
@@ -133,7 +129,6 @@ export interface FinishContractInput {
 	activeAcceptance?: UserTaskAcceptance;
 	workspaceRoot?: string;
 	unchangedPaths?: ReadonlySet<string>;
-	readGitHelpers?: () => boolean;
 }
 
 const windowOf = (input: FinishContractInput) =>

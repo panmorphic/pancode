@@ -28,7 +28,8 @@ import {
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import { closingFinishCall } from "../core/answer-segments.js";
-import { markPreExecutionSettlement } from "../core/call-fact.js";
+import { builtinActionPolicy } from "../core/builtin-tools.js";
+import { markPreExecutionSettlement, type PreExecutionSettlement } from "../core/call-fact.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { isMutatingToolCall } from "../domains/safety/mutating-call.js";
 import { pancodeClientIdentity } from "./client-identity.js";
@@ -683,10 +684,8 @@ async function failTruncatedToolCalls(
 		});
 		const finalized: FinalizedToolCall = {
 			toolCall,
-			result: markPreExecutionSettlement(
-				errorResult(
-					`Tool call "${toolCall.name}" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.`,
-				),
+			result: preExecError(
+				`Tool call "${toolCall.name}" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.`,
 				"not_started",
 			),
 			isError: true,
@@ -716,7 +715,10 @@ async function executeToolCalls(
 		finish !== null ||
 		config.toolExecution === "sequential" ||
 		mutatingFlags.some(Boolean) ||
-		tools.some((tool) => tool?.executionMode === "sequential");
+		toolCalls.some(
+			(call, index) =>
+				(builtinActionPolicy(call.name, call.arguments)?.executionMode ?? tools[index]?.executionMode) === "sequential",
+		);
 	return sequential
 		? executeSequentially(context, message, toolCalls, mutatingFlags, config, signal, emit, finish)
 		: executeInParallel(context, message, toolCalls, config, signal, emit);
@@ -747,10 +749,8 @@ async function executeSequentially(
 		if (toolCall === finish && finalized.some((earlier) => earlier.isError) && !signal.aborted) {
 			done = {
 				toolCall,
-				result: markPreExecutionSettlement(
-					errorResult(
-						"finish did not close the turn because the sibling tasks call failed; resolve the error, then call finish again.",
-					),
+				result: preExecError(
+					"finish did not close the turn because the sibling tasks call failed; resolve the error, then call finish again.",
 					"held",
 				),
 				isError: true,
@@ -808,7 +808,7 @@ async function executeInParallel(
 		}
 		calls.push(async () => {
 			const done = signal.aborted
-				? { toolCall, result: markPreExecutionSettlement(errorResult("Operation aborted"), "not_started"), isError: true }
+				? { toolCall, result: preExecError("Operation aborted", "not_started"), isError: true }
 				: await executePrepared(preparation, signal, toolUpdates(toolCall, emit));
 			await emitToolEnd(done, emit);
 			return done;
@@ -826,6 +826,14 @@ function terminatesBatch(finalized: FinalizedToolCall[]): boolean {
 	return finalized.length > 0 && finalized.every((done) => done.result.terminate === true);
 }
 
+function preExecError(message: string, delivery: PreExecutionSettlement): AgentToolResult<unknown> {
+	return markPreExecutionSettlement(errorResult(message), delivery);
+}
+
+function immediateError(message: string, delivery: PreExecutionSettlement): ToolCallPreparation {
+	return { kind: "immediate", result: preExecError(message, delivery), isError: true };
+}
+
 /** Finds, validates and admits one call; anything that keeps it from running is its immediate error result. */
 async function prepareToolCall(
 	context: AgentContext,
@@ -835,19 +843,9 @@ async function prepareToolCall(
 	signal: AbortSignal,
 ): Promise<ToolCallPreparation> {
 	// An aborted run skips preparation and the hooks, but the call still gets a result.
-	if (signal.aborted)
-		return {
-			kind: "immediate",
-			result: markPreExecutionSettlement(errorResult("Operation aborted"), "not_started"),
-			isError: true,
-		};
+	if (signal.aborted) return immediateError("Operation aborted", "not_started");
 	const tool = context.tools?.find((candidate) => candidate.name === toolCall.name);
-	if (!tool)
-		return {
-			kind: "immediate",
-			result: markPreExecutionSettlement(errorResult(`Tool ${toolCall.name} not found`), "refused"),
-			isError: true,
-		};
+	if (!tool) return immediateError(`Tool ${toolCall.name} not found`, "refused");
 	let args: ReturnType<typeof validateToolArguments>;
 	let prepared = toolCall.arguments;
 	try {
@@ -855,37 +853,21 @@ async function prepareToolCall(
 		args = validateToolArguments(tool, prepared === toolCall.arguments ? toolCall : { ...toolCall, arguments: prepared });
 	} catch (error) {
 		const fault = explainStringArgument(error instanceof Error ? error.message : String(error), prepared);
-		return {
-			kind: "immediate",
-			result: markPreExecutionSettlement(errorResult(tool.refuse?.(toolCall.id, fault) ?? fault), "refused"),
-			isError: true,
-		};
+		return immediateError(tool.refuse?.(toolCall.id, fault) ?? fault, "refused");
 	}
 	try {
 		if (config.beforeToolCall) {
 			const verdict = await config.beforeToolCall({ assistantMessage: message, toolCall, args, context }, signal);
-			if (signal.aborted)
-				return {
-					kind: "immediate",
-					result: markPreExecutionSettlement(errorResult("Operation aborted"), "not_started"),
-					isError: true,
-				};
+			if (signal.aborted) return immediateError("Operation aborted", "not_started");
 			if (verdict?.block) {
-				const result = markPreExecutionSettlement(errorResult(verdict.reason || "Tool execution was blocked"), "refused");
+				const result = preExecError(verdict.reason || "Tool execution was blocked", "refused");
 				if (verdict.terminate === true) result.terminate = true;
 				return { kind: "immediate", result, isError: true, blockedByHook: true };
 			}
 		}
 		return { kind: "prepared", toolCall, tool, args };
 	} catch (error) {
-		return {
-			kind: "immediate",
-			result: markPreExecutionSettlement(
-				errorResult(error instanceof Error ? error.message : String(error)),
-				"not_started",
-			),
-			isError: true,
-		};
+		return immediateError(error instanceof Error ? error.message : String(error), "not_started");
 	}
 }
 

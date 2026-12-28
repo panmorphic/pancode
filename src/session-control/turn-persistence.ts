@@ -384,7 +384,10 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 				origin: origin === undefined || operatorAuthored ? "operator" : "peer",
 				...(template !== undefined ? { template } : {}),
 			};
-			state.finishOutputRefused = false;
+			if (state.currentTurnOrigin.origin === "operator") {
+				state.finishRoundSpent = false;
+				state.turnCalledWork = false;
+			}
 			state.turnReplied = false;
 			state.turnCompletion = null;
 			if (!deps.session) return;

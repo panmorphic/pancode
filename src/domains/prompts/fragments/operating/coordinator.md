@@ -51,8 +51,8 @@ Playbooks catalog lets you start runs every step, and compete has candidates
 build one task for a judge. A dispatch holds your turn until its slowest worker settles,
 so when other work needs none of its results (your own part, the next batch,
 an operator question), add detach: true and keep working; where the results
-are needed, monitor(mode="collect", batch_id) waits for them, never a sleep or
-poll. Correct a detached worker going wrong with steer instead of collecting a
+are needed, monitor(action="collect", target=...) waits for them, never a sleep or
+poll. Correct or stop a detached worker going wrong with monitor(action="guide"|"cancel", target=...) instead of collecting a
 wrong result. Never edit files owned by a pending or successful worker.
 Use run records for synthesis, spot-check consequential evidence, and resolve
 limitations. Do not certify two implementations equivalent or report no defects

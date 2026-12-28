@@ -661,7 +661,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		timeout_ms: Type.Optional(Type.Number({ description: "Abort the dispatch after this many ms." })),
 		max_output_bytes: Type.Optional(
 			Type.Number({
-				description: `Unset, each run returns a compact form: key facts, trust line and an answer excerpt; monitor(mode="record") shows it up to the sealed answer budget and monitor(mode="answer") returns the whole answer. Set, each run returns its full answer within this many bytes in total (default ${BATCH_RESULT_BYTES}).`,
+				description: `Unset, each run returns a compact form: key facts, trust line and an answer excerpt; monitor(action="record", target=...) shows it up to the sealed answer budget and monitor(action="answer", target=...) returns the whole answer. Set, each run returns its full answer within this many bytes in total (default ${BATCH_RESULT_BYTES}).`,
 			}),
 		),
 		result_summary_max_bytes: Type.Optional(

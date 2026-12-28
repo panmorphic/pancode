@@ -613,9 +613,9 @@ export async function runDispatchTool(
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
 	const mainCanSteer =
-		turnAllowsTool(options?.turnConstraints, ToolNames.Steer) &&
-		(options?.allowedTools === undefined || options.allowedTools.includes(ToolNames.Steer)) &&
-		evaluateSkillToolSurface(options?.pendingSkillPolicy, ToolNames.Steer) === null;
+		turnAllowsTool(options?.turnConstraints, ToolNames.Monitor) &&
+		(options?.allowedTools === undefined || options.allowedTools.includes(ToolNames.Monitor)) &&
+		evaluateSkillToolSurface(options?.pendingSkillPolicy, ToolNames.Monitor) === null;
 	requests = requests.map(({ mainGrantRoute: _route, ...request }) => ({
 		...request,
 		// No route makes resolveDispatchPermit apply unavailable-responder deny
@@ -655,6 +655,7 @@ export async function runDispatchTool(
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
+		...(!snapshot.detach ? { stop: () => background.stop?.() } : {}),
 	});
 	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
@@ -757,6 +758,10 @@ export async function runDispatchTool(
 					base: requests[0],
 					council,
 					timeoutMs,
+					deadlineAt,
+					turnId: options?.turnId,
+					turnConstraints: options?.turnConstraints,
+					hostRun: options?.hostRun,
 					signal: options?.signal,
 					clipTelemetry,
 					sessionId,
@@ -812,11 +817,15 @@ export async function runDispatchTool(
 				requests,
 				mode,
 				sessionId,
+				turnId: options?.turnId,
+				deadlineAt,
 				reservationOwnerId,
 				timeoutMs: effectiveTimeoutMs,
 				writers: snapshot.writers,
 				envelope: snapshot.envelope,
 				select: snapshot.select,
+				turnConstraints: options?.turnConstraints,
+				hostRun: options?.hostRun,
 				onUpdate: options?.onUpdate,
 			} as const;
 			if (snapshot.detach) {
@@ -829,7 +838,6 @@ export async function runDispatchTool(
 			} = await runForegroundPlan({
 				...plan,
 				background,
-				deadlineAt,
 				signal: options?.signal,
 				explicitPreserve: args.apply === "preserve",
 				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,

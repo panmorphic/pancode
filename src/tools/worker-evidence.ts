@@ -148,7 +148,7 @@ export function runAnswerBudgetBytes(run: FinishedRun): number {
 
 /** Where the rest of a cut answer is read. */
 export function fullAnswerPointer(runId: string): string {
-	return `monitor(mode="answer", run_id=${JSON.stringify(runId)})`;
+	return `monitor(action="answer", target=${JSON.stringify(runId)})`;
 }
 
 /**
@@ -208,7 +208,7 @@ export function compactHelperResultLines(run: FinishedRun, integrity: RunIntegri
 		// The run's own work counters: without them a helper result hides `mutations:no` on an edit task (FX-4).
 		...activityLabels(run, finishedRunTrustStatus(run, integrity)).map((label) => `  ${label}`),
 		...taskWorktreeLines(run),
-		`  Run record available on demand: monitor(mode="record", run_id=${JSON.stringify(run.runId)}).`,
+		`  Run record available on demand: monitor(action="record", target=${JSON.stringify(run.runId)}).`,
 		...skillLoadLabels(run).map((label) => `  ${label}`),
 	];
 }

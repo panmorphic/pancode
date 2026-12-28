@@ -32,11 +32,11 @@ skills:
   - name: context-handoff
     path: context/context-handoff
     version: 0.6.3
-    sha256: db565da06d635fc3c3c6472d3056a354478181356021a79532d15dfe11c4dc70
+    sha256: 0febf52dd320bf0940e2df804d2c49169e443b30eea72791f47117db81fe26a5
   - name: context-prime
     path: context/context-prime
     version: 0.5.3
-    sha256: c5dd0ac69d22e2794e098ea5ac06b502540b12513bb21de0c11bce3ae6f912e5
+    sha256: cd66323a7f7515d8017b7ba8cff8a9f4746e7b6406c98d499a22a177a74c57cb
   - name: socratic-tutor
     path: context/socratic-tutor
     version: 0.1.2

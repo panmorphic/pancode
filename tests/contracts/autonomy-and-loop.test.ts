@@ -1568,7 +1568,7 @@ describe("loop guard scenarios", () => {
 	/** An unchanged peer board or run status, read `waitMs` after the previous read. */
 	const shared = (tool: "ledger" | "monitor" | "bash", waitMs: number): GuardCall => ({
 		tool,
-		args: tool === "ledger" ? { action: "read" } : tool === "monitor" ? { run_id: "run-1" } : { command: "ls .board" },
+		args: tool === "ledger" ? { action: "read" } : tool === "monitor" ? { target: "run-1" } : { command: "ls .board" },
 		waitMs,
 		result: { output: "board as of sequence 4 (open; delivered snapshot)" },
 	});

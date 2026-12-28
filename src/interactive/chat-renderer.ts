@@ -43,7 +43,7 @@ import {
 	isHandoffSeedData,
 } from "../domains/session/handoff.js";
 import { stripInjectedPreamble } from "../domains/session/listing-scan.js";
-import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
+import { activePath } from "../domains/session/tree/active-path.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import type { AgentMessage } from "../engine/types.js";
 import { hasStructuredToolCall, toolResultSummary } from "../session-control/chat-loop/messages.js";
@@ -663,10 +663,12 @@ function replayEntries(
 	const runTurns = new Map<string, string>();
 	let userStartedAt: number | undefined;
 	let userTurnId: string | undefined;
-	const activeEntries = filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
-	for (const entry of activeEntries) {
+	const activeEntries = activePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
+	const activeUserIndex = new Map<string, number>();
+	for (const [index, entry] of activeEntries.entries()) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
+			activeUserIndex.set(entry.turnId, index);
 			const queued = payloadObject(entry.payload)?.queued;
 			if (userTurnId === undefined || (queued !== "steer" && queued !== "follow-up")) {
 				const at = Date.parse(entry.timestamp);
@@ -715,15 +717,13 @@ function replayEntries(
 	const placedAssignments = new Set<string>();
 	// A settled run's duration and operator wait as the live clocks measured them, which ledger rows only approximate.
 	const turnTimings = recordedTurnTimings(selected);
-	// Persisted turn seals from `turnOutcome` custom entries, keyed by turnId, so doubts stand on replay too.
 	const turnDoubts = new Map<string, string>();
 	for (const entry of selected) {
 		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
 		const data = payloadObject(entry.data);
-		const seal = payloadObject(data?.seal);
-		if (typeof data?.turnId === "string" && typeof seal?.doubt === "string" && seal.doubt.length > 0) {
-			turnDoubts.set(data.turnId, seal.doubt);
-		}
+		const doubts = payloadObject(data?.turnEnd)?.doubts;
+		if (typeof data?.turnId === "string" && Array.isArray(doubts) && doubts.length)
+			turnDoubts.set(data.turnId, `Doubt: ${doubts.join("; ")}`);
 	}
 	// A run's settle waits for the next operator row or the end of the replay.
 	let pendingSettle: (() => void) | null = null;
@@ -873,7 +873,7 @@ function replayEntries(
 						}
 					}
 					if (!inRunQueued) {
-						const away = readAwaySummary(activeEntries, entry.turnId);
+						const away = readAwaySummary(activeEntries, entry.turnId, activeUserIndex.get(entry.turnId));
 						if (away !== null) chatPanel.appendReplayBlock((width) => renderAwayBlock(away, width));
 					}
 					break;

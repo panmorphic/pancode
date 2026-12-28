@@ -1,14 +1,31 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { telemetryRunDirectory } from "../../core/telemetry/paths.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import type { Playbook } from "../agents/playbook.js";
-import { type ExecutionPlan, executionPlanAncestors, executionPlanIdentityHash } from "./execution-plan.js";
+import { configuredWorktreeRoot } from "./boot-recovery.js";
+import {
+	compileExecutionPlan,
+	type ExecutionPlan,
+	type ExecutionPlanStepInput,
+	executionPlanAncestors,
+	executionPlanIdentityHash,
+} from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
-import { liveFleetRoot } from "./fleet-root-record.js";
+import { liveFleetRoot, writeFleetRootRecord } from "./fleet-root-record.js";
+import { journalStepVerdict } from "./fleet-run/settle.js";
 import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
-import type { FleetRunRecord } from "./state.js";
+import { sealGoneFleetRootJournal } from "./ledger-recovery.js";
+import { openFleetRootTelemetry } from "./run-telemetry.js";
+import type { DispatchPlanState, FleetRunRecord } from "./state.js";
+import * as store from "./state.js";
+import { gitCheckoutRoot } from "./worktree/task-worktree.js";
+import { listPreservedTaskWorktrees } from "./worktree/task-worktree-claims.js";
 import { stepStart } from "./worktree/task-worktree-step.js";
+import { allowedWorktreeParents } from "./worktree/worktree-root.js";
 
 interface FleetResumeStepDiff {
 	index: number;
@@ -141,7 +158,12 @@ function standingResults(record: FleetRunRecord, plan: ExecutionPlan): Map<strin
 	const back = record.steps.findIndex(({ stepId }) => restarted.includes(stepId));
 	if (back >= 0) for (const { stepId } of record.steps.slice(back)) standing.delete(stepId);
 	for (const { id, loop } of plan.steps)
-		if (loop?.role !== "check" && standing.get(id)?.succeeded === false) standing.delete(id);
+		if (
+			loop?.role !== "check" &&
+			!(plan.topology === "council" && plan.onFailure === "continue") &&
+			standing.get(id)?.succeeded === false
+		)
+			standing.delete(id);
 	return standing;
 }
 
@@ -193,4 +215,104 @@ export function planFleetResume(
 	}
 	const taken = takenOverSteps(plan, standingResults(record, plan), options?.verifySealed === true ? record.id : null);
 	return { ok: true, replayed: new Map([...taken].map(([id, { result }]) => [id, result])) };
+}
+
+export interface ResumableDispatchPlan {
+	record: FleetRunRecord & { dispatch: DispatchPlanState };
+	plan: ExecutionPlan;
+	replayed: ReadonlyMap<string, ExecutionStepResult>;
+	summary: string;
+}
+
+export function openDispatchPlan(
+	plan: ExecutionPlan,
+	cwd: string,
+	dispatch: DispatchPlanState,
+	resume?: ResumableDispatchPlan,
+) {
+	if (plan.steps.length < 2) return null;
+	const id = `fleet-${randomBytes(6).toString("hex")}`;
+	const resumedFrom = resume?.record.id ?? null;
+	const record: FleetRunRecord = {
+		version: 1,
+		id,
+		cwd,
+		fleet: plan.rootTask,
+		planHash: plan.hash,
+		planIdentityHash: executionPlanIdentityHash(plan),
+		stepIds: plan.steps.map((s) => s.id),
+		planSteps: [...plan.steps],
+		vars: {},
+		startedAt: new Date().toISOString(),
+		endedAt: null,
+		resumedFrom,
+		steps: [...(resume?.replayed ?? [])].map(([stepId, result]) => ({ stepId, result })),
+		dispatch,
+	};
+	writeFleetRootRecord({ rootId: id, playbook: plan.rootTask, cwd, session: dispatch.sessionId });
+	const telemetry = openFleetRootTelemetry(id, dispatch.sessionId, telemetryRunDirectory(pancodeStateDir(), id));
+	return {
+		root: { id, resumedFrom },
+		ready: telemetry.then(async (writer) => {
+			// A second crash must leave either the old root or a new one with all its verdicts.
+			for (const { stepId, result } of record.steps) await journalStepVerdict(writer, stepId, result);
+			store.publishDispatchPlan(record);
+		}),
+		save(collective: DispatchPlanState["collective"] | null) {
+			if (collective) dispatch.collective = collective;
+			store.writeFleetRun(record);
+		},
+		settle: async (stepId: string, result: ExecutionStepResult) => {
+			await journalStepVerdict(await telemetry, stepId, result);
+			record.steps.push({ stepId, result });
+			store.writeFleetRun(record);
+		},
+		close: async (keep: boolean) => {
+			await (await telemetry).close();
+			if (!keep) store.deleteDispatchPlan(id);
+		},
+	};
+}
+
+export async function findResumablePlans(sessionId: string | null, cwd: string) {
+	const all = store.listFleetRuns().filter((r): r is ResumableDispatchPlan["record"] => !!r.dispatch);
+	const superseded = new Set(all.flatMap((r) => (r.resumedFrom ? [r.resumedFrom] : [])));
+	const out: ResumableDispatchPlan[] = [];
+	for (const record of all) {
+		const d = record.dispatch;
+		if (d.sessionId !== sessionId || superseded.has(record.id) || record.endedAt !== null || liveFleetRoot(record.id))
+			continue;
+		await sealGoneFleetRootJournal(record.id);
+		const plan = compileExecutionPlan({
+			topology: d.mode,
+			rootTask: record.fleet,
+			steps: record.planSteps as ExecutionPlanStepInput[],
+			maxWorkers: d.maxWorkers,
+			...(d.writers ? { writers: d.writers } : {}),
+			...((d.mode === "sequential" || d.mode === "pipeline") && record.planSteps.length > 1 ? { edgePolicy: d.mode } : {}),
+			onFailure: d.mode === "parallel" || d.mode === "council" ? "continue" : "stop",
+		});
+		const planned = planFleetResume(record, plan, { name: record.fleet }, {}, cwd, { verifySealed: true });
+		if (!planned.ok || planned.replayed.size >= plan.steps.length) continue;
+		if (
+			record.steps.some(
+				({ stepId, result }) =>
+					(result.succeeded || (plan.topology === "council" && plan.onFailure === "continue")) &&
+					!planned.replayed.has(stepId),
+			)
+		)
+			throw new Error(`Cannot verify completed steps of ${record.id}; refusing to repeat them.`);
+		const root = gitCheckoutRoot(record.cwd);
+		const wt = root ? listPreservedTaskWorktrees(root, allowedWorktreeParents(configuredWorktreeRoot(root), root)) : [];
+		const kept = new Map(wt.filter((e) => !e.stale).map((e) => [e.runId, e]));
+		const detail = plan.steps.map((s) => {
+			const runId = d.started[s.id];
+			const st = planned.replayed.has(s.id) ? "done" : runId ? "broken off" : "waiting";
+			const k = st === "broken off" && runId ? kept.get(runId) : undefined;
+			return `${s.id} (${s.kind === "agent" ? s.agentId : s.commandId}): ${st}${k ? ` [kept ${k.branch} at ${k.path}]` : ""}`;
+		});
+		const summary = `${record.fleet} (${record.id}) — ${detail.join(", ")}`;
+		out.push({ record, plan, replayed: planned.replayed, summary });
+	}
+	return out;
 }

@@ -6,7 +6,7 @@ import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.
 /**
  * How a worker permission request routed to the main agent reads in dispatch
  * and monitor output (Phase D): what it asks, who may decide, and the exact
- * steer call that answers it. Only the bounded preview appears here.
+ * monitor call that answers it. Only the bounded preview appears here.
  */
 export function grantRequestLines(view: WorkerGrantView): string[] {
 	const remainingMs = Date.parse(view.deadlineAt) - Date.now();
@@ -19,7 +19,7 @@ export function grantRequestLines(view: WorkerGrantView): string[] {
 					? "with the operator at your request; you may still deny"
 					: "you may decide"
 			: "operator authority: only the operator can approve; you may deny";
-	const decide = `Decide with steer(run_id="${view.runId}", action="approve" or "deny", request_id="${view.requestId}")`;
+	const decide = `Decide with monitor(action="approve" or "deny", target="${view.runId}", request_id="${view.requestId}")`;
 	const effect =
 		view.tool === WRITE_ROOTS_GRANT_TOOL
 			? "approving continues this assignment as a new attempt with the wider write roots, and denying settles it as not done"

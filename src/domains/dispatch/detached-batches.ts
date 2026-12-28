@@ -79,6 +79,7 @@ export interface DetachedBatchRecord {
 	 * can happen in a later process, which reads the board from here; the collective itself closes when its runs settle.
 	 */
 	board?: LedgerBoardRef;
+	pendingTasks?: number;
 }
 
 export interface RegisterDetachedBatchInput {
@@ -147,7 +148,12 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 	if (detached === undefined) return null;
 	const collectedBy =
 		view.collectedBy !== undefined && view.collectedBy !== SESSIONLESS_COLLECTOR ? view.collectedBy : undefined;
+	const pendingTasks =
+		view.close === undefined
+			? view.tasks.filter((t) => ["pending", "ready", "assigned", "running"].includes(t.state)).length
+			: 0;
 	return {
+		...(pendingTasks > 0 ? { pendingTasks } : {}),
 		id: detached.batchId ?? collectiveBatchId(ledgerId, view.id),
 		runs: projectRuns(view),
 		sessionId: detached.session ?? null,

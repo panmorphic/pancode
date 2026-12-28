@@ -47,7 +47,6 @@ import {
 	previewActionRows,
 	resolveRow,
 	rowObject,
-	type StatusMeta,
 	settledLeadMark,
 	settledStatus,
 } from "./tool-subline.js";
@@ -209,14 +208,7 @@ export function renderChainExecution(
 ): string[] {
 	const status = settledStatus(finished);
 	const errorTone = status === "error";
-	const statusMeta: StatusMeta = {
-		durationMs: finished.durationMs,
-		parkedMs: finished.parkedMs,
-		hookMs: finished.hookMs,
-		outcome: finished.outcome,
-		blockReason: finished.blockReason,
-	};
-	const out = [...cardHead(headerLine(finished, status, statusMeta, width), "", width)];
+	const out = [...cardHead(headerLine(finished, status, width), "", width)];
 	out.push(...approvalReceiptRows(finished, width, errorTone));
 	out.push(...chainStepRows(finished, width, errorTone));
 	const steps = settledChainSteps(finished);

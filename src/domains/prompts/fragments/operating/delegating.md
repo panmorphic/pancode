@@ -15,7 +15,7 @@ debuggers diagnose, reviewers at least as strong as you review or rank. {attende
 worker's files; other repos use that repo as `cwd` (one per task).
 
 Copy exact operator assignments verbatim. Put verified facts in `briefing` and suspicions as questions, never
-findings. Pin one-off targets on the call, not routing settings. {monitor} When you have other independent work, use `detach: true`, keep working, then wait via `monitor` (`mode="collect"`, `batch_id`) before integrating, never sleep or poll. {steer} Correct a stray worker with `steer`.
+findings. Pin one-off targets on the call, not routing settings. {monitor} When you have other independent work, use `detach: true`, keep working, then collect, guide or cancel via `monitor` (`action`, `target`) before integrating, never sleep or poll.
 
 Only run records show what workers did or posted. Within scope, verify consequential claims with checks or diff;
 resolve missing evidence without repeating exploration. Failed runs give leads, not proof (verify key spots; never resend reworded). Report

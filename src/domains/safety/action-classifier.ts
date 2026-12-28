@@ -3,7 +3,7 @@
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
-import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
+import { BUILTIN_TOOLS, builtinActionPolicy } from "../../core/builtin-tools.js";
 import { expandHome } from "../../core/expand-home.js";
 import {
 	canonicalizeExistingPath,
@@ -166,8 +166,8 @@ function harnessReadRoots(): string[] {
 	}
 }
 
-/** The classifier's tag on a steer cancel: a control action the read-only gate admits. */
-export const STEER_CANCEL_REASON = "steer:cancel-run";
+/** The classifier's tag on a read-only-admitted cancel control action (`monitor` / `graph`). */
+export const CONTROL_CANCEL_REASON = "control:cancel";
 
 function baseClassify(tool: string): ActionClass | null {
 	if (Object.hasOwn(BUILTIN_TOOLS, tool)) return BUILTIN_TOOLS[tool as BuiltinToolName].actionClass;
@@ -1279,13 +1279,9 @@ function classifyCall(rawCall: ClassifierCall, memo: PathWalkMemo | undefined): 
 	const call = normalizeCallPaths(rawCall);
 	if (call.tool === ToolNames.Store) return classifyStore(call.args);
 	if (call.tool === ToolNames.Scratchpad) return classifyScratchpad(call.args);
-	// Cancelling a run stops a worker and changes no file, so the read-only gate
-	// admits it (CLI-P38); the steer tool still refuses a run this session did
-	// not dispatch. The class stays dispatch, and guide, approve and deny carry
-	// no tag: a message or a grant hands work to the worker.
-	if (call.tool === ToolNames.Steer && call.args?.action === "cancel") {
-		return { actionClass: "dispatch", reasons: [STEER_CANCEL_REASON] };
-	}
+	const policy = builtinActionPolicy(call.tool, call.args);
+	if (policy)
+		return { actionClass: policy.actionClass, reasons: policy.readOnlyAdmitted ? [CONTROL_CANCEL_REASON] : [] };
 	if (
 		call.tool === ToolNames.Agents &&
 		(call.args?.action === "list" ||

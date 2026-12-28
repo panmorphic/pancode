@@ -662,7 +662,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				const finalResult = sizing.strictFit ? recordResolvedResultSizing(noted, sizing) : noted;
 				// Carry trusted host fact records onto the final returned result object without touching serialized fields.
 				carryBackgroundShellRecords(result, finalResult);
-				if (settledFact !== undefined) recordDelegatedCallFact(finalResult, settledFact);
+				recordDelegatedCallFact(finalResult, settledFact);
 				if (preExec !== undefined) markPreExecutionSettlement(finalResult, preExec);
 				if (mixedMedia?.withheld === true) recordMixedMediaWithheld(finalResult);
 				const omittedImages = omittedImagesOf(shaped) ?? omittedBeforeShape;
@@ -709,7 +709,7 @@ export function createRegistryRun(reg: RegistryScope) {
 						? withApprovalNote(shapedError, approvalNoteInput)
 						: shapedError;
 				const finalError = errorSizing.strictFit ? recordResolvedResultSizing(notedError, errorSizing) : notedError;
-				if (errorFact !== undefined) recordDelegatedCallFact(finalError, errorFact);
+				recordDelegatedCallFact(finalError, errorFact);
 				return withStart({
 					kind: "ok",
 					result: finalError,

@@ -99,7 +99,6 @@ import {
 	renderToolSubline,
 	resolvedPairs,
 	resolveRow,
-	type StatusMeta,
 	settledStatus,
 	UNATTENDED_REFUSAL,
 } from "./tool-subline.js";
@@ -139,16 +138,9 @@ export function renderToolExecution(
 	if (isChainCall(finished)) return renderChainExecution(finished, width, opts);
 	const status = settledStatus(finished);
 	const errorTone = status === "error";
-	const statusMeta: StatusMeta = {
-		durationMs: finished.durationMs,
-		parkedMs: finished.parkedMs,
-		hookMs: finished.hookMs,
-		outcome: finished.outcome,
-		blockReason: finished.blockReason,
-	};
 	const row = resolveRow(finished);
 	const out: string[] = [];
-	out.push(...cardHead(headerLine(finished, status, statusMeta, width), "", width));
+	out.push(...cardHead(headerLine(finished, status, width), "", width));
 	out.push(...approvalReceiptRows(finished, width, errorTone));
 
 	// A mutation (or settings preview/apply) produces a structured DiffDocument on
@@ -207,15 +199,8 @@ export function renderToolResultOnly(
 	if (isChainCall(finished)) return renderChainExecution(finished, width, opts);
 	const status = settledStatus(finished);
 	const errorTone = status === "error";
-	const statusMeta: StatusMeta = {
-		durationMs: finished.durationMs,
-		parkedMs: finished.parkedMs,
-		hookMs: finished.hookMs,
-		outcome: finished.outcome,
-		blockReason: finished.blockReason,
-	};
 	const out: string[] = [];
-	out.push(...cardHead(headerLine({ ...finished, args: undefined }, status, statusMeta, width), "", width));
+	out.push(...cardHead(headerLine({ ...finished, args: undefined }, status, width), "", width));
 	out.push(...approvalReceiptRows(finished, width, errorTone));
 	out.push(...renderOutputMeta(finished, width, errorTone));
 	out.push(...renderResultBlock(finished.result, errorTone, width, opts, finished.fact, finished.toolName));
@@ -475,7 +460,7 @@ export function renderToolPreview(
 	// its wait keeps its row, since a state is never tier-gated.
 	if (
 		row.toolName === ToolNames.Monitor &&
-		row.args.mode === "collect" &&
+		row.args.action === "collect" &&
 		policy.runSubRows === 0 &&
 		(finished === undefined || status === "ok")
 	)
@@ -679,7 +664,7 @@ export function renderToolPreview(
 		// The action row already names this run. A short monitor summary can
 		// start with the same id; keep the remainder here and the raw result in
 		// inspection, where it is useful as an exact model-facing record.
-		const runId = row.toolName === "monitor" ? row.args.run_id : undefined;
+		const runId = row.toolName === "monitor" && typeof row.args.target === "string" ? row.args.target : undefined;
 		if (typeof runId === "string" && text.startsWith(`${runId} ${UNICODE_GLYPH.sep} `))
 			text = text.slice(runId.length + 3);
 		if (text.trim().length > 0 && !(command && finished !== undefined && printedNothing(finished))) {

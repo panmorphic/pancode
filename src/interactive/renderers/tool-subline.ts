@@ -160,7 +160,7 @@ const BLOCK_REASON_LIMIT = 72;
 /** What a refused call's object keeps on a narrow row before its reason gives way. */
 const REFUSED_OBJECT_FLOOR = 32;
 
-export interface StatusMeta {
+interface StatusMeta {
 	durationMs?: number | undefined;
 	parkedMs?: number | undefined;
 	hookMs?: number | undefined;
@@ -524,13 +524,13 @@ function attachedTail(tail: string): string {
 	return stripTerminalSequences(tail).startsWith(" ") ? tail : ` ${tail}`;
 }
 
-export function headerLine(
-	call: ToolExecutionStart | ToolExecutionFinished,
-	status: HeaderStatus,
-	meta: StatusMeta,
-	width: number,
-): string {
-	const parts = sublineParts(call, status, meta, width);
+function settledMeta(finished: ToolExecutionFinished, policy?: TierPolicy): StatusMeta {
+	const { durationMs, parkedMs, hookMs, outcome, blockReason } = finished;
+	return { durationMs, parkedMs, hookMs, outcome, blockReason, policy };
+}
+
+export function headerLine(finished: ToolExecutionFinished, status: HeaderStatus, width: number): string {
+	const parts = sublineParts(finished, status, settledMeta(finished), width);
 	return `${parts.lead}${attachedTail(parts.tail)}`;
 }
 
@@ -552,7 +552,7 @@ interface SublineParts {
 }
 
 /** Strip a leading ` · ` separator from styled ledger facts so they sit cleanly on the right rail. */
-function stripLeadingFactSep(facts: string): string {
+export function stripLeadingFactSep(facts: string): string {
 	const separator = ` ${GLYPH.sep} `;
 	const at = facts.indexOf(separator);
 	return at >= 0 && visibleWidth(facts.slice(0, at)) === 0
@@ -778,17 +778,7 @@ export function previewActionRows(
 ): string[] {
 	if ("result" in call && skillRefusalOf(call) !== null) return renderToolSubline(call, width, policy);
 	const status = sublineStatus(call);
-	const meta: StatusMeta =
-		"result" in call
-			? {
-					durationMs: call.durationMs,
-					parkedMs: call.parkedMs,
-					hookMs: call.hookMs,
-					outcome: call.outcome,
-					blockReason: call.blockReason,
-					policy,
-				}
-			: { elapsedMs: call.elapsedMs, live, policy };
+	const meta = "result" in call ? settledMeta(call, policy) : { elapsedMs: call.elapsedMs, live, policy };
 	let parts = sublineParts(call, status, meta, width);
 	const tryRightAligned = (candidate: SublineParts): string | null => {
 		if (!("result" in call) || candidate.head === undefined) return null;
@@ -846,17 +836,7 @@ export function renderToolSubline(
 ): string[] {
 	const call = presentedCall(wire);
 	const status = sublineStatus(call);
-	const meta: StatusMeta =
-		"result" in call
-			? {
-					durationMs: call.durationMs,
-					parkedMs: call.parkedMs,
-					hookMs: call.hookMs,
-					outcome: call.outcome,
-					blockReason: call.blockReason,
-					policy,
-				}
-			: { elapsedMs: call.elapsedMs, policy };
+	const meta = "result" in call ? settledMeta(call, policy) : { elapsedMs: call.elapsedMs, policy };
 	// A failed call always shows its bounded body, which carries the diagnosis;
 	// the row states the outcome once and never excerpts the body onto itself.
 	const parts = sublineParts(call, status, meta, width);

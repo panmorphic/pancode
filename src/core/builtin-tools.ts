@@ -15,13 +15,74 @@ type ToolHost =
 	| "orchestrator"
 	| "attach";
 
+export interface BuiltinActionPolicy {
+	actionClass: BuiltinToolRow["actionClass"];
+	executionMode: BuiltinToolRow["executionMode"];
+	readOnlyAdmitted?: true;
+	mutates?: false;
+}
+
+type BuiltinActionEntry = BuiltinActionPolicy | ((args: Record<string, unknown>) => BuiltinActionPolicy);
+
 interface BuiltinToolRow {
 	plane: ToolPlane;
 	actionClass: "read" | "write" | "execute" | "dispatch";
 	executionMode: "sequential" | "parallel";
 	placement: "direct" | "gateway";
 	host: ToolHost;
+	actions?: Readonly<Record<string, BuiltinActionEntry>>;
 }
+
+const READ_P: BuiltinActionPolicy = { actionClass: "read", executionMode: "parallel" };
+const READ_S: BuiltinActionPolicy = { actionClass: "read", executionMode: "sequential" };
+const DISPATCH_S: BuiltinActionPolicy = { actionClass: "dispatch", executionMode: "sequential" };
+const EXECUTE_S: BuiltinActionPolicy = { actionClass: "execute", executionMode: "sequential" };
+const CANCEL_RUN_S: BuiltinActionPolicy = {
+	actionClass: "dispatch",
+	executionMode: "sequential",
+	readOnlyAdmitted: true,
+	mutates: false,
+};
+
+export function monitorTargetKind(raw: unknown) {
+	if (typeof raw !== "string" || !raw.trim()) return null;
+	const target = raw.trim();
+	if (target.startsWith("sh-")) return "shell";
+	if (target.startsWith("job-")) return "job";
+	if (target === "creator" || target.startsWith("session:") || target.startsWith("task:")) return "peer";
+	return "dispatch";
+}
+
+function monitorReadPolicy(args: Record<string, unknown>): BuiltinActionPolicy {
+	return monitorTargetKind(args.target) === "peer" ? READ_S : READ_P;
+}
+
+function monitorCancelPolicy(args: Record<string, unknown>): BuiltinActionPolicy {
+	const kind = monitorTargetKind(args.target);
+	return kind === "shell" ? EXECUTE_S : kind === "dispatch" ? CANCEL_RUN_S : DISPATCH_S;
+}
+
+export const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionEntry>> = {
+	list: READ_P,
+	status: monitorReadPolicy,
+	peek: READ_P,
+	record: READ_P,
+	answer: READ_P,
+	tools: READ_P,
+	wait: monitorReadPolicy,
+	collect: monitorReadPolicy,
+	guide: DISPATCH_S,
+	cancel: monitorCancelPolicy,
+	approve: DISPATCH_S,
+	deny: DISPATCH_S,
+};
+export const GRAPH_ACTION_POLICY: Readonly<Record<string, BuiltinActionEntry>> = {
+	revise: DISPATCH_S,
+	rewire: DISPATCH_S,
+	cancel: (args) => (args.revise !== undefined || args.rewire !== undefined ? DISPATCH_S : CANCEL_RUN_S),
+	admit_proposal: DISPATCH_S,
+	refuse_proposal: DISPATCH_S,
+};
 
 const row = (
 	plane: ToolPlane,
@@ -29,7 +90,8 @@ const row = (
 	executionMode: BuiltinToolRow["executionMode"],
 	placement: BuiltinToolRow["placement"],
 	host: ToolHost,
-): BuiltinToolRow => ({ plane, actionClass, executionMode, placement, host });
+	actions?: Readonly<Record<string, BuiltinActionEntry>>,
+): BuiltinToolRow => ({ plane, actionClass, executionMode, placement, host, ...(actions ? { actions } : {}) });
 
 /**
  * Single policy table for every built-in tool: plane, base action class,
@@ -77,9 +139,8 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	[ToolNames.Dispatch]: row("orchestrate", "dispatch", "sequential", "direct", "dispatch"),
 	// Only an attended parent host supplies the job controller (#411).
 	[ToolNames.Job]: row("orchestrate", "dispatch", "sequential", "gateway", "orchestrator"),
-	// Never mutates a run, so it stays read class and parallel.
-	[ToolNames.Monitor]: row("orchestrate", "read", "parallel", "direct", "dispatch"),
-	[ToolNames.Steer]: row("orchestrate", "dispatch", "sequential", "direct", "dispatch"),
+	[ToolNames.Monitor]: row("orchestrate", "read", "parallel", "direct", "dispatch", MONITOR_ACTION_POLICY),
+	[ToolNames.Graph]: row("orchestrate", "dispatch", "sequential", "gateway", "dispatch", GRAPH_ACTION_POLICY),
 	// Mutates only PanCode-owned session-ledger and project-local .pancode runtime state, never source-workspace files,
 	// so it stays read class and ungated; sequential so two board mutations in one batch never interleave.
 	[ToolNames.Tasks]: row("orchestrate", "read", "sequential", "direct", "every"),
@@ -91,7 +152,7 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	[ToolNames.Terminal]: row("orchestrate", "read", "sequential", "direct", "orchestrator"),
 	// Rearranges PanTerm tabs and panes behind the gateway with the same ownership asks as terminal; sequential avoids racing layout state.
 	[ToolNames.Arrange]: row("orchestrate", "read", "sequential", "gateway", "orchestrator"),
-	// Hands mail and tasks to owned sessions and workers like steer; sequential so two sends arrive in order.
+	// Sequential so two sends arrive in order.
 	[ToolNames.Agents]: row("orchestrate", "dispatch", "sequential", "gateway", "orchestrator"),
 	// Declares how the turn ended in the ledger; only the orchestrator declares completion here.
 	[ToolNames.Finish]: row("orchestrate", "read", "sequential", "direct", "orchestrator"),
@@ -119,3 +180,15 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	// Sequential so two calls that park for approval or run sequential capabilities never interleave.
 	[ToolNames.Gateway]: row("gateway", "read", "sequential", "direct", "every"),
 };
+
+export function builtinActionPolicy(tool: string, args?: unknown): BuiltinActionPolicy | null {
+	if (!Object.hasOwn(BUILTIN_TOOLS, tool)) return null;
+	const { actions } = BUILTIN_TOOLS[tool as BuiltinToolName];
+	if (!actions) return null;
+	const rec = (args ?? {}) as Record<string, unknown>;
+	if (rec.mode !== undefined || rec.$from !== undefined) return DISPATCH_S;
+	const action = rec.action === undefined && tool === ToolNames.Monitor ? "status" : rec.action;
+	if (typeof action !== "string" || !Object.hasOwn(actions, action)) return DISPATCH_S;
+	const entry = actions[action];
+	return typeof entry === "function" ? entry(rec) : (entry ?? DISPATCH_S);
+}

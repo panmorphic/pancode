@@ -41,6 +41,7 @@ import { turnAuthoredChecks } from "../core/call-fact.js";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
+import { isRecord } from "../core/type-guards.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
@@ -651,40 +652,42 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		}
 		if (deps.headless || turnInFlight) return;
 		const api = deps.api();
-		if (api.submitMachineTurn === undefined || api.machineTurnAvailable?.() !== true) return;
+		if (!api.submitMachineTurn || api.machineTurnAvailable?.() !== true) return;
 		const batch = pending;
 		pending = [];
-		const tasks = batch.flatMap((delivery) => (delivery.task === undefined ? [] : [delivery.task]));
+		const tasks = batch.flatMap((d) => (d.task === undefined ? [] : [d.task]));
 		const origin = batch.length === 1 ? (batch[0] as MailDelivery).origin : `${batch.length} agent mails`;
 		const owner = current.sessionId;
 		const controller = new AbortController();
 		turnStop = controller;
 		turnInFlight = true;
 		for (const task of tasks) inTurn.add(task);
-		// A refused turn stays refused while YOLO is paused or the projection is deferred; the 1 s reconcile retries it
-		// instead of an immediate re-pump that would spin.
 		let refused = false;
 		let expiredBeforeStart = false;
-		void api
-			.submitMachineTurn({
-				jobId: "mail",
-				executionId: randomUUID(),
-				text: batch.map((delivery) => delivery.text).join("\n\n"),
-				// The rendered mail quotes the sender's session name, which the titler would take for this session's.
-				titleText: batch.flatMap((delivery) => delivery.subject ?? []).join("\n"),
-				origin,
-				sessionId: owner,
-				signal: controller.signal,
-				isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
-				onStarting: () => {
-					if (tasks.some((task) => !current.taskOpen(task))) {
-						expiredBeforeStart = true;
-						return false;
-					}
-					for (const task of tasks) current.claimed(task);
-					return true;
-				},
-			})
+		const body = batch.map((d) => d.text).join("\n\n");
+		const displayLine = batch.map((d) => d.label ?? d.origin).join(" · ");
+		const titleText = batch.flatMap((d) => d.subject ?? []).join("\n");
+		const common = {
+			jobId: "mail",
+			executionId: randomUUID(),
+			origin,
+			titleText,
+			sessionId: owner,
+			signal: controller.signal,
+			isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
+			onStarting: () => {
+				if (tasks.some((task) => !current.taskOpen(task))) {
+					expiredBeforeStart = true;
+					return false;
+				}
+				for (const task of tasks) current.claimed(task);
+				return true;
+			},
+		};
+		const admitted = api.wakeQueue
+			? api.wakeQueue.enqueue({ ...common, kind: "mail", label: origin, result: body, displayLine })
+			: api.submitMachineTurn({ ...common, text: body, display: { text: displayLine, note: origin } });
+		void admitted
 			.then(
 				(result) => {
 					if (result.status === "refused") {
@@ -692,12 +695,21 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						if (host === current) pending = [...batch, ...pending];
 						return;
 					}
-					const outcome = result.status === "succeeded" ? "done" : "failed";
-					const note =
-						result.status === "succeeded"
-							? "the turn that carried it ended without a status report"
-							: `the turn that carried it ${result.status}${result.reason === undefined ? "" : `: ${result.reason}`}`;
-					for (const task of tasks) settle(current, task, outcome, note.slice(0, 2000));
+					if (host !== current || !tasks.length) return;
+					let note = `turn ${result.status}${result.reason ? `: ${result.reason}` : ""}`.slice(0, 2000);
+					// A successor may already have settled. Only cite the turn that took this mail.
+					if (result.turnId) {
+						const entries = deps.readEntries();
+						for (let i = entries.length - 1; i >= 0; i--) {
+							const entry = entries[i];
+							if (!isRecord(entry) || entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
+							if (!isRecord(entry.data) || entry.data.turnId !== result.turnId) continue;
+							const end = entry.data.turnEnd;
+							if (isRecord(end) && typeof end.id === "string") note = `turn_end=${end.id}`;
+							break;
+						}
+					}
+					for (const task of tasks) settle(current, task, result.status === "succeeded" ? "done" : "failed", note);
 				},
 				() => {
 					refused = true;

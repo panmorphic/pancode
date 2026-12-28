@@ -291,7 +291,7 @@ const SKILL_COORDINATION_TOOLS = [
 	"decide",
 	"terminal",
 	"arrange",
-	"steer",
+	"graph",
 	"ledger",
 ];
 
