@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import type { CallFactProducer } from "../../core/call-fact.js";
 import { commandTokenIndex } from "../../core/command-token.js";
 import { scanShellLike, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { asRecord, capabilityEntries, stringFromFirst, successfulToolResultId, turnIdOf } from "./finish-entries.js";
+import { createCallFactProducer } from "./call-fact-producer.js";
+import { asRecord, capabilityEntries, passedFactResultId, stringFromFirst, turnIdOf } from "./finish-entries.js";
 import { bashExecutionMutationPaths, mutatingToolCall } from "./finish-mutations.js";
 import { runScriptCommand } from "./run-script-command.js";
 
@@ -38,8 +40,13 @@ export function changedFilesRunAfterEdit(
 	const markRun = (paths: ReadonlyArray<string>, index: number, command: string) => {
 		for (const path of paths) lastRun.set(resolve(root, path), { index, command });
 	};
+	let operatorProducer: CallFactProducer | undefined;
+	const lazyProducer = () => {
+		operatorProducer ??= createCallFactProducer({ cwd: root });
+		return operatorProducer;
+	};
 	for (const [index, entry] of capabilityEntries(window).entries()) {
-		const bashMutation = bashExecutionMutationPaths(entry);
+		const bashMutation = bashExecutionMutationPaths(entry, lazyProducer);
 		if (bashMutation !== null) {
 			const record = asRecord(entry);
 			const command = String(record?.command);
@@ -68,7 +75,7 @@ export function changedFilesRunAfterEdit(
 			}
 			continue;
 		}
-		const resultId = successfulToolResultId(entry);
+		const resultId = passedFactResultId(entry);
 		if (resultId === null) continue;
 		markEdit(edits.get(resultId) ?? [], index);
 		const run = runs.get(resultId);

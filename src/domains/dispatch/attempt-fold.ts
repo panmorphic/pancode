@@ -342,16 +342,13 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			}
 		}
 		if (isRecord(event)) {
-			const finishEntry = appendDispatchFinishContractEntry(
-				finishContractEntries,
-				event,
-				acceptsOutcomeCodeEvents ? takeEndedCallFact(pendingCallFacts, event) : undefined,
-			);
+			const endedFact = acceptsOutcomeCodeEvents ? takeEndedCallFact(pendingCallFacts, event) : undefined;
+			const finishEntry = appendDispatchFinishContractEntry(finishContractEntries, event, endedFact);
 			if (finishEntry !== null) {
 				attempt.finishContractAssistantText = finishEntry.assistantText;
 				attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
 			}
-			recordWorkerRunEffect(runEffects, event, attempt.spec.helperResult === true);
+			recordWorkerRunEffect(runEffects, event, attempt.spec.helperResult === true, endedFact);
 			recordWorkerVerifyCall(verifyCalls, event);
 			if (
 				event.type === "tool_execution_end" &&

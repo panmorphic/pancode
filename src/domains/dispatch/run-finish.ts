@@ -5,6 +5,8 @@
  * the finish-contract verdict and its audit, and the task worktree receipt (unapplied snapshot, applied
  * cleanup and merge notice). Lifted from createDispatchBundle; the bundle passes its context and safety.
  */
+import { resolve } from "node:path";
+import { CALL_FACT_VERSION, nextRevisionFromCallFacts } from "../../core/call-fact.js";
 import type { DomainContext } from "../../core/domain-loader.js";
 import type { DispatchCompletedPayload } from "../../core/telemetry/live-events.js";
 import { rawDurationMs } from "../../core/timers.js";
@@ -174,13 +176,16 @@ function entriesWithHostRemovals(
 	entries: ReadonlyArray<unknown>,
 	assistantTurnId: string | null,
 	hostRemovedPaths: ReadonlyArray<string> | undefined,
+	cwd: string,
 ): ReadonlyArray<unknown> {
 	if (hostRemovedPaths === undefined || hostRemovedPaths.length === 0) return entries;
 	const synthetic: unknown[] = [];
+	let rev = nextRevisionFromCallFacts(entries);
 	for (let index = 0; index < hostRemovedPaths.length; index += 1) {
 		const removedPath = hostRemovedPaths[index];
 		if (removedPath === undefined || removedPath.length === 0) continue;
 		const toolCallId = `host-remove-${index + 1}`;
+		const startRev = rev++;
 		synthetic.push(
 			{
 				kind: "message",
@@ -201,6 +206,14 @@ function entriesWithHostRemovals(
 					toolCallId,
 					isError: false,
 					result: { kind: "ok" },
+					fact: {
+						v: CALL_FACT_VERSION,
+						delivery: "ran",
+						outcome: "passed",
+						revision: startRev,
+						revisionAfter: rev,
+						changes: { kind: "paths", paths: [resolve(cwd, removedPath)] },
+					},
 				},
 			},
 		);
@@ -236,7 +249,7 @@ export function assessDispatchFinishContract(
 	if (input.assistantText.trim().length === 0) return null;
 	const { gitHelpers } = input;
 	const rigor = resolveRigor({ cwd: input.cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
-	const sessionEntries = entriesWithHostRemovals(input.entries, input.assistantTurnId, input.hostRemovedPaths);
+	const sessionEntries = entriesWithHostRemovals(input.entries, input.assistantTurnId, input.hostRemovedPaths, input.cwd);
 	const taskTurnId = taskPromptTurnId(sessionEntries);
 	const rawAssessment = assessFinishContract({
 		sessionEntries,

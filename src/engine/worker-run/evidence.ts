@@ -90,42 +90,6 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 	};
 
 	const onToolEvent = (event: AgentEvent): void => {
-		// Read spans this run actually observed. They ground the terminal result
-		// (a cited line has to fall inside one) and they are handed back verbatim
-		// in a repair round, so re-emitting findings never invites invention.
-		// Effects and grounding come from the capability operations that
-		// settled: a gateway op=call as the capability it ran, a chain as each
-		// admitted child, once each. Provider replay keeps the wire records.
-		// The result submission is this run's handoff, never a workspace call, so it opens no write record (C-14).
-		if (
-			(event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
-			!(scope.helperToolAvailable && event.toolName === INTERNAL_HELPER_RESULT_TOOL)
-		) {
-			recordToolExecutionEffects(runEffects, event);
-		}
-		// After the effects, so a call that changed the workspace has settled the note under its own id first.
-		thrashOutcome.observe(event);
-		if (event.type === "tool_execution_start") {
-			startedCallArgs.set(event.toolCallId, event.args);
-			const call = effectiveToolCall(event.toolName, event.args);
-			if (call.toolName === ToolNames.Read) {
-				const request = readCitationRequest(call.args);
-				if (request !== null) pendingReadCitations.set(event.toolCallId, request);
-			} else if (
-				call.toolName === ToolNames.Grep ||
-				call.toolName === ToolNames.Bash ||
-				call.toolName === ToolNames.CodeNav
-			) {
-				// A bash `grep -n` or `code_nav` reports the lines it printed as observedLines, as the grep tool does (FL-12).
-				pendingGrepCalls.add(event.toolCallId);
-			} else if (
-				call.toolName === ToolNames.Context &&
-				call.args?.scope === "recall" &&
-				typeof call.args.ref === "string"
-			) {
-				pendingRecallCalls.add(event.toolCallId);
-			}
-		}
 		if (event.type === "tool_execution_end") {
 			const startedArgs = startedCallArgs.get(event.toolCallId);
 			startedCallArgs.delete(event.toolCallId);
@@ -168,6 +132,44 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 					);
 				}
 			}
+		}
+		// Read spans this run actually observed. They ground the terminal result
+		// (a cited line has to fall inside one) and they are handed back verbatim
+		// in a repair round, so re-emitting findings never invites invention.
+		// Effects and grounding come from the capability operations that
+		// settled: a gateway op=call as the capability it ran, a chain as each
+		// admitted child, once each. Provider replay keeps the wire records.
+		// The result submission is this run's handoff, never a workspace call, so it opens no write record (C-14).
+		if (
+			(event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
+			!(scope.helperToolAvailable && event.toolName === INTERNAL_HELPER_RESULT_TOOL)
+		) {
+			recordToolExecutionEffects(runEffects, event);
+		}
+		// After the effects, so a call that changed the workspace has settled the note under its own id first.
+		thrashOutcome.observe(event);
+		if (event.type === "tool_execution_start") {
+			startedCallArgs.set(event.toolCallId, event.args);
+			const call = effectiveToolCall(event.toolName, event.args);
+			if (call.toolName === ToolNames.Read) {
+				const request = readCitationRequest(call.args);
+				if (request !== null) pendingReadCitations.set(event.toolCallId, request);
+			} else if (
+				call.toolName === ToolNames.Grep ||
+				call.toolName === ToolNames.Bash ||
+				call.toolName === ToolNames.CodeNav
+			) {
+				// A bash `grep -n` or `code_nav` reports the lines it printed as observedLines, as the grep tool does (FL-12).
+				pendingGrepCalls.add(event.toolCallId);
+			} else if (
+				call.toolName === ToolNames.Context &&
+				call.args?.scope === "recall" &&
+				typeof call.args.ref === "string"
+			) {
+				pendingRecallCalls.add(event.toolCallId);
+			}
+		}
+		if (event.type === "tool_execution_end") {
 			const request = pendingReadCitations.get(event.toolCallId);
 			pendingReadCitations.delete(event.toolCallId);
 			const grepped = pendingGrepCalls.delete(event.toolCallId);

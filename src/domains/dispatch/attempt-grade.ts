@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative, resolve as resolvePath } from "node:path";
+import { CALL_FACT_VERSION, type CallFact } from "../../core/call-fact.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { contractDeclaresTaskGates, extractTaskGates } from "../../tools/verify/task-gates.js";
@@ -295,19 +296,29 @@ export async function gradeAttemptResult(
 				request: removeRequest,
 			});
 			if (hostRemovals.applied.length > 0) {
+				let hostRev = 0;
+				const removalFact = (target: string): CallFact => {
+					const rev = hostRev++;
+					return {
+						v: CALL_FACT_VERSION,
+						delivery: "ran",
+						outcome: "passed",
+						revision: rev,
+						revisionAfter: rev + 1,
+						changes: { kind: "paths", paths: [target] },
+					};
+				};
 				for (let index = 0; index < hostRemovals.applied.length; index += 1) {
 					const removed = hostRemovals.applied[index];
 					if (removed === undefined) continue;
 					const lifecycleTarget = resolvePath(lifecycle.cwd, removed.relativePath);
 					const callId = `host-remove:${envelope.id}:${index}`;
 					runEffects.start(callId, ToolNames.Edit, { path: lifecycleTarget });
-					runEffects.checkOutcome(callId, "ok");
-					runEffects.finish(callId, false);
+					runEffects.finish(callId, false, undefined, removalFact(lifecycleTarget));
 					if (removed.absolutePath !== lifecycleTarget) {
 						const worktreeCallId = `host-remove:${envelope.id}:${index}:worktree`;
 						runEffects.start(worktreeCallId, ToolNames.Edit, { path: removed.absolutePath });
-						runEffects.checkOutcome(worktreeCallId, "ok");
-						runEffects.finish(worktreeCallId, false);
+						runEffects.finish(worktreeCallId, false, undefined, removalFact(removed.absolutePath));
 					}
 				}
 				observedRunEffects = runEffects.snapshot();

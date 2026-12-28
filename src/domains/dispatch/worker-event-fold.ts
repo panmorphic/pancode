@@ -299,6 +299,7 @@ export function recordWorkerRunEffect(
 	recorder: RunEffectsRecorder,
 	event: Record<string, unknown>,
 	helperResult: boolean,
+	endedFact?: CallFact,
 ): void {
 	if (event.type === "pancode_tool_finish" && isRecord(event.payload)) {
 		const id = readStringOrNull(event.payload.toolCallId);
@@ -312,7 +313,12 @@ export function recordWorkerRunEffect(
 	// run, like any other unknown name, stays opaque (C-14).
 	if (helperResult && (event.toolName === INTERNAL_HELPER_RESULT_TOOL || event.tool === INTERNAL_HELPER_RESULT_TOOL))
 		return;
-	if (typeof event.type === "string") recordToolExecutionEffects(recorder, { ...event, type: event.type });
+	if (typeof event.type === "string")
+		recordToolExecutionEffects(recorder, {
+			...event,
+			type: event.type,
+			...(endedFact !== undefined ? { fact: endedFact } : {}),
+		});
 }
 
 export interface VerifyCallLog {

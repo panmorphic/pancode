@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { relative, resolve } from "node:path";
+import type { CallFactProducer } from "../../core/call-fact.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
+import { createCallFactProducer } from "./call-fact-producer.js";
 import {
 	extractCommandDeleteTargets,
 	extractCommandWriteTargets,
@@ -14,23 +16,22 @@ import type { MutationCandidate } from "./finish-contract.js";
 import {
 	asRecord,
 	capabilityEntries,
-	ranToNonzeroExitResultId,
+	failedFactResultId,
+	passedFactResultId,
 	stringFromFirst,
-	successfulToolResultId,
 	turnIdOf,
 } from "./finish-entries.js";
+import { operatorBashFact } from "./observed-checks.js";
 import { toolMutationPaths } from "./protected-artifacts.js";
 
 /**
- * Paths the turn actually mutated, drawn only from successful (non-error)
- * receipts inside the window:
+ * Paths the turn actually mutated, drawn only from settled CallFact receipts
+ * inside the window (and operator `!` bashExecution rows settled via the
+ * CallFact producer):
  *   - write / edit / artifact, via `toolMutationPaths`.
  *   - bash whose command carries a workspace write or delete target, via
  *     `extractCommandWriteTargets` / `extractCommandDeleteTargets`.
- * Read-only git and pure read/grep/find/ls/exec/web_fetch receipts contribute
- * nothing, so the contract can never fire on a retrieval or execution-only
- * turn. Grounded in the same mutation notion the action classifier records, so
- * the audit ledger and this gate stay consistent about what counts as a change.
+ * A row without a Fact counts as unknown, never as a mutation.
  */
 export function mutatingReceipts(
 	recent: ReadonlyArray<unknown>,
@@ -43,11 +44,15 @@ export function mutatingReceipts(
 	const written = new Set<string>();
 	const shellPaths = new Set<string>();
 	const toolPaths = new Set<string>();
+	let operatorProducer: CallFactProducer | undefined;
+	const lazyProducer = () => {
+		operatorProducer ??= createCallFactProducer({ cwd: place?.workspaceRoot ?? process.cwd() });
+		return operatorProducer;
+	};
 
 	for (const entry of capabilityEntries(recent)) {
-		// A user-run `!` bash execution is self-contained: it carries its own
-		// success signal, so any mutation targets count without a paired result.
-		const bashMutation = bashExecutionMutationPaths(entry);
+		// A user-run `!` bash execution has no tool call; settle it through the CallFact producer.
+		const bashMutation = bashExecutionMutationPaths(entry, lazyProducer);
 		if (bashMutation !== null) {
 			for (const path of bashMutation.paths) {
 				pushPath(paths, seen, path);
@@ -63,7 +68,7 @@ export function mutatingReceipts(
 			continue;
 		}
 
-		const resultId = successfulToolResultId(entry);
+		const resultId = passedFactResultId(entry);
 		if (resultId !== null) {
 			const candidate = mutationCalls.get(resultId);
 			if (candidate !== undefined) {
@@ -76,7 +81,7 @@ export function mutatingReceipts(
 			continue;
 		}
 		// A here-document written ahead of a failing suite run is still on disk (SF-5).
-		const failedId = ranToNonzeroExitResultId(entry);
+		const failedId = failedFactResultId(entry);
 		const failed = failedId === null ? undefined : mutationCalls.get(failedId);
 		for (const path of failed?.settledWrites ?? []) {
 			pushPath(paths, seen, path);
@@ -186,15 +191,18 @@ export function mutatingToolCall(entry: unknown): MutationCandidate | null {
 
 /**
  * Mutation targets of a settled `!` bash execution entry. Returns null when the
- * entry is not a successful bash execution so the caller falls through to the
- * tool_call/tool_result pairing path; returns `[]` for a successful command
+ * entry is not a passing bash execution so the caller falls through to the
+ * tool_call/tool_result pairing path; returns `[]` for a passing command
  * with no write/delete target (a read-only `!` command is not a mutation).
  */
-export function bashExecutionMutationPaths(entry: unknown): { paths: string[]; writes: string[] } | null {
+export function bashExecutionMutationPaths(
+	entry: unknown,
+	producer?: () => CallFactProducer,
+): { paths: string[]; writes: string[] } | null {
 	const record = asRecord(entry);
-	if (record?.kind !== "bashExecution") return null;
-	if (typeof record.command !== "string") return null;
-	if (record.cancelled === true || record.exitCode !== 0) return null;
+	if (record?.kind !== "bashExecution" || typeof record.command !== "string") return null;
+	const fact = operatorBashFact(record, producer ? producer() : createCallFactProducer({ cwd: process.cwd() }));
+	if (fact === null || fact.delivery !== "ran" || fact.outcome !== "passed") return null;
 	const writes = extractCommandWriteTargets(record.command);
 	return { paths: [...writes, ...extractCommandDeleteTargets(record.command)], writes };
 }

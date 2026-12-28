@@ -274,7 +274,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		onFinish(event) {
 			if (event.toolCallId !== undefined) {
 				if (event.fact !== undefined) noteToolSettled(event.toolCallId);
-				runEffects.checkOutcome(event.toolCallId, event.outcome, event.unresolved);
+				runEffects.checkOutcome(event.toolCallId, event.outcome, event.unresolved, event.fact);
 			}
 			emit({ type: "pancode_tool_finish", payload: event });
 			if (event.outcome !== "blocked" || typeof event.reason !== "string") return;

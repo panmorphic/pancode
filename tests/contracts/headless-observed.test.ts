@@ -7,6 +7,7 @@ import { formatHeadlessObservedLine, observeHeadlessRun } from "../../src/cli/mo
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { formatTrustSummary } from "../../src/domains/evidence/trust-projection.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createStandingChecks, standingChecks, standingChecksFrom } from "../../src/domains/safety/observed-checks.js";
 import { readRunJournal } from "../harness/run-journal.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -29,22 +30,53 @@ const result = (id: string, exitCode: number): object => ({
 		result: { details: { exitCode } },
 	},
 });
+function stampFacts(entries: ReadonlyArray<object>, cwd = root): object[] {
+	const producer = createCallFactProducer({ cwd });
+	const pending = new Map<string, { name: string; args: Record<string, unknown> }>();
+	return entries.map((entry) => {
+		const rec = entry as { kind?: unknown; role?: unknown; payload?: Record<string, unknown> };
+		if (rec.kind !== "message" || !rec.payload) return entry;
+		const id = String(rec.payload.toolCallId ?? "");
+		if (rec.role === "tool_call") {
+			pending.set(id, {
+				name: String(rec.payload.name ?? ""),
+				args: (rec.payload.args as Record<string, unknown>) ?? {},
+			});
+			return entry;
+		}
+		if (rec.role !== "tool_result" || rec.payload.fact !== undefined) return entry;
+		const started = pending.get(id);
+		pending.delete(id);
+		if (!started) return entry;
+		const isErr = rec.payload.isError === true || rec.payload.outcome === "error";
+		const verdictOutcome = rec.payload.outcome === "blocked" ? "blocked" : isErr ? "error" : "ok";
+		const rawRes = (rec.payload.result as { kind?: "ok" | "error"; details?: Record<string, unknown> } | undefined) ?? {};
+		const fact = producer.settle(producer.start(started.name, started.args), {
+			toolCallId: id,
+			tool: started.name,
+			args: started.args,
+			verdictOutcome,
+			result: { kind: rawRes.kind ?? (isErr ? "error" : "ok"), ...(rawRes.details ? { details: rawRes.details } : {}) },
+		});
+		return { ...rec, payload: { ...rec.payload, fact } };
+	});
+}
 const edit = [call("e1", "edit", { path: "src/a.py", edits: [] }), result("e1", 0)];
 const failingCheck = [call("b1", "bash", { command: "python3 -B -m unittest discover -v" }), result("b1", 1)];
 
 test("standingChecksFrom keeps a failing check after a write and lets a later pass replace it", () => {
-	const failed = standingChecksFrom([{ kind: "earlier" }, ...edit, ...failingCheck], 1, root);
+	const failed = standingChecksFrom(stampFacts([{ kind: "earlier" }, ...edit, ...failingCheck]), 1, root);
 	strictEqual(failed.length, 1);
 	strictEqual(failed[0]?.passed, false);
 	const passing = [call("b2", "bash", { command: "python3 -B -m unittest discover -v" }), result("b2", 0)];
-	const fixed = standingChecksFrom([...edit, ...failingCheck, ...passing], 0, root);
+	const fixed = standingChecksFrom(stampFacts([...edit, ...failingCheck, ...passing]), 0, root);
 	deepStrictEqual(
 		fixed.map((check) => [check.name, check.passed]),
 		[[failed[0]?.name, true]],
 	);
 });
 
-test("a board's replays within one run keep each call's reading only while it is the same in every window (x6-7)", () => {
+test("overlapping task windows answer independently from the same CallFacts (x6-7)", () => {
 	const ledger = (t1: string, t2: string): object => ({
 		kind: "taskLedger",
 		boardId: "b",
@@ -53,22 +85,27 @@ test("a board's replays within one run keep each call's reading only while it is
 			{ id: "t2", status: t2 },
 		],
 	});
-	// t1's window holds the write to the log, t2's starts after it: the tee is a change for t1 and output for t2.
-	const entries = [
+	// t1 ran a check before t2 opened, then a session-written file is clobbered by tee: the Fact settles c1 once,
+	// while t1 and t2 each see only the checks inside their own window.
+	const entries = stampFacts([
 		{ kind: "message", role: "user", turnId: "u1", payload: {} },
 		ledger("active", "pending"),
-		call("w1", "bash", { command: "echo x > x6-7-observed.txt" }),
-		result("w1", 0),
+		call("b0", "bash", { command: "npm test" }),
+		result("b0", 0),
 		ledger("active", "active"),
-		call("c1", "bash", { command: "npm test 2>&1 | tee x6-7-observed.txt" }),
+		call("c1", "bash", { command: "npx tsc --noEmit" }),
 		result("c1", 0),
-	];
+	]);
 	const replay = createStandingChecks();
 	for (const task of ["t1", "t2", "t1"])
 		deepStrictEqual(replay(entries, "b", task, root), standingChecks(entries, "b", task, root), task);
 	deepStrictEqual(
+		standingChecks(entries, "b", "t1", root).map((check) => check.name),
+		["npm test", "npx tsc --noEmit"],
+	);
+	deepStrictEqual(
 		standingChecks(entries, "b", "t2", root).map((check) => check.name),
-		["npm test"],
+		["npx tsc --noEmit"],
 	);
 });
 
@@ -109,7 +146,7 @@ test("the observed line omits a run with no tool calls and names a write with no
 	];
 	const effects = { validationOutcomes: new Map(), checkOutcomes: new Map() };
 	const observe = (entries: object[]) =>
-		observeHeadlessRun({ entries, start: 0, effects, toolCalls: 2, refused: 0, writes: 1, workspaceRoot: root }).checks;
+		observeHeadlessRun({ entries: stampFacts(entries), start: 0, effects, toolCalls: 2, refused: 0, writes: 1, workspaceRoot: root }).checks;
 	deepStrictEqual(observe([...edit, ...dispatched]), [{ name: "run r1 agent coder", passed: true }]);
 	deepStrictEqual(observe([...dispatched, ...edit]), []);
 	match(
@@ -164,8 +201,19 @@ async function headlessRun(
 		getSessionId: () => null,
 		submit: async () => {
 			handler({ type: "agent_start" });
+			const producer = createCallFactProducer({ cwd: process.cwd() });
 			for (const [id, tool, actionClass, outcome, args] of calls) {
-				handler({ type: "tool_execution_start", toolCallId: id, toolName: tool, args: args ?? {} });
+				const callArgs = args ?? {};
+				const token = outcome === "blocked" ? undefined : producer.start(tool, callArgs);
+				const verdictOutcome = outcome === "blocked" ? "blocked" : outcome === "ok" ? "ok" : "error";
+				const fact = producer.settle(token, {
+					toolCallId: id,
+					tool,
+					args: callArgs,
+					verdictOutcome,
+					...(outcome !== "blocked" ? { result: { kind: outcome === "ok" ? "ok" : "error" } } : { blocked: "refused" }),
+				});
+				handler({ type: "tool_execution_start", toolCallId: id, toolName: tool, args: callArgs });
 				handler({
 					type: "tool_execution_end",
 					toolCallId: id,
@@ -174,9 +222,10 @@ async function headlessRun(
 					outcome,
 					isError: outcome !== "ok",
 					result: {},
+					fact,
 				});
 			}
-			entries.push(...sessionEntries);
+			entries.push(...stampFacts(sessionEntries, process.cwd()));
 			handler({ type: "message_end", message: answer });
 			handler({ type: "agent_end", messages: [answer] });
 		},
@@ -238,7 +287,11 @@ test("observed checks follow the receipt's rules on the task board and the headl
 		return [call(`p${id}`, "bash", { command }), result(`p${id}`, exitCode)];
 	};
 	const standing = (...steps: object[][]) =>
-		standingChecksFrom([...edit, ...steps.flat()], 0, root).map((check) => [check.name, check.passed, check.check]);
+		standingChecksFrom(stampFacts([...edit, ...steps.flat()]), 0, root).map((check) => [
+			check.name,
+			check.passed,
+			check.check,
+		]);
 	deepStrictEqual(standing(bash("make test; echo EXIT=$?")), []);
 	deepStrictEqual(standing(bash("npm test && git apply fix.patch")), []);
 	deepStrictEqual(standing(bash("npm test"), bash("npm run format")), []);

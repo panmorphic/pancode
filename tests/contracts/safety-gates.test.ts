@@ -47,6 +47,7 @@ import {
 import { createSafetyPolicyEngine, type SafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
 import { protectedArtifactMutationBlockReason } from "../../src/domains/safety/protected-artifacts.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import { emitClaudeToolPermissionDecision } from "../../src/engine/claude/tool-safety.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -1347,10 +1348,18 @@ describe("safety gate boundary", () => {
 
 	it("retains literal Git path operands and actual redirects in observed run effects", () => {
 		const recorder = createRunEffectsRecorder(scratch);
-		recorder.start("quoted-git-paths", ToolNames.Bash, {
-			command: "git rm '|' kept.txt > output.log && git rm '>&' second.txt",
+		const producer = createCallFactProducer({ cwd: scratch });
+		const args = { command: "git rm '|' kept.txt > output.log && git rm '>&' second.txt" };
+		const token = producer.start(ToolNames.Bash, args);
+		recorder.start("quoted-git-paths", ToolNames.Bash, args);
+		const fact = producer.settle(token, {
+			toolCallId: "quoted-git-paths",
+			tool: ToolNames.Bash,
+			args,
+			verdictOutcome: "ok",
+			result: { kind: "ok" },
 		});
-		recorder.finish("quoted-git-paths", false);
+		recorder.finish("quoted-git-paths", false, undefined, fact);
 		const effects = recorder.snapshot();
 		deepStrictEqual(
 			[...effects.mutatedPaths].sort(),

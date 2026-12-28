@@ -80,6 +80,7 @@ import { setValidationWrappers } from "../../src/domains/safety/check-prefix.js"
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import type { CompletionEvaluationInput } from "../../src/domains/safety/decision-events.js";
 import { denialLines } from "../../src/domains/safety/denial.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import {
 	CONTAINED_YOLO_CHECK_WAIVER,
 	createFinishContractRegistration,
@@ -2971,7 +2972,7 @@ function finishGateTurn(
 	contained: boolean,
 	options: { tools?: string[]; checks?: unknown[]; extra?: MiddlewareEffect[] } = {},
 ) {
-	const entries: unknown[] = [
+	const rawEntries: unknown[] = [
 		{ kind: "message", role: "user", turnId: "user-1", payload: { text: "change the file" } },
 		{
 			kind: "message",
@@ -2987,6 +2988,31 @@ function finishGateTurn(
 		},
 		...(options.checks ?? []),
 	];
+	const producer = createCallFactProducer({ cwd: process.cwd() });
+	const pending = new Map<string, { name: string; args: Record<string, unknown> }>();
+	const entries: unknown[] = rawEntries.map((entry) => {
+		const rec = entry as { kind?: unknown; role?: unknown; payload?: Record<string, unknown> };
+		if (rec.kind !== "message" || !rec.payload) return entry;
+		const id = String(rec.payload.toolCallId ?? "");
+		if (rec.role === "tool_call") {
+			pending.set(id, { name: String(rec.payload.name ?? ""), args: (rec.payload.args as Record<string, unknown>) ?? {} });
+			return entry;
+		}
+		if (rec.role !== "tool_result" || rec.payload.fact !== undefined) return entry;
+		const started = pending.get(id);
+		pending.delete(id);
+		if (!started) return entry;
+		const isErr = rec.payload.isError === true || rec.payload.outcome === "error";
+		const rawRes = (rec.payload.result as { kind?: "ok" | "error"; details?: Record<string, unknown> } | undefined) ?? {};
+		const fact = producer.settle(producer.start(started.name, started.args), {
+			toolCallId: id,
+			tool: started.name,
+			args: started.args,
+			verdictOutcome: isErr ? "error" : "ok",
+			result: { kind: rawRes.kind ?? (isErr ? "error" : "ok"), ...(rawRes.details ? { details: rawRes.details } : {}) },
+		});
+		return { ...rec, payload: { ...rec.payload, fact } };
+	});
 	const audits: CompletionEvaluationInput[] = [];
 	// Wired as the composition root wires it: a declared partly_done or not_done turn's facts reach the seal from the host.
 	let declaredFacts: ReadonlyArray<CompletionFact> = [];
