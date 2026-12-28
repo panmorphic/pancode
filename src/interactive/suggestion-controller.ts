@@ -18,26 +18,20 @@ export interface SuggestionControllerHost {
 	readonly canDisplay: () => boolean;
 	readonly getSessionId: () => string;
 	readonly requestRender: () => void;
-	readonly onDraftChanged?: () => void;
+	readonly cancelReader: () => void;
 }
 
 /** Ghost-text view for the currently active inline follow-up path. */
 export interface SuggestionGhostView {
-	readonly sessionId: string;
-	readonly turnId: string;
 	readonly label: string;
-	readonly index: number;
 	readonly position: number;
 	readonly total: number;
 	readonly text: string;
-	readonly route: { readonly connectionId: string; readonly modelId: string };
 }
 
 interface ReadySuggestions {
 	readonly sessionId: string;
-	readonly turnId: string;
 	readonly steps: readonly string[];
-	readonly route: { readonly connectionId: string; readonly modelId: string };
 }
 
 export class SuggestionController {
@@ -51,26 +45,12 @@ export class SuggestionController {
 	}
 
 	/** Publish sanitized follow-up steps from the post-turn reader. */
-	setSuggestions(
-		sessionId: string,
-		turnId: string,
-		steps: readonly string[],
-		route?: { readonly connectionId: string; readonly modelId: string },
-	): void {
+	setSuggestions(sessionId: string, steps: readonly string[]): void {
 		if (this.disposed) return;
 		if (!this.host.isEnabled() || !this.host.canDisplay()) return;
 		if (this.host.getSessionId() !== sessionId) return;
-		const clean = steps
-			.map((step) => sanitizeSuggestionText(step))
-			.filter((step): step is string => step !== null)
-			.slice(0, 4);
-		if (clean.length === 0) return;
-		this.ready = {
-			sessionId,
-			turnId,
-			steps: clean,
-			route: route ? { ...route } : { connectionId: "", modelId: "" },
-		};
+		if (steps.length === 0) return;
+		this.ready = { sessionId, steps };
 		this.activeIndex = 0;
 		this.host.requestRender();
 	}
@@ -85,20 +65,18 @@ export class SuggestionController {
 
 	onDraftMutation(): void {
 		if (this.disposed) return;
-		this.host.onDraftChanged?.();
+		this.host.cancelReader();
 		this.invalidate();
 	}
 
-	onSessionChange(_nextSessionId?: string): void {
-		if (!this.disposed) this.invalidate();
-	}
-
 	onContextOrSettingsChange(): void {
-		if (!this.disposed) this.invalidate();
+		this.cancel();
 	}
 
 	cancel(): void {
-		if (!this.disposed) this.invalidate();
+		if (this.disposed) return;
+		this.host.cancelReader();
+		this.invalidate();
 	}
 
 	dispose(): void {
@@ -131,14 +109,10 @@ export class SuggestionController {
 	private buildGhostView(ready: ReadySuggestions): SuggestionGhostView {
 		const text = ready.steps[this.activeIndex] ?? ready.steps[0] ?? "";
 		return {
-			sessionId: ready.sessionId,
-			turnId: ready.turnId,
 			label: SUGGESTION_LABELS[this.activeIndex] ?? "Next",
-			index: this.activeIndex,
 			position: this.activeIndex + 1,
 			total: ready.steps.length,
 			text,
-			route: { ...ready.route },
 		};
 	}
 

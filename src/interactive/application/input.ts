@@ -19,7 +19,7 @@ import {
 	foldOpenPoints,
 	formatOpenPointsLine,
 	openPointsForTurnEnd,
-	resolveOpenPointItem,
+	visibleQuestions,
 } from "../../domains/session/open-points.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -47,7 +47,7 @@ import { APPLICATION_DOUBLE_TAP_MS } from "../interrupt-window.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
-import { openOpenPointsOverlay } from "../overlays/open-points.js";
+import { type OpenPointTarget, openOpenPointsOverlay } from "../overlays/open-points.js";
 import { createPantermShellShortcut } from "../panterm-shell.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { renderNoticeRow } from "../renderers/notice.js";
@@ -58,10 +58,7 @@ import type { ApplicationScope } from "./scope.js";
 function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[] {
 	const { terminal, claim, reply, assessment, effects, outstanding } = end;
 	const points = openPointsForTurnEnd(branch, end.id);
-	const effectiveQuestions =
-		points !== null
-			? points.items.filter((item) => item.kind === "question" && item.status === "open").map((item) => item.summary)
-			: outstanding.questions;
+	const effectiveQuestions = visibleQuestions(end, points);
 	const label = deriveTurnEndLabel({ ...end, outstanding: { ...outstanding, questions: effectiveQuestions } });
 	const lines = [`Turn ${end.id} (${label}) · ${terminal.kind}${terminal.cause ? `: ${terminal.cause}` : ""}`];
 	const list = (label: string, items?: readonly string[]) => {
@@ -682,7 +679,7 @@ function createSuggestionActions(
 	const stops = (["session.reattached", "session.parked", "session.turn_switched"] as const)
 		.map((channel) =>
 			deps.bus?.subscribe?.(channel, () => {
-				scope.suggestionController?.onSessionChange(deps.session?.current()?.id);
+				scope.suggestionController?.cancel();
 			}),
 		)
 		.filter((stop): stop is () => void => typeof stop === "function");
@@ -823,39 +820,32 @@ function createOpenPointsOpener(
 ): () => void {
 	const { deps, tui } = scope;
 	const { footer, keybindings } = scope.appPresentation;
-	const readBranchOpenPoints = (): OpenPointsEntry[] =>
-		foldOpenPoints(
-			activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
+	const readBranchOpenPoints = (): OpenPointsEntry[] => {
+		if (!deps.session?.current()) return [];
+		return foldOpenPoints(
+			activePath(deps.readSessionEntries?.() ?? deps.session.readEntries(), deps.session.leafId() ?? undefined),
 		);
+	};
 	const commitResolution = (
-		entry: OpenPointsEntry,
-		itemId: string,
+		{ entry, item }: OpenPointTarget,
 		status: "answered" | "kept" | "changed",
 		resolution: string,
-		decisionInput: {
-			key: string;
-			value: string;
-			label: string;
-			sourceQuestion?: string;
-			rationale?: string;
-			alternatives?: readonly string[];
-		},
 	): void => {
 		if (!deps.session || !deps.recordOperatorDecision) {
 			throw new Error("decision board is unavailable in this session");
 		}
-		const latest = readBranchOpenPoints().find((row) => row.turnEndId === entry.turnEndId) ?? entry;
-		const { ref } = deps.recordOperatorDecision(decisionInput);
-		const updatedItems = resolveOpenPointItem(latest, itemId, {
-			status,
-			resolution,
-			decisionRef: ref,
-			resolvedAt: new Date().toISOString(),
-		});
-		const parentTurnId = deps.session.leafId() ?? latest.parentTurnId;
+		const latest = readBranchOpenPoints().find((row) => row.turnEndId === entry.turnEndId);
+		const current = latest?.items.find((point) => point.id === item.id);
+		if (!latest || current?.status !== "open" || current.quote !== item.quote) {
+			throw new Error("This point is no longer open on this branch.");
+		}
+		const { ref } = deps.recordOperatorDecision({ turnEndId: latest.turnEndId, item: current, value: resolution });
+		const updatedItems = latest.items.map((point) =>
+			point !== current ? point : { ...point, status, resolution, decisionRef: ref, resolvedAt: new Date().toISOString() },
+		);
 		deps.session.appendEntry({
 			kind: "openPoints",
-			parentTurnId,
+			parentTurnId: deps.session.leafId(),
 			turnEndId: latest.turnEndId,
 			userTurnId: latest.userTurnId,
 			items: updatedItems,
@@ -868,40 +858,15 @@ function createOpenPointsOpener(
 		tui.requestRender();
 	};
 	return () => {
-		if (readBranchOpenPoints().length === 0) {
+		if (!readBranchOpenPoints().some((row) => row.items.length > 0)) {
 			notify("info", "No open questions or unconfirmed decisions on this branch.", "openpoints");
 			return;
 		}
 		scope.overlayLifecycle.openOpenPointsOverlayState(() =>
 			openOpenPointsOverlay(tui, readBranchOpenPoints, {
-				onAnswer: ({ entry, item }, answer) =>
-					commitResolution(entry, item.id, "answered", answer, {
-						key: item.key ?? item.summary,
-						value: answer,
-						label: item.summary,
-						sourceQuestion: item.summary,
-						...(item.options ? { alternatives: item.options } : {}),
-					}),
-				onKeep: ({ entry, item }) => {
-					const kept = item.value ?? item.summary;
-					commitResolution(entry, item.id, "kept", kept, {
-						key: item.key ?? item.summary,
-						value: kept,
-						label: item.summary,
-						rationale: `Confirmed from reply: "${item.quote}"`,
-						...(item.options ? { alternatives: item.options } : {}),
-					});
-				},
-				onChange: ({ entry, item }, replacement) => {
-					const prior = item.value ?? item.summary;
-					commitResolution(entry, item.id, "changed", replacement, {
-						key: item.key ?? item.summary,
-						value: replacement,
-						label: item.summary,
-						rationale: `Changed from "${prior}" ("${item.quote}")`,
-						alternatives: [prior, ...(item.options ?? [])],
-					});
-				},
+				onAnswer: (target, answer) => commitResolution(target, "answered", answer),
+				onKeep: (target) => commitResolution(target, "kept", target.item.quote),
+				onChange: (target, replacement) => commitResolution(target, "changed", replacement),
 				onClose: () => scope.overlayLifecycle.closeOverlay(),
 			}),
 		);
@@ -1087,7 +1052,10 @@ export function createAppInput(scope: ApplicationScope) {
 	const openTurnRecord = (): void => {
 		const end = deps.chat.lastTurnEnd?.();
 		const lines = end
-			? turnRecordLines(end, activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? []))
+			? turnRecordLines(
+					end,
+					activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
+				)
 			: ["No turn record yet."];
 		const sink = scope.appPresentation.busNoticeSink;
 		sink.appendReplayBlock((width) =>

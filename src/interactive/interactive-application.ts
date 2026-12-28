@@ -49,6 +49,7 @@ function attachSessionFileListeners(
 		deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload)),
 		deps.bus.subscribe("approval.resolved", (payload) => sessionFile.observeApprovalResolved(payload)),
 		deps.bus.subscribe("session.reattached", () => sessionFile.observeSessionChanged()),
+		deps.bus.subscribe("session.turn_switched", () => sessionFile.refreshOpenPoints()),
 	];
 	if (deps.sessionFile) {
 		// A clean exit records first with what ended it; a signal records in the drain while the session is still

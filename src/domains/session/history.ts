@@ -805,17 +805,18 @@ function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: Lis
 	} catch {
 		// No ledger: the scan reads it as empty and there is nothing to key a cache entry on.
 	}
-	// A session this process holds is in memory already, and every append would outdate a cached row of it.
+	// A branch switch can change the waiting count without changing the ledger stat.
+	const cacheable = !meta.pinnedLeafTurnId;
 	const own = ownedSessionState(meta.id);
 	let facts = own
-		? listingFacts(scanEntries(readCurrentEntries(own)))
+		? listingFacts(scanEntries(readCurrentEntries(own), meta))
 		: opening && ledger
-			? listingFacts(scanEntries(readLedgerAhead(currentPath, meta.id)))
-			: ledger && cache.get(meta.id, ledger);
+			? listingFacts(scanEntries(readLedgerAhead(currentPath, meta.id), meta))
+			: cacheable && ledger && cache.get(meta.id, ledger);
 	if (!facts) {
-		const scan = scanCurrentJsonl(currentPath, meta.id);
+		const scan = scanCurrentJsonl(currentPath, meta.id, meta);
 		facts = listingFacts(scan);
-		if (ledger && scan.clean) cache.set(meta.id, ledger, facts);
+		if (cacheable && ledger && scan.clean) cache.set(meta.id, ledger, facts);
 	}
 	meta.hasModelTurn = facts.hasModelTurn;
 	if (facts.connection !== null && facts.model !== null) {

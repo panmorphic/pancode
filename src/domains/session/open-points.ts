@@ -8,7 +8,8 @@
  */
 
 import { GLYPH } from "../../core/glyphs.js";
-import type { OpenPointItem, OpenPointStatus, OpenPointsEntry, SessionEntry } from "./entries.js";
+import type { TurnEnd } from "../../core/turn-end.js";
+import type { OpenPointItem, OpenPointsEntry, SessionEntry } from "./entries.js";
 
 export interface OpenPointsCounts {
 	readonly questions: number;
@@ -17,13 +18,12 @@ export interface OpenPointsCounts {
 
 /** Latest `openPoints` snapshot per `turnEndId`, newest first. */
 export function foldOpenPoints(entries: ReadonlyArray<SessionEntry>): OpenPointsEntry[] {
-	const latest = new Map<string, { entry: OpenPointsEntry; index: number }>();
-	for (let index = 0; index < entries.length; index += 1) {
+	const latest = new Map<string, OpenPointsEntry>();
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
 		const entry = entries[index];
-		if (entry?.kind !== "openPoints") continue;
-		latest.set(entry.turnEndId, { entry, index });
+		if (entry?.kind === "openPoints" && !latest.has(entry.turnEndId)) latest.set(entry.turnEndId, entry);
 	}
-	return [...latest.values()].sort((left, right) => right.index - left.index).map(({ entry }) => entry);
+	return [...latest.values()];
 }
 
 /** Latest `openPoints` row referring to `turnEndId`, or null when none exists on the branch. */
@@ -75,27 +75,10 @@ export function formatOpenPointsLine(items: ReadonlyArray<OpenPointItem>, keyLab
 	return keyLabel ? `${text} ${GLYPH.sep} ${keyLabel} review` : text;
 }
 
-/** Produce an updated items list with one item resolved by the operator. */
-export function resolveOpenPointItem(
-	entry: OpenPointsEntry,
-	itemId: string,
-	update: {
-		status: Exclude<OpenPointStatus, "open">;
-		resolution: string;
-		decisionRef?: string;
-		resolvedAt: string;
-	},
-): OpenPointItem[] {
-	return entry.items.map((item) =>
-		item.id !== itemId
-			? { ...item, ...(item.options ? { options: [...item.options] } : {}) }
-			: {
-					...item,
-					...(item.options ? { options: [...item.options] } : {}),
-					status: update.status,
-					resolution: update.resolution,
-					resolvedAt: update.resolvedAt,
-					...(update.decisionRef !== undefined ? { decisionRef: update.decisionRef } : {}),
-				},
+/** Even an empty findings row replaces the last-line guess, but only for presentation. */
+export function visibleQuestions(end: TurnEnd, points: OpenPointsEntry | null): readonly string[] {
+	return (
+		points?.items.filter((item) => item.kind === "question" && item.status === "open").map((item) => item.summary) ??
+		end.outstanding.questions
 	);
 }

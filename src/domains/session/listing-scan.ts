@@ -26,6 +26,7 @@ import { payloadText } from "./message-projection.js";
 import { openPointsCounts } from "./open-points.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 import { activePath } from "./tree/active-path.js";
+import { activePinnedLeafTurnId } from "./tree/navigator.js";
 
 const PREVIEW_MAX_CHARS = 240;
 /** Persisted flow labels; the same custom entry type `src/entry/flow-ledger.ts` writes. */
@@ -197,7 +198,11 @@ export function entriesHaveModelTurn(entries: readonly SessionEntry[]): boolean 
 }
 
 /** `clean` is false when a damaged line was skipped: the listing cache must not keep it, so the warning repeats. */
-export function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult & { clean: boolean } {
+export function scanCurrentJsonl(
+	currentPath: string,
+	sessionId?: string,
+	meta?: Parameters<typeof activePinnedLeafTurnId>[0],
+): ScanResult & { clean: boolean } {
 	if (!existsSync(currentPath)) return { ...scanEntries([]), clean: true };
 	let clean = true;
 	const fileEntries = readSessionFileEntries(currentPath, {
@@ -211,10 +216,13 @@ export function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanR
 		throw new UnreadableSessionError(currentPath, headerIssue.reason, headerIssue.message, sessionId);
 	}
 	const records = fileEntries.filter((entry) => !isSessionHeader(entry));
-	return { ...scanEntries(collectSessionEntries(records, currentPath, sessionId)), clean };
+	return { ...scanEntries(collectSessionEntries(records, currentPath, sessionId), meta), clean };
 }
 
-export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
+export function scanEntries(
+	entries: ReadonlyArray<SessionEntry>,
+	meta?: Parameters<typeof activePinnedLeafTurnId>[0],
+): ScanResult {
 	const result: ScanResult = {
 		hasModelTurn: false,
 		firstOperatorText: null,
@@ -257,8 +265,16 @@ export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 			}
 		}
 	}
-	const open = openPointsCounts(activePath(entries));
-	if (open.questions > 0 || open.decisions > 0) result.openPoints = open;
+	if (entries.some((entry) => entry.kind === "openPoints")) {
+		const leaf = meta?.pinnedLeafTurnId
+			? activePinnedLeafTurnId(
+					meta,
+					entries.flatMap((entry) => (entry.kind === "message" ? [entry.turnId] : [])),
+				)
+			: null;
+		const open = openPointsCounts(activePath(entries, leaf ?? undefined));
+		if (open.questions > 0 || open.decisions > 0) result.openPoints = open;
+	}
 	return result;
 }
 

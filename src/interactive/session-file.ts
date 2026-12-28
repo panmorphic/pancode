@@ -401,30 +401,23 @@ export function createSessionFileRecorder(deps: {
 			warned = true;
 		}
 	};
+	const openPointsWaiting = (): LiveWaitingOn | undefined => {
+		const text = !inTurn && deps.getOpenPointsWaiting?.();
+		return text ? { tool: "open_points", kind: "ask_user", text } : undefined;
+	};
 	/** Settle the state the waits and the turn add up to; a change rewrites the record, a turn boundary always does. */
 	const settle = (boundary = false): void => {
 		const approvalWaiting = currentApprovalWaiting();
 		const askWaiting = currentAskWaiting();
-		const openText = !inTurn && !approvalWaiting && !askWaiting ? (deps.getOpenPointsWaiting?.() ?? null) : null;
-		const openWaiting: LiveWaitingOn | undefined = openText
-			? { tool: "open_points", kind: "ask_user", text: openText }
-			: undefined;
+		const nextWaiting = approvalWaiting ?? askWaiting ?? openPointsWaiting();
 		const next: LiveSessionLaneState = approvalWaiting
 			? "awaiting-approval"
-			: askWaiting || openWaiting
+			: nextWaiting
 				? "awaiting-answer"
 				: inTurn
 					? "working"
 					: "idle";
-		const nextWaiting = approvalWaiting ?? askWaiting ?? openWaiting;
-		if (
-			!boundary &&
-			next === state &&
-			since !== "" &&
-			nextWaiting?.tool === waitingOn?.tool &&
-			nextWaiting?.text === waitingOn?.text
-		)
-			return;
+		if (!boundary && next === state && since !== "" && !nextWaiting && !waitingOn) return;
 		if (next !== state || since === "") since = now().toISOString();
 		state = next;
 		waitingOn = nextWaiting;
@@ -558,7 +551,7 @@ export function createSessionFileRecorder(deps: {
 			pendingApprovals.clear();
 			onScreenApprovalId = undefined;
 			askToolCalls.clear();
-			const askWaiting = currentAskWaiting();
+			const askWaiting = currentAskWaiting() ?? openPointsWaiting();
 			state = askWaiting ? "awaiting-answer" : "idle";
 			waitingOn = askWaiting;
 			const effectiveSince = now().toISOString();
@@ -575,6 +568,10 @@ export function createSessionFileRecorder(deps: {
 		publishLive() {
 			if (done) return;
 			if (deps.session() === null) return;
+			if (!waitingOn && !inTurn) {
+				waitingOn = openPointsWaiting();
+				if (waitingOn) state = "awaiting-answer";
+			}
 			notifyLive(since || now().toISOString());
 		},
 	};

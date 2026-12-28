@@ -867,9 +867,6 @@ export interface OpenPointItem {
 	/** Verbatim sentence quoted from the assistant reply, verified by the host. */
 	quote: string;
 	summary: string;
-	key?: string;
-	value?: string;
-	options?: string[];
 	status: OpenPointStatus;
 	resolution?: string;
 	decisionRef?: string;
@@ -996,9 +993,6 @@ function isOpenPointItem(value: unknown): value is OpenPointItem {
 		isOneOf(value.kind, OPEN_POINT_KINDS) &&
 		isString(value.quote) &&
 		isString(value.summary) &&
-		isOptionalString(value.key) &&
-		isOptionalString(value.value) &&
-		(value.options === undefined || isStringArray(value.options)) &&
 		isOneOf(value.status, OPEN_POINT_STATUSES) &&
 		isOptionalString(value.resolution) &&
 		isOptionalString(value.decisionRef) &&

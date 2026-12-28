@@ -6,19 +6,21 @@
  * interop surface, submit expansions, the arcade egg and the interactive restart.
  */
 
+import { replySegment } from "../../core/answer-segments.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { scheduleHarnessFeature } from "../../core/harness-profile.js";
 import { firePendingModelRestart } from "../../core/restart-request.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
+import type { TurnEnd } from "../../core/turn-end.js";
+import { isRecord } from "../../core/type-guards.js";
 import { openDetachedBatchViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import type { RecordedDecisionRef, TurnReaderInput } from "../../domains/memory/index.js";
 import { isArcadeTrigger } from "../../domains/session/easter-eggs.js";
 import {
+	activePath,
 	countOpenItems,
 	editMemberGoal,
 	effectiveThreadId,
-	filterEntriesToActivePath,
-	foldTaskBoard,
 	formatOpenPointsCounts,
 	formatOpenPointsLine,
 	type MemberRef,
@@ -27,6 +29,7 @@ import {
 	type SessionMeta,
 	threadForMember,
 } from "../../domains/session/index.js";
+import { operatorTypedText } from "../../domains/session/listing-scan.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
 import { readAwaySummary, renderAwayBlock } from "../away-summary.js";
@@ -39,7 +42,6 @@ import { formatPlatformKeybindingNotice } from "../keybinding-manager.js";
 import { interopOverlaySurface } from "../overlays/interop.js";
 import type { ApplicationScope } from "./scope.js";
 
-const MAX_READER_USER_CHARS = 1_200;
 const TITLE_REFRESH_DEBOUNCE_MS = 15_000;
 
 function founderGoalRef(session: { current(): SessionMeta | null } | undefined, sessionId: string): MemberRef | null {
@@ -66,127 +68,45 @@ function isGeneratedSessionName(meta: SessionMeta, name: string): boolean {
 	}
 }
 
-function isNonOperatorUserPayload(payload: Record<string, unknown>): boolean {
-	if (payload.synthetic === true || payload.automated === true) return true;
-	if (typeof payload.origin === "string" && payload.origin.trim().length > 0) return true;
-	if (payload.mail !== undefined) return true;
-	if (typeof payload.source === "string" && payload.source !== "operator" && payload.source !== "user") return true;
-	return false;
-}
-
-function isPrivateOrMailFraming(text: string): boolean {
-	const trimmed = text.trimStart();
-	return (
-		trimmed.startsWith("<system-reminder>") ||
-		trimmed.startsWith("<agent-mail") ||
-		trimmed.startsWith("[Operator messages queued") ||
-		trimmed.startsWith("[mail")
-	);
-}
-
-function extractPlainTextBlocks(content: unknown, filterFraming: boolean): string {
-	if (typeof content === "string") {
-		if (filterFraming && isPrivateOrMailFraming(content)) return "";
-		return content.trim();
-	}
-	if (!Array.isArray(content)) return "";
-	const parts: string[] = [];
-	for (const block of content) {
-		if (typeof block !== "object" || block === null) continue;
-		const record = block as { type?: unknown; text?: unknown };
-		if (record.type !== "text" || typeof record.text !== "string") continue;
-		if (filterFraming && isPrivateOrMailFraming(record.text)) continue;
-		const trimmed = record.text.trim();
-		if (trimmed.length > 0) parts.push(trimmed);
-	}
-	return parts.join("\n").trim();
-}
-
-function extractNonFramedText(value: unknown): string {
-	if (typeof value !== "string") return "";
-	const trimmed = value.trim();
-	if (trimmed.length === 0 || isPrivateOrMailFraming(trimmed)) return "";
-	return trimmed;
-}
-
-interface ExtractedTurnForReader {
-	readonly request: string;
-	readonly reply: string;
-	readonly changed: boolean;
-	readonly turnEndId: string | null;
-	readonly settledLeafTurnId: string | null;
-	readonly activeTasks: readonly string[];
-	readonly recentTools: readonly string[];
-}
-
-function extractTurnForReader(
-	entries: ReadonlyArray<SessionEntry>,
-	leafId: string | null,
-	turnId: string,
-): ExtractedTurnForReader | null {
-	const active = filterEntriesToActivePath(entries, leafId ?? undefined);
-	let request = "";
-	let reply = "";
-	let turnEndId: string | null = null;
-	let changed = false;
-	let settledLeafTurnId: string | null = leafId;
-	let activeTasks: readonly string[] = [];
-	let foundBoard = false;
+function extractTurnForReader(active: readonly SessionEntry[], turnId: string) {
+	let end: TurnEnd | undefined;
+	let parentTurnId: string | null = null;
+	let reply: string | null = null;
 	const recentTools: string[] = [];
 	for (let i = active.length - 1; i >= 0; i -= 1) {
 		const entry = active[i];
-		if (!entry) continue;
-		if (entry.kind === "custom" && entry.customType === "turnOutcome" && turnEndId === null) {
-			const data = typeof entry.data === "object" && entry.data !== null ? (entry.data as Record<string, unknown>) : null;
-			if (data?.turnId === turnId && typeof data.turnEnd === "object" && data.turnEnd !== null) {
-				const end = data.turnEnd as { id?: unknown; effects?: { kind?: unknown } };
-				if (typeof end.id === "string") turnEndId = end.id;
-				if (typeof end.effects?.kind === "string" && end.effects.kind !== "none") changed = true;
-				if (typeof entry.parentTurnId === "string") settledLeafTurnId = entry.parentTurnId;
-			}
-		} else if (!foundBoard && entry.kind === "taskLedger") {
-			const board = foldTaskBoard([entry]);
-			if (board && board.tasks.length > 0) {
-				activeTasks = board.tasks
-					.filter((task) => task.status !== "completed")
-					.slice(0, 3)
-					.map((task) => task.title);
-			}
-			foundBoard = true;
-		} else if (recentTools.length < 4 && entry.kind === "message" && entry.role === "tool_result") {
-			const name = (entry.payload as { toolName?: unknown } | null)?.toolName;
-			if (typeof name === "string" && name.length > 0 && !recentTools.includes(name)) recentTools.push(name);
-		} else if (entry.kind === "message") {
-			const payload =
-				typeof entry.payload === "object" && entry.payload !== null && !Array.isArray(entry.payload)
-					? (entry.payload as Record<string, unknown>)
-					: null;
-			if (payload === null) continue;
-			if (entry.role === "assistant" && reply.length === 0) {
-				const contentText = extractPlainTextBlocks(payload.content, false);
-				const text = contentText || (typeof payload.text === "string" ? payload.text.trim() : "");
-				if (text.length > 0) {
-					reply = text;
-					settledLeafTurnId ??= entry.turnId;
-				}
-			} else if (entry.role === "user" && request.length === 0) {
-				if (isNonOperatorUserPayload(payload)) return null;
-				const display =
-					typeof payload.display === "object" && payload.display !== null
-						? (payload.display as { text?: unknown }).text
-						: undefined;
-				const text =
-					extractNonFramedText(payload.operatorText) ||
-					extractNonFramedText(display) ||
-					extractPlainTextBlocks(payload.content, true) ||
-					extractNonFramedText(payload.text);
-				if (text.length > 0) request = text.slice(0, MAX_READER_USER_CHARS);
-			}
+		if (entry?.kind === "custom" && entry.customType === "turnOutcome") {
+			const data = entry.data as { turnId?: string; turnEnd?: TurnEnd } | null;
+			if (data?.turnId !== turnId) continue;
+			end = data.turnEnd;
+			if (!end?.id || end.terminal.kind !== "completed" || end.reply.kind !== "ref") return null;
+			parentTurnId = entry.parentTurnId;
 		}
-		if (request.length > 0 && reply.length > 0 && turnEndId !== null && foundBoard && recentTools.length >= 4) break;
+		if (entry?.kind !== "message" || !isRecord(entry.payload)) continue;
+		const payload = entry.payload;
+		if (entry.role === "user" && entry.turnId === turnId) {
+			if (!end || !reply || !parentTurnId || payload.automated || payload.mail !== undefined || payload.origin)
+				return null;
+			if (payload.source && payload.source !== "operator" && payload.source !== "user") return null;
+			const request = operatorTypedText(payload);
+			if (!request || /^(?:<system-reminder>|<agent-mail|\[Operator messages queued|\[mail)/u.test(request)) return null;
+			return {
+				request,
+				reply,
+				changed: end.effects.kind !== "none" && !!end.effects.paths?.length,
+				turnEndId: end.id,
+				parentTurnId,
+				recentTools,
+			};
+		}
+		if (entry.role === "assistant" && end?.reply.kind === "ref" && entry.turnId === end.reply.turnId) {
+			reply = replySegment({ ...payload, role: entry.role });
+		} else if (entry.role === "tool_result" && recentTools.length < 4) {
+			const name = payload.toolName;
+			if (typeof name === "string" && name && !recentTools.includes(name)) recentTools.push(name);
+		}
 	}
-	if (request.length === 0 || reply.length === 0) return null;
-	return { request, reply, changed, turnEndId, settledLeafTurnId, activeTasks, recentTools };
+	return null;
 }
 
 export function createAppProjection(scope: ApplicationScope) {
@@ -385,7 +305,7 @@ export function createAppProjection(scope: ApplicationScope) {
 			const generation = ++suggestionSettleGeneration;
 			const turnId = finishedTurn.turnId;
 			const triggerAfterSettle = (): void => {
-				if (generation !== suggestionSettleGeneration) return;
+				if (generation !== suggestionSettleGeneration || editor.getText().length > 0) return;
 				const settledStopReason = statusController.current().summary?.stopReason;
 				if (settledStopReason === "error" || settledStopReason === "aborted") return;
 				const currentMeta = deps.session?.current() ?? null;
@@ -400,7 +320,7 @@ export function createAppProjection(scope: ApplicationScope) {
 						}
 					}
 					const entries = sessionTranscript.readStructuredEntries(currentSessionId);
-					const extracted = extractTurnForReader(entries, deps.session?.leafId?.() ?? null, turnId);
+					const extracted = extractTurnForReader(activePath(entries, deps.session?.leafId() ?? undefined), turnId);
 					if (extracted === null) return;
 					const nowMs = Date.now();
 					const prevTitleAt = lastTitledAt.get(currentSessionId) ?? 0;
@@ -429,7 +349,10 @@ export function createAppProjection(scope: ApplicationScope) {
 						needTitle,
 						phoneListening,
 						needNextSteps,
-						activeTasks: extracted.activeTasks,
+						activeTasks: (deps.getTaskBoard?.()?.tasks ?? [])
+							.filter((task) => task.status !== "completed")
+							.slice(0, 3)
+							.map((task) => task.title),
 						recentTools: extracted.recentTools,
 						sessionId: currentSessionId,
 					};
@@ -462,42 +385,32 @@ export function createAppProjection(scope: ApplicationScope) {
 								});
 							}
 							if (result.nextSteps.length > 0) {
-								scope.suggestionController?.setSuggestions(currentSessionId, turnId, result.nextSteps, result.route);
+								scope.suggestionController?.setSuggestions(currentSessionId, result.nextSteps);
 							}
-							if ((result.findings.length > 0 || result.spoken !== undefined) && extracted.turnEndId !== null) {
+							if (deps.session) {
 								const items: OpenPointItem[] = result.findings.map((finding, idx) => ({
 									id: `op_${idx + 1}`,
 									kind: finding.kind,
 									quote: finding.quote,
 									summary: finding.summary,
-									...(finding.key !== undefined ? { key: finding.key } : {}),
-									...(finding.value !== undefined ? { value: finding.value } : {}),
-									...(finding.options !== undefined ? { options: [...finding.options] } : {}),
 									status: "open",
 								}));
-								const parentTurnId = extracted.settledLeafTurnId ?? deps.session?.leafId?.() ?? null;
-								try {
-									deps.session?.appendEntry({
-										kind: "openPoints",
-										parentTurnId,
-										turnEndId: extracted.turnEndId,
-										userTurnId: turnId,
-										items,
-										...(result.spoken !== undefined ? { spoken: result.spoken } : {}),
-									});
-								} catch {
-									// Best-effort post-turn findings persistence never throws into the event loop.
-								}
+								deps.session.appendEntry({
+									kind: "openPoints",
+									parentTurnId: extracted.parentTurnId,
+									turnEndId: extracted.turnEndId,
+									userTurnId: turnId,
+									items,
+									...(result.spoken !== undefined ? { spoken: result.spoken } : {}),
+								});
 								const keyLabel = keybindings.actionLabel("pancode.openpoints.open");
 								const line = formatOpenPointsLine(items, keyLabel);
 								if (line !== null) scope.appPresentation.chatPanel.setTurnOpenPoints(turnId, line);
 								sessionFile.refreshOpenPoints();
-								if (phoneListening || scope.appPresentation.attachController.isPhoneListening()) {
-									scope.appPresentation.attachController.notifyOpenPoints(
-										result.spoken,
-										formatOpenPointsCounts(countOpenItems(items)),
-									);
-								}
+								scope.appPresentation.attachController.notifyOpenPoints(
+									result.spoken,
+									formatOpenPointsCounts(countOpenItems(items)),
+								);
 							}
 						})
 						.catch(() => {
@@ -507,11 +420,7 @@ export function createAppProjection(scope: ApplicationScope) {
 					// Best effort: unreadable session history never blocks turn settlement.
 				}
 			};
-			if (deps.chat.turnPhase().kind !== "idle") {
-				void deps.chat.whenSettled().then(triggerAfterSettle, () => {});
-			} else {
-				triggerAfterSettle();
-			}
+			void deps.chat.whenSettled().then(triggerAfterSettle, () => {});
 		},
 		refreshLiveWorkspaceGit: (force) => void refreshLiveWorkspaceGit(force),
 		refreshFooter: () => {

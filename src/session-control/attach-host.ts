@@ -63,7 +63,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
-import { activePath, foldOpenPoints } from "../domains/session/index.js";
+import { activePath, findLastEntry, foldOpenPoints } from "../domains/session/index.js";
 import { userRowOrigin } from "../domains/session/listing-scan.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
@@ -231,7 +231,7 @@ export interface AttachController extends AttachOperations, AttachControlSurface
 	state(): AttachHostState;
 	/** Bind an attended surface's thin ports into this controller; returns an unbind callback. */
 	bindScreen(ports: AttachScreenPorts): () => void;
-	/** True while at least one remote attach client (e.g. phone) is connected. */
+	/** The attach protocol exposes talk capability, not a dedicated phone flag. */
 	isPhoneListening(): boolean;
 	/** Notify listening clients about post-turn spoken words or waiting open points via existing v2 events. */
 	notifyOpenPoints(spoken: string | undefined, summary: string | null): void;
@@ -347,7 +347,9 @@ function composeControllerBrief(input: {
 					toolCount: summary.toolCount,
 					...(lastResponse !== null ? { lastResponse } : {}),
 				};
-	const branchEntries = activePath(input.session?.readEntries() ?? [], input.session?.leafId() ?? undefined);
+	const branchEntries = input.session?.current()
+		? activePath(input.session.readEntries(), input.session.leafId() ?? undefined)
+		: [];
 	const foldedPoints = foldOpenPoints(branchEntries);
 	const openQuestions = foldedPoints.flatMap((row) =>
 		row.items.filter((item) => item.kind === "question" && item.status === "open").map((item) => item.summary),
@@ -355,7 +357,13 @@ function composeControllerBrief(input: {
 	const openDecisions = foldedPoints.flatMap((row) =>
 		row.items.filter((item) => item.kind === "decision" && item.status === "open").map((item) => item.summary),
 	);
-	const latestSpoken = foldedPoints.find((row) => row.spoken !== undefined)?.spoken;
+	const lastOutcome = findLastEntry(
+		branchEntries,
+		(entry) => entry.kind === "custom" && entry.customType === "turnOutcome",
+	);
+	const lastId =
+		lastOutcome?.kind === "custom" ? (lastOutcome.data as { turnEnd?: { id?: string } } | null)?.turnEnd?.id : undefined;
+	const latestSpoken = foldedPoints.find((row) => row.turnEndId === lastId)?.spoken;
 	const openPoints =
 		openQuestions.length > 0 || openDecisions.length > 0 || latestSpoken !== undefined
 			? {
@@ -882,20 +890,10 @@ function createAttachComms(input: {
 	});
 }
 
-function notifyAttachOpenPoints(
-	open: Open | null,
-	pagePort: AttachPagePort,
-	spoken: string | undefined,
-	summary: string | null,
-): void {
-	if (open === null || open.host.presence().length === 0) return;
-	const text = spoken?.trim() || (summary ? `Waiting on you: ${summary}.` : "");
-	if (text.length === 0) return;
-	if (summary !== null && pagePort.canPage()) {
-		pagePort.page({ text: text.slice(0, 200), urgency: "normal" });
-	} else {
+function notifyOpenPoints(open: Open | null, spoken: string | undefined, summary: string | null): void {
+	const text = [summary && `Waiting on you: ${summary}.`, spoken].filter(Boolean).join(" ");
+	if (text && open?.host.canTalk())
 		open.host.publish({ type: "block", block: { kind: "note", title: "Open points", text } });
-	}
 }
 
 export function createAttachController(deps: AttachControllerDeps): AttachController {
@@ -1347,8 +1345,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				if (screen === bound) rebindScreen(deps);
 			};
 		},
-		isPhoneListening: () => open !== null && open.host.presence().length > 0,
-		notifyOpenPoints: (spoken, summary) => notifyAttachOpenPoints(open, pagePort, spoken, summary),
+		isPhoneListening: () => open?.host.canTalk() ?? false,
+		notifyOpenPoints: (spoken, summary) => notifyOpenPoints(open, spoken, summary),
 		async admit(role) {
 			if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 			if (role === null) {

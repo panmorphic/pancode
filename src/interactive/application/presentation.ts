@@ -328,7 +328,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				},
 				getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? "",
 				requestRender: () => tui.requestRender(),
-				onDraftChanged: () => deps.turnReader?.cancel(),
+				cancelReader: () => deps.turnReader?.cancel(),
 			})
 		: null;
 	scope.suggestionController = suggestionController;
@@ -336,7 +336,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		bindSuggestionEditorChrome(editor, presentation.editorChrome, suggestionController);
 		const originalResetForNewSession = presentation.resetForNewSession;
 		presentation.resetForNewSession = () => {
-			suggestionController.onSessionChange(deps.session?.current()?.id);
+			suggestionController.cancel();
 			originalResetForNewSession();
 		};
 	}

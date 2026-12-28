@@ -94,7 +94,7 @@ export {
 	type OpenPointsCounts,
 	openPointsCounts,
 	openPointsForTurnEnd,
-	resolveOpenPointItem,
+	visibleQuestions,
 } from "./open-points.js";
 export { protectedArtifactEntriesForCurrentSession } from "./protected-artifact-recording.js";
 export type { RecallTelemetry } from "./recall-telemetry.js";
