@@ -12,6 +12,22 @@ export type ExecutionPlanScope = "readonly" | "workspace";
 export type ExecutionPlanFailurePolicy = "stop" | "continue";
 
 /**
+ * Policy governing how settled predecessor facts cross dependency edges:
+ * worktree base chaining, output threading form, partial-work handoff to
+ * verification/review steps, and halting on result-contract quality failure.
+ */
+export interface ExecutionPlanEdgePolicy {
+	/** Chain writing stages' task worktree base onto the previous preserved commit. */
+	chainWorktreeBase?: boolean;
+	/** How predecessor output crosses an edge ("handoffs" is the default when omitted). */
+	carryOutput?: "handoffs" | "pipeline" | "none";
+	/** Allow a `worker_partial_work` predecessor with real changes to pass to a checker/reviewer dependent. */
+	partialWorkToReviewer?: boolean;
+	/** Halt dependents when a predecessor's result contract recorded `quality === "fail"`. */
+	haltOnQualityFail?: boolean;
+}
+
+/**
  * Membership of one statically unrolled bounded loop.
  *
  * A loop in a playbook compiles to `maxAttempts` conditional check nodes
@@ -137,6 +153,8 @@ export interface ExecutionPlan {
 	 * never in the operator's checkout. Sealed in the hash, so a resume cannot switch where the work lands.
 	 */
 	isolation?: "worktree";
+	/** Optional edge policy for dependency transitions; omitted when standard handoff semantics apply. */
+	edgePolicy?: ExecutionPlanEdgePolicy;
 	onFailure: ExecutionPlanFailurePolicy;
 	steps: ReadonlyArray<ExecutionPlanStep>;
 	loops: ReadonlyArray<ExecutionPlanLoop>;
@@ -182,10 +200,21 @@ function canonicalSteps(steps: ReadonlyArray<ExecutionPlanStepInput>): Execution
 	);
 }
 
-function endpointWaveLimit(endpoint: ExecutionPlanAgentStep["endpoint"]): number {
+export function endpointWaveLimit(endpoint: ExecutionPlanAgentStep["endpoint"]): number {
 	if (endpoint === undefined) return Number.POSITIVE_INFINITY;
 	const available = endpoint.limit - (endpoint.foregroundHeld ?? 0);
 	return Number.isNaN(available) ? 1 : Math.max(1, available);
+}
+
+function canonicalEdgePolicy(policy: ExecutionPlanEdgePolicy | undefined): ExecutionPlanEdgePolicy | undefined {
+	if (policy === undefined) return undefined;
+	const normalized: ExecutionPlanEdgePolicy = {
+		...(policy.chainWorktreeBase === true ? { chainWorktreeBase: true } : {}),
+		...(policy.carryOutput !== undefined && policy.carryOutput !== "handoffs" ? { carryOutput: policy.carryOutput } : {}),
+		...(policy.partialWorkToReviewer === true ? { partialWorkToReviewer: true } : {}),
+		...(policy.haltOnQualityFail === true ? { haltOnQualityFail: true } : {}),
+	};
+	return Object.keys(normalized).length === 0 ? undefined : normalized;
 }
 
 /**
@@ -426,6 +455,7 @@ export function compileExecutionPlan(input: ExecutionPlanInput): ExecutionPlan {
 	checkLoops(steps, loops);
 	const waves = executionPlanWaves(steps, input.maxWorkers);
 	checkWriteBoundaryWaves(steps, waves, input.writers);
+	const edgePolicy = canonicalEdgePolicy(input.edgePolicy);
 	const canonical = {
 		version: 4 as const,
 		topology: input.topology,
@@ -433,6 +463,7 @@ export function compileExecutionPlan(input: ExecutionPlanInput): ExecutionPlan {
 		maxWorkers: input.maxWorkers,
 		...(input.writers === 1 ? { writers: 1 as const } : {}),
 		...(input.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+		...(edgePolicy !== undefined ? { edgePolicy } : {}),
 		onFailure: input.onFailure,
 		steps,
 		loops,
@@ -452,6 +483,7 @@ export function bindExecutionPlanEndpoints(
 		maxWorkers: plan.maxWorkers,
 		...(plan.writers === 1 ? { writers: 1 as const } : {}),
 		...(plan.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+		...(plan.edgePolicy !== undefined ? { edgePolicy: plan.edgePolicy } : {}),
 		onFailure: plan.onFailure,
 		steps: plan.steps.map((step) => {
 			if (step.kind === "code") return step;
@@ -474,6 +506,7 @@ export function executionPlanIdentityHash(plan: ExecutionPlan): string {
 		maxWorkers: plan.maxWorkers,
 		...(plan.writers === 1 ? { writers: 1 as const } : {}),
 		...(plan.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+		...(plan.edgePolicy !== undefined ? { edgePolicy: plan.edgePolicy } : {}),
 		onFailure: plan.onFailure,
 		steps: plan.steps.map((step) => withoutEndpoint(step)),
 		loops: plan.loops,
@@ -553,6 +586,7 @@ export function spliceExecutionPlan(
 		maxWorkers: plan.maxWorkers,
 		...(plan.writers === 1 ? { writers: 1 as const } : {}),
 		...(plan.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+		...(plan.edgePolicy !== undefined ? { edgePolicy: plan.edgePolicy } : {}),
 		onFailure: plan.onFailure,
 		steps: [...rewired, ...inserted],
 		loops: plan.loops,
@@ -660,6 +694,7 @@ export function applyGraphEditToExecutionPlan(
 		maxWorkers: plan.maxWorkers,
 		...(plan.writers === 1 ? { writers: 1 as const } : {}),
 		...(plan.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+		...(plan.edgePolicy !== undefined ? { edgePolicy: plan.edgePolicy } : {}),
 		onFailure: plan.onFailure,
 		steps: orderedSteps,
 		loops: plan.loops,
