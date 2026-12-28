@@ -144,7 +144,7 @@ const runningShellRecords = new WeakMap<ToolResult, BackgroundShell>();
 const killedShellRecords = new WeakMap<ToolResult, ReadonlyArray<KilledShellRecord>>();
 
 /** Trusted in-process record for one shell id targeted by `bash` `kill sh-N`. */
-export interface KilledShellRecord {
+interface KilledShellRecord {
 	readonly id: string;
 	readonly shell: BackgroundShell | null;
 	readonly result: ToolResult | null;
@@ -264,24 +264,20 @@ export function collectedShellRecord(result: ToolResult): CollectedShellRecord |
 	return collectedShellRecords.get(result);
 }
 
-/** Bind a still-running background shell launch or poll result to its trusted in-process shell record. */
 export function markRunningShellResult(result: ToolResult, shell: BackgroundShell): ToolResult {
 	runningShellRecords.set(result, shell);
 	return result;
 }
 
-/** Read the trusted running-shell record attached by `bash` or `monitor`. */
 export function runningShellRecord(result: ToolResult): BackgroundShell | undefined {
 	return runningShellRecords.get(result);
 }
 
-/** Bind a `bash` `kill sh-N` result to the trusted in-process records of the shells it stopped. */
 export function markKilledShellResult(result: ToolResult, killed: ReadonlyArray<KilledShellRecord>): ToolResult {
 	killedShellRecords.set(result, killed);
 	return result;
 }
 
-/** Read the trusted killed-shell records attached by `bash` `killBackground`. */
 export function killedShellRecord(result: ToolResult): ReadonlyArray<KilledShellRecord> | undefined {
 	return killedShellRecords.get(result);
 }
@@ -289,12 +285,12 @@ export function killedShellRecord(result: ToolResult): ReadonlyArray<KilledShell
 /** Carry trusted background-shell records across registry result wrapping/cloning. */
 export function carryBackgroundShellRecords(source: ToolResult, target: ToolResult): void {
 	if (source === target) return;
-	const collected = collectedShellRecords.get(source);
-	if (collected !== undefined) collectedShellRecords.set(target, collected);
-	const running = runningShellRecords.get(source);
-	if (running !== undefined) runningShellRecords.set(target, running);
-	const killed = killedShellRecords.get(source);
-	if (killed !== undefined) killedShellRecords.set(target, killed);
+	for (const map of [collectedShellRecords, runningShellRecords, killedShellRecords] as ReadonlyArray<
+		WeakMap<ToolResult, unknown>
+	>) {
+		const value = map.get(source);
+		if (value !== undefined) map.set(target, value);
+	}
 }
 
 /** Read a fresh masked live-output snapshot for a running background shell, or null once settled or unavailable. */

@@ -8,6 +8,7 @@
  * Resolves every surface name to its live PanTerm entry/id at admission time so the operator approves exact targets
  * and the tool body never looks up names a second time.
  */
+import { isRecord } from "../core/type-guards.js";
 import type { SurfaceState } from "../core/views/surface-state.js";
 import type {
 	PantermFloatOrder,
@@ -39,7 +40,7 @@ export const ARRANGE_ACTIONS = [
 	"layout",
 	"next-waiting",
 ] as const;
-export type ArrangeAction = (typeof ARRANGE_ACTIONS)[number];
+type ArrangeAction = (typeof ARRANGE_ACTIONS)[number];
 
 export function isArrangeAction(action: string): action is ArrangeAction {
 	return (ARRANGE_ACTIONS as ReadonlyArray<string>).includes(action);
@@ -73,12 +74,7 @@ export type ArrangeOp =
 
 type ArrangeAdmission =
 	| { readonly kind: "refused"; readonly message: string }
-	| {
-			readonly kind: "arrange";
-			readonly op: ArrangeOp;
-			readonly entries: ReadonlyArray<TerminalEntry>;
-			readonly asks: ReadonlyArray<string>;
-	  };
+	| { readonly kind: "arrange"; readonly op: ArrangeOp; readonly asks: ReadonlyArray<string> };
 
 interface ArrangeHelpers {
 	describe(entry: TerminalEntry): string;
@@ -115,20 +111,10 @@ function boolArg(args: Record<string, unknown>, key: string, defaultValue: boole
 /** Validate a float rectangle `{x, y, width, height}` in thousandths (0..1000). */
 export function parseFloatRectArg(raw: unknown): PantermFloatRect | string | undefined {
 	if (raw === undefined) return undefined;
-	if (raw === null || typeof raw !== "object" || Array.isArray(raw))
-		return "rect is an object with integer x, y, width, height (thousandths, 0..1000)";
-	const record = raw as Record<string, unknown>;
-	const { x, y, width, height } = record;
-	if (
-		typeof x !== "number" ||
-		typeof y !== "number" ||
-		typeof width !== "number" ||
-		typeof height !== "number" ||
-		!Number.isInteger(x) ||
-		!Number.isInteger(y) ||
-		!Number.isInteger(width) ||
-		!Number.isInteger(height)
-	)
+	if (!isRecord(raw)) return "rect is an object with integer x, y, width, height (thousandths, 0..1000)";
+	const { x, y, width, height } = raw;
+	const integer = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
+	if (!integer(x) || !integer(y) || !integer(width) || !integer(height))
 		return "rect x, y, width and height must be integers";
 	if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1000 || y + height > 1000)
 		return "rect must have positive width and height and fit within 0..1000";
@@ -144,8 +130,7 @@ function tabAsk(verb: string, entry: TerminalEntry, helpers: ArrangeHelpers): st
 }
 
 function parseLayoutApply(raw: unknown, tabId: string, snapshot: TerminalSnapshot): PantermTabLayout | string {
-	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return "layout must be an object";
-	const obj = raw as Record<string, unknown>;
+	if (!isRecord(raw)) return "layout must be an object";
 	const tabPaneIds = new Set(
 		snapshot.entries
 			.filter((entry) => entry.tabId === tabId && entry.paneId !== null)
@@ -167,15 +152,14 @@ function parseLayoutApply(raw: unknown, tabId: string, snapshot: TerminalSnapsho
 
 	const parseNode = (node: unknown, depth: number): PantermLayoutNode | string => {
 		if (depth > LAYOUT_MAX_DEPTH) return `a tab's panes cannot be split more than ${LAYOUT_MAX_DEPTH} levels deep`;
-		if (node === null || typeof node !== "object" || Array.isArray(node)) return "invalid layout node";
-		const rec = node as Record<string, unknown>;
-		if ("pane" in rec) {
-			const id = resolvePane(rec.pane);
+		if (!isRecord(node)) return "invalid layout node";
+		if ("pane" in node) {
+			const id = resolvePane(node.pane);
 			if (Array.isArray(id)) return id[0] as string;
 			tiled.add(id);
 			return { pane: id };
 		}
-		const { split, ratio, first, second } = rec;
+		const { split, ratio, first, second } = node;
 		if (split !== "right" && split !== "down") return "layout split direction must be 'right' or 'down'";
 		if (typeof ratio !== "number" || !Number.isFinite(ratio) || ratio < 0.1 || ratio > 0.9)
 			return "layout split ratio must be a number from 0.1 to 0.9";
@@ -186,18 +170,17 @@ function parseLayoutApply(raw: unknown, tabId: string, snapshot: TerminalSnapsho
 		return { split, ratio: Math.round(ratio * 1000), first: left, second: right };
 	};
 
-	const tiles = parseNode(obj.tiles, 0);
+	const tiles = parseNode(raw.tiles, 0);
 	if (typeof tiles === "string") return tiles;
 
 	const floats: Array<{ readonly pane: string; readonly rect: PantermFloatRect }> = [];
-	if (obj.floats !== undefined) {
-		if (!Array.isArray(obj.floats)) return "layout floats must be an array";
-		for (const item of obj.floats) {
-			if (item === null || typeof item !== "object" || Array.isArray(item)) return "invalid float entry in layout";
-			const rec = item as Record<string, unknown>;
-			const id = resolvePane(rec.pane);
+	if (raw.floats !== undefined) {
+		if (!Array.isArray(raw.floats)) return "layout floats must be an array";
+		for (const item of raw.floats) {
+			if (!isRecord(item)) return "invalid float entry in layout";
+			const id = resolvePane(item.pane);
 			if (Array.isArray(id)) return id[0] as string;
-			const rect = parseFloatRectArg(rec.rect);
+			const rect = parseFloatRectArg(item.rect);
 			if (rect === undefined) return "layout float entry requires rect";
 			if (typeof rect === "string") return rect;
 			floats.push({ pane: id, rect });
@@ -212,11 +195,11 @@ function parseLayoutApply(raw: unknown, tabId: string, snapshot: TerminalSnapsho
 	}
 
 	let zoomed: string | null = null;
-	if (obj.zoomed !== undefined && obj.zoomed !== null) {
-		if (typeof obj.zoomed !== "string" || obj.zoomed.trim().length === 0) return "layout zoomed must be a pane name";
-		const target = snapshot.find(obj.zoomed);
+	if (raw.zoomed !== undefined && raw.zoomed !== null) {
+		if (typeof raw.zoomed !== "string" || raw.zoomed.trim().length === 0) return "layout zoomed must be a pane name";
+		const target = snapshot.find(raw.zoomed);
 		if (!target || target.paneId === null || target.tabId !== tabId)
-			return `layout zoomed pane '${obj.zoomed}' is not in this tab`;
+			return `layout zoomed pane '${raw.zoomed}' is not in this tab`;
 		if (!tiled.has(target.paneId)) return "a float cannot be zoomed";
 		zoomed = target.paneId;
 	}
@@ -230,17 +213,21 @@ export function planArrange(
 	snapshot: TerminalSnapshot,
 	helpers: ArrangeHelpers,
 ): ArrangeAdmission {
+	const ok = (op: ArrangeOp, asks: ReadonlyArray<string>): ArrangeAdmission => ({ kind: "arrange", op, asks });
 	if (action === "next-waiting") {
 		if (args.name !== undefined) return refused("action=next-waiting takes no name");
 		const waiting = snapshot.entries.filter((e) => e.status === "waiting");
 		if (waiting.length === 0) return refused("no pane needs input");
-		const asks = waiting.some((e) => !e.owned)
-			? ["focus the next pane waiting for input, which may be one this session did not open"]
-			: [];
-		return { kind: "arrange", op: { action: "next-waiting" }, entries: [], asks };
+		return ok(
+			{ action: "next-waiting" },
+			waiting.some((e) => !e.owned)
+				? ["focus the next pane waiting for input, which may be one this session did not open"]
+				: [],
+		);
 	}
 
 	if (entry === undefined) return refused(`action=${action} needs name; terminal action=list shows the names`);
+	const notTab = entry.kind !== "tab" && !entry.self;
 
 	if (action === "move") {
 		if (entry.self || !entry.paneId) return refused("move needs a named pane other than self");
@@ -254,7 +241,7 @@ export function planArrange(
 			const who = entry.owned ? "which also holds surfaces this session did not open" : helpers.notOwned(entry);
 			asks.unshift(`move ${helpers.describe(entry)} to ${placement.where}, ${who}`);
 		}
-		return { kind: "arrange", op: { action: "move", entry, placement }, entries: [entry], asks };
+		return ok({ action: "move", entry, placement }, asks);
 	}
 
 	if (action === "resize") {
@@ -262,8 +249,10 @@ export function planArrange(
 		if (ratio === undefined) return refused("action=resize needs ratio, from 0.1 to 0.9");
 		if (typeof ratio === "string") return refused(ratio);
 		if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
-		const asks = entry.owned || entry.self ? [] : [`resize ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
-		return { kind: "arrange", op: { action: "resize", entry, ratio }, entries: [entry], asks };
+		return ok(
+			{ action: "resize", entry, ratio },
+			entry.owned || entry.self ? [] : [`resize ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`],
+		);
 	}
 
 	if (action === "hide") {
@@ -273,18 +262,20 @@ export function planArrange(
 		const asks = entry.owned ? [] : [`hide ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
 		if (asks.length === 0 && entry.kind === "tab" && entry.hasForeignPanes)
 			asks.push(`hide ${helpers.describe(entry)}, which also holds surfaces this session did not open`);
-		return { kind: "arrange", op: { action: "hide", entry }, entries: [entry], asks };
+		return ok({ action: "hide", entry }, asks);
 	}
 
 	if (action === "show") {
 		if (entry.self) return refused("self is this PanCode's own pane: show does not reach it");
 		if (entry.kind !== "tab") return refused(`${entry.name} is a pane; only a hidden tab is shown`);
-		const asks = entry.owned ? [] : [`show ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
-		return { kind: "arrange", op: { action: "show", entry }, entries: [entry], asks };
+		return ok(
+			{ action: "show", entry },
+			entry.owned ? [] : [`show ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`],
+		);
 	}
 
 	if (action === "reorder") {
-		if (entry.kind !== "tab" && !entry.self) return refused(`${entry.name} is a pane; reorder names a tab`);
+		if (notTab) return refused(`${entry.name} is a pane; reorder names a tab`);
 		if (entry.hidden) return refused(`${entry.name} is hidden; show it first`);
 		const hasIndex = args.index !== undefined;
 		const pos = textArg(args, "position");
@@ -311,16 +302,14 @@ export function planArrange(
 				ref = near.tabId;
 			}
 		}
-		return {
-			kind: "arrange",
-			op: { action: "reorder", entry, how, ...(ref !== undefined ? { ref } : {}) },
-			entries: [entry],
-			asks: tabAsk("reorder", entry, helpers),
-		};
+		return ok(
+			{ action: "reorder", entry, how, ...(ref !== undefined ? { ref } : {}) },
+			tabAsk("reorder", entry, helpers),
+		);
 	}
 
 	if (action === "group") {
-		if (entry.kind !== "tab" && !entry.self) return refused(`${entry.name} is a pane; group names a tab`);
+		if (notTab) return refused(`${entry.name} is a pane; group names a tab`);
 		if (entry.pinned) return refused("unpin the tab before grouping it");
 		const group = textArg(args, "group");
 		if (group === undefined) return refused("action=group needs group (a key, auto, or none)");
@@ -333,51 +322,39 @@ export function planArrange(
 			mode = "set";
 			key = group;
 		}
-		return {
-			kind: "arrange",
-			op: { action: "group", entry, mode, ...(key !== undefined ? { key } : {}) },
-			entries: [entry],
-			asks: tabAsk("group", entry, helpers),
-		};
+		return ok({ action: "group", entry, mode, ...(key !== undefined ? { key } : {}) }, tabAsk("group", entry, helpers));
 	}
 
 	if (action === "fold") {
-		if (entry.kind !== "tab" && !entry.self) return refused(`${entry.name} is a pane; fold names a tab`);
+		if (notTab) return refused(`${entry.name} is a pane; fold names a tab`);
 		if (!entry.group) return refused("the tab has no group");
 		const on = boolArg(args, "on", true);
 		if (typeof on === "string") return refused(on);
-		const groupTabs = snapshot.entries.filter((e) => (e.kind === "tab" || e.self) && e.group === entry.group);
-		const foreign = groupTabs.some((e) => !e.owned || e.hasForeignPanes || e.self);
-		const asks = foreign
-			? [`${on ? "fold" : "unfold"} group ${JSON.stringify(entry.group)}, which includes tabs this session did not open`]
-			: [];
-		return { kind: "arrange", op: { action: "fold", entry, on }, entries: [entry], asks };
+		const foreign = snapshot.entries.some(
+			(e) => (e.kind === "tab" || e.self) && e.group === entry.group && (!e.owned || e.hasForeignPanes || e.self),
+		);
+		return ok(
+			{ action: "fold", entry, on },
+			foreign
+				? [`${on ? "fold" : "unfold"} group ${JSON.stringify(entry.group)}, which includes tabs this session did not open`]
+				: [],
+		);
 	}
 
 	if (action === "pin") {
-		if (entry.kind !== "tab" && !entry.self) return refused(`${entry.name} is a pane; pin names a tab`);
+		if (notTab) return refused(`${entry.name} is a pane; pin names a tab`);
 		const on = boolArg(args, "on", true);
 		if (typeof on === "string") return refused(on);
 		if (on && entry.hidden) return refused("show the tab before pinning it");
-		return {
-			kind: "arrange",
-			op: { action: "pin", entry, on },
-			entries: [entry],
-			asks: tabAsk(on ? "pin" : "unpin", entry, helpers),
-		};
+		return ok({ action: "pin", entry, on }, tabAsk(on ? "pin" : "unpin", entry, helpers));
 	}
 
 	if (action === "color") {
-		if (entry.kind !== "tab" && !entry.self) return refused(`${entry.name} is a pane; color names a tab`);
+		if (notTab) return refused(`${entry.name} is a pane; color names a tab`);
 		const color = textArg(args, "color");
 		if (color === undefined || !(TAB_COLOR_VALUES as ReadonlyArray<string>).includes(color))
 			return refused(`action=color needs color, one of ${TAB_COLOR_VALUES.join(", ")}`);
-		return {
-			kind: "arrange",
-			op: { action: "color", entry, color: color as PantermTabColor },
-			entries: [entry],
-			asks: tabAsk(`colour ${color} on`, entry, helpers),
-		};
+		return ok({ action: "color", entry, color: color as PantermTabColor }, tabAsk(`colour ${color} on`, entry, helpers));
 	}
 
 	if (action === "mark") {
@@ -394,12 +371,7 @@ export function planArrange(
 				: entry.owned
 					? []
 					: [`mark ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
-		return {
-			kind: "arrange",
-			op: { action: "mark", entry, status: status as SurfaceState },
-			entries: [entry],
-			asks,
-		};
+		return ok({ action: "mark", entry, status: status as SurfaceState }, asks);
 	}
 
 	if (action === "stack") {
@@ -418,8 +390,10 @@ export function planArrange(
 				return refused("stack position is front, back, up or down");
 			to = pos;
 		}
-		const asks = entry.owned ? [] : [`reorder float ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
-		return { kind: "arrange", op: { action: "stack", entry, to }, entries: [entry], asks };
+		return ok(
+			{ action: "stack", entry, to },
+			entry.owned ? [] : [`reorder float ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`],
+		);
 	}
 
 	if (action === "zoom") {
@@ -428,33 +402,37 @@ export function planArrange(
 		if (entry.hidden) return refused("show the tab before zooming a pane");
 		const on = boolArg(args, "on", true);
 		if (typeof on === "string") return refused(on);
-		const siblings = snapshot.entries.filter((e) => e.tabId === entry.tabId);
-		const tabHasForeign = siblings.some((e) => !e.self && (!e.owned || e.hasForeignPanes));
-		const asks: string[] = [];
-		if (entry.self) {
-			if (tabHasForeign)
-				asks.push(`${on ? "zoom" : "unzoom"} self in a tab that holds surfaces this session did not open`);
-		} else if (!entry.owned) {
-			asks.push(`${on ? "zoom" : "unzoom"} ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`);
-		} else if (tabHasForeign) {
-			asks.push(
-				`${on ? "zoom" : "unzoom"} ${helpers.describe(entry)} in a tab that holds surfaces this session did not open`,
-			);
-		}
-		return { kind: "arrange", op: { action: "zoom", entry, on }, entries: [entry], asks };
+		const tabHasForeign = snapshot.entries.some(
+			(e) => e.tabId === entry.tabId && !e.self && (!e.owned || e.hasForeignPanes),
+		);
+		const verb = on ? "zoom" : "unzoom";
+		const subject = entry.self ? "self" : helpers.describe(entry);
+		const asks =
+			!entry.self && !entry.owned
+				? [`${verb} ${subject}, ${helpers.notOwned(entry)}`]
+				: tabHasForeign
+					? [`${verb} ${subject} in a tab that holds surfaces this session did not open`]
+					: [];
+		return ok({ action: "zoom", entry, on }, asks);
 	}
 
 	if (action === "swap") {
-		if (entry.self) return refused("self cannot be swapped");
-		if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
-		if (entry.hidden) return refused("show the tab before swapping its pane");
+		const checkSwapPane = (pane: TerminalEntry): string | null =>
+			pane.self
+				? "self cannot be swapped"
+				: pane.paneId === null
+					? `'${pane.name}' is a tab of several panes; name one of its panes`
+					: pane.hidden
+						? "show the tab before swapping its pane"
+						: null;
+		const entryErr = checkSwapPane(entry);
+		if (entryErr) return refused(entryErr);
 		const nearName = textArg(args, "near");
 		if (nearName === undefined) return refused("action=swap needs near, the other pane");
 		const other = snapshot.find(nearName);
 		if (other === undefined) return refused(`no surface is named '${nearName}'; terminal action=list shows the names`);
-		if (other.self) return refused("self cannot be swapped");
-		if (other.paneId === null) return refused(`'${other.name}' is a tab of several panes; name one of its panes`);
-		if (other.hidden) return refused("show the tab before swapping its pane");
+		const otherErr = checkSwapPane(other);
+		if (otherErr) return refused(otherErr);
 		if (other.paneId === entry.paneId) return refused("cannot swap a pane with itself");
 		const asks: string[] = [];
 		if (!entry.owned) asks.push(`swap ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`);
@@ -468,29 +446,26 @@ export function planArrange(
 						const who = tab.owned ? "which also holds surfaces this session did not open" : helpers.notOwned(tab);
 						asks.push(`swap across ${helpers.describe(tab)}, ${who}`);
 					}
-				} else {
-					const hasForeign = snapshot.entries.some((e) => e.tabId === pane.tabId && !e.self && !e.owned);
-					if (hasForeign)
-						asks.push(
-							`swap ${helpers.describe(pane)} across this PanCode's tab, which holds surfaces this session did not open`,
-						);
+				} else if (snapshot.entries.some((e) => e.tabId === pane.tabId && !e.self && !e.owned)) {
+					asks.push(
+						`swap ${helpers.describe(pane)} across this PanCode's tab, which holds surfaces this session did not open`,
+					);
 				}
 			}
 		}
-		return { kind: "arrange", op: { action: "swap", a: entry, b: other }, entries: [entry, other], asks };
+		return ok({ action: "swap", a: entry, b: other }, asks);
 	}
 
 	// action === "layout"
-	if (args.layout === undefined) {
-		return { kind: "arrange", op: { action: "layout-read", entry }, entries: [entry], asks: [] };
-	}
+	if (args.layout === undefined) return ok({ action: "layout-read", entry }, []);
 	if (entry.hidden) return refused("show the tab before applying a layout");
 	const parsed = parseLayoutApply(args.layout, entry.tabId, snapshot);
 	if (typeof parsed === "string") return refused(parsed);
-	const tabEntries = snapshot.entries.filter((e) => e.tabId === entry.tabId);
-	const foreignOrSelf = tabEntries.some((e) => e.self || !e.owned || e.hasForeignPanes);
-	const asks = foreignOrSelf
-		? [`apply a layout to ${entry.self ? "this PanCode's own tab" : helpers.describe(entry)}`]
-		: [];
-	return { kind: "arrange", op: { action: "layout-apply", entry, layout: parsed }, entries: [entry], asks };
+	const foreignOrSelf = snapshot.entries.some(
+		(e) => e.tabId === entry.tabId && (e.self || !e.owned || e.hasForeignPanes),
+	);
+	return ok(
+		{ action: "layout-apply", entry, layout: parsed },
+		foreignOrSelf ? [`apply a layout to ${entry.self ? "this PanCode's own tab" : helpers.describe(entry)}`] : [],
+	);
 }

@@ -68,10 +68,6 @@ type CollectivePolicy = Pick<BodyOf<"collective.open">, "form" | "audience" | "c
 	workers: number;
 };
 
-interface OpenCollectiveInput extends OpenPeerCollectiveInput {
-	policy: CollectivePolicy;
-}
-
 /** Validate before opening the collective: a later graph edit cannot roll back an earlier one. */
 function resolveTaskGraph(tasks: ReadonlyArray<PeerTask>): { dependsOn: number[][]; topoOrder: number[] } {
 	const count = tasks.length;
@@ -155,7 +151,9 @@ export function openPeerCollective(input: OpenPeerCollectiveInput): Promise<Peer
  * Open one collective and its initial graph. The host records every form this way; only a peers collective's members
  * read the board, so a serialized or competing form's facts stay with the host and the operator (spec 13 F1).
  */
-export async function openCollective(input: OpenCollectiveInput): Promise<PeerCollective> {
+export async function openCollective(
+	input: OpenPeerCollectiveInput & { policy: CollectivePolicy },
+): Promise<PeerCollective> {
 	const { dependsOn, topoOrder } = resolveTaskGraph(input.tasks);
 	const ledger = await hostLedger(input.ledger);
 	try {

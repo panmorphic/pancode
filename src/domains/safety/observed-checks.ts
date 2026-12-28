@@ -5,6 +5,7 @@ import type { CallFact, CallFactProducer } from "../../core/call-fact.js";
 import { withoutLeadingCdTo } from "../../core/leading-cd.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { asRecord } from "../../core/type-guards.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import type { ObservedCheck } from "../session/task-board.js";
@@ -15,7 +16,6 @@ import { readCommand } from "./command-reading.js";
 import { type DeclaredVerifierCommand, declaredCheckRuns, declaredVerifierCommands } from "./declared-checks.js";
 import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";
 import {
-	asRecord,
 	callFactOf,
 	capabilityEntries,
 	packageScriptId,
@@ -57,7 +57,8 @@ interface FactFoldStep {
 	at?: string | undefined;
 	turnId?: string | null | undefined;
 	result?: unknown;
-	operatorBash?: { excludeFromContext: boolean } | undefined;
+	/** Undefined for non-operator calls; true when excluded from model context (`!!`), false for `!`. */
+	operatorBash?: boolean | undefined;
 }
 
 export interface StandingPassRecord {
@@ -67,7 +68,7 @@ export interface StandingPassRecord {
 	readonly result: unknown;
 	readonly turnId: string | null;
 	readonly declared: ReadonlyArray<DeclaredVerifierCommand>;
-	readonly operatorBash?: { excludeFromContext: boolean } | undefined;
+	readonly operatorBash?: boolean | undefined;
 	readonly dispatchEvidence?: FinishContractEvidence | undefined;
 }
 
@@ -86,19 +87,6 @@ interface StandingEntry extends Omit<StandingPassRecord, "check"> {
 	dispatch?: boolean;
 	receiptKeys: string[];
 	receiptLabel?: string | undefined;
-}
-
-/** Settle an operator `!` (`bashExecution`) row through `createCallFactProducer`; cancelled rows settle nothing. */
-function operatorBashFact(entry: Record<string, unknown>, producer: CallFactProducer): CallFact | null {
-	const command = typeof entry.command === "string" && entry.command ? entry.command : null;
-	if (!command || entry.cancelled === true) return null;
-	const cwd = typeof entry.cwd === "string" && entry.cwd ? entry.cwd : undefined;
-	return producer.settle(undefined, {
-		tool: ToolNames.Bash,
-		args: cwd ? { command, cwd } : { command },
-		verdictOutcome: "ok",
-		result: { kind: "ok", details: entry },
-	});
 }
 
 const effectiveBase = (root: string, args: Record<string, unknown> | undefined) =>
@@ -227,17 +215,6 @@ export function createFactFold(options: FactFoldOptions) {
 	let latestRev: number | null = null;
 	let foldedEntries = 0;
 	let operatorProducer: CallFactProducer | undefined;
-	const lazyProducer = () => {
-		operatorProducer ??= createCallFactProducer({
-			cwd: root,
-			...(options.env ? { env: options.env } : {}),
-			...(options.scratchRoots ? { scratchRoots: options.scratchRoots } : {}),
-			sessionVerifiers: declared
-				.filter((c) => c.session)
-				.map((c) => ({ id: c.id, command: c.segments.map((s) => shellJoin(s)).join(" && ") })),
-		});
-		return operatorProducer;
-	};
 
 	const step = (input: FactFoldStep) => {
 		const { fact } = input;
@@ -278,7 +255,7 @@ export function createFactFold(options: FactFoldOptions) {
 				launched.set(input.id, { tool: input.tool, args: input.args, mutationCount: launchMutationCount });
 				if (check) checkingCalls.set(input.id, null);
 			}
-			if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, fact.revision);
+			if (input.operatorBash === undefined) latestRev = Math.max(latestRev ?? 0, fact.revision);
 			return out(false, false);
 		}
 		if (fact.of !== undefined && fact.delivery === "ran") {
@@ -296,7 +273,7 @@ export function createFactFold(options: FactFoldOptions) {
 			fact.changes.kind !== "none" &&
 			(fact.changes.kind === "paths" ||
 				Boolean(changePaths?.length) ||
-				revEnd > (input.operatorBash ? fact.revision : Math.max(latestRev ?? 0, fact.revision)));
+				revEnd > (input.operatorBash !== undefined ? fact.revision : Math.max(latestRev ?? 0, fact.revision)));
 		const checkInfo =
 			fact.delivery === "ran"
 				? resolveCheck(
@@ -312,7 +289,7 @@ export function createFactFold(options: FactFoldOptions) {
 					)
 				: null;
 		if (checkInfo?.readerPromoted && fact.changes.kind === "unknown" && !changePaths?.length) mutated = false;
-		if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, revEnd);
+		if (input.operatorBash === undefined) latestRev = Math.max(latestRev ?? 0, revEnd);
 
 		if (mutated) {
 			const cleared = new Set<string>();
@@ -468,17 +445,30 @@ export function createFactFold(options: FactFoldOptions) {
 			return;
 		}
 		if (item.kind === "bashExecution") {
-			const fact = operatorBashFact(item, lazyProducer());
-			if (!fact) return;
-			const cwd = typeof item.cwd === "string" && item.cwd ? item.cwd : undefined;
+			const { command, cwd } = item;
+			if (typeof command !== "string" || !command || item.cancelled === true) return;
+			operatorProducer ??= createCallFactProducer({
+				cwd: root,
+				...(options.env ? { env: options.env } : {}),
+				...(options.scratchRoots ? { scratchRoots: options.scratchRoots } : {}),
+				sessionVerifiers: declared
+					.filter((c) => c.session)
+					.map((c) => ({ id: c.id, command: c.segments.map((s) => shellJoin(s)).join(" && ") })),
+			});
+			const args = typeof cwd === "string" && cwd ? { command, cwd } : { command };
 			step({
 				id: `#${index}`,
 				tool: ToolNames.Bash,
-				args: cwd ? { command: item.command as string, cwd } : { command: item.command as string },
-				fact,
+				args,
+				fact: operatorProducer.settle(undefined, {
+					tool: ToolNames.Bash,
+					args,
+					verdictOutcome: "ok",
+					result: { kind: "ok", details: item },
+				}),
 				at,
 				turnId: turnIdOf(entry),
-				operatorBash: { excludeFromContext: item.excludeFromContext === true },
+				operatorBash: item.excludeFromContext === true,
 			});
 			return;
 		}
@@ -672,7 +662,6 @@ export function standingDispatchRuns(
 	start: number,
 	workspaceRoot: string,
 	scratchRoots: ReadonlyArray<string> = [],
-	_gitHelpers?: boolean,
 ): string[] {
 	const { checks, dispatchRuns } = foldEntries(entries.slice(start), {
 		cwd: workspaceRoot,

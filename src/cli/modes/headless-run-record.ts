@@ -260,11 +260,12 @@ export async function recordHeadlessMainAgentRun(input: {
 	const toolStats = sortedToolStats(input.stats.toolStats);
 	const checkFreshness = input.stats.runEffects.checkFreshness();
 	const checks = input.chat.lastTurnAuthoredChecks?.();
+	const effects = input.stats.runEffects.snapshot();
 	const typedValidations = [
 		...typedValidationFactsFromVerifyCalls(toolStats, input.stats.verifyCalls, checkFreshness),
-		...typedValidationFactsFromObservedEffects(input.stats.runEffects.snapshot()),
+		...typedValidationFactsFromObservedEffects(effects),
 	].filter((fact) => !fact.passed || !checks?.passingChecks || checks.independent);
-	const unclassified = unclassifiedAfterLastCheck(input.stats.runEffects.snapshot());
+	const unclassified = unclassifiedAfterLastCheck(effects);
 	const hostVerification = acceptanceHostVerification(input.acceptance ?? [], snapshot.cwd, input.stoppedChecks ?? []);
 	const verification = creditStandingDispatchRuns(
 		deriveRunVerification({ toolStats, typedValidations }, { checkFreshness, checks }),

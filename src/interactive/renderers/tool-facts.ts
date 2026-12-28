@@ -338,14 +338,11 @@ function sizeFacts(finished: ToolExecutionFinished): string[] {
 }
 
 export function offloadPathOf(finished: ToolExecutionFinished): string | null {
-	const observation = observationOf(finished);
-	const fromObservation = stringField(observation, "offloadPath");
-	if (fromObservation !== null) return fromObservation;
-	const summary = finished.resultSummary ?? null;
-	const fromSummary = stringField(summary, "offloadPath");
-	if (fromSummary !== null) return fromSummary;
-	const resultSize = detailsOf(finished.result)?.resultSize;
-	return isRecord(resultSize) ? stringField(resultSize, "offloadPath") : null;
+	return (
+		stringField(observationOf(finished), "offloadPath") ??
+		stringField(finished.resultSummary ?? null, "offloadPath") ??
+		stringField(resultSizeOf(finished), "offloadPath")
+	);
 }
 
 function offloadFileMissing(finished: ToolExecutionFinished): boolean {
@@ -353,25 +350,19 @@ function offloadFileMissing(finished: ToolExecutionFinished): boolean {
 }
 
 function shownBytesOf(finished: ToolExecutionFinished): number | null {
-	const observation = observationOf(finished);
-	const fromObservation = numberField(observation, "shownBytes");
-	if (fromObservation !== null) return fromObservation;
-	const resultSize = detailsOf(finished.result)?.resultSize;
-	const fromResultSize = isRecord(resultSize) ? numberField(resultSize, "shownBytes") : null;
-	if (fromResultSize !== null) return fromResultSize;
-	return numberField(finished.resultSummary ?? null, "bytes");
+	return (
+		numberField(observationOf(finished), "shownBytes") ??
+		numberField(resultSizeOf(finished), "shownBytes") ??
+		numberField(finished.resultSummary ?? null, "bytes")
+	);
 }
 
 function totalBytesOf(finished: ToolExecutionFinished): number | null {
-	const observation = observationOf(finished);
-	const fromObservation = numberField(observation, "totalBytes");
-	if (fromObservation !== null) return fromObservation;
-	const resultSize = detailsOf(finished.result)?.resultSize;
-	if (isRecord(resultSize)) {
-		const total = numberField(resultSize, "bytes");
-		if (total !== null) return total;
-	}
-	return shownBytesOf(finished);
+	return (
+		numberField(observationOf(finished), "totalBytes") ??
+		numberField(resultSizeOf(finished), "bytes") ??
+		shownBytesOf(finished)
+	);
 }
 
 function resultSizeOf(finished: ToolExecutionFinished): Record<string, unknown> | null {

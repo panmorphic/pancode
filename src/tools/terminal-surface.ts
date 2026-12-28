@@ -96,7 +96,6 @@ type ArrangeAdmission =
 	| {
 			readonly kind: "arrange";
 			readonly op: ArrangeOp;
-			readonly entries: ReadonlyArray<TerminalEntry>;
 			readonly snapshot: TerminalSnapshot;
 			readonly asks: ReadonlyArray<string>;
 	  };
@@ -400,8 +399,8 @@ async function planOpen(
 		...(placement.where === "float" && args.rect !== undefined ? { rect: placement.rect } : {}),
 	};
 	const placed = { kind: "open" as const, near: near ?? null, snapshot, asks };
-	if (kind === "panos" && remote !== undefined) {
-		if (asks.length > 0)
+	if (kind === "panos") {
+		if (remote !== undefined && asks.length > 0)
 			return refused(
 				`a host tab opens only as a new tab or beside a surface this session opened, within its ${TERMINAL_OWNED_CAP} open surfaces`,
 			);
@@ -409,15 +408,11 @@ async function planOpen(
 		if (task?.includes("\0")) return refused("task cannot contain a NUL byte");
 		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
 			return refused(`task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
-		const hostPlan = { ...plan, ...(task !== undefined ? { task } : {}) };
-		return { ...placed, plan: hostPlan, shell: hostShell(remote, cwd, null) };
-	}
-	if (kind === "panos") {
-		const task = text(args, "task");
-		if (task?.includes("\0")) return refused("task cannot contain a NUL byte");
-		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
-			return refused(`task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
-		return { ...placed, plan: { ...plan, ...(task !== undefined ? { task } : {}) } };
+		return {
+			...placed,
+			plan: { ...plan, ...(task !== undefined ? { task } : {}) },
+			...(remote !== undefined ? { shell: hostShell(remote, cwd, null) } : {}),
+		};
 	}
 	if (kind === "command") {
 		const command = text(args, "command");

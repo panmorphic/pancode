@@ -21,7 +21,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { replySegment } from "../../core/answer-segments.js";
-import { type CallFact, isCallFact } from "../../core/call-fact.js";
+import { type CallFact, callFactFailed, callFactPassed, isCallFact } from "../../core/call-fact.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -31,14 +31,7 @@ import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { FLOW_RESTRICTION_ENTRY_TYPE, readSessionLookbackMeta, type SessionEntry } from "../session/index.js";
 import type { SessionLedgerStat } from "../session/related-ledgers.js";
 import { sessionLedgersForRoots } from "../session/related-ledgers.js";
-import {
-	atWorkspaceRoot,
-	callFactFailed,
-	callFactPassed,
-	commandSegment,
-	commandSegments,
-	verifyReceiptCommand,
-} from "./command-evidence.js";
+import { atWorkspaceRoot, commandSegment, commandSegments, verifyReceiptCommand } from "./command-evidence.js";
 import { recordObservedRead, repositoryRelativePath } from "./lesson-evidence.js";
 import { exercisesWork } from "./notes.js";
 import { observationDigest } from "./observations.js";
