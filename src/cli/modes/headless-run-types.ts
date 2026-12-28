@@ -217,7 +217,16 @@ export interface HeadlessMainAgentRunStats {
 	 * In-flight calls: the tool each runs, whether the loop guard reads it as a read (`callRepeatsAsRead`), such as a
 	 * read-only shell command (C-37), and whether it may change something (`isMutatingToolCall`).
 	 */
-	pendingCalls: Map<string, { tool: string; reads: boolean; mayChange: boolean }>;
+	pendingCalls: Map<
+		string,
+		{
+			tool: string;
+			reads: boolean;
+			mayChange: boolean;
+			limits?: ReadonlyArray<Record<string, unknown>>;
+			planStepIds?: readonly string[];
+		}
+	>;
 	pendingVerifyCalls: Map<string, VerifyCallStart>;
 	verifyCalls: VerifyCallOutcome[];
 	/** The run's workspace mutations, so a check is judged against the tree it ran on (bt-27c). */
@@ -268,7 +277,7 @@ export interface HeadlessMainAgentRunStats {
 	 */
 	changeAsked: boolean;
 	/**
-	 * Recorded limitations that leave the task incomplete: every successful `limitation` call except one whose typed
+	 * Recorded limitations that leave the task incomplete: every successful `limit` op except one whose typed
 	 * reason is `no-runner`, which says only that no check exists to run (row 382).
 	 */
 	incompleteLimitations: number;

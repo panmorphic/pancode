@@ -33,6 +33,7 @@ import { ACP_MAX_SHELL_COMMAND_BYTES, shellOutputTail } from "./server-session-i
 import type { AcpServerSession, ActivePrompt } from "./server-tool-updates.js";
 import {
 	ACP_MAX_TOOL_TITLE_BYTES,
+	acpToolSettlement,
 	acpTurnEnding,
 	createActivePromptState,
 	endToolCallId,
@@ -45,7 +46,6 @@ import {
 	toolCallContent,
 	toolCallPresentation,
 	toolKind,
-	toolNotRun,
 	toolResultContent,
 	withoutImageData,
 } from "./server-tool-updates.js";
@@ -248,7 +248,8 @@ export function prepareAcpReplay(
 		if (entry.kind !== "message" || entry.role !== "tool_result") continue;
 		const payload = payloadRecord(entry.payload);
 		if (typeof payload?.toolCallId !== "string") continue;
-		if (payload.outcome === "blocked") refusedToolCalls.add(payload.toolCallId);
+		const { notRun } = acpToolSettlement(payload);
+		if (notRun === "refused" || notRun === "denied") refusedToolCalls.add(payload.toolCallId);
 		if (payload.protocolRetry === true) protocolRetryCalls.add(payload.toolCallId);
 	}
 	for (const entry of branch) {
@@ -418,9 +419,7 @@ export function prepareAcpReplay(
 			ids.openToolCalls.delete(toolCallId);
 			ids.terminalToolCalls.add(toolCallId);
 			const cutOff = engineId !== undefined && cutOffToolCalls.has(engineId);
-			const notRun = toolNotRun({ ...payload, ...(cutOff ? { notRun: "output_limit" } : {}) });
-			const failed =
-				!cutOff && (payload?.isError === true || payload?.outcome === "error" || payload?.outcome === "blocked");
+			const { failed, notRun } = acpToolSettlement({ ...payload, ...(cutOff ? { notRun: "output_limit" } : {}) });
 			const output = boundString(redactUrlCredentials(outputText(payload?.result)), ACP_MAX_CHUNK_BYTES);
 			const content = toolResultContent(output, payload?.result);
 			const name = safeStoredString(payload?.toolName, 64, "tool") || "tool";

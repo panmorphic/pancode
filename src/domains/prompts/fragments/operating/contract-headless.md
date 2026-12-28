@@ -13,7 +13,8 @@ test only when no existing test covers the clause and the task and project
 instructions allow tests. Follow the neighboring tests and make the
 reproduction fail on the untouched code, then fix the source. Before reporting, map
 each clause to evidence in your diff or a check you ran; a clause without
-evidence is unfinished: finish it or record it with limitation.
+evidence is unfinished: finish it or record the gap. {tasks} Record an
+unavailable check with `tasks` (`op="limit"`).
 {report} A problem with PanCode itself is saved with `report` action "draft" and
 named in the final answer; nothing is filed.
 {memory_note} `memory_note` is for what a later session in this repository would need and could not learn from the code.

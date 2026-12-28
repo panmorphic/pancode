@@ -9,6 +9,7 @@
  * helpers.
  */
 
+import { type CallFact, isCallFact } from "../core/call-fact.js";
 import { createHostPolicyMessage } from "../core/host-policy-message.js";
 import { markHostAuthored } from "../core/message-accounting.js";
 import { compactionCut } from "../domains/context/working-set/visible.js";
@@ -577,6 +578,7 @@ export interface ReplayToolResult {
 	autoApproved?: "yolo";
 	/** A finish the completion protocol refused and the model retried; its row stays out of the transcript (R2-F15). */
 	protocolRetry?: true;
+	fact?: CallFact;
 }
 
 export function extractToolResult(entry: MessageEntry): ReplayToolResult {
@@ -600,6 +602,7 @@ export function extractToolResult(entry: MessageEntry): ReplayToolResult {
 	const outcome = typeof obj?.outcome === "string" && obj.outcome.length > 0 ? obj.outcome : undefined;
 	const blockReason = typeof obj?.blockReason === "string" && obj.blockReason.length > 0 ? obj.blockReason : undefined;
 	const actionClass = typeof obj?.actionClass === "string" && obj.actionClass.length > 0 ? obj.actionClass : undefined;
+	const fact = isCallFact(obj?.fact) ? obj.fact : undefined;
 	return {
 		id,
 		name,
@@ -612,6 +615,7 @@ export function extractToolResult(entry: MessageEntry): ReplayToolResult {
 		...(actionClass !== undefined ? { actionClass } : {}),
 		...(obj?.autoApproved === "yolo" ? { autoApproved: "yolo" as const } : {}),
 		...(obj?.protocolRetry === true ? { protocolRetry: true as const } : {}),
+		...(fact !== undefined ? { fact } : {}),
 	};
 }
 
@@ -778,7 +782,8 @@ function decisionsAsOfCheckpoint(entries: ReadonlyArray<SessionEntry>): string |
 			.filter((decision) => decision.status === "active")
 			.map((decision) => {
 				const why = decision.rationale ?? decision.source_question;
-				return `${decisionRef(interview.interviewId, decision.key)} ${oneLine(decision.value)}${why ? ` (${oneLine(why)})` : ""}`;
+				const openTag = decision.open === true ? " [open]" : "";
+				return `${decisionRef(interview.interviewId, decision.key)} ${oneLine(decision.value)}${openTag}${why ? ` (${oneLine(why)})` : ""}`;
 			}),
 	);
 	if (rows.length === 0) return null;

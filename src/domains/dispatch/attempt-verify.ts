@@ -44,14 +44,8 @@ import {
 	removedTestCases,
 	taskRequestsTestRemoval,
 } from "./merge-gate.js";
-import {
-	callFactsPassRetired,
-	deriveRunVerification,
-	typedValidationFactsFromCallFacts,
-	verificationWithHostVerdict,
-} from "./run-findings.js";
+import { verificationWithHostVerdict } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
-import { snapshotToolStats } from "./tool-stats.js";
 import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
@@ -283,7 +277,7 @@ export async function confirmWorkerFailures(
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
 	const { context } = rt;
-	const { checkoutBaseline, envelope, lifecycle, req, settlement, toolStats, workerFacts } = attempt;
+	const { checkoutBaseline, envelope, lifecycle, req, settlement } = attempt;
 	const {
 		appliedResultContract,
 		applyGrade,
@@ -437,22 +431,8 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
-	const finalRevision = workerFacts.host.revision();
-	const assuranceQuality = {
-		typedValidations: typedValidationFactsFromCallFacts(
-			workerFacts.calls,
-			finalRevision,
-			observedRunEffects.baselineFailures,
-		),
-		resultContract: sealedResultContractFact,
-	};
-	const assuranceVerification = deriveRunVerification(
-		{ toolStats: snapshotToolStats(toolStats), typedValidations: assuranceQuality.typedValidations },
-		{
-			capabilityClass: lifecycle.capabilityClass,
-			checkFreshness: { passRetired: callFactsPassRetired(workerFacts.calls, finalRevision) },
-		},
-	);
+	const { typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
+	const assuranceQuality = { typedValidations, resultContract: sealedResultContractFact };
 	const assurance = receiptAssurance({
 		quality: assuranceQuality,
 		validationGrounding: validationGrounding === null ? null : cloneValidationGrounding(validationGrounding),

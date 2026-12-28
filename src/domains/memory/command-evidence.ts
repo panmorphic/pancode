@@ -469,7 +469,11 @@ export function verifyReceiptCommand(details: unknown, workspaceRoot: string | u
 
 /** An unattributable shell status cannot ground a command lesson. */
 export function callFactPassed(fact: CallFact | undefined): boolean {
-	return fact?.delivery === "ran" && fact.outcome === "passed" && fact.check?.settled !== false;
+	return (
+		fact?.delivery === "ran" &&
+		fact.outcome === "passed" &&
+		(!fact.check || fact.check.settled || fact.check.observedOnly === true)
+	);
 }
 
 export function callFactFailed(fact: CallFact | undefined): boolean {

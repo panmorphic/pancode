@@ -259,14 +259,15 @@ export async function recordHeadlessMainAgentRun(input: {
 	};
 	const toolStats = sortedToolStats(input.stats.toolStats);
 	const checkFreshness = input.stats.runEffects.checkFreshness();
+	const checks = input.chat.lastTurnAuthoredChecks?.();
 	const typedValidations = [
 		...typedValidationFactsFromVerifyCalls(toolStats, input.stats.verifyCalls, checkFreshness),
 		...typedValidationFactsFromObservedEffects(input.stats.runEffects.snapshot()),
-	];
+	].filter((fact) => !fact.passed || !checks?.passingChecks || checks.independent);
 	const unclassified = unclassifiedAfterLastCheck(input.stats.runEffects.snapshot());
 	const hostVerification = acceptanceHostVerification(input.acceptance ?? [], snapshot.cwd, input.stoppedChecks ?? []);
 	const verification = creditStandingDispatchRuns(
-		deriveRunVerification({ toolStats, typedValidations }, { checkFreshness }),
+		deriveRunVerification({ toolStats, typedValidations }, { checkFreshness, checks }),
 		input.dispatchRuns ?? [],
 	);
 	const draft: RunResultDraft = {
@@ -317,6 +318,7 @@ export async function recordHeadlessMainAgentRun(input: {
 		safety: headlessSafetySummary(input.stats),
 		noop: headlessNoop(input.stats),
 		...(unclassified !== null ? { unclassifiedAfterLastCheck: unclassified } : {}),
+		...(checks?.doubt ? { authoredCheckNotice: checks.doubt } : {}),
 		...(input.costCap !== undefined ? { costCap: input.costCap } : {}),
 		...(snapshot.runtimeResolution ? { runtimeResolution: snapshot.runtimeResolution } : {}),
 		terminalReason: mainAgentTerminalReason(outcome).terminalReason,

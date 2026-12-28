@@ -218,10 +218,12 @@ describe("typed validation follows each check's latest run (BT-017)", () => {
 
 	it("a frontend check on another artifact is another check", async () => {
 		const receipt = await sealedReceipt([
+			// A frontend observation alone cannot establish independent validation.
+			{ args: { check: "test" }, outcome: "ok" },
 			{ args: { check: "frontend", path: "site/a.html" }, outcome: "error" },
 			{ args: { check: "frontend", path: "site/b.html" }, outcome: "ok" },
 		]);
-		deepStrictEqual(verdicts(receipt), [false, true]);
+		deepStrictEqual(verdicts(receipt), [false, true, true]);
 	});
 
 	it("a blocked retry neither clears a failure nor overturns a pass", async () => {

@@ -322,6 +322,7 @@ export function registerBootTools(input: BootToolsInput) {
 	};
 	const toolBootstrap = registerAllTools(toolRegistry, {
 		terminal: terminalHost,
+		watched: interactive || acpMode,
 		...(options.noMcp === true ? { mcpCapabilities: false } : {}),
 		...(fleetRuns ? { fleetRuns: fleetRuns.launcher, playbooks: fleetRuns.playbooks } : {}),
 		jobTool: jobHost.tool,

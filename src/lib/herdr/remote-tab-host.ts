@@ -46,6 +46,7 @@ import { managedHerdrRef } from "../../core/terminal-host.js";
 import { asRecord, errorText } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath, xdgBaseDir } from "../../core/xdg.js";
 import { findLiveSessionForManagedPid, gracefullyStopLiveSessionForManagedPid } from "../heartbeat/session-stop.js";
+import { HERDR_PANE_ID_RE } from "./rpc.js";
 
 const REMOTE_TAB_PROTOCOL_VERSION = 1 as const;
 const HERDR_MANAGED_SESSION_PREFIX = "pc-";
@@ -448,7 +449,10 @@ function readMetadataState(ref: string): MetadataReadResult {
 		!Number.isInteger(raw.ownerPid) ||
 		raw.ownerPid < 0 ||
 		typeof raw.createdAt !== "string" ||
-		(raw.state !== "creating" && raw.state !== "live" && raw.state !== "ended")
+		(raw.state !== "creating" && raw.state !== "live" && raw.state !== "ended") ||
+		(raw.state === "live"
+			? !HERDR_PANE_ID_RE.test(raw.paneId)
+			: raw.paneId.length > 0 && !HERDR_PANE_ID_RE.test(raw.paneId))
 	) {
 		return { kind: "malformed", error: "invalid remote-tab metadata schema" };
 	}
@@ -1038,9 +1042,9 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			focus: true,
 		});
 		const paneId = created.ok ? asRecord(created.result.root_pane)?.pane_id : null;
-		if (!created.ok || typeof paneId !== "string") {
+		if (!created.ok || typeof paneId !== "string" || !HERDR_PANE_ID_RE.test(paneId)) {
 			return await abortCreate(
-				`herdr workspace.create failed: ${created.ok ? "missing root_pane" : created.error.message}`,
+				`herdr workspace.create failed: ${created.ok ? "invalid or missing root_pane" : created.error.message}`,
 			);
 		}
 

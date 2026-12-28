@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
 	normalizePathBoundaryEntry,
 	PathBoundaryError,
@@ -9,7 +10,11 @@ import {
 	resolvePathBoundary,
 	writeRootsCover,
 } from "../../core/path-boundary.js";
-import { relativePathEscapes } from "../../core/path-containment.js";
+import { canonicalizeExistingPath, canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
+import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
+import { isSecretPath } from "../../core/sandbox/secret-files.js";
+import { defaultPancodePrivateDirs, resolvePancodeDirs } from "../../core/xdg.js";
+import { HOME_AGENT_SECRET_RELATIVE_PATHS, workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import { maskCodeMembers } from "./code-members.js";
 import type { DispatchRequest } from "./contract.js";
 import type { WithheldCapability } from "./envelope.js";
@@ -502,6 +507,33 @@ function withoutNonWorkspaceTokens(text: string): string {
 /** The words an absolute token naming the run's own working directory becomes. */
 const WORKING_DIRECTORY_PHRASE = "the working directory";
 
+/** Check the physical target, including credential names copied into a checkout. */
+export function protectedDispatchPath(physical: string, workspace?: string): string | null {
+	const home = canonicalizeExistingPath(process.env.HOME ?? homedir());
+	const overlaps = (dir: string) => {
+		const target = canonicalizeExistingPath(dir);
+		return isSameOrDescendant(physical, target) || (physical !== workspace && isSameOrDescendant(target, physical));
+	};
+	const { config, state } = resolvePancodeDirs();
+	if (
+		[config, state, ...defaultPancodePrivateDirs("config", home), ...defaultPancodePrivateDirs("state", home)].some(
+			overlaps,
+		)
+	)
+		return "overlaps PanCode config or state";
+	if (workerSecretPaths(home).some(overlaps)) return "is or contains a credential store";
+	if (workspace && physical !== workspace) {
+		const rel = relative(workspace, physical).split(sep).join("/");
+		if (
+			isSecretPath(rel, physical, false) ||
+			rel.split("/").includes(".git") ||
+			HOME_AGENT_SECRET_RELATIVE_PATHS.some((entry) => `/${rel}/`.includes(`/${entry}/`))
+		)
+			return "is or contains a credential store";
+	}
+	return null;
+}
+
 /**
  * Prose names the workspace by its absolute path ("/home/me/repo", "/home/me/repo/src/a.ts.")
  * or quotes a workspace path with a leading slash ("/paper/background"). Each names a path
@@ -519,8 +551,9 @@ export function relativizeWorkspaceAbsoluteTokens(
 	text: string,
 	root: string,
 ): { text: string; rewrites: Array<{ from: string; to: string }> } {
-	const base = resolve(root);
+	const base = canonicalizePath(root);
 	const rewrites: Array<{ from: string; to: string }> = [];
+	if (!base) return { text, rewrites };
 	const rewritten = text.replace(
 		POSIX_ABSOLUTE_TOKEN_RE,
 		(match: string, raw: string, slash: string, offset: number) => {
@@ -530,16 +563,16 @@ export function relativizeWorkspaceAbsoluteTokens(
 			if (quoted && text[offset + match.length] !== opener) return match;
 			const token = quoted ? raw : raw.replace(TRAILING_SENTENCE_DOTS_RE, "");
 			const trailing = raw.slice(token.length);
-			const local = relative(base, token);
-			let to: string | null = null;
-			if (local === "") to = WORKING_DIRECTORY_PHRASE;
-			else if (!relativePathEscapes(local)) to = local;
-			else {
+			if (token.split("/").includes("..")) return match;
+			let target = canonicalizeRawPath(token, base);
+			if (target && relativePathEscapes(relative(base, target)) && relativePathEscapes(relative(root, token))) {
 				const anchored = token.slice(1);
-				const walks = anchored.split("/").some((segment) => segment === ".." || segment === ".");
-				if (!walks && !existsSync(token) && existsSync(resolve(base, anchored))) to = anchored;
+				if (!anchored.split("/").includes(".") && !existsSync(token) && existsSync(resolve(base, anchored)))
+					target = canonicalizeRawPath(anchored, base);
 			}
-			if (to === null) return match;
+			if (!target || !isSameOrDescendant(target, base) || protectedDispatchPath(target, base)) return match;
+			const to = relative(base, target) || WORKING_DIRECTORY_PHRASE;
+			if (to !== to.trim() || /[\p{Cc}\p{Cf}]/u.test(to)) return match;
 			rewrites.push({ from: token, to });
 			return `${prefix}${to}${trailing}${to === WORKING_DIRECTORY_PHRASE ? "" : slash}`;
 		},

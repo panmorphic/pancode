@@ -167,7 +167,8 @@ function numericResult(payload: Record<string, unknown>, call: CallFacts | undef
 			(typeof command !== "string" || shellExitSpeaksForCommand(command) ? details?.exitCode : undefined);
 		if (typeof exit === "number") facts.push(`exit=${exit}`);
 	}
-	if (fact.check) facts.push(`check=${oneLine(fact.check.name)}${fact.check.settled ? "" : " (unsettled)"}`);
+	if (fact.check && !fact.check.observedOnly)
+		facts.push(`check=${oneLine(fact.check.name)}${fact.check.settled ? "" : " (unsettled)"}`);
 	if (fact.of) facts.push(`of=${oneLine(fact.of)}`);
 	const obs = isRecord(details?.observation) ? details.observation : undefined;
 	if (obs && typeof obs.unit === "string" && obs.unit !== "lines") {

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /** Tool segments as transcript rows: forming previews, folded call families and queued dispatch runs. */
+import { callFactRowState } from "../core/call-fact.js";
 import { type RunFacts, runIdentityWidth, runRow } from "../core/run-row.js";
 import { rawDurationMs } from "../core/timers.js";
 import { ToolNames } from "../core/tool-names.js";
@@ -29,6 +30,13 @@ export function renderToolSegmentLines(
 	stopRequestedAt: number | null = null,
 	nameRequester = true,
 ): string[] {
+	const options = { unbounded, diffStyle: seg.replayed ? ("plain" as const) : ("color" as const) };
+	if (seg.finished) {
+		const finished = finishedCall(seg, nameRequester);
+		return unbounded
+			? renderToolExecution(finished, width, options)
+			: renderToolPreview(finished, width, detail, { ...options, terminalRows });
+	}
 	const call = {
 		toolCallId: seg.id,
 		toolName: seg.name,
@@ -38,38 +46,13 @@ export function renderToolSegmentLines(
 		elapsedMs: seg.startedAtMs === undefined ? undefined : Math.max(0, rawDurationMs(seg.startedAtMs, nowMs)),
 		phase: seg.executionStarted ? ("running" as const) : seg.argsComplete ? ("ready" as const) : ("forming" as const),
 	};
-	if (!seg.finished && seg.awaitingApproval)
+	if (seg.awaitingApproval)
 		return renderToolAwaitingApproval(
 			call,
 			width,
 			!detail.evidence || seg.approvalDocked === true ? undefined : seg.approvalView,
 		);
-	if (!seg.finished && seg.judging === true) return renderToolAwaitingJudge(call, width);
-	const finished = {
-		...call,
-		result: seg.result,
-		isError: seg.isError,
-		durationMs: seg.durationMs,
-		...(seg.parkedMs !== undefined ? { parkedMs: seg.parkedMs } : {}),
-		...(seg.hookMs !== undefined ? { hookMs: seg.hookMs } : {}),
-		resultSummary: seg.resultSummary,
-		outcome: seg.settlement,
-		notRun: seg.notRun,
-		notRunCause: seg.notRunCause,
-		blockReason: seg.blockReason,
-		evictedReason: seg.evictedReason,
-		cardsSettled: seg.cardsSettled,
-		operatorGrant: seg.operatorGrant,
-		grantedBy: seg.grantedBy,
-		autoApproved: seg.autoApproved,
-		...shellRequester(seg, nameRequester),
-	};
-	const options = { unbounded, diffStyle: seg.replayed ? ("plain" as const) : ("color" as const) };
-	if (seg.finished) {
-		return unbounded
-			? renderToolExecution(finished, width, options)
-			: renderToolPreview(finished, width, detail, { ...options, terminalRows });
-	}
+	if (seg.judging === true) return renderToolAwaitingJudge(call, width);
 	seg.live ??= new LiveToolView();
 	// A command the model asked for keeps running until its process exits, so a stop that went out is its own row.
 	const stopRow =
@@ -147,6 +130,7 @@ export function finishedCall(seg: ToolSegment, nameRequester = true): ToolExecut
 		args: shownArgs(seg),
 		result: seg.result,
 		isError: seg.isError,
+		fact: seg.fact,
 		durationMs: seg.durationMs,
 		...(seg.parkedMs !== undefined ? { parkedMs: seg.parkedMs } : {}),
 		...(seg.hookMs !== undefined ? { hookMs: seg.hookMs } : {}),
@@ -175,7 +159,7 @@ export function foldFamily(seg: AssistantSegment | undefined): ToolFoldFamily | 
 	if (seg?.kind !== "tool" || !seg.finished) return null;
 	if (
 		seg.operatorGrant !== undefined ||
-		seg.isError ||
+		callFactRowState(seg.fact) !== "ran" ||
 		seg.settlement !== undefined ||
 		seg.blockReason !== undefined ||
 		seg.notRun === true
@@ -202,7 +186,9 @@ export function toolBlockGap(
 
 /** A settled call that failed or was refused, whose reason rows hang under its row. */
 export function failedCall(seg: ToolSegment): boolean {
-	return seg.finished && (seg.isError || seg.settlement !== undefined || seg.blockReason !== undefined);
+	if (!seg.finished) return false;
+	const state = callFactRowState(seg.fact);
+	return state === "failed" || state === "timed_out" || state === "refused" || state === "held";
 }
 
 /** A task a dispatch call names, for its row before its worker exists. */

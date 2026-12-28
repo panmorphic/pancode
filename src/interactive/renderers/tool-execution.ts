@@ -14,6 +14,7 @@
  * two surfaces stay byte-identical.
  */
 
+import { CALL_FACT_VERSION, type CallFact } from "../../core/call-fact.js";
 import type { OutputStyle } from "../../core/defaults.js";
 import { formatElapsed, formatWaitClock } from "../../core/format-time.js";
 import { UNICODE_GLYPH } from "../../core/glyphs.js";
@@ -111,18 +112,6 @@ const TEST_TALLY_LINE =
 	/^[^A-Za-z0-9]*(?:(?:pass|fail)\s+\d+\s*$|tests?:?\s+\d+\s+(?:passed|failed)\b|\d+\s+(?:passing|failing)\b)|^=+\s*\d+\s+(?:passed|failed)\b/iu;
 
 /**
- * A call the output limit cut off settles with the engine's refusal as an error result, but it never ran, so its
- * body reads as that note rather than as a failure's output; so does a verify that found no check declared. Its status
- * still comes from `notRunCause` or `noChecksDeclared`.
- */
-function asNotFailed<T extends ToolExecutionFinished>(finished: T): T {
-	const noChecks = detailsOf(finished.result)?.noChecksDeclared === true;
-	return (finished.notRunCause === undefined && !noChecks) || !finished.isError
-		? finished
-		: { ...finished, isError: false };
-}
-
-/**
  * `configure_pancode` `apply` and `rollback` return short status/effect notices (restart instructions, sync notices)
  * alongside `details.diffDoc`, whereas `preview` embeds the unified diff in its output text.
  */
@@ -146,7 +135,7 @@ export function renderToolExecution(
 	width: number,
 	opts: ToolBodyRenderOptions = {},
 ): string[] {
-	const finished = presentedCall(asNotFailed(wire));
+	const finished = presentedCall(wire);
 	if (isChainCall(finished)) return renderChainExecution(finished, width, opts);
 	const status = settledStatus(finished);
 	const errorTone = status === "error";
@@ -165,7 +154,7 @@ export function renderToolExecution(
 	// A mutation (or settings preview/apply) produces a structured DiffDocument on
 	// result.details.diffDoc (or falls back to plain-text details.diff). Live rows
 	// receive syntax + non-color word-level styling; replay/export request plain rows.
-	const diffDoc = finished.isError === false ? resultDiffDoc(finished.result) : null;
+	const diffDoc = status === "ok" ? resultDiffDoc(finished.result) : null;
 	if (diffDoc !== null) {
 		out.push(...renderToolArguments(finished.args, width, false));
 		out.push(...renderOutputMeta(finished, width, false, row.spec.class === "mutate" ? "change" : "output"));
@@ -175,7 +164,7 @@ export function renderToolExecution(
 				? isConfigurePancodeStatusAction(finished.args, finished.result)
 				: row.spec.class !== "mutate";
 		if (showResultAlongDiff) {
-			out.push(...renderResultBlock(finished.result, false, width, opts));
+			out.push(...renderResultBlock(finished.result, false, width, opts, finished.fact, finished.toolName));
 		}
 		out.push(...renderOutputFooter(finished, width, false));
 		return out;
@@ -186,12 +175,10 @@ export function renderToolExecution(
 	if (row.spec.class === "execute") {
 		const bashArgs = asBashArgs(redactToolArgs(finished.args));
 		if (bashArgs !== null) {
-			out.push(...renderToolArguments(finished.args, width, finished.isError, Number.POSITIVE_INFINITY, false, "shell"));
-			out.push(
-				...renderOutputMeta(finished, width, finished.isError, finished.outcome === "blocked" ? "decision" : "output"),
-			);
-			out.push(...renderBashResultBlock(bashArgs, finished.result, width, finished.isError, opts));
-			out.push(...renderOutputFooter(finished, width, finished.isError));
+			out.push(...renderToolArguments(finished.args, width, errorTone, Number.POSITIVE_INFINITY, false, "shell"));
+			out.push(...renderOutputMeta(finished, width, errorTone, finished.outcome === "blocked" ? "decision" : "output"));
+			out.push(...renderBashResultBlock(bashArgs, finished.result, width, errorTone, opts, finished.fact));
+			out.push(...renderOutputFooter(finished, width, errorTone));
 			return out;
 		}
 	}
@@ -199,7 +186,7 @@ export function renderToolExecution(
 	// The heading is a preview; inspection retains every redacted argument.
 	out.push(...renderToolArguments(finished.args, width, errorTone));
 	out.push(...renderOutputMeta(finished, width, errorTone, finished.outcome === "blocked" ? "decision" : "output"));
-	out.push(...renderResultBlock(finished.result, errorTone, width, opts));
+	out.push(...renderResultBlock(finished.result, errorTone, width, opts, finished.fact, finished.toolName));
 	out.push(...renderToolResultImages(finished.result, width, toolImageOptions(finished.args, opts)));
 	out.push(...renderOutputFooter(finished, width, errorTone));
 	return out;
@@ -216,9 +203,10 @@ export function renderToolResultOnly(
 	opts: ToolBodyRenderOptions = {},
 ): string[] {
 	if (!opts.unbounded && opts.detail) return renderToolPreview(wire, width, opts.detail, opts);
-	const finished = presentedCall(asNotFailed({ ...wire, args: undefined }));
+	const finished = presentedCall({ ...wire, args: undefined });
 	if (isChainCall(finished)) return renderChainExecution(finished, width, opts);
 	const status = settledStatus(finished);
+	const errorTone = status === "error";
 	const statusMeta: StatusMeta = {
 		durationMs: finished.durationMs,
 		parkedMs: finished.parkedMs,
@@ -228,11 +216,11 @@ export function renderToolResultOnly(
 	};
 	const out: string[] = [];
 	out.push(...cardHead(headerLine({ ...finished, args: undefined }, status, statusMeta, width), "", width));
-	out.push(...approvalReceiptRows(finished, width, finished.isError));
-	out.push(...renderOutputMeta(finished, width, finished.isError));
-	out.push(...renderResultBlock(finished.result, finished.isError, width, opts));
+	out.push(...approvalReceiptRows(finished, width, errorTone));
+	out.push(...renderOutputMeta(finished, width, errorTone));
+	out.push(...renderResultBlock(finished.result, errorTone, width, opts, finished.fact, finished.toolName));
 	out.push(...renderToolResultImages(finished.result, width, opts));
-	out.push(...renderOutputFooter(finished, width, finished.isError));
+	out.push(...renderOutputFooter(finished, width, errorTone));
 	return out;
 }
 
@@ -352,6 +340,7 @@ export function renderBashTranscriptExecution(
 			...(execution.fullOutputPath !== undefined ? { offloadPath: execution.fullOutputPath } : {}),
 		},
 		...(stopped !== null ? { outcome: "canceled" } : {}),
+		outputEndsOpen: false,
 	};
 	const result = {
 		content: [{ type: "text", text: execution.output }],
@@ -395,13 +384,22 @@ export function renderBashTranscriptExecution(
 	const shownOutput =
 		exited || execution.outputEndsOpen === false ? execution.output : holdUnresolvedUserinfo(execution.output);
 	const output = message ? `${shownOutput}${shownOutput.length > 0 ? "\n\n" : ""}${message}` : shownOutput;
+	const failed = execution.error !== undefined || (execution.exitCode ?? 0) !== 0;
+	const fact: CallFact = {
+		v: CALL_FACT_VERSION,
+		delivery: "ran",
+		outcome: execution.cancelled === true ? "stopped" : failed ? "failed" : "passed",
+		revision: 0,
+		changes: { kind: "none" },
+	};
 	const finished: ToolExecutionFinished = {
 		toolCallId: "local-bash",
 		toolName: "bash",
 		args,
 		result: { ...result, content: [{ type: "text", text: output }] },
 		// A stop the operator asked for is a cancel, not a failure: the card wears ⊘ like every other cancelled call.
-		isError: execution.cancelled === true || execution.error !== undefined || (execution.exitCode ?? 0) !== 0,
+		isError: execution.cancelled === true || failed,
+		fact,
 		exitCode: execution.exitCode,
 		excludeFromContext: execution.excludeFromContext,
 		actor: "operator",
@@ -467,12 +465,8 @@ export function renderToolPreview(
 	const call = payload === null ? presented : withoutLivePayload(presented);
 	const finished = "result" in call ? call : undefined;
 	const status = finished !== undefined ? settledStatus(finished) : undefined;
-	const failure =
-		(finished?.isError === true &&
-			finished.notRunCause === undefined &&
-			status !== "partial" &&
-			status !== "unfinished") ||
-		finished?.outcome !== undefined;
+	const failure = status === "error";
+	const unjudged = finished !== undefined && status === undefined;
 	const row = resolveRow(call);
 	const command = row.spec.class === "execute";
 	const policy = tierPolicy(detail.style);
@@ -483,11 +477,11 @@ export function renderToolPreview(
 		row.toolName === ToolNames.Monitor &&
 		row.args.mode === "collect" &&
 		policy.runSubRows === 0 &&
-		(finished === undefined || settledStatus(finished) === "ok")
+		(finished === undefined || status === "ok")
 	)
 		return [];
 	const limit = previewBudget(
-		failure
+		failure || unjudged
 			? detail.errorRows
 			: finished === undefined && !options.operator
 				? detail.liveResultRows
@@ -512,6 +506,7 @@ export function renderToolPreview(
 	if (
 		!detail.evidence &&
 		!options.operator &&
+		!unjudged &&
 		(finished === undefined || (!failure && row.spec.class !== "interaction" && finished.operatorGrant === undefined))
 	)
 		return rows;
@@ -526,7 +521,7 @@ export function renderToolPreview(
 		!options.operator &&
 		!failure &&
 		finished !== undefined &&
-		settledStatus(finished) === "ok"
+		status === "ok"
 	) {
 		delete args.command;
 		commandHintAt = rows.length;
@@ -577,7 +572,7 @@ export function renderToolPreview(
 	if (finished !== undefined && skillRefusalOf(finished) !== null) return rows;
 	// A call PanCode denied because nobody answered states that on its row and in the notice under it; the body is the
 	// model's instruction (`name it as an open decision in your final reply`), which stays in /views.
-	if (finished?.outcome === "blocked" && UNATTENDED_REFUSAL.test(finished.blockReason ?? "")) return rows;
+	if (failure && finished?.outcome === "blocked" && UNATTENDED_REFUSAL.test(finished.blockReason ?? "")) return rows;
 	const skill = finished ? skillLoadFacts(finished) : null;
 	// The tool surface a loaded skill declares and the one line that says what
 	// it is for; Compact keeps the row alone.
@@ -616,7 +611,7 @@ export function renderToolPreview(
 		);
 	}
 	const result = finished?.result ?? options.partialResult;
-	const diffDoc = finished && !failure ? resultDiffDoc(result) : null;
+	const diffDoc = status === "ok" ? resultDiffDoc(result) : null;
 	if (diffDoc !== null) {
 		if (detail.diffRows === 0) {
 			const compactView = projectDiff(diffDoc, "compact");
@@ -650,31 +645,31 @@ export function renderToolPreview(
 		showResultText &&
 		resultLimit > 0 &&
 		result !== undefined &&
-		!(row.spec.class === "interaction" && !failure) &&
+		!(row.spec.class === "interaction" && !unjudged && !failure) &&
 		row.context.cardAttached !== true &&
 		refused.length === 0
 	) {
 		// A settled question to the operator states what was asked and answered;
 		// its output is the model's copy of the same interview. A call whose
 		// worker card sits under it leaves the outcome to the card.
-		// A failed command's status line is on its row as `exit N`; the body keeps the output.
-		const shown = failure && command ? withoutCommandStatus(result) : result;
+		const unwrapped =
+			(failure || status === "cancelled") && command
+				? withoutCommandStatus(result, finished?.fact, finished?.toolName)
+				: unwrapResultEnvelope(result, finished?.fact, finished?.toolName);
 		const metadataOnly =
 			!failure &&
 			detail.evidence &&
 			!detail.provenance &&
-			isRecord(shown) &&
-			Object.keys(shown).every((key) => key === "details");
-		const { body: told, notes } = splitModelNotes(
-			metadataOnly ? "" : resultText(unwrapResultEnvelope(shown), Number.POSITIVE_INFINITY),
-		);
+			isRecord(unwrapped) &&
+			Object.keys(unwrapped).every((key) => key === "details");
+		const { body: told, notes } = splitModelNotes(metadataOnly ? "" : resultText(unwrapped, Number.POSITIVE_INFINITY));
 		// A refusal's tail names it (`✗ · bash blocked: system_modify`), so its
 		// body keeps the rest of what the call was told, not that line again. A
 		// reason the tail only began keeps its full line in the body.
-		const refusal = finished?.outcome !== undefined ? finished.blockReason?.trim() : undefined;
+		const refusal = failure && finished?.outcome !== undefined ? finished.blockReason?.trim() : undefined;
 		const tailStatesRefusal = refusal !== undefined && blockReasonClause(refusal) === refusal.replace(/\.$/u, "");
 		let text = refusal && tailStatesRefusal ? withoutLeadingLine(told, refusal) : told;
-		if (finished?.outcome !== undefined) {
+		if (failure && finished?.outcome !== undefined) {
 			// A person's own denial needs no account back; the tail says it, and /views keeps what the model read.
 			text =
 				refusal !== undefined && DENIED_AT_PROMPT.test(refusal)

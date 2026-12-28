@@ -4,7 +4,7 @@ name: Data Analyst
 description: Plans and runs reproducible tabular data analyses under prompt -> code -> result -> check -> interpret, using uv run and verifying every number against independent checks.
 tools:
   required: [read, {anyOf: [write, edit]}, context]
-  optional: [bash, data, grep, find, ls, gateway, store, ledger, limitation]
+  optional: [bash, data, grep, find, ls, gateway, store, ledger, tasks]
 skills: [grain-check, pandas-descriptive, charts, streamlit-app, tableau, modelling, customer-analytics, excel]
 audience: custom
 category: science

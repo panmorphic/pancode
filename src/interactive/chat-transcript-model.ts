@@ -4,6 +4,7 @@
 /** The chat transcript's entries and assistant segments, and the pure reads and edits on them. */
 import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import type { AssistantProseProjection } from "../core/assistant-prose.js";
+import type { CallFact } from "../core/call-fact.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../core/message-accounting.js";
 import { SKILL_SUGGESTION_PREFIX } from "../core/skill-activation.js";
 import type { Markdown } from "../engine/tui-markdown.js";
@@ -74,6 +75,8 @@ export interface ChatPanelTurnUsage {
 	workersChangedAt?: number;
 	/** Commands the run put in the background that were still running at its end; the receipt states them. */
 	commandsLeft?: number;
+	/** Standing doubt from the turn's host seal (e.g. self-written check); rendered as one line below the reply only when it stands. */
+	doubt?: string;
 }
 
 /** What one Markdown layout of the open reply cost and how long the reply was then. */
@@ -263,6 +266,7 @@ export type ToolSegment = {
 	settledWithoutResult?: boolean | undefined;
 	/** True when the finished result was an error. Meaningful only after `finished`. */
 	isError: boolean;
+	fact?: CallFact | undefined;
 	/** Wall-clock start time captured by the chat panel for live duration display. */
 	startedAtMs?: number;
 	/** Completed call duration in milliseconds (event-supplied or measured locally). */

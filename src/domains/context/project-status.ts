@@ -203,6 +203,6 @@ export async function readProjectStatus(
 		git,
 		operatorTasks: tasks,
 		interpretation:
-			"Manifest purpose is declared identity, not an operator acceptance contract. Operator task status is a store observation, not proof of passing checks. No global blocker or completion inference is made. Session task boards, decisions, and verification receipts remain owned by their sessions; use tasks action=list and inspect linked session/evidence stores. Snapshot paths are candidates: inspect current source before editing.",
+			'Manifest purpose is declared identity, not an operator acceptance contract. Operator task status is a store observation, not proof of passing checks. No global blocker or completion inference is made. Session task boards, decisions, and verification receipts remain owned by their sessions; use tasks ops=[{op:"list"}] and inspect linked session/evidence stores. Snapshot paths are candidates: inspect current source before editing.',
 	};
 }

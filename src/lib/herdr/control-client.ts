@@ -4,8 +4,8 @@
  * Herdr 0.9.5 (protocol 22) multiplexer adapter implementing the polling
  * `PantermClient` contract over Herdr's local JSON-RPC socket.
  *
- * Scoped strictly to the caller's pinned workspace (`wN`), preserving verbatim
- * Herdr IDs (`wN:tN`, `wN:pN`). Ownership tags live in `pane.report_metadata`
+ * Scoped strictly to the caller's pinned workspace (`w<id>`), preserving verbatim
+ * Herdr IDs (`w<id>:t<id>`, `w<id>:p<id>`). Ownership tags live in `pane.report_metadata`
  * tokens (`pancode_tag`, `pancode_root_tab`) with a bounded lag cache keyed by
  * `(pane_id, terminal_id)`. New panes launch programs via private indexed env
  * variables and one fixed POSIX shell trampoline after verifying a ready sole
@@ -33,11 +33,16 @@ import type {
 	PantermPaneRect,
 	PantermSplitRequest,
 } from "../panterm/control-types.js";
-import { HerdrRpcError, HerdrTransportError, herdrCall, isUnknownMethodError, wireParams } from "./rpc.js";
-
-const HERDR_WORKSPACE_ID_RE = /^w\d+$/u;
-const HERDR_TAB_ID_RE = /^w\d+:t\d+$/u;
-const HERDR_PANE_ID_RE = /^w\d+:p\d+$/u;
+import {
+	HERDR_PANE_ID_RE,
+	HERDR_TAB_ID_RE,
+	HERDR_WORKSPACE_ID_RE,
+	HerdrRpcError,
+	HerdrTransportError,
+	herdrCall,
+	isUnknownMethodError,
+	wireParams,
+} from "./rpc.js";
 
 const HERDR_METADATA_SOURCE = "pancode-mux";
 const TOKEN_TAG = "pancode_tag";

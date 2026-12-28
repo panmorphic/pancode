@@ -17,7 +17,9 @@ import { isRecord } from "../../../core/type-guards.js";
 export const callFactOf = (payload: unknown): CallFact | undefined =>
 	isRecord(payload) && isCallFact(payload.fact) ? payload.fact : undefined;
 export const isPassedFact = (fact: CallFact | undefined): boolean =>
-	fact?.delivery === "ran" && fact.outcome === "passed" && fact.check?.settled !== false;
+	fact?.delivery === "ran" &&
+	fact.outcome === "passed" &&
+	(!fact.check || fact.check.settled || fact.check.observedOnly === true);
 export const isFailedFact = (fact: CallFact | undefined): boolean =>
 	fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
 export const isRefusedFact = (fact: CallFact | undefined): boolean =>

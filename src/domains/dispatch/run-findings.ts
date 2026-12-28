@@ -5,11 +5,12 @@
  * are its assessment's, journaled as evidence.assessed (src/domains/evidence/assessment.ts, #434).
  */
 
-import type { CallFact } from "../../core/call-fact.js";
+import type { CallFact, TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { isRecord } from "../../core/type-guards.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
@@ -300,6 +301,28 @@ export function unclassifiedAfterLastCheck(
 	};
 }
 
+export function taskLimitOps(args: Record<string, unknown> | undefined): Record<string, unknown>[] {
+	return Array.isArray(args?.ops) ? args.ops.filter((op) => isRecord(op) && op.op === "limit") : [];
+}
+
+/** A withheld call records nothing. When available, use the host-normalized reasons and paths. */
+export function settledTaskLimits(
+	ops: ReadonlyArray<Record<string, unknown>>,
+	result: unknown,
+): ReadonlyArray<Record<string, unknown>> {
+	const details = isRecord(result) && isRecord(result.details) ? result.details : undefined;
+	const admission = isRecord(details?.chainAdmission) ? details.chainAdmission : undefined;
+	if (
+		(isRecord(result) && result.kind === "error") ||
+		details?.kind === "error" ||
+		details?.notExecuted !== undefined ||
+		details?.unresolved === true ||
+		(admission && (admission.outcome !== "ok" || admission.decision !== "allowed" || admission.unresolved === true))
+	)
+		return [];
+	return Array.isArray(details?.limitations) ? details.limitations.filter(isRecord) : ops;
+}
+
 /** Facts only shell checks the host observed answer as those commands, never as the `verify` tool (bt-45 F). */
 function typedFactsBasis(facts: ReadonlyArray<RunResultTypedValidationFact>): RunResultVerification["basis"] {
 	return facts.every((fact) => fact.sourceId.startsWith(OBSERVED_COMMAND_PREFIX))
@@ -320,6 +343,7 @@ export function deriveRunVerification(
 		capabilityClass?: string | null;
 		acpDelegation?: boolean;
 		checkFreshness?: Pick<CheckFreshness, "passRetired">;
+		checks?: TurnAuthoredCheckSummary | undefined;
 	} = {},
 ): RunResultVerification {
 	if (context.capabilityClass === "read-only") {
@@ -327,6 +351,9 @@ export function deriveRunVerification(
 	}
 	const failed = draft.typedValidations?.filter((fact) => !fact.passed) ?? [];
 	if (failed.length > 0) return { state: "unverified", basis: typedFactsBasis(failed) };
+	const checks = context.checks;
+	if (checks?.passingChecks && !checks.independent)
+		return { state: "unknown", basis: "host-observed-command", ...(checks.doubt ? { detail: checks.doubt } : {}) };
 	const passed = draft.typedValidations?.filter((fact) => fact.passed) ?? [];
 	if (passed.length > 0) return { state: "verified", basis: typedFactsBasis(passed) };
 	if (context.acpDelegation === true) {

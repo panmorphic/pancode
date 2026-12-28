@@ -3,6 +3,7 @@
 
 /** Pure model-argument parsing; every returned DispatchRequest has a concrete agent id. */
 
+import { canonicalizeRawPath } from "../core/path-canonical.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
 import { parseRouteTable, type RouteLayer } from "../core/routes.js";
 import { cloneDispatchBudgetRequest } from "../core/run-budget-envelope.js";
@@ -22,11 +23,15 @@ import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/ha
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
+import { protectedDispatchPath } from "../domains/dispatch/path-scope.js";
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import type { DispatchCouncilSettings } from "./dispatch-types.js";
 import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
+
+/** Caller-only notices follow the parsed task through partial admission, not into the worker spec. */
+export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();
 
 /**
  * The agent a council seats when the caller names none. Council admission pins
@@ -444,8 +449,17 @@ function dispatchRequestFromArgs(
 	if (Object.hasOwn(args, "gate") && isRecord(args.intent) && Object.hasOwn(args.intent, "verification")) {
 		return { ok: false, message: "gate_and_intent_verification_conflict: gate cannot combine with intent.verification" };
 	}
+	const noWrites = forbidsFileWrites(task);
+	if (noWrites && (declaresWrites(args) || request.worktree || request.storeTags)) {
+		return {
+			ok: false,
+			message: "task_forbids_writes: the task forbids writing any file but declares writes. Dispatch a read-only agent.",
+		};
+	}
+	const repairs: string[] = [];
 	const workspace = scoutReadWorkspace({
 		agentId,
+		repairs,
 		workspaceRoot: options.workspaceRoot ?? process.cwd(),
 		readOnlyScout: options.isReadOnlyScout?.(agentId) === true,
 		...(cwd ? { cwd } : {}),
@@ -490,7 +504,7 @@ function dispatchRequestFromArgs(
 		request.storeTags === undefined &&
 		!declaresWrites(args) &&
 		!declaresExplicitVerification(args) &&
-		(declaresNoWrites(args) || forbidsFileWrites(task) || EXPLICIT_READ_ONLY_DIAGNOSIS.test(task));
+		(declaresNoWrites(args) || noWrites || EXPLICIT_READ_ONLY_DIAGNOSIS.test(task));
 	// External Scouts, read-only Scouts, read-only shadow agents, and explicitly read-only verification runs carry no
 	// operator-named checks; every other task from this turn carries the checks the operator named (deduplicated).
 	if (
@@ -507,6 +521,15 @@ function dispatchRequestFromArgs(
 		const resolved = options.resolveIntent(rawIntent, cwd, workspace.externalReadRoot);
 		if (!resolved.ok) return resolved;
 		request.intent = resolved.intent;
+		// A repaired field must not admit an escaping relative path in a different field.
+		if (repairs.length) {
+			const { readRoots, writeRoots, relevantPaths, expectedOutputs } = resolved.intent;
+			for (const path of [...readRoots, ...writeRoots, ...relevantPaths, ...expectedOutputs]) {
+				const target = canonicalizeRawPath(path, cwd);
+				if (!target || !isSameOrDescendant(target, cwd) || protectedDispatchPath(target, cwd))
+					return { ok: false, message: `intent_path_protected: cannot repair a call containing '${path}'.` };
+			}
+		}
 		if (resolved.resolvedVerification.length > 0) request.resolvedVerification = resolved.resolvedVerification;
 	}
 	const resultSummary = resultSummaryArg(args, resultSummaryScope);
@@ -537,10 +560,16 @@ function dispatchRequestFromArgs(
 	// Council seats always run read-only; marking readOnly here ensures both admission preview
 	// (the plan card's scope line) and execution drop any write/artifact grant.
 	// Explicitly read-only verification runs likewise drop write scope before writer_set_conflict runs.
-	if ((args.mode === "council" && !declaresWrites(args)) || explicitReadOnlyVerification) {
+	if (
+		(args.mode === "council" && !declaresWrites(args)) ||
+		explicitReadOnlyVerification ||
+		(noWrites && options.resolveFacts?.(agentId)?.capabilityClass === "workspace-edit")
+	) {
 		request.readOnly = true;
 	}
-	return { ok: true, request: withRunRole(request, options.resolveFacts) };
+	const finalized = withRunRole(request, options.resolveFacts);
+	if (repairs.length) dispatchPathRepairs.set(finalized, repairs);
+	return { ok: true, request: finalized };
 }
 
 /**
@@ -697,6 +726,14 @@ function withinSharedIntent(
 	if (!sharedWorkspace.ok) return sharedWorkspace;
 	const ceiling = options.resolveIntent(sharedWorkspace.intent, request.cwd, request.externalReadRoot);
 	if (!ceiling.ok) return ceiling;
+	// An unbounded member has no entries for the per-path ceiling check to compare.
+	if (
+		ceiling.intent.writeRoots.length &&
+		request.intent?.writeRoots.length === 0 &&
+		(memberWriteRoots.length || request.worktree || request.storeTags || request.intent.verification.length)
+	) {
+		return { ok: false, message: "intent_scope_widening: the whole workspace exceeds the enclosing write_roots." };
+	}
 	// Outside grants have left the repo-relative intent; they must still narrow the batch's read scope.
 	const outside = request.extraReadRoots?.find(
 		(root) => !sharedWorkspace.extraReadRoots?.some((parent) => isSameOrDescendant(root, parent)),
