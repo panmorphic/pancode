@@ -18,7 +18,7 @@ import {
 } from "../domains/dispatch/agent-ledger.js";
 import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
 import { measureSubmissionSelect } from "../domains/dispatch/attempt-ledger.js";
-import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
+import type { DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -28,11 +28,11 @@ import { WORKTREE_COMMIT_REFUSED } from "../domains/dispatch/worktree/task-workt
 import { git } from "../domains/dispatch/worktree/worktree-git.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
-import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
+import { newGateGroupId } from "./dispatch-call.js";
 import {
 	type BackgroundSwitch,
 	DispatchBackgroundedError,
-	type DispatchPlanLaunch,
+	type DispatchPlanLaunchInput,
 	launchDispatchPlan,
 	watchGrantYield,
 	watchOperatorMailYield,
@@ -41,7 +41,6 @@ import { isPipelineStepFailure, pipelineFailureReason } from "./dispatch-gate-ru
 import type { CompletedRun } from "./dispatch-output.js";
 import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
-import type { ToolResult } from "./tool-spec.js";
 
 export class PipelineHaltError extends Error {
 	constructor(
@@ -70,132 +69,11 @@ function uncommittedStep({ worktree }: CompletedRun["receipt"]): string | null {
 	return worktree?.reason === WORKTREE_COMMIT_REFUSED ? (worktree.detail ?? worktree.reason) : null;
 }
 
-const VERIFICATION_OR_REVIEW_AGENTS = new Set(["tester", "verifier", "reviewer"]);
-
-function isVerificationOrReviewStep(req: DispatchRequest): boolean {
-	return (
-		req.executionRole === "checker" || req.executionRole === "reviewer" || VERIFICATION_OR_REVIEW_AGENTS.has(req.agentId)
-	);
-}
-
-function receiptHasChanges(receipt: CompletedRun["receipt"]): boolean {
-	return (
-		(receipt.checkoutChanges?.changedPaths.length ?? 0) > 0 ||
-		(receipt.worktree?.changedPaths?.length ?? 0) > 0 ||
-		receipt.worktree?.commit !== undefined
-	);
-}
-
-function throwIfChainHalted(
-	kind: "sequential" | "pipeline",
-	requests: ReadonlyArray<DispatchRequest>,
-	runs: ReadonlyArray<CompletedRun>,
-): void {
-	const lastIndex = runs.length - 1;
-	const lastRun = runs[lastIndex];
-	if (lastRun === undefined) return;
-	if (kind === "sequential" && lastIndex + 1 >= requests.length) return;
-	const receipt = lastRun.receipt;
-	const failedQuality = kind === "pipeline" && receipt.quality?.resultContract?.quality === "fail";
-	const uncommitted = lastIndex + 1 < requests.length ? uncommittedStep(receipt) : null;
-	if (!isPipelineStepFailure(receipt) && !failedQuality && uncommitted === null) return;
-	const nextStep = requests[lastIndex + 1];
-	if (
-		kind === "pipeline" &&
-		receipt.outcomeCode === "worker_partial_work" &&
-		uncommitted === null &&
-		receiptHasChanges(receipt) &&
-		nextStep !== undefined &&
-		isVerificationOrReviewStep(nextStep)
-	) {
-		return;
-	}
-	const skipped = requests.length - (lastIndex + 1);
-	const reason =
-		uncommitted ?? (isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail");
-	const keptBranch = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
-	throw new PipelineHaltError(
-		`${kind} dispatch halted at step ${lastIndex + 1}/${requests.length} (run ${receipt.runId}, ${reason}${keptBranch}); skipped ${skipped} later step(s)`,
-		[...runs],
-	);
-}
-
-/**
- * One at a time: each run completes before the next dispatches. Also serves
- * single-task parallel calls, where batching adds nothing.
- */
-export async function runSequential(input: {
-	deps: RegisteredDispatchToolDeps;
-	requests: ReadonlyArray<DispatchRequest>;
-	mode: string;
-	timeoutMs: number | undefined;
-	signal: AbortSignal | undefined;
-	background: BackgroundSwitch;
-	sessionId: string | null | undefined;
-	operatorMail?: OperatorMailChannel | undefined;
-	reservationOwnerId?: string | undefined;
-	onUpdate?: ((result: ToolResult) => void) | undefined;
-}): Promise<CompletedRun[]> {
-	const { deps, requests, mode, timeoutMs, signal, background, sessionId, operatorMail } = input;
-	const launch = launchDispatchPlan({
-		deps,
-		requests,
-		mode: mode === "pipeline" ? "pipeline" : mode === "parallel" ? "parallel" : "sequential",
-		sessionId,
-		detached: false,
-		reservationOwnerId: input.reservationOwnerId,
-		timeoutMs,
-		signal,
-		onUpdate: input.onUpdate,
-	});
-	await waitForForegroundPlan(deps, launch, background, operatorMail);
-	const runs = launch.completedRuns();
-	if (mode === "sequential" && requests.length > 1) throwIfChainHalted("sequential", requests, runs);
-	if ((launch.isAbortGuardExpired() || signal?.aborted) && runs.length < requests.length) {
-		throw new Error(
-			`${mode} dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
-		);
-	}
-	return runs;
-}
-
-/**
- * Chain worker outputs through the plan's pipeline edge policy: each step runs
- * to completion, then its output is threaded to the next step as `pipelineInput`
- * and writing stages chain their worktree base onto the previous preserved commit.
- */
-export async function runPipeline(input: {
-	deps: RegisteredDispatchToolDeps;
-	requests: ReadonlyArray<DispatchRequest>;
-	timeoutMs: number | undefined;
-	signal: AbortSignal | undefined;
-	sessionId: string | null | undefined;
-	explicitPreserve?: boolean | undefined;
-	background?: BackgroundSwitch | undefined;
-	operatorMail?: OperatorMailChannel | undefined;
-	reservationOwnerId?: string | undefined;
-	onUpdate?: ((result: ToolResult) => void) | undefined;
-}): Promise<CompletedRun[]> {
-	const { deps, requests, timeoutMs, signal, sessionId } = input;
-	const launch = launchDispatchPlan({
-		deps,
-		requests,
-		mode: "pipeline",
-		sessionId,
-		detached: false,
-		reservationOwnerId: input.reservationOwnerId,
-		timeoutMs,
-		signal,
-		onUpdate: input.onUpdate,
-	});
-	await waitForForegroundPlan(deps, launch, input.background, input.operatorMail);
-	const runs = launch.completedRuns();
-	throwIfChainHalted("pipeline", requests, runs);
-	if ((launch.isAbortGuardExpired() || signal?.aborted) && runs.length < requests.length) {
-		throw new Error(
-			`pipeline dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
-		);
-	}
+async function landPipeline(
+	input: DispatchPlanLaunchInput & { explicitPreserve?: boolean },
+	runs: CompletedRun[],
+): Promise<void> {
+	const { deps, requests, signal } = input;
 	// Writing stages default to preserve so intermediate commits never land mid-pipeline;
 	// when the caller did not explicitly ask for preserve, end at the Land task branch? card.
 	if (input.explicitPreserve !== true && deps.dispatch.landKeptTask !== undefined) {
@@ -242,7 +120,6 @@ export async function runPipeline(input: {
 			}
 		}
 	}
-	return runs;
 }
 
 interface BatchOutcome {
@@ -391,127 +268,99 @@ function computeBatchEnvelope(
 	};
 }
 
-/**
- * Await a foreground plan directly (never waiting on detached startup first) while racing
- * operator backgrounding, worker permission yields, and pending operator steer mail.
- */
-async function waitForForegroundPlan(
-	deps: RegisteredDispatchToolDeps,
-	launch: DispatchPlanLaunch,
-	background: BackgroundSwitch | undefined,
-	operatorMail: OperatorMailChannel | undefined,
-): Promise<void> {
-	let backgrounded = false;
-	const completion = launch.planPromise.then(() => ({ kind: "completed" as const }));
-	const grantYield = watchGrantYield(deps.dispatch, () => launch.activeRunIds());
-	const mailYield = watchOperatorMailYield(operatorMail);
-	const never = new Promise<never>(() => {});
-	const interrupt = launch.firstRunStarted.then(() =>
-		Promise.race([
-			background !== undefined ? background.requested.then(() => ({ kind: "background" as const })) : never,
-			grantYield.requested,
-			mailYield.requested,
-		]),
-	);
-	try {
-		const settled = await Promise.race([completion, interrupt]).finally(() => {
-			grantYield.dispose();
-			mailYield.dispose();
-		});
-		if (settled.kind === "completed") return;
-		const live = launch.liveRuns();
-		if (live.length === 0) {
-			await launch.planPromise;
-			return;
-		}
-		backgrounded = true;
-		launch.detachToBackground();
-		launch.planPromise.catch((error) => {
-			reportDispatchDiagnostic("backgrounded collective scheduler", error);
-		});
-		const handle = launch.openedHandle();
-		const collectiveRef = handle === undefined ? null : { ledger: handle.ledgerId, collective: handle.collectiveId };
-		const boardRef = launch.hasPeerBoard() ? collectiveRef : null;
-		const batchId =
-			collectiveRef !== null ? `${collectiveRef.ledger}/${collectiveRef.collective}` : newGateGroupId("batch");
-		throw new DispatchBackgroundedError(
-			batchId,
-			live,
-			launch.completedRuns(),
-			[],
-			boardRef,
-			settled.kind === "yield" ? settled.views : [],
-			collectiveRef,
-			settled.kind === "mail",
-		);
-	} finally {
-		if (!backgrounded) launch.disposeForeground();
-	}
-}
-
-export async function runBatch(input: {
-	deps: RegisteredDispatchToolDeps;
-	requests: ReadonlyArray<DispatchRequest>;
-	writers?: 1 | undefined;
-	timeoutMs: number | undefined;
-	signal: AbortSignal | undefined;
-	background?: BackgroundSwitch | undefined;
-	sessionId: string | null | undefined;
-	envelope?: DispatchEnvelopeSettings | undefined;
-	select?: DispatchSelectRule | undefined;
-	deadlineAt?: number | undefined;
-	operatorMail?: OperatorMailChannel | undefined;
-	reservationOwnerId?: string | undefined;
-	onUpdate?: ((result: ToolResult) => void) | undefined;
-}): Promise<BatchOutcome> {
-	const { deps, requests, writers, timeoutMs, signal, background, sessionId, envelope, select, deadlineAt } = input;
-	const startedMono = performance.now();
-	let envelopeSummary: DispatchEnvelopeSummary | undefined;
-	let launch!: DispatchPlanLaunch;
-	launch = launchDispatchPlan({
-		deps,
-		requests,
-		mode: "parallel",
-		writers,
-		sessionId,
-		detached: false,
-		reservationOwnerId: input.reservationOwnerId,
-		timeoutMs,
-		signal,
-		envelope,
-		select,
-		onUpdate: input.onUpdate,
-		async beforeCollectiveClose(boardRef) {
-			const settledRuns = launch.completedRuns();
-			await recordBatchWorktreeSubmissions(boardRef, settledRuns, select, signal, deadlineAt);
-			const computed = computeBatchEnvelope(boardRef, envelope, startedMono, settledRuns);
-			if (computed === undefined) return undefined;
-			envelopeSummary = computed.summary;
-			return { envelope: computed.closeEnvelope };
-		},
-	});
-	await waitForForegroundPlan(deps, launch, background, input.operatorMail);
-	const runs = launch.completedRuns();
-	const handle = launch.openedHandle();
-	const boardRef =
-		handle !== undefined && launch.hasPeerBoard() ? { ledger: handle.ledgerId, collective: handle.collectiveId } : null;
-	return {
-		runs,
-		board: boardRef === null ? null : renderAgentLedgerSection(boardRef, answeredOnBoard(deps, boardRef)),
-		...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
-	};
-}
-
-/** Admit one checkout writer at a time while every read-only peer remains concurrent. */
-export function runWriterLimitedBatch(
-	deps: RegisteredDispatchToolDeps,
-	requests: ReadonlyArray<DispatchRequest>,
-	timeoutMs: number | undefined,
-	signal: AbortSignal | undefined,
-	sessionId: string | null | undefined,
-	envelope?: DispatchEnvelopeSettings,
-	select?: DispatchSelectRule,
-	deadlineAt?: number,
+export async function runForegroundPlan(
+	input: DispatchPlanLaunchInput & {
+		background?: BackgroundSwitch;
+		operatorMail?: OperatorMailChannel | undefined;
+		deadlineAt?: number | undefined;
+		explicitPreserve?: boolean;
+	},
 ): Promise<BatchOutcome> {
-	return runBatch({ deps, requests, writers: 1, timeoutMs, signal, sessionId, envelope, select, deadlineAt });
+	const { deps, requests, mode, signal, envelope, select } = input;
+	const batch = mode === "parallel" && (requests.length > 1 || envelope !== undefined || select !== undefined);
+	const started = performance.now();
+	let summary: DispatchEnvelopeSummary | undefined;
+	const launch = launchDispatchPlan(input, false, async (ref) => {
+		if (!batch) return undefined;
+		const runs = launch.runs();
+		await recordBatchWorktreeSubmissions(ref, runs, select, signal, input.deadlineAt);
+		const computed = computeBatchEnvelope(ref, envelope, started, runs);
+		summary = computed?.summary;
+		return computed?.closeEnvelope;
+	});
+	const grants = watchGrantYield(deps.dispatch, () => [...launch.live.keys()]);
+	const mail = watchOperatorMailYield(input.operatorMail);
+	const interrupt = Promise.race([
+		grants.requested,
+		mail.requested,
+		...(input.background ? [input.background.requested.then(() => ({ kind: "background" as const }))] : []),
+	]);
+	const completion = launch.done.then((result) => ({ kind: "completed" as const, result }));
+	try {
+		for (;;) {
+			// Mail or a grant may arrive between steps. Only convert once there is a live assignment to collect.
+			const live = launch.live.size > 0;
+			if (live) grants.check();
+			const settled = await Promise.race([completion, launch.nextRun(), ...(live ? [interrupt] : [])]);
+			if (!settled) continue;
+			if (settled.kind !== "completed") {
+				if (!launch.live.size) continue;
+				launch.background();
+				const ref = launch.collective();
+				throw new DispatchBackgroundedError(
+					ref ? `${ref.ledger}/${ref.collective}` : newGateGroupId("batch"),
+					[...launch.live.values()],
+					launch.runs(),
+					ref,
+					settled.kind === "yield" ? settled.views : [],
+					settled.kind === "mail",
+				);
+			}
+			const runs = launch.runs();
+			const ids = launch.stepIds();
+			const { haltedAt } = settled.result;
+			if (haltedAt && ids.length > 1) {
+				const index = ids.indexOf(haltedAt);
+				const receipt = runs.at(-1)?.receipt;
+				const skipped = ids.length - index - 1;
+				const uncommitted = receipt && skipped ? uncommittedStep(receipt) : null;
+				if (
+					receipt &&
+					(skipped > 0 ||
+						(mode === "pipeline" && (isPipelineStepFailure(receipt) || receipt.quality?.resultContract?.quality === "fail")))
+				) {
+					const reason =
+						uncommitted ?? (isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail");
+					const kept = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
+					throw new PipelineHaltError(
+						`${mode} dispatch halted at step ${index + 1}/${ids.length} (run ${receipt.runId}, ${reason}${kept}); skipped ${skipped} later step(s)`,
+						runs,
+					);
+				}
+			}
+			if ((launch.expired() || signal?.aborted) && runs.length < ids.length) {
+				throw new Error(
+					`${mode} dispatch stopped after ${runs.length}/${ids.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${input.timeoutMs}ms`}`,
+				);
+			}
+			if (
+				mode === "pipeline" &&
+				!launch.expired() &&
+				!signal?.aborted &&
+				requests.length > 1 &&
+				runs.length === requests.length &&
+				launch.plan.hash === settled.result.planHash
+			)
+				await landPipeline(input, runs);
+			const ref = launch.collective();
+			return {
+				runs,
+				board: batch && ref ? renderAgentLedgerSection(ref, answeredOnBoard(deps, ref)) : null,
+				...(summary ? { envelope: summary } : {}),
+			};
+		}
+	} finally {
+		grants.dispose();
+		mail.dispose();
+	}
 }
