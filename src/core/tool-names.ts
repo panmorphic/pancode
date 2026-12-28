@@ -35,7 +35,7 @@ export const ToolNames = {
 	Dispatch: "dispatch",
 	Job: "job",
 	Monitor: "monitor",
-	Steer: "steer",
+	Graph: "graph",
 	Tasks: "tasks",
 	Ledger: "ledger",
 	Terminal: "terminal",

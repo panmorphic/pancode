@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isMcpToolName, type ToolName, ToolNames } from "../../../core/tool-names.js";
+import { BUILTIN_TOOLS } from "../../../core/builtin-tools.js";
+import {
+	type BuiltinToolName,
+	isBuiltinToolName,
+	isMcpToolName,
+	type ToolName,
+	ToolNames,
+} from "../../../core/tool-names.js";
 import { gatewayCapabilityKind, surfaceSpecPlacement } from "../../../core/tool-surface.js";
 import { wireParameterSchema } from "../../agent-tools.js";
 import type { ToolInvokeOptions } from "../../registry/contract.js";
@@ -103,6 +110,17 @@ export function describedGatewaySpec(
 			base < 0 ? 0 : 1,
 			"Per op: list and get are read class and run at every autonomy level; set and retire are write class and denied in plan or read-only turns.",
 		);
+	}
+	const actions = isBuiltinToolName(spec.name) ? BUILTIN_TOOLS[spec.name as BuiltinToolName].actions : undefined;
+	if (actions) {
+		const base = authority.indexOf(autonomyNote(spec.baseActionClass));
+		const summary = Object.entries(actions)
+			.map(([a, entry]) => {
+				const p = typeof entry === "function" ? entry({}) : entry;
+				return `${a}=${p.actionClass}/${p.executionMode}${p.readOnlyAdmitted ? "(read-only ok)" : typeof entry === "function" ? "(target-scoped)" : ""}`;
+			})
+			.join(", ");
+		authority.splice(base < 0 ? authority.length : base, base < 0 ? 0 : 1, `Per action: ${summary}.`);
 	}
 	if (kind === "extension") {
 		const digest = spec.sourceInfo?.extension ? ` ${spec.sourceInfo.extension.contentDigest.slice(0, 12)}` : "";

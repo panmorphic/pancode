@@ -2817,7 +2817,7 @@ describe("compact tool results", () => {
 			match(compactOut, /findings=no-validation/u);
 			ok(!/budget_recipe_policy=|project_context=|trust_status=|route_decision=/u.test(compactOut), compactOut);
 
-			const record = ok_(await monitor.run({ mode: "record", run_id: run.id }, {}));
+			const record = ok_(await monitor.run({ action: "record", target: run.id }, {}));
 			ok(record.startsWith("answer (final,") && record.includes(REPORT_TAIL) && record.includes("\n\nrun record:\n{"));
 
 			const full = ok_(

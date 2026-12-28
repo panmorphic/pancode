@@ -53,6 +53,7 @@ import { errorText } from "../../../core/type-guards.js";
 import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../../tools/dispatch-admission/settings.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../contract.js";
 import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../merge-gate.js";
+import { listFleetRuns } from "../state.js";
 import type { RunGateWorktreeProvenance, RunKind, RunResult } from "../types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../workspace-checkpoint.js";
 import { removeWorktreeFolder } from "./task-worktree-claims.js";
@@ -383,9 +384,10 @@ function competeBranchMatches(branch: string, group: string, index: number, memb
 }
 
 /** Claim the group before creating a branch or candidate worktree. */
-function claimCompeteGroup(root: string, group: string, baseline?: string): CompeteGroupOwnership {
+function claimCompeteGroup(root: string, group: string, baseline: string): CompeteGroupOwnership {
 	const canonical = canonicalRoot(root);
 	const directory = groupDirectory(canonical, group);
+	if (exactGroupBranches(canonical, group).length) throw new Error(`compete group ${group} already has branches`);
 	const parent = competeParent(canonical);
 	makeDirectorySync(parent);
 	if (!isCanonicalDirectoryAt(parent)) {
@@ -405,7 +407,7 @@ function claimCompeteGroup(root: string, group: string, baseline?: string): Comp
 		state: "active",
 		createdAt: now,
 		updatedAt: now,
-		...(baseline !== undefined ? { baseline } : {}),
+		baseline,
 		owner: sessionOwner(),
 		runs: [],
 	};
@@ -427,33 +429,20 @@ function claimCompeteGroup(root: string, group: string, baseline?: string): Comp
 	return ownershipFromManifest(manifest);
 }
 
-/** Take over an interrupted dead owner's active group after terminating its leased workers, or return a preserved one. */
-async function reclaimCompeteGroup(root: string, group: string): Promise<CompeteGroupOwnership | null> {
-	validateGroup(group);
+/** The startup sweep has stopped the dead coordinator's workers but kept this fleet's worktrees. */
+async function reclaimCompeteGroup(root: string, group: string, baseline: string): Promise<CompeteGroupOwnership> {
 	const manifest = readManifest(root, group);
-	if (manifest === null) return null;
+	if (manifest?.state !== "active" || manifest.baseline !== baseline)
+		throw new Error(`compete recovery: missing or inconsistent claim for ${group}`);
 	const ownership = ownershipFromManifest(manifest);
-	if (manifest.state === "winner-preserved") return ownership;
-	if (manifest.state === "cleanup-ready") {
-		await cleanupCompeteGroup(ownership);
-		return null;
-	}
 	if (sessionOwnerState(manifest.owner) !== "gone") {
 		throw new Error(`compete group ${group} still has a live coordinator; refusing takeover`);
 	}
-	const unterminated: CompeteRunLease[] = [];
-	for (const run of manifest.runs) if (!(await terminateRunLeaseAsync(manifest.owner, run))) unterminated.push(run);
-	if (unterminated.length > 0) {
-		throw new Error(`could not safely terminate ${unterminated.length} leased compete worker(s) for ${group}`);
-	}
-	const next: CompeteGroupManifest = {
-		...manifest,
-		owner: sessionOwner(),
-		runs: [],
-		updatedAt: new Date().toISOString(),
-	};
-	replaceManifest(ownership, next);
-	return ownershipFromManifest(next);
+	for (const run of manifest.runs)
+		if (!(await terminateRunLeaseAsync(manifest.owner, run)))
+			throw new Error(`cannot reclaim leased worker for ${group}`);
+	replaceManifest(ownership, { ...manifest, owner: sessionOwner(), runs: [], updatedAt: new Date().toISOString() });
+	return ownership;
 }
 
 /** Load an exact durable claim, or null when ownership cannot be proven. */
@@ -523,18 +512,22 @@ function markCompeteGroupWinnerPreserved(
 	return ownershipFromManifest(next);
 }
 
-/**
- * Create one worktree for `index` (and optional team `member`) from an explicit
- * baseline commit. `reuse` reattaches a replayed candidate's surviving worktree
- * or restores it from its archive ref; `reset` resets an existing worktree back
- * to `baseline` for recovery or a live-edit restart.
- */
-export function createCandidateWorktree(
+/** Never reset a checkout based only on the presence of a similarly named branch. */
+function assertCandidatePath(ownership: CompeteGroupOwnership, path: string, branch: string) {
+	if (
+		!isCanonicalWorktreePathInside(ownership.directory, path) ||
+		!registeredWorktreePaths(ownership.root).includes(path) ||
+		git(path, ["symbolic-ref", "HEAD"]) !== `refs/heads/${branch}`
+	)
+		throw new Error(`compete: missing or mismatched worktree for ${branch}`);
+}
+
+function createCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	index: number,
 	baseline: string,
 	member?: number,
-	options?: { reuse?: boolean; reset?: boolean },
+	replay?: boolean,
 ): CandidateWorktree {
 	assertOwnership(ownership);
 	const tag = competeCandidateTag(index, member);
@@ -543,40 +536,16 @@ export function createCandidateWorktree(
 	if (!isCanonicalWorktreePathInside(ownership.directory, path)) {
 		throw new Error(`candidate ${tag} path escapes compete group ${ownership.group}`);
 	}
-	const hasPath = registeredWorktreePaths(ownership.root).some((entry) => resolve(entry) === resolve(path));
-	const hasBranch = exactGroupBranches(ownership.root, ownership.group).includes(branch);
-	const dropPartial = (): void => {
-		if (hasPath) {
-			removeWorktreeFolder(ownership.root, path);
-			git(ownership.root, ["worktree", "prune"]);
-		}
-		if (hasBranch) git(ownership.root, ["branch", "-D", branch]);
-	};
-	if (options?.reuse) {
-		if (hasPath && hasBranch) {
-			return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
-		}
-		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
-		let archived: string;
-		try {
-			archived = git(ownership.root, ["rev-parse", "--verify", `${ref}^{commit}`]);
-		} catch {
-			throw new Error(`compete recovery: candidate ${tag} has no preserved worktree or archive ref ${ref}`);
-		}
-		dropPartial();
-		git(ownership.root, ["worktree", "add", "-b", branch, path, archived]);
-		return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
-	}
-	if (options?.reset) {
-		if (hasPath && hasBranch) {
+	const worktree = { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
+	if (replay === undefined) git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
+	else {
+		assertCandidatePath(ownership, path, branch);
+		if (!replay) {
 			git(path, ["reset", "--hard", baseline]);
 			git(path, ["clean", "-fdx"]);
-			return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
 		}
-		dropPartial();
 	}
-	git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
-	return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
+	return worktree;
 }
 
 /** Claim or reclaim a compete group and provision every candidate worktree (reusing replayed steps on resume). */
@@ -586,41 +555,28 @@ export async function openCompeteWorktrees(input: {
 	candidates: number;
 	teamSize: number;
 	baseline: string;
-	reclaim?: boolean;
-	skipCreate?: boolean;
-	replayed?: ReadonlySet<string>;
+	replayed: ReadonlyMap<string, unknown> | undefined;
 	without?: { candidate: number; removeFrom?: (path: string) => void };
 }) {
-	let ownership = input.reclaim
-		? await reclaimCompeteGroup(input.root, input.group)
+	const ownership = input.replayed
+		? await reclaimCompeteGroup(input.root, input.group, input.baseline)
 		: claimCompeteGroup(input.root, input.group, input.baseline);
-	if (!ownership && !input.skipCreate) ownership = claimCompeteGroup(input.root, input.group, input.baseline);
-	const root = ownership?.root ?? resolve(input.root);
-	const baseline = input.baseline || ownership?.baseline || git(root, ["rev-parse", "--verify", "HEAD^{commit}"]);
-	const worktrees: CandidateWorktree[] = [];
 	const byStep = new Map<string, CandidateWorktree>();
-	if (!input.skipCreate && ownership) {
-		const members: ReadonlyArray<number | undefined> =
-			input.teamSize > 1 ? Array.from({ length: input.teamSize }, (_, i) => i + 1) : [undefined];
-		try {
-			let pos = 0;
-			for (let idx = 1; idx <= input.candidates; idx += 1) {
-				for (const m of members) {
-					const id = `candidate-${++pos}`;
-					const reused = input.replayed?.has(id) === true;
-					const opts = reused ? { reuse: true } : input.reclaim ? { reset: true } : undefined;
-					const w = createCandidateWorktree(ownership, idx, baseline, m, opts);
-					worktrees.push(w);
-					byStep.set(id, w);
-					if (!reused && input.without?.candidate === idx) input.without.removeFrom?.(w.path);
-				}
+	try {
+		for (let index = 1; index <= input.candidates; index++) {
+			for (let m = 1; m <= input.teamSize; m++) {
+				const id = `candidate-${byStep.size + 1}`;
+				const member = input.teamSize > 1 ? m : undefined;
+				const w = createCandidateWorktree(ownership, index, input.baseline, member, input.replayed?.has(id));
+				byStep.set(id, w);
+				if (input.without?.candidate === index) input.without.removeFrom?.(w.path);
 			}
-		} catch (err) {
-			await cleanupCompeteGroup(ownership).catch(() => {});
-			throw err;
 		}
+	} catch (err) {
+		if (!input.replayed) await cleanupCompeteGroup(ownership);
+		throw err;
 	}
-	return { ownership, root, baseline, worktrees, byStep };
+	return { ownership, root: ownership.root, byStep };
 }
 
 /** Commit one settled candidate worktree using host write attribution and write-root boundaries. */
@@ -797,6 +753,7 @@ async function preserveCandidateWorktree(
 		!isCanonicalWorktreePathInside(ownership.directory, path)
 	)
 		throw new Error("candidate checkpoint path is outside its proven group");
+	if (existsSync(path)) assertCandidatePath(ownership, path, competeBranch(ownership.group, index, member));
 	const tag = competeCandidateTag(index, member);
 	const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
 	if (existsSync(path)) await captureWorkspaceCheckpoint(path, ref, `Compete ${ownership.group} candidate ${tag}`);
@@ -896,27 +853,19 @@ export function alreadyMergedLanding(
 	let target: string;
 	try {
 		target = git(root, ["rev-parse", "--verify", "--end-of-options", `${branch}^{commit}`]);
+		if (target === baseline) return null;
 		git(root, ["merge-base", "--is-ancestor", target, "HEAD"]);
 	} catch {
 		return null;
 	}
-	const mergeLine = git(root, [
-		"rev-list",
-		"--parents",
-		"--merges",
-		"--ancestry-path",
-		"--reverse",
-		"-n",
-		"1",
-		`${target}..HEAD`,
-	]);
-	const [after, before] = mergeLine ? mergeLine.split(" ") : [];
+	const mergeLine = git(root, ["rev-list", "--parents", "--merges", "--ancestry-path", `${target}..HEAD`])
+		.split("\n")
+		.find((line) => line.split(" ")[2] === target);
+	const [after, before] = mergeLine?.split(" ") ?? [];
 	const landing =
 		after && before
 			? landingReceipt(root, target, before, after)
-			: baseline && target === baseline
-				? landingReceipt(root, target, "HEAD", "HEAD")
-				: landingReceipt(root, target, baseline ?? `${target}^`, target);
+			: landingReceipt(root, target, baseline ?? `${target}^`, target);
 	return { merged: true, ...(landing !== undefined ? { landing } : {}) };
 }
 
@@ -938,10 +887,10 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 		const parsed = leaf.startsWith("candidate-")
 			? parseCompeteCandidateSuffix(leaf.slice("candidate-".length), "-")
 			: null;
-		if (parsed !== null) await preserveCandidateWorktree(ownership, path, parsed.index, parsed.member);
+		if (parsed === null) throw new Error(`refusing to remove unrecognized worktree ${path}`);
+		await preserveCandidateWorktree(ownership, path, parsed.index, parsed.member);
 		removeWorktreeFolder(ownership.root, path);
 	}
-	git(ownership.root, ["worktree", "prune"]);
 
 	const registeredRemain = registeredWorktreePaths(ownership.root).filter((path) =>
 		isCanonicalWorktreePathInside(ownership.directory, path),
@@ -960,21 +909,10 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 			`${ownership.group}:${competeCandidateTag(parsed.index, parsed.member)}`,
 		);
 		const tip = `refs/heads/${branch}^{commit}`;
-		let archived = false;
 		try {
-			git(ownership.root, ["rev-parse", "--verify", ref]);
-			archived = true;
+			git(ownership.root, ["merge-base", "--is-ancestor", tip, ref]);
 		} catch {
-			git(ownership.root, ["update-ref", ref, tip, ""]);
-		}
-		if (archived) {
-			try {
-				git(ownership.root, ["merge-base", "--is-ancestor", tip, ref]);
-			} catch {
-				throw new Error(
-					`archive ref ${ref} does not contain ${branch}; refusing to delete ${branch} (inspect ${branch}, then run \`git update-ref -d ${ref}\` to re-archive and retry)`,
-				);
-			}
+			throw new Error(`archive ref ${ref} does not contain ${branch}; refusing to delete ${branch}`);
 		}
 		git(ownership.root, ["branch", "-D", branch]);
 	}
@@ -1218,6 +1156,7 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 	const parent = competeParent(canonical);
 	const failed: Array<{ group: string; message: string }> = [];
 	if (!isPlainDirectory(parent)) return { failed };
+	const plans = options.preserveAllActive ? [] : listFleetRuns();
 	for (const entry of readdirSync(parent, { withFileTypes: true })) {
 		if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
 		let ownership: CompeteGroupOwnership | null = null;
@@ -1242,6 +1181,8 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 				continue;
 			}
 			if (options.preserveAllActive === true || options.preserveActiveGroups?.has(entry.name) === true) continue;
+			if (plans.some(({ dispatch }) => dispatch?.compete?.group === entry.name && dispatch.compete.root === canonical))
+				continue;
 		}
 		try {
 			const left = await cleanupCompeteGroup(ownership);

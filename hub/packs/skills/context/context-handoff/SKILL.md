@@ -52,7 +52,7 @@ plan; do not open a task board. Keep each shell call one plain command:
    tool (`op="status"`, `op="log"`), and record what the next session must
    collect, by id: the thread goal (`tasks` with `ops=[{op:"list"}]`,
    `scope="thread"`), the board (`tasks` with `ops=[{op:"list"}]`), uncollected
-   runs (`monitor` with `mode="list"`) and held or assigned tasks
+   runs (`monitor` with `action="list"`) and held or assigned tasks
    (`gateway(op="call", capability="agents", args={action:"status"})`).
    Elsewhere, run `git status -sb` and `git log --oneline -10`.
 3. **Date.** Run `date +%F`. Never invent the date.

@@ -117,7 +117,7 @@ export function createChatLoopCancel(
 						if (batches.length > 0) {
 							parts.push(
 								`Detached batches continue independently: ${batches.map((batch) => batch.id).join(", ")}. ` +
-									'Collect with monitor(mode="collect", batch_id="<batch-id>"); abort a worker with steer(action="cancel", run_id="<run-id>"). ' +
+									'Collect with monitor(action="collect", target="<batch-id>"); abort a worker with monitor(action="cancel", target="<run-id>"). ' +
 									"Collect existing results or explicitly re-run failed assignments before replacing their work.",
 							);
 						}

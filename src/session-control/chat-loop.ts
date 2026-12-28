@@ -65,6 +65,7 @@ import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
+import { openPointsForTurnEnd, visibleQuestions } from "../domains/session/open-points.js";
 import { activePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import { createEngineAgent } from "../engine/agent.js";
@@ -112,6 +113,7 @@ import type {
 import type { RetryForecast, RetryStatusEvent } from "./turn-recovery.js";
 import type { AssistantDeltaEvent } from "./turn-runtime/types.js";
 import { type AgentRuntime, type ChatLoopRunSnapshot, createTurnState, type TurnPhase } from "./turn-state.js";
+import type { WakeQueue } from "./wake-queue.js";
 
 export type { PendingOperatorMessage, QueuedChatMessage } from "./turn-queues.js";
 export type { MovedRoute, RetryStatusPayload, RetryStatusPhase } from "./turn-recovery.js";
@@ -507,6 +509,8 @@ export interface ChatLoop {
 	/** `/remember` and the capture chip's actions: change scope, undo. */
 	operatorMemory?: OperatorMemoryCommands;
 	submitMachineTurn?(request: MachineTurnRequest): Promise<MachineTurnResult>;
+	/** Unified wake queue shared by background work, peer mail, and scheduled jobs. */
+	wakeQueue?: WakeQueue;
 	/** Bound attended hosts project this ordinary turn through their existing lifecycle (#411). */
 	bindMachineTurnProjection?(host: MachineTurnProjectionHost): () => void;
 	machineTurnAvailable?(): boolean;
@@ -1069,7 +1073,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		queues,
 		recovery,
 		routeMoveWait,
-		semanticTitle,
+		wakeQueue,
 		turnRuntime,
 	} = composition;
 
@@ -1109,6 +1113,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 
 	const api: ChatLoop = {
 		operatorMemory,
+		wakeQueue,
 		steer: (text, display, origin, options) =>
 			queuedForTriage(
 				queues.steer(
@@ -1177,7 +1182,10 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		},
 		lastTurnEndLabel() {
 			const end = this.lastTurnEnd?.() ?? null;
-			return end === null ? null : deriveTurnEndLabel(end);
+			if (end === null) return null;
+			const branch = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
+			const points = openPointsForTurnEnd(branch, end.id);
+			return deriveTurnEndLabel({ ...end, outstanding: { ...end.outstanding, questions: visibleQuestions(end, points) } });
 		},
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
@@ -1239,7 +1247,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			detachOutcomeLedger?.();
 			detachBoundaryReminders?.();
 			detachPeerData();
-			semanticTitle.dispose();
 			unsubscribePrewarmCompaction();
 			prewarm.dispose();
 			keepalive.dispose();

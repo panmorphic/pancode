@@ -266,7 +266,7 @@ const TOOLS_THE_VERB_NAMES: ReadonlySet<string> = new Set([
 	"tasks",
 	"context",
 	"monitor",
-	"steer",
+	"graph",
 	"dispatch",
 	"artifact",
 	"think",

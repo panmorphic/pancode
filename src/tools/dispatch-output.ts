@@ -421,7 +421,7 @@ function envelopeSummaryLine(envelope: DispatchEnvelopeSummary): string {
 
 /**
  * The model-facing dispatch result. `compact` (the default) keeps each run's key facts, its trust or verdict line and
- * evidence notices, and an excerpt of its answer, pointing at `monitor(mode="record")` for the rest; `full` returns
+ * evidence notices, and an excerpt of its answer, pointing at `monitor(action="record")` for the rest; `full` returns
  * each answer up to its share of `maxOutputBytes`, the form a caller gets by setting max_output_bytes (WTF-P 0.8.3 C3).
  */
 export function formatDispatchOutput(
@@ -619,7 +619,7 @@ export function fitBatchResult(
 function cutRunPointer(block: RunBlock): string {
 	return block.answered
 		? `the whole answer is in ${fullAnswerPointer(block.runId)}`
-		: `it sealed no answer; what it recorded is in monitor(mode="record", run_id=${JSON.stringify(block.runId)})`;
+		: `it sealed no answer; what it recorded is in monitor(action="record", target=${JSON.stringify(block.runId)})`;
 }
 
 /**
@@ -696,10 +696,10 @@ function fitMinimalRuns(head: string, blocks: ReadonlyArray<RunBlock>, stubs: Re
 	}
 	const closing = (omitted: ReadonlyArray<RunBlock>) => {
 		const ids = omitted.map((block) => block.runId);
-		const named = `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap; monitor(mode="collect", run_ids=${JSON.stringify(ids)}) returns them]`;
+		const named = `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap; monitor(action="collect", target=${JSON.stringify(ids)}) returns them]`;
 		return bytes(named) <= budget / 2
 			? named
-			: `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap, from ${ids[0] ?? "?"} on the runs= line; monitor(mode="collect", run_ids=[...]) returns them]`;
+			: `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap, from ${ids[0] ?? "?"} on the runs= line; monitor(action="collect", target=[...]) returns them]`;
 	};
 	for (let shown = blocks.length - 1; shown >= 0; shown -= 1) {
 		const last = closing(blocks.slice(shown));

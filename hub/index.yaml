@@ -197,7 +197,7 @@ entries:
       - write a continuation brief
     version: 0.6.3
     sourceUrl: packs/skills/context/context-handoff
-    sha256: e9b4d34620705291368e2e5f18c060f65c99c78d0a5a7b43fdd1686cd5a59c8e
+    sha256: 501e75ec9825d67b5377768012a788ea9bb0844b7379fadb477bc7f495d1e6f0
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:
@@ -224,7 +224,7 @@ entries:
       - resume repository work after a break
     version: 0.5.3
     sourceUrl: packs/skills/context/context-prime
-    sha256: 872746e16d52c10ce04bece2ed4361b9ee588229f8b5bdb5f5e00c7eefbaca75
+    sha256: bd04125ab3ddfa1087d29374c862f0c7d1fa31d054e92c26e64f7da1684e65ef
     license: LicenseRef-Panmorphic-1.0
     tier: core
     provides:

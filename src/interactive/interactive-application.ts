@@ -5,6 +5,8 @@ import { isRestartHandoff } from "../core/restart-status.js";
 import { mainRoute } from "../core/route-layers.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { formatOpenPointsCounts, openPointsCounts } from "../domains/session/open-points.js";
+import { activePath } from "../domains/session/tree/active-path.js";
 import { TuiAltScreen } from "../engine/tui.js";
 import { updateSessionLiveActivity } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
@@ -47,6 +49,7 @@ function attachSessionFileListeners(
 		deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload)),
 		deps.bus.subscribe("approval.resolved", (payload) => sessionFile.observeApprovalResolved(payload)),
 		deps.bus.subscribe("session.reattached", () => sessionFile.observeSessionChanged()),
+		deps.bus.subscribe("session.turn_switched", () => sessionFile.refreshOpenPoints()),
 	];
 	if (deps.sessionFile) {
 		// A clean exit records first with what ended it; a signal records in the drain while the session is still
@@ -172,6 +175,15 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		snapshot: () => exitSummary.snapshot(),
 		session: () => exitSummary.namedSession(),
 		cwd: process.cwd(),
+		getOpenPointsWaiting: () => {
+			try {
+				const entries = deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [];
+				return formatOpenPointsCounts(openPointsCounts(activePath(entries, deps.session?.leafId() ?? undefined)));
+			} catch {
+				// Best effort: never break live heartbeat publication on unreadable entries.
+				return null;
+			}
+		},
 		onLiveChange: (activity, sessionName) => {
 			// The exit summary names no session until its first model turn ends; the live record needs it from the start (#103).
 			const sessionId = deps.session?.current()?.id ?? null;

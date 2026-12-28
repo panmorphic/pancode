@@ -17,12 +17,12 @@ import type { LedgerReader } from "./audience.js";
 import { renderCollectiveBoard } from "./contests.js";
 import { createSubmissionDiffDigester, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
-import { foldLedger, grantOpen } from "./fold.js";
+import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
 import { AgentLedgerError } from "./store.js";
 import type { WorkerLedgerPage } from "./view.js";
 import { workerPage } from "./view.js";
-import { heldLedger, hostLedger, readCollective, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
+import { heldLedger, hostLedger, readCollective, releaseHostLedger } from "./writer-registry.js";
 
 const GRAPH_EDIT_MAX_TASKS = 64;
 /** Headroom for the outer LedgerEntry + `graph.revise` envelope around `add` items. */
@@ -474,8 +474,7 @@ export async function openSlotTeamCollectives(input: {
 	envelope?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
 }): Promise<Map<number, PeerCollective>> {
 	const teams = new Map<number, PeerCollective>();
-	if (input.teamSize <= 1) return teams;
-	const n = Math.max(1, input.candidates);
+	const n = input.candidates;
 	const lim = input.envelope;
 	const env = lim && {
 		...(lim.deadlineAt !== undefined ? { deadlineAt: lim.deadlineAt } : {}),
@@ -504,20 +503,20 @@ export async function openSlotTeamCollectives(input: {
 	return teams;
 }
 
-/** Render a competitors collective along with any per-slot team collectives linked by its root. */
+/** The fleet owns the outer collective's root; the slot boards belong to this round alone. */
 export function renderCompetitorsBoard(
 	ref: { ledger: string; collective: string } | null,
 	isolation: "enforced" | "unenforced",
+	teams: Iterable<PeerCollective>,
 ): string | null {
-	const view = ref ? readCollective(ref.ledger, ref.collective) : undefined;
-	if (!view || !ref) return null;
-	const r = view.policy.root;
-	const teams = r
-		? foldLedger(readLedgerSource(ref.ledger).entries).collectives.filter(
-				(c) => c.id !== view.id && c.policy.form === "peers" && c.policy.root === r,
+	const view = ref && readCollective(ref.ledger, ref.collective);
+	return view
+		? renderCollectiveBoard(
+				view,
+				isolation,
+				[...teams].flatMap((t) => readCollective(t.ledger, t.collective) ?? []),
 			)
-		: [];
-	return renderCollectiveBoard(view, isolation, teams);
+		: null;
 }
 
 /** Record a compete verdict on an open collective, normalizing digest and bounded score fields. */
@@ -563,10 +562,11 @@ export function recordCompeteVerdict(
 /** Record an already-settled candidate attempt when the worker ran without a direct seat on this collective. */
 export function recordSettledCandidateSeat(
 	ref: { ledger: string; collective: string },
-	task: string | undefined,
+	position: number,
 	slot: number,
 	run: {
 		runId: string;
+		digest: string;
 		agentId: string;
 		host?: { id: string };
 		connectionId?: string;
@@ -577,7 +577,7 @@ export function recordSettledCandidateSeat(
 ): void {
 	const ledger = heldLedger(ref.ledger);
 	const view = ledger?.collective(ref.collective);
-	const targetTask = task ?? view?.tasks[0]?.id;
+	const targetTask = view?.tasks[position]?.id;
 	const member = `m${slot}`;
 	if (
 		!ledger ||
@@ -603,6 +603,7 @@ export function recordSettledCandidateSeat(
 		attempt,
 		run: run.runId,
 		outcome: run.outcome,
+		settlement: run.digest,
 		...(run.evidence ? { evidence: oneLine(run.evidence, 400) } : {}),
 	});
 }
@@ -628,10 +629,7 @@ function closeOutcome(view: CollectiveView, canceled: boolean): BodyOf<"collecti
 	if (canceled) return "canceled";
 	if (view.policy.origin.startsWith("review:"))
 		return view.verdicts.at(-1)?.outcome === "passed" ? "succeeded" : "failed";
-	if (view.policy.form === "competitors") {
-		if (view.verdicts.length > 0) return view.verdicts.at(-1)?.outcome === "winner" ? "succeeded" : "failed";
-		return view.attempts.some((attempt) => attempt.end?.outcome === "succeeded") ? "succeeded" : "failed";
-	}
+	if (view.policy.form === "competitors") return view.verdicts.at(-1)?.outcome === "winner" ? "succeeded" : "failed";
 	const ends = view.attempts.flatMap((attempt) => (attempt.end === undefined ? [] : [attempt.end.outcome]));
 	const won = view.tasks.filter((task) =>
 		view.attempts.some((attempt) => attempt.task === task.id && attempt.end?.outcome === "succeeded"),

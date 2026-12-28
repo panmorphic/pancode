@@ -211,8 +211,8 @@ const CALL_ACTION_VOCABULARY: Readonly<Record<string, { verb: string; field: str
 	artifact: { verb: "writing", field: "kind" },
 	// Only an op this table cannot name lands here; describeGatewayCall reads the rest.
 	gateway: { verb: "calling", field: "capability" },
-	monitor: { verb: "monitoring", field: "run_id" },
-	steer: { verb: "steering", field: "run_id" },
+	monitor: { verb: "monitoring", field: "target" },
+	graph: { verb: "editing", field: "target" },
 	tasks: { verb: "tasks", field: "ops" },
 	terminal: { verb: "terminal", field: "action" },
 	arrange: { verb: "arrange", field: "action" },
@@ -284,8 +284,8 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 		// A single dispatch's task is what the worker is sent to do; it reads last so the facts above stay on a clipped line.
 		"task",
 	],
-	monitor: ["run_id", "mode"],
-	steer: ["run_id", "action"],
+	monitor: ["target", "action"],
+	graph: ["target", "action"],
 	tasks: ["action", "id"],
 	ledger: ["action", "kind", "path", "line", "target", "passed", "since"],
 	// Commands and typed keys stay allowlisted so the approval card renders every character the operator approves.

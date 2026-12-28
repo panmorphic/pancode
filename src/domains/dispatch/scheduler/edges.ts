@@ -45,8 +45,10 @@ export function dependencyBlocks(run: SchedulerRun, dependency: string, dependen
 	if (result === undefined) return true;
 	if (!result.integrityValid) return true;
 	if (result.succeeded) return false;
-	if (plan.topology === "compete") return false;
-	return !(source?.kind === "code" && plan.onFailure === "continue");
+	return !(
+		(source?.kind === "code" || plan.topology === "council" || plan.topology === "compete") &&
+		plan.onFailure === "continue"
+	);
 }
 
 /**
@@ -56,10 +58,9 @@ export function dependencyBlocks(run: SchedulerRun, dependency: string, dependen
  * loudly rather than quietly handing a step less context than it declared.
  */
 export function handoffsFor(run: SchedulerRun, step: ExecutionPlanStep): ExecutionHandoff[] {
+	if (run.plan.topology === "compete") return [];
 	const { results, stepsById, loopFindings, loopsById } = run;
-	const available = step.dependencies.filter(
-		(id) => results.has(id) || (run.plan.topology !== "compete" && stepsById.get(id)?.loop === undefined),
-	);
+	const available = step.dependencies.filter((id) => results.has(id) || stepsById.get(id)?.loop === undefined);
 	if (step.loop?.role !== "repair") return projectExecutionHandoffs(available, results);
 	// A gate's continuation findings, not its raw transcript, are what the
 	// repair attempt is answering. They replace the transcript before

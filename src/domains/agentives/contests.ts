@@ -6,18 +6,14 @@
  * blinding (judges and reviewers never receive a ledger binding or candidate entries), and records D15 isolation
  * honestly (`unenforced` whenever the OS sandbox is off or unproved, never "sealed").
  */
-import { sha256Hex } from "../../core/hash.js";
 import { ownerState } from "../../core/process-identity.js";
 import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
-import type { AgentLedger, HostEntryDraft } from "./ledger.js";
 import { ledgerDir, ledgerFilesVersion } from "./segment.js";
-import { heldLedger, hostLedger, listHostLedgerIds, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
+import { heldLedger, listHostLedgerIds, readLedgerSource } from "./writer-registry.js";
 
 export type ContestIsolation = "enforced" | "unenforced";
 type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
-type NoRunReason = NonNullable<BodyOf<"attempt.end">["noRun"]>;
-type CloseOutcome = BodyOf<"collective.close">["outcome"];
 
 interface SandboxIsolationReceipt {
 	readonly mode: string;
@@ -26,22 +22,7 @@ interface SandboxIsolationReceipt {
 	readonly unconfined?: boolean;
 }
 
-const HEX_64 = /^[0-9a-f]{64}$/;
 const INVALID_LEDGER_CHARS = /[^A-Za-z0-9._-]+/g;
-
-function toDigest(value: string | undefined, fallback: string): string {
-	if (value !== undefined) {
-		const stripped = value.startsWith("sha256:") ? value.slice(7) : value;
-		if (HEX_64.test(stripped)) return stripped;
-	}
-	return sha256Hex(fallback);
-}
-
-function clampText(value: string, max: number, fallback: string): string {
-	const trimmed = value.trim();
-	if (trimmed.length === 0) return fallback;
-	return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`;
-}
 
 /** Map a session or group identifier to a safe agent ledger id (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`). */
 export function normalizeLedgerId(raw: string): string {
@@ -148,147 +129,6 @@ export function renderCollectiveBoard(
 		lines.push(`  closed: ${view.close.outcome}`);
 	}
 	return lines.join("\n");
-}
-
-function defaultMemberCapabilities(peerData: boolean): BodyOf<"member.join">["capabilities"] {
-	return {
-		hostFacts: true,
-		readBoard: peerData,
-		propose: false,
-		peerData,
-		directive: false,
-		abort: true,
-	};
-}
-
-interface MemberJoinInput {
-	run: string;
-	agent: string;
-	role?: string;
-	host?: string;
-	connection?: string;
-	model?: string;
-}
-
-interface AttemptEndInput {
-	outcome: AttemptOutcome;
-	run?: string;
-	noRun?: NoRunReason;
-	evidence?: string;
-	preview?: string;
-	settlement?: string;
-}
-
-/** The `member.join` a board records for one of its seats. */
-function memberJoinBody(
-	member: string,
-	attempt: string,
-	join: MemberJoinInput,
-	defaults: { agent: string; role: string; peerData: boolean },
-): BodyOf<"member.join"> {
-	return {
-		kind: "member.join",
-		member,
-		attempt,
-		agent: clampText(join.agent, 200, defaults.agent),
-		role: clampText(join.role ?? defaults.role, 64, defaults.role),
-		run: clampText(join.run, 128, attempt),
-		host: clampText(join.host ?? "local", 128, "local"),
-		route: {
-			connection: clampText(join.connection ?? "default", 200, "default"),
-			model: clampText(join.model ?? "default", 200, "default"),
-		},
-		capabilities: defaultMemberCapabilities(defaults.peerData),
-	};
-}
-
-function attemptEndBody(member: string, attempt: string, end: AttemptEndInput): BodyOf<"attempt.end"> {
-	return {
-		kind: "attempt.end",
-		member,
-		attempt,
-		...(end.run ? { run: clampText(end.run, 128, attempt) } : { noRun: end.noRun ?? "cancelled-before-spawn" }),
-		outcome: end.outcome,
-		...(end.settlement ? { settlement: toDigest(end.settlement, attempt) } : {}),
-		...(end.evidence ? { evidence: clampText(end.evidence, 400, end.outcome) } : {}),
-		...(end.preview ? { preview: clampText(end.preview, 1000, "") } : {}),
-	};
-}
-
-/** What every board shares: its collective on the host writer, a refusal-tolerant append, the render and the close. */
-interface Board {
-	readonly ledger: AgentLedger;
-	readonly ledgerId: string;
-	readonly collective: string;
-	readonly tasks: string[];
-	record(draft: Omit<HostEntryDraft, "collective">): string | null;
-	assign(task: string, assignment: Omit<BodyOf<"task.assign">, "kind">): string | null;
-	renderBoard(isolationOverride?: ContestIsolation): string | null;
-	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
-}
-
-/**
- * Open a collective and its initial tasks on the host writer. Null, with the writer released, when the store cannot
- * open or refuses the collective.
- */
-async function openBoard(
-	options: { ledgerId: string; root?: string | undefined },
-	taskCount: number,
-	open: BodyOf<"collective.open">,
-	add: (tasks: readonly string[]) => BodyOf<"graph.revise">["add"],
-): Promise<Board | null> {
-	const ledgerId = normalizeLedgerId(options.ledgerId);
-	const root = options.root || undefined;
-	let ledger: AgentLedger;
-	try {
-		ledger = await hostLedger(ledgerId, root);
-	} catch {
-		return null;
-	}
-	const collective = ledger.nextCollectiveId();
-	const tasks = ledger.nextTaskIds(taskCount);
-	const record = (draft: Omit<HostEntryDraft, "collective">): string | null => {
-		try {
-			return ledger.record({ collective, ...draft }).id;
-		} catch {
-			return null;
-		}
-	};
-	if (record({ body: open }) === null) {
-		await releaseHostLedger(ledgerId, root).catch(() => {});
-		return null;
-	}
-	record({ body: { kind: "graph.revise", add: add(tasks), revise: [], cancel: [], rewire: [] } });
-	let closed = false;
-	return {
-		ledger,
-		ledgerId,
-		collective,
-		tasks,
-		record,
-		assign(task, assignment) {
-			return record({ task, body: { kind: "task.assign", ...assignment } }) === null ? null : assignment.attempt;
-		},
-		renderBoard(isolationOverride) {
-			const snap = ledger.snapshot({ role: "coord" });
-			const view = snap.state.collectives.find((c) => c.id === collective);
-			if (!view) return null;
-			const teams =
-				view.policy.form === "competitors" && view.policy.root !== undefined
-					? snap.state.collectives.filter(
-							(c) => c.id !== collective && c.policy.form === "peers" && c.policy.root === view.policy.root,
-						)
-					: [];
-			return renderCollectiveBoard(view, isolationOverride, teams);
-		},
-		async close(outcome, manifestSeed) {
-			if (!closed) {
-				closed = true;
-				record({ body: { kind: "collective.close", outcome, manifest: toDigest(undefined, manifestSeed) } });
-			}
-			await releaseHostLedger(ledgerId, root).catch(() => {});
-		},
-	};
 }
 
 export type ContestSettings = Omit<Extract<BodyOf<"contest">, { act: "open" }>, "kind" | "act">;
@@ -415,109 +255,4 @@ export function blindRuns(
 		}
 	if (names.size > 0) for (const { id, gate } of history()) if (gate && names.has(gate.group)) names.add(id);
 	return names;
-}
-
-interface CouncilBoardOptions {
-	ledgerId: string;
-	root?: string;
-	origin: string;
-	rounds: number;
-	synthesis: "none" | "vote" | "judge";
-	isolation: ContestIsolation;
-	rosterSize: number;
-	title: string;
-	brief: string;
-}
-
-export interface CouncilBoard {
-	readonly ledger: AgentLedger;
-	readonly ledgerId: string;
-	readonly collective: string;
-	readonly tasks: readonly string[];
-	readonly isolation: ContestIsolation;
-	seatForIndex(seatIndex: number): string;
-	assignSeat(round: number, seatIndex: number): string | null;
-	joinSeat(round: number, seatIndex: number, attempt: string, join: MemberJoinInput): string | null;
-	endSeat(round: number, seatIndex: number, attempt: string, end: AttemptEndInput): string | null;
-	recordBarrier(
-		round: number,
-		presentSeats: string[],
-		missingSeats: Array<{ member: string; reason: string }>,
-	): string | null;
-	renderBoard(isolationOverride?: ContestIsolation): string | null;
-	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
-}
-
-/** Open a `peers` / `round` collective for `dispatch(council)`. Returns null if the store cannot open. */
-export async function openCouncilBoard(options: CouncilBoardOptions): Promise<CouncilBoard | null> {
-	const workers = Math.max(1, options.rosterSize);
-	const briefDigest = toDigest(undefined, options.brief);
-	const board = await openBoard(
-		options,
-		Math.max(1, options.rounds),
-		{
-			kind: "collective.open",
-			form: "peers",
-			audience: "round",
-			carry: "output",
-			failure: "continue",
-			settle: { kind: "synthesis", synthesis: options.synthesis },
-			limits: { workers, writers: 0 },
-			origin: clampText(options.origin, 200, "council"),
-			isolation: options.isolation,
-		},
-		(tasks) =>
-			tasks.map((task, idx) => {
-				const prev = idx > 0 ? tasks[idx - 1] : undefined;
-				return {
-					task,
-					def: {
-						title: clampText(`${options.title} (round ${idx + 1})`, 200, `round ${idx + 1}`),
-						dependsOn: prev !== undefined ? [prev] : [],
-						writes: [],
-						brief: briefDigest,
-					},
-				};
-			}),
-	);
-	if (board === null) return null;
-	const { ledger, ledgerId, collective, tasks, record } = board;
-	const seatForIndex = (seatIndex: number): string => `m${Math.max(1, seatIndex + 1)}`;
-	const taskForRound = (round: number): string =>
-		tasks[Math.max(0, Math.min(tasks.length - 1, round - 1))] ?? tasks[0] ?? "t1";
-	const join = { agent: "member", role: "council", peerData: true };
-
-	return {
-		ledger,
-		ledgerId,
-		collective,
-		tasks,
-		isolation: options.isolation,
-		seatForIndex,
-		assignSeat(round, seatIndex) {
-			const attempt = `r${round}a${seatIndex + 1}`;
-			return board.assign(taskForRound(round), { member: seatForIndex(seatIndex), attempt });
-		},
-		joinSeat(round, seatIndex, attempt, input) {
-			return record({ task: taskForRound(round), body: memberJoinBody(seatForIndex(seatIndex), attempt, input, join) });
-		},
-		endSeat(round, seatIndex, attempt, end) {
-			return record({ task: taskForRound(round), body: attemptEndBody(seatForIndex(seatIndex), attempt, end) });
-		},
-		recordBarrier(round, presentSeats, missingSeats) {
-			return record({
-				body: {
-					kind: "round.barrier",
-					round,
-					present: presentSeats,
-					missing: missingSeats.map((m) => ({
-						member: m.member,
-						reason: clampText(m.reason, 200, "missing"),
-					})),
-				},
-			});
-		},
-		renderBoard: board.renderBoard,
-		close: board.close,
-	};
 }

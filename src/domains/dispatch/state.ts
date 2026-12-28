@@ -34,6 +34,7 @@ import { RunSpendSumsSchema, RunUsageFactsSchema } from "../../core/telemetry/sc
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
+import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { LedgerBoardRef } from "./agent-ledger.js";
 import type { DispatchPreparationOptions, DispatchRequest, DispatchSelectRule } from "./contract.js";
 import type { ExecutionRole } from "./execution-role.js";
@@ -43,16 +44,28 @@ import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
 
+export interface CouncilPlanResumeState {
+	group: string;
+	labels: ReadonlyArray<string>;
+	rounds: number;
+	synthesis: "none" | "judge" | "vote";
+	briefing?: string | undefined;
+	memberDeadlineMs?: number | undefined;
+	downSeats?: ReadonlyArray<{ label: string; reason: string }> | undefined;
+	rootRequestOrigin?: DispatchRequest["rootRequestOrigin"] | undefined;
+}
+
 export interface DispatchPlanOptions {
 	turnId?: string | undefined;
-	mode: "parallel" | "sequential" | "pipeline" | "compete";
+	mode: "parallel" | "sequential" | "pipeline" | "council" | "compete";
 	writers?: 1 | undefined;
 	envelope?: { deadlineMs?: number; tokens?: number; runs?: number } | undefined;
 	select?: DispatchSelectRule | undefined;
 	deadlineAt?: number | undefined;
 	turnConstraints?: TurnConstraints | undefined;
 	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
-	compete?: { group: string; root: string; autonomy: string; candidates: number; team: number } | undefined;
+	council?: CouncilPlanResumeState | undefined;
+	compete?: { group: string; root: string; autonomy: AutonomyLevel; candidates: number; team: number } | undefined;
 }
 
 export interface DispatchPlanState extends DispatchPlanOptions {

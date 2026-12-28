@@ -77,6 +77,8 @@ export interface ChatPanelTurnUsage {
 	commandsLeft?: number;
 	/** Standing doubt from the turn's host seal (e.g. self-written check); rendered as one line below the reply only when it stands. */
 	doubt?: string;
+	/** Post-turn reader open points summary (questions and unconfirmed decisions); rendered beside `doubt` below the reply. */
+	openPoints?: string;
 }
 
 /** What one Markdown layout of the open reply cost and how long the reply was then. */

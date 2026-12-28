@@ -14,7 +14,7 @@ import {
 	executionPlanAncestors,
 	executionPlanIdentityHash,
 } from "./execution-plan.js";
-import type { ExecutionStepResult } from "./execution-scheduler.js";
+import type { ExecutionSchedulerAdapter, ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot, writeFleetRootRecord } from "./fleet-root-record.js";
 import { journalStepVerdict } from "./fleet-run/settle.js";
 import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
@@ -158,7 +158,11 @@ function standingResults(record: FleetRunRecord, plan: ExecutionPlan): Map<strin
 	const back = record.steps.findIndex(({ stepId }) => restarted.includes(stepId));
 	if (back >= 0) for (const { stepId } of record.steps.slice(back)) standing.delete(stepId);
 	for (const { id, loop } of plan.steps)
-		if (plan.topology !== "compete" && loop?.role !== "check" && standing.get(id)?.succeeded === false)
+		if (
+			loop?.role !== "check" &&
+			!((plan.topology === "council" || plan.topology === "compete") && plan.onFailure === "continue") &&
+			standing.get(id)?.succeeded === false
+		)
 			standing.delete(id);
 	return standing;
 }
@@ -224,11 +228,22 @@ export function openDispatchPlan(
 	plan: ExecutionPlan,
 	cwd: string,
 	dispatch: DispatchPlanState,
-	resume?: ResumableDispatchPlan,
+	resume?: Pick<ExecutionSchedulerAdapter, "replayed" | "resumedFrom">,
 ) {
 	if (plan.steps.length < 2) return null;
 	const id = `fleet-${randomBytes(6).toString("hex")}`;
-	const resumedFrom = resume?.record.id ?? null;
+	const resumedFrom = resume?.resumedFrom ?? null;
+	if (resumedFrom && (dispatch.mode === "council" || dispatch.mode === "compete")) {
+		const prior = /^fleet-[a-f0-9]{12}$/.test(resumedFrom) && store.readFleetRun(resumedFrom);
+		if (
+			!prior ||
+			prior.fleet !== plan.rootTask ||
+			prior.dispatch?.sessionId !== dispatch.sessionId ||
+			liveFleetRoot(resumedFrom) ||
+			prior.steps.some(({ stepId, result }) => resume?.replayed?.get(stepId)?.runDigest !== result.runDigest)
+		)
+			throw new Error(`Cannot verify the interrupted ${dispatch.mode} plan.`);
+	}
 	const record: FleetRunRecord = {
 		version: 1,
 		id,
@@ -285,14 +300,15 @@ export async function findResumablePlans(sessionId: string | null, cwd: string) 
 			steps: record.planSteps as ExecutionPlanStepInput[],
 			maxWorkers: d.maxWorkers,
 			...(d.writers ? { writers: d.writers } : {}),
-			...(d.mode !== "parallel" && d.mode !== "compete" && record.planSteps.length > 1 ? { edgePolicy: d.mode } : {}),
-			onFailure: d.mode === "parallel" || d.mode === "compete" ? "continue" : "stop",
+			...((d.mode === "sequential" || d.mode === "pipeline") && record.planSteps.length > 1 ? { edgePolicy: d.mode } : {}),
+			onFailure: d.mode === "parallel" || d.mode === "council" || d.mode === "compete" ? "continue" : "stop",
 		});
 		const planned = planFleetResume(record, plan, { name: record.fleet }, {}, cwd, { verifySealed: true });
 		if (!planned.ok || planned.replayed.size >= plan.steps.length) continue;
 		if (
 			record.steps.some(
-				({ stepId, result }) => (d.mode === "compete" || result.succeeded) && !planned.replayed.has(stepId),
+				({ stepId, result }) =>
+					(result.succeeded || d.mode === "council" || d.mode === "compete") && !planned.replayed.has(stepId),
 			)
 		)
 			throw new Error(`Cannot verify completed steps of ${record.id}; refusing to repeat them.`);

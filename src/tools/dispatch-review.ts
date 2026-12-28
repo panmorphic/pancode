@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { join } from "node:path";
 import { sha256Hex } from "../core/hash.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
-import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
-import { pancodeStateDir } from "../core/xdg.js";
 import * as agentives from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { buildEvidencePacket, type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
@@ -29,7 +26,6 @@ import { withResolvedPlanTaskPin } from "./dispatch-plan.js";
 import type { DispatchResultForm, DispatchReviewSettings, DispatchToolDeps } from "./dispatch-types.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import { runResultPath } from "./worker-evidence.js";
 
 type DecisionEntry = { artifact: gateDecisions.GateDecisionArtifact; path: string };
 
@@ -50,7 +46,7 @@ interface ReviewRunInput
 
 const COPY = ["budget", "record", "cwd", "plan", "parentToolCallId", "rootRequestOrigin", "decisionRefs"] as const;
 
-type Builder = RunResult | NonNullable<ReturnType<typeof gateRuns.readVerifiedGateRun>>;
+type Builder = RunResult | gateRuns.VerifiedGateRun;
 
 function builderPacket(deps: DispatchToolDeps, builder: Builder, intent?: DispatchRequest["intent"]): EvidencePacket {
 	const { runId } = builder;
@@ -91,13 +87,7 @@ function builderPacket(deps: DispatchToolDeps, builder: Builder, intent?: Dispat
 		checkoutChanges: changes?.checkoutChanges ?? undefined,
 		recorded: attr?.complete ? attr.recorded : null,
 	});
-	const resultPath =
-		"row" in builder
-			? join(
-					telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), runId)),
-					`${builder.record.settled.result.id}.json`,
-				)
-			: runResultPath(builder);
+	const resultPath = gateRuns.gateResultPath(builder);
 	return buildEvidencePacket([1], [{ ordinal: 1, receipt, resultPath, diff }]);
 }
 
@@ -266,9 +256,11 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 				});
 			},
 			decideLoop: decide,
-			async onStepSettled(_step, { receipt }, seat) {
-				if (receipt.gate?.role !== "builder" || !gateRuns.isPipelineStepFailure(receipt)) return;
-				const { cycle } = receipt.gate;
+			async onStepSettled(_step, run, seat) {
+				const gate = run?.receipt.gate;
+				if (!run || gate?.role !== "builder" || !gateRuns.isPipelineStepFailure(run.receipt)) return;
+				const { receipt } = run;
+				const { cycle } = gate;
 				const why = gateRuns.pipelineFailureReason(receipt);
 				const draft: gateDecisions.GateDecisionDraft = {
 					group,

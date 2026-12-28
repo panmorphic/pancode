@@ -34,6 +34,7 @@ export interface PancodeAppKeybindings {
 	"pancode.dispatch.background": true;
 	"pancode.doubt.return": true;
 	"pancode.turn.record": true;
+	"pancode.openpoints.open": true;
 	"pancode.model.select": true;
 	"pancode.hub.toggle": true;
 	"pancode.model.cycleForward": true;
@@ -330,6 +331,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "h",
 	},
+	"pancode.openpoints.open": {
+		defaultKeys: "alt+f",
+		label: "Open points",
+		description: "Review open questions and decisions Panos made without you",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "f",
+	},
 	"pancode.notifications.dismiss": {
 		defaultKeys: [],
 		label: "Dismiss notice",
@@ -426,6 +436,11 @@ export const PANCODE_KEYBINDINGS = {
 	"tui.editor.cursorWordLeft": {
 		...TUI_KEYBINDINGS["tui.editor.cursorWordLeft"],
 		defaultKeys: ["alt+left", "ctrl+left"],
+	},
+	// Frees Alt+F for pancode.openpoints.open while keeping Alt+Right and Ctrl+Right.
+	"tui.editor.cursorWordRight": {
+		...TUI_KEYBINDINGS["tui.editor.cursorWordRight"],
+		defaultKeys: ["alt+right", "ctrl+right"],
 	},
 	"tui.editor.cursorLineStart": {
 		...TUI_KEYBINDINGS["tui.editor.cursorLineStart"],

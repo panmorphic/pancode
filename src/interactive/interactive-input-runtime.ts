@@ -122,6 +122,7 @@ export interface InteractiveInputRuntimeDeps {
 		copyCommand?(): void;
 		sendBackDoubt?(): boolean;
 		openTurnRecord?(): void;
+		openOpenPoints?(): void;
 		/** Rotate inline next-prompt suggestions on a clean empty composer (#55). */
 		rotateSuggestion?(): boolean;
 		/** Start or stop dictation into the draft; returns false when blocked by a non-composer surface. */
@@ -534,6 +535,7 @@ function buildKeyActionDeps(
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
 		...(deps.actions.sendBackDoubt ? { sendBackDoubt: deps.actions.sendBackDoubt } : {}),
 		...(deps.actions.openTurnRecord ? { openTurnRecord: deps.actions.openTurnRecord } : {}),
+		...(deps.actions.openOpenPoints ? { openOpenPoints: deps.actions.openOpenPoints } : {}),
 		...(deps.actions.rotateSuggestion ? { rotateSuggestion: deps.actions.rotateSuggestion } : {}),
 		...(deps.actions.dictate ? { dictate: deps.actions.dictate } : {}),
 		clearDraft,
@@ -1151,6 +1153,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		"thinking-level": "Thinking level",
 		tasks: "Tasks",
 		decisions: "Decisions",
+		"open-points": "Open points",
 		memory: "Memory",
 		board: "Board",
 		view: "View",

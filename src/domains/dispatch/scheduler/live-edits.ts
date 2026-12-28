@@ -136,6 +136,20 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 		if (rawAdd.length === 0 && rawRevise.length === 0 && rawRewire.length === 0 && rawCancel.length === 0) {
 			return { ok: false, reason: "graph edit must include at least one add, revise, rewire, or cancel operation" };
 		}
+		if (
+			(livePlan.topology === "council" || livePlan.topology === "compete") &&
+			(rawAdd.length > 0 ||
+				rawRewire.length > 0 ||
+				rawRevise.some(
+					(change) =>
+						change.writes !== undefined ||
+						change.dependencies !== undefined ||
+						change.checks !== undefined ||
+						change.task === undefined,
+				))
+		) {
+			return { ok: false, reason: `${livePlan.topology} takes only revised text and cancels` };
+		}
 
 		// Resolve all step ids and ledger task ids up front.
 		const resolvedCancel: Array<{ stepId: string; taskId: string }> = [];
@@ -192,14 +206,13 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			}
 			const onRunning = change.onRunning ?? "refuse";
 			const started = ctx.running.has(stepId) || taskView.state === "running" || taskView.state === "assigned";
-			if (
-				(livePlan.topology === "review" && existingStep.loop?.role === "check") ||
-				(livePlan.topology === "compete" && existingStep.executionRole === "judge")
-			) {
-				const role = livePlan.topology === "compete" ? "judge" : "reviewer";
-				if (change.writes?.length) return { ok: false, reason: `a ${role} must remain read-only` };
+			if ((livePlan.topology === "council" || livePlan.topology === "compete") && started) {
+				return { ok: false, reason: `${livePlan.topology} takes only revised text and cancels` };
+			}
+			if (livePlan.topology === "review" && existingStep.loop?.role === "check") {
+				if (change.writes?.length) return { ok: false, reason: "a reviewer must remain read-only" };
 				if (started && onRunning === "restart")
-					return { ok: false, reason: `a running ${role} may already have staged its verdict; steer or cancel it` };
+					return { ok: false, reason: "a running reviewer may already have staged its verdict; steer or cancel it" };
 			}
 			const currentWrites = existingStep.writes !== undefined ? existingStep.writes : taskView.def.writes;
 			const nextWrites = change.writes === undefined ? [...taskView.def.writes] : [...change.writes];
@@ -253,25 +266,6 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 				const step = liveSteps.get(stepId);
 				if (step?.loop && (resolvedDeps.length !== 1 || resolvedDeps[0] !== step.dependencies[0]))
 					return { ok: false, reason: `cannot disconnect ${stepId} from its review evidence` };
-			}
-		}
-		if (livePlan.topology === "compete") {
-			if (rawAdd.length > 0) return { ok: false, reason: "cannot add steps to a compete collective" };
-			for (const { stepId, resolvedDeps } of [...resolvedRevise, ...resolvedRewire]) {
-				const step = liveSteps.get(stepId);
-				if (!step) continue;
-				const unchanged =
-					resolvedDeps.length === step.dependencies.length &&
-					resolvedDeps.every((dep, idx) => dep === step.dependencies[idx]);
-				if (!unchanged) {
-					return {
-						ok: false,
-						reason:
-							step.kind === "agent" && step.executionRole === "judge"
-								? "cannot disconnect judge from its candidates"
-								: "compete candidates cannot depend on other steps",
-					};
-				}
 			}
 		}
 		if (!approvalSufficient(edit, liveSteps, resolvedRevise, resolvedRewire)) {
@@ -329,19 +323,15 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			writes: [...(item.step.writes ?? (item.step.scope === "readonly" ? [] : ["."]))],
 			brief: item.step.task,
 		}));
-		const ledgerRevise = resolvedRevise.map((item) => {
-			const step = liveSteps.get(item.stepId);
-			const hideJudgeDeps = livePlan.topology === "compete" && step?.kind === "agent" && step.executionRole === "judge";
-			return {
-				task: item.taskId,
-				base: item.baseRev,
-				title: item.nextTitle,
-				dependsOn: hideJudgeDeps ? [] : item.resolvedDeps.map(mapDepToTaskId),
-				writes: item.nextWrites,
-				brief: item.nextTaskText,
-				onRunning: item.onRunning,
-			};
-		});
+		const ledgerRevise = resolvedRevise.map((item) => ({
+			task: item.taskId,
+			base: item.baseRev,
+			title: item.nextTitle,
+			dependsOn: livePlan.topology === "compete" ? [] : item.resolvedDeps.map(mapDepToTaskId),
+			writes: item.nextWrites,
+			brief: item.nextTaskText,
+			onRunning: item.onRunning,
+		}));
 		const ledgerRewire = resolvedRewire.map((item) => ({
 			task: item.taskId,
 			base: item.baseRev,
