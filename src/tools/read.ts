@@ -904,26 +904,22 @@ function locateAdvice(options: ToolInvokeOptions | undefined): string {
 
 export const readTool: BuiltinToolSurface = {
 	name: ToolNames.Read,
-	description: `Read a UTF-8 text file or a PNG, JPEG, GIF, or WebP image when the routed model supports vision; notebooks, PDFs (pages) and zip/tar archives (member) render as text. Output is capped at ${DEFAULT_MAX_LINES} lines or ${
+	description: `Read UTF-8 text, images (PNG/JPEG/GIF/WebP if vision-capable), notebooks, PDFs (pages), or zip/tar (member). Default cap: ${DEFAULT_MAX_LINES} lines or ${
 		DEFAULT_READ_MAX_BYTES / 1024
-	}KB per call by default; a truncated result says how to continue with offset/limit. Several files in one call: paths, an array of up to ${READ_PATHS_MAX}; each is checked and read as its own read and the results share that one per-call cap, so prefer it to a shell loop of cat. PanCode's own docs/*.md default to an ${DEFAULT_DOCS_HEAD_LINES}-line head plus section index when offset, limit and tail are omitted; use pancode_docs hit read.args for a section, or offset=1 without limit for an explicit full read within the caps. Files over 32MB report their line total as N+. Binary or non-UTF-8 files are refused with the failing byte offset. line_numbers=true prefixes each line with its 1-based number and " | ", which is not file content.`,
+	}KB shared per call; truncation shows offset/limit. Over 32MB, N+ lines is a lower bound. PanCode docs default to ${DEFAULT_DOCS_HEAD_LINES} lines + index; offset=1 requests full text within caps.`,
 	parameters: Type.Object({
-		path: Type.Optional(Type.String({ description: "File path (relative or absolute)." })),
+		path: Type.Optional(Type.String({ description: "File path." })),
 		paths: Type.Optional(
 			Type.Array(Type.String(), {
-				description: "Several file paths read in one call, instead of path; offset, limit and tail apply to each.",
+				description: `Batch up to ${READ_PATHS_MAX} files instead of path (offset/limit/tail apply to each).`,
 			}),
 		),
-		line_numbers: Type.Optional(
-			Type.Boolean({
-				description: "Prefix line numbers for citations.",
-			}),
-		),
-		offset: Type.Optional(Type.Number({ description: "1-indexed start line." })),
-		limit: Type.Optional(Type.Number({ description: "Max lines to read, at least 1." })),
-		tail: Type.Optional(Type.Number({ description: "Read the last N lines, N at least 1; overrides offset/limit." })),
-		pages: Type.Optional(Type.String({ description: 'PDF page range, e.g. "3-7".' })),
-		member: Type.Optional(Type.String({ description: "Archive member to read." })),
+		line_numbers: Type.Optional(Type.Boolean({ description: 'Prefix 1-based "N | " (not file content).' })),
+		offset: Type.Optional(Type.Number({ description: "1-based start line." })),
+		limit: Type.Optional(Type.Number({ description: "Max lines (>=1)." })),
+		tail: Type.Optional(Type.Number({ description: "Last N lines (>=1; overrides offset/limit)." })),
+		pages: Type.Optional(Type.String({ description: 'PDF range, e.g. "3-7".' })),
+		member: Type.Optional(Type.String({ description: "Archive member." })),
 	}),
 	async run(args, options): Promise<ToolResult> {
 		// The registry expands `paths` into single-path reads before admission, so each path meets the safety

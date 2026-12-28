@@ -73,7 +73,7 @@ skills:
   # ── meta ──
   - name: extension-authoring
     path: meta/extension-authoring
-    version: 0.1.17
+    version: 0.1.18
     sha256: 781a87b3f53cfff86073d3378408a50f153254f1ace81085f36743ffff4a0d86
   - name: find-skills
     path: meta/find-skills
@@ -148,5 +148,5 @@ skills:
     sha256: abebbe640b43c716d963f276d91509a202389ac1ccb7954f3e6a6a59a3c481e6
   - name: team-lead
     path: workflow/team-lead
-    version: 0.1.4
+    version: 0.1.5
     sha256: 9de25dad6a8b66e22774e0373de5cf0834741f3eac7be8e7b4cfc3cd65415c55

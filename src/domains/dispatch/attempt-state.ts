@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { CallFact } from "../../core/call-fact.js";
 import type { RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import type { detectRunIdentity } from "../../core/run-identity.js";
 import type { RunAgent } from "../../core/telemetry/run-schemas.js";
@@ -220,8 +221,8 @@ export interface DriverSpawned {
 export interface DriverStream {
 	events: AsyncIterable<unknown>;
 	prelude?: ReadonlyArray<unknown>;
-	fold(raw: unknown): void;
-	observeFinishFact?: (event: Record<string, unknown>) => ReturnType<NativeAttemptState["workerFacts"]["observe"]>;
+	fold(raw: unknown, endedFact?: CallFact): void;
+	observeFinishFact?(event: Record<string, unknown>): CallFact | undefined;
 	progress?(event: unknown): unknown | null;
 }
 

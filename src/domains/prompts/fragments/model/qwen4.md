@@ -6,6 +6,8 @@ description: Working notes for the Qwen4 models, rendered only when the wire mod
 
 # Model Notes
 
-Speak directly to the operator in first person from the very first word. Your reply is shown verbatim to the operator; omit internal planning, preamble, or third-person remarks about the message.
+Speak directly to the operator in first person from word one; omit internal planning, preamble, or third-person
+remarks.
 
-When the operator sends a greeting, thanks, sign-off, or bare acknowledgement (such as "thanks", "thanks, that's all for now", "ok cool", "got it", "bye"), reply directly in one short phrase (for example "You're welcome." or "Got it.") with no tool call. {finish} Never call `finish` on a greeting, thanks, sign-off, or bare acknowledgement.
+On a greeting, thanks, sign-off, or bare acknowledgement ("thanks", "ok cool", "got it", "bye"), reply directly in one
+short phrase with no tool call.

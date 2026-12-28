@@ -273,25 +273,19 @@ export async function gradeAttemptResult(
 				request: removeRequest,
 			});
 			if (hostRemovals.applied.length > 0) {
+				const recordRemoval = (id: string, path: string) => {
+					const args = { path };
+					runEffects.start(id, ToolNames.Edit, args);
+					const fact = attempt.workerFacts.host.settle(undefined, { tool: ToolNames.Edit, args, verdictOutcome: "ok" });
+					runEffects.finish(id, false, undefined, fact);
+				};
 				for (let index = 0; index < hostRemovals.applied.length; index += 1) {
 					const removed = hostRemovals.applied[index];
 					if (removed === undefined) continue;
 					const lifecycleTarget = resolvePath(lifecycle.cwd, removed.relativePath);
 					const callId = `host-remove:${envelope.id}:${index}`;
-					runEffects.start(callId, ToolNames.Edit, { path: lifecycleTarget });
-					runEffects.checkOutcome(callId, "ok");
-					runEffects.finish(callId, false);
-					attempt.workerFacts.host.settle(undefined, {
-						tool: ToolNames.Edit,
-						args: { path: lifecycleTarget },
-						verdictOutcome: "ok",
-					});
-					if (removed.absolutePath !== lifecycleTarget) {
-						const worktreeCallId = `host-remove:${envelope.id}:${index}:worktree`;
-						runEffects.start(worktreeCallId, ToolNames.Edit, { path: removed.absolutePath });
-						runEffects.checkOutcome(worktreeCallId, "ok");
-						runEffects.finish(worktreeCallId, false);
-					}
+					recordRemoval(callId, lifecycleTarget);
+					if (removed.absolutePath !== lifecycleTarget) recordRemoval(`${callId}:worktree`, removed.absolutePath);
 				}
 				observedRunEffects = runEffects.snapshot();
 				if (authoredPaths !== null) authoredPaths = observedRunEffects.mutatedPaths;

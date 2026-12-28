@@ -331,12 +331,9 @@ export function foldAttemptEvent(rt: DispatchRuntime, attempt: DriverFoldingAtte
 	if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
 		recordToolStart(attempt.inFlightTools, event.payload);
 	}
+	const endedFact = isRecord(event) ? stream.observeFinishFact?.(event) : undefined;
 	if (isRecord(event)) {
-		const finishEntry = appendDispatchFinishContractEntry(
-			attempt.finishContractEntries,
-			event,
-			stream.observeFinishFact?.(event),
-		);
+		const finishEntry = appendDispatchFinishContractEntry(attempt.finishContractEntries, event, endedFact);
 		if (finishEntry !== null) {
 			attempt.finishContractAssistantText = finishEntry.assistantText;
 			attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
@@ -346,7 +343,7 @@ export function foldAttemptEvent(rt: DispatchRuntime, attempt: DriverFoldingAtte
 	if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
 		recordToolCompletion(attempt.inFlightTools, event.payload);
 	}
-	stream.fold(raw);
+	stream.fold(raw, endedFact);
 }
 
 const announcedThinkingWarnings = new Set<string>();
@@ -358,7 +355,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
 	attempt.workerFacts = workerFacts;
 
-	const foldNativeDriverEvent = (raw: unknown): void => {
+	const foldNativeDriverEvent: DriverStream["fold"] = (raw, endedFact) => {
 		if (
 			attempt.refusalLimit === "reached" &&
 			(durableAssistantTextFromEvent(raw).trim().length > 0 || (isRecord(raw) && raw.type === "pancode_helper_result"))
@@ -442,7 +439,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 			}
 		}
 		if (isRecord(event)) {
-			recordWorkerRunEffect(attempt.runEffects, event, attempt.spec.helperResult === true);
+			recordWorkerRunEffect(attempt.runEffects, event, attempt.spec.helperResult === true, endedFact);
 			if (
 				event.type === "tool_execution_end" &&
 				lifecycle.runtimeKind === "http" &&

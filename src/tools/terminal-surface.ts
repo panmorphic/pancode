@@ -596,35 +596,23 @@ export const terminalToolSurface = {
 	description: TERMINAL_DESCRIPTION,
 	parameters: Type.Object({
 		action: StringEnum([...TERMINAL_ACTIONS]),
-		name: Type.Optional(Type.String({ description: "open: new name; others: surface name." })),
-		kind: Type.Optional(
-			StringEnum([...TERMINAL_KINDS], { description: "Required for open. panos: new PanCode session." }),
-		),
+		name: Type.Optional(Type.String({ description: "Surface name (open: new name)." })),
+		kind: Type.Optional(StringEnum([...TERMINAL_KINDS], { description: "open: required; panos=new session." })),
 		where: Type.Optional(
-			StringEnum([...TERMINAL_PLACEMENTS, "hidden"], {
-				description: "open: placement (default tab; task board: float).",
-			}),
+			StringEnum([...TERMINAL_PLACEMENTS, "hidden"], { description: "open: placement (default tab; board=float)." }),
 		),
-		hidden: Type.Optional(Type.Boolean({ description: "open command/view tab hidden." })),
+		hidden: Type.Optional(Type.Boolean({ description: "open command/view hidden." })),
 		near: Type.Optional(Type.String({ description: "open split/float target (default self)." })),
 		cwd: Type.Optional(Type.String({ description: "open: dir (default workspace)." })),
-		host: Type.Optional(
-			Type.String({ description: "open on fleet host via ssh tmux pc-<name> (panos/command; abs cwd for panos)." }),
-		),
-		task: Type.Optional(Type.String({ description: "open panos: initial task if given, sent by mail." })),
-		run: Type.Optional(
-			Type.String({ description: "Required for worker-view; dashboard: fleet/ledger id, omit for task board." }),
-		),
-		session: Type.Optional(Type.String({ description: "open pancode-view: session id." })),
+		host: Type.Optional(Type.String({ description: "Fleet via ssh tmux pc-<name>: panos (absolute cwd) or command." })),
+		task: Type.Optional(Type.String({ description: "open panos: initial task via mail." })),
+		run: Type.Optional(Type.String({ description: "worker-view: required; dashboard: id (omit=board)." })),
+		session: Type.Optional(Type.String({ description: "pancode-view: session id." })),
 		command: Type.Optional(Type.String({ description: "open command: shell command." })),
 		[UNSANDBOXED_REASON_ARG]: Type.Optional(
-			Type.String({ description: "Required for command: why run outside the sandbox (operator approval)." }),
+			Type.String({ description: "command: required reason for operator approval outside sandbox." }),
 		),
-		text: Type.Optional(
-			Type.String({
-				description: "title: tab title (empty resets) or pane label; send: verbatim keys (real CR \\r for Enter).",
-			}),
-		),
+		text: Type.Optional(Type.String({ description: "title: label (empty resets); send: keys (\\r=Enter)." })),
 		ratio: Type.Optional(Type.Number({ description: "open split share 0.1..0.9." })),
 		rect: Type.Optional(
 			Type.Object(
@@ -634,7 +622,7 @@ export const terminalToolSurface = {
 					width: Type.Number(),
 					height: Type.Number(),
 				},
-				{ description: "open float (only when asked): thousandths 0..1000, default 667,0,333,500." },
+				{ description: "open float (only when asked): 0..1000." },
 			),
 		),
 	}),

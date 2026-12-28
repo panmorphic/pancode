@@ -618,17 +618,17 @@ async function fallbackGrep(input: FallbackSearchInput): Promise<ToolResult> {
 
 export const grepTool: BuiltinToolSurface = {
 	name: ToolNames.Grep,
-	description: `Search file contents with ripgrep. mode=content (default): matching lines with path and line number; files: matching paths; count: per-file counts. Respects .gitignore and skips generated dirs unless include_ignored=true (the no-rg fallback skips generated dirs only). Unreadable, binary, over-20MB files and symlinks are reported skipped. ${DEFAULT_LIMIT} matches by default; a truncated result says how to continue.`,
+	description: `Search with ripgrep (content: path:line matches, files: paths, count: per-file). Start in the named path. Skips ignored/generated (fallback: generated only); check skips and truncation before ruling out matches. Default ${DEFAULT_LIMIT} matches.`,
 	parameters: Type.Object({
-		pattern: Type.String({ description: "Regex unless literal is true." }),
-		path: Type.Optional(Type.String({ description: "Directory or file." })),
+		pattern: Type.String({ description: "Regex (or literal if literal=true)." }),
+		path: Type.Optional(Type.String({ description: "Dir or file." })),
 		mode: Type.Optional(StringEnum(["content", "files", "count"])),
-		glob: Type.Optional(Type.String({ description: "File glob, e.g. '*.ts'." })),
+		glob: Type.Optional(Type.String({ description: "Glob, e.g. '*.ts'." })),
 		ignore_case: Type.Optional(Type.Boolean()),
 		literal: Type.Optional(Type.Boolean()),
-		context: Type.Optional(Type.Number({ description: "Context lines per match (mode=content)." })),
+		context: Type.Optional(Type.Number({ description: "Context lines (content)." })),
 		limit: Type.Optional(Type.Number({ description: "Max matches." })),
-		include_ignored: Type.Optional(Type.Boolean({ description: "Also search gitignored and generated paths." })),
+		include_ignored: Type.Optional(Type.Boolean({ description: "Include gitignored/generated." })),
 	}),
 	async run(args, options): Promise<ToolResult> {
 		const pattern = typeof args.pattern === "string" && args.pattern.length > 0 ? args.pattern : null;
