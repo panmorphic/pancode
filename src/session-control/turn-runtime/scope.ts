@@ -11,6 +11,7 @@
  */
 
 import type { BackendCacheVerdict } from "../../core/cache-telemetry.js";
+import type { CallFactProducer } from "../../core/call-fact.js";
 import type { trackCallFetch } from "../../core/call-failure.js";
 import type { FailureCause } from "../../core/telemetry/enums.js";
 import type { TelemetryCall } from "../../core/telemetry/producer.js";
@@ -43,6 +44,7 @@ export type SettledToolOutcome = Pick<
 	| "autoApproved"
 	| "denial"
 	| "unresolved"
+	| "fact"
 > & {
 	parkedMs?: number;
 	hookMs?: number;
@@ -71,6 +73,8 @@ export interface TurnRuntimeBaseScope {
 	readonly cutOffToolCalls: Set<string>;
 	readonly protocolRetryCalls: Set<string>;
 	readonly startedCallLabels: Map<string, string>;
+	readonly startedCallArgs: Map<string, unknown>;
+	readonly callFacts: CallFactProducer;
 	readonly turnCalls: Map<string, CallSettled[]>;
 	readonly bareFinishRefusals: Map<string, number>;
 	readonly steeredTurns: Map<string, string>;

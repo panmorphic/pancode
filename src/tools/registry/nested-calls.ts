@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { AsyncLocalStorage } from "node:async_hooks";
+import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
 import { withToolTelemetryContext } from "../../core/telemetry/context.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { ToolDenial } from "../../domains/safety/denial.js";
@@ -96,7 +97,9 @@ export function nestedBlockedResult(verdict: Extract<RegistryVerdict, { kind: "b
 		...(verdict.denial !== undefined ? { denial: verdict.denial } : {}),
 	};
 	nestedBlockedExecutions.set(marker, recordedExecution(verdict));
-	return { kind: "error", message: verdict.reason, details: { [NESTED_BLOCKED_DETAIL]: marker } };
+	const result: ToolResult = { kind: "error", message: verdict.reason, details: { [NESTED_BLOCKED_DETAIL]: marker } };
+	const fact = delegatedCallFactOf(verdict);
+	return fact !== undefined ? recordDelegatedCallFact(result, fact) : result;
 }
 
 export function nestedBlockedVerdict(result: ToolResult): Extract<RegistryVerdict, { kind: "blocked" }> | null {
@@ -113,7 +116,7 @@ export function nestedBlockedVerdict(result: ToolResult): Extract<RegistryVerdic
 	) {
 		return null;
 	}
-	return {
+	const verdict: Extract<RegistryVerdict, { kind: "blocked" }> = {
 		kind: "blocked",
 		reason,
 		decision,
@@ -122,4 +125,6 @@ export function nestedBlockedVerdict(result: ToolResult): Extract<RegistryVerdic
 		...(denial !== undefined ? { denial } : {}),
 		...nestedBlockedExecutions.get(marker),
 	};
+	const fact = delegatedCallFactOf(result);
+	return fact !== undefined ? recordDelegatedCallFact(verdict, fact) : verdict;
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
+import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
 import { normalizeGatewayArguments } from "../../core/gateway-envelope.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { surfaceSpecPlacement } from "../../core/tool-surface.js";
@@ -147,7 +148,10 @@ export function createGatewayTool(deps: GatewayToolDeps): BuiltinToolSurface {
 						executed.flatMap((step) => (typeof step.details?.catalogChange === "string" ? [step.details.catalogChange] : [])),
 					),
 				];
-				return nestedChainResult(changes.length > 0 ? withModelLine(result, changes.join("\n")) : result, executed);
+				const chainOutput = changes.length > 0 ? withModelLine(result, changes.join("\n")) : result;
+				const chainFact = delegatedCallFactOf(result);
+				if (chainFact !== undefined && chainOutput !== result) recordDelegatedCallFact(chainOutput, chainFact);
+				return nestedChainResult(chainOutput, executed);
 			}
 			return { kind: "error", message: `gateway: op must be ${GATEWAY_OPS.join(", ")}; got '${op}'` };
 		},

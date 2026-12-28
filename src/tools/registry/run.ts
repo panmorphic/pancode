@@ -2,6 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
+import {
+	delegatedCallFactOf,
+	markPreExecutionSettlement,
+	omittedImagesOf,
+	preExecutionSettlementOf,
+	recordDelegatedCallFact,
+	recordMixedMediaWithheld,
+	recordOmittedImages,
+} from "../../core/call-fact.js";
 import { goneProjectFolder } from "../../core/make-directory.js";
 import { judgeByText, resolveOperand } from "../../core/path-canonical.js";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
@@ -26,7 +35,7 @@ import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judg
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { type ApprovalNoteInput, approvalGiver, approvalNote, withApprovalNote } from "../approval-note.js";
-import { collectedShellRecord } from "../background-work.js";
+import { carryBackgroundShellRecords, collectedShellRecord } from "../background-work.js";
 import { type Edit, projectEditedFileContent } from "../edit-diff.js";
 import { mixedMediaObservationCeiling, settleObservationCharge, shrinkPendingObservationHold } from "../observation.js";
 import { resolveToCwd, runScriptCwd } from "../path-utils.js";
@@ -531,6 +540,9 @@ export function createRegistryRun(reg: RegistryScope) {
 				const collectedShell = collectedShellRecord(result);
 				const mixedMedia = mixedMediaObservationCeiling(result);
 				const sourceTruncated = isSourceTruncatedResult(result);
+				const delegatedFact = delegatedCallFactOf(result);
+				const preExec = preExecutionSettlementOf(result);
+				const omittedBeforeShape = omittedImagesOf(result);
 				if (nestedBlocked !== null) execution = recordedExecution(nestedBlocked);
 				else if (nested !== undefined) {
 					decision = nested.decision;
@@ -585,6 +597,13 @@ export function createRegistryRun(reg: RegistryScope) {
 				const noted =
 					!sizing.strictFit && approvalNoteInput !== undefined ? withApprovalNote(shaped, approvalNoteInput) : shaped;
 				const finalResult = sizing.strictFit ? recordResolvedResultSizing(noted, sizing) : noted;
+				// Carry trusted host fact records onto the final returned result object without touching serialized fields.
+				carryBackgroundShellRecords(result, finalResult);
+				if (delegatedFact !== undefined) recordDelegatedCallFact(finalResult, delegatedFact);
+				if (preExec !== undefined) markPreExecutionSettlement(finalResult, preExec);
+				if (mixedMedia?.withheld === true) recordMixedMediaWithheld(finalResult);
+				const omittedImages = omittedImagesOf(shaped) ?? omittedBeforeShape;
+				if (omittedImages !== undefined) recordOmittedImages(finalResult, omittedImages);
 				// The turn pool pays for what the model receives once shaping has cut the result (C-17).
 				// A gateway child (single call or chain step) with a mixed-media MCP observation shrinks its
 				// pending hold to its shaped payload now and settles once in the outer registry (#66).

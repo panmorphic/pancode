@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { CallFactProducer } from "../../core/call-fact.js";
 import type { EgressCallerSettings } from "../../core/defaults.js";
 import type { ModelRunInfo } from "../../core/model-tier.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
@@ -430,6 +431,8 @@ export interface ToolInvokeOptions {
 	safetyJudgeAllowed?: true;
 	/** Trusted resolved model capability; never read from tool arguments. */
 	supportsImages?: boolean;
+	/** Host-owned CallFact producer for this session or worker run; never read from tool arguments. */
+	callFacts?: CallFactProducer;
 	/** Trusted effective context window in tokens; sizes the per-turn observation pool. */
 	contextWindow?: number;
 	/**
