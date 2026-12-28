@@ -117,7 +117,7 @@ export function formatVerdictScores(
  * Coordinator-only summary of a contest, council, or review collective. Never sent to candidates, judges, or reviewers.
  * Surfaces `isolation: unenforced` explicitly whenever isolation is unenforced and never calls a collective "sealed".
  */
-function renderCollectiveBoard(
+export function renderCollectiveBoard(
 	view: CollectiveView,
 	isolationOverride?: ContestIsolation,
 	teams: ReadonlyArray<CollectiveView> = [],
@@ -740,83 +740,6 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 					})),
 				},
 			});
-		},
-		renderBoard: board.renderBoard,
-		close: board.close,
-	};
-}
-
-interface ReviewBoardOptions {
-	ledgerId: string;
-	root?: string | undefined;
-	origin: string;
-	cycles: number;
-	isolation: ContestIsolation;
-	title: string;
-	brief: string;
-	writes?: readonly string[] | undefined;
-}
-
-interface ReviewBoard {
-	readonly ledger: AgentLedger;
-	readonly ledgerId: string;
-	readonly collective: string;
-	readonly task: string;
-	readonly seat: string;
-	assignCycle(cycle: number): string | null;
-	joinBuilder(attempt: string, join: MemberJoinInput): string | null;
-	endBuilder(attempt: string, end: AttemptEndInput): string | null;
-	recordVerdict(input: {
-		outcome: "passed" | "failed" | "exhausted";
-		cycle: number;
-		decision: string;
-		packet: string;
-	}): string | null;
-	renderBoard(isolationOverride?: ContestIsolation): string | null;
-	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
-}
-
-/** Open a `serialized` / `gate` collective for `dispatch(review)`. Returns null if the store cannot open. */
-export async function openReviewBoard(options: ReviewBoardOptions): Promise<ReviewBoard | null> {
-	const board = await openBoard(
-		options,
-		1,
-		{
-			kind: "collective.open",
-			form: "serialized",
-			audience: "all",
-			carry: "none",
-			failure: "halt-on-quality",
-			settle: { kind: "gate", cycles: Math.max(1, options.cycles) },
-			limits: { workers: 1, writers: 1 },
-			origin: clampText(options.origin, 200, "review"),
-			isolation: options.isolation,
-		},
-		([task]) => [{ task: task ?? "t1", def: singleTaskDef(options, "review") }],
-	);
-	if (board === null) return null;
-	const { ledger, ledgerId, collective, record } = board;
-	const task = board.tasks[0] ?? "t1";
-	const seat = "m1";
-	const join = { agent: "builder", role: "builder", peerData: true };
-
-	return {
-		ledger,
-		ledgerId,
-		collective,
-		task,
-		seat,
-		assignCycle(cycle) {
-			return board.assign(task, { member: seat, attempt: `a${cycle}` });
-		},
-		joinBuilder(attempt, input) {
-			return record({ task, body: memberJoinBody(seat, attempt, input, join) });
-		},
-		endBuilder(attempt, end) {
-			return record({ task, body: attemptEndBody(seat, attempt, end) });
-		},
-		recordVerdict(input) {
-			return record({ task, body: { kind: "verdict", outcome: input.outcome, ...verdictDetails(input, input.cycle) } });
 		},
 		renderBoard: board.renderBoard,
 		close: board.close,

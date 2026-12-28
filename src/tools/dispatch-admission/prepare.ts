@@ -564,9 +564,6 @@ function prepareWithoutRefused(
 	if (args.detach === true) {
 		if (mode === "compete" || mode === "council")
 			return shapeRejection(args, `dispatch: detach does not support '${mode}' mode`);
-		if (reviewResult.review !== undefined) {
-			return shapeRejection(args, "dispatch: detach cannot combine with a review gate; run gated dispatch attached");
-		}
 	}
 	if (envelopeResult.envelope !== undefined && reviewResult.review !== undefined) {
 		return shapeRejection(args, "dispatch: envelope cannot combine with review");
