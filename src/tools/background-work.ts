@@ -185,6 +185,8 @@ export function backgroundShellLabel(command: string): string {
 function exitWords(result: ToolResult | undefined): string {
 	const details = result?.details;
 	if (details?.lost === true) return "result lost when this conversation closed";
+	// A stop that lands while the timer fires sets both flags; the outcome names the one the result reports.
+	if (details?.outcome === "abort") return "stopped";
 	if (details?.timedOut === true) return "timed out";
 	if (details?.aborted === true) return "stopped";
 	if (typeof details?.exitCode === "number") return `exit ${details.exitCode}`;
