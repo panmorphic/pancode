@@ -314,11 +314,7 @@ export function recordWorkerRunEffect(
 	if (helperResult && (event.toolName === INTERNAL_HELPER_RESULT_TOOL || event.tool === INTERNAL_HELPER_RESULT_TOOL))
 		return;
 	if (typeof event.type === "string")
-		recordToolExecutionEffects(recorder, {
-			...event,
-			type: event.type,
-			...(endedFact !== undefined ? { fact: endedFact } : {}),
-		});
+		recordToolExecutionEffects(recorder, { ...event, type: event.type, fact: endedFact });
 }
 
 export interface VerifyCallLog {

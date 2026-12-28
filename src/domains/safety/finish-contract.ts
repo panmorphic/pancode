@@ -20,14 +20,14 @@ import {
 	isWithinWorkspace,
 } from "./declared-checks.js";
 import {
-	capabilityEntries,
 	DEFAULT_RECENT_ENTRY_LIMIT,
 	latestUserText,
 	operatorRequestedDeletion,
+	qualityEntries,
 	recentEntries,
 } from "./finish-entries.js";
 import { changedFilesRunAfterEdit } from "./finish-executed-files.js";
-import { mutatingReceipts } from "./finish-mutations.js";
+import { fileMutations } from "./finish-mutations.js";
 import { collectValidationEvidence } from "./finish-validation-evidence.js";
 import { type RunCheckFacts, runCheckFacts } from "./observed-checks.js";
 import { observedValidationCommand } from "./protected-artifacts.js";
@@ -136,14 +136,6 @@ export interface FinishContractInput {
 	readGitHelpers?: () => boolean;
 }
 
-export interface MutationCandidate {
-	toolCallId: string;
-	paths: string[];
-	writes: string[];
-	settledWrites: string[];
-	shell: boolean;
-}
-
 const windowOf = (input: FinishContractInput) =>
 	recentEntries(
 		input.sessionEntries ?? [],
@@ -185,12 +177,8 @@ export function standingFailedCheck(input: FinishContractInput): boolean {
 export function assessFinishContract(input: FinishContractInput): FinishContractAssessment {
 	const window = windowOf(input);
 	const declared = declaredVerifierCommands(input.workspaceRoot, input.sessionVerifiers);
-	let cachedFacts: RunCheckFacts | undefined;
-	const getFacts = () => {
-		cachedFacts ??= foldWindow(input, window, declared);
-		return cachedFacts;
-	};
-	const assessment = assessMutation(input, window, declared, getFacts);
+	const facts = foldWindow(input, window, declared);
+	const assessment = assessMutation(input, window, declared, facts);
 	if (!assessment.mutatedPaths.length || assessment.reason === "deletion_only" || assessment.reason === "prose_only")
 		return assessment;
 	const limitations = assessment.evidence.filter((i) => i.kind === "limitation");
@@ -214,7 +202,7 @@ export function assessFinishContract(input: FinishContractInput): FinishContract
 	};
 	const hasPassed = passedChecks.length > 0;
 	const hasEvidence = hasPassed || assessment.evidence.some((i) => i.kind !== "limitation");
-	const failedStanding = input.workspaceRoot !== undefined && getFacts().failing.length > 0;
+	const failedStanding = input.workspaceRoot !== undefined && facts.failing.length > 0;
 	return {
 		...assessment,
 		verificationScope,
@@ -234,10 +222,10 @@ function assessMutation(
 	input: FinishContractInput,
 	window: ReadonlyArray<unknown>,
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
-	getFacts: () => RunCheckFacts,
+	facts: RunCheckFacts,
 ): FinishContractAssessment {
-	const { paths: touchedPaths, written } = mutatingReceipts(
-		window,
+	const { paths: touchedPaths, written } = fileMutations(
+		facts.fileCalls,
 		input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : undefined,
 	);
 	if (!touchedPaths.length) return { kind: "ok", reason: "no_mutation", evidence: [], mutatedPaths: touchedPaths };
@@ -271,13 +259,11 @@ function assessMutation(
 	});
 
 	const acceptanceChecks = new Set(input.activeAcceptance?.verification.map((i) => i.check) ?? []);
-	const facts = getFacts();
 	const evidence = collectValidationEvidence(
 		facts.standingPasses,
 		facts.protectedArtifacts,
 		acceptanceChecks,
 		input.workspaceRoot,
-		declared,
 	);
 	const allEvidence = [...evidence, ...facts.limitations];
 	let quality: QualityFinding[] = [];
@@ -300,7 +286,7 @@ function assessMutation(
 								.split(sep)
 								.join("/"),
 						);
-			quality = assessQualityPolicy(qualityRoot, loaded.policy, qPaths, capabilityEntries(window));
+			quality = assessQualityPolicy(qualityRoot, loaded.policy, qPaths, qualityEntries(window));
 		}
 		const outstanding = quality.filter((f) => f.state !== "passed" && f.state !== "limited");
 		if (outstanding.length)
@@ -333,7 +319,7 @@ function assessMutation(
 		);
 	if (evidence.length) return okRes("validation_evidence", allEvidence);
 
-	const ran = changedFilesRunAfterEdit(window, mutatedPaths, input.workspaceRoot);
+	const ran = changedFilesRunAfterEdit(facts.fileCalls, mutatedPaths, input.workspaceRoot);
 	const ranPaths = new Set(ran.map((r) => r.path));
 	if (ran.length && mutatedPaths.every((p) => ranPaths.has(p) || isProsePath(p)))
 		return okRes("validation_evidence", [

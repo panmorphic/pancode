@@ -952,8 +952,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 				},
 				passed: false,
 			},
-			// Preserve compatibility for historical ledgers without canonical trust fields.
-			{ details: { runId: "old", agentId: "verifier", exitCode: 0 }, passed: true },
+			{ details: { runId: "old", agentId: "verifier", exitCode: 0 }, passed: false },
 		];
 		for (const { details, passed } of candidates) {
 			const entries = [
@@ -999,7 +998,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		// A standing run record is no declared or acceptance check: it seals no outcome and passes no required check.
 		const facts = runCheckFacts([...edit, ...dispatched], root, []);
 		deepStrictEqual(
-			[...facts.passCalls].map(([id, item]) => [id, item.check]),
+			[...facts.standingPasses].map(([id, item]) => [id, item.check.check]),
 			[["dispatch-1", undefined]],
 		);
 		deepStrictEqual(facts.failing, []);

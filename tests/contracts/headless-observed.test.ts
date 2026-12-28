@@ -7,12 +7,27 @@ import { formatHeadlessObservedLine, observeHeadlessRun } from "../../src/cli/mo
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { formatTrustSummary } from "../../src/domains/evidence/trust-projection.js";
+import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createStandingChecks, standingChecks, standingChecksFrom } from "../../src/domains/safety/observed-checks.js";
 import { readRunJournal } from "../harness/run-journal.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const root = process.cwd();
+const trustStatus = composeTrustStatus({
+	artifactIntegrity: {
+		state: "verified",
+		source: { kind: "run_seal", id: "r1" },
+		authority: { kind: "pancode", id: "receipt-integrity" },
+		artifacts: [],
+	},
+	validationGrounding: {
+		state: "validated",
+		source: { kind: "run_record", id: "r1" },
+		authority: { kind: "validator", id: "result-quality" },
+		artifacts: [],
+	},
+});
 const call = (id: string, name: string, args: object): object => ({
 	kind: "message",
 	role: "tool_call",
@@ -85,8 +100,7 @@ test("overlapping task windows answer independently from the same CallFacts (x6-
 			{ id: "t2", status: t2 },
 		],
 	});
-	// t1 ran a check before t2 opened, then a session-written file is clobbered by tee: the Fact settles c1 once,
-	// while t1 and t2 each see only the checks inside their own window.
+	// t1 ran a check before t2 opened. Both see the same later check.
 	const entries = stampFacts([
 		{ kind: "message", role: "user", turnId: "u1", payload: {} },
 		ledger("active", "pending"),
@@ -140,7 +154,7 @@ test("the observed line omits a run with no tool calls and names a write with no
 				toolCallId: "d1",
 				outcome: "ok",
 				isError: false,
-				result: { details: { exitCode: 0, runId: "r1", agentId: "coder" } },
+				result: { details: { exitCode: 0, runId: "r1", agentId: "coder", trustStatus } },
 			},
 		},
 	];
@@ -476,7 +490,7 @@ test("a main run with no check of its own credits a standing passing dispatch ru
 				toolCallId: "d1",
 				outcome: "ok",
 				isError: false,
-				result: { details: { exitCode: 0, runId: "r1", agentId: "coder" } },
+				result: { details: { exitCode: 0, runId: "r1", agentId: "coder", trustStatus } },
 			},
 		},
 	];

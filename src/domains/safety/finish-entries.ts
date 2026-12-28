@@ -106,19 +106,18 @@ export function callFactOf(entry: unknown): CallFact | null {
 	return p && isCallFact(p.fact) ? p.fact : null;
 }
 
-function factResultId(entry: unknown, ok: (fact: CallFact) => boolean): string | null {
-	const fact = callFactOf(entry);
-	if (!fact || !ok(fact)) return null;
-	const p = asRecord(asRecord(entry)?.payload);
-	return p ? stringFromFirst(p, ["toolCallId", "tool_call_id", "id"]) : null;
-}
-
-export function passedFactResultId(entry: unknown): string | null {
-	return factResultId(entry, (f) => f.delivery === "ran" && f.outcome === "passed");
-}
-
-export function failedFactResultId(entry: unknown): string | null {
-	return factResultId(entry, (f) => f.delivery === "ran" && f.outcome !== "passed" && f.outcome !== "none");
+/** A native quality snapshot can narrow evidence, never supply a missing or unsuccessful Fact. */
+export function qualityEntries(window: readonly unknown[]): unknown[] {
+	return capabilityEntries(window).map((entry) => {
+		const row = asRecord(entry);
+		if (row?.role !== "tool_result") return entry;
+		const fact = callFactOf(entry);
+		const payload = asRecord(row.payload);
+		if (fact?.steps) return null;
+		return fact?.delivery === "ran" && fact.outcome === "passed" && (!fact.check || fact.check.settled)
+			? entry
+			: { ...row, payload: { ...payload, isError: true } };
+	});
 }
 
 export function pushEvidence(

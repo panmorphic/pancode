@@ -22,12 +22,10 @@ export function collectValidationEvidence(
 	protectedArtifacts: ReadonlyArray<FinishContractEvidence>,
 	acceptanceChecks: ReadonlySet<string>,
 	workspaceRoot: string | undefined,
-	declared: ReadonlyArray<DeclaredVerifierCommand>,
 ): FinishContractEvidence[] {
 	const evidence: FinishContractEvidence[] = [];
 	const seen = new Set<string>();
 	for (const artifact of protectedArtifacts) pushEvidence(evidence, seen, artifact);
-	const declaredById = new Map(declared.map((c) => [c.id, c] as const));
 	const pushCmd = (
 		summary: string,
 		turnId: string | null,
@@ -41,17 +39,16 @@ export function collectValidationEvidence(
 		});
 
 	const pushDeclared = (
-		ids: ReadonlyArray<string>,
+		checks: ReadonlyArray<DeclaredVerifierCommand>,
 		cmd: string,
 		cwdArg: unknown,
 		turnId: string | null,
 		stripCd: boolean,
 	) => {
-		if (!ids.length || !workspaceRoot) return false;
+		if (!checks.length || !workspaceRoot) return false;
 		let emitted = false;
-		for (const id of ids) {
-			const check = declaredById.get(id);
-			if (!check) continue;
+		for (const check of checks) {
+			const { id } = check;
 			const root = !check.session && check.catalogRoot ? check.catalogRoot : workspaceRoot;
 			const text = stripCd ? leadingCdCommand(cmd, cwdArg, workspaceRoot, root)?.command.trim() : cmd;
 			if (!text) continue;
@@ -89,7 +86,7 @@ export function collectValidationEvidence(
 			}
 			const details = asRecord(asRecord(rec.result)?.details);
 			if (typeof details?.command === "string")
-				pushDeclared(rec.declaredIds, details.command, details.cwd, rec.turnId, false);
+				pushDeclared(rec.declared, details.command, details.cwd, rec.turnId, false);
 			continue;
 		}
 		const command =
@@ -125,7 +122,7 @@ export function collectValidationEvidence(
 				pushCmd(`${detected.matched}${marker}`, rec.turnId, { ...(check ? { check } : {}), ...pkgExec });
 				emitted = true;
 			}
-			if (pushDeclared(rec.declaredIds, command, rec.args?.cwd, rec.turnId, true)) emitted = true;
+			if (pushDeclared(rec.declared, command, rec.args?.cwd, rec.turnId, true)) emitted = true;
 		}
 		if (!emitted) pushCmd(`${rec.check.name}${marker}`, rec.turnId, rec.check.check ? { check: rec.check.check } : {});
 	}
@@ -150,36 +147,20 @@ export function dispatchRunRecordEvidence(
 ): FinishContractEvidence | null {
 	const d = asRecord(asRecord(result)?.details);
 	if (!d) return null;
-	const defAgent = stringFromFirst(args ?? {}, ["agent", "agent_id", "agentId"]);
-	const tasks = Array.isArray(args?.tasks) && args.tasks.length ? args.tasks : null;
-	const firstTask = tasks ? asRecord(tasks[0]) : null;
-	const fallback = tasks
-		? ((firstTask ? stringFromFirst(firstTask, ["agent", "agent_id", "agentId"]) : null) ?? defAgent ?? "coder")
-		: (defAgent ?? "unknown");
-	const runs = Array.isArray(d.runs) ? d.runs.map(asRecord) : null;
-	let summary: string | null = null;
-	if (runs) {
-		if (
-			runs.length > 0 &&
-			runs.every((r) => r && passedDispatchRun(r)) &&
-			(typeof d.failedCount !== "number" || d.failedCount === 0) &&
-			(typeof d.partialCount !== "number" || d.partialCount === 0)
-		) {
-			const r0 = runs[0];
-			summary = `dispatch run record passed: run ${typeof r0?.runId === "string" && r0.runId ? r0.runId : "unknown"} agent ${typeof r0?.agentId === "string" && r0.agentId ? r0.agentId : fallback}${runs.length > 1 ? ` (+${runs.length - 1} more)` : ""}`;
-		}
-	} else if (typeof d.runId === "string" && d.runId && passedDispatchRun(d)) {
-		summary = `dispatch run record passed: run ${d.runId} agent ${typeof d.agentId === "string" && d.agentId ? d.agentId : fallback}`;
+	const runs = Array.isArray(d.runs) ? d.runs.map(asRecord) : [d];
+	const first = runs[0];
+	if (!first || d.failedCount || d.partialCount || (d.runCount !== undefined && d.runCount !== runs.length)) return null;
+	for (const run of runs) {
+		if (!run || typeof run.runId !== "string" || !run.runId || (run.outcome && run.outcome !== "succeeded")) return null;
+		const trust = validateTrustStatus(run.trustStatus);
+		const verdict = trust.ok ? trustVerdict(trust.status) : null;
+		if (verdict !== "grounded" && verdict !== "reviewed") return null;
 	}
-	return summary ? { kind: "dispatch_run_record", summary, ...(turnId !== null ? { turnId } : {}) } : null;
-}
-
-function passedDispatchRun(run: Record<string, unknown>): boolean {
-	if (run.outcome !== undefined && run.outcome !== "succeeded") return false;
-	if (!("trustStatus" in run)) return true;
-	const trust = validateTrustStatus(run.trustStatus);
-	const verdict = trust.ok ? trustVerdict(trust.status) : null;
-	return verdict === "grounded" || verdict === "reviewed";
+	const agent = (item: unknown) => stringFromFirst(asRecord(item) ?? {}, ["agentId", "agent", "agent_id"]);
+	const agentId = agent(first) ?? agent(Array.isArray(args?.tasks) ? args.tasks[0] : null) ?? agent(args) ?? "coder";
+	const more = runs.length > 1 ? ` (+${runs.length - 1} more)` : "";
+	const summary = `dispatch run record passed: run ${first.runId} agent ${agentId}${more}`;
+	return { kind: "dispatch_run_record", summary, ...(turnId !== null ? { turnId } : {}) };
 }
 
 function declaredCheckExecution(result: unknown, check: string | undefined): ValidationExecutionEvidence {

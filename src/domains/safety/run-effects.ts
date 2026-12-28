@@ -18,14 +18,14 @@ import { toolBaseActionClass } from "./action-classifier.js";
 import { createCallFactProducer } from "./call-fact-producer.js";
 import { type CheckOutputReader, classifyCall, validationCommandOf } from "./check-classifier.js";
 import { shellStatusMasked } from "./check-command-shape.js";
-import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { asRecord, pairChainStepFacts } from "./finish-entries.js";
+import { mutationPathsForTool } from "./finish-mutations.js";
 import { statSync } from "./judged-files.js";
 import { createFactFold } from "./observed-checks.js";
-import { detectAllValidationCommands, toolMutationPaths } from "./protected-artifacts.js";
+import { detectAllValidationCommands } from "./protected-artifacts.js";
 import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
 
 /** Observed workspace effects folded live over host-authored CallFacts through {@link createFactFold}. */
@@ -387,19 +387,9 @@ function proofSnapshotRoot(value: unknown, cwd: string): string | null {
 	return pancodeProjectRoot(cwd, "verifiers.yaml");
 }
 
-function resolvedMutationPaths(tool: string, args: Record<string, unknown> | undefined, cwd: string): string[] {
-	const base = typeof args?.cwd === "string" && args.cwd ? path.resolve(cwd, args.cwd) : cwd;
-	const raw =
-		tool === ToolNames.Bash
-			? typeof args?.command === "string"
-				? [...extractCommandWriteTargets(args.command), ...extractCommandDeleteTargets(args.command)]
-				: []
-			: toolMutationPaths(tool, args);
-	return raw.map((t) => path.resolve(base, t));
-}
-
 interface PendingCall {
 	tool: string;
+	startedAtMutation: number;
 	args: Record<string, unknown> | undefined;
 	readPath: string | null;
 	proofCheck: string | null;
@@ -408,14 +398,10 @@ interface PendingCall {
 	fact: CallFact | undefined;
 }
 
-/** Live O(1)-per-call RunEffects recorder backed by {@link createFactFold}. Calls without a Fact count as unknown. */
+/** Feed settled calls to the fold without replaying the ledger. */
 export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorderOptions = {}): RunEffectsRecorder {
 	const declared = declaredVerifierCommands(cwd, options.sessionVerifiers);
 	let cachedGitHelpers = options.gitHelpers;
-	const getGitHelpers = () => {
-		cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env);
-		return cachedGitHelpers;
-	};
 	const fold = createFactFold({ cwd, declared, scratchRoots: options.scratchRoots, env: options.env });
 	const pending = new Map<string, PendingCall>();
 	const mutatedPaths = new Set<string>();
@@ -445,7 +431,8 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 
 	return {
 		get gitHelpers() {
-			return getGitHelpers();
+			cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env);
+			return cachedGitHelpers;
 		},
 		started: (id) => pending.has(id),
 		start(id, tool, args) {
@@ -454,9 +441,11 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				proofs.delete(proofCheck);
 				latestProofCalls.set(proofCheck, id);
 			}
-			const targetPaths = resolvedMutationPaths(tool, args, cwd);
+			const base = typeof args?.cwd === "string" ? path.resolve(cwd, args.cwd) : cwd;
+			const targetPaths = mutationPathsForTool(tool, args).map((target) => path.resolve(base, target));
 			pending.set(id, {
 				tool,
+				startedAtMutation: fold.currentMutationCount(),
 				args,
 				readPath: readToolTargetPath(tool, args, cwd),
 				proofCheck,
@@ -475,8 +464,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 		finish(id, _callFailed, result, explicitFact) {
 			const call = pending.get(id);
 			pending.delete(id);
-			const fact = explicitFact && isCallFact(explicitFact) ? explicitFact : call?.fact;
-			if (!call || !fact || !isCallFact(fact)) return;
+			if (!call) return;
+			const fact = explicitFact ?? call.fact;
+			if (!isCallFact(fact)) return recordOpaque(id, call.tool, call.args);
 			if (call.tool === ToolNames.Gateway && fact.steps?.length) {
 				const children = gatewayChainReceipts(ToolNames.Gateway, result);
 				if (children.length) {
@@ -489,7 +479,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					return;
 				}
 			}
-			const out = fold.step({ id, tool: call.tool, args: call.args, fact, result });
+			const out = fold.step({ id, ...call, fact, result });
 			if (!out) return;
 			const { mutated, checkSettled, launchMutationCount, effectiveTool, effectiveArgs, effectiveCommand, verifyCommand } =
 				out;
@@ -510,13 +500,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			}
 			if (fact.outcome !== "passed") {
 				const opaque = isOpaqueTool(effectiveTool, effectiveArgs);
-				const targets = call.targetPaths.length
-					? call.targetPaths
-					: fact.changes.kind !== "none" && fact.changes.paths
-						? [...fact.changes.paths]
-						: [];
+				const targets = new Set([...call.targetPaths, ...(fact.changes.kind === "none" ? [] : (fact.changes.paths ?? []))]);
 				for (const t of targets) {
-					if (opaque && call.beforeStats && pathStatFingerprint(t) !== call.beforeStats.get(t)) continue;
+					if (opaque && call.beforeStats?.has(t) && pathStatFingerprint(t) !== call.beforeStats.get(t)) continue;
 					failedMutationPaths.add(t);
 					if (effectiveTool !== ToolNames.Bash) failedWrites.set(t, pathStatFingerprint(t));
 				}

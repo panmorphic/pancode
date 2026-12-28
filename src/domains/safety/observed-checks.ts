@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { type CallFact, type CallFactProducer, isCallFact } from "../../core/call-fact.js";
+import type { CallFact, CallFactProducer } from "../../core/call-fact.js";
 import { withoutLeadingCdTo } from "../../core/leading-cd.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { shellExitSpeaksForCommand } from "../../tools/shell-exit-scope.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import type { ObservedCheck } from "../session/task-board.js";
@@ -19,6 +18,7 @@ import {
 	asRecord,
 	callFactOf,
 	capabilityEntries,
+	packageScriptId,
 	pushEvidence,
 	stringFromFirst,
 	turnIdOf,
@@ -39,13 +39,21 @@ interface FactFoldOptions {
 	declared?: ReadonlyArray<DeclaredVerifierCommand> | undefined;
 	scratchRoots?: ReadonlyArray<string> | undefined;
 	env?: NodeJS.ProcessEnv | undefined;
+	fileCalls?: FileCall[];
+}
+
+export interface FileCall {
+	tool: string;
+	args: Record<string, unknown> | undefined;
+	fact: CallFact;
 }
 
 interface FactFoldStep {
 	id: string;
 	tool: string;
 	args?: Record<string, unknown> | undefined;
-	fact: CallFact | undefined;
+	fact: CallFact;
+	startedAtMutation?: number | undefined;
 	at?: string | undefined;
 	turnId?: string | null | undefined;
 	result?: unknown;
@@ -58,7 +66,7 @@ export interface StandingPassRecord {
 	readonly args: Record<string, unknown> | undefined;
 	readonly result: unknown;
 	readonly turnId: string | null;
-	readonly declaredIds: ReadonlyArray<string>;
+	readonly declared: ReadonlyArray<DeclaredVerifierCommand>;
 	readonly operatorBash?: { excludeFromContext: boolean } | undefined;
 	readonly dispatchEvidence?: FinishContractEvidence | undefined;
 }
@@ -77,10 +85,11 @@ interface StandingEntry extends Omit<StandingPassRecord, "check"> {
 	callId?: string | undefined;
 	dispatch?: boolean;
 	receiptKeys: string[];
+	receiptLabel?: string | undefined;
 }
 
 /** Settle an operator `!` (`bashExecution`) row through `createCallFactProducer`; cancelled rows settle nothing. */
-export function operatorBashFact(entry: Record<string, unknown>, producer: CallFactProducer): CallFact | null {
+function operatorBashFact(entry: Record<string, unknown>, producer: CallFactProducer): CallFact | null {
 	const command = typeof entry.command === "string" && entry.command ? entry.command : null;
 	if (!command || entry.cancelled === true) return null;
 	const cwd = typeof entry.cwd === "string" && entry.cwd ? entry.cwd : undefined;
@@ -104,18 +113,6 @@ const normalizedCommand = (tool: string, args: Record<string, unknown> | undefin
 			? runScriptCommand(args)
 			: null;
 
-function resolveVerifyArgv(base: string, args: Record<string, unknown> | undefined, skipPkg = false): string[] | null {
-	if (!args) return null;
-	try {
-		const res = resolveVerifyCall(base, args);
-		return skipPkg && (res.kind === "package" || res.kind === "unresolved")
-			? null
-			: verifyResolutionArgv(res, args, base);
-	} catch {
-		return null;
-	}
-}
-
 function verifyResolvedCommand(
 	args: Record<string, unknown> | undefined,
 	result: unknown,
@@ -124,22 +121,13 @@ function verifyResolvedCommand(
 	const d = asRecord(asRecord(result)?.details);
 	if (typeof d?.command === "string" && d.command) return d.command;
 	if (Array.isArray(d?.argv) && d.argv.length && d.argv.every((a) => typeof a === "string")) return shellJoin(d.argv);
-	const argv = resolveVerifyArgv(base, args);
-	return argv ? shellJoin(argv) : null;
-}
-
-function receiptValidationNames(
-	tool: string,
-	args: Record<string, unknown> | undefined,
-	base: string,
-	name: string,
-	declaredIds: ReadonlyArray<string>,
-): string[] {
-	let vocab = validationCommandOf(tool, args, "finish-contract");
-	if (vocab?.startsWith("npm run ") && tool === ToolNames.Verify)
-		vocab = resolveVerifyArgv(base, args, true)?.join(" ") ?? vocab;
-	const label = vocab !== null && tool === ToolNames.Bash ? name : vocab;
-	return declaredIds.length || label ? [...declaredIds, ...(label ? [label] : [])] : [name];
+	if (!args) return null;
+	try {
+		const argv = verifyResolutionArgv(resolveVerifyCall(base, args), args, base);
+		return argv ? shellJoin(argv) : null;
+	} catch {
+		return null;
+	}
 }
 
 function addNotRunAliases(
@@ -183,38 +171,34 @@ function resolveCheck(
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
 	onCurrentTree: boolean,
 ) {
+	const check = fact.check;
 	const cmd = command ?? verifyCommand;
-	const runs = cmd && declared.length ? declaredCheckRuns(cmd, base, declared) : [];
-	if (!fact.check && (!command || !runs.length || (fact.outcome !== "passed" && fact.outcome !== "failed"))) return null;
-	const allDeclared = [...new Set([...(fact.check?.declared ?? []), ...runs.map((r) => r.check.id)])];
-	const obs = command ? observedValidationCommand(command) : "";
-	const prefix = base === root ? "" : `cwd=${base}: `;
-	const name = fact.check?.name ?? `${prefix}${obs}`;
-	const identity = fact.check?.identity ?? `${prefix}${checkIdentity(obs)}`;
-	const outsideCwd = fact.check
-		? name.startsWith("cwd=") || (command !== null && checkRunsOutside(command, base, root) && !allDeclared.length)
-		: checkRunsOutside(command as string, base, runs[0]?.check.session ? root : (runs[0]?.check.catalogRoot ?? root));
-	const settled = fact.check
-		? fact.check.settled && (fact.outcome === "failed" || (fact.outcome === "passed" && onCurrentTree))
-		: shellExitSpeaksForCommand(command as string) && (fact.outcome === "failed" || (onCurrentTree && !outsideCwd));
-	const grounding =
-		!outsideCwd && base === root
-			? fact.check
-				? (validationCommandOf(tool, args, "grounding") ?? name)
-				: obs
-			: undefined;
+	const runs = cmd
+		? declaredCheckRuns(cmd, base, declared)
+				.map((run) => run.check)
+				.filter(({ id }) => !check || tool === ToolNames.Verify || check.declared.includes(id))
+		: [];
+	// Only the reader knows the operator's acceptance scripts. A matching step inside a
+	// larger shell command cannot establish that the script judged the final tree.
+	if (!check) {
+		const script = command && base === root ? packageScriptId(command.trim()) : undefined;
+		if (!script || !runs.some((check) => check.session && check.id === script)) return null;
+	}
+	const name = check?.name ?? observedValidationCommand(command ?? "");
+	const outsideCwd = base !== root || (!!command && !runs.length && checkRunsOutside(command, base, root));
+	const grounding = !outsideCwd ? (validationCommandOf(tool, args, "grounding") ?? name) : null;
 	return {
-		identity,
+		identity: check?.identity ?? checkIdentity(name),
 		name,
-		settled,
-		declared: allDeclared,
+		settled: (check?.settled ?? true) && (fact.outcome === "failed" || onCurrentTree),
+		declared: runs,
 		checkId: grounding ? validationCheckId(grounding) : undefined,
 		outsideCwd,
-		readerPromoted: !fact.check,
+		readerPromoted: !check,
 	};
 }
 
-/** Create the one Fact fold used live (`step` in O(1) per call) and in replay (`addEntries`). */
+/** Live events step directly; each replay owns its window and only pairs calls inside it. */
 export function createFactFold(options: FactFoldOptions) {
 	const root = path.resolve(options.cwd);
 	const declared = options.declared ?? [];
@@ -228,11 +212,15 @@ export function createFactFold(options: FactFoldOptions) {
 	const checkingCalls = new Map<string, "ok" | "error" | "blocked" | null>();
 	const unclassifiedCalls: Array<{ sequence: number; label: string; failed: boolean }> = [];
 	const mutationPathsByCount = new Map<number, string[]>();
-	const launched = new Map<string, { tool: string; args: Record<string, unknown> | undefined; mutationCount: number }>();
-	const pendingCalls = new Map<
-		string,
-		{ tool: string; args: Record<string, unknown> | undefined; turnId: string | null }
-	>();
+	type Start = {
+		tool: string;
+		args: Record<string, unknown> | undefined;
+		mutationCount: number;
+		turnId?: string | null;
+	};
+	const launched = new Map<string, Start>();
+	const collected = new Set<string>();
+	const pendingCalls = new Map<string, Start>();
 	let retired: { checks: string[]; change: string } | null = null;
 	let mutationCount = 0;
 	let passRetired = false;
@@ -247,14 +235,14 @@ export function createFactFold(options: FactFoldOptions) {
 			...(options.scratchRoots ? { scratchRoots: options.scratchRoots } : {}),
 			sessionVerifiers: declared
 				.filter((c) => c.session)
-				.map((c) => ({ id: c.id, command: c.segments.map((s) => s.join(" ")).join(" && ") })),
+				.map((c) => ({ id: c.id, command: c.segments.map((s) => shellJoin(s)).join(" && ") })),
 		});
 		return operatorProducer;
 	};
 
 	const step = (input: FactFoldStep) => {
 		const { fact } = input;
-		if (!fact || !isCallFact(fact) || fact.steps?.length) return null;
+		if (fact.steps?.length || (fact.of && collected.has(fact.of))) return null;
 		const at = input.at ?? "";
 		const revEnd = fact.revisionAfter ?? fact.revision;
 		const running = fact.delivery === "running";
@@ -270,7 +258,7 @@ export function createFactFold(options: FactFoldOptions) {
 					? { command: details.command, ...(typeof details.cwd === "string" && details.cwd ? { cwd: details.cwd } : {}) }
 					: undefined) ??
 				input.args);
-		const launchMutationCount = origin?.mutationCount ?? mutationCount;
+		const launchMutationCount = origin?.mutationCount ?? input.startedAtMutation ?? mutationCount;
 		const base = effectiveBase(root, effectiveArgs);
 		const effectiveCommand = normalizedCommand(effectiveTool, effectiveArgs, base);
 		const verifyCommand =
@@ -286,16 +274,19 @@ export function createFactFold(options: FactFoldOptions) {
 		});
 		if (running) {
 			if (fact.of === undefined) {
-				launched.set(input.id, { tool: input.tool, args: input.args, mutationCount });
+				launched.set(input.id, { tool: input.tool, args: input.args, mutationCount: launchMutationCount });
 				if (fact.check) checkingCalls.set(input.id, null);
 			}
 			if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, fact.revision);
 			return out(false, false);
 		}
-		if (fact.of !== undefined && fact.delivery === "ran") launched.delete(fact.of);
+		if (fact.of !== undefined && fact.delivery === "ran") {
+			collected.add(fact.of);
+			launched.delete(fact.of);
+		}
 		const onCurrentTree =
 			(input.operatorBash !== undefined || latestRev === null || fact.revision >= latestRev) &&
-			(origin === undefined || origin.mutationCount === mutationCount);
+			launchMutationCount === mutationCount;
 		const changePaths = fact.changes.kind !== "none" && fact.changes.paths ? fact.changes.paths : undefined;
 		let mutated =
 			fact.delivery !== "refused" &&
@@ -304,9 +295,7 @@ export function createFactFold(options: FactFoldOptions) {
 			fact.changes.kind !== "none" &&
 			(fact.changes.kind === "paths" ||
 				Boolean(changePaths?.length) ||
-				(fact.of !== undefined
-					? revEnd > (latestRev ?? fact.revision)
-					: fact.revisionAfter !== undefined && fact.revisionAfter > fact.revision));
+				revEnd > (input.operatorBash ? fact.revision : Math.max(latestRev ?? 0, fact.revision)));
 		const checkInfo =
 			fact.delivery === "ran"
 				? resolveCheck(
@@ -325,22 +314,26 @@ export function createFactFold(options: FactFoldOptions) {
 		if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, revEnd);
 
 		if (mutated) {
-			const cleared = [...entries.values()].flatMap((e) => (e.passed ? [e.checkId ?? e.name] : []));
-			if (cleared.length) {
-				passRetired = true;
+			const cleared = new Set<string>();
+			for (const [name, e] of entries) {
+				if (e.passed) {
+					cleared.add(e.checkId ?? name);
+					if (!e.dispatch) passRetired = true;
+					entries.delete(name);
+				} else {
+					e.sealed = e.fresh = false;
+				}
+			}
+			if (cleared.size) {
 				const target =
 					changePaths?.[0] ?? (typeof effectiveArgs?.path === "string" ? path.resolve(root, effectiveArgs.path) : undefined);
 				retired = {
-					checks: [...new Set(cleared)],
+					checks: [...cleared],
 					change:
 						effectiveCommand ??
 						verifyCommand ??
 						(target ? `${effectiveTool} ${path.relative(root, target) || target}` : effectiveTool),
 				};
-			}
-			for (const [name, e] of entries) {
-				if (e.passed) entries.delete(name);
-				else Object.assign(e, { sealed: false, fresh: false });
 			}
 			notRunAliases.clear();
 			notRunChecks.clear();
@@ -357,6 +350,7 @@ export function createFactFold(options: FactFoldOptions) {
 			return out(mutated, false);
 		}
 
+		options.fileCalls?.push({ tool: effectiveTool, args: effectiveArgs, fact });
 		sequence += 1;
 		if (checkInfo) checkingCalls.set(fact.of ?? input.id, fact.outcome === "passed" ? "ok" : "error");
 
@@ -372,12 +366,25 @@ export function createFactFold(options: FactFoldOptions) {
 						? [proofCheck, ...(verifyCommand ? [observedValidationCommand(verifyCommand)] : [])]
 						: []
 					: [checkInfo.name];
+			const label = validationCommandOf(effectiveTool, effectiveArgs, "finish-contract");
+			const receiptLabel =
+				verifyCommand && label?.startsWith("npm run ") && !packageScriptId(verifyCommand)
+					? verifyCommand
+					: label || !checkInfo.declared.length
+						? checkInfo.name
+						: undefined;
 			const affected = new Set(receiptKeys);
 			for (const earlier of entries.values()) {
 				if (earlier.identity !== checkInfo.identity || earlier.name === checkInfo.name) continue;
 				for (const k of earlier.receiptKeys) affected.add(k);
-				if (earlier.passed !== passed) Object.assign(earlier, { passed, observedAt: at, callId: undefined });
-				Object.assign(earlier, { sealed: true, sequence, fresh: false });
+				if (earlier.passed !== passed) {
+					earlier.passed = passed;
+					earlier.observedAt = at;
+					earlier.callId = undefined;
+					earlier.fresh = false;
+				}
+				earlier.sealed = true;
+				earlier.sequence = sequence;
 			}
 			for (const [check, aliases] of notRunAliases) {
 				if (![...affected].some((k) => aliases.has(k) || aliases.has(`${ToolNames.Verify} ${k}`))) continue;
@@ -400,13 +407,14 @@ export function createFactFold(options: FactFoldOptions) {
 				args: effectiveArgs,
 				result: input.result,
 				turnId: input.turnId ?? null,
-				declaredIds: checkInfo.declared,
+				declared: checkInfo.declared,
 				operatorBash: input.operatorBash,
 				receiptKeys,
+				receiptLabel,
 			});
 		} else if (fact.changes.kind === "unknown" && !mutated && !checkInfo) {
 			const failed = fact.outcome !== "passed" && fact.outcome !== "none";
-			if (failed || [...entries.values()].some((e) => e.sealed && !e.dispatch))
+			if (failed || entries.size)
 				unclassifiedCalls.push({
 					sequence,
 					label: effectiveTool === ToolNames.Bash ? (effectiveCommand ?? effectiveTool) : effectiveTool,
@@ -434,7 +442,7 @@ export function createFactFold(options: FactFoldOptions) {
 					args: effectiveArgs,
 					result: input.result,
 					turnId: input.turnId ?? null,
-					declaredIds: [],
+					declared: [],
 					dispatchEvidence,
 					receiptKeys: [],
 				});
@@ -480,6 +488,7 @@ export function createFactFold(options: FactFoldOptions) {
 			if (tool)
 				pendingCalls.set(id, {
 					tool,
+					mutationCount,
 					args: asRecord(p.args ?? p.arguments ?? p.input) ?? undefined,
 					turnId: turnIdOf(entry),
 				});
@@ -487,9 +496,7 @@ export function createFactFold(options: FactFoldOptions) {
 			const fact = callFactOf(entry);
 			const call = pendingCalls.get(id);
 			pendingCalls.delete(id);
-			const tool = call?.tool ?? stringFromFirst(p, ["toolName", "name", "tool"]) ?? "";
-			if (fact && !fact.steps?.length && tool)
-				step({ id, tool, args: call?.args, fact, at, turnId: call?.turnId ?? turnIdOf(entry), result: p.result });
+			if (fact && call) step({ id, ...call, startedAtMutation: call.mutationCount, fact, at, result: p.result });
 		}
 	};
 
@@ -525,9 +532,10 @@ export function createFactFold(options: FactFoldOptions) {
 			for (const e of sealed) {
 				for (const k of e.receiptKeys) checkOutcomes.set(k, e.passed);
 				if (e.tool !== ToolNames.Verify) validationOutcomes.set(e.name, e.passed);
-				if (e.passed && e.fresh && !e.outsideCwd)
-					for (const n of receiptValidationNames(e.tool, e.args, effectiveBase(root, e.args), e.name, e.declaredIds))
-						validationCommands.add(n);
+				if (e.passed && e.fresh && !e.outsideCwd) {
+					for (const check of e.declared) validationCommands.add(check.id);
+					if (e.receiptLabel) validationCommands.add(e.receiptLabel);
+				}
 				if (
 					!e.passed &&
 					e.fresh &&
@@ -672,34 +680,26 @@ export function standingDispatchRuns(
 	return checks.flatMap((c) => (c.passed && dispatchRuns.has(c.name) ? [c.name] : []));
 }
 
-export interface RunCheckFacts {
-	passCalls: ReadonlyMap<string, ObservedCheck>;
-	standingPasses: ReadonlyMap<string, StandingPassRecord>;
-	limitations: ReadonlyArray<FinishContractEvidence>;
-	protectedArtifacts: ReadonlyArray<FinishContractEvidence>;
-	failing: ReadonlyArray<string>;
-	failedAfterChange: ReadonlyArray<string>;
-	retired?: { checks: ReadonlyArray<string>; change: string };
-}
+export type RunCheckFacts = ReturnType<typeof runCheckFacts>;
 
 export function runCheckFacts(
 	entries: ReadonlyArray<unknown>,
 	workspaceRoot: string,
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
-	_gitHelpers?: boolean,
-): RunCheckFacts {
+) {
+	const fileCalls: FileCall[] = [];
 	const { standingPasses, failing, failedAfterChange, retired, limitations, protectedArtifacts } = foldEntries(entries, {
 		cwd: workspaceRoot,
 		declared,
+		fileCalls,
 	});
-	const passCalls = new Map([...standingPasses].map(([id, r]) => [id, r.check] as const));
 	return {
-		passCalls,
+		fileCalls,
 		standingPasses,
 		limitations,
 		protectedArtifacts,
 		failing,
 		failedAfterChange,
-		...(retired && !passCalls.size ? { retired } : {}),
+		...(retired && !standingPasses.size ? { retired } : {}),
 	};
 }

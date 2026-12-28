@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
-import type { CallFactProducer } from "../../core/call-fact.js";
 import { commandTokenIndex } from "../../core/command-token.js";
 import { scanShellLike, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { createCallFactProducer } from "./call-fact-producer.js";
-import { asRecord, capabilityEntries, passedFactResultId, stringFromFirst, turnIdOf } from "./finish-entries.js";
-import { bashExecutionMutationPaths, mutatingToolCall } from "./finish-mutations.js";
+import { mutationPathsForTool } from "./finish-mutations.js";
+import type { FileCall } from "./observed-checks.js";
 import { runScriptCommand } from "./run-script-command.js";
 
 /** A changed file a command ran after its last edit, and the command that ran it. */
@@ -25,61 +23,30 @@ interface ChangedFileRun {
  * the run is known to postdate the edit.
  */
 export function changedFilesRunAfterEdit(
-	window: ReadonlyArray<unknown>,
+	calls: readonly FileCall[],
 	mutatedPaths: ReadonlyArray<string>,
 	workspaceRoot: string | undefined,
 ): ChangedFileRun[] {
 	const root = resolve(workspaceRoot ?? ".");
 	const lastEdit = new Map<string, number>();
 	const lastRun = new Map<string, { index: number; command: string }>();
-	const edits = new Map<string, string[]>();
-	const runs = new Map<string, { files: string[]; command: string }>();
 	const markEdit = (paths: ReadonlyArray<string>, index: number) => {
 		for (const path of paths) lastEdit.set(resolve(root, path), index);
 	};
 	const markRun = (paths: ReadonlyArray<string>, index: number, command: string) => {
 		for (const path of paths) lastRun.set(resolve(root, path), { index, command });
 	};
-	let operatorProducer: CallFactProducer | undefined;
-	const lazyProducer = () => {
-		operatorProducer ??= createCallFactProducer({ cwd: root });
-		return operatorProducer;
-	};
-	for (const [index, entry] of capabilityEntries(window).entries()) {
-		const bashMutation = bashExecutionMutationPaths(entry, lazyProducer);
-		if (bashMutation !== null) {
-			const record = asRecord(entry);
-			const command = String(record?.command);
-			markEdit(bashMutation.paths, index);
-			markRun(executedFiles(command, record?.cwd, root), index, command);
-			continue;
+	for (const [index, { tool, args, fact }] of calls.entries()) {
+		if (fact.changes.kind !== "none") markEdit(fact.changes.paths ?? [], index);
+		if (fact.outcome !== "passed") continue;
+		markEdit(mutationPathsForTool(tool, args), index);
+		if (fact.check && !fact.check.settled) continue;
+		if (tool === ToolNames.Bash && typeof args?.command === "string") {
+			markRun(executedFiles(args.command, args.cwd, root), index, args.command);
+		} else if (tool === ToolNames.RunScript && typeof args?.script === "string" && args.script.trim()) {
+			const directory = resolve(root, typeof args.cwd === "string" ? args.cwd : ".");
+			markRun([resolve(directory, args.script.trim())], index, runScriptCommand(args) ?? args.script.trim());
 		}
-		const call = mutatingToolCall(entry);
-		if (call !== null) edits.set(call.toolCallId, call.paths);
-		const record = asRecord(entry);
-		const payload = record?.kind === "message" && record.role === "tool_call" ? asRecord(record.payload) : null;
-		const tool = payload === null ? null : stringFromFirst(payload, ["name", "toolName", "tool"]);
-		if (payload !== null && (tool === ToolNames.Bash || tool === ToolNames.RunScript)) {
-			const args = asRecord(payload.args ?? payload.arguments ?? payload.input);
-			const toolCallId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]) ?? turnIdOf(entry);
-			if (toolCallId !== null) {
-				if (tool === ToolNames.Bash && typeof args?.command === "string") {
-					runs.set(toolCallId, { files: executedFiles(args.command, args.cwd, root), command: args.command });
-				} else if (tool === ToolNames.RunScript && typeof args?.script === "string" && args.script.trim().length > 0) {
-					const directory = resolve(root, typeof args.cwd === "string" ? args.cwd : ".");
-					runs.set(toolCallId, {
-						files: [resolve(directory, args.script.trim())],
-						command: runScriptCommand(args) ?? args.script.trim(),
-					});
-				}
-			}
-			continue;
-		}
-		const resultId = passedFactResultId(entry);
-		if (resultId === null) continue;
-		markEdit(edits.get(resultId) ?? [], index);
-		const run = runs.get(resultId);
-		if (run !== undefined) markRun(run.files, index, run.command);
 	}
 	return mutatedPaths.flatMap((path) => {
 		const run = lastRun.get(resolve(root, path));
