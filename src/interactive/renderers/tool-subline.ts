@@ -332,7 +332,7 @@ export function classMark(
  * The 2-cell left-edge mark for a tool row: semantic outcome glyph once settled
  * (when `useOutcomeLead` is true), or the tool's class mark while unsettled or preserved.
  */
-function settledLeadMark(
+export function settledLeadMark(
 	toolClass: ToolClass,
 	status: HeaderStatus,
 	acts = classActs(toolClass),
@@ -365,10 +365,9 @@ export function resolveRow(call: ToolExecutionStart | ToolExecutionFinished): Re
 	}
 	const details = detailsOf(finished?.result);
 	const refusedGateway =
-		finished?.fact !== undefined &&
-		callFactRowState(finished.fact) === "refused" &&
+		callFactRowState(finished?.fact) === "refused" &&
 		call.viaGateway === true &&
-		(finished.outcome === "blocked" ||
+		(finished?.outcome === "blocked" ||
 			details?.nestedBlockedVerdict !== undefined ||
 			(isRecord(details?.refusal) &&
 				(details.refusal.kind === "unknown_capability" || details.refusal.kind === "tool_surface")));
@@ -501,13 +500,7 @@ export function displayText(value: string, style?: "code" | "url" | "path"): str
  * nothing.
  */
 export function resolvedPairs(row: ResolvedToolRow, finished: ToolExecutionFinished | null): readonly ToolRowPair[] {
-	if (
-		finished === null ||
-		finished.fact === undefined ||
-		callFactRowState(finished.fact) !== "ran" ||
-		row.spec.pairs === undefined
-	)
-		return [];
+	if (!finished || callFactRowState(finished.fact) !== "ran" || !row.spec.pairs) return [];
 	return row.spec.pairs(row.args, detailsOf(finished.result));
 }
 
@@ -728,20 +721,21 @@ function dispatchErrorStatus(finished: ToolExecutionFinished): "error" | "partia
 
 /** A settled call's header status, read from its host CallFact. Without a Fact, no judgment is shown. */
 export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
-	if (finished.notRunCause !== undefined) return "not_run";
 	if (finished.fact === undefined) return undefined;
+	if (finished.notRunCause !== undefined) return "not_run";
 	const details = detailsOf(finished.result);
-	if (finished.fact.delivery === "not_started" && details?.noChecksDeclared === true) return "no_checks";
 	const state = callFactRowState(finished.fact);
+	if ((state === "ran" || finished.fact.delivery === "not_started") && details?.noChecksDeclared === true)
+		return "no_checks";
 	if (state === "ran")
 		return resolveRow(finished).spec.class === "interaction" && details?.cancelled === true ? "cancelled" : "ok";
 	if (state === "stopped") return "cancelled";
-	if (state === "still_running") return "unfinished";
+	if (state === "still_running" || state === "held") return "unfinished";
 	if (state === "withheld") return finished.outcome === "blocked" ? "error" : "unfinished";
 	if (state === "timed_out") return resolveRow(finished).spec.class === "execute" ? "error" : "unfinished";
-	if (state === "failed") {
+	if (state === "failed" && resolveRow(finished).spec.class === "delegate") {
 		if (details?.outcome === "canceled" || finished.cardsSettled === "canceled") return "cancelled";
-		return resolveRow(finished).spec.class === "delegate" ? dispatchErrorStatus(finished) : "error";
+		return dispatchErrorStatus(finished);
 	}
 	return "error";
 }
@@ -902,7 +896,7 @@ function chainSublineParts(
 		status === "no_checks" ||
 		status === "error";
 	const verb =
-		status === "forming" || status === "ready"
+		status === undefined || status === "forming" || status === "ready"
 			? sanitizeCallTargetText(call.toolName)
 			: didNotRun(finished)
 				? finished?.outcome === "blocked"
@@ -914,9 +908,13 @@ function chainSublineParts(
 	const planned = gatewayChainPlan(call.toolName, call.args).length;
 	const count = steps.length + pending.length > 0 ? steps.length + pending.length : planned;
 	const facts: string[] = [];
-	const failed = steps.filter((step) => step.isError).length;
+	const failed =
+		finished?.fact?.steps?.filter((step) => {
+			const state = callFactRowState(step);
+			return state === "failed" || state === "timed_out" || state === "refused";
+		}).length ?? 0;
 	if (failed > 0) facts.push(`${failed} failed`);
-	if (pending.length > 0) facts.push(`${pending.length} not run`);
+	if (finished?.fact && pending.length > 0) facts.push(`${pending.length} not run`);
 	if (finished?.evictedReason !== undefined) facts.push("evicted", finished.evictedReason);
 	const object = count > 0 ? ` ${count} ${count === 1 ? "step" : "steps"}` : "";
 	const factText =

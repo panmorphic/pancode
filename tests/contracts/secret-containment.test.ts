@@ -63,7 +63,6 @@ import type { RunEventJournalBody } from "../../src/domains/dispatch/run-event-j
 import { attachRunEventJournalBridge } from "../../src/domains/dispatch/run-event-journal-bridge.js";
 import { appendRunFeed, holdBack, runFeedPath } from "../../src/domains/dispatch/run-feed.js";
 import { MCP_USER_CONFIG_FILENAME } from "../../src/domains/mcp/config.js";
-import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import {
 	createWorkerProgressFold,
@@ -1700,22 +1699,9 @@ function finishedToolPanel(
 ): ChatPanel {
 	const { details, isError, args = {}, panel = assistantPanel("detailed") } = options;
 	const call = { toolName, toolCallId: "c" };
-	const producer = createCallFactProducer({ cwd: process.cwd() });
-	const callArgs = args as Record<string, unknown>;
-	const detailRec =
-		details !== null && typeof details === "object" && !Array.isArray(details)
-			? (details as Record<string, unknown>)
-			: undefined;
-	const fact = producer.settle(producer.start(toolName, callArgs), {
-		toolCallId: "c",
-		tool: toolName,
-		args: callArgs,
-		verdictOutcome: isError ? "error" : "ok",
-		result: { kind: isError ? "error" : "ok", ...(detailRec !== undefined ? { details: detailRec } : {}) },
-	});
 	panel.applyEvent({ type: "tool_execution_start", ...call, args } as never);
 	const result = { content: [{ type: "text", text }], ...(details === undefined ? {} : { details }) };
-	panel.applyEvent({ type: "tool_execution_end", ...call, isError, fact, result } as never);
+	panel.applyEvent({ type: "tool_execution_end", ...call, isError, result } as never);
 	return panel;
 }
 
@@ -2639,7 +2625,6 @@ describe("URL userinfo hold", () => {
 				{
 					toolCallId: "c",
 					outcome: "error",
-					fact: { v: 1, delivery: "ran", outcome: "stopped", revision: 0, changes: { kind: "none" } },
 					result: {
 						content: [{ type: "text", text: `see https://user:ZQXJ\n\n${KILLED_STATUS}` }],
 						...(details === undefined ? {} : { details }),

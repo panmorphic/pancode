@@ -52,10 +52,6 @@ interface SkillLoadFacts {
 	drifted: boolean;
 }
 
-function factStateOf(finished: ToolExecutionFinished | null): CallFactRowState | undefined {
-	return finished?.fact === undefined ? undefined : callFactRowState(finished.fact);
-}
-
 export function skillLoadFacts(finished: ToolExecutionFinished): SkillLoadFacts | null {
 	const details = detailsOf(finished.result);
 	const call = effectiveToolCall(finished.toolName, finished.args, details);
@@ -63,7 +59,8 @@ export function skillLoadFacts(finished: ToolExecutionFinished): SkillLoadFacts 
 	// details: a skill-load row, though the chain itself is no context call.
 	const activationChain =
 		isGatewayChain(finished.toolName, finished.args, details) && details?.capability === ToolNames.Context;
-	if ((call.toolName !== ToolNames.Context && !activationChain) || factStateOf(finished) !== "ran") return null;
+	if ((call.toolName !== ToolNames.Context && !activationChain) || callFactRowState(finished.fact) !== "ran")
+		return null;
 	if (call.args?.scope !== "skills" && !activationChain) return null;
 	const name = stringField(details, "name");
 	if (name === null) return null;
@@ -84,7 +81,7 @@ export function skillLoadFacts(finished: ToolExecutionFinished): SkillLoadFacts 
 
 /** A skill the context tool refused to load, from the structured reason in its error details. */
 export function skillRefusalOf(finished: ToolExecutionFinished | null): SkillLoadRefusal | null {
-	const state = factStateOf(finished);
+	const state = callFactRowState(finished?.fact);
 	if (finished === null || (state !== "refused" && state !== "failed")) return null;
 	const refusal = detailsOf(finished.result)?.refusal;
 	return isSkillLoadRefusal(refusal) ? refusal : null;
@@ -144,14 +141,14 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 			break;
 		}
 		case "execute": {
-			const state = factStateOf(finished);
+			const state = callFactRowState(finished.fact);
 			// Only a structured exit status is stated: a tool with no exit code
 			// (panes, an unknown tool classified by admission) never shows one.
 			const exitCode = structuredExitCode(finished);
 			if (exitCode !== null) parts.push(`exit ${exitCode}`);
 			const lines =
 				state === "ran" || state === "still_running" || (state === "stopped" && finished.fact?.of !== undefined)
-					? resultLineCount(finished.result, finished.fact, finished.toolName)
+					? resultLineCount(finished.result)
 					: 0;
 			if (lines > 1) parts.push(`${lines} lines`);
 			else if (printedNothing(finished)) parts.push("no output");
@@ -322,13 +319,16 @@ function abortedFact(cause: string | null, details: Record<string, unknown> | nu
 
 /** A command that succeeded and printed nothing: the row says so, and the model's `(no output)` body is not shown. */
 export function printedNothing(finished: ToolExecutionFinished): boolean {
-	return factStateOf(finished) === "ran" && detailsOf(finished.result)?.outputBytes === 0;
+	return callFactRowState(finished.fact) === "ran" && detailsOf(finished.result)?.outputBytes === 0;
 }
 
 function sizeFacts(finished: ToolExecutionFinished): string[] {
 	// An aborted or silent command's result text is the status the model reads; its size is the command's own output.
 	const details = detailsOf(finished.result);
-	if ((factStateOf(finished) === "stopped" || details?.outputBytes === 0) && typeof details?.outputBytes === "number") {
+	if (
+		(callFactRowState(finished.fact) === "stopped" || details?.outputBytes === 0) &&
+		typeof details?.outputBytes === "number"
+	) {
 		return details.outputBytes > 0 ? [formatSize(details.outputBytes)] : [];
 	}
 	const bytes = shownBytesOf(finished);
@@ -436,7 +436,7 @@ function timeoutLimitText(
 }
 
 export function hasStatedTimeoutDuration(finished: ToolExecutionFinished, row: ResolvedToolRow): boolean {
-	if (didNotRun(finished) || factStateOf(finished) !== "timed_out") return false;
+	if (callFactRowState(finished.fact) !== "timed_out") return false;
 	const details = detailsOf(finished.result);
 	const status = row.spec.class === "execute" ? commandStatusLine(finished.result) : null;
 	return !stoppedIdle(details, status) && timeoutLimitText(row, details, status) !== null;
@@ -446,13 +446,9 @@ export function structuredExitCode(finished: ToolExecutionFinished): string | nu
 	if (finished.fact === undefined || didNotRun(finished)) return null;
 	if (finished.exitCode !== undefined && finished.exitCode !== null) return String(finished.exitCode);
 	const exitCode = detailsOf(finished.result)?.exitCode;
-	return typeof exitCode === "number" || typeof exitCode === "string" ? String(exitCode) : null;
+	if (typeof exitCode === "number" || typeof exitCode === "string") return String(exitCode);
+	return callFactRowState(finished.fact) === "failed" ? (commandStatusLine(finished.result)?.exit ?? null) : null;
 }
-
-const SIMPLE_STATE_WORD: Partial<Record<CallFactRowState, string>> = {
-	still_running: "still running",
-	withheld: "withheld",
-};
 
 function stateFactWords(
 	state: CallFactRowState,
@@ -460,26 +456,23 @@ function stateFactWords(
 	details: Record<string, unknown> | null,
 	row?: ResolvedToolRow,
 ): string[] {
-	const out: string[] = [];
-	const simple = SIMPLE_STATE_WORD[state];
-	if (simple !== undefined) out.push(simple);
-	else if (state === "timed_out") {
+	if (state === "still_running") return ["still running"];
+	if (state === "withheld") return ["withheld"];
+	if (state === "timed_out") {
 		const status = row?.spec.class === "execute" ? commandStatusLine(finished.result) : null;
 		if (stoppedIdle(details, status)) {
 			const idle =
 				row && typeof details?.idleMs === "number" && details.idleMs > 0 ? optionalCompactMs(details.idleMs) : null;
-			out.push(idle === null ? "stopped idle" : `stopped idle after ${idle}`);
-		} else {
-			const limit = row === undefined ? null : timeoutLimitText(row, details, status);
-			out.push(limit === null ? "timed out" : `timed out after ${limit}`);
+			return [idle === null ? "stopped idle" : `stopped idle after ${idle}`];
 		}
-	} else if (state === "stopped") {
-		if (row === undefined || finished.fact?.of !== undefined) out.push("stopped");
-		else if (row.spec.class === "execute")
-			out.push(abortedFact(commandStatusLine(finished.result)?.cause ?? null, details));
+		const limit = row === undefined ? null : timeoutLimitText(row, details, status);
+		return [limit === null ? "timed out" : `timed out after ${limit}`];
 	}
-	if (finished.fact?.outcome === "capped") out.push("output capped");
-	return out;
+	if (state === "stopped") {
+		if (row === undefined || finished.fact?.of !== undefined) return ["stopped"];
+		if (row.spec.class === "execute") return [abortedFact(commandStatusLine(finished.result)?.cause ?? null, details)];
+	}
+	return finished.fact?.outcome === "capped" ? ["output capped"] : [];
 }
 
 export function ledgerTail(
@@ -487,7 +480,7 @@ export function ledgerTail(
 	row: ResolvedToolRow,
 	provenance = true,
 ): { facts: string; offload: string } {
-	const state = factStateOf(finished);
+	const state = callFactRowState(finished.fact);
 	const executed = state !== undefined && !didNotRun(finished);
 	const parts = executed ? classFacts(finished, row, provenance) : [];
 	if (state === "held") parts.push("held");
@@ -538,7 +531,7 @@ function toolUsageFact(result: unknown): string | null {
 
 function outputFacts(finished: ToolExecutionFinished): string[] {
 	const parts: string[] = [];
-	const state = factStateOf(finished);
+	const state = callFactRowState(finished.fact);
 	if (state === undefined || didNotRun(finished)) {
 		if (state === "held") parts.push("held");
 		if (finished.excludeFromContext === true) parts.push("not sent to model");
@@ -549,7 +542,7 @@ function outputFacts(finished: ToolExecutionFinished): string[] {
 	const observation = observationOf(finished);
 	const count = observation === null ? null : countSummary(observation);
 	if (count !== null) parts.push(count);
-	const lines = resultLineCount(finished.result, finished.fact, finished.toolName);
+	const lines = resultLineCount(finished.result);
 	if (count === null && lines > 0) parts.push(`${lines} line${lines === 1 ? "" : "s"}`);
 	const shownBytes = shownBytesOf(finished);
 	const totalBytes = totalBytesOf(finished);

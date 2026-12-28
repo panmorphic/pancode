@@ -22,7 +22,8 @@ import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
-import type { SafetyBlockedAttempt, ToolCallStat } from "../../domains/dispatch/types.js";
+import { recordToolFinish, resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
+import type { SafetyBlockedAttempt } from "../../domains/dispatch/types.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
 import { CITATION_CHECK_PREFIX } from "../../domains/safety/citation-grounding.js";
 import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
@@ -188,8 +189,7 @@ function eventCallFact(event: ChatLoopEvent): CallFact | undefined {
 export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgentResult): HeadlessMainAgentResult {
 	if (event.type === "tool_execution_end") {
 		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
-		const fact = eventCallFact(event);
-		const terminate = result?.terminate === true && fact !== undefined && callFactRowState(fact) === "ran";
+		const terminate = result?.terminate === true && callFactRowState(eventCallFact(event)) === "ran";
 		const completion = terminate ? completionOfToolResult(event.toolName, event.result) : null;
 		return {
 			...current,
@@ -286,15 +286,6 @@ function withAnswerEntries(
 	return { ...current, answerEntries, text: answer.text, narration: answer.narration };
 }
 
-function blankToolStat(tool: string): ToolCallStat {
-	return { tool, count: 0, ok: 0, errors: 0, blocked: 0, totalDurationMs: 0 };
-}
-
-function durationMsFromEvent(event: ChatLoopEvent): number | undefined {
-	const value = (event as { durationMs?: unknown }).durationMs;
-	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 /** Fold one tool event into the run's effects; a headless finish carries its registry outcome on the end event. */
 export function recordRunEffect(recorder: RunEffectsRecorder, event: ChatLoopEvent): void {
 	const outcome = (event as { outcome?: unknown }).outcome;
@@ -371,37 +362,29 @@ export function recordToolEnd(
 			...(childFact !== undefined ? { fact: childFact } : {}),
 		} as ChatLoopEvent);
 	}
-	const outcome = (event as { outcome?: unknown }).outcome;
-	const state = eventFact === undefined ? undefined : callFactRowState(eventFact);
-	const refusedState = state === "refused" || (state === "withheld" && outcome === "blocked");
-	const failedState = state === "failed" || state === "timed_out" || state === "stopped" || state === "held";
-	const failedDirectState = eventFact?.of === undefined && failedState;
-	const ranOrDelegatedState = state === "ran" || (eventFact?.of !== undefined && failedState);
+	const state = callFactRowState(eventFact);
+	const admissionBlocked = (event as { outcome?: unknown }).outcome === "blocked";
+	const blocked = state === "refused" || (state === "withheld" && admissionBlocked);
+	// A collection or kill reports the command's outcome, not a failure of the wrapper.
+	const failed =
+		eventFact?.of === undefined &&
+		(state === "failed" || state === "timed_out" || state === "stopped" || state === "held");
+	const outcome = state === undefined ? undefined : blocked ? "blocked" : failed ? "error" : "ok";
 	if (children.length === 0) {
-		const stat = stats.toolStats.get(tool) ?? blankToolStat(tool);
-		const okBefore = stat.ok;
-		stat.count += 1;
-		const durationMs = durationMsFromEvent(event);
-		if (durationMs !== undefined) stat.totalDurationMs += durationMs;
-		if (refusedState || (failedDirectState && tool === ToolNames.Finish)) stat.blocked += 1;
-		else if (failedDirectState) stat.errors += 1;
-		else if (state === "withheld" || state === "still_running") stat.withheld = (stat.withheld ?? 0) + 1;
-		else if (ranOrDelegatedState) stat.ok += 1;
-		stats.toolStats.set(tool, stat);
-		if (tool === ToolNames.Limitation && stat.ok > okBefore && recordedLimitationReason(event.result) !== "no-runner")
+		const { durationMs } = event as { durationMs?: number };
+		recordToolFinish(stats.toolStats, {
+			tool,
+			...(durationMs !== undefined ? { durationMs } : {}),
+			...(outcome !== undefined ? { outcome: failed && tool === ToolNames.Finish ? "blocked" : outcome } : {}),
+			// A withheld image was read. Only a budget notice replaced the call itself (C-17).
+			notExecuted: state === "withheld" ? resultNotExecuted(event.result) : undefined,
+			unresolved: state === "still_running",
+		});
+		if (tool === ToolNames.Limitation && state === "ran" && recordedLimitationReason(event.result) !== "no-runner")
 			stats.incompleteLimitations += 1;
 	}
 	if (tool === ToolNames.Verify) {
-		const verifyOutcome =
-			eventFact?.delivery === "not_started"
-				? "unresolved"
-				: refusedState
-					? "blocked"
-					: ranOrDelegatedState
-						? "ok"
-						: failedDirectState
-							? "error"
-							: null;
+		const verifyOutcome = eventFact?.delivery !== "ran" ? (blocked ? "blocked" : "unresolved") : (outcome ?? null);
 		stats.verifyCalls.push(
 			settledVerifyCall(stats.pendingVerifyCalls.get(event.toolCallId), verifyOutcome, event.toolCallId),
 		);
@@ -448,7 +431,7 @@ export function recordToolEnd(
 		if (typeof detail.policySource === "string") attempt.policySource = detail.policySource;
 		recordBlockedAttempt({ blockedAttempts: stats.judgeAllowedAttempts, blockedAttemptsTruncated: 0 }, attempt);
 	}
-	if (outcome === "blocked" || decision === "blocked") {
+	if (admissionBlocked || decision === "blocked") {
 		const attempt: SafetyBlockedAttempt = { tool };
 		if (typeof actionClass === "string") attempt.actionClass = actionClass;
 		if (typeof detail.ruleId === "string") attempt.ruleId = detail.ruleId;
@@ -486,7 +469,7 @@ export function recordToolEnd(
 	// or write is still an unmet attempt, an earlier unresolved read stays
 	// unresolved, and the call is counted as blocked everywhere else here.
 	const withheldDuplicateRead =
-		outcome === "blocked" &&
+		admissionBlocked &&
 		detail.redundantRepeat === true &&
 		detail.reasonCode === "guard_block" &&
 		detail.deniedPark !== true &&
@@ -497,9 +480,9 @@ export function recordToolEnd(
 	// part of the task. The refusal stays in the run's blocked attempts.
 	const readOnlyCeiling = detail.reasonCode === "task:read_only" || detail.denial?.code === "task:read_only";
 	const effectiveAction = pending?.reads === true ? "read" : action;
-	if (refusedState || decision === "blocked") {
+	if (blocked || decision === "blocked") {
 		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(effectiveAction);
-	} else if (ranOrDelegatedState) {
+	} else if (state === "ran") {
 		// An artifact writes a report/plan/review rather than a workspace change.
 		if (!terminating && !isArtifact && pending?.mayChange === true && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
@@ -528,12 +511,12 @@ export function recordToolEnd(
 	const reported = (event.result as { details?: { paths?: unknown } } | undefined)?.details?.paths;
 	if ((terminating || isArtifact) && Array.isArray(reported))
 		for (const target of reported) stats.reportPaths.add(String(target));
-	if (ranOrDelegatedState && tool === ToolNames.Dispatch)
-		stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
 	if (tool === ToolNames.Dispatch) {
 		for (const target of currentPlacementChangedPaths(event.result)) stats.delegatedChangedPaths.add(target);
-		if (ranOrDelegatedState) stats.failedDispatch = null;
-		else if (failedDirectState)
+		if (state === "ran") {
+			stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
+			stats.failedDispatch = null;
+		} else if (failed)
 			stats.failedDispatch = { reason: dispatchFailureReason(event), started: dispatchStartedRuns(event) };
 	}
 	if (tool === ToolNames.Context) {

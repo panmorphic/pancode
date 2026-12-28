@@ -19,12 +19,13 @@ const call = (id: string, name: string, args: object): object => ({
 	timestamp: "t",
 	payload: { toolCallId: id, name, args },
 });
-const result = (id: string, exitCode: number): object => ({
+const result = (id: string, exitCode: number, fact?: object): object => ({
 	kind: "message",
 	role: "tool_result",
 	timestamp: "t",
 	payload: {
 		toolCallId: id,
+		fact,
 		outcome: exitCode === 0 ? "ok" : "error",
 		isError: exitCode !== 0,
 		result: { details: { exitCode } },
@@ -80,27 +81,15 @@ test("the observed line omits a run with no tool calls and names a write with no
 		"pancode run: observed: 2 tool calls, 1 refused · 1 write · no check observed after the last write",
 	);
 	// An unclassified call after the last check is named beside the standing check, which it leaves in place.
-	const pytestFailed = {
-		kind: "message",
-		role: "tool_result",
-		timestamp: "t",
-		payload: {
-			toolCallId: "b1",
-			outcome: "error",
-			isError: true,
-			result: { details: { exitCode: 1 } },
-			fact: {
-				v: 1,
-				delivery: "ran",
-				outcome: "failed",
-				revision: 1,
-				changes: { kind: "none" },
-				check: { identity: "pytest", name: "pytest", settled: true, declared: [], authored: [] },
-			},
-		},
-	};
+	const pytest = { command: "pytest" };
+	const producer = createCallFactProducer({ cwd: root });
+	const failed = producer.settle(producer.start("bash", pytest), {
+		tool: "bash",
+		args: pytest,
+		verdictOutcome: "error",
+	});
 	const after = observeHeadlessRun({
-		entries: [...edit, call("b1", "bash", { command: "pytest" }), pytestFailed],
+		entries: [...edit, call("b1", "bash", pytest), result("b1", 1, failed)],
 		start: 0,
 		effects: {
 			unclassifiedAfterLastCheck: ["node codemod.mjs"],
@@ -125,9 +114,9 @@ test("the observed line omits a run with no tool calls and names a write with no
 			},
 		},
 	];
-	const effects = {};
 	const observe = (entries: object[]) =>
-		observeHeadlessRun({ entries, start: 0, effects, toolCalls: 2, refused: 0, writes: 1, workspaceRoot: root }).checks;
+		observeHeadlessRun({ entries, start: 0, effects: {}, toolCalls: 2, refused: 0, writes: 1, workspaceRoot: root })
+			.checks;
 	deepStrictEqual(observe([...edit, ...dispatched]), [{ name: "run r1 agent coder", passed: true }]);
 	deepStrictEqual(observe([...dispatched, ...edit]), []);
 	match(
@@ -152,7 +141,7 @@ test("the observed line omits a run with no tool calls and names a write with no
 	);
 });
 
-type StubCall = readonly [string, string, string, string, Record<string, unknown>?];
+type StubCall = readonly [string, string, string, "ok" | "error" | "blocked", Record<string, unknown>?];
 const WROTE_THEN_FAILED_CHECK: ReadonlyArray<StubCall> = [
 	["e1", "edit", "write", "ok", { path: "src/a.py", edits: [] }],
 	["b1", "bash", "execute", "error", { command: "python3 -B -m unittest discover -v" }],
@@ -181,44 +170,23 @@ async function headlessRun(
 		getSessionId: () => null,
 		submit: async () => {
 			handler({ type: "agent_start" });
-			const producedEntries: object[] = [];
-			for (const [id, tool, actionClass, outcome, args] of calls) {
-				const callArgs = args ?? {};
-				const verdictOutcome = outcome === "ok" || outcome === "error" || outcome === "blocked" ? outcome : "error";
-				const token = verdictOutcome === "blocked" ? undefined : producer.start(tool, callArgs);
-				const fact = producer.settle(token, {
-					toolCallId: id,
-					tool,
-					args: callArgs,
-					verdictOutcome,
-					result: { kind: verdictOutcome === "ok" ? "ok" : "error", details: { exitCode: verdictOutcome === "ok" ? 0 : 1 } },
-				});
-				handler({ type: "tool_execution_start", toolCallId: id, toolName: tool, args: callArgs });
-				handler({
-					type: "tool_execution_end",
+			for (const [id, tool, actionClass, outcome, args = {}] of calls) {
+				handler({ type: "tool_execution_start", toolCallId: id, toolName: tool, args });
+				const token = outcome === "blocked" ? undefined : producer.start(tool, args);
+				const payload = {
 					toolCallId: id,
 					toolName: tool,
 					actionClass,
 					outcome,
 					isError: outcome !== "ok",
-					fact,
+					fact: producer.settle(token, { toolCallId: id, tool, args, verdictOutcome: outcome }),
 					result: {},
-				});
-				producedEntries.push(call(id, tool, callArgs), {
-					kind: "message",
-					role: "tool_result",
-					timestamp: "t",
-					payload: {
-						toolCallId: id,
-						toolName: tool,
-						outcome,
-						isError: outcome !== "ok",
-						fact,
-						result: { details: { exitCode: verdictOutcome === "ok" ? 0 : 1 } },
-					},
-				});
+				};
+				handler({ type: "tool_execution_end", ...payload });
+				if (!sessionEntries)
+					entries.push(call(id, tool, args), { kind: "message", role: "tool_result", timestamp: "t", payload });
 			}
-			entries.push(...(sessionEntries ?? producedEntries));
+			if (sessionEntries) entries.push(...sessionEntries);
 			handler({ type: "message_end", message: answer });
 			handler({ type: "agent_end", messages: [answer] });
 		},

@@ -22,13 +22,9 @@ import {
 	ARG_PREVIEW_LIMIT,
 	BODY_INDENT_VISIBLE_WIDTH,
 	CONTENT_INDENT_WIDTH,
-	green,
 	RAIL_ERROR,
 	RAIL_NORMAL,
-	red,
 	SEP,
-	STATUS_ERROR_GLYPH,
-	STATUS_OK_GLYPH,
 	type ToolBodyRenderOptions,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
@@ -52,6 +48,7 @@ import {
 	resolveRow,
 	rowObject,
 	type StatusMeta,
+	settledLeadMark,
 	settledStatus,
 } from "./tool-subline.js";
 
@@ -63,14 +60,14 @@ function settledChainSteps(
 		const stepFact = finished.fact?.steps?.[plan.findIndex((planned) => planned.id === step.id)];
 		return {
 			id: step.id,
-			unresolved: step.bindingError !== undefined,
+			unresolved: stepFact?.delivery === "not_started" && step.bindingError !== undefined,
 			call: {
 				toolCallId: chainStepToolCallId(finished.toolCallId, step.id),
 				toolName: step.capability,
 				args: step.args,
 				result: step.result,
 				isError: step.isError,
-				...(stepFact !== undefined ? { fact: stepFact } : {}),
+				fact: stepFact,
 				...(step.outcome === "blocked" ? { outcome: "blocked" as const } : {}),
 				...(step.blockReason !== undefined ? { blockReason: step.blockReason } : {}),
 				...(step.actionClass !== undefined ? { actionClass: step.actionClass } : {}),
@@ -84,17 +81,10 @@ function stepObjectWidth(width: number): number {
 	return Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH + CONTENT_INDENT_WIDTH);
 }
 
-function stepGlyph(status: ReturnType<typeof settledStatus>): string {
-	if (status === undefined) return toolMeta(GLYPH.toolHeader);
-	if (status === "ok") return green(STATUS_OK_GLYPH);
-	if (status === "cancelled") return toolMeta(GLYPH.cancelled);
-	if (status === "unfinished") return theme.fg("warning", GLYPH.warn);
-	return red(STATUS_ERROR_GLYPH);
-}
-
 function settledStepLine(step: ToolExecutionFinished, width: number, unresolved = false): string {
 	const row = resolveRow(step);
 	const status = settledStatus(step);
+	const glyph = settledLeadMark(row.spec.class, status, rowActs(row), step.toolName);
 	const name = verbText(theme, rowActs(row), sanitizeCallTargetText(row.externalLabel ?? step.toolName));
 	const object = row.externalLabel === null ? rowObject(row, step, stepObjectWidth(width)) : "";
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
@@ -104,7 +94,7 @@ function settledStepLine(step: ToolExecutionFinished, width: number, unresolved 
 		: status === "error" && step.outcome === "blocked"
 			? toolMeta(`${SEP}blocked`)
 			: "";
-	return `${stepGlyph(status)} ${name}${object.length > 0 ? ` ${object}` : ""}${scope}${blocked}${unresolved ? "" : ledgerTail(step, row).facts}`;
+	return `${glyph}${name}${object.length > 0 ? ` ${object}` : ""}${scope}${blocked}${unresolved ? "" : ledgerTail(step, row).facts}`;
 }
 
 /** A step that has not run: queued while the chain runs, `not run` once it settled without it. */
@@ -126,7 +116,7 @@ function chainStepRows(call: ToolExecutionStart | ToolExecutionFinished, width: 
 			? plan.map((step) => plannedStepLine(step, null, width))
 			: [
 					...settledChainSteps(finished).map((step) => settledStepLine(step.call, width, step.unresolved)),
-					...gatewayChainPending(finished.result).map((id) => {
+					...(finished.fact ? gatewayChainPending(finished.result) : []).map((id) => {
 						const planned = plan.find((step) => step.id === id);
 						return planned === undefined
 							? `${toolMeta(GLYPH.queued)} ${toolMeta(sanitizeCallTargetText(id))}${toolMeta(`${SEP}not run`)}`
@@ -145,7 +135,7 @@ function chainOutputRows(finished: ToolExecutionFinished, width: number, failure
 	const rows: string[] = [];
 	for (const { id, call } of settledChainSteps(finished)) {
 		const stepError = settledStatus(call) === "error";
-		if (failure && !stepError) continue;
+		if (failure && call.fact && !stepError && call.fact.delivery !== "not_started") continue;
 		const command = resolveRow(call).spec.class === "execute";
 		const unwrapped =
 			stepError && command
@@ -171,11 +161,12 @@ export function renderChainPreview(
 ): string[] {
 	const finished = "result" in call ? call : undefined;
 	const failure = finished !== undefined && settledStatus(finished) === "error";
+	const unjudged = finished !== undefined && !finished.fact;
 	const rail = failure ? RAIL_ERROR() : RAIL_NORMAL();
 	const rows = previewActionRows(call, width, undefined, tierPolicy(detail.style));
 	const unrun = finished !== undefined && gatewayChainPending(finished.result).length > 0;
 	rows.push(...approvalReceiptRows(call, width, failure, detail.provenance || unrun));
-	if (!detail.evidence && (finished === undefined || (!failure && finished.operatorGrant === undefined)))
+	if (!detail.evidence && !unjudged && (finished === undefined || (!failure && finished.operatorGrant === undefined)))
 		return finished?.autoApproved === "yolo" ? [...rows, ...chainStepRows(call, width, failure)] : rows;
 	rows.push(
 		...previewRows(
@@ -188,7 +179,7 @@ export function renderChainPreview(
 		),
 	);
 	const limit = previewBudget(
-		failure ? detail.errorRows : finished === undefined ? detail.liveResultRows : detail.resultRows,
+		failure || unjudged ? detail.errorRows : finished === undefined ? detail.liveResultRows : detail.resultRows,
 		options.terminalRows,
 	);
 	if (limit <= 0) return rows;

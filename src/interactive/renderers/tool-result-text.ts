@@ -46,6 +46,7 @@ const VERIFY_TIMEOUT_LINE =
 
 interface CommandStatus {
 	index: number;
+	exit?: string | null;
 	idle: boolean;
 	timeoutSeconds: string | null;
 	message: string | null;
@@ -69,6 +70,7 @@ export function commandStatusLine(result: unknown): CommandStatus | null {
 		const msg = g.message ?? null;
 		return {
 			index,
+			exit,
 			idle: g.idle !== undefined,
 			timeoutSeconds: null,
 			message: msg !== null && msg.trim().toLowerCase() === `command exited with code ${exit}` ? null : msg,
@@ -122,14 +124,17 @@ function killedWithOpenOutput(result: unknown, text: string, fact?: CallFact, to
 	const details = detailsOf(result);
 	if (details?.outputEndsOpen === false) return false;
 	if (isRecord(details?.progress)) return true;
-	if (toolName === ToolNames.Monitor || fact === undefined || fact.of !== undefined) return false;
+	// A monitor wait's timeout and exit status describe the worker, not a cut in this text.
+	if (toolName === ToolNames.Monitor && fact?.of === undefined) return false;
 	const state = callFactRowState(fact);
-	if (state === "stopped" || state === "timed_out" || fact.outcome === "capped") return true;
-	if (state !== "failed") return false;
-	if (typeof details?.signal === "string") return true;
-	return typeof details?.exitCode === "number"
-		? exitMeansKilled(details.exitCode)
-		: KILLED_STATUS_RE.test(text.slice(text.lastIndexOf("\n\n") + 2));
+	if (state === "stopped" || state === "timed_out" || fact?.outcome === "capped") return true;
+	// A missing Fact must not release a partial credential on replay. A signal can cut
+	// the last line even when the shell reports an ordinary exit (#446).
+	if (typeof details?.signal === "string" || details?.exitCode === null) return true;
+	if (!fact && text.includes("\n\nbash: this command ")) return true;
+	if (typeof details?.exitCode === "number") return exitMeansKilled(details.exitCode);
+	if (!fact && (toolName === ToolNames.RunScript || toolName === ToolNames.Verify)) return true;
+	return KILLED_STATUS_RE.test(text.slice(text.lastIndexOf("\n\n") + 2));
 }
 
 /**
@@ -274,15 +279,12 @@ function renderOutputRows(text: string, width: number, isError: boolean, rowLimi
 }
 
 function renderStructuredOutputRows(
-	value: unknown,
+	unwrapped: unknown,
 	width: number,
 	isError: boolean,
 	rowLimit: number,
-	fact?: CallFact,
-	toolName?: string,
 ): string[] | null {
 	const bodyWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
-	const unwrapped = unwrapResultEnvelope(value, fact, toolName);
 	const structured =
 		typeof unwrapped === "string"
 			? (tryRenderJson(unwrapped, bodyWidth, { lineLimit: rowLimit }) ??
@@ -411,8 +413,8 @@ export function asBashArgs(args: unknown): BashArgs | null {
 	return { command: redactSecretString(command) };
 }
 
-export function resultLineCount(result: unknown, fact?: CallFact, toolName?: string): number {
-	const unwrapped = unwrapResultEnvelope(result, fact, toolName);
+export function resultLineCount(result: unknown): number {
+	const unwrapped = resultEnvelopeText(result);
 	if (typeof unwrapped !== "string" || unwrapped.length === 0) return 0;
 	// A note to the model is not output, so it adds no lines to what the command printed.
 	const normalized = splitModelNotes(unwrapped).body.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -459,7 +461,7 @@ export function renderResultBlock(
 	if (isEmptyResult(unwrapped)) {
 		return cardRows(toolMeta("(no output)"), width, isError);
 	}
-	const structured = renderStructuredOutputRows(unwrapped, width, isError, resultRowLimit(opts), fact, toolName);
+	const structured = renderStructuredOutputRows(unwrapped, width, isError, resultRowLimit(opts));
 	if (structured) return structured;
 	return renderOutputRows(resultText(unwrapped, resultCharLimit(opts)), width, isError, resultRowLimit(opts));
 }

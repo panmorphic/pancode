@@ -798,15 +798,11 @@ export function acpToolSettlement(call: AcpEventRecord): { failed: boolean; notR
 			notRun: denial?.layer === "operator_approval" && denial.unapproved === undefined ? "denied" : "refused",
 		};
 	}
-	if (fact.delivery === "not_started") {
-		const details = isRecord(call.result) ? call.result.details : undefined;
-		return isRecord(details) && details.noChecksDeclared === true
-			? { failed: true, notRun: "no_checks" }
-			: { failed: true };
-	}
-	return {
-		failed: !(fact.of !== undefined || state === "ran" || state === "still_running" || state === "withheld"),
-	};
+	const failed = fact.of === undefined && state !== "ran" && state !== "still_running" && state !== "withheld";
+	const details = isRecord(call.result) ? call.result.details : undefined;
+	if ((state === "ran" || fact.delivery === "not_started") && isRecord(details) && details.noChecksDeclared === true)
+		return { failed, notRun: "no_checks" };
+	return { failed };
 }
 
 function eventString(event: AcpEventRecord, ...keys: string[]): string | undefined {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { callFactRowState, isCallFact } from "../../core/call-fact.js";
+import { callFactRowState, isCallFact, nextRevisionFromCallFacts } from "../../core/call-fact.js";
 import { unclassifiedAfterLastCheck } from "../../domains/dispatch/run-findings.js";
 import { standingDispatchRuns } from "../../domains/safety/observed-checks.js";
 import type { RunEffects } from "../../domains/safety/run-effects.js";
@@ -23,20 +23,20 @@ const NAME_LIMIT = 80;
 const NAMES_SHOWN = 3;
 
 function standingChecksFromFacts(entries: ReadonlyArray<unknown>): Array<{ name: string; passed: boolean }> {
-	let latest = 0;
-	const byId = new Map<string, { name: string; passed: boolean; rev: number }>();
+	const latest = nextRevisionFromCallFacts(entries);
+	const byId = new Map<string, { name: string; passed: boolean }>();
 	for (const entry of entries) {
 		const row = entry as { kind?: unknown; role?: unknown; payload?: { fact?: unknown } } | null;
 		if (row?.kind !== "message" || row.role !== "tool_result" || !isCallFact(row.payload?.fact)) continue;
 		const fact = row.payload.fact;
-		for (const item of fact.steps?.length ? fact.steps : [fact]) {
-			const rev = item.revisionAfter ?? item.revision;
-			if (rev > latest) latest = rev;
-			if (item.check?.settled)
-				byId.set(item.check.identity, { name: item.check.name, passed: callFactRowState(item) === "ran", rev });
+		for (const item of fact.steps ?? [fact]) {
+			if (!item.check?.settled || item.delivery !== "ran") continue;
+			// A delayed result cannot replace a newer check. A check after its own write judges the new tree.
+			if (item.revision !== latest && !(item.changes.kind !== "none" && item.revisionAfter === latest)) continue;
+			byId.set(item.check.identity, { name: item.check.name, passed: callFactRowState(item) === "ran" });
 		}
 	}
-	return [...byId.values()].filter((c) => c.rev === latest).map(({ name, passed }) => ({ name, passed }));
+	return [...byId.values()];
 }
 
 export function observeHeadlessRun(input: {

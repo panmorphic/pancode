@@ -466,6 +466,7 @@ export function renderToolPreview(
 	const finished = "result" in call ? call : undefined;
 	const status = finished !== undefined ? settledStatus(finished) : undefined;
 	const failure = status === "error";
+	const unjudged = finished !== undefined && status === undefined;
 	const row = resolveRow(call);
 	const command = row.spec.class === "execute";
 	const policy = tierPolicy(detail.style);
@@ -480,7 +481,7 @@ export function renderToolPreview(
 	)
 		return [];
 	const limit = previewBudget(
-		failure
+		failure || unjudged
 			? detail.errorRows
 			: finished === undefined && !options.operator
 				? detail.liveResultRows
@@ -505,6 +506,7 @@ export function renderToolPreview(
 	if (
 		!detail.evidence &&
 		!options.operator &&
+		!unjudged &&
 		(finished === undefined || (!failure && row.spec.class !== "interaction" && finished.operatorGrant === undefined))
 	)
 		return rows;
@@ -519,7 +521,7 @@ export function renderToolPreview(
 		!options.operator &&
 		!failure &&
 		finished !== undefined &&
-		settledStatus(finished) === "ok"
+		status === "ok"
 	) {
 		delete args.command;
 		commandHintAt = rows.length;
@@ -570,7 +572,7 @@ export function renderToolPreview(
 	if (finished !== undefined && skillRefusalOf(finished) !== null) return rows;
 	// A call PanCode denied because nobody answered states that on its row and in the notice under it; the body is the
 	// model's instruction (`name it as an open decision in your final reply`), which stays in /views.
-	if (finished?.outcome === "blocked" && UNATTENDED_REFUSAL.test(finished.blockReason ?? "")) return rows;
+	if (failure && finished?.outcome === "blocked" && UNATTENDED_REFUSAL.test(finished.blockReason ?? "")) return rows;
 	const skill = finished ? skillLoadFacts(finished) : null;
 	// The tool surface a loaded skill declares and the one line that says what
 	// it is for; Compact keeps the row alone.
@@ -643,7 +645,7 @@ export function renderToolPreview(
 		showResultText &&
 		resultLimit > 0 &&
 		result !== undefined &&
-		!(row.spec.class === "interaction" && !failure) &&
+		!(row.spec.class === "interaction" && !unjudged && !failure) &&
 		row.context.cardAttached !== true &&
 		refused.length === 0
 	) {
@@ -664,10 +666,10 @@ export function renderToolPreview(
 		// A refusal's tail names it (`✗ · bash blocked: system_modify`), so its
 		// body keeps the rest of what the call was told, not that line again. A
 		// reason the tail only began keeps its full line in the body.
-		const refusal = finished?.outcome !== undefined ? finished.blockReason?.trim() : undefined;
+		const refusal = failure && finished?.outcome !== undefined ? finished.blockReason?.trim() : undefined;
 		const tailStatesRefusal = refusal !== undefined && blockReasonClause(refusal) === refusal.replace(/\.$/u, "");
 		let text = refusal && tailStatesRefusal ? withoutLeadingLine(told, refusal) : told;
-		if (finished?.outcome !== undefined) {
+		if (failure && finished?.outcome !== undefined) {
 			// A person's own denial needs no account back; the tail says it, and /views keeps what the model read.
 			text =
 				refusal !== undefined && DENIED_AT_PROMPT.test(refusal)

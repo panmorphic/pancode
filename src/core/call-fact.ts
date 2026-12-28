@@ -17,31 +17,17 @@ export type CallFactDelivery = (typeof CALL_FACT_DELIVERIES)[number];
 export const CALL_FACT_OUTCOMES = ["passed", "failed", "timed_out", "stopped", "capped", "none"] as const;
 export type CallFactOutcome = (typeof CALL_FACT_OUTCOMES)[number];
 
-export type CallFactRowState =
-	| "ran"
-	| "failed"
-	| "timed_out"
-	| "stopped"
-	| "refused"
-	| "withheld"
-	| "held"
-	| "still_running";
-
-const OUTCOME_ROW_STATE: Readonly<Record<CallFactOutcome, CallFactRowState>> = {
-	passed: "ran",
-	none: "ran",
-	failed: "failed",
-	capped: "failed",
-	timed_out: "timed_out",
-	stopped: "stopped",
-};
-
-/** Project a host CallFact to the settled row state shared by terminal, headless and ACP. */
-export function callFactRowState(fact: CallFact): CallFactRowState {
-	if (fact.delivery === "ran") return OUTCOME_ROW_STATE[fact.outcome];
+/** A missing host observation is not a successful call. */
+export function callFactRowState(fact: CallFact | undefined) {
+	if (!fact) return undefined;
 	if (fact.delivery === "running") return "still_running";
-	return fact.delivery === "not_started" ? "stopped" : fact.delivery;
+	if (fact.delivery === "not_started") return "stopped";
+	if (fact.delivery !== "ran") return fact.delivery;
+	if (fact.outcome === "passed" || fact.outcome === "none") return "ran";
+	return fact.outcome === "capped" ? "failed" : fact.outcome;
 }
+
+export type CallFactRowState = NonNullable<ReturnType<typeof callFactRowState>>;
 
 export const CALL_FACT_CHANGE_KINDS = ["none", "paths", "unknown"] as const;
 export type CallFactChangeKind = (typeof CALL_FACT_CHANGE_KINDS)[number];
