@@ -406,7 +406,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 			const reported = (event.payload as { set?: unknown } | undefined)?.set;
 			if (isFlowRestrictionSet(reported)) attempt.trustedFlow = mergeFlowRestrictions(attempt.trustedFlow, reported);
 		}
-		if (event.type === "pancode_repair_rounds_started" && lifecycle.runtimeKind === "http") {
+		if (event.type === "pancode_repair_rounds_started") {
 			const started = (event.payload as { started?: unknown } | undefined)?.started;
 			if (typeof started === "number" && Number.isSafeInteger(started) && started >= 0)
 				attempt.reportedRepairRounds = Math.max(attempt.reportedRepairRounds ?? 0, started);

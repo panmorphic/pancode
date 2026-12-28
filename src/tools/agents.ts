@@ -640,6 +640,12 @@ async function report(host: MailHost, args: Record<string, unknown>, state: stri
 		...(note === undefined ? {} : { note }),
 	});
 	if (reported.reason !== null) return { kind: "error", message: `agents: ${reported.reason}` };
+	if (reported.held)
+		return {
+			kind: "ok",
+			output: `task ${taskId} done report held until this turn's evidence and review settle`,
+			details: { taskId, state, held: true },
+		};
 	if (reported.receipt === null)
 		return {
 			kind: "ok",

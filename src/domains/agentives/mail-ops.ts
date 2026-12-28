@@ -142,7 +142,7 @@ export interface AgentCommsOps {
 		assigner?: string;
 		state: Exclude<TaskReceiptState, "timeout">;
 		note?: string;
-	}): Promise<{ state: MailTaskState | null; receipt: MailSendResult | null; reason: string | null }>;
+	}): Promise<{ state: MailTaskState | null; receipt: MailSendResult | null; reason: string | null; held?: true }>;
 	/** Tasks this session assigned, with their latest receipts, and tasks it holds as assignee. */
 	tasks(): { assigned: MailTaskView[]; held: MailTaskView[] };
 }

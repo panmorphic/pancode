@@ -60,6 +60,8 @@ export function createChatLoopSessionReset(
 			state.turnSealedCompletion = null;
 			state.turnCompletion = null;
 			state.finishRoundSpent = false;
+			state.turnReview = null;
+			state.activeMailTasks = [];
 			state.stepTurnScope = null;
 			state.currentAskUserPolicy = undefined;
 			state.boundaryStop = null;

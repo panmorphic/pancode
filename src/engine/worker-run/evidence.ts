@@ -54,6 +54,7 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 	const callFacts = createToolCallFacts(contractCwd, workerSettings.safety.scratchRoots);
 	const startedCallArgs = new Map<string, unknown>();
 	const settledCallFacts = new Map<string, CallFact>();
+	const settledFacts: CallFact[] = [];
 	const noteToolSettled = (toolCallId: string, fact: CallFact): void => {
 		settledCallFacts.set(toolCallId, fact);
 		if (fact.changes.kind !== "none") thrashOutcome.changed(toolCallId);
@@ -159,7 +160,10 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 					);
 				}
 			}
-			if (fact) recordToolExecutionEffects(runEffects, { ...event, fact });
+			if (fact) {
+				settledFacts.push(fact);
+				recordToolExecutionEffects(runEffects, { ...event, fact });
+			}
 			const passed = fact?.delivery === "ran" && fact.outcome === "passed";
 			const request = pendingReadCitations.get(event.toolCallId);
 			pendingReadCitations.delete(event.toolCallId);
@@ -236,5 +240,5 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 		}
 	};
 
-	return { thrashOutcome, runEffects, callFacts, noteToolSettled, onToolEvent };
+	return { thrashOutcome, runEffects, callFacts, settledFacts, noteToolSettled, onToolEvent };
 }

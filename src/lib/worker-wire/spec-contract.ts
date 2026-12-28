@@ -138,6 +138,8 @@ export interface WorkerProtectedArtifactState {
 /** Advisory tool-call budget: estimates guide the worker, and only `ceiling` stops it. */
 export interface WorkerBudget {
 	mode: "advisory";
+	/** A dispatch retry already spent the assignment's one result return. */
+	returnSpent?: true;
 	/** Estimated tool calls; a planning baseline, never a stop. */
 	toolCalls: number;
 	/** Whether a reporting worker that reaches its ceiling may still write a tool-free final report. */
@@ -877,7 +879,7 @@ function validateFlowRestrictions(value: unknown): void {
 
 function validateWorkerBudget(value: unknown): void {
 	const budget = readRecord(value, "WorkerSpec.budget");
-	const expected = ["ceiling", "mode", "hardCap", "synthesis", "toolCalls"];
+	const expected = ["ceiling", "mode", "hardCap", "synthesis", "toolCalls", "returnSpent"];
 	const actual = Object.keys(budget).sort();
 	if (
 		actual.some((key) => !expected.includes(key)) ||
@@ -886,6 +888,8 @@ function validateWorkerBudget(value: unknown): void {
 		throw new Error(`WorkerSpec.budget may contain only: ${expected.join(", ")}`);
 	}
 	if (budget.mode !== "advisory") throw new Error("WorkerSpec.budget.mode must be advisory");
+	if (Object.hasOwn(budget, "returnSpent") && budget.returnSpent !== true)
+		throw new Error("WorkerSpec.budget.returnSpent must be true");
 	for (const required of ["hardCap", "synthesis", "toolCalls"] as const) {
 		if (!Object.hasOwn(budget, required)) throw new Error(`WorkerSpec.budget.${required} is required`);
 	}

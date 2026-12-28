@@ -3,6 +3,7 @@
 
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import { delimiter, join, relative, resolve as resolvePath } from "node:path";
+import { callFactsIn } from "../../core/call-fact.js";
 import {
 	HOST_VERIFICATION_EVENT,
 	REFUSED_PACKAGE_CHECK_PREFIX,
@@ -15,8 +16,10 @@ import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sa
 import { shellLikeArgv } from "../../core/shell-argv.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
+import type { TurnEndReview } from "../../core/turn-end.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
+import { mergeFlowRestrictions } from "../safety/index.js";
 import { activeRunAborted } from "./active-run-state.js";
 import { confinePackageCheck } from "./attempt-fold.js";
 import type { FinalizingAttempt, GradedSettlement } from "./attempt-state.js";
@@ -431,7 +434,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
-	const { typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
+	const { checks, typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
 	const assuranceQuality = { typedValidations, resultContract: sealedResultContractFact };
 	const assurance = receiptAssurance({
 		quality: assuranceQuality,
@@ -446,6 +449,41 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const failedChecks = assuranceQuality.typedValidations
 		.filter((fact) => !fact.passed)
 		.map((fact) => fact.sourceId.replace(/^[\w-]+:/u, ""));
+	let doubtReview: TurnEndReview | undefined;
+	const reviewDoubt = rt.options?.workerAskJudge?.seat()?.reviewDoubt;
+	if (
+		gradeContract.role === "builder" &&
+		settling.finalOutcome === "succeeded" &&
+		checks.allPassingSelfWritten &&
+		hostVerification?.status !== "verified" &&
+		failedChecks.length === 0
+	) {
+		const reviewCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? lifecycle.cwd;
+		doubtReview = await reviewDoubt?.({
+			runId: envelope.id,
+			cwd: reviewCwd,
+			request: req.task,
+			claim: finalText ?? "",
+			facts: [
+				...(checks.doubt ? [checks.doubt] : []),
+				...[...callFactsIn(attempt.finishContractEntries)].flatMap((f) =>
+					f.check ? [`${f.check.name}: ${f.outcome}`] : [],
+				),
+			],
+			changedPaths: [...observedRunEffects.mutatedPaths, ...checks.files],
+			author: { connection: attempt.admission.connectionId, model: attempt.admission.wireModelId },
+			inheritedFlow: mergeFlowRestrictions(attempt.spec.flowRestrictions, attempt.trustedFlow),
+			signal,
+		});
+		if (doubtReview?.status !== "passed") {
+			const detail =
+				doubtReview?.status === "failed"
+					? "self-written-check review failed"
+					: `nobody read it (${doubtReview?.status ?? "unavailable"})`;
+			gradeFacts.host = { rejection: { code: "host_verification_rejected", detail } };
+			applyGrade(grade(gradeContract, gradeFacts));
+		}
+	}
 	// A test-first step's red is its deliverable, but only a failure the host observed; a claim alone is not red.
 	const expectedRed = req.expect === "red" && assurance === "compromised" && failedChecks.length > 0;
 	const assuranceFact = {
@@ -551,5 +589,6 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		cappedPartial,
 		onAccounted,
 		landingAttempted,
+		doubtReview,
 	};
 }

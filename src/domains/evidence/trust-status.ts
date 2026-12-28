@@ -13,6 +13,7 @@ import {
 	TRUST_STATUS_STATES,
 	type TrustStatusAxis,
 } from "../../core/telemetry/trust-vocabulary.js";
+import type { TurnEndReview } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 import { parseWorkerContextProvenance } from "../../lib/worker-wire/context-seed.js";
 import type { GateDecisionVerification } from "../dispatch/gate-decisions.js";
@@ -422,6 +423,18 @@ export function adaptGateDecisionReviewStatus(
 		return attributed(gate.winner?.runId === subjectRunId ? "passed" : "failed", source, authority, artifacts);
 	}
 	return attributed("inconclusive", source, authority, artifacts);
+}
+
+export function adaptDoubtReviewStatus(r: TurnEndReview, id: string, kind: "session_entry" | "run_record") {
+	const ok = r.status === "passed" || r.status === "failed";
+	const who = `${r.model ?? "main"}${r.sameModel ? " (author model)" : ""}`.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+	const whoId = who.trim().slice(0, 512);
+	const auth: TrustStatusAuthority = ok
+		? { kind: "reviewer", id: isTrustStatusIdentifier(whoId) ? whoId : "doubt-reviewer" }
+		: { kind: "pancode", id: `doubt-review:${r.status}` };
+	const st = !ok ? "inconclusive" : r.status === "failed" ? "failed" : r.sameModel ? "not_independent" : "passed";
+	const src: TrustStatusSource = { kind: "gate_decision", id: isTrustStatusIdentifier(r.id) ? r.id : `review:${id}` };
+	return attributed(st, src, auth, [{ kind, id: isTrustStatusIdentifier(id) ? id : r.id }]);
 }
 
 function uniqueBoundedReferences(references: ReadonlyArray<TrustArtifactReference>): TrustArtifactReference[] {

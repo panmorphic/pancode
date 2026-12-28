@@ -353,15 +353,17 @@ export async function recordHeadlessMainAgentRun(input: {
 				},
 			);
 			const completion = sessionId === null ? undefined : await sessionCompletion(sessionId, input.startedAt);
+			const end = input.chat.lastTurnEnd?.();
 			// What the host saw change that the settled facts cannot carry owes validation as they do (C-37); a --read-only
 			// run can change nothing.
 			const observedChange = !input.stats.readOnly && changedWorkspace(input.stats);
 			const assessment = finished.settlement.assessment;
+			const rev = end?.review ? { review: end.review, reviewRecordId: end.id } : {};
 			const settlement =
 				assessment !== undefined
 					? {
 							...finished.settlement,
-							assessment: { ...assessment, ...(completion !== undefined ? { completion } : {}), observedChange },
+							assessment: { ...assessment, ...(completion !== undefined ? { completion } : {}), ...rev, observedChange },
 						}
 					: finished.settlement;
 			await journal.settle(settlement);
