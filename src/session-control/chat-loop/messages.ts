@@ -579,7 +579,11 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	}
 	const toolsRan = messages.slice(turnStart, lastIndex).filter(ranRealTool).length;
 	// A bare finish-only response wrote no reply, so it classifies as finish_without_reply rather than a silent Done.
-	const bareFinish = text.length === 0 && last.role === "assistant" && closingFinishCall(last.content) !== null;
+	const bareFinish =
+		text.length === 0 &&
+		last.role === "assistant" &&
+		Array.isArray(last.content) &&
+		closingFinishCall(last.content) !== null;
 	if (bareFinish) {
 		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
 		return { kind: "no_answer", cause: "finish_without_reply", toolsRan };
