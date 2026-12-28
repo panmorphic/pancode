@@ -41,6 +41,7 @@ import {
 import { type DeclaredVerifierCommand, declaredVerifierCommands, shellAndSegments } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { executedFiles } from "./finish-executed-files.js";
+import { mutationPathsForTool } from "./finish-mutations.js";
 import { statSync } from "./judged-files.js";
 import { checkOutputReader, gitRunsConfiguredHelpers } from "./run-effects.js";
 import { shellWritesOnlyNamedTargets } from "./shell-command-verdict.js";
@@ -58,9 +59,9 @@ interface LaunchedShell {
 	readonly toolCallId?: string;
 	readonly startRevision: number;
 	readonly reading: CallClassification;
+	readonly beforeStats?: ReadonlyMap<string, string | null>;
 }
 
-const NON_OPAQUE_WRITERS: ReadonlySet<string> = new Set([ToolNames.Edit, ToolNames.Write, ToolNames.Artifact]);
 const SUITES: ReadonlySet<string> = new Set(VALIDATION_COMMAND_LABELS);
 
 function workerPaths(runs: unknown, cwd: string): Record<string, string> {
@@ -111,16 +112,6 @@ function pathStatFingerprint(target: string): string | null {
 	} catch {
 		return null;
 	}
-}
-
-function beforeStatsFor(tool: string, args: Record<string, unknown>, cwd: string, paths: () => readonly string[]) {
-	const targets =
-		NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0
-			? [path.resolve(cwd, args.path)]
-			: tool === ToolNames.Bash && typeof args?.command === "string"
-				? paths()
-				: [];
-	return targets.length ? new Map(targets.map((abs) => [abs, pathStatFingerprint(abs)])) : undefined;
 }
 
 function checkFactOf(reading: CallClassification, settled: boolean): CallFactCheck | undefined {
@@ -226,7 +217,10 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const { changes, created, workerWrites, changedScripts } = fact;
 		if (changes.kind !== "none") for (const file of changes.paths ?? []) writers.set(file, null);
 		for (const file of created ?? []) createdFiles.add(file);
-		for (const [file, worker] of Object.entries(workerWrites ?? {})) writers.set(file, worker);
+		for (const [file, worker] of Object.entries(workerWrites ?? {})) {
+			createdFiles.delete(file);
+			writers.set(file, worker);
+		}
 		for (const script of changedScripts ?? []) scripts.add(script);
 	};
 
@@ -321,9 +315,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			changes = { kind: "unknown" };
 		}
 		const changed = changes.kind === "none" ? [] : (changes.paths ?? []);
-		const created = changed.filter(
-			(file) => beforeStats?.get(file) === null && (!failed || pathStatFingerprint(file) !== null),
-		);
+		const created = changed.filter((file) => beforeStats?.get(file) === null && pathStatFingerprint(file) !== null);
 		const workerWrites =
 			input?.tool === ToolNames.Dispatch || input?.tool === ToolNames.Monitor
 				? workerPaths(result?.details?.runs, cwd)
@@ -417,7 +409,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const { check, ...observed } =
 			reading === null
 				? { changes: { kind: "none" } as const, check: undefined }
-				: settleExecutedReading(reading, outcome, echoed, startRevision, storedResult);
+				: settleExecutedReading(reading, outcome, echoed, startRevision, storedResult, launched?.beforeStats);
 		const fact: CallFact = {
 			v: CALL_FACT_VERSION,
 			delivery: "ran",
@@ -526,11 +518,13 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				const pkg = parsePackageJson(file, cwd);
 				manifests.set(file, pkg.ok ? pkg.scripts : {});
 			}
-			const beforeStats = beforeStatsFor(tool, args, cwd, () => classify(tool, args).changedPaths);
+			const base = typeof args.cwd === "string" ? path.resolve(cwd, args.cwd) : cwd;
+			const targets = mutationPathsForTool(tool, args).map((target) => path.resolve(base, target));
+			const beforeStats = new Map(targets.map((target) => [target, pathStatFingerprint(target)]));
 			return {
 				args,
 				startRevision: currentRevision,
-				...(beforeStats !== undefined ? { beforeStats } : {}),
+				...(beforeStats.size ? { beforeStats } : {}),
 			};
 		},
 
@@ -565,6 +559,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 					const reading = classify(ToolNames.Bash, input.args);
 					backgroundedShells.set(id, {
 						...(input.toolCallId !== undefined ? { toolCallId: input.toolCallId } : {}),
+						...(token?.beforeStats ? { beforeStats: token.beforeStats } : {}),
 						startRevision,
 						reading,
 					});

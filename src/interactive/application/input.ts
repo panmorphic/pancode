@@ -6,18 +6,24 @@
  * the exit screen names, and the input runtime with its notices, shutdown order and input listener.
  */
 
+import { callFactsIn } from "../../core/call-fact.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { formatDoubtReturnMessage, formatTurnEndRecord } from "../../core/turn-end.js";
+import { deriveTurnEndLabel, formatDoubtReturnMessage, type TurnEnd } from "../../core/turn-end.js";
+import { isRecord } from "../../core/type-guards.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
+import { redactSecretString } from "../../lib/secrets/redaction.js";
+import type { TurnOutcomeRecord } from "../../lib/turn-control/index.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
@@ -39,6 +45,60 @@ import { renderNoticeRow } from "../renderers/notice.js";
 import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
+
+function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[] {
+	const { terminal, claim, reply, assessment, effects, outstanding } = end;
+	const lines = [
+		`Turn ${end.id} (${deriveTurnEndLabel(end)}) · ${terminal.kind}${terminal.cause ? `: ${terminal.cause}` : ""}`,
+	];
+	const list = (label: string, items?: readonly string[]) => {
+		if (items?.length) lines.push(`${label}: ${items.join("; ")}`);
+	};
+	const row = reply.kind === "ref" ? branch.find((e) => e.turnId === reply.turnId) : null;
+	const text = row?.kind === "message" && isRecord(row.payload) ? row.payload.text : null;
+	lines.push(
+		`reply: ${reply.kind === "ref" ? reply.turnId : reply.reason}${typeof text === "string" ? ` · ${text.slice(0, 120)}` : ""}`,
+	);
+	lines.push(`claim: ${claim.kind === "declared" ? claim.state : `none (${claim.reason})`}`);
+	if (claim.kind === "declared") {
+		list(
+			"limitations",
+			claim.limitations.map((item) => `${item.what} (${item.why})`),
+		);
+		list("unverified", claim.unverified);
+		list("remaining", claim.remaining);
+	}
+	lines.push(`assessed: ${assessment.verdict} (${assessment.status}) · facts: ${assessment.facts.join(", ") || "none"}`);
+	list("missing", assessment.missingOutputs);
+	lines.push(
+		`effects: ${effects.kind}${effects.kind !== "none" && effects.paths ? ` · ${effects.paths.join(", ")}` : ""}`,
+	);
+	for (const entry of branch) {
+		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
+		const outcome = entry.data as TurnOutcomeRecord | null;
+		if (outcome?.turnEnd?.id !== end.id) continue;
+		const start = branch.findIndex((e) => e.turnId === outcome.turnId);
+		const last = branch.findIndex((e) => e.turnId === entry.parentTurnId);
+		if (start < 0 || last <= start) break;
+		for (const fact of callFactsIn(branch.slice(start + 1, last + 1))) {
+			const check = fact.check;
+			if (check)
+				lines.push(
+					`check: ${check.name}: ${fact.delivery === "ran" ? fact.outcome : fact.delivery}${check.authored.length ? " (self)" : check.independent ? " (independent)" : ""}`,
+				);
+		}
+		break;
+	}
+	list("questions", outstanding.questions);
+	list("approvals", outstanding.approvals);
+	list(
+		"handles",
+		outstanding.handles.map((h) => `${h.kind}:${h.id}${h.dependedOn ? " (waiting)" : ""}`),
+	);
+	list("doubts", end.doubts);
+	if (end.doubtReturned) lines.push("Returned to author once.");
+	return lines.map((line) => sanitizeCallTargetText(redactSecretString(line)));
+}
 
 function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArray<ThinkingLevel> {
 	const settings = deps.getSettings?.();
@@ -904,20 +964,25 @@ export function createAppInput(scope: ApplicationScope) {
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	const openTurnRecord = (): void => {
-		const e = deps.chat.lastTurnEnd?.();
-		const rows = e ? activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? []) : [];
-		const lines = (e ? formatTurnEndRecord(e, rows) : "No turn record yet.").split("\n");
+		const end = deps.chat.lastTurnEnd?.();
+		const lines = end
+			? turnRecordLines(end, activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? []))
+			: ["No turn record yet."];
 		const sink = scope.appPresentation.busNoticeSink;
-		const row = (l: string, i: number, w: number) =>
-			i ? wrapTextWithAnsi(l, Math.max(1, w - 2)).map((r) => `  ${r}`) : renderNoticeRow(l, "info", w);
-		sink.appendReplayBlock((w) => lines.flatMap((l, i) => row(l, i, w)));
+		sink.appendReplayBlock((width) =>
+			lines.flatMap((line, index) =>
+				index
+					? wrapTextWithAnsi(line, Math.max(1, width - 2)).map((row) => `  ${row}`)
+					: renderNoticeRow(line, "info", width),
+			),
+		);
 		sink.requestRender();
 	};
 	const sendBackDoubt = (): boolean => {
 		const facts = deps.chat.lastTurnDoubts?.() ?? [];
 		if (!facts.length || deps.chat.turnInFlight?.()) {
 			notify("info", facts.length ? "Wait until the current turn ends." : "No standing doubt on the last turn.", "doubt");
-			return false;
+			return true;
 		}
 		void deps.chat.submit(formatDoubtReturnMessage(facts));
 		return true;

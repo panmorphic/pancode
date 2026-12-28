@@ -10,6 +10,7 @@
 import { performance } from "node:perf_hooks";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
+import { turnAllowsContinuation } from "../../core/turn-constraints.js";
 import { formatDoubtReturnMessage } from "../../core/turn-end.js";
 import type { HostInsertSource, TurnCollection } from "../../domains/session/entries.js";
 import type { AgentMessage } from "../../engine/types.js";
@@ -197,7 +198,8 @@ export function createContinuation(scope: AgentBuildScope) {
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;
 		// An unwatched turn that did work and ended undeclared gets one round pinned to finish only when host facts raise a doubt.
-		const locked = state.synthesisToolLock || state.toolBudgetLock;
+		const locked =
+			state.synthesisToolLock || state.toolBudgetLock || !turnAllowsContinuation(state.currentTurnConstraints);
 		const turnKind = {
 			headless: deps.headless === true,
 			origin: state.currentTurnOrigin?.origin,
@@ -214,6 +216,7 @@ export function createContinuation(scope: AgentBuildScope) {
 				endedOnTerminalTool: terminal !== null,
 				finishAttached: scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish),
 				facts: state.turnSealedCompletion?.facts ?? [],
+				allPassingSelfWritten: state.turnSealedCompletion?.observed?.seal.allPassingSelfWritten === true,
 			});
 		let stalledYield = false;
 		try {
@@ -233,12 +236,15 @@ export function createContinuation(scope: AgentBuildScope) {
 		if (pinnedFinishReturn) return { action: "end" };
 		if (!state.continuation.requested) {
 			const doubts = state.turnSealedCompletion?.doubts ?? [];
-			const obs = state.turnSealedCompletion?.facts.includes("observation_budget") === true;
-			const worked = state.turnCalledWork || stalledYield;
-			if (!unattendedTurn(turnKind) || state.finishRoundSpent || locked || !doubts.length || !worked || obs)
+			if (!unattendedTurn(turnKind) || state.finishRoundSpent || locked || !doubts.length) return undefined;
+			if (
+				state.turnSealedCompletion?.facts.includes("observation_budget") ||
+				scope.localRuntime.agent.hasQueuedMessages?.()
+			)
 				return undefined;
+			const pin = finishRoundFor(state.turnCalledWork || stalledYield);
+			if (!pin && !state.turnCompletion && (terminal || !state.turnCalledWork || !state.turnReplied)) return undefined;
 			if (stopAtBoundary(false)) return { action: "end" };
-			const pin = finishRoundFor(worked);
 			state.finishRoundSpent = true;
 			if (pin) {
 				state.pinnedFinishInFlight = true;

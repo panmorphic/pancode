@@ -7,7 +7,6 @@ import { relativeWithin } from "../../core/path-containment.js";
 import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
-import { namedRedChecks } from "../../core/turn-end.js";
 import type { RunResultOutput, ToolCallStat } from "../../domains/dispatch/types.js";
 import {
 	AUTONOMOUS_CAP_EXIT_CODE,
@@ -256,6 +255,7 @@ interface HeadlessResolvedVerdict {
 
 export function resolveHeadlessTerminalVerdict(params: {
 	chat: ChatLoop;
+	namedFailures?: string | undefined;
 	mode: "text" | "json";
 	options: HeadlessMainAgentOptions;
 	result: HeadlessMainAgentResult;
@@ -503,10 +503,8 @@ export function resolveHeadlessTerminalVerdict(params: {
 		terminal = failed(failureMessage, "missing_output");
 		appendStderr(failureMessage);
 	}
-	const red =
-		terminal.exitCode === 0 ? namedRedChecks(options.prompt, chat.lastTurnEnd?.()?.assessment.failedChecks) : [];
-	if (red.length > 0) {
-		const msg = `pancode run: named check failed: ${red.join("; ")}`;
+	if (terminal.exitCode === 0 && params.namedFailures) {
+		const msg = `pancode run: named check failed: ${redactUrlCredentials(params.namedFailures)}`;
 		terminal = failed(msg, "verify_failed");
 		appendStderr(msg);
 	}

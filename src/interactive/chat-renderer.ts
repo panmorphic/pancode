@@ -23,7 +23,6 @@ import type { PackActivity } from "../core/pack-activity.js";
 import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/pack-activity.js";
 import { isPackIdentity } from "../core/pack-identity.js";
 import { isSkillSurfaceChange, SKILL_SURFACE_ENTRY } from "../core/skill-activation.js";
-import { type TurnEnd, turnEndDoubts } from "../core/turn-end.js";
 import { parseQueuedMembers } from "../core/views/steering-format.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import type {
@@ -720,16 +719,9 @@ function replayEntries(
 	for (const entry of selected) {
 		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
 		const data = payloadObject(entry.data);
-		const end = payloadObject(data?.turnEnd) as unknown as TurnEnd | null;
-		const seal = payloadObject(data?.seal) as { allPassingSelfWritten?: boolean; doubt?: string | null } | null;
-		const facts =
-			typeof data?.turnId === "string"
-				? turnEndDoubts(
-						end,
-						seal?.allPassingSelfWritten ? { allPassingSelfWritten: true, doubt: seal.doubt ?? null } : null,
-					)
-				: [];
-		if (facts.length && typeof data?.turnId === "string") turnDoubts.set(data.turnId, `Doubt: ${facts.join("; ")}`);
+		const doubts = payloadObject(data?.turnEnd)?.doubts;
+		if (typeof data?.turnId === "string" && Array.isArray(doubts) && doubts.length)
+			turnDoubts.set(data.turnId, `Doubt: ${doubts.join("; ")}`);
 	}
 	// A run's settle waits for the next operator row or the end of the replay.
 	let pendingSettle: (() => void) | null = null;

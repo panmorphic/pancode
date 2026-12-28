@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lastTurnReply } from "../../core/answer-segments.js";
-import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
 import { newTurnEndId, type TurnEnd, type TurnEndTerminal } from "../../core/turn-end.js";
 import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
-import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
+import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
 import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
@@ -17,7 +16,7 @@ import type { ChatSubmitOptions, StepPipelineEnd } from "../chat-loop.js";
 import { lastToolCallOf } from "../continuation-tool-call.js";
 import type { SubmitEvidence } from "../run-evidence.js";
 import { type StepRun, stepTurnOutcome } from "../step-start.js";
-import { turnCallFacts, turnEvidence } from "../turn-middleware/turn-end.js";
+import { turnCallFacts } from "../turn-middleware/turn-end.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
 import { type AgentRuntime, clearActiveInterrupt, takeInterruptedCall } from "../turn-state.js";
 import { noOutcomeUsage } from "../worker-receipts.js";
@@ -255,15 +254,6 @@ export async function settleSubmittedTurn(
 			const submitMessages = evidence.messages();
 			const finalMessage = findLastEntry(submitMessages, (message) => message.role === "assistant");
 			const entriesAtSettle = deps.readSessionEntries?.() ?? deps.session.readEntries();
-			const hit = state.turnSealedCompletion ? turnEvidence.get(state.turnSealedCompletion) : undefined;
-			const cachedSeal = hit?.leaf === lastTurnIdAtSettle ? hit : null;
-			const seal =
-				cachedSeal?.seal ??
-				turnAuthoredChecks(
-					activePath(entriesAtSettle, lastTurnIdAtSettle ?? undefined),
-					deps.session.current()?.cwd ?? process.cwd(),
-					userTurnId,
-				);
 			const finalEntry = entriesAtSettle.find((entry) => entry.turnId === lastTurnIdAtSettle);
 			const finalPayload =
 				finalEntry?.kind === "message" && finalEntry.role === "assistant"
@@ -312,7 +302,12 @@ export async function settleSubmittedTurn(
 				return { kind: "completed" };
 			};
 			const end = terminal();
-			const observed = cachedSeal?.observed ?? turnCallFacts(entriesAtSettle, userTurnId, lastTurnIdAtSettle);
+			const cached = state.turnSealedCompletion?.observed;
+			const observed =
+				cached?.leaf === lastTurnIdAtSettle && cached.userTurnId === userTurnId
+					? cached
+					: turnCallFacts(entriesAtSettle, userTurnId, lastTurnIdAtSettle, deps.session.current()?.cwd ?? process.cwd());
+			const { seal } = observed;
 			const missing = loop.missingOutputs();
 			const settledSealed = sealCompletion(
 				state.turnCompletion,
@@ -349,7 +344,6 @@ export async function settleSubmittedTurn(
 					facts: settledSealed.facts,
 					verdict: settledSealed.assessed,
 					...(missing.length ? { missingOutputs: missing } : {}),
-					...(observed.failedChecks.length ? { failedChecks: observed.failedChecks } : {}),
 				},
 				outstanding: turnOutstanding(deps, lastTurnIdAtSettle, userTurnId, submittedAt, workerRunIds, questions),
 				...(settledSealed.doubts?.length ? { doubts: settledSealed.doubts } : {}),

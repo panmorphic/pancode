@@ -2,10 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import { type CallFact, type CallFactChanges, callFactsIn, type TurnAuthoredCheckSummary } from "./call-fact.js";
+import type { CallFact, CallFactChanges } from "./call-fact.js";
 import type { CompletionDeclaration, CompletionState } from "./completion.js";
 import { isProsePath } from "./test-paths.js";
-import { isRecord } from "./type-guards.js";
 
 export const COMPLETION_FACTS = [
 	"unvalidated_mutation",
@@ -46,7 +45,6 @@ export interface TurnEndAssessment {
 	readonly facts: readonly CompletionFact[];
 	readonly verdict: CompletionState | "unknown";
 	readonly missingOutputs?: readonly string[];
-	readonly failedChecks?: readonly string[];
 }
 
 export interface TurnEndRunningHandle {
@@ -100,94 +98,22 @@ export const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
 	unavailable_check: "a check could not run because its program is not installed",
 };
 
-type AuthoredPick = Pick<TurnAuthoredCheckSummary, "allPassingSelfWritten" | "doubt"> | null | undefined;
-export function standingDoubtFacts(
-	claim: CompletionState | null | undefined,
-	facts: ReadonlyArray<CompletionFact>,
-	missing?: ReadonlyArray<string>,
-	seal?: AuthoredPick,
-): string[] {
-	if (claim === "partly_done" || claim === "not_done") return [];
-	const self = seal?.allPassingSelfWritten === true;
-	const out = missing?.length ? [`missing output: ${missing.join(", ")}`] : [];
-	if (!out.length && facts.includes("missing_output")) out.push(COMPLETION_FACT_NOTES.missing_output);
-	for (const f of facts) {
-		if (f !== "no_checks_declared" && f !== "missing_output" && !(f === "unvalidated_mutation" && self))
-			out.push(COMPLETION_FACT_NOTES[f]);
-	}
-	if (self && seal?.doubt) out.push(seal.doubt);
-	return [...new Set(out)];
-}
-export function turnEndDoubts(end: TurnEnd | null | undefined, seal?: AuthoredPick): readonly string[] {
-	if (!end) return [];
-	const claim = end.claim.kind === "declared" ? end.claim.state : null;
-	const s = seal?.allPassingSelfWritten ? seal : null;
-	return end.doubts?.length
-		? end.doubts
-		: standingDoubtFacts(claim, end.assessment.facts, end.assessment.missingOutputs, s);
-}
 export function formatDoubtReturnMessage(facts: ReadonlyArray<string>, host?: "finish" | "return"): string {
 	const body = `Standing host facts from the last turn:\n${facts.map((f) => `- ${f}`).join("\n")}`;
 	if (!host) return body;
-	const end = host === "finish" ? "call finish (done, partly_done, or not_done)." : "state what remains unverified.";
-	return `<system-reminder>${body}\n\nAddress the standing facts above or ${end}</system-reminder>`;
-}
-export function namedRedChecks(task: string, failedChecks: ReadonlyArray<string> | undefined): string[] {
-	if (!failedChecks?.length || !task) return [];
-	const norm = (s: string) => s.replace(/\b(npm|pnpm|yarn|bun)\s+run\s+test\b/gu, "$1 test");
-	const hay = norm(task);
-	return failedChecks.filter((name) => {
-		const cmd = norm(name.replace(/^cwd=[^:]+:\s*/u, "").replace(/\s*(?:[0-9]*>&[0-9]+|[;|].*)$/u, "")).trim();
-		const pat = cmd.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&").replace(/\s+/gu, "\\s+");
-		return cmd.length > 0 && new RegExp(`(?:^|[\\s\`'"(:])${pat}(?:$|[\\s\`'",.;:!?\\)])`, "u").test(hay);
-	});
-}
-export function formatTurnEndRecord(end: TurnEnd, branch: ReadonlyArray<unknown> = []): string {
-	const rec = (v: unknown) => (isRecord(v) ? v : null);
-	const refId = end.reply.kind === "ref" ? end.reply.turnId : null;
-	const outIdx = branch.findIndex((r) => rec(rec(rec(r)?.data)?.turnEnd)?.id === end.id);
-	const tid = outIdx >= 0 ? rec(rec(branch[outIdx])?.data)?.turnId : null;
-	const start = typeof tid === "string" ? branch.findIndex((r) => rec(r)?.turnId === tid) : -1;
-	const raw = refId ? rec(rec(branch.find((r) => rec(r)?.turnId === refId))?.payload)?.text : null;
-	const prev = typeof raw === "string" ? ` — ${raw.replace(/\s+/gu, " ").trim().slice(0, 120)}` : "";
-	const checks: string[] = [];
-	for (const f of callFactsIn(start >= 0 ? branch.slice(start + 1, outIdx >= 0 ? outIdx : branch.length) : [])) {
-		const ch = f.check;
-		if (ch) checks.push(`${ch.name}: ${f.outcome}${ch.authored.length ? " (self)" : ch.independent ? " (indep)" : ""}`);
-	}
-	const { claim: c, assessment: a, outstanding: o, effects: ef } = end;
-	const kv = (k: string, xs?: ReadonlyArray<string>, sep = ", ") => (xs?.length ? `${k}: ${xs.join(sep)}` : "");
-	const lims = c.kind === "declared" ? c.limitations.map((l) => `${l.what} (${l.why})`) : [];
-	const claim =
-		c.kind === "declared"
-			? [c.state, kv("limitations", lims, "; "), kv("unverified", c.unverified, "; "), kv("remaining", c.remaining, "; ")]
-			: [`none (${c.reason})`];
-	const hs = o.handles.map((x) => `${x.kind}:${x.id}${x.dependedOn ? " (waited)" : ""}`);
-	const out = [kv("questions", o.questions, "; "), kv("approvals", o.approvals), kv("handles", hs)].filter(Boolean);
-	const a0 = `${a.verdict} (${a.status}) · facts: ${a.facts.join(", ") || "none"}`;
-	const a1 = [kv("missing", a.missingOutputs), kv("red", a.failedChecks), end.doubtReturned ? "returned" : ""].filter(
-		Boolean,
-	);
-	const doubts = turnEndDoubts(end);
-	const lines = [
-		`Turn ${end.id} (${deriveTurnEndLabel(end)}) · ${end.terminal.kind}${end.terminal.cause ? `: ${end.terminal.cause}` : ""}`,
-		`reply: ${refId ? `${refId}${prev}` : `none (${end.reply.kind === "none" ? end.reply.reason : ""})`}`,
-		`claim: ${claim.filter(Boolean).join(" · ")}`,
-		`assessed: ${a0}${a1.length ? ` · ${a1.join(" · ")}` : ""}`,
-		`effects: ${ef.kind}${ef.kind !== "none" && ef.paths?.length ? ` (${ef.paths.join(", ")})` : ""}`,
-	];
-	if (checks.length) lines.push(`checks: ${checks.join(", ")}`);
-	if (out.length) lines.push(`outstanding: ${out.join(" · ")}`);
-	if (doubts.length) lines.push(`doubts: ${doubts.join("; ")}`);
-	return lines.join("\n");
+	const instruction =
+		host === "finish"
+			? 'Call finish now with state (done, partly_done or not_done), limitations, anything unverified, and reply ("" if your previous reply stands).'
+			: "Address these facts or state what remains unverified.";
+	return `<system-reminder>${body}\n\n${instruction}</system-reminder>`;
 }
 
 /** A chain carries its combined changes, but its checks belong to the individual steps. */
-export function summarizeTurnCalls(calls: readonly CallFact[]) {
+export function summarizeTurnCalls(calls: readonly CallFact[]): { effects: CallFactChanges; facts: CompletionFact[] } {
 	const paths = new Set<string>();
 	let unknown = false;
 	let revision = 0;
-	const checks = new Map<string, string | null>();
+	const checks = new Map<string, boolean>();
 	let stale = false;
 	const observe = (call: CallFact): void => {
 		if (call.steps) for (const step of call.steps) observe(step);
@@ -203,7 +129,7 @@ export function summarizeTurnCalls(calls: readonly CallFact[]) {
 			stale ||= call.outcome === "passed" || call.outcome === "failed";
 			return;
 		}
-		if (call.check.settled) checks.set(call.check.identity, call.outcome === "passed" ? null : call.check.name);
+		if (call.check.settled) checks.set(call.check.identity, call.outcome === "passed");
 	};
 	for (const call of calls) {
 		unknown ||= call.changes.kind === "unknown";
@@ -211,9 +137,8 @@ export function summarizeTurnCalls(calls: readonly CallFact[]) {
 		observe(call);
 	}
 	const changed = [...paths];
-	const failedChecks = [...new Set([...checks.values()].filter((n): n is string => n !== null))];
 	const facts: CompletionFact[] = [];
-	if (failedChecks.length) facts.push("failed_check");
+	if ([...checks.values()].includes(false)) facts.push("failed_check");
 	else if (checks.size === 0 && (stale || changed.some((path) => !isProsePath(path))))
 		facts.push("unvalidated_mutation");
 	const effects: CallFactChanges = unknown
@@ -221,7 +146,7 @@ export function summarizeTurnCalls(calls: readonly CallFact[]) {
 		: changed.length
 			? { kind: "paths", paths: changed }
 			: { kind: "none" };
-	return { effects, facts, failedChecks };
+	return { effects, facts };
 }
 
 /**

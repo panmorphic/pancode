@@ -15,7 +15,7 @@ import { MIDDLEWARE_HOOK_TEXT_MAX_CHARS } from "../../domains/middleware/index.j
 import { STALLED_TURN_REQUEST_CONTINUATION_MESSAGE } from "../../domains/middleware/stalled-turn.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
-import { type SealedCompletion, sealCompletion, unattendedTurn } from "../../tools/finish.js";
+import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
 import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
 import type { AgentRuntime } from "../turn-state.js";
@@ -24,13 +24,13 @@ import type { createEffectAppliers } from "./effects.js";
 import { type createHookRunners, NO_HOOK_RESULT } from "./hooks.js";
 import type { PendingReminder, TurnMiddlewareScope } from "./scope.js";
 
-export const turnEvidence = new WeakMap<
-	SealedCompletion,
-	{ leaf: string | null; seal: ReturnType<typeof turnAuthoredChecks>; observed: ReturnType<typeof summarizeTurnCalls> }
->();
-
 /** Read only host facts anchored to this submit, never the projected (possibly compacted) model context. */
-export function turnCallFacts(entries: readonly SessionEntry[], userTurnId: string | null, leaf: string | null) {
+export function turnCallFacts(
+	entries: readonly SessionEntry[],
+	userTurnId: string | null,
+	leaf: string | null,
+	cwd: string,
+) {
 	const branch = activePath(entries, leaf ?? undefined);
 	const start = branch.findIndex((row) => row.turnId === userTurnId);
 	const calls: CallFact[] = [];
@@ -41,7 +41,7 @@ export function turnCallFacts(entries: readonly SessionEntry[], userTurnId: stri
 			if (isRecord(row.payload) && isCallFact(row.payload.fact)) calls.push(row.payload.fact);
 		}
 	}
-	return summarizeTurnCalls(calls);
+	return { userTurnId, leaf, seal: turnAuthoredChecks(calls, cwd), ...summarizeTurnCalls(calls) };
 }
 
 /** The turn_end hook: the host's seal of the ended turn, and the effects that carry the turn on or close it. */
@@ -82,27 +82,20 @@ export function createTurnEnd(
 		terminalToolResult,
 		pinFinishRound,
 	): Promise<boolean> => {
-		const entries = deps.session?.readEntries?.() ?? [];
-		const branch = activePath(entries, state.lastTurnId ?? undefined);
-		const observed = turnCallFacts(entries, state.activeUserTurnId, state.lastTurnId);
-		const cwd = deps.session?.current()?.cwd ?? process.cwd();
-		const seal = turnAuthoredChecks(branch, cwd, state.activeUserTurnId ?? undefined);
-		if (!state.finishRoundSpent && observed.effects.kind === "none") {
-			const cut = branch.findIndex((r) => r.turnId === state.activeUserTurnId);
-			const pre = cut < 0 ? branch : branch.slice(0, cut);
-			const p = findLastEntry(pre, (r) => r.kind === "custom" && r.customType === "turnOutcome");
-			if (p?.kind === "custom" && isRecord(p.data) && isRecord(p.data.turnEnd) && p.data.turnEnd.doubtReturned)
-				state.finishRoundSpent = true;
-		}
+		const observed = turnCallFacts(
+			deps.session?.readEntries?.() ?? [],
+			state.activeUserTurnId,
+			state.lastTurnId,
+			deps.session?.current()?.cwd ?? process.cwd(),
+		);
 		const collectAssessment = (facts: CompletionFact[] = []) => {
 			const sealed = sealCompletion(
 				state.turnCompletion,
 				[...facts, ...observed.facts, ...(deps.hostCompletionFacts?.() ?? [])],
 				deps.missingOutputs?.() ?? [],
-				seal,
+				observed.seal,
 			);
-			turnEvidence.set(sealed, { leaf: state.lastTurnId, seal, observed });
-			state.turnSealedCompletion = sealed;
+			state.turnSealedCompletion = { ...sealed, observed };
 		};
 		collectAssessment();
 		if (!deps.middleware) return false;
@@ -215,7 +208,7 @@ export function createTurnEnd(
 		// reads the assessment in one footer line and the model is not reminded. A model-only fact is context for the
 		// next turn and still rides its request; a factless advisory the footer already carries stays there.
 		const watchedDoubt = watched && (state.turnSealedCompletion?.doubts?.length ?? 0) > 0;
-		if (declaredTurn || watchedDoubt) announceAssessment(effects);
+		if (declaredTurn && !watchedDoubt) announceAssessment(effects);
 		let yieldedToFinish: string | null = null;
 		const apply = (effects: ReadonlyArray<MiddlewareEffect>): void => {
 			// A continuation paired with a reminder of the same text is written to the ledger by the reminder alone.
@@ -276,7 +269,6 @@ export function createTurnEnd(
 					!declaredTurn &&
 					!otherContinuation &&
 					turnAllowsContinuation(state.currentTurnConstraints) &&
-					state.turnSealedCompletion?.doubts?.length &&
 					pinFinishRound?.() === true
 				) {
 					const firingId = firings.get(effect);

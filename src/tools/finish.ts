@@ -12,7 +12,7 @@ import {
 } from "../core/completion.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
-import { type CompletionFact, factsRaiseDoubt, standingDoubtFacts } from "../core/turn-end.js";
+import { COMPLETION_FACT_NOTES, type CompletionFact, factsRaiseDoubt } from "../core/turn-end.js";
 import { isRecord } from "../core/type-guards.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -40,16 +40,21 @@ export function sealCompletion(
 	declaration: CompletionDeclaration | null,
 	facts: ReadonlyArray<CompletionFact>,
 	missingOutputs: ReadonlyArray<string> = [],
-	authoredChecks?: Pick<TurnAuthoredCheckSummary, "allPassingSelfWritten" | "doubt"> | null,
+	checks?: TurnAuthoredCheckSummary,
 ): SealedCompletion {
 	const unique = [
 		...new Set<CompletionFact>([...facts, ...(missingOutputs.length > 0 ? ["missing_output" as const] : [])]),
 	];
 	const missing = [...new Set(missingOutputs)].map((path) => `missing output: ${path}`);
-	const doubts =
-		authoredChecks === undefined
-			? []
-			: standingDoubtFacts(declaration?.state ?? null, unique, missingOutputs, authoredChecks);
+	const doubts: string[] = [];
+	if (checks && (!declaration || declaration.state === "done")) {
+		for (const fact of unique) {
+			if (fact === "no_checks_declared" || (fact === "unvalidated_mutation" && checks.allPassingSelfWritten)) continue;
+			if (fact === "missing_output" && missing.length) doubts.push(...missing);
+			else doubts.push(COMPLETION_FACT_NOTES[fact]);
+		}
+		if (checks.allPassingSelfWritten && checks.doubt) doubts.push(checks.doubt);
+	}
 	const base = { facts: unique, ...(doubts.length ? { doubts } : {}) };
 	if (declaration === null)
 		return { declared: false, claimed: null, assessed: "unknown", limitations: [], unverified: missing, ...base };
@@ -152,6 +157,7 @@ export function finishRoundDue(turn: {
 	endedOnTerminalTool: boolean;
 	finishAttached: boolean;
 	facts: ReadonlyArray<CompletionFact>;
+	allPassingSelfWritten?: boolean;
 }): boolean {
 	return (
 		unattendedTurn(turn) &&
@@ -162,7 +168,7 @@ export function finishRoundDue(turn: {
 		!turn.toolsLocked &&
 		!turn.endedOnTerminalTool &&
 		turn.finishAttached &&
-		factsRaiseDoubt(turn.facts)
+		(turn.allPassingSelfWritten === true || factsRaiseDoubt(turn.facts))
 	);
 }
 

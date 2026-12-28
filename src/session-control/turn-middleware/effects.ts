@@ -167,7 +167,7 @@ export function createEffectAppliers(
 	};
 
 	/**
-	 * FX-38: show a watched doubt or a declared done the seal lowered in one footer line. An
+	 * FX-38: show a declared done the seal lowered in one footer line. An
 	 * honest partly_done or not_done claimed no more than the facts allow, so it gets no line.
 	 */
 	const announceAssessment = (effects: ReadonlyArray<MiddlewareEffect>): void => {

@@ -42,7 +42,7 @@ import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../core/turn-constraints.js";
-import { deriveTurnEndLabel, type TurnEnd, type TurnEndLabel, turnEndDoubts } from "../core/turn-end.js";
+import { deriveTurnEndLabel, type TurnEnd, type TurnEndLabel } from "../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
@@ -1161,8 +1161,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 				activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined),
 				deps.session?.current()?.cwd ?? process.cwd(),
 			),
-		lastTurnDoubts: () =>
-			state.turnSealedCompletion ? (state.turnSealedCompletion.doubts ?? []) : turnEndDoubts(api.lastTurnEnd?.()),
+		lastTurnDoubts: () => (state.turnSealedCompletion ?? api.lastTurnEnd?.())?.doubts ?? [],
 		lastTurnEnd: () => {
 			// A cancelled submit waiting for worker receipts can append its sidecar after its successor's.
 			const entries = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
