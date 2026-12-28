@@ -182,6 +182,77 @@ function canonicalSteps(steps: ReadonlyArray<ExecutionPlanStepInput>): Execution
 	);
 }
 
+function endpointWaveLimit(endpoint: ExecutionPlanAgentStep["endpoint"]): number {
+	if (endpoint === undefined) return Number.POSITIVE_INFINITY;
+	const available = endpoint.limit - (endpoint.foregroundHeld ?? 0);
+	return Number.isNaN(available) ? 1 : Math.max(1, available);
+}
+
+/**
+ * Reserve slots only for endpoints whose remaining work cannot fit in the later waves.
+ * Otherwise declaration order wins, even when one endpoint has more work than another.
+ */
+function packAgentWaves(
+	agentReady: ReadonlyArray<Pick<ExecutionPlanAgentStep, "id" | "endpoint">>,
+	maxWorkers: number,
+): string[][] {
+	const chunks: string[][] = [];
+	if (maxWorkers === 1 || agentReady.every((step) => step.endpoint === undefined)) {
+		for (let start = 0; start < agentReady.length; start += maxWorkers) {
+			chunks.push(agentReady.slice(start, start + maxWorkers).map((step) => step.id));
+		}
+		return chunks;
+	}
+	let wavesLeft = Math.ceil(agentReady.length / maxWorkers);
+	const remainingByKey = new Map<string, number>();
+	const pending = agentReady.map((step, order) => {
+		const limit = endpointWaveLimit(step.endpoint);
+		if (step.endpoint !== undefined) {
+			const count = (remainingByKey.get(step.endpoint.key) ?? 0) + 1;
+			remainingByKey.set(step.endpoint.key, count);
+			wavesLeft = Math.max(wavesLeft, Math.ceil(count / limit));
+		}
+		return { step, order, limit };
+	});
+	while (pending.length > 0) {
+		const picked: Array<{ id: string; order: number }> = [];
+		const endpointCounts = new Map<string, number>();
+		const activeLimits = new Map<string, number>();
+		while (picked.length < maxWorkers) {
+			let bestAt = -1;
+			for (let at = 0; at < pending.length; at += 1) {
+				const entry = pending[at];
+				if (entry === undefined) continue;
+				const key = entry.step.endpoint?.key;
+				if (key !== undefined) {
+					const used = endpointCounts.get(key) ?? 0;
+					const cap = Math.min(entry.limit, activeLimits.get(key) ?? Number.POSITIVE_INFINITY);
+					if (used >= cap) continue;
+					if ((remainingByKey.get(key) ?? 0) > (wavesLeft - 1) * entry.limit) {
+						bestAt = at;
+						break;
+					}
+				}
+				if (bestAt === -1) bestAt = at;
+			}
+			if (bestAt === -1) break;
+			const [chosen] = pending.splice(bestAt, 1);
+			if (chosen === undefined) break;
+			picked.push({ id: chosen.step.id, order: chosen.order });
+			const key = chosen.step.endpoint?.key;
+			if (key !== undefined) {
+				endpointCounts.set(key, (endpointCounts.get(key) ?? 0) + 1);
+				activeLimits.set(key, Math.min(activeLimits.get(key) ?? Number.POSITIVE_INFINITY, chosen.limit));
+				remainingByKey.set(key, (remainingByKey.get(key) ?? 1) - 1);
+			}
+		}
+		picked.sort((left, right) => left.order - right.order);
+		chunks.push(picked.map((entry) => entry.id));
+		wavesLeft -= 1;
+	}
+	return chunks;
+}
+
 export function executionPlanWaves(
 	steps: ReadonlyArray<{
 		id: string;
@@ -217,23 +288,7 @@ export function executionPlanWaves(
 		// displacing an agent step or forcing an extra wave.
 		const codeReady = ready.filter((step) => step.kind === "code").map((step) => step.id);
 		const agentReady = ready.filter((step) => step.kind !== "code");
-		const chunks: string[][] = [];
-		let chunk: string[] = [];
-		let endpointCounts = new Map<string, number>();
-		for (const step of agentReady) {
-			const endpoint = step.endpoint;
-			const endpointLimit =
-				endpoint === undefined ? Number.POSITIVE_INFINITY : Math.max(1, endpoint.limit - (endpoint.foregroundHeld ?? 0));
-			const endpointFull = endpoint !== undefined && (endpointCounts.get(endpoint.key) ?? 0) >= endpointLimit;
-			if (chunk.length >= maxWorkers || endpointFull) {
-				chunks.push(chunk);
-				chunk = [];
-				endpointCounts = new Map<string, number>();
-			}
-			chunk.push(step.id);
-			if (endpoint !== undefined) endpointCounts.set(endpoint.key, (endpointCounts.get(endpoint.key) ?? 0) + 1);
-		}
-		if (chunk.length > 0) chunks.push(chunk);
+		const chunks = packAgentWaves(agentReady, maxWorkers);
 		if (chunks.length === 0) chunks.push([]);
 		chunks[0] = [...codeReady, ...(chunks[0] ?? [])];
 		for (const wave of chunks) {
