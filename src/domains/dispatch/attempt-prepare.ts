@@ -40,11 +40,9 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	let buildSpec: () => WorkerSpec;
 	let modelRoute: OpenWorkerModelRoute | null = null;
 	const {
-		closeRunJournal,
 		grantAttempt,
 		judgeReachable,
 		judgeRouted,
-		launch,
 		lifecycle,
 		narrowPermitToLiveLevel,
 		placed,
@@ -143,8 +141,6 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		attempt.spec = buildSpec();
 	} catch (error) {
 		modelRoute?.close();
-		await closeRunJournal();
-		launch.fail();
 		throw error;
 	}
 	// The agent ledger is orchestrator-owned. The worker sends a proposal and

@@ -24,7 +24,7 @@ import type { spawnAttemptWorker } from "./attempt-spawn.js";
 import type { verifyAttemptOnHost } from "./attempt-verify.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import type { ActiveRun, ProbeClaim } from "./bundle-types.js";
+import type { ActiveRun, DispatchLifecycleStage, ProbeClaim } from "./bundle-types.js";
 import type { CheckoutSnapshot } from "./checkout-changes.js";
 import type {
 	DispatchAdmissionObserver,
@@ -35,39 +35,39 @@ import type {
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { createWorkerOutputCapture } from "./event-pump.js";
 import type { ExecutionRole } from "./execution-role.js";
+import type { FailureClass } from "./failure-classification.js";
 import type { FleetChangeImport, FleetChangeReturn } from "./fleet-change-return.js";
 import type { GradeVerdict } from "./grading.js";
 import type { HeartbeatStamp } from "./heartbeat.js";
 import type { BatchVerificationGate } from "./host-verification.js";
-import type { ResolvedTerminalReason } from "./outcome.js";
-import type { DispatchPathScope, runLedgerProjection } from "./path-scope.js";
+import type { Obligation } from "./obligation.js";
+import type { ResolvedTerminalReason, RunTerminationEvidence } from "./outcome.js";
+import type { runLedgerProjection } from "./path-scope.js";
 import type { RouteResolutionSummary } from "./route-decision.js";
+import type { settleRunResult } from "./run-settlement.js";
 import type { RunTelemetryJournal } from "./run-telemetry.js";
 import type { InFlightCall } from "./tool-stats.js";
 import type {
-	DispatchRequestOrigin,
-	RunBriefingProvenance,
 	RunEnvelope,
 	RunHostIdentity,
 	RunKind,
 	RunLineage,
 	RunOutcome,
 	RunOutcomeCode,
-	RunPersonaOverride,
-	RunPipelineProvenance,
-	RunProjectContextProvenance,
 	RunResult,
 	RunResultContractFact,
 	RunResultDraft,
+	RunResultOutput,
+	RunSteeringProvenance,
 } from "./types.js";
 import type { createWorkerFactFold } from "./worker-event-fold.js";
-import type { PrelaunchedWorker, SpawnedWorker, WorkerSpec } from "./worker-spawn.js";
+import type { PrelaunchedWorker, SpawnedWorker, SpawnedWorkerResult, WorkerSpec } from "./worker-spawn.js";
 import type { CheckoutRootLookup } from "./worktree/task-worktree.js";
 import type { TaskWorktreeOverlay } from "./worktree/task-worktree-overlay.js";
 import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
 
 /**
- * One native dispatch attempt, built phase by phase in admitDispatchAttempt
+ * One dispatch attempt, built phase by phase in admitDispatchAttempt
  * (bundle-attempt.ts). The interface holds the attempt's mutable state: the
  * fields closures from several phases read and write. Each phase returns the
  * values it settles, and the stage types below add them to the record, so a
@@ -141,56 +141,56 @@ export interface NativeAttemptState {
 	assignmentCompleted?: boolean;
 }
 
-/** Admission facts returned by an attempt driver before the shared pipeline acquires capacity and opens telemetry. */
+/** Shared lifecycle facts both native workers and ACP peers resolve during admission. */
+type DriverLifecycle = Pick<
+	DispatchLifecycleStage,
+	| "admission"
+	| "pathScope"
+	| "cwd"
+	| "readOnly"
+	| "requestOrigin"
+	| "compiledPromptHash"
+	| "staticCompositionHash"
+	| "sessionShellHash"
+	| "dynamicHash"
+	| "promptSignature"
+	| "pipeline"
+	| "briefing"
+	| "personaOverride"
+	| "decisionRefs"
+	| "projectContext"
+	| "rulesApplied"
+	| "operatorProfileApplied"
+	| "runtimeLimitations"
+> & { toolSignature: string | null };
+
 export interface DriverAdmission {
 	req: DispatchRequest;
 	routeResolution: RouteResolutionSummary;
+	lifecycle: DriverLifecycle;
 	connectionId: string;
 	wireModelId: string;
 	runtimeId: string;
 	runtimeKind: RunKind;
-	requestOrigin: DispatchRequestOrigin;
 	agentAudience?: AgentAudience;
 	routeFrom?: string;
 	routeSkipped: ReadonlyArray<{ target: string; reason: string }>;
 	routeWarning?: string;
-	resolutionWarnings?: ReadonlyArray<string>;
-	cwd: string;
-	readOnly: boolean;
 	budgetEnvelope: RunToolBudgetEnvelope;
 	answerBudgetBytes: number;
-	pathScope: DispatchPathScope;
 	withheldPaths?: Parameters<typeof runLedgerProjection>[2];
-	hashes: {
-		compiledPromptHash: string | null;
-		staticCompositionHash: string | null;
-		sessionShellHash: string | null;
-		dynamicHash: string | null;
-		promptSignature: string | null;
-		toolSignature: string | null;
-	};
-	provenance: {
-		pipeline: RunPipelineProvenance | null;
-		briefing: RunBriefingProvenance | null;
-		personaOverride: RunPersonaOverride | null;
-		decisionRefs: ReadonlyArray<string> | null;
-		projectContext: RunProjectContextProvenance;
-		rulesApplied: string[];
-		operatorProfileApplied: boolean;
-	};
 	recipe: AgentRecipe | null;
 	permit?: WorkerPermit;
 	host: RunHostIdentity;
 	launchHost: RunHostIdentity | null;
 	launchEndpoint: Parameters<DispatchRuntime["capacity"]["acquireDispatchLaunch"]>[4];
-	queuedIdentity: Parameters<DispatchRuntime["capacity"]["acquireDispatchLaunch"]>[1];
+	admissionEstimateUsd: number;
 	fleetBoardExtras?: Record<string, unknown>;
 	budgetExempt: boolean;
 	stallTimeoutMs: number | null;
 	beforeQueueGrant?: () => Promise<void>;
 }
 
-/** Live handle returned by `driver.spawn` for the shared run-opening and settlement pipeline. */
 export interface DriverSpawned {
 	pid: number | null;
 	processCommand?: string;
@@ -217,45 +217,90 @@ export interface DriverSpawned {
 	outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0];
 }
 
-/** Event stream and driver-specific fold/progress hooks returned by `driver.stream`. */
 export interface DriverStream {
 	events: AsyncIterable<unknown>;
 	prelude?: ReadonlyArray<unknown>;
 	fold(raw: unknown): void;
-	/** Transform an event before `run.progressed`, or return `null` to omit it. */
+	observeFinishFact?(event: Record<string, unknown>): unknown;
+	/** When omitted, shared fold records `pancode_tool_finish` stats/decisions and policy permission audits. */
+	handlesToolAndPermissionFold?: true;
 	progress?(event: unknown): unknown | null;
 }
 
+export interface DriverExited {
+	rawResult: unknown;
+	drained: boolean;
+	endedAt: string;
+	steering: ReadonlyArray<RunSteeringProvenance>;
+	capturedOutput: RunResultOutput | undefined;
+}
+
+export interface DriverReceiptPayload {
+	rawExitCode: number | null;
+	outcomeDetail: string | null;
+	failureMessage: string | undefined;
+	finalToolStats: RunResultDraft["toolStats"];
+	toolActivity: NonNullable<RunResultDraft["toolActivity"]>;
+	verification: NonNullable<RunResultDraft["verification"]>;
+	quality: NonNullable<RunResultDraft["quality"]>;
+	safetyDecisions?: NonNullable<RunResultDraft["safety"]>["decisions"];
+	safetyPermit: NonNullable<NonNullable<RunResultDraft["safety"]>["permit"]>;
+	toolTelemetry: NonNullable<NonNullable<RunResultDraft["safety"]>["toolTelemetry"]>;
+	safetyExtras?: Partial<NonNullable<RunResultDraft["safety"]>>;
+	extras?: Partial<RunResultDraft>;
+}
+
+export interface DriverSettlement {
+	evidence: RunTerminationEvidence;
+	classifiedResult: SpawnedWorkerResult;
+	finalOutcome: RunOutcome;
+	finalDetail: string | null;
+	obligation: Obligation;
+	gradedRules: GradeVerdict["rules"];
+	assurance?: NonNullable<RunResultDraft["verdict"]>["assurance"];
+	worktreeReceipt: RunResultDraft["worktree"];
+	accounted: TaskWorktreePreview | undefined;
+	claimReleased?: boolean;
+	discardIdleWorktree?: boolean;
+	persistLedgerSync?: boolean;
+	receipt: (failureClass: FailureClass) => DriverReceiptPayload;
+	journalMeta(terminal: ResolvedTerminalReason): Parameters<typeof settleRunResult>[5];
+	seatTainted(receipt: RunResult): boolean;
+	afterSeal?(receipt: RunResult, worktreeReceipt: RunResultDraft["worktree"]): Promise<void>;
+	afterConnectionOutcome?(receipt: RunResult, failureClass: FailureClass): void;
+	afterJournalClosed?(receipt: RunResult): Promise<void>;
+	afterAssignmentCompleted?(continues: boolean, worktreeReceipt: RunResultDraft["worktree"]): void;
+	cleanup?(): void;
+}
+
+/** The single five-call driver interface implemented by native workers and ACP peers. */
+export interface AttemptDriver<TState = unknown> {
+	admit(attempt: OpenedAttempt): Promise<{ admission: DriverAdmission; state: TState }>;
+	spawn(attempt: LaunchedAttempt, state: TState): Promise<DriverSpawned>;
+	stream(attempt: DriverSpawnedAttempt, state: TState): DriverStream;
+	steer(attempt: DriverSpawnedAttempt, state: TState, text: string, sequence: number): boolean;
+	settle(attempt: DriverRunningAttempt, state: TState, exited: DriverExited): Promise<DriverSettlement>;
+}
+
 export type OpenedAttempt = NativeAttemptState & ReturnType<typeof openAttemptAdmission>;
-
 export type LaunchedAttempt = OpenedAttempt & Awaited<ReturnType<typeof acquireAttemptLaunch>>;
-
-export type DriverSpawnedAttempt = LaunchedAttempt & {
-	spawned: DriverSpawned;
-} & ReturnType<typeof createAttemptMeters> &
+export type DriverSpawnedAttempt = LaunchedAttempt & { spawned: DriverSpawned } & ReturnType<
+		typeof createAttemptMeters
+	> &
 	ReturnType<typeof createAttemptSteering>;
-
-export type DriverFoldingAttempt = DriverSpawnedAttempt & {
-	stream: DriverStream;
-} & ReturnType<typeof createAttemptFold>;
-
+export type DriverFoldingAttempt = DriverSpawnedAttempt & { stream: DriverStream } & ReturnType<
+		typeof createAttemptFold
+	>;
 export type DriverRunningAttempt = DriverFoldingAttempt & Awaited<ReturnType<typeof openAttemptRun>>;
 
 export type AdmittedAttempt = LaunchedAttempt & Awaited<ReturnType<typeof admitAttemptRoute>>;
-
 export type PreparedAttempt = AdmittedAttempt & Awaited<ReturnType<typeof prepareAttemptWorker>>;
-
 export type SpawnedAttempt = PreparedAttempt &
 	Awaited<ReturnType<typeof spawnAttemptWorker>> &
 	ReturnType<typeof createAttemptMeters> &
 	ReturnType<typeof createAttemptSteering>;
-
-export type FoldingAttempt = SpawnedAttempt & {
-	stream: DriverStream;
-} & ReturnType<typeof createAttemptFold>;
-
-export type RunningAttempt = FoldingAttempt & Awaited<ReturnType<typeof openAttemptRun>>;
-
+export type RunningAttempt = SpawnedAttempt & { stream: DriverStream } & ReturnType<typeof createAttemptFold> &
+	Awaited<ReturnType<typeof openAttemptRun>>;
 export type FinalizingAttempt = RunningAttempt & ReturnType<typeof createAttemptReceiptDraft>;
 
 /** The settlement of a native attempt after its worker exits: grade, host verification, landing, seal. */
@@ -274,7 +319,5 @@ export interface AttemptSettlementState {
 }
 
 export type GradedSettlement = AttemptSettlementState & Awaited<ReturnType<typeof gradeAttemptResult>>;
-
 export type VerifiedSettlement = GradedSettlement & Awaited<ReturnType<typeof verifyAttemptOnHost>>;
-
 export type LandedSettlement = VerifiedSettlement & Awaited<ReturnType<typeof landAttemptWorktree>>;

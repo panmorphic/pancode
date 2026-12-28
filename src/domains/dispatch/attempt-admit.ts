@@ -26,7 +26,6 @@ import type { DriverAdmission, NativeAttemptState, OpenedAttempt } from "./attem
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	admissionMaxOutputTokens,
-	attemptEventIdentity,
 	budgetExemptRoute,
 	conservativeRouteAdmissionEstimateUsd,
 	fleetBoardFields,
@@ -321,11 +320,36 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 	attempt.req = req;
 	attempt.host = admission.host;
 	attempt.routeResolution = admission.routeResolution;
+	await rt.capacity.rebindReservationSlot(
+		req,
+		admission.host.id,
+		admission.launchEndpoint,
+		admission.admissionEstimateUsd,
+		attempt.settings,
+	);
 	rt.route.recordRouteResolution(req, admission.routeResolution);
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
+	const queuedIdentity =
+		req.lineage === undefined && req.runIdHint !== undefined
+			? {
+					runId: req.runIdHint,
+					sessionId: req.ownerSessionId ?? null,
+					agentId: req.agentId,
+					task: req.task,
+					...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
+					requestOrigin: admission.lifecycle.requestOrigin,
+					connectionId: admission.connectionId,
+					wireModelId: admission.wireModelId,
+					runtimeId: admission.runtimeId,
+					runtimeKind: admission.runtimeKind,
+					...(admission.fleetBoardExtras !== undefined
+						? { budget: admission.budgetEnvelope, ...admission.fleetBoardExtras }
+						: {}),
+				}
+			: null;
 	const launch = await rt.capacity.acquireDispatchLaunch(
 		req,
-		admission.queuedIdentity,
+		queuedIdentity,
 		admission.launchHost,
 		attempt.timing,
 		admission.launchEndpoint,
@@ -334,7 +358,7 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 		admission.beforeQueueGrant,
 	);
 	const runRegistryRef = launch.ledger;
-	if (!admission.readOnly && admission.host.kind === "local") await snapshotSharedCheckout(rt, req);
+	if (!admission.lifecycle.readOnly && admission.host.kind === "local") await snapshotSharedCheckout(rt, req);
 	const telemetryContext = req.runIdHint
 		? {
 				sessionId: req.ownerSessionId ?? null,
@@ -604,17 +628,11 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	};
 	const endpoint = rt.capacity.endpointCapacityForConnection(lifecycle.connection.connection.id);
 	rt.retryRun.assertRouteWithinApprovedEnvelope(req, effectiveRoute);
-	await rt.capacity.rebindReservationSlot(
+	const admissionEstimateUsd = conservativeRouteAdmissionEstimateUsd(
+		lifecycle.connection.effectivePricing,
+		admissionMaxOutputTokens(settings, lifecycle.connection.modelCapabilities),
 		req,
-		effectiveRoute.host,
-		endpoint,
-		conservativeRouteAdmissionEstimateUsd(
-			lifecycle.connection.effectivePricing,
-			admissionMaxOutputTokens(settings, lifecycle.connection.modelCapabilities),
-			req,
-			lifecycle,
-		),
-		settings,
+		lifecycle,
 	);
 	if (placement?.reroutes !== undefined && placement.reroutes.length > 0) {
 		req = { ...req, reroutes: [...placement.reroutes] };
@@ -650,21 +668,6 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					thinkingLevel: lifecycle.connection.thinkingLevel,
 					host: placed.id,
 				});
-	const queuedIdentity =
-		req.lineage === undefined && req.runIdHint !== undefined
-			? // The session follows the run id, the key order journals and the dispatch golden record.
-				Object.assign(
-					{ runId: req.runIdHint, sessionId: req.ownerSessionId ?? null },
-					attemptEventIdentity(req.runIdHint, req, lifecycle),
-					fleetBoardFields(req, lifecycle, endpoint, placement),
-				)
-			: null;
-	// The permit was resolved before capacity admission and launch
-	// preparation, both of which may wait. A dispatcher that left yolo
-	// meanwhile launches its worker without the yolo grant, and every record
-	// from then on carries the narrowed permit. Checked after queue wait and
-	// again right before spawn against fresh settings: the live level and
-	// live confinement, since contained yolo grants no yolo.
 	attempt.specAutonomySettings = withLiveAutonomy(lifecycle.settings);
 	const narrowPermitToLiveLevel = (): boolean => {
 		if (lifecycle.permit.allowance.executeAutonomy !== "yolo") return false;
@@ -705,47 +708,24 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const driverAdmission: DriverAdmission = {
 		req,
 		routeResolution,
+		lifecycle,
 		connectionId: lifecycle.connection.connection.id,
 		wireModelId: lifecycle.connection.wireModelId,
 		runtimeId: lifecycle.connection.runtime.id,
 		runtimeKind: lifecycle.runtimeKind,
-		requestOrigin: lifecycle.requestOrigin,
 		agentAudience: lifecycle.agentAudience,
 		routeFrom: lifecycle.connection.routeFrom,
 		routeSkipped: lifecycle.connection.routeSkipped,
 		...(lifecycle.connection.routeWarning !== undefined ? { routeWarning: lifecycle.connection.routeWarning } : {}),
-		...(lifecycle.connection.resolutionWarnings !== undefined
-			? { resolutionWarnings: lifecycle.connection.resolutionWarnings }
-			: {}),
-		cwd: lifecycle.cwd,
-		readOnly: lifecycle.readOnly,
 		budgetEnvelope: lifecycle.budgetEnvelope,
 		answerBudgetBytes: lifecycle.answerBudgetBytes,
-		pathScope: lifecycle.pathScope,
 		withheldPaths: lifecycle.envelope.withheld,
-		hashes: {
-			compiledPromptHash: lifecycle.compiledPromptHash,
-			staticCompositionHash: lifecycle.staticCompositionHash,
-			sessionShellHash: lifecycle.sessionShellHash,
-			dynamicHash: lifecycle.dynamicHash,
-			promptSignature: lifecycle.promptSignature,
-			toolSignature: lifecycle.toolSignature,
-		},
-		provenance: {
-			pipeline: lifecycle.pipeline,
-			briefing: lifecycle.briefing,
-			personaOverride: lifecycle.personaOverride,
-			decisionRefs: lifecycle.decisionRefs,
-			projectContext: lifecycle.projectContext,
-			rulesApplied: lifecycle.rulesApplied,
-			operatorProfileApplied: lifecycle.operatorProfileApplied,
-		},
 		recipe: lifecycle.recipe,
 		permit: lifecycle.permit,
 		host: placed,
 		launchHost: placement?.host ?? null,
 		launchEndpoint: endpoint,
-		queuedIdentity,
+		admissionEstimateUsd,
 		fleetBoardExtras,
 		budgetExempt: budgetExemptRoute(lifecycle.connection.effectivePricing),
 		stallTimeoutMs: null,

@@ -20,33 +20,19 @@ import type { RunEnvelope, RunResult } from "./types.js";
 export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFoldingAttempt) {
 	const { recordingJournal } = rt.core;
 	const { context } = rt;
-	const {
-		admission,
-		closeRunJournal,
-		foldEvent,
-		hostRun,
-		launch,
-		observer,
-		req,
-		runRegistryRef,
-		settlement,
-		spawned,
-		steer,
-		stream,
-		timing,
-		tokenMeter,
-	} = attempt;
+	const { admission, closeRunJournal, launch, req, runRegistryRef, spawned, stream, timing } = attempt;
 
 	// The worker or peer is already live; any failure to establish its tracking row
 	// must not leave an orphaned subprocess holding a concurrency slot.
 	let envelope!: RunEnvelope;
 	let runningRowPersisted: Promise<void> = Promise.resolve();
 	let identity!: ReturnType<typeof detectRunIdentity>;
+	const { lifecycle } = admission;
 	const eventIdentity = {
 		agentId: req.agentId,
 		task: req.task,
 		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-		requestOrigin: admission.requestOrigin,
+		requestOrigin: lifecycle.requestOrigin,
 		connectionId: admission.connectionId,
 		wireModelId: admission.wireModelId,
 		runtimeId: admission.runtimeId,
@@ -54,12 +40,12 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 	};
 	try {
 		envelope = runRegistryRef.create({
-			projection: runLedgerProjection(req, admission.pathScope, admission.withheldPaths),
+			projection: runLedgerProjection(req, lifecycle.pathScope, admission.withheldPaths),
 			...(req.runIdHint !== undefined ? { id: req.runIdHint } : {}),
 			agentId: req.agentId,
 			executionRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
 			...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-			requestOrigin: admission.requestOrigin,
+			requestOrigin: lifecycle.requestOrigin,
 			...rootOriginFields(req),
 			task: req.task,
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
@@ -71,11 +57,11 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 			...(admission.routeWarning !== undefined ? { routeWarning: admission.routeWarning } : {}),
 			timing,
 			sessionId: req.ownerSessionId ?? null,
-			cwd: admission.cwd,
-			sessionShellHash: admission.hashes.sessionShellHash,
-			dynamicHash: admission.hashes.dynamicHash,
-			promptSignature: admission.hashes.promptSignature,
-			toolSignature: admission.hashes.toolSignature,
+			cwd: lifecycle.cwd,
+			sessionShellHash: lifecycle.sessionShellHash,
+			dynamicHash: lifecycle.dynamicHash,
+			promptSignature: lifecycle.promptSignature,
+			toolSignature: lifecycle.toolSignature,
 		});
 		if (req.record === true)
 			runRegistryRef.update(envelope.id, {
@@ -99,7 +85,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 			});
 		spawned.onRunOpened?.(envelope.id, joined ? seat : null);
 		identity = detectRunIdentity();
-		const ledgerLineage = publishedLineage(attempt.lineage, hostRun);
+		const ledgerLineage = publishedLineage(attempt.lineage, attempt.hostRun);
 		const ledgerAgent = spawned.ledgerAgent(envelope.id);
 		runRegistryRef.update(envelope.id, {
 			...(joined ? { ledgerLocator: { ledger: seat.ref.id, collective: seat.ref.collective, member: seat.member } } : {}),
@@ -111,15 +97,11 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 			identity,
 			host: attempt.host,
 			...spawned.extraLedgerFields,
-			...runProvenanceFields(req, admission.provenance),
+			...runProvenanceFields(req, lifecycle),
 			...(spawned.heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(spawned.heartbeatAt) } : {}),
 		});
 		attempt.envelope = envelope;
-		observer?.onAdmitted({
-			runId: envelope.id,
-			pid: spawned.pid,
-			runtimeKind: admission.runtimeKind,
-		});
+		attempt.observer?.onAdmitted({ runId: envelope.id, pid: spawned.pid, runtimeKind: admission.runtimeKind });
 		// One durable write at start so sibling processes (pancode fleet status)
 		// can observe the running row; finalization persists the terminal state.
 		// Awaited only after `active` holds the run: an fsync wait here kept a
@@ -211,7 +193,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 		ledgerSeat: attempt.ledgerSeat,
 		abort: spawned.abort,
 		kill: spawned.kill,
-		...(steer ? { steer } : {}),
+		...(attempt.steer ? { steer: attempt.steer } : {}),
 		...(spawned.resolvePermission ? { resolvePermission: spawned.resolvePermission } : {}),
 		...(spawned.holdPermission ? { holdPermission: spawned.holdPermission } : {}),
 		promise: spawned.done.then(
@@ -228,23 +210,23 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 		runtimeId: admission.runtimeId,
 		runtimeKind: admission.runtimeKind,
 		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-		requestOrigin: admission.requestOrigin,
+		requestOrigin: lifecycle.requestOrigin,
 		agentId: req.agentId,
 		task: req.task,
 		budget: admission.budgetEnvelope,
-		cwd: admission.cwd,
+		cwd: lifecycle.cwd,
 		host: spawned.activeHost,
 		state: WORKING,
 		stallTimeoutMs: admission.stallTimeoutMs,
 		...(spawned.peerQuestionOpen ? { peerQuestionOpen: spawned.peerQuestionOpen } : {}),
 		budgetExempt: admission.budgetExempt,
 		lineage: attempt.lineage,
-		...(hostRun === undefined ? {} : { hostRun }),
+		...(attempt.hostRun === undefined ? {} : { hostRun: attempt.hostRun }),
 		heartbeatAt: spawned.heartbeatAt,
 		heartbeatStatus: "alive",
 		...(spawned.isDetached ? { isDetached: spawned.isDetached } : {}),
 		...(spawned.shellConfined ? { shellConfined: true as const } : {}),
-		meter: tokenMeter,
+		meter: attempt.tokenMeter,
 		finalPromise,
 	};
 
@@ -257,7 +239,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 	const enforceEnvelopeTokenShare = (): void => {
 		if (envelopeTokenStopped || tokenBudget === null || envelopeSeat === null) return;
 		if (!activeRunStoppable(activeRun.state)) return;
-		const usage = tokenMeter.usage?.sums.usage;
+		const usage = attempt.tokenMeter.usage?.sums.usage;
 		if (usage === undefined) return;
 		const spent = tokenBudget.priorSpent + factKnownValue(usage.input) + factKnownValue(usage.output);
 		if (spent < tokenBudget.tokenShare) return;
@@ -273,7 +255,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 	const eventPump = startDispatchEventPump(
 		stream.events,
 		(raw) => {
-			foldEvent(raw);
+			attempt.foldEvent(raw);
 			enforceEnvelopeTokenShare();
 		},
 		{
@@ -292,7 +274,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 
 	// The worker or peer is live and its ledger row exists, so from here it can write and the batch barrier
 	// has to wait for it. Registered after the try/catch above, so a failed setup never marks the barrier live.
-	settlement?.live(envelope.id);
+	attempt.settlement?.live(envelope.id);
 	attempt.envelope = envelope;
 	attempt.runningRowPersisted = runningRowPersisted;
 	attempt.identity = identity;

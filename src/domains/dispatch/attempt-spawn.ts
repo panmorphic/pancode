@@ -223,7 +223,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		agentLedgerId,
 		buildSpec,
 		checkoutBaselineTaken,
-		closeRunJournal,
 		endpoint,
 		grantAttempt,
 		launch,
@@ -441,8 +440,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		attempt.modelRoute?.close();
 		restorePeerOverlay();
 		prefixLeader?.release();
-		await closeRunJournal();
-		launch.fail();
 		throw error;
 	}
 	if (!heldFollower) timing.workerSpawnedAt = new Date(now()).toISOString();
@@ -485,7 +482,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			}
 		: undefined;
 	const heartbeatAt = worker.heartbeatAt;
-	const workerEvents = worker.events;
 	// Put the harness's files back before anything reads the worktree's change. A held follower writes its overlay
 	// only when it starts, after this line, so the restore is always chained; without an overlay it does nothing.
 	const workerDone = worker.promise.finally(restorePeerOverlay);
@@ -662,12 +658,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	attempt.prefixLeader = prefixLeader;
 	return {
 		spawned,
-		abort,
-		resolvePermission,
-		holdPermission,
-		heartbeatAt,
-		workerEvents,
-		workerDone,
 		inFlightCalls,
 		skillActivations,
 		pendingCapabilities,

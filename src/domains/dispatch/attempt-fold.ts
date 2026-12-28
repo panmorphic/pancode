@@ -24,9 +24,7 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createWorkerOutputCapture } from "./event-pump.js";
 import { hostComponentRemedyEvent } from "./failure-classification.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";
-import type { createRunCallUsage } from "./run-call-usage.js";
 import { compactDiagnosticText, MAX_WORKER_OUTCOME_DETAIL_BYTES } from "./run-outcome-detail.js";
-import type { RunTelemetryJournal } from "./run-telemetry.js";
 import {
 	recordCallFinish,
 	recordCallStart,
@@ -54,7 +52,7 @@ import {
 	recordWorkerRunEffect,
 } from "./worker-event-fold.js";
 
-type WorkerFoldEvent = {
+export type WorkerFoldEvent = {
 	type?: string;
 	message?: {
 		role?: string;
@@ -211,7 +209,6 @@ function captureRefusedPackageCheck(
 	);
 }
 
-/** Shared meters, tool tallies, finish-contract buffer, and output capture for any attempt driver. */
 export function createAttemptMeters(outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0]) {
 	return {
 		tokenMeter: {} as RunTokenMeter,
@@ -227,119 +224,160 @@ export function createAttemptMeters(outputCaptureOptions: Parameters<typeof crea
 	};
 }
 
-/** Shared live-steering provenance, sequence numbering, acknowledgement, and pre-seal closure. */
-export function createAttemptSteering(send: ((text: string, sequence: number) => boolean) | undefined) {
-	const steeringProvenance: RunSteeringProvenance[] = [];
-	let closed = false;
-	const steer = send
-		? (text: string): boolean => {
-				if (closed) return false;
-				const canonicalText = text.trim();
-				if (canonicalText.length === 0) return false;
-				const sequence = steeringProvenance.length + 1;
-				if (!send(canonicalText, sequence)) return false;
-				steeringProvenance.push({
-					sequence,
-					bytes: Buffer.byteLength(canonicalText, "utf8"),
-					contentHash: sha256Hex(canonicalText),
-					sentAt: new Date().toISOString(),
-					acknowledged: false,
-				});
-				return true;
-			}
-		: undefined;
-	const acknowledgeSteer = (sequence: unknown): void => {
-		if (closed) return;
-		if (!Number.isSafeInteger(sequence) || Number(sequence) <= 0) return;
-		const pending = steeringProvenance.find((entry) => entry.sequence === sequence && !entry.acknowledged);
-		if (pending === undefined) return;
-		pending.acknowledged = true;
-		pending.acknowledgedAt = new Date().toISOString();
+function emitPermissionAudit(
+	bus: DispatchRuntime["context"]["bus"],
+	attempt: { req: { ownerSessionId?: string | null }; runIdForPermissionAudit: string | null },
+	input: {
+		tool: string;
+		actionClass: string;
+		requestId: string | undefined;
+		origin: string | undefined;
+		reason: string;
+		granted: boolean;
+		decidedBy: Extract<Parameters<typeof emitApproval>, [unknown, "approval.resolved", unknown]>[2]["decidedBy"];
+		emitRequest: boolean;
+		fallback?: "deny" | "fail";
+	},
+): void {
+	const common = {
+		tool: input.tool,
+		actionClass: input.actionClass,
+		...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+		...(attempt.req.ownerSessionId ? { sessionId: attempt.req.ownerSessionId } : {}),
+		...(input.origin !== undefined ? { origin: input.origin } : {}),
+		...(attempt.runIdForPermissionAudit !== null ? { requestedBy: attempt.runIdForPermissionAudit } : {}),
 	};
-	const snapshotSteeringProvenance = (): ReadonlyArray<RunSteeringProvenance> => {
-		closed = true;
-		return steeringProvenance.map((entry) => ({ ...entry }));
-	};
-	return { steeringProvenance, steer, acknowledgeSteer, snapshotSteeringProvenance };
+	if (input.emitRequest && input.requestId && input.origin) {
+		emitApproval(bus, "approval.requested", {
+			...common,
+			requestId: input.requestId,
+			origin: input.origin,
+			rejection: { short: input.reason, detail: input.reason, hints: [] },
+		});
+	}
+	emitApproval(bus, "approval.resolved", {
+		...common,
+		status: input.granted ? "granted" : "denied",
+		decidedBy: input.decidedBy,
+		reason: input.reason,
+		...(input.fallback !== undefined ? { fallback: input.fallback } : {}),
+	});
 }
 
-/** Shared event ingestion before driver-specific folding: telemetry, output capture, steer ack, tool starts/completions, model calls. */
+export function createAttemptSteering(send: ((text: string, sequence: number) => boolean) | undefined) {
+	const entries: RunSteeringProvenance[] = [];
+	let closed = false;
+	return {
+		steer: send
+			? (text: string): boolean => {
+					const canonicalText = text.trim();
+					if (closed || canonicalText.length === 0) return false;
+					const sequence = entries.length + 1;
+					if (!send(canonicalText, sequence)) return false;
+					entries.push({
+						sequence,
+						bytes: Buffer.byteLength(canonicalText, "utf8"),
+						contentHash: sha256Hex(canonicalText),
+						sentAt: new Date().toISOString(),
+						acknowledged: false,
+					});
+					return true;
+				}
+			: undefined,
+		acknowledgeSteer: (sequence: unknown): void => {
+			if (closed || !Number.isSafeInteger(sequence) || Number(sequence) <= 0) return;
+			const pending = entries.find((entry) => entry.sequence === sequence && !entry.acknowledged);
+			if (!pending) return;
+			pending.acknowledged = true;
+			pending.acknowledgedAt = new Date().toISOString();
+		},
+		snapshotSteeringProvenance: (): ReadonlyArray<RunSteeringProvenance> => {
+			closed = true;
+			return entries.map((entry) => ({ ...entry }));
+		},
+	};
+}
+
 function foldSharedAttemptEvent(
 	rt: DispatchRuntime,
-	state: {
-		runJournal: RunTelemetryJournal | undefined;
-		callUsage: ReturnType<typeof createRunCallUsage> | undefined;
-		tokenMeter: RunTokenMeter;
-		outputCapture: ReturnType<typeof createWorkerOutputCapture>;
-		acknowledgeSteer: (sequence: unknown) => void;
-		inFlightTools: Map<string, number>;
-		upstreamResponses: RunResultUpstreamResponse[];
-	},
+	attempt: DriverSpawnedAttempt,
+	stream: DriverStream,
 	raw: unknown,
-	driverFold: (raw: unknown) => void,
 ): void {
 	if (isRecord(raw) && raw.type === "pancode_telemetry") {
-		state.runJournal?.worker(raw);
-		if (state.callUsage && !state.callUsage.observe(raw)) state.callUsage.gap();
-		const usage = state.callUsage?.snapshot();
+		attempt.runJournal?.worker(raw);
+		if (attempt.callUsage && !attempt.callUsage.observe(raw)) attempt.callUsage.gap();
+		const usage = attempt.callUsage?.snapshot();
 		if (usage) {
-			state.tokenMeter.usage = usage;
+			attempt.tokenMeter.usage = usage;
 			rt.budget.stopRunsAtCostCeiling();
 		}
 		return;
 	}
-	state.outputCapture.observe(raw);
+	attempt.outputCapture.observe(raw);
 	const event = raw as WorkerFoldEvent;
-	if (event.type === "pancode_steer_received") state.acknowledgeSteer(event.payload?.sequence);
+	if (event.type === "pancode_steer_received") attempt.acknowledgeSteer(event.payload?.sequence);
 	if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
-		recordToolStart(state.inFlightTools, event.payload);
+		recordToolStart(attempt.inFlightTools, event.payload);
 	}
-	foldModelCallEvent(event, state.upstreamResponses);
+	if (isRecord(event)) {
+		const finishEntry = appendDispatchFinishContractEntry(
+			attempt.finishContractEntries,
+			event,
+			stream.observeFinishFact?.(event) as Parameters<typeof appendDispatchFinishContractEntry>[2],
+		);
+		if (finishEntry !== null) {
+			attempt.finishContractAssistantText = finishEntry.assistantText;
+			attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
+		}
+	}
+	foldModelCallEvent(event, attempt.upstreamResponses);
 	if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-		recordToolCompletion(state.inFlightTools, event.payload);
+		recordToolCompletion(attempt.inFlightTools, event.payload);
+		if (!stream.handlesToolAndPermissionFold) {
+			recordToolFinish(attempt.toolStats, event.payload);
+			foldToolDecision(
+				event.payload,
+				event.payload.tool,
+				attempt.safetyDecisionCounts,
+				attempt.blockedAttempts,
+				attempt.guardBlockedAttempts,
+				attempt.permissionRequestedAttempts,
+			);
+		}
 	}
-	driverFold(raw);
+	if (
+		!stream.handlesToolAndPermissionFold &&
+		event.type === "pancode_permission_resolved" &&
+		event.payload &&
+		typeof event.payload.tool === "string"
+	) {
+		const auditId = attempt.runIdForPermissionAudit;
+		emitPermissionAudit(rt.context.bus, attempt, {
+			tool: event.payload.tool,
+			actionClass: typeof event.payload.actionClass === "string" ? event.payload.actionClass : "unknown",
+			requestId:
+				typeof event.payload.requestId === "string" ? event.payload.requestId : `delegation-permission-${Date.now()}`,
+			origin: auditId !== null ? `delegation:${auditId}` : "delegation:unknown",
+			reason: typeof event.payload.reason === "string" ? event.payload.reason : `${event.payload.tool} requires approval`,
+			granted: false,
+			decidedBy: "policy:no-operator",
+			emitRequest: true,
+		});
+	}
+	stream.fold(raw);
 }
 
-/** Bounded per-session dedupe for repeated `thinking ... resolved to ...` route warnings across workers. */
 const announcedThinkingWarnings = new Set<string>();
 
 export function createAttemptFold(rt: DispatchRuntime, attempt: DriverSpawnedAttempt, stream: DriverStream) {
-	const foldEvent = (raw: unknown): void => foldSharedAttemptEvent(rt, attempt, raw, stream.fold);
-	return { foldEvent };
+	return { foldEvent: (raw: unknown): void => foldSharedAttemptEvent(rt, attempt, stream, raw) };
 }
 
 export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedAttempt): DriverStream {
 	const { context } = rt;
-	const {
-		acceptsOutcomeCodeEvents,
-		blockedAttempts,
-		escalationCounts,
-		finishContractEntries,
-		gatewayFinishes,
-		grantAttempt,
-		guardBlockedAttempts,
-		holdPermission,
-		inFlightCalls,
-		lifecycle,
-		outputLimitCalls,
-		pendingCapabilities,
-		permissionRequestedAttempts,
-		placement,
-		prefixLeader,
-		reachedTool,
-		req,
-		resolvePermission,
-		runEffects,
-		safetyDecisionCounts,
-		skillActivations,
-		tokenMeter,
-		toolStats,
-		trustedOutcomeCodes,
-		trustedOutcomeDetails,
-		upstreamResponses,
-		workerEvents,
-	} = attempt;
+	const { escalationCounts, grantAttempt, lifecycle, req, toolStats } = attempt;
+	const { holdPermission, resolvePermission } = attempt.spawned;
 	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
 	attempt.workerFacts = workerFacts;
 
@@ -350,7 +388,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 		)
 			attempt.refusalLimit = "reported";
 		if (
-			prefixLeader &&
+			attempt.prefixLeader &&
 			raw !== null &&
 			typeof raw === "object" &&
 			"type" in raw &&
@@ -359,15 +397,15 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 					"message" in raw &&
 					(raw.message as { role?: unknown } | null)?.role === "assistant"))
 		)
-			prefixLeader.release();
+			attempt.prefixLeader.release();
 		const event = raw as WorkerFoldEvent;
 		if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
-			recordCallStart(inFlightCalls, event.payload);
-			if (typeof event.payload.toolCallId === "string") reachedTool.add(event.payload.toolCallId);
+			recordCallStart(attempt.inFlightCalls, event.payload);
+			if (typeof event.payload.toolCallId === "string") attempt.reachedTool.add(event.payload.toolCallId);
 			else attempt.startsCarryIds = false;
 		}
 		if (event.type === "message_end" && event.message?.role === "assistant") {
-			for (const id of outputLimitCutOffToolCallIds(event.message)) outputLimitCalls.add(id);
+			for (const id of outputLimitCutOffToolCallIds(event.message)) attempt.outputLimitCalls.add(id);
 		}
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
 			trackPackageCheckStart(attempt, event.toolCallId, event.toolName, event.args);
@@ -382,7 +420,6 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 				attempt.directives?.rejected(Number(sequence), typeof reason === "string" ? reason : "rejected by the worker");
 		}
 		if (event.type === "pancode_repository_instructions") {
-			// The harness lacked the switch that skips its files, so it read them; any runtime may only lower the claim.
 			const context = lifecycle.projectContext;
 			if (context?.peerInstructions?.delivery === "single-source") {
 				lifecycle.projectContext = {
@@ -391,7 +428,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 				};
 			}
 		}
-		if (event.type === "pancode_flow_restrictions" && acceptsOutcomeCodeEvents) {
+		if (event.type === "pancode_flow_restrictions" && attempt.acceptsOutcomeCodeEvents) {
 			const reported = (event.payload as { set?: unknown } | undefined)?.set;
 			if (isFlowRestrictionSet(reported)) attempt.trustedFlow = mergeFlowRestrictions(attempt.trustedFlow, reported);
 		}
@@ -407,11 +444,15 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 			event.payload.outcomeCode !== "host_verification_rejected" &&
 			event.payload.outcomeCode !== "merge_withheld"
 		) {
-			if (acceptsOutcomeCodeEvents) {
-				trustedOutcomeCodes.add(event.payload.outcomeCode);
+			if (attempt.acceptsOutcomeCodeEvents) {
+				attempt.trustedOutcomeCodes.add(event.payload.outcomeCode);
 				const detail = event.payload.detail;
-				if (typeof detail === "string" && detail.trim().length > 0 && !trustedOutcomeDetails.has(event.payload.outcomeCode))
-					trustedOutcomeDetails.set(
+				if (
+					typeof detail === "string" &&
+					detail.trim().length > 0 &&
+					!attempt.trustedOutcomeDetails.has(event.payload.outcomeCode)
+				)
+					attempt.trustedOutcomeDetails.set(
 						event.payload.outcomeCode,
 						compactDiagnosticText(boundedExternalDiagnostic(detail, MAX_WORKER_OUTCOME_DETAIL_BYTES)),
 					);
@@ -424,36 +465,27 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 			}
 		}
 		if (isRecord(event)) {
-			const finishEntry = appendDispatchFinishContractEntry(
-				finishContractEntries,
-				event,
-				acceptsOutcomeCodeEvents ? workerFacts.observe(event, reachedTool, outputLimitCalls) : undefined,
-			);
-			if (finishEntry !== null) {
-				attempt.finishContractAssistantText = finishEntry.assistantText;
-				attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
-			}
-			recordWorkerRunEffect(runEffects, event, attempt.spec.helperResult === true);
+			recordWorkerRunEffect(attempt.runEffects, event, attempt.spec.helperResult === true);
 			if (
 				event.type === "tool_execution_end" &&
 				lifecycle.runtimeKind === "http" &&
 				attempt.startsCarryIds &&
 				event.isError === true &&
 				event.toolCallId &&
-				!reachedTool.has(event.toolCallId) &&
-				!outputLimitCalls.has(event.toolCallId) &&
+				!attempt.reachedTool.has(event.toolCallId) &&
+				!attempt.outputLimitCalls.has(event.toolCallId) &&
 				event.toolName !== INTERNAL_HELPER_RESULT_TOOL
 			) {
 				recordToolFinish(toolStats, {
-					tool: pendingCapabilities.get(event.toolCallId) ?? String(event.toolName),
+					tool: attempt.pendingCapabilities.get(event.toolCallId) ?? String(event.toolName),
 					outcome: "error",
 				});
-				pendingCapabilities.delete(event.toolCallId);
+				attempt.pendingCapabilities.delete(event.toolCallId);
 			}
 			if (event.type === "tool_execution_end") {
 				const children = gatewayChainReceipts(String(event.toolName), event.result);
-				const wrapper = gatewayFinishes.get(event.toolCallId ?? "");
-				gatewayFinishes.delete(event.toolCallId ?? "");
+				const wrapper = attempt.gatewayFinishes.get(event.toolCallId ?? "");
+				attempt.gatewayFinishes.delete(event.toolCallId ?? "");
 				if (wrapper !== undefined && children.length === 0) recordToolFinish(toolStats, wrapper);
 				for (const child of children) {
 					recordToolFinish(toolStats, {
@@ -464,12 +496,17 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 					});
 					const guardBlock = child.admission.decision === "blocked" && child.admission.reasonCode === TOOL_GUARD_REASON_CODE;
 					const asked = child.admission.decision !== "allowed" && child.admission.decision !== "blocked";
-					if (child.admission.decision === "allowed") safetyDecisionCounts.allowed += 1;
-					else if (guardBlock) safetyDecisionCounts.guardBlocked += 1;
-					else if (asked) safetyDecisionCounts.permissionRequested += 1;
-					else safetyDecisionCounts.blocked += 1;
+					if (child.admission.decision === "allowed") attempt.safetyDecisionCounts.allowed += 1;
+					else if (guardBlock) attempt.safetyDecisionCounts.guardBlocked += 1;
+					else if (asked) attempt.safetyDecisionCounts.permissionRequested += 1;
+					else attempt.safetyDecisionCounts.blocked += 1;
 					if (child.admission.outcome === "blocked") {
-						(guardBlock ? guardBlockedAttempts : asked ? permissionRequestedAttempts : blockedAttempts).push({
+						(guardBlock
+							? attempt.guardBlockedAttempts
+							: asked
+								? attempt.permissionRequestedAttempts
+								: attempt.blockedAttempts
+						).push({
 							tool: child.capability,
 							actionClass: child.admission.actionClass,
 							...(child.admission.ruleId ? { ruleId: child.admission.ruleId } : {}),
@@ -587,7 +624,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 				};
 			}
 			const { wireModelId } = lifecycle.connection;
-			const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, wireModelId);
+			const errorMessage = foldAssistantCall(event.message, attempt.tokenMeter, attempt.upstreamResponses, wireModelId);
 			foldProviderFailure(attempt, event.message, errorMessage, lifecycle.runtimeKind === "http");
 		}
 		if (event.type === "pancode_permission_resolved" && typeof event.payload?.requestId === "string") {
@@ -679,59 +716,41 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 					: typeof event.payload.reason === "string"
 						? event.payload.reason
 						: `${event.payload.tool} requires approval`;
-			// A remembered answer never raised an escalation card, so it mints
-			// the adjacent request/resolve pair the way policy denials do.
-			if (
-				(decidedBy === "policy:no-operator" || decidedBy === "policy:grant-binding" || source === "remembered") &&
-				requestId &&
-				origin
-			) {
-				emitApproval(context.bus, "approval.requested", {
-					tool: event.payload.tool,
-					actionClass,
-					requestId,
-					...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
-					origin,
-					requestedBy: attempt.runIdForPermissionAudit ?? undefined,
-					rejection: { short: reason, detail: reason, hints: [] },
-				});
-			}
 			if (source === "operator") {
 				if (granted) escalationCounts.approved += 1;
 				else escalationCounts.denied += 1;
 			} else if (source === "timeout") {
 				escalationCounts.timedOut += 1;
 			}
-			emitApproval(context.bus, "approval.resolved", {
-				status: granted ? "granted" : "denied",
+			emitPermissionAudit(context.bus, attempt, {
 				tool: event.payload.tool,
-				...(requestId !== undefined ? { requestId } : {}),
-				...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
-				...(origin !== undefined ? { origin } : {}),
-				decidedBy,
 				actionClass,
+				requestId,
+				origin,
 				reason,
+				granted,
+				decidedBy,
+				emitRequest: decidedBy === "policy:no-operator" || decidedBy === "policy:grant-binding" || source === "remembered",
 				...(source === "timeout" ? { fallback: attempt.spec.escalation?.fallback ?? "deny" } : {}),
-				...(attempt.runIdForPermissionAudit !== null ? { requestedBy: attempt.runIdForPermissionAudit } : {}),
 			});
 		}
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-			recordCallFinish(inFlightCalls, event.payload);
+			recordCallFinish(attempt.inFlightCalls, event.payload);
 			const callId = event.payload.toolCallId ?? "";
-			const tool = pendingCapabilities.get(callId) ?? event.payload.tool;
-			pendingCapabilities.delete(callId);
+			const tool = attempt.pendingCapabilities.get(callId) ?? event.payload.tool;
+			attempt.pendingCapabilities.delete(callId);
 			captureRefusedPackageCheck(attempt, callId, event.payload);
 			if (tool === ToolNames.Gateway && event.payload.toolCallId)
-				gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
+				attempt.gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
 			else recordToolFinish(toolStats, { ...event.payload, tool });
-			if (isSkillActivation(event.payload.skillActivation)) skillActivations.push(event.payload.skillActivation);
+			if (isSkillActivation(event.payload.skillActivation)) attempt.skillActivations.push(event.payload.skillActivation);
 			foldToolDecision(
 				event.payload,
 				tool,
-				safetyDecisionCounts,
-				blockedAttempts,
-				guardBlockedAttempts,
-				permissionRequestedAttempts,
+				attempt.safetyDecisionCounts,
+				attempt.blockedAttempts,
+				attempt.guardBlockedAttempts,
+				attempt.permissionRequestedAttempts,
 			);
 		}
 	};
@@ -748,14 +767,19 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 		announcedThinkingWarnings.add(key);
 		return true;
 	});
-	const remoteHostId = placement?.host && placement.host.kind !== "local" ? placement.host.id : null;
+	const remoteHostId =
+		attempt.placement?.host && attempt.placement.host.kind !== "local" ? attempt.placement.host.id : null;
 	return {
-		events: workerEvents,
+		events: attempt.worker.events,
 		...(routeWarnings.length > 0
 			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
 			: {}),
 		fold: foldNativeDriverEvent,
-		// A host worker words its missing-component remedy for its own machine.
+		handlesToolAndPermissionFold: true,
+		observeFinishFact: (event) =>
+			attempt.acceptsOutcomeCodeEvents
+				? workerFacts.observe(event, attempt.reachedTool, attempt.outputLimitCalls)
+				: undefined,
 		...(remoteHostId !== null ? { progress: (ev: unknown) => hostComponentRemedyEvent(ev, remoteHostId) } : {}),
 	};
 }
