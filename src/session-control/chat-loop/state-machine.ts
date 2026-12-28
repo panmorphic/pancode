@@ -15,6 +15,7 @@ import { telemetryHub } from "../../core/telemetry/hub.js";
 import { pricesCalls, pricingBasisFields } from "../../core/telemetry/pricing.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { turnTemplateName } from "../../core/turn-constraints.js";
+import { assessTurnEnd, newTurnEndId, type TurnEnd, type TurnEndClaim } from "../../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../../core/turn-origin.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
@@ -753,6 +754,29 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 			if (input.controlRunIds !== null) outcomeCollector.recordControl(input.userTurnId, input.controlRunIds);
 			const collected = outcomeCollector.take(input.userTurnId);
 			const missingReceipts = await workerReceipts.awaitSeal(collected.harness.runIds);
+			const sessionId = deps.session.current()?.id ?? null;
+			const claim: TurnEndClaim = {
+				kind: "none",
+				reason: deps.headless === true ? "not_given" : "watched",
+			};
+			const handles = (deps.backgroundWork?.list(sessionId) ?? [])
+				.filter((shell) => shell.state === "running" && shell.operator !== "private")
+				.map((shell) => ({
+					kind: "shell" as const,
+					id: shell.id,
+					label: shell.command,
+					dependedOn: shell.operator === undefined,
+				}));
+			const turnEnd: TurnEnd = {
+				id: newTurnEndId(),
+				terminal: { kind: "cancelled", cause: "cancelled_before_admission" },
+				reply: { kind: "none", reason: "cancelled_before_admission" },
+				effects: { kind: "none" },
+				claim,
+				assessment: assessTurnEnd(claim, [], [], "settled"),
+				outstanding: { questions: [], approvals: [], handles },
+			};
+			state.lastTurnEnd = turnEnd;
 			const record = reduceTurnOutcome({
 				...collected,
 				turnId: input.userTurnId,
@@ -768,6 +792,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 				failure: classifyCallFailure("Cancelled before admission", { invoked: false, aborted: true, retryAttempts: 0 }),
 				stopReason: "aborted",
 				durationMs: Math.max(0, performance.now() - input.submittedAt),
+				turnEnd,
 			});
 			await writeTurnOutcome(record, {
 				stopReason: "aborted",
@@ -776,8 +801,12 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 				runIds: collected.harness.runIds,
 				missing: missingReceipts,
 			});
-		} catch {
-			// Measurement must not change how a cancelled turn settles.
+		} catch (error) {
+			emitNotice(
+				`[PanCode] turn end could not be stored: ${error instanceof Error ? error.message : String(error)}`,
+				"warning",
+				"turn-end.write-failed",
+			);
 		}
 	};
 

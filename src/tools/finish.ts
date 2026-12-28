@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
-import { replySegment } from "../core/answer-segments.js";
 import {
 	COMPLETION_LIMITATION_REASONS,
 	COMPLETION_STATES,
@@ -11,8 +10,8 @@ import {
 } from "../core/completion.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
+import { type CompletionFact, factsRaiseDoubt } from "../core/turn-end.js";
 import { isRecord } from "../core/type-guards.js";
-import type { CompletionFact } from "../domains/middleware/index.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { claimsToolsGone, TOOLS_OPEN_REFUSAL } from "./limitation.js";
@@ -48,10 +47,7 @@ export function sealCompletion(
 	return {
 		declared: true,
 		claimed: declaration.state,
-		assessed:
-			declaration.state === "done" && unique.some((fact) => fact !== "no_checks_declared")
-				? "partly_done"
-				: declaration.state,
+		assessed: declaration.state === "done" && factsRaiseDoubt(unique) ? "partly_done" : declaration.state,
 		facts: unique,
 		limitations: declaration.limitations,
 		unverified: [...declaration.unverified, ...missing.filter((line) => !declaration.unverified.includes(line))],
@@ -72,44 +68,44 @@ export function completionOfToolResult(toolName: string, result: unknown): Compl
 	return parseCompletion(details?.completion);
 }
 
-/** A closing finish result, or a pending one immediately followed by its text-only reply (#316). */
-export function closingCompletion(last: unknown, previous: unknown): CompletionDeclaration | null {
-	const delayed = isRecord(last) && last.role === "assistant";
-	const result = delayed ? previous : last;
+/** A settled closing `finish` tool result, or null when the turn did not close on one. */
+export function closingCompletion(last: unknown, _previous?: unknown): CompletionDeclaration | null {
 	if (
-		!isRecord(result) ||
-		result.role !== "toolResult" ||
-		result.toolName !== ToolNames.Finish ||
-		result.isError === true ||
-		!isRecord(result.details)
+		!isRecord(last) ||
+		last.role !== "toolResult" ||
+		last.toolName !== ToolNames.Finish ||
+		last.isError === true ||
+		!isRecord(last.details)
 	)
 		return null;
-	if (delayed !== (result.details.replyPending === true)) return null;
-	if (
-		delayed &&
-		(last.stopReason !== "stop" ||
-			!Array.isArray(last.content) ||
-			last.content.some((block) => block?.type === "toolCall") ||
-			replySegment(last) === null)
-	)
-		return null;
-	return parseCompletion(result.details.completion);
+	return parseCompletion(last.details.completion);
 }
 
 /**
- * `finish` declares how the reply it closes ended, so it runs alone: a call beside it would settle after the turn
- * ended. Only the finish call is refused; its siblings run, and the model declares once it has their results.
+ * `finish` may share its response only with `tasks` (which settles first in the tool loop; if `tasks` fails, `finish`
+ * does not close the turn). Any other sibling call runs while `finish` is refused so the model declares with its results.
  */
 export function finishSiblingRefusal(
 	toolCall: { name: string; arguments: unknown },
-	assistantMessage: { content: ReadonlyArray<{ type: string }> },
+	assistantMessage: { content: ReadonlyArray<{ type: string; name?: string; arguments?: unknown }> },
 ): { block: true; reason: string } | undefined {
 	if (effectiveToolCall(toolCall.name, toolCall.arguments).toolName !== ToolNames.Finish) return undefined;
-	if (assistantMessage.content.filter((block) => block.type === "toolCall").length === 1) return undefined;
+	const calls = assistantMessage.content.filter((block) => block.type === "toolCall");
+	if (calls.length <= 1) return undefined;
+	let finishCount = 0;
+	let hasDisallowedSibling = false;
+	for (const block of calls) {
+		const name = typeof block.name === "string" ? effectiveToolCall(block.name, block.arguments).toolName : "";
+		if (name === ToolNames.Finish) finishCount += 1;
+		else if (name !== ToolNames.Tasks) hasDisallowedSibling = true;
+	}
+	if (finishCount === 1 && !hasDisallowedSibling) return undefined;
 	return {
 		block: true,
 		reason:
-			"finish must be the only tool call in its response. The other calls ran; use their results, then call finish.",
+			finishCount > 1
+				? "Call finish at most once in a response."
+				: "finish may share its response only with tasks. The other calls ran; use their results, then call finish.",
 	};
 }
 
@@ -118,7 +114,7 @@ export function finishSiblingRefusal(
  * nobody watches. A continuation is judged by the prompt that owns its chain, so a roll of an operator's or a peer's
  * prompt in an attended session stays attended (CLI-P46); an unknown owner keeps it unattended.
  */
-function unattendedTurn(turn: {
+export function unattendedTurn(turn: {
 	headless: boolean;
 	origin: string | undefined;
 	promptOrigin?: string | null | undefined;
@@ -128,13 +124,6 @@ function unattendedTurn(turn: {
 	return turn.promptOrigin !== "operator" && turn.promptOrigin !== "peer";
 }
 
-/** What a declaration recorded before any reply asks for (#316); the reply that follows ends the turn. */
-export const FINISH_REPLY_REQUEST = "No reply has reached the operator yet: write it now as text, with no tool call.";
-
-/** What a declaration beside a text as short as narration asks for: only the model knows whether that text answers. */
-const FINISH_SHORT_REPLY_REQUEST =
-	"The operator has only the short text beside this call. If it is your whole answer, call finish again without text; if not, write the answer now as text, with no tool call.";
-
 /** What a declaration's result says: its state and how many limitations it records. */
 function declarationText(completion: CompletionDeclaration): string {
 	const count = completion.limitations.length;
@@ -142,15 +131,14 @@ function declarationText(completion: CompletionDeclaration): string {
 	return `completion declared: ${completion.state}${suffix}\n`;
 }
 
-/** The host's note on the one round an unattended turn spends to declare; it rides the request tail, never the prefix. */
+/** The host's note on the one round an unattended turn spends to declare when facts raise a doubt. */
 export const FINISH_DECLARATION_REMINDER =
-	"<system-reminder>Nobody is watching this turn and it ended without a completion declaration. Call finish now with the state the work is in (done, partly_done or not_done), its limitations and anything left unverified. Do not repeat your reply.</system-reminder>";
+	'<system-reminder>Nobody is watching this turn, host facts raised a doubt, and it ended without a completion declaration. Call finish now with state (done, partly_done or not_done), its limitations, anything left unverified, and reply ("" if your previous reply already stands).</system-reminder>';
 
 /**
- * Whether a turn that just ended gets the one round pinned to `finish` (fleet design 4.3, ruling 11): only an unattended
- * turn (a headless run, a job, a yolo continuation of a prompt nobody watches) that did work, already wrote a reply,
- * and ended without declaring, once per operator prompt, while tools are not locked and `finish` is attached. Requiring
- * `replied` ensures a forced declaration round never precedes a reply; an attended turn may leave its declaration out.
+ * Whether a turn that just ended gets the one round pinned to `finish`: only an unattended turn that did work, already
+ * wrote a reply, ended without declaring, and whose host Facts raised a doubt, once per operator prompt, while tools
+ * are not locked and `finish` is attached.
  */
 export function finishRoundDue(turn: {
 	headless: boolean;
@@ -163,6 +151,7 @@ export function finishRoundDue(turn: {
 	toolsLocked: boolean;
 	endedOnTerminalTool: boolean;
 	finishAttached: boolean;
+	facts: ReadonlyArray<CompletionFact>;
 }): boolean {
 	return (
 		unattendedTurn(turn) &&
@@ -172,8 +161,162 @@ export function finishRoundDue(turn: {
 		!turn.spent &&
 		!turn.toolsLocked &&
 		!turn.endedOnTerminalTool &&
-		turn.finishAttached
+		turn.finishAttached &&
+		factsRaiseDoubt(turn.facts)
 	);
+}
+
+/**
+ * Incremental JSON string-field extractor for streaming `finish.reply` out of `toolcall_delta` chunks as ordinary text.
+ * Never blocks when a runtime delivers the whole argument object at `toolcall_end` without deltas.
+ */
+export interface FinishReplyStreamer {
+	push(delta: string): string;
+	readonly decoded: string;
+}
+
+export function createFinishReplyStreamer(): FinishReplyStreamer {
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	let unicodeLeft = 0;
+	let unicodeBuf = "";
+	let currentString = "";
+	let expectColon = false;
+	let expectReplyValue = false;
+	let capturingReply = false;
+	let replyDone = false;
+	let matchedKey = false;
+	let decoded = "";
+
+	const append = (ch: string): string => {
+		decoded += ch;
+		return ch;
+	};
+
+	return {
+		get decoded() {
+			return decoded;
+		},
+		push(delta: string): string {
+			let emitted = "";
+			for (let i = 0; i < delta.length; i += 1) {
+				const ch = delta[i] ?? "";
+				if (capturingReply) {
+					if (unicodeLeft > 0) {
+						unicodeBuf += ch;
+						unicodeLeft -= 1;
+						if (unicodeLeft === 0) {
+							const code = Number.parseInt(unicodeBuf, 16);
+							if (Number.isFinite(code)) emitted += append(String.fromCharCode(code));
+							unicodeBuf = "";
+						}
+						continue;
+					}
+					if (escaped) {
+						escaped = false;
+						if (ch === "u") {
+							unicodeLeft = 4;
+							unicodeBuf = "";
+						} else {
+							const escapeMap: Record<string, string> = {
+								'"': '"',
+								"\\": "\\",
+								"/": "/",
+								b: "\b",
+								f: "\f",
+								n: "\n",
+								r: "\r",
+								t: "\t",
+							};
+							emitted += append(escapeMap[ch] ?? ch);
+						}
+						continue;
+					}
+					if (ch === "\\") {
+						escaped = true;
+						continue;
+					}
+					if (ch === '"') {
+						capturingReply = false;
+						replyDone = true;
+						inString = false;
+						continue;
+					}
+					emitted += append(ch);
+					continue;
+				}
+				if (inString) {
+					if (escaped) {
+						escaped = false;
+						currentString += ch;
+						continue;
+					}
+					if (ch === "\\") {
+						escaped = true;
+						continue;
+					}
+					if (ch === '"') {
+						inString = false;
+						if (depth === 1 && !expectColon && !expectReplyValue) {
+							matchedKey = currentString === "reply";
+							expectColon = true;
+						}
+						currentString = "";
+						continue;
+					}
+					currentString += ch;
+					continue;
+				}
+				if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") continue;
+				if (ch === "{") {
+					depth += 1;
+					expectColon = false;
+					expectReplyValue = false;
+					continue;
+				}
+				if (ch === "}") {
+					depth = Math.max(0, depth - 1);
+					expectColon = false;
+					expectReplyValue = false;
+					continue;
+				}
+				if (ch === "[") {
+					depth += 1;
+					expectReplyValue = false;
+					continue;
+				}
+				if (ch === "]") {
+					depth = Math.max(0, depth - 1);
+					continue;
+				}
+				if (ch === ":" && depth === 1 && expectColon) {
+					expectColon = false;
+					expectReplyValue = matchedKey && !replyDone;
+					matchedKey = false;
+					continue;
+				}
+				if (ch === ",") {
+					expectColon = false;
+					expectReplyValue = false;
+					continue;
+				}
+				if (ch === '"') {
+					if (depth === 1 && expectReplyValue) {
+						expectReplyValue = false;
+						capturingReply = true;
+						inString = true;
+						continue;
+					}
+					inString = true;
+					currentString = "";
+					continue;
+				}
+				if (depth === 1 && expectReplyValue) expectReplyValue = false;
+			}
+			return emitted;
+		},
+	};
 }
 
 /** A model that writes the reason as prose still declares; the prose stays in `what`. */
@@ -197,9 +340,10 @@ export const finishTool: BuiltinToolSurface = {
 	name: ToolNames.Finish,
 	// Lead with the work precondition: otherwise models call finish even on greetings (CLI-P49).
 	description:
-		"After tool work, declare done, partly_done or not_done with finish as the only tool call. Reply with what is done and what is left for the user, beside finish or as text afterward. No tool work: just reply.",
+		"After tool work, declare done, partly_done or not_done with your complete final answer in reply, in one call (may share its response only with tasks; write no text outside finish). No tool work: just reply.",
 	parameters: Type.Object({
 		state: StringEnum(COMPLETION_STATES),
+		reply: Type.String({ description: "Complete final answer for the reader." }),
 		limitations: Type.Optional(
 			Type.Array(Type.Object({ what: Type.String(), why: StringEnum(COMPLETION_LIMITATION_REASONS) })),
 		),
@@ -211,21 +355,27 @@ export const finishTool: BuiltinToolSurface = {
 	},
 	async run(args, options): Promise<ToolResult> {
 		const completion = parseCompletion(args);
-		if (completion === null)
+		if (completion === null || typeof args.reply !== "string")
 			return {
 				kind: "error",
-				message: `finish: state must be one of ${COMPLETION_STATES.join(", ")}, each limitation needs what and why (${COMPLETION_LIMITATION_REASONS.join(", ")}), and unverified and remaining are string arrays`,
+				message: `finish: state must be one of ${COMPLETION_STATES.join(", ")}, reply must be a string, each limitation needs what and why (${COMPLETION_LIMITATION_REASONS.join(", ")}), and unverified and remaining are string arrays`,
 			};
 		// M-37: a finish call that runs proves the tools are open, so a limitation saying they are gone is false.
 		if (completion.limitations.some((entry) => claimsToolsGone(entry.what)))
 			return { kind: "error", message: `finish: ${TOOLS_OPEN_REFUSAL}`, details: { refusal: "tools_open" } };
+		const reply = args.reply.trimEnd();
+		if (reply.trim().length === 0 && options?.finishReplied !== true)
+			return {
+				kind: "error",
+				message: "finish: reply must contain your final answer for the reader.",
+				details: { refusal: { kind: "missing_reply" } },
+			};
 		const output = declarationText(completion);
-		return options?.finishReplied === true
-			? { kind: "ok", output, details: { completion }, terminate: true }
-			: {
-					kind: "ok",
-					output: `${output}${options?.finishReplied === "short" ? FINISH_SHORT_REPLY_REQUEST : FINISH_REPLY_REQUEST}\n`,
-					details: { completion, replyPending: true },
-				};
+		return {
+			kind: "ok",
+			output,
+			details: { completion, ...(reply.trim().length > 0 ? { reply } : {}) },
+			terminate: true,
+		};
 	},
 };

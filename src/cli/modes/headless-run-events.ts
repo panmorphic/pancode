@@ -182,14 +182,19 @@ export function turnEndAfterCitationCheck(frame: RunJsonMainFrame, checked: stri
 
 export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgentResult): HeadlessMainAgentResult {
 	if (event.type === "tool_execution_end") {
-		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
+		const result = event.result as { terminate?: boolean; content?: unknown; details?: unknown } | undefined;
 		const terminate = result?.terminate === true && !event.isError;
 		const completion = terminate ? completionOfToolResult(event.toolName, event.result) : null;
-		return {
+		const next = {
 			...current,
 			...(completion !== null ? { completion } : {}),
 			sawTerminatingToolResult: terminate,
 		};
+		// A refused `finish` call (for instance when a sibling `tasks` call failed) stamped its assistant message
+		// `pancodeFinishRefused`; recompute the turn answer so its rejected reply never leaks into stdout or run_end.
+		return event.isError && effectiveToolCall(event.toolName, undefined, result?.details).toolName === ToolNames.Finish
+			? withAnswerEntries(next, next.answerEntries)
+			: next;
 	}
 	if (event.type === "notice") {
 		if (event.surface !== "transcript") return current;

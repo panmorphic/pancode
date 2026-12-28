@@ -5,6 +5,7 @@ import { runtimeModelField } from "../../core/model-tier.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { turnAllowsContinuation } from "../../core/turn-constraints.js";
+import { assessTurnEnd, type TurnEndClaim } from "../../core/turn-end.js";
 import { turnOriginMetadata } from "../../core/turn-origin.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareMetadataValue } from "../../domains/middleware/index.js";
 import { MIDDLEWARE_HOOK_TEXT_MAX_CHARS } from "../../domains/middleware/index.js";
@@ -85,12 +86,18 @@ export function createTurnEnd(
 		terminalToolResult,
 		pinFinishRound,
 	): Promise<boolean> => {
-		// Fleet design 4.3: the host seals every ended turn, the claim beside its assessment from the turn's facts.
-		state.turnSealedCompletion = sealCompletion(
-			state.turnCompletion,
-			deps.hostCompletionFacts?.() ?? [],
-			deps.missingOutputs?.() ?? [],
-		);
+		// Collect provisional assessment facts here; settlement writes TurnEnd once because a continuation may still follow.
+		const provisionalClaim = (): TurnEndClaim =>
+			state.turnCompletion !== null
+				? { kind: "declared", ...state.turnCompletion }
+				: { kind: "none", reason: "not_given" };
+		const collectAssessment = (extraFacts: Parameters<typeof sealCompletion>[1] = []): void => {
+			const combinedFacts = [...extraFacts, ...(deps.hostCompletionFacts?.() ?? [])];
+			const missing = deps.missingOutputs?.() ?? [];
+			state.turnEndAssessment = assessTurnEnd(provisionalClaim(), combinedFacts, missing, "provisional");
+			state.turnSealedCompletion = sealCompletion(state.turnCompletion, combinedFacts, missing);
+		};
+		collectAssessment();
 		if (!deps.middleware) return false;
 		// A turn `finish` ended closes on the reply the model wrote beside it (fleet design 4.3): that text is the
 		// final answer, as a settled stop turn's would be. Any other terminal tool's result stands in for the reply.
@@ -170,11 +177,7 @@ export function createTurnEnd(
 				? [effect.fact]
 				: [],
 		);
-		state.turnSealedCompletion = sealCompletion(
-			state.turnCompletion,
-			[...facts, ...(deps.hostCompletionFacts?.() ?? [])],
-			deps.missingOutputs?.() ?? [],
-		);
+		collectAssessment(facts);
 		// `finish` is turn-terminal: a declared turn never continues, and what a nudge would have asked is sealed
 		// as a fact above. An undeclared turn keeps today's continuations.
 		const declaredTurn = state.turnCompletion !== null;

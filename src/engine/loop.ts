@@ -27,6 +27,8 @@ import {
 	normalizeContext,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
+import { ToolNames } from "../core/tool-names.js";
+import { effectiveToolCall } from "../core/tool-surface.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { isMutatingToolCall } from "../domains/safety/mutating-call.js";
 import { pancodeClientIdentity } from "./client-identity.js";
@@ -713,6 +715,32 @@ async function executeToolCalls(
 		: executeInParallel(context, message, toolCalls, config, signal, emit);
 }
 
+function isFinishCall(call: Pick<AgentToolCall, "name" | "arguments">): boolean {
+	return effectiveToolCall(call.name, call.arguments).toolName === ToolNames.Finish;
+}
+
+function isTasksCall(call: Pick<AgentToolCall, "name" | "arguments">): boolean {
+	return effectiveToolCall(call.name, call.arguments).toolName === ToolNames.Tasks;
+}
+
+/**
+ * When `finish` shares a response exclusively with `tasks`, run every `tasks` call first so the board settles before
+ * `finish` runs (and if `tasks` fails, `finish` does not close the turn).
+ */
+function orderCallsForFinish(
+	toolCalls: AgentToolCall[],
+	mutatingFlags: ReadonlyArray<boolean>,
+): Array<{ toolCall: AgentToolCall; mutating: boolean }> {
+	const entries = toolCalls.map((toolCall, index) => ({ toolCall, mutating: mutatingFlags[index] === true }));
+	const hasFinish = entries.some((entry) => isFinishCall(entry.toolCall));
+	if (!hasFinish || entries.length <= 1) return entries;
+	if (!entries.every((entry) => isFinishCall(entry.toolCall) || isTasksCall(entry.toolCall))) return entries;
+	return [
+		...entries.filter((entry) => !isFinishCall(entry.toolCall)),
+		...entries.filter((entry) => isFinishCall(entry.toolCall)),
+	];
+}
+
 async function executeSequentially(
 	context: AgentContext,
 	message: AssistantMessage,
@@ -725,16 +753,28 @@ async function executeSequentially(
 	const finalized: FinalizedToolCall[] = [];
 	const messages: ToolResultMessage[] = [];
 	const hold = new MutationHoldTracker();
-	for (const [index, toolCall] of toolCalls.entries()) {
+	const ordered = orderCallsForFinish(toolCalls, mutatingFlags);
+	for (const { toolCall, mutating } of ordered) {
 		await emit({
 			type: "tool_execution_start",
 			toolCallId: toolCall.id,
 			toolName: toolCall.name,
 			args: toolCall.arguments,
 		});
-		const mutating = mutatingFlags[index] === true;
 		let done: FinalizedToolCall;
-		if (hold.shouldHold(mutating) && !signal.aborted) {
+		if (
+			isFinishCall(toolCall) &&
+			finalized.some((earlier) => earlier.isError && isTasksCall(earlier.toolCall)) &&
+			!signal.aborted
+		) {
+			done = {
+				toolCall,
+				result: errorResult(
+					"finish did not close the turn because the sibling tasks call failed; resolve the error, then call finish again.",
+				),
+				isError: true,
+			};
+		} else if (hold.shouldHold(mutating) && !signal.aborted) {
 			done = { toolCall, result: hold.heldResult(), isError: true };
 		} else {
 			const preparation = await prepareToolCall(context, message, toolCall, config, signal);
@@ -800,7 +840,15 @@ async function executeInParallel(
 }
 
 function terminatesBatch(finalized: FinalizedToolCall[]): boolean {
-	return finalized.length > 0 && finalized.every((done) => done.result.terminate === true);
+	if (finalized.length === 0) return false;
+	if (finalized.every((done) => done.result.terminate === true)) return true;
+	const finishDone = finalized.filter(
+		(done) => !done.isError && done.result.terminate === true && isFinishCall(done.toolCall),
+	);
+	return (
+		finishDone.length === 1 &&
+		finalized.every((done) => done === finishDone[0] || (!done.isError && isTasksCall(done.toolCall)))
+	);
 }
 
 /** Finds, validates and admits one call; anything that keeps it from running is its immediate error result. */

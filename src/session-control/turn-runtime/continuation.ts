@@ -185,8 +185,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		context.flushReconciledSnapshot();
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;
-		// Fleet design 4.3: an unattended turn that did work and ended undeclared gets one round pinned to finish. A
-		// zero-tool turn the stalled-turn nudge flags counts as work there, the nudge yielding to it (memory design MD14).
+		// An unwatched turn that did work and ended undeclared gets one round pinned to finish only when host facts raise a doubt.
 		const finishRoundFor = (calledWork: boolean): boolean =>
 			finishRoundDue({
 				headless: deps.headless === true,
@@ -199,6 +198,7 @@ export function createContinuation(scope: AgentBuildScope) {
 				toolsLocked: state.synthesisToolLock || state.toolBudgetLock,
 				endedOnTerminalTool: terminal !== null,
 				finishAttached: scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish),
+				facts: state.turnEndAssessment?.facts ?? state.turnSealedCompletion?.facts ?? [],
 			});
 		let stalledYield = false;
 		try {

@@ -929,7 +929,9 @@ function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: str
 		hasGateway
 			? "When asked what tools you have, copy the Direct tools line verbatim and add that gateway reaches the rest on demand; call nothing."
 			: "When asked what tools you have, copy the Direct tools line verbatim and call nothing.",
-		"Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough. After tool work, call finish (declined: not_done; partly_done lists what is left in remaining); a text-only reply skips finish.",
+		reachable("finish")
+			? "Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough. After tool work, call finish with state and reply (declined: not_done; partly_done lists what is left in remaining; may share its response only with tasks); write no text outside finish; a text-only reply skips finish."
+			: "Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough.",
 		...(map.length > 0
 			? [
 					"",

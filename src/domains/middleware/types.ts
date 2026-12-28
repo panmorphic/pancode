@@ -9,9 +9,10 @@ import {
 	type MiddlewareHook,
 	type MiddlewareReminderSeverity,
 } from "../../core/telemetry/session-vocabulary.js";
+import type { CompletionFact } from "../../core/turn-end.js";
 import type { ToolResultDigest } from "../../tools/result-disposition.js";
 
-export type { MiddlewareEffectKind, MiddlewareHook, MiddlewareReminderSeverity };
+export type { CompletionFact, MiddlewareEffectKind, MiddlewareHook, MiddlewareReminderSeverity };
 
 /** The effect kinds a hooks file or a builtin rule may declare: every kind but a rewrite. */
 const DECLARABLE_MIDDLEWARE_EFFECT_KINDS = MIDDLEWARE_EFFECT_KINDS.filter(
@@ -25,24 +26,9 @@ const MIDDLEWARE_ANNOTATION_SEVERITIES = ["info", "warn"] as const;
 export type MiddlewareAnnotationSeverity = (typeof MIDDLEWARE_ANNOTATION_SEVERITIES)[number];
 
 /**
- * A coordinator obligation still open when a turn ends (fleet design 4.3): an unvalidated mutation, a check whose last
- * outcome since the last change is red, a detached child run not yet collected, an open task-board item. A builtin
- * turn_end producer tags the reminder or continuation it already emits for one; the host lowers a declared `done` over
- * any of them to `partly_done`. Hooks files cannot declare it. `observation_budget` is the host's own: a headless run
- * whose last observation calls the pool refused, so what they would have read went unseen (CLI-P42). `missing_output`
- * is the host's too: a file the operator named as an output does not exist when the turn is sealed (M-4).
- * `unavailable_check` is a `run --verify` check whose program is not installed, which judged nothing.
- * `no_checks_declared` alone is no obligation and lowers nothing: the change has no check in the workspace to run.
+ * A coordinator obligation still open when a turn ends (fleet design 4.3); canonical definition lives in
+ * `src/core/turn-end.ts` and is re-exported above.
  */
-export type CompletionFact =
-	| "unvalidated_mutation"
-	| "no_checks_declared"
-	| "failed_check"
-	| "uncollected_run"
-	| "open_task"
-	| "observation_budget"
-	| "missing_output"
-	| "unavailable_check";
 
 export type MiddlewareEffect =
 	/**

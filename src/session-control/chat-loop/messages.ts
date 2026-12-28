@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { replySegment, userTurnStartIndex } from "../../core/answer-segments.js";
+import { finishReplyFromContent, replySegment, userTurnStartIndex } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
@@ -110,7 +110,12 @@ function joinTextBlocks(content: unknown): string {
 
 export function extractText(message: AgentMessage | undefined): string {
 	if (!isAssistantMessage(message)) return "";
-	return "content" in message ? joinTextBlocks(message.content) : "";
+	if (!("content" in message)) return "";
+	if ((message as { pancodeFinishRefused?: unknown }).pancodeFinishRefused !== true) {
+		const finishReply = finishReplyFromContent(message.content);
+		if (finishReply !== null) return finishReply;
+	}
+	return joinTextBlocks(message.content);
 }
 
 export function extractUserText(message: AgentMessage | undefined): string {
@@ -476,18 +481,17 @@ function ranRealTool(message: AgentMessage): boolean {
 	);
 }
 
-/** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */
+/** Whether `message`'s structured tool calls close with `finish` (alone or beside `tasks` only). */
 function finishOnlyToolCall(message: AgentMessage): boolean {
 	if (!("content" in message) || !Array.isArray(message.content)) return false;
-	let count = 0;
-	let isFinish = false;
+	let finishCount = 0;
 	for (const block of message.content) {
 		if (block?.type !== "toolCall") continue;
-		count += 1;
-		if (count > 1) return false;
-		isFinish = effectiveToolCall(block.name, block.arguments).toolName === ToolNames.Finish;
+		const name = effectiveToolCall(block.name, block.arguments).toolName;
+		if (name === ToolNames.Finish) finishCount += 1;
+		else if (name !== ToolNames.Tasks) return false;
 	}
-	return count === 1 && isFinish;
+	return finishCount === 1;
 }
 
 /**

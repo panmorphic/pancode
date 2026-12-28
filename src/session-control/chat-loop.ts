@@ -40,6 +40,7 @@ import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../core/turn-constraints.js";
+import { deriveTurnEndLabel, type TurnEnd, type TurnEndLabel } from "../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
@@ -62,6 +63,7 @@ import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
+import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import { createEngineAgent } from "../engine/agent.js";
 import type { AgentEvent, AgentMessage, ImageContent } from "../engine/types.js";
@@ -582,6 +584,10 @@ export interface ChatLoop {
 	lastRunSnapshot?(): ChatLoopRunSnapshot | null;
 	/** How the last turn ended as the host sealed it (fleet design 4.3); null before a turn ends. */
 	lastTurnCompletion?(): SealedCompletion | null;
+	/** The last settled TurnEnd record on the active branch (live or resumed); null before a turn ends. */
+	lastTurnEnd?(): TurnEnd | null;
+	/** One-word label derived on demand from {@link lastTurnEnd}; never stored. */
+	lastTurnEndLabel?(): TurnEndLabel | null;
 	/** How the last step pipeline ended, or null when the last prompt ran none (bt-15). */
 	stepPipeline?(): StepPipelineEnd | null;
 	/** What the conversation is doing. Whether PanCode is busy is `kind !== "idle"`, and nothing else. */
@@ -1145,6 +1151,21 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		getSessionId: () => deps.session?.current()?.id ?? null,
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
+		lastTurnEnd: () => {
+			if (state.lastTurnEnd !== null) return structuredClone(state.lastTurnEnd);
+			const entries = filterEntriesToActivePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
+			for (let index = entries.length - 1; index >= 0; index -= 1) {
+				const entry = entries[index];
+				if (entry?.kind !== "custom" || entry.customType !== "turnOutcome") continue;
+				const turnEnd = (entry.data as { turnEnd?: TurnEnd } | null | undefined)?.turnEnd;
+				if (turnEnd && typeof turnEnd === "object" && typeof turnEnd.id === "string") return structuredClone(turnEnd);
+			}
+			return null;
+		},
+		lastTurnEndLabel() {
+			const end = this.lastTurnEnd?.() ?? null;
+			return end === null ? null : deriveTurnEndLabel(end);
+		},
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
 		whenIdle: turnPhase.whenIdle,

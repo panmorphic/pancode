@@ -10,6 +10,7 @@ import { findToolCallMessage, observedToolCallOrigin, toolCallBatch } from "../.
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { routeCallsPerRound, turnBudgetWidthScale } from "../../core/turn-budget-width.js";
+import type { TurnEndEffects } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
 	acceptsImageInput,
@@ -17,6 +18,7 @@ import {
 	resolveModelCapabilities,
 } from "../../domains/providers/index.js";
 import { mutationPathsForTool } from "../../domains/safety/finish-mutations.js";
+import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
 import { absentOutputs, namedOutputs } from "../../domains/session/output-obligations.js";
 import type { RetrySettings } from "../../domains/session/retry.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
@@ -109,13 +111,14 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 }
 
 interface ChainWriteInfo {
-	writingStepIds: Set<string>;
-	hasWritingStep: boolean;
+	writingStepPaths: Map<string, string[]>;
+	allPaths: string[];
 }
 
 function chainWriteInfoFromArgs(args: unknown): ChainWriteInfo | null {
 	if (!isRecord(args) || args.op !== "chain") return null;
-	const writingStepIds = new Set<string>();
+	const writingStepPaths = new Map<string, string[]>();
+	const allPaths: string[] = [];
 	if (Array.isArray(args.steps)) {
 		const used = new Set<string>();
 		for (const step of args.steps) {
@@ -133,46 +136,71 @@ function chainWriteInfoFromArgs(args: unknown): ChainWriteInfo | null {
 				used.add(id);
 			}
 			const { toolName, args: stepArgs } = effectiveToolCall(step.capability, step.args);
-			if (mutationPathsForTool(toolName, stepArgs).length > 0) writingStepIds.add(id);
+			const paths = mutationPathsForTool(toolName, stepArgs);
+			if (paths.length > 0) {
+				writingStepPaths.set(id, paths);
+				for (const path of paths) if (!allPaths.includes(path)) allPaths.push(path);
+			}
 		}
 	}
-	return { writingStepIds, hasWritingStep: writingStepIds.size > 0 };
+	return { writingStepPaths, allPaths };
 }
 
-function chainResultWrote(details: unknown, info: ChainWriteInfo | undefined): boolean {
+function chainResultPaths(details: unknown, info: ChainWriteInfo | undefined): string[] {
+	const paths: string[] = [];
+	const push = (list: ReadonlyArray<string>) => {
+		for (const item of list) if (item.length > 0 && !paths.includes(item)) paths.push(item);
+	};
 	if (isRecord(details)) {
 		if (Array.isArray(details.chainResults)) {
 			for (const child of details.chainResults.slice(0, 16)) {
 				if (!isRecord(child) || child.isError === true || typeof child.capability !== "string") continue;
 				if (isRecord(child.args)) {
 					const { toolName, args } = effectiveToolCall(child.capability, child.args);
-					if (mutationPathsForTool(toolName, args).length > 0) return true;
+					push(mutationPathsForTool(toolName, args));
 				}
-				if (typeof child.id === "string" && info?.writingStepIds.has(child.id)) return true;
+				if (typeof child.id === "string") {
+					const stepPaths = info?.writingStepPaths.get(child.id);
+					if (stepPaths) push(stepPaths);
+				}
 			}
-			return false;
+			return paths;
 		}
 		if (Array.isArray(details.steps)) {
 			for (const row of details.steps.slice(0, 16)) {
 				if (!isRecord(row) || row.isError === true) continue;
 				if (row.kind !== "ok" && !(row.kind === undefined && row.isError === false)) continue;
-				if (typeof row.id === "string" && info?.writingStepIds.has(row.id)) return true;
+				if (typeof row.id === "string") {
+					const stepPaths = info?.writingStepPaths.get(row.id);
+					if (stepPaths) push(stepPaths);
+				}
 			}
-			return false;
+			return paths;
 		}
 	}
-	return info?.hasWritingStep === true;
+	if (info) push(info.allPaths);
+	return paths;
 }
 
 /**
- * Whether the user turn holding `messages[index]` made a successful state-changing call before it: a write, edit,
- * artifact or a shell command with a write or delete target whose result is not an error. A short closing line after
- * such a turn ("Done, the typo is fixed.") is a whole answer, so `finish` beside it ends the turn without asking again.
+ * What the settled user turn changed: none, concrete paths, or unknown. Reads only successful tool receipts of the
+ * turn, so even a cancelled turn preserves every file edit that settled before the cancel.
  */
-function turnWroteBefore(messages: ReadonlyArray<unknown>, index: number): boolean {
-	const writing = new Set<string>();
+export function collectTurnEffects(messages: ReadonlyArray<unknown>): TurnEndEffects {
+	const paths: string[] = [];
+	const seen = new Set<string>();
+	const addPath = (target: string): void => {
+		if (target.length === 0 || seen.has(target)) return;
+		seen.add(target);
+		paths.push(target);
+	};
+	const writing = new Map<string, string[]>();
+	const unknownMutating = new Set<string>();
+	const dispatchCalls = new Set<string>();
 	const chainCalls = new Map<string, ChainWriteInfo>();
-	for (let cursor = userTurnStartIndex(messages, index); cursor < index; cursor += 1) {
+	let unknownReason: string | null = null;
+	const start = userTurnStartIndex(messages, messages.length);
+	for (let cursor = start; cursor < messages.length; cursor += 1) {
 		const message = messages[cursor] as
 			| { role?: unknown; content?: unknown; toolCallId?: unknown; isError?: unknown; details?: unknown }
 			| null
@@ -186,22 +214,48 @@ function turnWroteBefore(messages: ReadonlyArray<unknown>, index: number): boole
 			}>) {
 				if (block?.type !== "toolCall" || typeof block.id !== "string" || typeof block.name !== "string") continue;
 				const { toolName, args } = effectiveToolCall(block.name, block.arguments);
-				if (mutationPathsForTool(toolName, args).length > 0) {
-					writing.add(block.id);
+				const targets = mutationPathsForTool(toolName, args);
+				if (targets.length > 0) {
+					writing.set(block.id, targets);
 				} else if (toolName === ToolNames.Gateway) {
 					const chainInfo = chainWriteInfoFromArgs(args);
 					if (chainInfo !== null) chainCalls.set(block.id, chainInfo);
+				} else if (toolName === ToolNames.Dispatch && args?.list !== true) {
+					dispatchCalls.add(block.id);
+				} else if (toolName === ToolNames.Bash && isMutatingToolCall(toolName, args)) {
+					unknownMutating.add(block.id);
 				}
 			}
 		} else if (message?.role === "toolResult" && message.isError !== true && typeof message.toolCallId === "string") {
-			if (writing.has(message.toolCallId)) return true;
+			const targets = writing.get(message.toolCallId);
+			if (targets !== undefined) {
+				for (const target of targets) addPath(target);
+				continue;
+			}
 			const chainInfo = chainCalls.get(message.toolCallId);
 			if (chainInfo !== undefined || (isRecord(message.details) && message.details.op === "chain")) {
-				if (chainResultWrote(message.details, chainInfo)) return true;
+				for (const target of chainResultPaths(message.details, chainInfo)) addPath(target);
+				continue;
+			}
+			if (dispatchCalls.has(message.toolCallId) && isRecord(message.details) && Array.isArray(message.details.runs)) {
+				for (const run of message.details.runs) {
+					const placement = isRecord(run) && isRecord(run.placement) ? run.placement : null;
+					if (placement?.mode === "current" && Array.isArray(placement.changedPaths)) {
+						for (const item of placement.changedPaths) if (typeof item === "string") addPath(item);
+					} else if (placement?.mode === "worktree" && placement.apply === "merge" && placement.applied === true) {
+						unknownReason ??= "merged_worktree";
+					}
+				}
+				continue;
+			}
+			if (unknownMutating.has(message.toolCallId)) {
+				unknownReason ??= "shell_mutation";
 			}
 		}
 	}
-	return false;
+	if (paths.length > 0) return { kind: "paths", paths };
+	if (unknownReason !== null) return { kind: "unknown", reason: unknownReason };
+	return { kind: "none" };
 }
 
 /** The options one tool call is invoked with, read from the running turn when the call starts. */
@@ -222,7 +276,7 @@ export function toolInvokeOptions(
 		...(callMatch?.toolCall.name === ToolNames.Finish
 			? (() => {
 					const index = messages.lastIndexOf(callMatch.message);
-					return { finishReplied: finishReplyStands(messages, index, turnWroteBefore(messages, index)) };
+					return { finishReplied: finishReplyStands(messages, index) };
 				})()
 			: {}),
 		...toolLimitOptions(deps.getSettings().safety),
