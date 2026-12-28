@@ -64,7 +64,7 @@ import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
-import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
+import { activePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import { createEngineAgent } from "../engine/agent.js";
 import type { AgentEvent, AgentMessage, ImageContent } from "../engine/types.js";
@@ -743,9 +743,8 @@ export interface CreateChatLoopDeps {
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
 	middlewareRegistrar?: Pick<MiddlewareRegistrar, "registerHook">;
 	getTaskEstablished?: () => boolean;
-	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorkers"> & Partial<Pick<DispatchContract, "detached">>;
-	/** Live job state reader for settled TurnEnd outstanding handles; absent falls back to turn tool receipts. */
-	jobOperations?: Pick<JobOperations, "list" | "status">;
+	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorkers" | "detached" | "grants">;
+	jobOperations?: Pick<JobOperations, "list">;
 	memoryCommitBridge?: MemoryInterventionRegistration | undefined;
 	interactiveGuidance?: boolean;
 	/** An ACP client that advertised interviews: the prompt offers ask_user without the TUI-only guidance. */
@@ -1155,15 +1154,17 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
 		lastTurnEnd: () => {
-			if (state.lastTurnEnd !== null) return structuredClone(state.lastTurnEnd);
-			const entries = filterEntriesToActivePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
+			// A cancelled submit waiting for worker receipts can append its sidecar after its successor's.
+			const entries = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
+			const ends = new Map<string | null, TurnEnd>();
 			for (let index = entries.length - 1; index >= 0; index -= 1) {
 				const entry = entries[index];
+				if (entry?.kind === "message" && ends.has(entry.turnId)) return structuredClone(ends.get(entry.turnId) ?? null);
 				if (entry?.kind !== "custom" || entry.customType !== "turnOutcome") continue;
 				const turnEnd = (entry.data as { turnEnd?: TurnEnd } | null | undefined)?.turnEnd;
-				if (turnEnd && typeof turnEnd === "object" && typeof turnEnd.id === "string") return structuredClone(turnEnd);
+				if (typeof turnEnd?.id === "string" && !ends.has(entry.parentTurnId)) ends.set(entry.parentTurnId, turnEnd);
 			}
-			return null;
+			return structuredClone(ends.get(null) ?? null);
 		},
 		lastTurnEndLabel() {
 			const end = this.lastTurnEnd?.() ?? null;

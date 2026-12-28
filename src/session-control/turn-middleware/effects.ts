@@ -178,12 +178,12 @@ export function createEffectAppliers(
 	};
 
 	/**
-	 * FX-38: a declared done the seal lowered, in one footer line, in place of the reminders that carried its facts. An
+	 * FX-38: show a watched doubt or a declared done the seal lowered in one footer line. An
 	 * honest partly_done or not_done claimed no more than the facts allow, so it gets no line.
 	 */
 	const announceAssessment = (effects: ReadonlyArray<MiddlewareEffect>): void => {
 		const sealed = state.turnSealedCompletion;
-		if (!sealed?.declared || sealed.claimed !== "done") return;
+		if (!sealed || (sealed.declared && sealed.claimed !== "done")) return;
 		if (sealed.assessed === "done") {
 			if (sealed.facts.includes("no_checks_declared"))
 				deps.emitFooterNotice("info", COMPLETION_FACT_NOTES.no_checks_declared, "finish.no-checks");
@@ -200,32 +200,12 @@ export function createEffectAppliers(
 		// Only the agent closes its board rows (`/tasks` shows them), so the operator learns what to ask it for.
 		const withRemedy = (fact: CompletionFact): string =>
 			fact === "open_task" ? `${noteOf(fact)} (ask the agent to mark them done or dropped)` : noteOf(fact);
-		const open = [...new Set(sealed.facts.map(withRemedy))].join("; ");
+		const open = [...new Set(sealed.facts.filter((fact) => fact !== "no_checks_declared").map(withRemedy))].join("; ");
 		deps.emitFooterNotice(
 			"warning",
-			`declared done, assessed ${sealed.assessed.replace("_", " ")}: ${open}`,
+			sealed.declared ? `declared done, assessed ${sealed.assessed.replace("_", " ")}: ${open}` : open,
 			"finish.assessed",
 		);
-	};
-
-	/** Watched turns show host-fact doubts in one footer line and end without a second reply round. */
-	const announceWatchedDoubt = (effects: ReadonlyArray<MiddlewareEffect>): void => {
-		const facts = (state.turnEndAssessment?.facts ?? state.turnSealedCompletion?.facts ?? []).filter(
-			(fact) => fact !== "no_checks_declared",
-		);
-		if (facts.length === 0) return;
-		const noteOf = (fact: CompletionFact): string => {
-			for (const effect of effects)
-				if (effect.kind === "request_continuation" && effect.fact === fact && effect.note) return effect.note;
-			for (const effect of effects)
-				if (effect.kind === "inject_reminder" && effect.fact === fact && effect.retired)
-					return retiredChecksNote(effect.retired);
-			return COMPLETION_FACT_NOTES[fact];
-		};
-		const withRemedy = (fact: CompletionFact): string =>
-			fact === "open_task" ? `${noteOf(fact)} (ask the agent to mark them done or dropped)` : noteOf(fact);
-		const open = [...new Set(facts.map(withRemedy))].join("; ");
-		deps.emitFooterNotice("warning", open, "finish.assessed");
 	};
 
 	const notifyOperator = (message: string, key: string): void => {
@@ -278,7 +258,6 @@ export function createEffectAppliers(
 		applyTurnEndReminder,
 		pairedReminderPersists,
 		announceAssessment,
-		announceWatchedDoubt,
 		notifyOperator,
 		applyRequestContinuation,
 	};

@@ -25,11 +25,6 @@ const MIDDLEWARE_ANNOTATION_SEVERITIES = ["info", "warn"] as const;
 
 export type MiddlewareAnnotationSeverity = (typeof MIDDLEWARE_ANNOTATION_SEVERITIES)[number];
 
-/**
- * A coordinator obligation still open when a turn ends (fleet design 4.3); canonical definition lives in
- * `src/core/turn-end.ts` and is re-exported above.
- */
-
 export type MiddlewareEffect =
 	/**
 	 * `source` names the subsystem a transcript callout is titled with when the

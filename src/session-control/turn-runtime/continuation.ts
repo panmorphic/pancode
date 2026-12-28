@@ -204,11 +204,11 @@ export function createContinuation(scope: AgentBuildScope) {
 				replied: state.turnReplied,
 				declared: state.turnCompletion !== null,
 				calledWork,
-				spent: state.finishRoundSpent || state.doubtReturnSpent,
+				spent: state.finishRoundSpent,
 				toolsLocked: state.synthesisToolLock || state.toolBudgetLock,
 				endedOnTerminalTool: terminal !== null,
 				finishAttached: scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish),
-				facts: state.turnEndAssessment?.facts ?? state.turnSealedCompletion?.facts ?? [],
+				facts: state.turnSealedCompletion?.facts ?? [],
 			});
 		let stalledYield = false;
 		try {
@@ -232,7 +232,6 @@ export function createContinuation(scope: AgentBuildScope) {
 			if (!finishRoundFor(state.turnCalledWork || stalledYield)) return undefined;
 			if (stopAtBoundary(false)) return { action: "end" };
 			state.finishRoundSpent = true;
-			state.doubtReturnSpent = true;
 			state.pinnedFinishInFlight = true;
 			middlewareToolChoice.apply([{ kind: "require_tool", toolName: ToolNames.Finish }]);
 			scope.requiredToolReminder = FINISH_DECLARATION_REMINDER;

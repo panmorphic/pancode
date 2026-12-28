@@ -2,12 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
+import type { CallFact, CallFactChanges } from "./call-fact.js";
 import type { CompletionDeclaration, CompletionState } from "./completion.js";
-
-/**
- * The one host-written record for how a turn ended (HOW A TURN ENDS).
- * Every field is independent: a cancelled turn can have changed files, and a completed one can still have a shell running.
- */
+import { isProsePath } from "./test-paths.js";
 
 export const COMPLETION_FACTS = [
 	"unvalidated_mutation",
@@ -34,12 +31,6 @@ export type TurnEndReply =
 	| { readonly kind: "ref"; readonly turnId: string }
 	| { readonly kind: "none"; readonly reason: string };
 
-/** What the turn changed: none, concrete paths, or unknown. */
-export type TurnEndEffects =
-	| { readonly kind: "none" }
-	| { readonly kind: "paths"; readonly paths: readonly string[] }
-	| { readonly kind: "unknown"; readonly reason?: string };
-
 /** Why a settled turn carries no author-supplied completion claim. */
 export type TurnEndNoClaimReason = "watched" | "not_given" | "unavailable" | "fixed_surface";
 
@@ -59,7 +50,6 @@ export interface TurnEndAssessment {
 export interface TurnEndRunningHandle {
 	readonly kind: "shell" | "dispatch" | "job";
 	readonly id: string;
-	readonly label?: string;
 	/** A detached run counts as waiting only when something depends on it. */
 	readonly dependedOn: boolean;
 }
@@ -75,7 +65,7 @@ export interface TurnEnd {
 	readonly id: string;
 	readonly terminal: TurnEndTerminal;
 	readonly reply: TurnEndReply;
-	readonly effects: TurnEndEffects;
+	readonly effects: CallFactChanges;
 	readonly claim: TurnEndClaim;
 	readonly assessment: TurnEndAssessment;
 	readonly outstanding: TurnEndOutstanding;
@@ -94,29 +84,45 @@ export function factsRaiseDoubt(facts: ReadonlyArray<CompletionFact>): boolean {
 	return facts.some((fact) => fact !== "no_checks_declared");
 }
 
-/** Assess a turn's author claim (if any) against host facts; never invents a claim. */
-export function assessTurnEnd(
-	claim: TurnEndClaim,
-	facts: ReadonlyArray<CompletionFact>,
-	missingOutputs: ReadonlyArray<string> = [],
-	status: TurnEndAssessment["status"] = "settled",
-): TurnEndAssessment {
-	const uniqueMissing = [...new Set(missingOutputs)];
-	const uniqueFacts = [
-		...new Set<CompletionFact>([...facts, ...(uniqueMissing.length > 0 ? ["missing_output" as const] : [])]),
-	];
-	const verdict: CompletionState | "unknown" =
-		claim.kind === "none"
-			? "unknown"
-			: claim.state === "done" && factsRaiseDoubt(uniqueFacts)
-				? "partly_done"
-				: claim.state;
-	return {
-		status,
-		facts: uniqueFacts,
-		verdict,
-		...(uniqueMissing.length > 0 ? { missingOutputs: uniqueMissing } : {}),
+/** A chain carries its combined changes, but its checks belong to the individual steps. */
+export function summarizeTurnCalls(calls: readonly CallFact[]): { effects: CallFactChanges; facts: CompletionFact[] } {
+	const paths = new Set<string>();
+	let unknown = false;
+	let revision = 0;
+	const checks = new Map<string, boolean>();
+	let stale = false;
+	const observe = (call: CallFact): void => {
+		if (call.steps) for (const step of call.steps) observe(step);
+		const after = call.revisionAfter ?? call.revision;
+		if (after > revision) {
+			stale ||= checks.size > 0;
+			checks.clear();
+			revision = after;
+		}
+		if (!call.check || call.delivery !== "ran") return;
+		// A delayed shell can report after a newer check. It cannot clear that check's result.
+		if (call.revision < revision && !(call.changes.kind !== "none" && after === revision && call.check.settled)) {
+			stale ||= call.outcome === "passed" || call.outcome === "failed";
+			return;
+		}
+		if (call.check.settled) checks.set(call.check.identity, call.outcome === "passed");
 	};
+	for (const call of calls) {
+		unknown ||= call.changes.kind === "unknown";
+		if (call.changes.kind !== "none") for (const path of call.changes.paths ?? []) paths.add(path);
+		observe(call);
+	}
+	const changed = [...paths];
+	const facts: CompletionFact[] = [];
+	if ([...checks.values()].includes(false)) facts.push("failed_check");
+	else if (checks.size === 0 && (stale || changed.some((path) => !isProsePath(path))))
+		facts.push("unvalidated_mutation");
+	const effects: CallFactChanges = unknown
+		? { kind: "unknown", ...(changed.length ? { paths: changed } : {}) }
+		: changed.length
+			? { kind: "paths", paths: changed }
+			: { kind: "none" };
+	return { effects, facts };
 }
 
 /**
@@ -128,7 +134,7 @@ export function deriveTurnEndLabel(end: TurnEnd): TurnEndLabel {
 	if (end.terminal.kind !== "completed") return "stopped";
 	if (end.outstanding.questions.length > 0 || end.outstanding.approvals.length > 0) return "asking";
 	if (end.outstanding.handles.some((handle) => handle.dependedOn)) return "waiting";
-	if (end.effects.kind === "paths" ? end.effects.paths.length > 0 : end.effects.kind === "unknown") return "delivered";
+	if (end.effects.kind !== "none" && end.effects.paths?.length) return "delivered";
 	if (end.reply.kind === "ref") return "answered";
 	return "stopped";
 }

@@ -7,7 +7,7 @@
  */
 
 import { performance } from "node:perf_hooks";
-import { finishReplyFromContent, replySegment } from "../../core/answer-segments.js";
+import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import {
@@ -18,7 +18,12 @@ import {
 } from "../../core/call-fact.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
-import { observedToolCallOrigin, telemetryContext, withToolTelemetryContext } from "../../core/telemetry/context.js";
+import {
+	findToolCallMessage,
+	observedToolCallOrigin,
+	telemetryContext,
+	withToolTelemetryContext,
+} from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
@@ -34,7 +39,7 @@ import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
 import { sanitizeLockedSynthesisMessage } from "../../engine/loop-guard-synthesis.js";
 import type { AgentEvent, AgentMessage, Usage } from "../../engine/types.js";
 import { closeAskUserInterviewOnAssistantTurn } from "../../tools/ask-user.js";
-import { completionOfToolResult, createFinishReplyStreamer, type FinishReplyStreamer } from "../../tools/finish.js";
+import { completionOfToolResult, missingFinishReply } from "../../tools/finish.js";
 import {
 	type AssistantCallTiming,
 	estimatedUsageForInterruptedTurn,
@@ -60,12 +65,7 @@ import {
 } from "../repetition-detector.js";
 import { assessToolProseLoop, runtimeNarratesToolCalls, shouldAssessToolProse } from "../tool-prose-loop.js";
 import type { CallTelemetry } from "./calls.js";
-import {
-	type AgentBuildScope,
-	type SettledToolOutcome,
-	settleTerminalToolTurn,
-	type TurnRuntimeScope,
-} from "./scope.js";
+import { type AgentBuildScope, type SettledToolOutcome, settleTerminalToolTurn } from "./scope.js";
 import type { StallWatchdog } from "./watchdog.js";
 
 function isCollectedBatchResult(toolName: string, result: unknown): boolean {
@@ -234,98 +234,29 @@ function createCallPreparation({ rt: { deps, state } }: AgentBuildScope) {
 	};
 }
 
-/**
- * Stream `finish.reply` out of `toolcall_delta` chunks as ordinary `text_delta`, and flush on `toolcall_end` when a
- * runtime (such as Copilot) delivers the argument object in one piece without deltas.
- */
-function createFinishReplyEmitter(emit: TurnRuntimeScope["deps"]["emit"]) {
-	let streamer: FinishReplyStreamer | null = null;
-	let streamIndex: number | null = null;
-	let emitted = false;
-	return {
-		reset(): void {
-			streamer = null;
-			streamIndex = null;
-			emitted = false;
-		},
-		onUpdate(assistantEvent: {
-			type: string;
-			contentIndex?: number;
-			delta?: string;
-			partial?: AgentMessage;
-			toolCall?: { name?: unknown; arguments?: unknown };
-		}): void {
-			const idx = assistantEvent.contentIndex ?? 0;
-			const block =
-				assistantEvent.partial?.role === "assistant" && Array.isArray(assistantEvent.partial.content)
-					? (assistantEvent.partial.content[idx] as { type?: unknown; name?: unknown } | undefined)
-					: undefined;
-			if (assistantEvent.type === "toolcall_start") {
-				if (block?.type === "toolCall" && block.name === ToolNames.Finish) {
-					streamIndex = idx;
-					streamer = createFinishReplyStreamer();
-					emitted = false;
-				}
-				return;
-			}
-			if (
-				assistantEvent.type === "toolcall_delta" &&
-				typeof assistantEvent.delta === "string" &&
-				assistantEvent.delta.length > 0
-			) {
-				if (streamIndex === idx || (block?.type === "toolCall" && block.name === ToolNames.Finish)) {
-					if (streamer === null) {
-						streamIndex = idx;
-						streamer = createFinishReplyStreamer();
-						emitted = false;
-					}
-					const chunk = streamer.push(assistantEvent.delta);
-					if (chunk.length > 0) {
-						emitted = true;
-						emit({ type: "text_delta", contentIndex: idx, delta: chunk, partialText: streamer.decoded });
-					}
-				}
-				return;
-			}
-			if (assistantEvent.type === "toolcall_end") {
-				const tc = assistantEvent.toolCall;
-				if (tc && typeof tc.name === "string" && effectiveToolCall(tc.name, tc.arguments).toolName === ToolNames.Finish) {
-					const argsReply = effectiveToolCall(tc.name, tc.arguments).args?.reply;
-					if (typeof argsReply === "string" && argsReply.trim().length > 0) {
-						if (!emitted) {
-							emit({ type: "text_delta", contentIndex: idx, delta: argsReply, partialText: argsReply });
-						} else if (
-							streamer !== null &&
-							argsReply.startsWith(streamer.decoded) &&
-							argsReply.length > streamer.decoded.length
-						) {
-							emit({
-								type: "text_delta",
-								contentIndex: idx,
-								delta: argsReply.slice(streamer.decoded.length),
-								partialText: argsReply,
-							});
-						}
-					}
-					this.reset();
-				}
-			}
-		},
-	};
-}
-
-/** Stamp a refused `finish` call on its assistant message so downstream readers ignore its rejected reply. */
-function markRefusedFinishMessage(messages: ReadonlyArray<AgentMessage>, toolCallId: string): void {
-	for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
-		const candidate = messages[idx];
-		if (
-			candidate?.role === "assistant" &&
-			Array.isArray(candidate.content) &&
-			candidate.content.some((block) => block?.type === "toolCall" && block.id === toolCallId)
-		) {
-			(candidate as { pancodeFinishRefused?: boolean }).pancodeFinishRefused = true;
-			return;
+/** The reply and claim stand only once the whole closing batch, including any tasks, has succeeded. */
+function settleFinish(
+	scope: AgentBuildScope,
+	event: Extract<AgentEvent, { type: "tool_execution_end" }>,
+	args: unknown,
+) {
+	const { state, bareFinishRefusals, steeredTurns } = scope.rt;
+	const call = effectiveToolCall(event.toolName, args);
+	if (call.toolName !== ToolNames.Finish) return;
+	if (event.isError) {
+		const match = findToolCallMessage(state.runEvidence.attempt(), event.toolCallId);
+		if (match) Object.assign(match.message, { pancodeFinishRefused: true });
+		const active = state.activeUserTurnId;
+		if (active && missingFinishReply(event.result)) {
+			const turn = steeredTurns.get(active) ?? scope.runTurnId ?? active;
+			bareFinishRefusals.set(turn, (bareFinishRefusals.get(turn) ?? 0) + 1);
 		}
+		return;
+	}
+	const completion = completionOfToolResult(event.toolName, event.result);
+	if (completion !== null) {
+		state.turnCompletion = completion;
+		state.turnReplied = true;
 	}
 }
 
@@ -339,7 +270,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 	const repetitionCheck = { text: 0, thinking: 0 };
 	let text = streamedBlocks("text");
 	let thinkingText = streamedBlocks("thinking");
-	const finishReply = createFinishReplyEmitter(deps.emit);
+	let streamedReply = "";
 	const callPreparation = createCallPreparation(scope);
 	const onAgentEvent = async (event: AgentEvent): Promise<void> => {
 		if (event.type === "agent_start") {
@@ -418,6 +349,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			const startedArgs = scope.rt.startedCallArgs.get(event.toolCallId);
 			scope.rt.startedCallArgs.delete(event.toolCallId);
 			fact = admission?.fact ?? settlePreExecutionToolCall(scope, event, startedArgs, notRun, admission);
+			settleFinish(scope, event, startedArgs);
 			if (callLabel !== undefined && !notRun && !event.isError) state.turnCallsDone.push(callLabel);
 			if (
 				(!event.isError && isCollectedBatchResult(event.toolName, event.result)) ||
@@ -465,7 +397,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			});
 			// CLI-P49: a plain assistant reply marks the turn replied here; a `finish` call's reply is accepted only once
 			// `tool_execution_end` confirms `finish` succeeded (not refused beside a failed `tasks` sibling).
-			if (replySegment(event.message) !== null && finishReplyFromContent(event.message.content) === null) {
+			if (!hasStructuredToolCall(event.message) && replySegment(event.message) !== null) {
 				state.turnReplied = true;
 			}
 		}
@@ -608,18 +540,6 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			);
 			return;
 		}
-		if (
-			enrichedEvent.type === "tool_execution_end" &&
-			enrichedEvent.isError &&
-			effectiveToolCall(
-				enrichedEvent.toolName,
-				undefined,
-				isRecord(enrichedEvent.result) ? enrichedEvent.result.details : undefined,
-			).toolName === ToolNames.Finish
-		) {
-			markRefusedFinishMessage(scope.localRuntime.agent.state.messages, enrichedEvent.toolCallId);
-			markRefusedFinishMessage(state.runEvidence.attempt(), enrichedEvent.toolCallId);
-		}
 		try {
 			// Recorded first, so the transcript keeps the ledger's tree of the result. A failed write still shows the call.
 			if (enrichedEvent.type === "tool_execution_end")
@@ -631,7 +551,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			callPreparation.messageStarted();
 			text = streamedBlocks("text");
 			thinkingText = streamedBlocks("thinking");
-			finishReply.reset();
+			streamedReply = "";
 			repetitionCheck.text = 0;
 			repetitionCheck.thinking = 0;
 			state.toolProseAssessedChars = 0;
@@ -642,6 +562,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 				contentIndex?: number;
 				delta?: string;
 				partial?: AgentMessage;
+				toolCall?: { name: string; arguments: Record<string, unknown> };
 			};
 			const isTextDelta = assistantEvent.type === "text_delta";
 			const isThinkingDelta = assistantEvent.type === "thinking_delta";
@@ -719,7 +640,23 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 					partialThinking: extractedDelta ?? "",
 				});
 			}
-			finishReply.onUpdate(assistantEvent as Parameters<typeof finishReply.onUpdate>[0]);
+			// The provider already incrementally decodes the arguments. Some routes only supply the final block.
+			if (assistantEvent.type === "toolcall_delta" || assistantEvent.type === "toolcall_end") {
+				const contentIndex = assistantEvent.contentIndex ?? 0;
+				const partial = assistantEvent.partial;
+				const block = partial?.role === "assistant" ? partial.content[contentIndex] : undefined;
+				const call = assistantEvent.toolCall ?? (block?.type === "toolCall" ? block : undefined);
+				const reply = call?.name === ToolNames.Finish ? call.arguments?.reply : undefined;
+				if (
+					typeof reply === "string" &&
+					reply.length > streamedReply.length &&
+					reply.startsWith(streamedReply) &&
+					scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish)
+				) {
+					deps.emit({ type: "text_delta", contentIndex, delta: reply.slice(streamedReply.length), partialText: reply });
+					streamedReply = reply;
+				}
+			}
 		}
 		if (enrichedEvent.type === "message_end") {
 			persistence.appendQueuedUserTurn(enrichedEvent.message);
@@ -792,23 +729,6 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			persistence.appendToolCallTurn(enrichedEvent);
 		}
 		if (enrichedEvent.type === "tool_execution_end") {
-			const resultDetails =
-				isRecord(enrichedEvent.result) && isRecord(enrichedEvent.result.details) ? enrichedEvent.result.details : null;
-			const isFinish =
-				effectiveToolCall(enrichedEvent.toolName, undefined, resultDetails ?? undefined).toolName === ToolNames.Finish;
-			const completion = enrichedEvent.isError
-				? null
-				: completionOfToolResult(enrichedEvent.toolName, enrichedEvent.result);
-			const refusalKind = isRecord(resultDetails?.refusal) ? resultDetails.refusal.kind : resultDetails?.refusal;
-			if (isFinish && enrichedEvent.isError && refusalKind === "missing_reply") {
-				const active = state.activeUserTurnId;
-				// Keyed like turnCalls (bt-26 N2h): a bare finish after a steer counts under the user turn the run started under.
-				const bareTurn = active && (scope.rt.steeredTurns.get(active) ?? scope.runTurnId ?? active);
-				if (bareTurn) scope.rt.bareFinishRefusals.set(bareTurn, (scope.rt.bareFinishRefusals.get(bareTurn) ?? 0) + 1);
-			} else if (completion !== null) {
-				state.turnCompletion = completion;
-				if (typeof resultDetails?.reply === "string" && resultDetails.reply.trim().length > 0) state.turnReplied = true;
-			}
 			scope.pendingTerminalToolResult =
 				(enrichedEvent.result as { terminate?: boolean } | undefined)?.terminate === true
 					? { toolCallId: enrichedEvent.toolCallId, toolName: enrichedEvent.toolName }

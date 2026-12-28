@@ -60,27 +60,27 @@ interface MessageReading {
 	text: string;
 }
 
-/**
- * When an assistant content array closes with one `finish` call (alone or beside `tasks` only), returns its trimmed-end
- * `reply` argument when non-empty; null otherwise.
- */
-export function finishReplyFromContent(content: unknown): string | null {
-	if (!Array.isArray(content)) return null;
-	let finishCount = 0;
-	let finishReply: string | null = null;
-	for (const block of content as unknown[]) {
-		const entry = block as { type?: unknown; name?: unknown; arguments?: unknown } | null;
-		if (entry?.type !== "toolCall" || typeof entry.name !== "string") continue;
-		const effective = effectiveToolCall(entry.name, entry.arguments);
-		if (effective.toolName === ToolNames.Finish) {
-			finishCount += 1;
-			const reply = effective.args?.reply;
-			if (typeof reply === "string" && reply.trim().length > 0) finishReply = reply.trimEnd();
-		} else if (effective.toolName !== ToolNames.Tasks) {
-			return null;
-		}
+/** A response can close with exactly one finish, optionally alongside tasks. */
+export function closingFinishCall<T extends { type: string; name?: string; arguments?: unknown }>(
+	content: readonly T[],
+): T | null {
+	let finish: T | null = null;
+	for (const block of content) {
+		if (block?.type !== "toolCall") continue;
+		if (typeof block.name !== "string") return null;
+		const { toolName } = effectiveToolCall(block.name, block.arguments);
+		if (toolName === ToolNames.Tasks) continue;
+		if (toolName !== ToolNames.Finish || finish !== null) return null;
+		finish = block;
 	}
-	return finishCount === 1 ? finishReply : null;
+	return finish;
+}
+
+export function finishReplyFromContent(content: unknown): string | null {
+	const finish = Array.isArray(content) ? closingFinishCall(content) : null;
+	if (!finish?.name) return null;
+	const reply = effectiveToolCall(finish.name, finish.arguments).args?.reply;
+	return typeof reply === "string" && reply.trim() ? reply.trimEnd() : null;
 }
 
 function readAssistantMessage(message: unknown): MessageReading | null {
@@ -93,34 +93,17 @@ function readAssistantMessage(message: unknown): MessageReading | null {
 	} | null;
 	if (record?.role !== "assistant" || !Array.isArray(record.content)) return null;
 	const failed = record.stopReason === "error" || record.stopReason === "aborted";
-	const finishRefused = record.pancodeFinishRefused === true;
+	const finishReply =
+		!failed && record.stopReason !== "length" && record.pancodeFinishRefused !== true
+			? finishReplyFromContent(record.content)
+			: null;
+	if (finishReply !== null) return { failed, reply: finishReply, wrote: true, text: finishReply };
 	let raw = "";
 	let called = false;
-	let hasFinish = false;
-	let finishCount = 0;
-	let hasNonTasksSibling = false;
 	for (const block of record.content as unknown[]) {
-		const entry = block as { type?: unknown; text?: unknown; name?: unknown; arguments?: unknown } | null;
-		if (entry?.type === "toolCall" && typeof entry.name === "string") {
-			const effective = effectiveToolCall(entry.name, entry.arguments);
-			if (effective.toolName === ToolNames.Finish) {
-				hasFinish = true;
-				finishCount += 1;
-			} else {
-				called = true;
-				if (effective.toolName !== ToolNames.Tasks) hasNonTasksSibling = true;
-			}
-		}
+		const entry = block as { type?: unknown; text?: unknown } | null;
+		if (entry?.type === "toolCall") called = true;
 		if (entry?.type === "text" && typeof entry.text === "string") raw += entry.text;
-	}
-	const finishReply = !finishRefused && !failed ? finishReplyFromContent(record.content) : null;
-	if (finishReply !== null) {
-		return { failed: false, reply: finishReply, wrote: true, text: finishReply };
-	}
-	if (hasFinish && finishCount === 1 && !hasNonTasksSibling) {
-		// A refused or reply-less finish call (such as a pinned declaration round with reply="") never doubles or
-		// fabricates a reply from stray text outside finish.
-		return { failed, reply: null, wrote: raw.trimEnd().length > 0, text: raw.trimEnd() };
 	}
 	raw = raw.trimEnd();
 	const written = Array.isArray(record.pancodeWrittenCalls) ? (record.pancodeWrittenCalls as unknown[]) : [];
@@ -137,7 +120,7 @@ function readAssistantMessage(message: unknown): MessageReading | null {
 
 /**
  * The reply one assistant message adds to the answer, or null when it adds none: a failed message, one that made a
- * tool call other than `finish` (the reply rides beside `finish`), one with no text, text that is only a written-out
+ * work call without a closing `finish`, one with no text, text that is only a written-out
  * call, or prose that only announces its written-out calls.
  */
 export function replySegment(message: unknown): string | null {
@@ -182,14 +165,15 @@ export function userTurnStartIndex(messages: ReadonlyArray<unknown>, beforeIndex
 	return 0;
 }
 
-/** Whether an earlier assistant message in the same user turn already settled a reply segment. */
-export function finishReplyStands(messages: ReadonlyArray<unknown>, index: number): boolean {
-	if (index < 0 || index >= messages.length) return false;
-	const turnStart = userTurnStartIndex(messages, index);
-	for (let cursor = index - 1; cursor >= turnStart; cursor -= 1) {
-		if (replySegment(messages[cursor]) !== null) return true;
+/** A declaration-only round leaves the preceding reply standing, but never crosses the operator's prompt. */
+export function lastTurnReply(messages: readonly unknown[], before = messages.length) {
+	const start = userTurnStartIndex(messages, before);
+	for (let cursor = before - 1; cursor >= start; cursor--) {
+		const message = messages[cursor];
+		const text = replySegment(message);
+		if (text !== null) return { message, text };
 	}
-	return false;
+	return null;
 }
 
 /** Two replies that differ only in case or in the marks around them: a model asked about a short answer may correct it. */

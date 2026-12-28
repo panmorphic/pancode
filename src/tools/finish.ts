@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
+import { closingFinishCall } from "../core/answer-segments.js";
 import {
 	COMPLETION_LIMITATION_REASONS,
 	COMPLETION_STATES,
@@ -68,17 +69,24 @@ export function completionOfToolResult(toolName: string, result: unknown): Compl
 	return parseCompletion(details?.completion);
 }
 
+/** Other refusals, including the repeat guard, do not count as requests for a missing reply. */
+export function missingFinishReply(result: unknown): boolean {
+	const refusal = isRecord(result) && isRecord(result.details) ? result.details.refusal : undefined;
+	return isRecord(refusal) && refusal.kind === "missing_reply";
+}
+
 /** A settled closing `finish` tool result, or null when the turn did not close on one. */
-export function closingCompletion(last: unknown, _previous?: unknown): CompletionDeclaration | null {
+export function closingCompletion(last: unknown, previous: unknown): CompletionDeclaration | null {
+	if (!isRecord(last) || last.role !== "toolResult" || last.isError === true || last.toolName !== ToolNames.Finish)
+		return null;
 	if (
-		!isRecord(last) ||
-		last.role !== "toolResult" ||
-		last.toolName !== ToolNames.Finish ||
-		last.isError === true ||
-		!isRecord(last.details)
+		isRecord(previous) &&
+		previous.role === "toolResult" &&
+		previous.toolName === ToolNames.Tasks &&
+		previous.isError === true
 	)
 		return null;
-	return parseCompletion(last.details.completion);
+	return completionOfToolResult(last.toolName, last);
 }
 
 /**
@@ -90,22 +98,10 @@ export function finishSiblingRefusal(
 	assistantMessage: { content: ReadonlyArray<{ type: string; name?: string; arguments?: unknown }> },
 ): { block: true; reason: string } | undefined {
 	if (effectiveToolCall(toolCall.name, toolCall.arguments).toolName !== ToolNames.Finish) return undefined;
-	const calls = assistantMessage.content.filter((block) => block.type === "toolCall");
-	if (calls.length <= 1) return undefined;
-	let finishCount = 0;
-	let hasDisallowedSibling = false;
-	for (const block of calls) {
-		const name = typeof block.name === "string" ? effectiveToolCall(block.name, block.arguments).toolName : "";
-		if (name === ToolNames.Finish) finishCount += 1;
-		else if (name !== ToolNames.Tasks) hasDisallowedSibling = true;
-	}
-	if (finishCount === 1 && !hasDisallowedSibling) return undefined;
+	if (closingFinishCall(assistantMessage.content)) return undefined;
 	return {
 		block: true,
-		reason:
-			finishCount > 1
-				? "Call finish at most once in a response."
-				: "finish may share its response only with tasks. The other calls ran; use their results, then call finish.",
+		reason: "Call finish once, sharing its response only with tasks. Use the other calls' results, then call finish.",
 	};
 }
 
@@ -164,159 +160,6 @@ export function finishRoundDue(turn: {
 		turn.finishAttached &&
 		factsRaiseDoubt(turn.facts)
 	);
-}
-
-/**
- * Incremental JSON string-field extractor for streaming `finish.reply` out of `toolcall_delta` chunks as ordinary text.
- * Never blocks when a runtime delivers the whole argument object at `toolcall_end` without deltas.
- */
-export interface FinishReplyStreamer {
-	push(delta: string): string;
-	readonly decoded: string;
-}
-
-export function createFinishReplyStreamer(): FinishReplyStreamer {
-	let depth = 0;
-	let inString = false;
-	let escaped = false;
-	let unicodeLeft = 0;
-	let unicodeBuf = "";
-	let currentString = "";
-	let expectColon = false;
-	let expectReplyValue = false;
-	let capturingReply = false;
-	let replyDone = false;
-	let matchedKey = false;
-	let decoded = "";
-
-	const append = (ch: string): string => {
-		decoded += ch;
-		return ch;
-	};
-
-	return {
-		get decoded() {
-			return decoded;
-		},
-		push(delta: string): string {
-			let emitted = "";
-			for (let i = 0; i < delta.length; i += 1) {
-				const ch = delta[i] ?? "";
-				if (capturingReply) {
-					if (unicodeLeft > 0) {
-						unicodeBuf += ch;
-						unicodeLeft -= 1;
-						if (unicodeLeft === 0) {
-							const code = Number.parseInt(unicodeBuf, 16);
-							if (Number.isFinite(code)) emitted += append(String.fromCharCode(code));
-							unicodeBuf = "";
-						}
-						continue;
-					}
-					if (escaped) {
-						escaped = false;
-						if (ch === "u") {
-							unicodeLeft = 4;
-							unicodeBuf = "";
-						} else {
-							const escapeMap: Record<string, string> = {
-								'"': '"',
-								"\\": "\\",
-								"/": "/",
-								b: "\b",
-								f: "\f",
-								n: "\n",
-								r: "\r",
-								t: "\t",
-							};
-							emitted += append(escapeMap[ch] ?? ch);
-						}
-						continue;
-					}
-					if (ch === "\\") {
-						escaped = true;
-						continue;
-					}
-					if (ch === '"') {
-						capturingReply = false;
-						replyDone = true;
-						inString = false;
-						continue;
-					}
-					emitted += append(ch);
-					continue;
-				}
-				if (inString) {
-					if (escaped) {
-						escaped = false;
-						currentString += ch;
-						continue;
-					}
-					if (ch === "\\") {
-						escaped = true;
-						continue;
-					}
-					if (ch === '"') {
-						inString = false;
-						if (depth === 1 && !expectColon && !expectReplyValue) {
-							matchedKey = currentString === "reply";
-							expectColon = true;
-						}
-						currentString = "";
-						continue;
-					}
-					currentString += ch;
-					continue;
-				}
-				if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") continue;
-				if (ch === "{") {
-					depth += 1;
-					expectColon = false;
-					expectReplyValue = false;
-					continue;
-				}
-				if (ch === "}") {
-					depth = Math.max(0, depth - 1);
-					expectColon = false;
-					expectReplyValue = false;
-					continue;
-				}
-				if (ch === "[") {
-					depth += 1;
-					expectReplyValue = false;
-					continue;
-				}
-				if (ch === "]") {
-					depth = Math.max(0, depth - 1);
-					continue;
-				}
-				if (ch === ":" && depth === 1 && expectColon) {
-					expectColon = false;
-					expectReplyValue = matchedKey && !replyDone;
-					matchedKey = false;
-					continue;
-				}
-				if (ch === ",") {
-					expectColon = false;
-					expectReplyValue = false;
-					continue;
-				}
-				if (ch === '"') {
-					if (depth === 1 && expectReplyValue) {
-						expectReplyValue = false;
-						capturingReply = true;
-						inString = true;
-						continue;
-					}
-					inString = true;
-					currentString = "";
-					continue;
-				}
-				if (depth === 1 && expectReplyValue) expectReplyValue = false;
-			}
-			return emitted;
-		},
-	};
 }
 
 /** A model that writes the reason as prose still declares; the prose stays in `what`. */
