@@ -70,16 +70,26 @@ function recordedToolName(payload: Record<string, unknown>): string | null {
 }
 
 /**
- * The write-root request in a run's tool-call feed, merged across calls, or
- * null. Only a `limitation` call whose result was not an error counts, the
- * same rule the finish contract applies to limitation receipts. Expands
- * `gateway(op="chain")` children and unwraps `gateway(op="call")` envelopes.
+ * Extract normalized limitation records from a succeeded `tasks` tool result's `details.limitations` when present.
+ */
+function limitationsFromResultDetails(payload: Record<string, unknown>): Array<Record<string, unknown>> | null {
+	const result = isRecord(payload.result) ? payload.result : null;
+	const details = result !== null && isRecord(result.details) ? result.details : null;
+	if (!Array.isArray(details?.limitations)) return null;
+	return details.limitations.filter((item): item is Record<string, unknown> => isRecord(item));
+}
+
+/**
+ * Every succeeded `tasks` `op="limit"` entry in a run's tool-call feed, in call and op order. Only a `tasks` call whose
+ * result was not an error counts, the same rule the finish contract applies to limitation receipts. Expands
+ * `gateway(op="chain")` children, unwraps `gateway(op="call")` envelopes, and reads every `limit` op inside a multi-op
+ * `tasks` call.
  */
 export function succeededLimitationArgs(
 	entries: ReadonlyArray<unknown>,
 	accept?: (args: Record<string, unknown>) => boolean,
 ): Array<Record<string, unknown>> {
-	const calls = new Map<string, Record<string, unknown>>();
+	const calls = new Map<string, Array<Record<string, unknown>>>();
 	const succeeded: Array<Record<string, unknown>> = [];
 	for (const entry of expandChainMessages(entries)) {
 		if (!isRecord(entry) || entry.kind !== "message" || !isRecord(entry.payload)) continue;
@@ -90,17 +100,22 @@ export function succeededLimitationArgs(
 			const recorded = recordedToolName(payload);
 			if (recorded === null) continue;
 			const call = effectiveToolCall(recorded, payload.args ?? payload.arguments ?? payload.input);
-			if (call.toolName !== ToolNames.Limitation) continue;
-			const args = isRecord(call.args) ? call.args : {};
-			if (accept !== undefined && !accept(args)) continue;
-			calls.set(toolCallId, args);
+			if (call.toolName !== ToolNames.Tasks) continue;
+			const ops = Array.isArray(call.args?.ops) ? call.args.ops : [];
+			const limits = ops.filter((item): item is Record<string, unknown> => isRecord(item) && item.op === "limit");
+			if (limits.length === 0) continue;
+			calls.set(toolCallId, limits);
 			continue;
 		}
 		if (entry.role !== "tool_result" || isFailedToolResult(payload)) continue;
-		const args = calls.get(toolCallId);
-		if (args === undefined) continue;
+		const limits = calls.get(toolCallId);
+		if (limits === undefined) continue;
 		calls.delete(toolCallId);
-		succeeded.push(args);
+		const normalized = limitationsFromResultDetails(payload);
+		const records = normalized !== null && normalized.length > 0 ? normalized : limits;
+		for (const item of records) {
+			if (accept === undefined || accept(item)) succeeded.push(item);
+		}
 	}
 	return succeeded;
 }

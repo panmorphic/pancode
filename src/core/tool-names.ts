@@ -40,7 +40,6 @@ export const ToolNames = {
 	Ledger: "ledger",
 	Terminal: "terminal",
 	Agents: "agents",
-	Limitation: "limitation",
 	Finish: "finish",
 	Decide: "decide",
 	Consult: "consult",

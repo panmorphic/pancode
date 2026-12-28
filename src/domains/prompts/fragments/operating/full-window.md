@@ -27,4 +27,4 @@ description: Orientation, native tool, parallel dispatch and verification guidan
 - {verify} After an edit, run `verify` with the check that covers it: a declared id under Project, or a package
   script such as typecheck, test or lint. A call without a check only lists checks and is not a run. Report each
   check you ran with its result; one with no id here or that cannot run here was not run, so never call it
-  passed. {limitation} Record such a check with `limitation`.
+  passed. {tasks} Record such a check with `tasks` (`op="limit"`).

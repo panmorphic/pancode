@@ -88,7 +88,7 @@ type DecisionDetail = "status" | "facts" | "pane";
 /** Who chose a decision, in the words a person reads. */
 function decisionSource(decision: DecisionRecord): string {
 	if (decision.operator_choice === true) return "you, as your own choice";
-	if (decision.source === "agent") return "Panos";
+	if (decision.source === "agent") return decision.open === true ? "Panos (open, unconfirmed)" : "Panos";
 	if (decision.source === "operator-message") return "you, in your message";
 	return "you";
 }
@@ -142,7 +142,13 @@ function decisionLines(
 ): string[] {
 	const theme = pancodeTheme();
 	const cursor = selectionMark(selected);
-	const status = decision.status === "active" ? theme.fg("success", GLYPH.ok) : theme.fg("annotation", GLYPH.cancelled);
+	const isOpen = decision.status === "active" && decision.open === true;
+	const status =
+		decision.status === "active"
+			? isOpen
+				? theme.fg("warning", GLYPH.warn)
+				: theme.fg("success", GLYPH.ok)
+			: theme.fg("annotation", GLYPH.cancelled);
 	const labelText = escapeTerminalControls(decision.label ?? decision.key);
 	const label = selected
 		? selectionLabel(true, labelText)
@@ -151,7 +157,8 @@ function decisionLines(
 			: theme.fg("menuDescription", labelText);
 	const valueText = escapeTerminalControls(decision.value);
 	const value = decision.status === "superseded" ? theme.fg("annotation", valueText) : valueText;
-	const lines = [fitRow(`${cursor} ${status} ${label}${theme.fg("annotation", ":")} ${value}`, width)];
+	const openBadge = isOpen ? ` ${theme.fg("warning", "[open]")}` : "";
+	const lines = [fitRow(`${cursor} ${status} ${label}${theme.fg("annotation", ":")} ${value}${openBadge}`, width)];
 	// The indent belongs to the container, so these facts lay out inside what
 	// is left of the row, never cut at a column the row never had.
 	const indent = "    ";
@@ -164,6 +171,7 @@ function decisionLines(
 		if (decision.source_question)
 			facts.push({ label: "question", value: escapeTerminalControls(decision.source_question) });
 		facts.push({ label: "answer", value: valueText });
+		if (isOpen) facts.push({ label: "status", value: "open — unconfirmed by operator" });
 		// PanCode's own choices, an absent operator's question included (#421), say why.
 		if (decision.source === "agent" && decision.rationale)
 			facts.push({ label: "chosen by PanCode", value: escapeTerminalControls(decision.rationale) });

@@ -4,7 +4,7 @@ name: Implementer
 description: Make the smallest change that satisfies a bounded assignment, then check the resulting behavior. Not an issue manager or release agent.
 tools:
   required: [read, {anyOf: [edit, write]}]
-  optional: [grep, bash, verify, limitation, ledger]
+  optional: [grep, bash, verify, tasks, ledger]
 skills: []
 audience: shadow
 category: implement

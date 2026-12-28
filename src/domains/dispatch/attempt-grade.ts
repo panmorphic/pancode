@@ -484,22 +484,11 @@ export async function gradeAttemptResult(
 	// assessment of a run that changed nothing carries no evidence, and an empty list is not "none recorded".
 	// A "remove" request carried out in full by the host is no longer an open limitation; refused paths stay recorded.
 	const openLimitationCalls = recordedLimitationsFromEntries(finishContractEntries, hostRemovals);
-	const nonRemoveLimitationCount = (toolStats.get(ToolNames.Limitation)?.ok ?? 0) - (hostRemovals?.callCount ?? 0);
-	const recordedLimitations =
-		openLimitationCalls.length > 0
-			? openLimitationCalls.map((item) =>
-					item.reason === REMOVE_LIMITATION_REASON
-						? item.scope
-						: `limitation recorded: ${item.scope} (reason=${item.reason})`,
-				)
-			: nonRemoveLimitationCount > 0
-				? ["a limitation was recorded"]
-				: [];
-	// The typed reason beside each entry, so grading never parses the text above; an untyped fallback reads "unknown".
-	const recordedLimitationReasons =
-		openLimitationCalls.length > 0
-			? openLimitationCalls.map((item) => item.reason)
-			: recordedLimitations.map(() => "unknown");
+	const recordedLimitations = openLimitationCalls.map((item) =>
+		item.reason === REMOVE_LIMITATION_REASON ? item.scope : `limitation recorded: ${item.scope} (reason=${item.reason})`,
+	);
+	// The typed reason beside each entry, so grading never parses the text above.
+	const recordedLimitationReasons = openLimitationCalls.map((item) => item.reason);
 	const report = builderReportFinish(appliedResultContract, finalText);
 	const rawCompletion = report?.completion ?? null;
 	const completion =

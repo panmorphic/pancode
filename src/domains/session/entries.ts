@@ -648,6 +648,8 @@ export interface DecisionRecord {
 	alternatives?: string[];
 	/** Why `value` won over `alternatives`. Only agent decisions carry this. */
 	rationale?: string;
+	/** Panos took this choice without the operator's confirmation; only a later operator ruling on the same key ends it. */
+	open?: true;
 	/**
 	 * The operator answered an `ask_user` question marked `operator_only`
 	 * themselves. Only the ask_user harness sets it, from a live answer; `decide`,
@@ -1002,6 +1004,7 @@ export function isDecisionRecord(value: unknown): value is DecisionRecord {
 	if ((value.source === "operator-message") !== isString(value.quote)) return false;
 	if (value.alternatives !== undefined && !isStringArray(value.alternatives)) return false;
 	if (!isOptionalString(value.rationale)) return false;
+	if (value.open !== undefined && (value.open !== true || value.source !== "agent")) return false;
 	if (value.operator_choice !== undefined && (value.operator_choice !== true || value.source === "agent")) return false;
 	if (value.scripted !== undefined && (!isScriptedSource(value.scripted) || value.source === "agent")) return false;
 	if (!isOptionalString(value.revisedAt) || !isOptionalString(value.correction)) return false;

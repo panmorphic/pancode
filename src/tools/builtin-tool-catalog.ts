@@ -347,17 +347,26 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 	},
 	// ORCHESTRATE: agent-class, receipts as evidence.
 	[ToolNames.Tasks]: {
-		objective: "Declare and track the session task board with completion claims and separate validation evidence.",
+		objective: "Declare and track the session task board and record needed checks that could not run (op=limit).",
 		discoveryHint:
-			"3+ authorized steps or any dispatch: start a step; mark done when checked, one per response. Add or drop steps.",
+			"3+ authorized steps or any dispatch: ops=[...] batches board ops and op=limit; done starts the next pending row. Add or drop steps.",
 		examples: [
-			{ goal: "Inspect the existing session task board without changing it", args: { action: "list" }, startup: true },
 			{
-				goal: "Plan authorized work before edits when no board exists",
+				goal: "Inspect the existing session task board without changing it",
+				args: { ops: [{ op: "list" }] },
+				startup: true,
+			},
+			{
+				goal: "Plan authorized work and start the first step before edits",
 				args: {
-					action: "plan",
-					title: "Fix retries",
-					tasks: ["Reproduce the timeout", "Test the fix", "Check the CLI example"],
+					ops: [
+						{
+							op: "plan",
+							title: "Fix retries",
+							tasks: ["Reproduce the timeout", "Test the fix", "Check the CLI example"],
+						},
+						{ op: "start", id: "t1" },
+					],
 				},
 			},
 		],
@@ -367,14 +376,15 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		resultSizePolicy: {
 			kind: "exact",
 			maxBytes: 8_192,
-			followUpHint: 'Use the advertised tasks route with action="list" to re-read the board.',
+			followUpHint: 'Use the advertised tasks route with ops=[{op:"list"}] to re-read the board.',
 		},
 		promptHint:
+			"Pass ops=[...] applied in order, all or nothing: plan, add, start, done, block, drop, pick, list, limit. " +
 			"For an operator handoff, pick the intended uN before work, no others; CLI hand alone does not pick it. " +
 			"Report its linked tN completed and uN done only after confirming both states and the same session/board link in the returned board. " +
-			"For 3+ authorized steps or any dispatch, plan before work if no board exists. Start one checkable row; " +
-			"mark it done as soon as you check the result, at most one done per response. Name failed or unrun checks; only receipts prove checks. " +
-			"Read the returned board; add missing steps, drop moot ones. Use list when state is missing or stale. " +
+			"For 3+ authorized steps or any dispatch, plan before work if no board exists. Start checkable rows; " +
+			"mark done as soon as you check the result (done starts the next pending row unless the call starts another). Name failed or unrun checks; only receipts prove checks. " +
+			"Record an unavailable check with op=limit (scope, reason, paths?). Read the returned board; add missing steps, drop moot ones. " +
 			"Plans/reminders grant no scope: block proposal-only implementation pending explicit operator go-ahead, or drop it. " +
 			"Skill-install choices do not authorize implementation.",
 	},
@@ -524,15 +534,6 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		},
 		promptHint:
 			'To open PanCode or Panos in a folder, call terminal(action="open", kind="panos", cwd=<folder>) and pass task only when one was given; it arrives as mail, never as typed keys. Use terminal, never bash, for PanCode window tabs and panes.',
-	},
-	[ToolNames.Limitation]: {
-		objective: "Record a needed check that could not run here, and why.",
-		uiLabel: "Limitation",
-		resultSizePolicy: {
-			kind: "exact",
-			maxBytes: 4_096,
-			followUpHint: "Call limitation again with a narrower scope if the first call was rejected.",
-		},
 	},
 	[ToolNames.Finish]: {
 		objective:
