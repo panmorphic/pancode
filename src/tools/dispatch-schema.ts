@@ -101,7 +101,8 @@ export function coordinatorDispatchParameters() {
 		// The last clause is the only cue that those modes exist at all.
 		mode: Type.Optional(
 			Type.String({
-				description: "parallel|sequential|pipeline; compete/council/review/select/envelope/team: describe dispatch.",
+				description:
+					"parallel|sequential|pipeline; compete/council/review/select/envelope/team: gateway op=describe, then op=call dispatch.",
 			}),
 		),
 		// false is accepted as omitted: a model told "expected true" spent a round on it (bt-23).
@@ -272,6 +273,10 @@ function offSchemaFields(): { call: ReadonlyMap<string, TSchema>; task: Readonly
 	};
 	return offSchema;
 }
+
+/** Whether a call uses a field the attached form leaves out: a server that builds calls from a grammar can send it only through the gateway. */
+export const usesOffSchemaFields = (args: Record<string, unknown>): boolean =>
+	Object.keys(args).some((key) => offSchemaFields().call.has(key));
 
 /** Decode each off-schema string whose field refuses a string and whose JSON is that field's valid value; any other stays for canonical refusal. */
 function decodeOffSchema(args: Record<string, unknown>, fields: ReadonlyMap<string, TSchema>): Record<string, unknown> {
