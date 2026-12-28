@@ -338,7 +338,8 @@ function withCwd(call: ClassifierCall, cwd: string | undefined): ClassifierCall 
  */
 function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerConfined: boolean): boolean {
 	// Only listing surfaces is read-only; opening a peer Panos or mutating tabs escapes a read-only run.
-	if (call.tool === ToolNames.Terminal && call.args?.action !== "list") return false;
+	if ((call.tool === ToolNames.Terminal && call.args?.action !== "list") || call.tool === ToolNames.Arrange)
+		return false;
 	const actionClass = decision.classification.actionClass;
 	if (actionClass === "read") return true;
 	if (actionClass === "git_destructive") return false;

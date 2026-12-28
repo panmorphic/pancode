@@ -17,7 +17,10 @@ import type { ArrangeOp } from "./terminal-arrange.js";
 import { TERMINAL_OWNED_CAP, type TerminalSnapshot } from "./terminal-registry.js";
 import { changedRows, formatChangedLines, formatLayoutTree, namedTabLayout, rowLine, rowsOf } from "./terminal-rows.js";
 import {
+	admittedArrangeCall,
 	admittedTerminalCall,
+	arrangeToolSurface,
+	createArrangeAdmissionHooks,
 	createTerminalAdmissionHooks,
 	type TerminalToolDeps,
 	terminalToolSurface,
@@ -26,14 +29,14 @@ import type { ToolResult } from "./tool-spec.js";
 import type { WindowMapFacts } from "./window-map.js";
 
 /**
- * The `terminal` tool's body. Admission (`terminal-surface.ts`) resolved every name to a surface and the operator
- * approved what needed approving; this runs exactly that and reports by name, never by PanTerm id.
+ * The `terminal` and `arrange` tool bodies. Admission (`terminal-surface.ts`) resolved every name to a surface and
+ * the operator approved what needed approving; this runs exactly that and reports by name, never by PanTerm id.
  */
 
-function failed(result: TerminalFailure, doing: string): ToolResult {
+function failed(result: TerminalFailure, doing: string, tool: "terminal" | "arrange" = "terminal"): ToolResult {
 	if (result.kind === "unavailable")
 		return { kind: "error", message: `terminal unavailable: ${result.error}`, details: { available: false } };
-	return { kind: "error", message: `terminal: ${doing} failed: ${result.error}`, details: { failure: result.kind } };
+	return { kind: "error", message: `${tool}: ${doing} failed: ${result.error}`, details: { failure: result.kind } };
 }
 
 /** A run's state from the run ledger, for the worker views the window map lists. */
@@ -116,24 +119,41 @@ async function runArrange(
 	sessionId: string | null,
 	runState: WindowMapFacts["runState"],
 ): Promise<ToolResult> {
+	if (op.action === "move") {
+		const moved = await host.move(op.entry, op.placement);
+		if (!moved.ok) return failed(moved, `move ${op.entry.name}`, "arrange");
+		const where = op.placement.where === "parked" ? "hidden" : op.placement.where;
+		return renderMutation({
+			action: "move",
+			name: op.entry.name,
+			sentence: `arrange: moved ${op.entry.name} to ${where}.`,
+			beforeSnapshot,
+			afterSnapshot: moved.snapshot,
+			sessionId,
+			runState,
+			targetNames: [op.entry.name],
+			extraDetails: { where },
+			...(moved.confirmed === false ? { confirmed: false as const } : {}),
+		});
+	}
 	if (op.action === "layout-read") {
 		const res = await host.readLayout(op.entry);
-		if (!res.ok) return failed(res, `layout ${op.entry.name}`);
+		if (!res.ok) return failed(res, `layout ${op.entry.name}`, "arrange");
 		const named = namedTabLayout(res.layout, res.snapshot);
 		return {
 			kind: "ok",
-			output: `terminal: layout of ${op.entry.name}:\n${formatLayoutTree(named)}`,
+			output: `arrange: layout of ${op.entry.name}:\n${formatLayoutTree(named)}`,
 			details: { action: "layout", name: op.entry.name, layout: named },
 		};
 	}
 	if (op.action === "layout-apply") {
 		const res = await host.applyLayout(op.entry, op.layout);
-		if (!res.ok) return failed(res, `layout ${op.entry.name}`);
+		if (!res.ok) return failed(res, `layout ${op.entry.name}`, "arrange");
 		const named = namedTabLayout(res.layout, res.snapshot);
 		return renderMutation({
 			action: "layout",
 			name: op.entry.name,
-			sentence: `terminal: applied layout to ${op.entry.name}.`,
+			sentence: `arrange: applied layout to ${op.entry.name}.`,
 			beforeSnapshot,
 			afterSnapshot: res.snapshot,
 			sessionId,
@@ -145,13 +165,13 @@ async function runArrange(
 	}
 	if (op.action === "next-waiting") {
 		const res = await host.nextWaiting();
-		if (!res.ok) return failed(res, "next-waiting");
+		if (!res.ok) return failed(res, "next-waiting", "arrange");
 		const found = res.snapshot.entries.find((e) => e.paneId === res.paneId || e.id === res.paneId);
 		const targetName = found?.name;
 		return renderMutation({
 			action: "next-waiting",
 			...(targetName !== undefined ? { name: targetName } : {}),
-			sentence: `terminal: focused ${targetName ?? "the next waiting pane"}.`,
+			sentence: `arrange: focused ${targetName ?? "the next waiting pane"}.`,
 			beforeSnapshot,
 			afterSnapshot: res.snapshot,
 			sessionId,
@@ -161,11 +181,11 @@ async function runArrange(
 	}
 	if (op.action === "swap") {
 		const res = await host.swap(op.a, op.b);
-		if (!res.ok) return failed(res, `swap ${op.a.name} and ${op.b.name}`);
+		if (!res.ok) return failed(res, `swap ${op.a.name} and ${op.b.name}`, "arrange");
 		return renderMutation({
 			action: "swap",
 			name: op.a.name,
-			sentence: `terminal: swapped ${op.a.name} and ${op.b.name}.`,
+			sentence: `arrange: swapped ${op.a.name} and ${op.b.name}.`,
 			beforeSnapshot,
 			afterSnapshot: res.snapshot,
 			sessionId,
@@ -176,56 +196,75 @@ async function runArrange(
 	let res: TerminalResult<TerminalMutationResult>;
 	let sentence: string;
 	switch (op.action) {
+		case "resize": {
+			res = await host.resize(op.entry, op.ratio);
+			const readBackShare = res.ok
+				? (() => {
+						const updated = res.snapshot.find(op.entry.name);
+						return updated?.share !== undefined ? (updated.share / 1000).toFixed(2) : String(op.ratio);
+					})()
+				: String(op.ratio);
+			sentence = `arrange: resized ${op.entry.name} to ${readBackShare}.`;
+			break;
+		}
+		case "hide":
+			res = op.entry.kind === "pane" ? await host.move(op.entry, { where: "parked" }) : await host.hide(op.entry);
+			sentence = `arrange: hid ${op.entry.name}; it keeps running and show brings it back.`;
+			break;
+		case "show":
+			res = await host.show(op.entry);
+			sentence = `arrange: put ${op.entry.name} back in the tab strip.`;
+			break;
 		case "reorder":
 			res = await host.reorder(op.entry, { how: op.how, ...(op.ref !== undefined ? { ref: op.ref } : {}) });
-			sentence = `terminal: reordered ${op.entry.name}.`;
+			sentence = `arrange: reordered ${op.entry.name}.`;
 			break;
 		case "group":
 			res = await host.group(op.entry, op.mode, op.key);
 			sentence =
 				op.mode === "none"
-					? `terminal: ungrouped ${op.entry.name}.`
+					? `arrange: ungrouped ${op.entry.name}.`
 					: op.mode === "auto"
-						? `terminal: reset ${op.entry.name}'s group to automatic.`
-						: `terminal: grouped ${op.entry.name} as ${op.key}.`;
+						? `arrange: reset ${op.entry.name}'s group to automatic.`
+						: `arrange: grouped ${op.entry.name} as ${op.key}.`;
 			break;
 		case "fold": {
 			const folded = await host.fold(op.entry, op.on);
 			res = folded;
 			const groupLabel = folded.ok ? folded.group : (op.entry.group ?? op.entry.name);
 			sentence = op.on
-				? `terminal: folded group ${groupLabel}.`
-				: `terminal: returned group ${groupLabel} to automatic folding.`;
+				? `arrange: folded group ${groupLabel}.`
+				: `arrange: returned group ${groupLabel} to automatic folding.`;
 			break;
 		}
 		case "pin":
 			res = await host.style(op.entry, { pinned: op.on });
-			sentence = `terminal: ${op.on ? "pinned" : "unpinned"} ${op.entry.name}.`;
+			sentence = `arrange: ${op.on ? "pinned" : "unpinned"} ${op.entry.name}.`;
 			break;
 		case "color":
 			res = await host.style(op.entry, { color: op.color });
 			sentence =
 				op.color === "default"
-					? `terminal: cleared ${op.entry.name}'s colour.`
-					: `terminal: coloured ${op.entry.name} ${op.color}.`;
+					? `arrange: cleared ${op.entry.name}'s colour.`
+					: `arrange: coloured ${op.entry.name} ${op.color}.`;
 			break;
 		case "mark":
 			res = await host.style(op.entry, { status: op.status });
 			sentence =
 				op.status === "idle"
-					? `terminal: cleared ${op.entry.name}'s status mark.`
-					: `terminal: marked ${op.entry.name} as ${op.status}.`;
+					? `arrange: cleared ${op.entry.name}'s status mark.`
+					: `arrange: marked ${op.entry.name} as ${op.status}.`;
 			break;
 		case "stack":
 			res = await host.stack(op.entry, op.to);
-			sentence = `terminal: stacked ${op.entry.name}.`;
+			sentence = `arrange: stacked ${op.entry.name}.`;
 			break;
 		case "zoom":
 			res = await host.zoom(op.entry, op.on);
-			sentence = `terminal: ${op.on ? "zoomed" : "unzoomed"} ${op.entry.name}.`;
+			sentence = `arrange: ${op.on ? "zoomed" : "unzoomed"} ${op.entry.name}.`;
 			break;
 	}
-	if (!res.ok) return failed(res, `${op.action} ${op.entry.name}`);
+	if (!res.ok) return failed(res, `${op.action} ${op.entry.name}`, "arrange");
 	return renderMutation({
 		action: op.action,
 		name: op.entry.name,
@@ -237,6 +276,24 @@ async function runArrange(
 		targetNames: [op.entry.name],
 		...(res.confirmed === false ? { confirmed: false as const } : {}),
 	});
+}
+
+export function createArrangeTool(deps: TerminalToolDeps): BuiltinToolSurface {
+	const { host } = deps;
+	const runState = ledgerRunState();
+	return {
+		...arrangeToolSurface,
+		...createArrangeAdmissionHooks(deps),
+		async run(args): Promise<ToolResult> {
+			const admission = admittedArrangeCall(args);
+			if (admission === undefined)
+				return { kind: "error", message: "arrange: this call reached the tool without its admission; call it again" };
+			if (admission.kind === "unavailable")
+				return { kind: "error", message: `terminal unavailable: ${admission.reason}`, details: { available: false } };
+			if (admission.kind === "refused") return { kind: "error", message: `arrange: ${admission.message}` };
+			return await runArrange(host, admission.op, admission.snapshot, deps.sessionId(), runState);
+		},
+	};
 }
 
 export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
@@ -269,24 +326,6 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 				if (result.failed.length === 0) return { kind: "ok", output: `terminal: ${closed}.`, details };
 				const left = result.failed.map((item) => `${item.name} (${item.error})`);
 				return { kind: "error", message: `terminal: ${closed}; could not close ${left.join(", ")}.`, details };
-			}
-			if (admission.kind === "move") {
-				const { entry, placement } = admission;
-				const moved = await host.move(entry, placement);
-				if (!moved.ok) return failed(moved, `move ${entry.name}`);
-				const where = placement.where === "parked" ? "hidden" : placement.where;
-				return renderMutation({
-					action: "move",
-					name: entry.name,
-					sentence: `terminal: moved ${entry.name} to ${where}.`,
-					beforeSnapshot: admission.snapshot,
-					afterSnapshot: moved.snapshot,
-					sessionId: deps.sessionId(),
-					runState,
-					targetNames: [entry.name],
-					extraDetails: { where },
-					...(moved.confirmed === false ? { confirmed: false as const } : {}),
-				});
 			}
 			if (admission.kind === "open") {
 				const { plan } = admission;
@@ -357,9 +396,6 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 				}
 				return { kind: "ok", output: sentence, details: { action: "open", name: opened.entry.name, ...extraDetails } };
 			}
-			if (admission.kind === "arrange") {
-				return await runArrange(host, admission.op, admission.snapshot, deps.sessionId(), runState);
-			}
 			const { action, entry } = admission;
 			if (action === "send") {
 				const sent = await host.send(entry, admission.text ?? "");
@@ -371,24 +407,11 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 					? entry.kind === "pane"
 						? await host.label(entry, admission.text ?? "")
 						: await host.title(entry, admission.text ?? "")
-					: action === "resize"
-						? await host.resize(entry, admission.ratio ?? 0.5)
-						: action === "hide" && entry.kind === "pane"
-							? await host.move(entry, { where: "parked" })
-							: await host[action](entry);
+					: await host[action](entry);
 			if (!result.ok) return failed(result, `${action} ${entry.name}`);
-			const readBackShare =
-				action === "resize"
-					? (() => {
-							const updated = result.snapshot.find(entry.name);
-							return updated?.share !== undefined ? (updated.share / 1000).toFixed(2) : String(admission.ratio);
-						})()
-					: "";
 			const done = {
 				close: `closed ${entry.name}`,
 				focus: `focused ${entry.name}`,
-				hide: `hid ${entry.name}; it keeps running and show brings it back`,
-				show: `put ${entry.name} back in the tab strip`,
 				title:
 					entry.kind === "pane"
 						? (admission.text ?? "").length === 0
@@ -397,7 +420,6 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 						: (admission.text ?? "").length === 0
 							? `restored ${entry.name}'s automatic title`
 							: `retitled ${entry.name}`,
-				resize: `resized ${entry.name} to ${readBackShare}`,
 			}[action];
 			return renderMutation({
 				action,

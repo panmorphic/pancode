@@ -15,8 +15,9 @@ import type { TerminalHost, TerminalOpenPlan } from "../session-control/terminal
 import type { ToolSurface } from "./lazy-tool.js";
 import {
 	ARRANGE_ACTIONS,
-	type ArrangeAction,
 	type ArrangeOp,
+	arrangeActionRefusal,
+	isArrangeAction,
 	MARK_STATUS_VALUES,
 	POSITION_VALUES,
 	parseFloatRectArg,
@@ -41,21 +42,9 @@ import {
 import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
 import { liveWindowFacts } from "./window-map.js";
 
-const TERMINAL_ACTIONS = [
-	"list",
-	"open",
-	"move",
-	"focus",
-	"show",
-	"hide",
-	"title",
-	"resize",
-	"close",
-	"send",
-	...ARRANGE_ACTIONS,
-] as const;
+const TERMINAL_ACTIONS = ["list", "open", "close", "focus", "title", "send"] as const;
 type TerminalAction = (typeof TERMINAL_ACTIONS)[number];
-type TargetAction = Exclude<TerminalAction, "list" | "open" | "move" | ArrangeAction>;
+type TargetAction = Exclude<TerminalAction, "list" | "open">;
 
 export interface TerminalToolDeps {
 	host: TerminalHost;
@@ -82,13 +71,6 @@ type TerminalAdmission =
 	| { readonly kind: "list" }
 	| { readonly kind: "close-all" }
 	| {
-			readonly kind: "move";
-			readonly entry: TerminalEntry;
-			readonly placement: PantermPlacement;
-			readonly snapshot: TerminalSnapshot;
-			readonly asks: readonly string[];
-	  }
-	| {
 			readonly kind: "open";
 			readonly plan: TerminalOpenPlan;
 			readonly near: TerminalEntry | null;
@@ -103,9 +85,12 @@ type TerminalAdmission =
 			readonly snapshot: TerminalSnapshot;
 			readonly asks: ReadonlyArray<string>;
 			readonly text?: string;
-			readonly ratio?: number;
 			readonly shell?: ShellEffect;
-	  }
+	  };
+
+type ArrangeAdmission =
+	| { readonly kind: "unavailable"; readonly reason: string }
+	| { readonly kind: "refused"; readonly message: string }
 	| {
 			readonly kind: "arrange";
 			readonly op: ArrangeOp;
@@ -115,10 +100,16 @@ type TerminalAdmission =
 	  };
 
 const admissions = new WeakMap<Record<string, unknown>, TerminalAdmission>();
+const arrangeAdmissions = new WeakMap<Record<string, unknown>, ArrangeAdmission>();
 
 /** The admission bound to `args`, or undefined for arguments that never passed `resolveAdmissionFacts`. */
 export function admittedTerminalCall(args: Record<string, unknown>): TerminalAdmission | undefined {
 	return admissions.get(args);
+}
+
+/** The arrange admission bound to `args`, or undefined for arguments that never passed `resolveAdmissionFacts`. */
+export function admittedArrangeCall(args: Record<string, unknown>): ArrangeAdmission | undefined {
+	return arrangeAdmissions.get(args);
 }
 
 /** The longest keys an asked send types, all of them shown on the card. */
@@ -181,18 +172,17 @@ function planTarget(
 	workspace: string,
 ): TerminalAdmission {
 	const subject = describeTerminalEntry(entry);
-	if (entry.self && action !== "focus" && action !== "resize")
+	if (entry.self && action !== "focus")
 		return refused(
-			"self is this PanCode's own pane: focus, resize, zoom, layout, reorder, group, fold, pin and color reach it; hide, close, title, move, send, mark, swap and stack do not",
+			"self is this PanCode's own pane: focus reaches it on terminal (and resize, zoom, layout, reorder, group, fold, pin, color on arrange); close, title and send do not",
 		);
 	const asks = (clause: string): string[] =>
 		entry.owned || entry.self ? [] : [`${clause} ${subject}, ${notOwned(entry)}`];
 	if (action === "focus") return { kind: "target", action, entry, snapshot, asks: asks(action) };
-	if (action === "close" || action === "hide" || action === "show") {
-		if (action === "show" && entry.kind !== "tab") return refused(`${entry.name} is a pane; only a hidden tab is shown`);
-		// Hiding or closing a tab takes every pane in it off the screen, the ones this session did not open too.
+	if (action === "close") {
+		// Closing a tab takes every pane in it off the screen, the ones this session did not open too.
 		const tabAsks = asks(action);
-		if (tabAsks.length === 0 && action !== "show" && entry.kind === "tab" && entry.hasForeignPanes)
+		if (tabAsks.length === 0 && entry.kind === "tab" && entry.hasForeignPanes)
 			tabAsks.push(`${action} ${subject}, which also holds surfaces this session did not open`);
 		return { kind: "target", action, entry, snapshot, asks: tabAsks };
 	}
@@ -209,13 +199,6 @@ function planTarget(
 			asks: asks(entry.kind === "tab" ? "retitle" : "label"),
 			text: clean,
 		};
-	}
-	if (action === "resize") {
-		const ratio = ratioOf(args);
-		if (ratio === undefined) return refused(`action=resize needs ratio, from ${RATIO_MIN} to ${RATIO_MAX}`);
-		if (typeof ratio === "string") return refused(ratio);
-		if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
-		return { kind: "target", action, entry, snapshot, asks: asks("resize"), ratio };
 	}
 	const typed = typeof args.text === "string" ? args.text : "";
 	if (typed.length === 0) return refused("action=send needs text, the keys to type");
@@ -326,20 +309,6 @@ function placementFor(
 	const ratio = ratioOf(args);
 	if (typeof ratio === "string") return ratio;
 	return { placement: { where, target: near.paneId, ...(ratio !== undefined ? { ratio } : {}) }, near, asks };
-}
-
-function planMove(entry: TerminalEntry, args: Record<string, unknown>, snapshot: TerminalSnapshot): TerminalAdmission {
-	if (entry.self || !entry.paneId) return refused("move needs a named pane other than self");
-	const dest = placementFor(args, snapshot, args.hidden === true ? "tab" : undefined);
-	if (typeof dest === "string") return refused(dest);
-	const { placement, near, asks } = dest;
-	if (placement.where === "parked" && tabRunsSession(entry, snapshot, true)) return refused(SESSION_STAYS_SHOWN);
-	if (near?.paneId === entry.paneId && placement.where !== "float") return refused("a pane cannot split itself");
-	if (!entry.owned || entry.hasForeignPanes) {
-		const who = entry.owned ? "which also holds surfaces this session did not open" : notOwned(entry);
-		asks.unshift(`move ${describeTerminalEntry(entry)} to ${placement.where}, ${who}`);
-	}
-	return { kind: "move", entry, placement, snapshot, asks };
 }
 
 type HostTab = NonNullable<TerminalOpenPlan["remote"]>;
@@ -478,12 +447,13 @@ async function resolveTerminalAdmission(
 	deps: TerminalToolDeps,
 ): Promise<TerminalAdmission> {
 	if (deps.host.surfaceUnavailable !== null) return { kind: "unavailable", reason: deps.host.surfaceUnavailable };
+	const action = text(args, "action");
+	if (action !== undefined && isArrangeAction(action)) return refused(arrangeActionRefusal(action));
 	// A misnamed argument would otherwise be dropped and its default used: `folder` opened a session in the workspace.
 	const known = Object.keys(terminalToolSurface.parameters.properties);
 	const unknown = Object.keys(args).filter((key) => !known.includes(key));
 	if (unknown.length > 0)
 		return refused(`terminal takes no ${unknown.join(", ")}; its arguments are ${known.join(", ")}`);
-	const action = text(args, "action");
 	if (action === undefined || !(TERMINAL_ACTIONS as ReadonlyArray<string>).includes(action))
 		return refused(`action is one of ${TERMINAL_ACTIONS.join(", ")}`);
 	if (args.host !== undefined && action !== "open") return refused("host applies only to action=open");
@@ -493,35 +463,85 @@ async function resolveTerminalAdmission(
 	if (!listed.ok)
 		return listed.kind === "unavailable" ? { kind: "unavailable", reason: listed.error } : refused(listed.error);
 	if (action === "open") return await planOpen(args, listed.snapshot, deps.workspace());
-	if ((ARRANGE_ACTIONS as ReadonlyArray<string>).includes(action)) {
-		const arrangeAction = action as ArrangeAction;
-		const entry =
-			arrangeAction === "next-waiting"
-				? undefined
-				: (() => {
-						const name = text(args, "name");
-						return name === undefined ? undefined : listed.snapshot.find(name);
-					})();
-		if (arrangeAction !== "next-waiting") {
-			const name = text(args, "name");
-			if (name === undefined) return refused(`action=${action} needs name; action=list shows the names`);
-			if (entry === undefined) return refused(`no surface is named '${name}'; action=list shows the names`);
-		}
-		const planned = planArrange(arrangeAction, entry, args, listed.snapshot, {
-			describe: describeTerminalEntry,
-			notOwned,
-			tabRunsSession,
-		});
-		return planned.kind === "arrange" ? { ...planned, snapshot: listed.snapshot } : planned;
-	}
 	const name = text(args, "name");
 	if (name === undefined) return refused(`action=${action} needs name; action=list shows the names`);
 	const entry = listed.snapshot.find(name);
 	if (entry === undefined) return refused(`no surface is named '${name}'; action=list shows the names`);
-	if (action === "move") return planMove(entry, args, listed.snapshot);
-	if (action === "hide" && tabRunsSession(entry, listed.snapshot, entry.kind === "pane"))
-		return refused(`${entry.name} is not hidden: ${SESSION_STAYS_SHOWN}`);
 	return planTarget(action as TargetAction, entry, args, listed.snapshot, deps.workspace());
+}
+
+async function resolveArrangeAdmission(
+	args: Record<string, unknown>,
+	deps: TerminalToolDeps,
+): Promise<ArrangeAdmission> {
+	if (deps.host.surfaceUnavailable !== null) return { kind: "unavailable", reason: deps.host.surfaceUnavailable };
+	const action = text(args, "action");
+	if (action !== undefined && (TERMINAL_ACTIONS as ReadonlyArray<string>).includes(action))
+		return { kind: "refused", message: `action=${action} is on the terminal tool` };
+	const known = Object.keys(arrangeToolSurface.parameters.properties);
+	const unknown = Object.keys(args).filter((key) => !known.includes(key));
+	if (unknown.length > 0)
+		return {
+			kind: "refused",
+			message: `arrange takes no ${unknown.join(", ")}; its arguments are ${known.join(", ")}`,
+		};
+	if (action === undefined || !isArrangeAction(action))
+		return { kind: "refused", message: `action is one of ${ARRANGE_ACTIONS.join(", ")}` };
+	const listed = await deps.host.snapshot();
+	if (!listed.ok)
+		return listed.kind === "unavailable"
+			? { kind: "unavailable", reason: listed.error }
+			: { kind: "refused", message: listed.error };
+	let entry: TerminalEntry | undefined;
+	if (action !== "next-waiting") {
+		const name = text(args, "name");
+		if (name === undefined)
+			return { kind: "refused", message: `action=${action} needs name; terminal action=list shows the names` };
+		entry = listed.snapshot.find(name);
+		if (entry === undefined)
+			return { kind: "refused", message: `no surface is named '${name}'; terminal action=list shows the names` };
+	}
+	const planned = planArrange(action, entry, args, listed.snapshot, {
+		describe: describeTerminalEntry,
+		notOwned,
+		tabRunsSession,
+		placementFor,
+		ratioOf,
+		sessionStaysShown: SESSION_STAYS_SHOWN,
+	});
+	return planned.kind === "arrange" ? { ...planned, snapshot: listed.snapshot } : planned;
+}
+
+function makeAdmissionHooks<T extends { readonly kind: string; readonly asks?: ReadonlyArray<string> }>(
+	map: WeakMap<Record<string, unknown>, T>,
+	resolve: (args: Record<string, unknown>) => Promise<T>,
+	onError: (message: string) => T,
+): Pick<ToolSpec, "resolveAdmissionFacts" | "confirmationFor" | "disposeAdmissionArguments"> {
+	return {
+		async resolveAdmissionFacts(rawArgs) {
+			const bound: Record<string, unknown> = { ...rawArgs };
+			let admission: T;
+			try {
+				admission = await resolve(rawArgs);
+			} catch (error) {
+				admission = onError(error instanceof Error ? error.message : String(error));
+			}
+			map.set(bound, admission);
+			return bound;
+		},
+		confirmationFor(args): ToolConfirmation | undefined {
+			const admission = map.get(args);
+			if (!admission?.asks || admission.asks.length === 0) return undefined;
+			return {
+				ruleId: TERMINAL_SURFACE_RULE_ID,
+				detail: `The agent asks to ${admission.asks.join(", and to ")}.`,
+				hints: [],
+			};
+		},
+		disposeAdmissionArguments(args) {
+			map.delete(args);
+		},
+	};
 }
 
 /**
@@ -532,32 +552,18 @@ async function resolveTerminalAdmission(
 export function createTerminalAdmissionHooks(
 	deps: TerminalToolDeps,
 ): Pick<ToolSpec, "resolveAdmissionFacts" | "confirmationFor" | "disposeAdmissionArguments"> {
-	return {
-		async resolveAdmissionFacts(rawArgs) {
-			const bound: Record<string, unknown> = { ...rawArgs };
-			let admission: TerminalAdmission;
-			try {
-				admission = await resolveTerminalAdmission(rawArgs, deps);
-			} catch (error) {
-				admission = refused(error instanceof Error ? error.message : String(error));
-			}
-			admissions.set(bound, admission);
-			return bound;
-		},
-		confirmationFor(args): ToolConfirmation | undefined {
-			const admission = admissions.get(args);
-			if (!admission || !("asks" in admission)) return undefined;
-			if (admission.asks.length === 0) return undefined;
-			return {
-				ruleId: TERMINAL_SURFACE_RULE_ID,
-				detail: `The agent asks to ${admission.asks.join(", and to ")}.`,
-				hints: [],
-			};
-		},
-		disposeAdmissionArguments(args) {
-			admissions.delete(args);
-		},
-	};
+	return makeAdmissionHooks(admissions, (rawArgs) => resolveTerminalAdmission(rawArgs, deps), refused);
+}
+
+/** Same surface resolution and operator-only ownership asks for `arrange` behind the gateway. */
+export function createArrangeAdmissionHooks(
+	deps: TerminalToolDeps,
+): Pick<ToolSpec, "resolveAdmissionFacts" | "confirmationFor" | "disposeAdmissionArguments"> {
+	return makeAdmissionHooks(
+		arrangeAdmissions,
+		(rawArgs) => resolveArrangeAdmission(rawArgs, deps),
+		(message): ArrangeAdmission => ({ kind: "refused", message }),
+	);
 }
 
 function shellCall(shell: ShellEffect): ClassifierCall {
@@ -572,93 +578,152 @@ function shellCall(shell: ShellEffect): ClassifierCall {
 	};
 }
 
-const DESCRIPTION =
-	"Manage tabs and panes in the PanCode window or an attended terminal multiplexer (herdr, tmux, Zellij) by name. " +
-	"list shows every surface of the window with what runs in it, " +
-	"who opened it and its exact state: place (tab, tile, float, hidden), order, rectangle, share of its split, float z, " +
-	"zoom, colour, pin, group and fold, status mark, title, focus. The ones this session opened carry the names it gave " +
-	"them, this PanCode's own pane is self, others are ext-<n>. Every action that changes something answers the same " +
-	"rows for each surface it changed, after the window confirmed it, so no list is needed afterwards. " +
-	"open starts kind=panos (a session; task arrives by mail), worker-view (a dispatched run), dashboard (without run: " +
-	"this session's task board, a float unless where says otherwise; with run: a fleet board in a tab or split), " +
-	"pancode-view (a live session with /attach open) or command (asks like unsandboxed bash). Only open a float when the " +
-	"person asks for it; rect places it. move places an existing pane without restarting it, and with where=float on a " +
-	"float sets its rectangle. " +
-	"reorder moves a tab in the strip. group puts a tab in a group, fold folds a group into one stack, pin and color " +
-	"decorate a tab, mark sets the status mark of a tab or pane. stack raises or lowers a float. zoom lets one pane fill " +
-	"its tab while the others keep running. swap exchanges two panes. layout reads a tab's arrangement, and applies one " +
-	"read earlier to the same panes. next-waiting focuses the next pane that waits for input. title names a tab, or " +
-	"labels a pane. " +
-	"A tab opened with hidden=true runs with no place in the tab strip: hide takes a tab or pane out and show brings it " +
-	"back, nothing restarts. A PanCode session may need input, so it never opens hidden and its tab is never hidden. " +
-	`All of this is free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. Anything on a ` +
-	"surface this session did not open asks the operator, and send types keys only into a view freely. On self only " +
-	"focus, resize, layout read, and zoom (without foreign panes) are free. Never type work into a PanCode session: send it a task or message with the " +
-	"agents tool. Works in the PanCode window and in attended herdr, tmux, or Zellij sessions; older windows and " +
-	"multiplexers report fewer fields and say which actions they do not support.";
+const TERMINAL_DESCRIPTION =
+	"Manage window tabs/panes by name (self, owned, ext-<n>); mutations return changed rows. " +
+	`Owned ops are free up to ${TERMINAL_OWNED_CAP} open; foreign surfaces ask the operator. ` +
+	"open: panos (peer session), worker-view, dashboard (task float without run; fleet board with run), pancode-view, command. " +
+	"send is free only on views opened here; message sessions via agents.";
 
-/** The model's door to PanTerm tabs and panes; admission and execution share the facts bound above. */
+const ARRANGE_DESCRIPTION =
+	"Rearrange tabs and panes in the PanCode window or an attended terminal multiplexer (herdr, tmux, Zellij) using the same surface names terminal(action='list') shows (self, owned names, ext-<n>). " +
+	"Every mutating action returns the changed rows after the window confirms it. " +
+	"move places an existing pane without restarting it (and with where=float sets a float's rect). " +
+	"resize sets a tiled pane's split share (0.1..0.9). " +
+	"hide takes a tab or pane out of the strip without restarting it; show brings a hidden tab back (a PanCode session is never hidden). " +
+	"reorder moves a tab in the strip. group puts a tab in a group, fold folds a group into one stack, pin and color decorate a tab, mark sets the status mark of a tab or pane. " +
+	"stack raises or lowers a float. zoom lets one pane fill its tab while others keep running. swap exchanges two panes. " +
+	"layout reads a tab's arrangement (omit layout), or applies one read earlier to the same panes. next-waiting focuses the next pane waiting for input. " +
+	"Owned surfaces are free; foreign surfaces and tabs with foreign panes ask the operator. " +
+	"On self only resize, layout read, and zoom (without foreign panes) are free; reorder, group, fold, pin, color, and layout apply ask; move, hide, show, mark, swap, and stack are refused. " +
+	"Older windows and multiplexers report fewer fields and say which actions they do not support.";
+
+/** The model's direct door to PanTerm tabs and panes; admission and execution share the facts bound above. */
 export const terminalToolSurface = {
 	name: ToolNames.Terminal,
-	description: DESCRIPTION,
+	description: TERMINAL_DESCRIPTION,
 	parameters: Type.Object({
-		action: StringEnum([...TERMINAL_ACTIONS], { description: "What to do." }),
-		name: Type.Optional(
-			Type.String({
-				description:
-					"open: the name for the new surface (default from kind). layout: a tab, or a pane for its tab. Other actions: the surface, by the name list shows; close takes all for everything this session opened.",
-			}),
-		),
-		kind: Type.Optional(StringEnum([...TERMINAL_KINDS], { description: "open: what runs in the new surface." })),
+		action: StringEnum([...TERMINAL_ACTIONS]),
+		name: Type.Optional(Type.String({ description: "open: new name; others: surface name." })),
+		kind: Type.Optional(StringEnum([...TERMINAL_KINDS])),
 		where: Type.Optional(
 			StringEnum([...TERMINAL_PLACEMENTS, "hidden"], {
-				description:
-					"open or move: tab, hidden, split right/down near a tile, or float over near's tab. Default open: tab; dashboard without run: float.",
+				description: "open: placement (default tab; task board: float).",
 			}),
 		),
-		hidden: Type.Optional(
-			Type.Boolean({
-				description: "open a command or a view as a new tab: start it hidden, with no place in the tab strip, until show.",
-			}),
-		),
-		near: Type.Optional(
-			Type.String({
-				description:
-					"open or move: the surface to split or float over (default self). reorder before/after: the reference tab; swap: the other pane.",
-			}),
-		),
-		cwd: Type.Optional(Type.String({ description: "open: working directory (default the workspace)." })),
+		hidden: Type.Optional(Type.Boolean({ description: "open command/view tab hidden." })),
+		near: Type.Optional(Type.String({ description: "open split/float target (default self)." })),
+		cwd: Type.Optional(Type.String({ description: "open: dir (default workspace)." })),
 		host: Type.Optional(
-			Type.String({
-				description:
-					"open on a fleet host: the tab runs ssh into a keep-alive tmux session pc-<name> on that host that outlives the tab; reopening the same host and name reattaches. kind=panos or command; cwd is then a path on that host, required for panos.",
-			}),
+			Type.String({ description: "open on fleet host via ssh tmux pc-<name> (panos/command; abs cwd for panos)." }),
 		),
-		task: Type.Optional(
-			Type.String({ description: "open kind=panos: the new session's first task, delivered as mail." }),
-		),
-		run: Type.Optional(
-			Type.String({
-				description: "open kind=worker-view: the run id; kind=dashboard: an agent ledger or fleet root id.",
-			}),
-		),
-		session: Type.Optional(Type.String({ description: "open kind=pancode-view: the session id to watch." })),
-		command: Type.Optional(Type.String({ description: "open kind=command: the shell command." })),
+		task: Type.Optional(Type.String({ description: "open panos: initial task if given, sent by mail." })),
+		run: Type.Optional(Type.String({ description: "open worker-view/dashboard: run or ledger id." })),
+		session: Type.Optional(Type.String({ description: "open pancode-view: session id." })),
+		command: Type.Optional(Type.String({ description: "open command: shell command." })),
 		[UNSANDBOXED_REASON_ARG]: Type.Optional(
-			Type.String({
-				description: "open kind=command: why it must run in a terminal tab outside the sandbox; the operator reads it.",
-			}),
+			Type.String({ description: "open command: why unsandboxed (shown to operator)." }),
 		),
 		text: Type.Optional(
 			Type.String({
+				description: "title: tab title (empty resets) or pane label; send: verbatim keys (real CR \\r for Enter).",
+			}),
+		),
+		ratio: Type.Optional(Type.Number({ description: "open split share 0.1..0.9." })),
+		rect: Type.Optional(
+			Type.Object(
+				{
+					x: Type.Number(),
+					y: Type.Number(),
+					width: Type.Number(),
+					height: Type.Number(),
+				},
+				{ description: "open float (only when asked): thousandths 0..1000, default 667,0,333,500." },
+			),
+		),
+	}),
+	// Intercept arrange actions before wire enum validation so a live model call gets the one-line redirect to arrange.
+	modelArguments: {
+		prepare(args) {
+			const action = text(args, "action");
+			if (action !== undefined && isArrangeAction(action)) throw new Error(`terminal: ${arrangeActionRefusal(action)}`);
+			return args;
+		},
+		restore(args) {
+			return args;
+		},
+	},
+	safetyCall(args) {
+		const admission = admissions.get(args);
+		// Arguments admission never resolved fail closed: whatever could run a shell line is judged as one.
+		if (admission === undefined) {
+			const host = text(args, "host");
+			if (args.action === "open" && host !== undefined) {
+				const remoteCommand = args.kind === "command" ? text(args, "command") : undefined;
+				const reason = unsandboxedReason(args);
+				return shellCall({
+					command: shellJoin(["ssh", "--", host, ...(remoteCommand !== undefined ? [remoteCommand] : [])]),
+					cwd: process.cwd(),
+					...(reason !== null ? { reason } : {}),
+				});
+			}
+			if (args.action === "open" && args.kind === "command" && typeof args.command === "string")
+				return shellCall({
+					command: args.command,
+					cwd: typeof args.cwd === "string" && args.cwd.trim().length > 0 ? args.cwd.trim() : process.cwd(),
+					...(unsandboxedReason(args) !== null ? { reason: unsandboxedReason(args) as string } : {}),
+				});
+			if (args.action === "send" && typeof args.text === "string")
+				return shellCall({ command: args.text, cwd: process.cwd() });
+			return undefined;
+		}
+		if ((admission.kind === "open" || admission.kind === "target") && admission.shell !== undefined)
+			return shellCall(admission.shell);
+		return undefined;
+	},
+} satisfies ToolSurface;
+
+/** Secondary window-arrangement actions behind the gateway, sharing surface names and ownership asks with `terminal`. */
+export const arrangeToolSurface = {
+	name: ToolNames.Arrange,
+	description: ARRANGE_DESCRIPTION,
+	parameters: Type.Object({
+		action: StringEnum([...ARRANGE_ACTIONS], { description: "What to arrange." }),
+		name: Type.Optional(
+			Type.String({
 				description:
-					"title: the tab title (empty restores the automatic one); title on a pane: its label. send: keys typed verbatim; include a real carriage return (CR, U+000D) to press Enter, not the two characters backslash-r.",
+					"Surface name from terminal(action='list') (self, owned name, or ext-<n>). layout takes a tab or a pane for its tab; next-waiting takes no name.",
+			}),
+		),
+		where: Type.Optional(
+			StringEnum([...TERMINAL_PLACEMENTS, "hidden"], {
+				description: "move: tab, hidden, split right/down near a tile, or float over near's tab.",
+			}),
+		),
+		hidden: Type.Optional(Type.Boolean({ description: "move: true to hide the pane (equivalent to where='hidden')." })),
+		near: Type.Optional(
+			Type.String({
+				description:
+					"move: the surface to split or float over (default self). reorder before/after: the reference tab. swap: the other pane.",
 			}),
 		),
 		ratio: Type.Optional(
 			Type.Number({
-				description: "open as a split, or resize: the pane's share, 0.1 to 0.9; resize answers the share the window set.",
+				description: "move as a split, or resize: the pane's share, 0.1 to 0.9; resize answers the share the window set.",
 			}),
+		),
+		rect: Type.Optional(
+			Type.Object(
+				{
+					x: Type.Number(),
+					y: Type.Number(),
+					width: Type.Number(),
+					height: Type.Number(),
+				},
+				{
+					description:
+						"move with where=float: the rectangle in thousandths of the tab (x+width and y+height at most 1000). Default 667,0,333,500.",
+				},
+			),
 		),
 		position: Type.Optional(
 			StringEnum([...POSITION_VALUES], {
@@ -688,20 +753,6 @@ export const terminalToolSurface = {
 		status: Type.Optional(
 			StringEnum([...MARK_STATUS_VALUES], { description: "mark: the status mark of a tab or pane; idle clears it." }),
 		),
-		rect: Type.Optional(
-			Type.Object(
-				{
-					x: Type.Number(),
-					y: Type.Number(),
-					width: Type.Number(),
-					height: Type.Number(),
-				},
-				{
-					description:
-						"open or move with where=float: the rectangle in thousandths of the tab (x+width and y+height at most 1000). Default 667,0,333,500.",
-				},
-			),
-		),
 		layout: Type.Optional(
 			Type.Object(
 				{},
@@ -712,32 +763,4 @@ export const terminalToolSurface = {
 			),
 		),
 	}),
-	safetyCall(args) {
-		const admission = admissions.get(args);
-		// Arguments admission never resolved fail closed: whatever could run a shell line is judged as one.
-		if (admission === undefined) {
-			const host = text(args, "host");
-			if (args.action === "open" && host !== undefined) {
-				const remoteCommand = args.kind === "command" ? text(args, "command") : undefined;
-				const reason = unsandboxedReason(args);
-				return shellCall({
-					command: shellJoin(["ssh", "--", host, ...(remoteCommand !== undefined ? [remoteCommand] : [])]),
-					cwd: process.cwd(),
-					...(reason !== null ? { reason } : {}),
-				});
-			}
-			if (args.action === "open" && args.kind === "command" && typeof args.command === "string")
-				return shellCall({
-					command: args.command,
-					cwd: typeof args.cwd === "string" && args.cwd.trim().length > 0 ? args.cwd.trim() : process.cwd(),
-					...(unsandboxedReason(args) !== null ? { reason: unsandboxedReason(args) as string } : {}),
-				});
-			if (args.action === "send" && typeof args.text === "string")
-				return shellCall({ command: args.text, cwd: process.cwd() });
-			return undefined;
-		}
-		if ((admission.kind === "open" || admission.kind === "target") && admission.shell !== undefined)
-			return shellCall(admission.shell);
-		return undefined;
-	},
 } satisfies ToolSurface;

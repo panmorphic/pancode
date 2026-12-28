@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Admission and validation for the eleven window-arrangement actions of the `terminal` tool:
- * `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `stack`, `zoom`, `swap`, `layout`, and `next-waiting`.
+ * Admission and validation for the fifteen window-arrangement actions of the `arrange` tool:
+ * `move`, `resize`, `hide`, `show`, `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `stack`, `zoom`, `swap`,
+ * `layout`, and `next-waiting`.
  *
  * Resolves every surface name to its live PanTerm entry/id at admission time so the operator approves exact targets
  * and the tool body never looks up names a second time.
@@ -12,15 +13,20 @@ import type {
 	PantermFloatOrder,
 	PantermFloatRect,
 	PantermLayoutNode,
+	PantermPlacement,
 	PantermTabColor,
 	PantermTabGrouping,
 	PantermTabLayout,
 	PantermTabMoveHow,
 	PantermTabStatus,
 } from "../lib/panterm/control-types.js";
-import type { TerminalEntry, TerminalSnapshot } from "./terminal-registry.js";
+import type { TerminalEntry, TerminalPlacement, TerminalSnapshot } from "./terminal-registry.js";
 
 export const ARRANGE_ACTIONS = [
+	"move",
+	"resize",
+	"hide",
+	"show",
 	"reorder",
 	"group",
 	"fold",
@@ -35,11 +41,23 @@ export const ARRANGE_ACTIONS = [
 ] as const;
 export type ArrangeAction = (typeof ARRANGE_ACTIONS)[number];
 
+export function isArrangeAction(action: string): action is ArrangeAction {
+	return (ARRANGE_ACTIONS as ReadonlyArray<string>).includes(action);
+}
+
+export function arrangeActionRefusal(action: ArrangeAction): string {
+	return `action=${action} is on the arrange tool; call gateway(op="call", capability="arrange", args={...})`;
+}
+
 export const TAB_COLOR_VALUES = ["default", "red", "orange", "yellow", "green", "blue", "purple"] as const;
 export const MARK_STATUS_VALUES = ["idle", "working", "waiting", "done", "failed"] as const;
 export const POSITION_VALUES = ["first", "last", "before", "after", "front", "back", "up", "down"] as const;
 
 export type ArrangeOp =
+	| { readonly action: "move"; readonly entry: TerminalEntry; readonly placement: PantermPlacement }
+	| { readonly action: "resize"; readonly entry: TerminalEntry; readonly ratio: number }
+	| { readonly action: "hide"; readonly entry: TerminalEntry }
+	| { readonly action: "show"; readonly entry: TerminalEntry }
 	| { readonly action: "reorder"; readonly entry: TerminalEntry; readonly how: PantermTabMoveHow; readonly ref?: string }
 	| { readonly action: "group"; readonly entry: TerminalEntry; readonly mode: PantermTabGrouping; readonly key?: string }
 	| { readonly action: "fold"; readonly entry: TerminalEntry; readonly on: boolean }
@@ -66,6 +84,13 @@ interface ArrangeHelpers {
 	describe(entry: TerminalEntry): string;
 	notOwned(entry: TerminalEntry): string;
 	tabRunsSession(entry: TerminalEntry, snapshot: TerminalSnapshot, paneOnly?: boolean): boolean;
+	placementFor(
+		args: Record<string, unknown>,
+		snapshot: TerminalSnapshot,
+		defaultWhere?: TerminalPlacement,
+	): { placement: PantermPlacement; near: TerminalEntry | null; asks: string[] } | string;
+	ratioOf(args: Record<string, unknown>): number | undefined | string;
+	readonly sessionStaysShown: string;
 }
 
 const CONTROL_CHAR_RE = /\p{Cc}/u;
@@ -215,7 +240,48 @@ export function planArrange(
 		return { kind: "arrange", op: { action: "next-waiting" }, entries: [], asks };
 	}
 
-	if (entry === undefined) return refused(`action=${action} needs name; action=list shows the names`);
+	if (entry === undefined) return refused(`action=${action} needs name; terminal action=list shows the names`);
+
+	if (action === "move") {
+		if (entry.self || !entry.paneId) return refused("move needs a named pane other than self");
+		const dest = helpers.placementFor(args, snapshot, args.hidden === true ? "tab" : undefined);
+		if (typeof dest === "string") return refused(dest);
+		const { placement, near, asks } = dest;
+		if (placement.where === "parked" && helpers.tabRunsSession(entry, snapshot, true))
+			return refused(helpers.sessionStaysShown);
+		if (near?.paneId === entry.paneId && placement.where !== "float") return refused("a pane cannot split itself");
+		if (!entry.owned || entry.hasForeignPanes) {
+			const who = entry.owned ? "which also holds surfaces this session did not open" : helpers.notOwned(entry);
+			asks.unshift(`move ${helpers.describe(entry)} to ${placement.where}, ${who}`);
+		}
+		return { kind: "arrange", op: { action: "move", entry, placement }, entries: [entry], asks };
+	}
+
+	if (action === "resize") {
+		const ratio = helpers.ratioOf(args);
+		if (ratio === undefined) return refused("action=resize needs ratio, from 0.1 to 0.9");
+		if (typeof ratio === "string") return refused(ratio);
+		if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
+		const asks = entry.owned || entry.self ? [] : [`resize ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
+		return { kind: "arrange", op: { action: "resize", entry, ratio }, entries: [entry], asks };
+	}
+
+	if (action === "hide") {
+		if (helpers.tabRunsSession(entry, snapshot, entry.kind === "pane"))
+			return refused(`${entry.name} is not hidden: ${helpers.sessionStaysShown}`);
+		if (entry.self) return refused("self is this PanCode's own pane: hide does not reach it");
+		const asks = entry.owned ? [] : [`hide ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
+		if (asks.length === 0 && entry.kind === "tab" && entry.hasForeignPanes)
+			asks.push(`hide ${helpers.describe(entry)}, which also holds surfaces this session did not open`);
+		return { kind: "arrange", op: { action: "hide", entry }, entries: [entry], asks };
+	}
+
+	if (action === "show") {
+		if (entry.self) return refused("self is this PanCode's own pane: show does not reach it");
+		if (entry.kind !== "tab") return refused(`${entry.name} is a pane; only a hidden tab is shown`);
+		const asks = entry.owned ? [] : [`show ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
+		return { kind: "arrange", op: { action: "show", entry }, entries: [entry], asks };
+	}
 
 	if (action === "reorder") {
 		if (entry.kind !== "tab" && !entry.self) return refused(`${entry.name} is a pane; reorder names a tab`);
@@ -238,7 +304,7 @@ export function planArrange(
 				const nearName = textArg(args, "near");
 				if (nearName === undefined) return refused(`reorder position=${pos} needs near`);
 				const near = snapshot.find(nearName);
-				if (near === undefined) return refused(`no surface is named '${nearName}'; action=list shows the names`);
+				if (near === undefined) return refused(`no surface is named '${nearName}'; terminal action=list shows the names`);
 				if ((near.kind !== "tab" && !near.self) || near.hidden)
 					return refused("reorder near must name a visible strip tab");
 				if (near.tabId === entry.tabId) return refused("a tab cannot move relative to itself");
@@ -385,7 +451,7 @@ export function planArrange(
 		const nearName = textArg(args, "near");
 		if (nearName === undefined) return refused("action=swap needs near, the other pane");
 		const other = snapshot.find(nearName);
-		if (other === undefined) return refused(`no surface is named '${nearName}'; action=list shows the names`);
+		if (other === undefined) return refused(`no surface is named '${nearName}'; terminal action=list shows the names`);
 		if (other.self) return refused("self cannot be swapped");
 		if (other.paneId === null) return refused(`'${other.name}' is a tab of several panes; name one of its panes`);
 		if (other.hidden) return refused("show the tab before swapping its pane");
