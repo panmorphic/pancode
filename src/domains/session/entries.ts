@@ -858,6 +858,33 @@ export interface ContextRecallEntry extends BaseSessionEntry {
 	toolCallId?: string;
 }
 
+export type OpenPointKind = "question" | "decision";
+export type OpenPointStatus = "open" | "answered" | "kept" | "changed";
+
+export interface OpenPointItem {
+	id: string;
+	kind: OpenPointKind;
+	/** Verbatim sentence quoted from the assistant reply, verified by the host. */
+	quote: string;
+	summary: string;
+	status: OpenPointStatus;
+	resolution?: string;
+	decisionRef?: string;
+	resolvedAt?: string;
+}
+
+/**
+ * Post-turn reader findings referring to an immutable `TurnEnd.id`.
+ * Never a host Fact and never sealed into receipts or commit trailers before operator confirmation.
+ */
+export interface OpenPointsEntry extends BaseSessionEntry {
+	kind: "openPoints";
+	turnEndId: string;
+	userTurnId: string;
+	items: OpenPointItem[];
+	spoken?: string;
+}
+
 export type SessionEntry =
 	| MessageEntry
 	| BashExecutionEntry
@@ -873,7 +900,8 @@ export type SessionEntry =
 	| DecisionLedgerEntry
 	| WorkerRunEntry
 	| ContextEvictionEntry
-	| ContextRecallEntry;
+	| ContextRecallEntry
+	| OpenPointsEntry;
 
 /**
  * Canonical list of entry kinds. Exposed so consumers that switch on
@@ -897,6 +925,7 @@ export const SESSION_ENTRY_KINDS = [
 	"workerRun",
 	"contextEviction",
 	"contextRecall",
+	"openPoints",
 ] as const;
 
 /**
@@ -954,6 +983,22 @@ const TASK_LEDGER_EVIDENCE_STATUSES: readonly TaskLedgerEvidenceStatus[] = [
 ];
 const DECISION_STATUSES: readonly DecisionStatus[] = ["active", "superseded"];
 const DECISION_INTERVIEW_STATUSES = ["complete", "cancelled"] as const;
+const OPEN_POINT_KINDS: readonly OpenPointKind[] = ["question", "decision"];
+const OPEN_POINT_STATUSES: readonly OpenPointStatus[] = ["open", "answered", "kept", "changed"];
+
+function isOpenPointItem(value: unknown): value is OpenPointItem {
+	return (
+		isRecord(value) &&
+		isString(value.id) &&
+		isOneOf(value.kind, OPEN_POINT_KINDS) &&
+		isString(value.quote) &&
+		isString(value.summary) &&
+		isOneOf(value.status, OPEN_POINT_STATUSES) &&
+		isOptionalString(value.resolution) &&
+		isOptionalString(value.decisionRef) &&
+		isOptionalString(value.resolvedAt)
+	);
+}
 const WORKER_RUN_ORIGINS: readonly WorkerRunOrigin[] = ["user", "agent"];
 const WORKER_RUN_RUNTIME_KINDS: readonly WorkerRunRuntimeKind[] = ["pancode", "acp", "claude-sdk", "claude-code"];
 
@@ -1227,6 +1272,14 @@ export function isSessionEntry(value: unknown): value is SessionEntry {
 				isOneOf(v.trigger, RECALL_TRIGGERS) &&
 				isNumber(v.tokensReadmitted) &&
 				isOptionalString(v.toolCallId)
+			);
+		case "openPoints":
+			return (
+				isString(v.turnEndId) &&
+				isString(v.userTurnId) &&
+				Array.isArray(v.items) &&
+				v.items.every(isOpenPointItem) &&
+				isOptionalString(v.spoken)
 			);
 	}
 	return false;

@@ -5,6 +5,7 @@ import { basename } from "node:path";
 import { relative } from "../../core/format-time.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import {
+	formatOpenPointsCounts,
 	type SessionContract,
 	type SessionListing,
 	type SessionMeta,
@@ -218,8 +219,14 @@ function metaStrip(meta: SessionMeta, status: "glyph" | "words", owner: Observed
 	const count = typeof meta.messageCount === "number" ? meta.messageCount : 0;
 	const countLabel = count === 1 ? "1 turn" : `${count} turns`;
 	const lead = status === "glyph" ? [`${open.glyph} ${countLabel}`] : [`${open.glyph} ${open.word}`, countLabel];
+	const waiting = meta.openPoints ? formatOpenPointsCounts(meta.openPoints) : null;
 	// meta.json describes the session, not its spend; the picker shows no spend (#434).
-	return [...lead, folderLabel(meta, currentCwd), shortConnection(meta)].join(` ${GLYPH.sep} `);
+	return [
+		...lead,
+		...(waiting ? [`waiting: ${waiting}`] : []),
+		folderLabel(meta, currentCwd),
+		shortConnection(meta),
+	].join(` ${GLYPH.sep} `);
 }
 
 /** What the detailed tier adds for the selection: the id `--resume` takes, the whole folder, and the open state. */

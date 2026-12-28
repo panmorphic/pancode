@@ -43,6 +43,7 @@ import {
 	isHandoffSeedData,
 } from "../domains/session/handoff.js";
 import { stripInjectedPreamble } from "../domains/session/listing-scan.js";
+import { foldOpenPoints, formatOpenPointsLine } from "../domains/session/open-points.js";
 import { activePath } from "../domains/session/tree/active-path.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import type { AgentMessage } from "../engine/types.js";
@@ -73,6 +74,7 @@ import { budgetAlertNotice } from "./bus-notices.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";
 import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
 import { showsContextResult } from "./context-operation-view.js";
+import { actionKeyLabel } from "./keybinding-manager.js";
 import { renderContextOperationResult } from "./renderers/context-operation.js";
 import { type NoticeMark, renderNoticeRow, renderTranscriptNotice } from "./renderers/notice.js";
 import { renderRetryStatus } from "./renderers/retry-status.js";
@@ -725,6 +727,12 @@ function replayEntries(
 		if (typeof data?.turnId === "string" && Array.isArray(doubts) && doubts.length)
 			turnDoubts.set(data.turnId, `Doubt: ${doubts.join("; ")}`);
 	}
+	const turnOpenPoints = new Map<string, string>();
+	const openPointsKey = actionKeyLabel("pancode.openpoints.open") ?? undefined;
+	for (const row of foldOpenPoints(selected)) {
+		const line = formatOpenPointsLine(row.items, openPointsKey);
+		if (line !== null) turnOpenPoints.set(row.userTurnId, line);
+	}
 	// A run's settle waits for the next operator row or the end of the replay.
 	let pendingSettle: (() => void) | null = null;
 	// An attempt the ledger shows being retried reads as it did live: a turn still underway, not a failed one.
@@ -791,6 +799,8 @@ function replayEntries(
 		if (timing?.commandsLeft !== undefined) replayed.commandsLeft = timing.commandsLeft;
 		const doubt = runTurnId === undefined ? undefined : turnDoubts.get(runTurnId);
 		if (doubt !== undefined) replayed.doubt = doubt;
+		const openPoints = runTurnId === undefined ? undefined : turnOpenPoints.get(runTurnId);
+		if (openPoints !== undefined) replayed.openPoints = openPoints;
 		const messages = runAssistantMessages;
 		const turnId = runTurnId;
 		pendingSettle = () => {
@@ -1069,6 +1079,7 @@ function replayEntries(
 			case "decisionLedger":
 			case "contextEviction":
 			case "contextRecall":
+			case "openPoints":
 				break;
 		}
 	}

@@ -301,6 +301,8 @@ interface SessionFileRecorder {
 	observeAskUserClosed(roundId: number): void;
 	/** Reset per-session counters and publish idle activity after `/new`, `/resume`, or `/fork`. */
 	observeSessionChanged(): void;
+	/** Re-evaluate open-points waiting state on the live session record. */
+	refreshOpenPoints(): void;
 	/** Publish current activity to the per-session live record without triggering an early `--session-file` write. */
 	publishLive(): void;
 }
@@ -319,6 +321,8 @@ export function createSessionFileRecorder(deps: {
 	now?: () => Date;
 	warn?: (line: string) => void;
 	onLiveChange?: (activity: LiveSessionActivity, sessionName: string | null) => void;
+	/** Summary text while unresolved post-turn open points wait on the operator; null when none wait. */
+	getOpenPointsWaiting?: () => string | null;
 }): SessionFileRecorder {
 	let done = false;
 	let warned = false;
@@ -397,18 +401,22 @@ export function createSessionFileRecorder(deps: {
 			warned = true;
 		}
 	};
+	const openPointsWaiting = (): LiveWaitingOn | undefined => {
+		const text = !inTurn && deps.getOpenPointsWaiting?.();
+		return text ? { tool: "open_points", kind: "ask_user", text } : undefined;
+	};
 	/** Settle the state the waits and the turn add up to; a change rewrites the record, a turn boundary always does. */
 	const settle = (boundary = false): void => {
 		const approvalWaiting = currentApprovalWaiting();
 		const askWaiting = currentAskWaiting();
+		const nextWaiting = approvalWaiting ?? askWaiting ?? openPointsWaiting();
 		const next: LiveSessionLaneState = approvalWaiting
 			? "awaiting-approval"
-			: askWaiting
+			: nextWaiting
 				? "awaiting-answer"
 				: inTurn
 					? "working"
 					: "idle";
-		const nextWaiting = approvalWaiting ?? askWaiting;
 		if (!boundary && next === state && since !== "" && !nextWaiting && !waitingOn) return;
 		if (next !== state || since === "") since = now().toISOString();
 		state = next;
@@ -543,7 +551,7 @@ export function createSessionFileRecorder(deps: {
 			pendingApprovals.clear();
 			onScreenApprovalId = undefined;
 			askToolCalls.clear();
-			const askWaiting = currentAskWaiting();
+			const askWaiting = currentAskWaiting() ?? openPointsWaiting();
 			state = askWaiting ? "awaiting-answer" : "idle";
 			waitingOn = askWaiting;
 			const effectiveSince = now().toISOString();
@@ -554,9 +562,16 @@ export function createSessionFileRecorder(deps: {
 				notifyLive(effectiveSince);
 			}
 		},
+		refreshOpenPoints() {
+			if (!done) settle(true);
+		},
 		publishLive() {
 			if (done) return;
 			if (deps.session() === null) return;
+			if (!waitingOn && !inTurn) {
+				waitingOn = openPointsWaiting();
+				if (waitingOn) state = "awaiting-answer";
+			}
 			notifyLive(since || now().toISOString());
 		},
 	};

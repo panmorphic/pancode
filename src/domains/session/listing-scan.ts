@@ -23,7 +23,10 @@ import {
 } from "./entries.js";
 import type { ListingFacts } from "./listing-cache.js";
 import { payloadText } from "./message-projection.js";
+import { openPointsCounts } from "./open-points.js";
 import { resumedSessionRoute } from "./resumed-route.js";
+import { activePath } from "./tree/active-path.js";
+import { activePinnedLeafTurnId } from "./tree/navigator.js";
 
 const PREVIEW_MAX_CHARS = 240;
 /** Persisted flow labels; the same custom entry type `src/entry/flow-ledger.ts` writes. */
@@ -172,6 +175,7 @@ export interface ScanResult {
 	memoryOff: boolean;
 	/** The newest recorded `modelChange` route; null fields when the session never switched. */
 	route: { connection: string | null; model: string | null };
+	openPoints?: { questions: number; decisions: number };
 }
 
 function hasAssistantContent(payload: unknown): boolean {
@@ -194,7 +198,11 @@ export function entriesHaveModelTurn(entries: readonly SessionEntry[]): boolean 
 }
 
 /** `clean` is false when a damaged line was skipped: the listing cache must not keep it, so the warning repeats. */
-export function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult & { clean: boolean } {
+export function scanCurrentJsonl(
+	currentPath: string,
+	sessionId?: string,
+	meta?: Parameters<typeof activePinnedLeafTurnId>[0],
+): ScanResult & { clean: boolean } {
 	if (!existsSync(currentPath)) return { ...scanEntries([]), clean: true };
 	let clean = true;
 	const fileEntries = readSessionFileEntries(currentPath, {
@@ -208,10 +216,13 @@ export function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanR
 		throw new UnreadableSessionError(currentPath, headerIssue.reason, headerIssue.message, sessionId);
 	}
 	const records = fileEntries.filter((entry) => !isSessionHeader(entry));
-	return { ...scanEntries(collectSessionEntries(records, currentPath, sessionId)), clean };
+	return { ...scanEntries(collectSessionEntries(records, currentPath, sessionId), meta), clean };
 }
 
-export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
+export function scanEntries(
+	entries: ReadonlyArray<SessionEntry>,
+	meta?: Parameters<typeof activePinnedLeafTurnId>[0],
+): ScanResult {
 	const result: ScanResult = {
 		hasModelTurn: false,
 		firstOperatorText: null,
@@ -254,6 +265,16 @@ export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 			}
 		}
 	}
+	if (entries.some((entry) => entry.kind === "openPoints")) {
+		const leaf = meta?.pinnedLeafTurnId
+			? activePinnedLeafTurnId(
+					meta,
+					entries.flatMap((entry) => (entry.kind === "message" ? [entry.turnId] : [])),
+				)
+			: null;
+		const open = openPointsCounts(activePath(entries, leaf ?? undefined));
+		if (open.questions > 0 || open.decisions > 0) result.openPoints = open;
+	}
 	return result;
 }
 
@@ -269,5 +290,6 @@ export function listingFacts(scan: ScanResult): ListingFacts {
 		preview: preview && preview.length > PREVIEW_MAX_CHARS ? `${preview.slice(0, PREVIEW_MAX_CHARS - 1)}…` : preview,
 		messageCount: scan.messageCount,
 		lastTimestamp: scan.lastTimestamp,
+		...(scan.openPoints !== undefined ? { openPoints: scan.openPoints } : {}),
 	};
 }

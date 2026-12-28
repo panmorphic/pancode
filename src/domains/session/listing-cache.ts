@@ -34,6 +34,7 @@ export interface ListingFacts {
 	preview: string | null;
 	messageCount: number;
 	lastTimestamp: string | null;
+	openPoints?: { questions: number; decisions: number };
 }
 
 /** The ledger's stat when it was parsed. ctime catches what size and mtime miss: a chmod, or a same-size rewrite that restored the mtime. */
@@ -70,7 +71,11 @@ function isFacts(value: unknown): value is ListingFacts {
 		value.labels.every((label) => typeof label === "string") &&
 		isStringOrNull(value.preview) &&
 		typeof value.messageCount === "number" &&
-		isStringOrNull(value.lastTimestamp)
+		isStringOrNull(value.lastTimestamp) &&
+		(value.openPoints === undefined ||
+			(isRecord(value.openPoints) &&
+				typeof value.openPoints.questions === "number" &&
+				typeof value.openPoints.decisions === "number"))
 	);
 }
 

@@ -90,6 +90,12 @@ export function renderTurnUsageLine(
 					`${AMBER_WARN()}${truncateToWidth(sanitizeCallTargetText(releaseSpaces(usage.doubt)), room)}${RESET}`,
 				])
 			: [];
+	const openPointsRows =
+		usage.openPoints !== undefined && usage.openPoints.length > 0
+			? hangProseLines([
+					`${AMBER_WARN()}${truncateToWidth(sanitizeCallTargetText(releaseSpaces(usage.openPoints)), room)}${RESET}`,
+				])
+			: [];
 	// Reserve the whole clock before adding optional facts. If even the required facts overflow,
 	// shorten the wait label first, then wrap at a fact boundary as in Detailed.
 	const finish = (facts: string[]): string[] => {
@@ -113,7 +119,7 @@ export function renderTurnUsageLine(
 			}
 			return dimText(row);
 		});
-		return [...hangProseLines(styled, glyph), ...doubtRows, ...noAnswer];
+		return [...hangProseLines(styled, glyph), ...doubtRows, ...openPointsRows, ...noAnswer];
 	};
 	const briefFacts = (label: string): string[] => {
 		const notes = [

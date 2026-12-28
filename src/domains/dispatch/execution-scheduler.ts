@@ -155,6 +155,8 @@ export interface ExecutionSchedulerAdapter {
 	ledgerIsolation?: "enforced" | "unenforced";
 	/** Force a `peers` collective (with board) even for a single-step parallel batch carrying envelope/select. */
 	forcePeerBoard?: boolean;
+	ledgerSettle?: BodyOf<"collective.open">["settle"];
+	shouldRunJudge?(signal: AbortSignal): Promise<boolean>;
 	/** The fleet root the plan runs, and the root it resumes, which its collective names so either id finds it. */
 	fleetRoot?: { id: string; resumedFrom: string | null };
 	/** Prior collective or root this resumed plan continues when not owned by a fleet root. */
@@ -413,17 +415,20 @@ async function openPlanLedger(
 	const { ledgerId, ledgerOrigin, ledgerEnvelope, ledgerIsolation, forcePeerBoard, fleetRoot, initialStepWrites } =
 		adapter;
 	const resumedFrom = adapter.resumedFrom ?? fleetRoot?.resumedFrom ?? null;
-	const steps = plan.steps.filter((step) =>
-		step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id),
-	);
+	// A winner can name a replayed slot, so its task must exist on the resumed board.
+	const compete = plan.topology === "compete";
+	const steps = compete
+		? plan.steps
+		: plan.steps.filter((step) => (step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id)));
 	if (steps.length === 0) return undefined;
-	const board = forcePeerBoard === true || hasConcurrentAgentSteps(plan, agentSteps);
+	const council = plan.topology === "council";
+	const board = !council && !compete && (forcePeerBoard === true || hasConcurrentAgentSteps(plan, agentSteps));
 	const index = new Map(steps.map((step, at) => [step.id, at]));
 	const input = {
 		ledger: ledgerId ?? `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`,
 		origin: ledgerOrigin ?? `plan ${plan.hash.slice(0, 12)}`,
 		plan: plan.hash,
-		...(plan.writers === undefined ? {} : { writers: plan.writers }),
+		...(council ? { writers: 0 } : plan.writers === undefined ? {} : { writers: plan.writers }),
 		...(ledgerEnvelope === undefined ? {} : { envelope: ledgerEnvelope }),
 		...(ledgerIsolation === undefined ? {} : { isolation: ledgerIsolation }),
 		...(fleetRoot === undefined ? {} : { root: fleetRoot.id }),
@@ -448,10 +453,13 @@ async function openPlanLedger(
 				title: `${step.id}: ${step.kind === "code" ? step.commandId : step.agentId}`,
 				brief: step.kind === "code" ? [step.commandId, ...(step.args ?? [])].join(" ") : step.task,
 				...(resolvedWrites === undefined ? {} : { writes: [...resolvedWrites] }),
-				dependsOn: step.dependencies.flatMap((id) => {
-					const at = index.get(id);
-					return at === undefined ? [] : [at];
-				}),
+				// The judge waits on the DAG, not on cross-slot ledger edges.
+				dependsOn: compete
+					? []
+					: step.dependencies.flatMap((id) => {
+							const at = index.get(id);
+							return at === undefined ? [] : [at];
+						}),
 			};
 		}),
 	};
@@ -459,11 +467,11 @@ async function openPlanLedger(
 		const opened = await openCollective({
 			...input,
 			policy: {
-				form: board ? "peers" : "serialized",
-				audience: "all",
-				carry: board || plan.edgePolicy === "sequential" ? "none" : "output",
+				form: compete ? "competitors" : board || council ? "peers" : "serialized",
+				audience: compete ? "slot" : council ? "round" : "all",
+				carry: compete || board || plan.edgePolicy === "sequential" ? "none" : "output",
 				failure: plan.edgePolicy === "pipeline" || plan.topology === "review" ? "halt-on-quality" : plan.onFailure,
-				settle: { kind: "all" },
+				settle: adapter.ledgerSettle ?? { kind: "all" },
 				workers: Math.max(1, plan.maxWorkers),
 			},
 		});
@@ -930,7 +938,8 @@ export async function executePlan(
 		// A canceled review still owns staged output that must be bound to its receipt.
 		if (!canceledSteps.has(step.id) || run.plan.topology === "review") await settleCheck(run, step, result);
 		else if (step.loop?.role === "check") attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
-		if (ledger && run.plan.topology === "review") await heldLedger(ledger.ledger)?.flush();
+		if (ledger && (run.plan.topology === "review" || run.plan.topology === "compete"))
+			await heldLedger(ledger.ledger)?.flush();
 		const loop = step.loop?.role === "check" ? loopOf(run, step) : null;
 		if (
 			loop &&
@@ -1014,13 +1023,33 @@ export async function executePlan(
 					} else if (
 						dependencies.some(
 							(dep) =>
-								skipped.has(dep) || editedCancelledSteps.has(dep) || (results.has(dep) && stepBlocksDependent(run, dep, step)),
+								skipped.has(dep) ||
+								(run.plan.topology !== "compete" && editedCancelledSteps.has(dep)) ||
+								(results.has(dep) && stepBlocksDependent(run, dep, step)),
 						)
 					) {
 						skipped.add(id);
 						recordLedgerSkip(id, skipReasonForStep(step));
 						propagated = true;
-					} else if (dependencies.every((dep) => unneeded.has(dep) || results.has(dep))) ready.push(step);
+					} else if (
+						dependencies.every(
+							(dep) =>
+								unneeded.has(dep) ||
+								results.has(dep) ||
+								(run.plan.topology === "compete" && editedCancelledSteps.has(dep) && !active.has(dep)),
+						)
+					) {
+						if (
+							step.kind === "agent" &&
+							step.executionRole === "judge" &&
+							adapter.shouldRunJudge &&
+							!(await adapter.shouldRunJudge(codeAbort.signal))
+						) {
+							unneeded.add(id);
+							recordLedgerSkip(id, "unneeded");
+							propagated = true;
+						} else if (!stopped && !editedCancelledSteps.has(id)) ready.push(step);
+					}
 				}
 				if (propagated) continue;
 				const available = availableSteps(run, ready, active);

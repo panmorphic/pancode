@@ -559,12 +559,6 @@ function prepareWithoutRefused(
 	if (mode !== "compete" && args.team !== undefined) {
 		return shapeRejection(args, "dispatch: team is only supported in compete mode");
 	}
-	// A detach the runner cannot honour is refused here, with the runner's own words, so normalize notices
-	// describing rewrites of a request that never runs are dropped with it (CLI-P34).
-	if (args.detach === true) {
-		if (mode === "compete" || mode === "council")
-			return shapeRejection(args, `dispatch: detach does not support '${mode}' mode`);
-	}
 	if (envelopeResult.envelope !== undefined && reviewResult.review !== undefined) {
 		return shapeRejection(args, "dispatch: envelope cannot combine with review");
 	}

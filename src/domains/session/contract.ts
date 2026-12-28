@@ -81,6 +81,8 @@ export type PancodeSessionMetaExtension = {
 	 * which readers treat as ineligible without opening `current.jsonl`.
 	 */
 	lookback?: SessionLookbackMeta;
+	/** Unresolved post-turn open questions and unconfirmed decisions on the active branch. */
+	openPoints?: { readonly questions: number; readonly decisions: number };
 };
 
 export type SessionMeta = PancodeSessionMeta & PancodeSessionMetaExtension;

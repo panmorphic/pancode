@@ -9,6 +9,7 @@ import {
 	type DecisionRecord,
 	type DecisionSource,
 	decisionRef,
+	type OpenPointItem,
 } from "./entries.js";
 import { operatorTypedText } from "./listing-scan.js";
 
@@ -70,6 +71,12 @@ interface AgentDecisionOutcome {
 	superseded: { interviewId: string; key: string } | null;
 }
 
+export interface OperatorDecisionInput {
+	turnEndId: string;
+	item: OpenPointItem;
+	value: string;
+}
+
 export interface DecisionBoardStore {
 	/** Latest snapshot per interview, newest interview first. */
 	snapshot(): ReadonlyArray<DecisionLedgerEntry>;
@@ -84,6 +91,8 @@ export interface DecisionBoardStore {
 	 * checked against their messages on the active branch); otherwise that throws.
 	 */
 	recordAgentDecision(input: AgentDecisionInput): AgentDecisionOutcome;
+	/** Append one confirmed operator decision (e.g. answered/kept/changed in the open-points dialog). */
+	recordOperatorDecision(input: OperatorDecisionInput): { ref: string };
 	/** Append an operator revision snapshot anchored to the active branch leaf. */
 	supersede(interviewId: string, key: string, correction?: string): DecisionLedgerEntryFields;
 	/** Force the next read to refold, including after a same-session tree switch. */
@@ -384,6 +393,41 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 			};
 			append(entry);
 			return { entry, superseded };
+		},
+		recordOperatorDecision({ turnEndId, item, value: raw }) {
+			// A reader-supplied key must never revise an unrelated ruling. The same point
+			// also keeps its ref if a failed findings append is retried.
+			const interviewId = `openpoint:${turnEndId}:${item.id}`;
+			const key = `${turnEndId}-${item.id}`.replaceAll("_", "-");
+			const value = raw.trim();
+			if (value.length === 0) throw new Error("decision board: operator decision value is required");
+			const now = (deps.now?.() ?? new Date()).toISOString();
+			const parentTurnId = deps.getActiveLeafTurnId?.() ?? activeLeafOf(deps.readEntries?.() ?? []);
+			if (!parentTurnId) throw new Error("decision board: no active branch leaf is available for the decision");
+			append({
+				kind: "decisionLedger",
+				parentTurnId,
+				origin: "interview",
+				interviewId,
+				interviewStatus: "complete",
+				startedAt: now,
+				endedAt: now,
+				roundCount: 1,
+				...(item.kind === "question" ? { questions: [item.quote] } : {}),
+				exposure: "local",
+				decisions: [
+					{
+						key,
+						value,
+						label: item.summary,
+						...(item.kind === "question" ? { source_question: item.quote } : {}),
+						status: "active",
+						decidedAt: now,
+						source: "operator",
+					},
+				],
+			});
+			return { ref: decisionRef(interviewId, key) };
 		},
 		supersede(interviewId: string, key: string, correction?: string): DecisionLedgerEntryFields {
 			return revise(interviewId, key, "operator", correction);

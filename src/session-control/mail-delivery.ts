@@ -699,7 +699,11 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		let refused = false;
 		let expiredBeforeStart = false;
 		const body = batch.map((d) => d.text).join("\n\n");
-		const displayLine = batch.map((d) => d.label ?? d.origin).join(" · ");
+		const displayLine = batch
+			.map((d) =>
+				d.label ? (d.task && d.subject ? `${d.label}: ${d.subject}` : d.label) : d.text.split("\n", 1)[0] || d.origin,
+			)
+			.join(" · ");
 		const titleText = batch.flatMap((d) => d.subject ?? []).join("\n");
 		const common = {
 			jobId: "mail",

@@ -6,14 +6,30 @@
  * interop surface, submit expansions, the arcade egg and the interactive restart.
  */
 
+import { replySegment } from "../../core/answer-segments.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { scheduleHarnessFeature } from "../../core/harness-profile.js";
 import { firePendingModelRestart } from "../../core/restart-request.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
+import type { TurnEnd } from "../../core/turn-end.js";
+import { isRecord } from "../../core/type-guards.js";
 import { openDetachedBatchViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
-import type { NextPromptSuggestionInput } from "../../domains/memory/index.js";
+import type { RecordedDecisionRef, TurnReaderInput } from "../../domains/memory/index.js";
 import { isArcadeTrigger } from "../../domains/session/easter-eggs.js";
-import { filterEntriesToActivePath, type SessionEntry } from "../../domains/session/index.js";
+import {
+	activePath,
+	countOpenItems,
+	editMemberGoal,
+	effectiveThreadId,
+	formatOpenPointsCounts,
+	formatOpenPointsLine,
+	type MemberRef,
+	type OpenPointItem,
+	type SessionEntry,
+	type SessionMeta,
+	threadForMember,
+} from "../../domains/session/index.js";
+import { operatorTypedText } from "../../domains/session/listing-scan.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
 import { readAwaySummary, renderAwayBlock } from "../away-summary.js";
@@ -26,88 +42,71 @@ import { formatPlatformKeybindingNotice } from "../keybinding-manager.js";
 import { interopOverlaySurface } from "../overlays/interop.js";
 import type { ApplicationScope } from "./scope.js";
 
-const MAX_SUGGESTION_USER_CHARS = 1_200;
-const MAX_SUGGESTION_ASSISTANT_CHARS = 1_600;
+const TITLE_REFRESH_DEBOUNCE_MS = 15_000;
 
-function isNonOperatorUserPayload(payload: Record<string, unknown>): boolean {
-	if (payload.synthetic === true || payload.automated === true) return true;
-	if (typeof payload.origin === "string" && payload.origin.trim().length > 0) return true;
-	if (payload.mail !== undefined) return true;
-	if (typeof payload.source === "string" && payload.source !== "operator" && payload.source !== "user") return true;
-	return false;
-}
-
-function isPrivateOrMailFraming(text: string): boolean {
-	const trimmed = text.trimStart();
-	return (
-		trimmed.startsWith("<system-reminder>") ||
-		trimmed.startsWith("<agent-mail") ||
-		trimmed.startsWith("[Operator messages queued") ||
-		trimmed.startsWith("[mail")
-	);
-}
-
-function extractPlainTextBlocks(content: unknown, filterFraming: boolean): string {
-	if (typeof content === "string") {
-		if (filterFraming && isPrivateOrMailFraming(content)) return "";
-		return content.trim();
+function founderGoalRef(session: { current(): SessionMeta | null } | undefined, sessionId: string): MemberRef | null {
+	const meta = session?.current();
+	if (meta?.id !== sessionId) return null;
+	const threadId = effectiveThreadId(meta);
+	if (threadId !== `t_${sessionId}`) return null;
+	try {
+		const thread = threadForMember(meta);
+		return thread.titleSource === "user" ? null : { sessionId, threadId, revision: thread.revision };
+	} catch {
+		// Unreadable goal header never blocks session titling.
+		return null;
 	}
-	if (!Array.isArray(content)) return "";
-	const parts: string[] = [];
-	for (const block of content) {
-		if (typeof block !== "object" || block === null) continue;
-		const record = block as { type?: unknown; text?: unknown };
-		if (record.type !== "text" || typeof record.text !== "string") continue;
-		if (filterFraming && isPrivateOrMailFraming(record.text)) continue;
-		const trimmed = record.text.trim();
-		if (trimmed.length > 0) parts.push(trimmed);
+}
+
+function isGeneratedSessionName(meta: SessionMeta, name: string): boolean {
+	try {
+		const { title, titleSource } = threadForMember(meta);
+		return titleSource === "semantic" && title === name;
+	} catch {
+		// Unreadable goal header proves nothing, so keep operator ownership.
+		return false;
 	}
-	return parts.join("\n").trim();
 }
 
-function extractNonFramedText(value: unknown): string {
-	if (typeof value !== "string") return "";
-	const trimmed = value.trim();
-	if (trimmed.length === 0 || isPrivateOrMailFraming(trimmed)) return "";
-	return trimmed;
-}
-
-function extractSanitizedSuggestionInput(
-	entries: ReadonlyArray<SessionEntry>,
-	leafId: string | null,
-): NextPromptSuggestionInput | null {
-	const active = filterEntriesToActivePath(entries, leafId ?? undefined);
-	let lastUserPrompt = "";
-	let lastAssistantSummary = "";
+function extractTurnForReader(active: readonly SessionEntry[], turnId: string) {
+	let end: TurnEnd | undefined;
+	let parentTurnId: string | null = null;
+	let reply: string | null = null;
+	const recentTools: string[] = [];
 	for (let i = active.length - 1; i >= 0; i -= 1) {
 		const entry = active[i];
-		if (entry?.kind !== "message") continue;
-		const payload =
-			typeof entry.payload === "object" && entry.payload !== null && !Array.isArray(entry.payload)
-				? (entry.payload as Record<string, unknown>)
-				: null;
-		if (payload === null) continue;
-		if (entry.role === "assistant" && lastAssistantSummary.length === 0) {
-			const contentText = extractPlainTextBlocks(payload.content, false);
-			const text = contentText || (typeof payload.text === "string" ? payload.text.trim() : "");
-			if (text.length > 0) lastAssistantSummary = text.slice(0, MAX_SUGGESTION_ASSISTANT_CHARS);
-		} else if (entry.role === "user" && lastUserPrompt.length === 0) {
-			if (isNonOperatorUserPayload(payload)) return null;
-			const display =
-				typeof payload.display === "object" && payload.display !== null
-					? (payload.display as { text?: unknown }).text
-					: undefined;
-			const text =
-				extractNonFramedText(payload.operatorText) ||
-				extractNonFramedText(display) ||
-				extractPlainTextBlocks(payload.content, true) ||
-				extractNonFramedText(payload.text);
-			if (text.length > 0) lastUserPrompt = text.slice(0, MAX_SUGGESTION_USER_CHARS);
+		if (entry?.kind === "custom" && entry.customType === "turnOutcome") {
+			const data = entry.data as { turnId?: string; turnEnd?: TurnEnd } | null;
+			if (data?.turnId !== turnId) continue;
+			end = data.turnEnd;
+			if (!end?.id || end.terminal.kind !== "completed" || end.reply.kind !== "ref") return null;
+			parentTurnId = entry.parentTurnId;
 		}
-		if (lastUserPrompt.length > 0 && lastAssistantSummary.length > 0) break;
+		if (entry?.kind !== "message" || !isRecord(entry.payload)) continue;
+		const payload = entry.payload;
+		if (entry.role === "user" && entry.turnId === turnId) {
+			if (!end || !reply || !parentTurnId || payload.automated || payload.mail !== undefined || payload.origin)
+				return null;
+			if (payload.source && payload.source !== "operator" && payload.source !== "user") return null;
+			const request = operatorTypedText(payload);
+			if (!request || /^(?:<system-reminder>|<agent-mail|\[Operator messages queued|\[mail)/u.test(request)) return null;
+			return {
+				request,
+				reply,
+				changed: end.effects.kind !== "none" && !!end.effects.paths?.length,
+				turnEndId: end.id,
+				parentTurnId,
+				recentTools,
+			};
+		}
+		if (entry.role === "assistant" && end?.reply.kind === "ref" && entry.turnId === end.reply.turnId) {
+			reply = replySegment({ ...payload, role: entry.role });
+		} else if (entry.role === "tool_result" && recentTools.length < 4) {
+			const name = payload.toolName;
+			if (typeof name === "string" && name && !recentTools.includes(name)) recentTools.push(name);
+		}
 	}
-	if (lastUserPrompt.length === 0 || lastAssistantSummary.length === 0) return null;
-	return { lastUserPrompt, lastAssistantSummary };
+	return null;
 }
 
 export function createAppProjection(scope: ApplicationScope) {
@@ -128,20 +127,31 @@ export function createAppProjection(scope: ApplicationScope) {
 	let lastAwayTurnId: string | null = null;
 	/** Active turn metadata for `#55` next-prompt suggestions. */
 	let activeSuggestionTurn: { turnId: string | null; synthetic: boolean; aborted: boolean } | null = null;
-	/** Monotonic generation invalidating deferred `#55` suggestion triggers across new turns, aborts, session changes, and dispose. */
+	/** Sessions whose title belongs explicitly to the operator (pre-existing non-generated or `/rename`). */
+	const operatorOwnedTitles = new Set<string>();
+	const seenTitleSessions = new Set<string>();
+	const lastTitledAt = new Map<string, number>();
+	/** Monotonic generation invalidating deferred post-turn reader work across new turns, aborts, session changes, and dispose. */
 	let suggestionSettleGeneration = 0;
 	const invalidatePendingSuggestionSettle = (): void => {
 		suggestionSettleGeneration += 1;
+		deps.turnReader?.cancel();
 	};
-	const stopSuggestionSessionWatchers = (["session.reattached", "session.parked", "session.turn_switched"] as const)
-		.map((channel) =>
+	const stopSuggestionSessionWatchers = [
+		...(["session.reattached", "session.parked", "session.turn_switched"] as const).map((channel) =>
 			deps.bus?.subscribe?.(channel, () => {
 				lastAwayTurnId = null;
 				activeSuggestionTurn = null;
 				invalidatePendingSuggestionSettle();
 			}),
-		)
-		.filter((stop): stop is () => void => typeof stop === "function");
+		),
+		deps.bus?.subscribe?.("session.renamed", (payload) => {
+			if (payload.sessionId) {
+				seenTitleSessions.add(payload.sessionId);
+				operatorOwnedTitles.add(payload.sessionId);
+			}
+		}),
+	].filter((stop): stop is () => void => typeof stop === "function");
 	/**
 	 * Every committed turn is observed here, from the engine's own events, whatever started it: `agent_start` fires only
 	 * after the turn's user row is on the ledger, so a refused preflight or a capture-only statement never counts; its
@@ -278,9 +288,9 @@ export function createAppProjection(scope: ApplicationScope) {
 			firePendingModelRestart();
 			const finishedTurn = activeSuggestionTurn;
 			activeSuggestionTurn = null;
-			const suggestions = scope.suggestionController;
+			const turnReader = deps.turnReader;
 			if (
-				suggestions === null ||
+				turnReader === undefined ||
 				finishedTurn === null ||
 				finishedTurn.synthetic ||
 				finishedTurn.aborted ||
@@ -295,30 +305,122 @@ export function createAppProjection(scope: ApplicationScope) {
 			const generation = ++suggestionSettleGeneration;
 			const turnId = finishedTurn.turnId;
 			const triggerAfterSettle = (): void => {
-				if (generation !== suggestionSettleGeneration) return;
+				if (generation !== suggestionSettleGeneration || editor.getText().length > 0) return;
 				const settledStopReason = statusController.current().summary?.stopReason;
 				if (settledStopReason === "error" || settledStopReason === "aborted") return;
-				const currentSessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? "";
+				const currentMeta = deps.session?.current() ?? null;
+				const currentSessionId = currentMeta?.id ?? deps.getSessionId?.() ?? "";
 				if (currentSessionId.length === 0 || currentSessionId !== expectedSessionId) return;
 				try {
-					const entries = sessionTranscript.readStructuredEntries(currentSessionId);
-					const input = extractSanitizedSuggestionInput(entries, deps.session?.leafId?.() ?? null);
-					if (input !== null) {
-						suggestions.onTurnCompleted({
-							sessionId: currentSessionId,
-							turnId,
-							input,
-						});
+					if (!seenTitleSessions.has(currentSessionId)) {
+						seenTitleSessions.add(currentSessionId);
+						const existingName = currentMeta?.name?.trim() ?? "";
+						if (currentMeta && existingName.length > 0 && !isGeneratedSessionName(currentMeta, existingName)) {
+							operatorOwnedTitles.add(currentSessionId);
+						}
 					}
+					const entries = sessionTranscript.readStructuredEntries(currentSessionId);
+					const extracted = extractTurnForReader(activePath(entries, deps.session?.leafId() ?? undefined), turnId);
+					if (extracted === null) return;
+					const nowMs = Date.now();
+					const prevTitleAt = lastTitledAt.get(currentSessionId) ?? 0;
+					const needTitle =
+						!operatorOwnedTitles.has(currentSessionId) &&
+						(prevTitleAt === 0 || nowMs - prevTitleAt >= TITLE_REFRESH_DEBOUNCE_MS);
+					const goal = needTitle ? founderGoalRef(deps.session, currentSessionId) : null;
+					const phoneListening = scope.appPresentation.attachController.isPhoneListening();
+					const needNextSteps = deps.getSettings?.().interface.nextPromptSuggestions !== false;
+					const recordedDecisions: RecordedDecisionRef[] = (deps.getDecisionBoard?.() ?? [])
+						.filter((row) => row.origin === "agent")
+						.flatMap((row) =>
+							row.decisions
+								.filter((decision) => decision.status === "active")
+								.map((decision) => ({
+									key: decision.key,
+									value: decision.value,
+									...(decision.label ? { label: decision.label } : {}),
+								})),
+						);
+					const readerInput: TurnReaderInput = {
+						request: extracted.request,
+						reply: extracted.reply,
+						changed: extracted.changed,
+						recordedDecisions,
+						needTitle,
+						phoneListening,
+						needNextSteps,
+						activeTasks: (deps.getTaskBoard?.()?.tasks ?? [])
+							.filter((task) => task.status !== "completed")
+							.slice(0, 3)
+							.map((task) => task.title),
+						recentTools: extracted.recentTools,
+						sessionId: currentSessionId,
+					};
+					void turnReader
+						.read(readerInput)
+						.then((outcome) => {
+							if (generation !== suggestionSettleGeneration || outcome.status !== "ready") return;
+							const liveSessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? "";
+							if (liveSessionId !== expectedSessionId) return;
+							const { result } = outcome;
+							if (result.title && needTitle && !operatorOwnedTitles.has(currentSessionId)) {
+								lastTitledAt.set(currentSessionId, Date.now());
+								try {
+									deps.session?.setName(result.title.title, currentSessionId);
+								} catch {
+									// Title persistence failure never interrupts the UI.
+								}
+								if (goal !== null) {
+									try {
+										editMemberGoal(goal, { kind: "semantic", title: result.title.title });
+									} catch {
+										// Goal may have moved or been named by the operator meanwhile.
+									}
+								}
+								deps.bus?.emit("session.title_changed", {
+									sessionId: currentSessionId,
+									title: result.title.title,
+									...(result.title.state !== undefined ? { state: result.title.state } : {}),
+									source: "memory",
+								});
+							}
+							if (result.nextSteps.length > 0) {
+								scope.suggestionController?.setSuggestions(currentSessionId, result.nextSteps);
+							}
+							if (deps.session) {
+								const items: OpenPointItem[] = result.findings.map((finding, idx) => ({
+									id: `op_${idx + 1}`,
+									kind: finding.kind,
+									quote: finding.quote,
+									summary: finding.summary,
+									status: "open",
+								}));
+								deps.session.appendEntry({
+									kind: "openPoints",
+									parentTurnId: extracted.parentTurnId,
+									turnEndId: extracted.turnEndId,
+									userTurnId: turnId,
+									items,
+									...(result.spoken !== undefined ? { spoken: result.spoken } : {}),
+								});
+								const keyLabel = keybindings.actionLabel("pancode.openpoints.open");
+								const line = formatOpenPointsLine(items, keyLabel);
+								if (line !== null) scope.appPresentation.chatPanel.setTurnOpenPoints(turnId, line);
+								sessionFile.refreshOpenPoints();
+								scope.appPresentation.attachController.notifyOpenPoints(
+									result.spoken,
+									formatOpenPointsCounts(countOpenItems(items)),
+								);
+							}
+						})
+						.catch(() => {
+							// Best-effort post-turn reader never surfaces errors onto the chat loop.
+						});
 				} catch {
 					// Best effort: unreadable session history never blocks turn settlement.
 				}
 			};
-			if (deps.chat.turnPhase().kind !== "idle") {
-				void deps.chat.whenSettled().then(triggerAfterSettle, () => {});
-			} else {
-				triggerAfterSettle();
-			}
+			void deps.chat.whenSettled().then(triggerAfterSettle, () => {});
 		},
 		refreshLiveWorkspaceGit: (force) => void refreshLiveWorkspaceGit(force),
 		refreshFooter: () => {
