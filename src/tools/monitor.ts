@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { MONITOR_ACTION_POLICY } from "../core/builtin-tools.js";
+import { MONITOR_ACTION_POLICY, monitorTargetKind } from "../core/builtin-tools.js";
 import {
 	cloneRunToolBudgetEnvelope,
 	formatBudgetPolicy,
@@ -42,9 +42,9 @@ import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-import { addressedWorker, TASK_TERMINAL_STATES } from "../lib/mailbox/envelope.js";
+import { TASK_TERMINAL_STATES } from "../lib/mailbox/envelope.js";
 import type { BackgroundWork } from "./background-work.js";
-import { BACKGROUND_SHELL_PREFIX, backgroundShellDeadlineNote, backgroundShellLabel } from "./background-work.js";
+import { backgroundShellDeadlineNote, backgroundShellLabel } from "./background-work.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import {
@@ -55,16 +55,12 @@ import {
 } from "./grant-request-text.js";
 import type { JobOperations } from "./job-types.js";
 import {
-	COLLECTIVE_BATCH_ID,
 	collectRuns,
 	durableRunEvidence,
 	effectiveWaitTimeout,
 	monitorErr as err,
-	formatPeerTaskReceipt,
-	formatTurnEndRef,
 	pendingProposalLines,
 	readCollectiveView,
-	readPeerTurnEnd,
 	runShellMonitor,
 	waitUntil,
 	waitYieldResult,
@@ -557,14 +553,12 @@ async function runCollect(
 	operatorMail?: OperatorMailChannel,
 	waitSliceMs?: number,
 ): Promise<ToolResult> {
-	let result = await collectRuns(deps, batchId, runIds, ownership);
+	let result!: ToolResult;
 	let awaiting: ReturnType<typeof requestsAwaitingMain> = [];
 	let proposalPending = false;
-	let first = true;
 	const stop = await waitUntil({
 		done: async () => {
-			if (!first) result = await collectRuns(deps, batchId, runIds, ownership);
-			first = false;
+			result = await collectRuns(deps, batchId, runIds, ownership);
 			if (result.kind !== "ok" || result.details?.complete !== false) return true;
 			const pendingRunIds = Array.isArray(result.details.pendingRunIds)
 				? result.details.pendingRunIds.filter((x): x is string => typeof x === "string")
@@ -718,9 +712,6 @@ async function decideGrant(
 	};
 }
 
-const peerSessionIdOf = (address: string) =>
-	address.startsWith("session:") && !address.includes("@") ? address.slice("session:".length) : null;
-
 async function handlePeerTarget(
 	action: string,
 	target: { kind: "peer"; address: string } | { kind: "peer-task"; taskId: string },
@@ -799,39 +790,26 @@ async function handlePeerTarget(
 		}
 	}
 	if (tasks.length) {
-		const turnEnds = new Map<string, Awaited<ReturnType<typeof readPeerTurnEnd>>>();
-		for (const t of tasks) {
-			const sid = peerSessionIdOf(t.assignee);
-			if (sid && !turnEnds.has(t.assignee)) turnEnds.set(t.assignee, await readPeerTurnEnd(sid));
-		}
 		const complete = tasks.every((t) => TASK_TERMINAL_STATES.has(t.state));
 		const lines = [
 			`peer ${action}${waiting && complete ? " complete" : ""} for ${label}:`,
-			...tasks.flatMap((t) => formatPeerTaskReceipt(t, turnEnds.get(t.assignee) ?? null)),
+			...tasks.map(
+				(t) => `- task ${t.taskId} target=${t.assignee} state=${t.state}${t.note ? `\n  receipt: ${t.note}` : ""}`,
+			),
 		];
 		return { kind: "ok", output: lines.join("\n"), details: { mode: action, target: label, complete, tasks } };
 	}
 	if (target.kind === "peer-task") return err(`unknown assigned task '${target.taskId}'`);
 	if (action === "status") {
-		const listing = host.list().find((e) => e.address === resolved || e.name === target.address);
+		const listing = host.list().find((e) => e.address === resolved);
 		if (!listing) return err(`unknown peer session '${target.address}'`);
-		const sid = peerSessionIdOf(listing.address);
-		const end = sid ? await readPeerTurnEnd(sid) : null;
-		const head = `peer ${listing.address}${listing.name ? ` (${listing.name})` : ""} relation=${listing.relation} state=${listing.state ?? "unknown"}${listing.surface ? ` surface=${listing.surface}` : ""}`;
 		return {
 			kind: "ok",
-			output: end ? `${head}\n${formatTurnEndRef(end)}` : head,
-			details: { mode: "status", target: listing.address, state: listing.state, ...(end ? { turnEndId: end.id } : {}) },
+			output: `peer ${listing.address}${listing.name ? ` (${listing.name})` : ""} relation=${listing.relation} state=${listing.state ?? "unknown"}${listing.surface ? ` surface=${listing.surface}` : ""}`,
+			details: { mode: "status", target: listing.address, state: listing.state },
 		};
 	}
-	const mails = host.inbox().filter((m) => m.origin.includes(resolved.slice(0, 16)));
-	if (mails.length)
-		return {
-			kind: "ok",
-			output: mails.map((m) => m.text).join("\n\n"),
-			details: { mode: action, target: resolved, complete: true, mails: mails.length },
-		};
-	return err(`no assigned task or waiting mail for '${target.address}'`);
+	return err(`no assigned task for '${target.address}'; use agents action=inbox for messages`);
 }
 
 async function handlePlanTarget(
@@ -856,18 +834,14 @@ async function handlePlanTarget(
 	}
 	const record = deps.dispatch.detached?.get(batchId) ?? null;
 	const liveCol = deps.dispatch.collectives?.get(batchId) ?? null;
+	if (!record && !liveCol) return err(`unknown plan '${batchId}'`);
+	if (!record) {
+		const check = editableCollective(deps.dispatch.collectives, { collective: batchId }, ownership.owner.sessionId);
+		if (!check.ok) return err(check.reason);
+	}
 	if (action === "cancel") {
 		if (record && !ownership.ownsBatch(record))
 			return err(`plan '${batchId}' belongs to another session; only the session that dispatched it can cancel it`);
-		if (!record && liveCol) {
-			const check = editableCollective(
-				deps.dispatch.collectives,
-				{ collective: batchId },
-				options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
-			);
-			if (!check.ok) return err(check.reason);
-		}
-		if (!record && !liveCol) return err(`unknown plan '${batchId}'`);
 		const runIds = record
 			? record.runs.map((e) => e.assignmentId)
 			: deps.dispatch
@@ -890,14 +864,8 @@ async function handlePlanTarget(
 		);
 	if (record && !ownership.collectsBatch(record) && !ownership.inherits(record))
 		return err(`plan '${batchId}' belongs to another session; only its owning session can inspect it`);
-	const m = COLLECTIVE_BATCH_ID.exec(batchId);
 	const view = readCollectiveView(
-		record?.board ??
-			(liveCol
-				? { ledger: liveCol.ledgerId, collective: liveCol.collectiveId }
-				: m?.[1] && m[2]
-					? { ledger: m[1], collective: m[2] }
-					: null),
+		record?.board ?? (liveCol ? { ledger: liveCol.ledgerId, collective: liveCol.collectiveId } : null),
 	);
 	if (!record && !view) return err(`unknown plan '${batchId}'`);
 	const runState = (id: string, fallback: string) => {
@@ -926,52 +894,16 @@ type MonitorTarget =
 	| { kind: "plan"; batchId: string }
 	| { kind: "run"; runId: string };
 
-function resolveTarget(raw: string, deps: MonitorToolDeps, sessionId: string | undefined): MonitorTarget {
-	if (raw.startsWith("plan:")) {
-		const inner = raw.slice(5).trim();
-		return isFleetRootId(inner) ? { kind: "fleet", rootId: inner } : { kind: "plan", batchId: inner };
-	}
-	if (raw.startsWith(BACKGROUND_SHELL_PREFIX)) return { kind: "shell", id: raw };
-	if (raw.startsWith("job:")) return { kind: "job", id: raw.slice(4).trim() };
-	if (raw.startsWith("job-")) return { kind: "job", id: raw };
-	if (raw === "creator" || raw.startsWith("session:")) return { kind: "peer", address: raw };
-	if (raw.startsWith("task:")) return { kind: "peer-task", taskId: raw.slice(5).trim() };
+function resolveTarget(raw: string, deps: MonitorToolDeps): MonitorTarget {
+	const kind = monitorTargetKind(raw);
+	if (kind === "shell" || kind === "job") return { kind, id: raw };
+	if (kind === "peer")
+		return raw.startsWith("task:") ? { kind: "peer-task", taskId: raw.slice(5).trim() } : { kind, address: raw };
 	if (isFleetRootId(raw)) return { kind: "fleet", rootId: raw };
-	if (raw.startsWith("worker:")) {
-		const { runId, seat } = addressedWorker(raw as `worker:${string}`);
-		if (seat !== undefined) {
-			const named = deps.dispatch.getRun(runId);
-			const col = named?.ledgerLocator;
-			if (col) {
-				const member = deps.dispatch
-					.listRuns()
-					.find(
-						(r) =>
-							r.ledgerLocator?.ledger === col.ledger &&
-							r.ledgerLocator?.collective === col.collective &&
-							r.ledgerLocator?.member === seat,
-					);
-				if (member) return { kind: "run", runId: member.id };
-			}
-		}
-		return { kind: "run", runId };
-	}
-	const batch = deps.dispatch.detached?.get(raw) ?? null;
-	const liveCol = deps.dispatch.collectives?.get(raw) ?? null;
-	if (
-		batch !== null ||
-		liveCol !== null ||
-		COLLECTIVE_BATCH_ID.test(raw) ||
-		/^c[1-9]\d*$/.test(raw) ||
-		(raw.startsWith("batch-") && deps.dispatch.getRun(raw) === null && deps.dispatch.assignments?.getStored(raw) === null)
-	) {
-		return { kind: "plan", batchId: batch?.id ?? (liveCol ? `${liveCol.ledgerId}/${liveCol.collectiveId}` : raw) };
-	}
-	if (deps.dispatch.getRun(raw) === null && deps.dispatch.assignments?.getStored(raw) === null && sessionId) {
-		const host = mailHost(sessionId);
-		if (host?.tasks().assigned.some((t) => t.taskId === raw)) return { kind: "peer-task", taskId: raw };
-		if (host?.list().some((e) => e.address === `session:${raw}` || e.name === raw)) return { kind: "peer", address: raw };
-	}
+	if (deps.dispatch.detached?.get(raw)) return { kind: "plan", batchId: raw };
+	const live = deps.dispatch.collectives?.get(raw);
+	if (live) return { kind: "plan", batchId: `${live.ledgerId}/${live.collectiveId}` };
+	if (raw.includes("/") || /^c[1-9]\d*$/u.test(raw) || raw.startsWith("batch-")) return { kind: "plan", batchId: raw };
 	return { kind: "run", runId: raw };
 }
 
@@ -986,7 +918,7 @@ function listAll(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined):
 		const jobs = listJobMonitor(deps.jobs);
 		if (jobs.kind === "ok") append("", jobs.output, jobs.details ?? {});
 	}
-	const shells = deps.backgroundWork?.list(options?.sessionId) ?? [];
+	const shells = deps.backgroundWork?.list(options?.sessionId ?? null) ?? [];
 	if (shells.length) {
 		append(
 			"background commands:\n",
@@ -1017,9 +949,12 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 		...monitorToolSurface,
 		async run(args, options): Promise<ToolResult> {
 			if (args.mode !== undefined) return err("use action, not mode");
-			const rawTargets = Array.isArray(args.target)
-				? args.target.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((s) => s.trim())
-				: null;
+			const rawTargets = Array.isArray(args.target) ? args.target : null;
+			if (
+				rawTargets &&
+				(args.action !== "collect" || !rawTargets.length || rawTargets.some((x) => typeof x !== "string" || !x.trim()))
+			)
+				return err("only collect takes an array of non-empty run ids");
 			const single =
 				typeof args.target === "string" ? args.target.trim() : rawTargets?.length === 1 ? (rawTargets[0] ?? "") : "";
 			const action = typeof args.action === "string" ? args.action : single || rawTargets?.length ? "status" : "list";
@@ -1029,16 +964,16 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 			const ownership = ownershipFor(deps, options);
 			const waitTimeout = (fallback: number) => effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs);
 			if (rawTargets && rawTargets.length > 1) {
-				if (action !== "collect")
-					return err(
-						`action=${action} acts on one target; got ${rawTargets.length} targets. Pass one target, or use action="collect" for multiple runs`,
-					);
+				const ids = rawTargets.map((id: string) => id.trim());
+				if (ids.some((id) => resolveTarget(id, deps).kind !== "run")) return err("collect arrays take worker run ids only");
 				const { timeoutMs, waitSliceMs } = waitTimeout(COLLECT_DEFAULT_TIMEOUT_MS);
-				return runCollect(deps, "", rawTargets, timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);
+				return runCollect(deps, "", ids, timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);
 			}
 			if (!single)
 				return err(`action=${action} requires target; call monitor(action="list") first to see running targets`);
-			const resolved = resolveTarget(single, deps, options?.sessionId);
+			const resolved = resolveTarget(single, deps);
+			if (rawTargets && resolved.kind !== "run" && resolved.kind !== "fleet")
+				return err("collect arrays take worker run ids only");
 			if (resolved.kind === "shell") return runShellMonitor(deps.backgroundWork, resolved.id, action, args, options);
 			if (resolved.kind === "job") return runJobMonitor(deps.jobs, resolved.id, action, args, options);
 			if (resolved.kind === "peer" || resolved.kind === "peer-task")
@@ -1056,7 +991,6 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 					...(waitSliceMs !== undefined ? { waitSliceMs } : {}),
 					signal: options?.signal,
 					ownership,
-					dispatch: deps.dispatch,
 					...(deps.fleetRuns ? { onCollected: deps.fleetRuns.markCollected } : {}),
 					...(options?.operatorMail ? { operatorMail: options.operatorMail } : {}),
 				});

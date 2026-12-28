@@ -167,7 +167,7 @@ function harnessReadRoots(): string[] {
 }
 
 /** The classifier's tag on a read-only-admitted cancel control action (`monitor` / `graph`). */
-const CONTROL_CANCEL_REASON = "control:cancel";
+export const CONTROL_CANCEL_REASON = "control:cancel";
 
 function baseClassify(tool: string): ActionClass | null {
 	if (Object.hasOwn(BUILTIN_TOOLS, tool)) return BUILTIN_TOOLS[tool as BuiltinToolName].actionClass;
@@ -1279,16 +1279,9 @@ function classifyCall(rawCall: ClassifierCall, memo: PathWalkMemo | undefined): 
 	const call = normalizeCallPaths(rawCall);
 	if (call.tool === ToolNames.Store) return classifyStore(call.args);
 	if (call.tool === ToolNames.Scratchpad) return classifyScratchpad(call.args);
-	const tableRow = Object.hasOwn(BUILTIN_TOOLS, call.tool) ? BUILTIN_TOOLS[call.tool as BuiltinToolName] : undefined;
-	if (tableRow?.actions !== undefined) {
-		const policy = builtinActionPolicy(call.tool, call.args);
-		if (policy !== null) {
-			return {
-				actionClass: policy.actionClass,
-				reasons: policy.readOnlyAdmitted === true ? [CONTROL_CANCEL_REASON] : [],
-			};
-		}
-	}
+	const policy = builtinActionPolicy(call.tool, call.args);
+	if (policy)
+		return { actionClass: policy.actionClass, reasons: policy.readOnlyAdmitted ? [CONTROL_CANCEL_REASON] : [] };
 	if (
 		call.tool === ToolNames.Agents &&
 		(call.args?.action === "list" ||

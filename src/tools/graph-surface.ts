@@ -16,7 +16,7 @@ export const graphToolSurface = {
 		"Edit an open collective plan graph behind the gateway: revise, rewire, cancel tasks, or decide graph proposals.",
 	parameters: Type.Object({
 		action: StringEnum(GRAPH_ACTIONS),
-		target: Type.Optional(Type.String({ description: "Open collective id (c1, ledger/c1) or member run id." })),
+		target: Type.String({ description: "Open collective id (c1, ledger/c1) or member run id." }),
 		task: Type.Optional(Type.String({ description: "Task/step id (revise/rewire/cancel)." })),
 		base: Type.Optional(Type.Integer({ minimum: 1, description: "Expected task revision." })),
 		message: Type.Optional(Type.String({ description: "revise: new task prompt." })),

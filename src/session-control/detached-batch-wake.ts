@@ -64,7 +64,7 @@ export interface DetachedBatchWakeDeps {
 	pendingDecisions(): ReadonlyArray<DetachedBatchDecision>;
 	stillRunningExtra?(): ReadonlyArray<string>;
 	chat: Pick<ChatLoop, "submit" | "turnPhase" | "queuedMessages" | "getSessionId"> &
-		Partial<Pick<ChatLoop, "personActivity" | "wakeQueue" | "submitMachineTurn" | "machineTurnAvailable">>;
+		Partial<Pick<ChatLoop, "personActivity" | "wakeQueue" | "submitMachineTurn">>;
 	operatorIdle(): boolean;
 	showTurn?(text: string, origin: string): void;
 	onUnsavedNotified?(rootId: string): void;
@@ -161,7 +161,6 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 	const watching = new Set<string>();
 	const decisionWakes = new Map<string, DecisionWake>();
 	let timer: unknown = null;
-	let waking = false;
 	let disposed = false;
 
 	const unbindQueue = queue.bind({
@@ -214,16 +213,16 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		const fresh = decisions.filter(
 			({ id, batchId }) =>
 				watching.has(batchId) &&
+				decisionWakes.get(id)?.kind !== "waking" &&
 				nextDecisionWake(decisionWakes.get(id), "look", now(), activity().turnsEnded).kind === "waking",
 		);
 		const freshIds = fresh.map((d) => d.id);
-		if ((ready.length || unsaved.length || fresh.length) && !waking && chatIsIdle(deps.chat) && deps.operatorIdle()) {
+		if ((ready.length || unsaved.length || fresh.length) && chatIsIdle(deps.chat) && deps.operatorIdle()) {
 			for (const v of [...ready, ...unsaved]) watching.delete(v.id);
 			move(freshIds, "look");
 			const unsavedIds = unsaved.map((v) => v.id);
 			const sessionId = deps.chat.getSessionId();
 			const { stops } = activity();
-			waking = true;
 			void queue
 				.enqueue(
 					workWakeItem(ready, fresh, unsaved, {
@@ -236,13 +235,20 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 						},
 					}),
 				)
-				.catch(() => {})
+				.then((result) => {
+					if (
+						result.status === "refused" &&
+						!disposed &&
+						deps.chat.getSessionId() === sessionId &&
+						(!chatIsIdle(deps.chat) || !deps.operatorIdle())
+					)
+						for (const v of [...ready, ...unsaved]) watching.add(v.id);
+				})
 				.finally(() => {
-					waking = false;
 					move(freshIds, activity().stops > stops ? "stopped" : "refused");
 					syncTimer();
 				});
-		} else queue.poke();
+		}
 		syncTimer();
 	}
 
@@ -274,7 +280,7 @@ export function openBackgroundWork({
 	return [
 		...openDetachedBatchViews(dispatch),
 		...uncollectedFleetRootViews(fleetRuns),
-		...(backgroundWork?.views() ?? []),
+		...(backgroundWork?.views(dispatch.owner?.().sessionId) ?? []),
 	];
 }
 

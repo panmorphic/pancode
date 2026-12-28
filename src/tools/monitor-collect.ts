@@ -4,8 +4,6 @@ import { join } from "node:path";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
-import { deriveTurnEndLabel, type TurnEnd } from "../core/turn-end.js";
-import { isRecord } from "../core/type-guards.js";
 import {
 	isPartialWorkOutcomeCode,
 	PARTIAL_WORK_LABEL,
@@ -19,7 +17,6 @@ import {
 	foldLedger,
 	type GraphProposalView,
 	heldLedger,
-	type MailTaskView,
 	pendingGraphProposals,
 	readLedgerSource,
 } from "../domains/agentives/index.js";
@@ -51,6 +48,7 @@ import {
 	markRunningShellResult,
 	renderBackgroundShellResult,
 } from "./background-work.js";
+import { killBackground } from "./bash.js";
 import {
 	earlierFailedAttempts,
 	fitBatchResult,
@@ -215,7 +213,7 @@ function resolveCollectRow(deps: MonitorToolDeps, originalRunId: string, agentId
 	};
 }
 
-export const COLLECTIVE_BATCH_ID = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(c[1-9][0-9]*)$/;
+const COLLECTIVE_BATCH_ID = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(c[1-9][0-9]*)$/;
 
 function collectiveRefForBatch(batchId: string, board: LedgerBoardRef | null): LedgerBoardRef | null {
 	if (board !== null) return board;
@@ -247,53 +245,6 @@ export function pendingProposalLines(collectiveId: string, proposals: ReadonlyAr
 		),
 		`Decide each with gateway(op="call", capability="graph", args={action:"admit_proposal"|"refuse_proposal", target:"${collectiveId}", proposal_id:"<id>"}) or dispatch(collective="${collectiveId}", admit_proposal="<id>", ...).`,
 	];
-}
-
-/** One-line canonical reference to a settled TurnEnd record, shared by peer receipts and monitor collection. */
-export function formatTurnEndRef(end: TurnEnd): string {
-	const parts = [
-		`turn_end=${end.id}`,
-		`label=${deriveTurnEndLabel(end)}`,
-		`terminal=${end.terminal.kind}${end.terminal.cause ? `(${end.terminal.cause})` : ""}`,
-		`verdict=${end.assessment.verdict}`,
-		end.reply.kind === "ref" ? `reply=${end.reply.turnId}` : `reply=none(${end.reply.reason})`,
-	];
-	if (end.effects.kind === "paths" && end.effects.paths?.length) {
-		const shown = end.effects.paths.slice(0, 8);
-		parts.push(
-			`changed=${JSON.stringify(shown)}${end.effects.paths.length > 8 ? `(+${end.effects.paths.length - 8} more)` : ""}`,
-		);
-	} else if (end.effects.kind === "unknown") parts.push("changed=unknown");
-	if (end.assessment.facts.length > 0) parts.push(`facts=${end.assessment.facts.join(",")}`);
-	return parts.join(" ");
-}
-
-/** Read a local peer session's latest settled TurnEnd record, or null when unavailable. */
-export async function readPeerTurnEnd(peerSessionId: string): Promise<TurnEnd | null> {
-	try {
-		const { readSessionEntriesForId } = await import("../domains/session/index.js");
-		const loaded = await readSessionEntriesForId(pancodeStateDir(), peerSessionId);
-		if (loaded.missing) return null;
-		for (let i = loaded.entries.length - 1; i >= 0; i -= 1) {
-			const entry = loaded.entries[i];
-			if (entry?.kind !== "custom" || entry.customType !== "turnOutcome" || !isRecord(entry.data)) continue;
-			const turnEnd = entry.data.turnEnd;
-			if (isRecord(turnEnd) && typeof turnEnd.id === "string") return turnEnd as unknown as TurnEnd;
-		}
-		return null;
-	} catch {
-		// Unreadable or remote peer ledger: fall back to the receipt's own fields.
-		return null;
-	}
-}
-
-/** Canonical collected line(s) for a peer task receipt, referencing TurnEnd without paraphrasing it. */
-export function formatPeerTaskReceipt(task: MailTaskView, turnEnd: TurnEnd | null): string[] {
-	const hasTurnEndInNote = task.note?.includes("turn_end=") === true;
-	const ref = !hasTurnEndInNote && turnEnd !== null ? ` ${formatTurnEndRef(turnEnd)}` : "";
-	const lines = [`- task ${task.taskId} target=${task.assignee} state=${task.state}${ref}`];
-	if (task.note !== undefined && task.note.trim().length > 0) lines.push(`  receipt: ${task.note}`);
-	return lines;
 }
 
 export const monitorErr = (message: string): ToolResult => ({ kind: "error", message: `monitor: ${message}` });
@@ -333,11 +284,9 @@ const unknownBackgroundShell = (id: string) =>
 function findOwnedShell(
 	backgroundWork: BackgroundWork | undefined,
 	id: string,
-	sessionId: string | undefined,
+	sessionId: string | null | undefined,
 ): BackgroundShell | null {
-	if (backgroundWork === undefined) return null;
-	const visible = sessionId === undefined ? backgroundWork.list() : backgroundWork.list(sessionId);
-	return visible.find((shell) => shell.id === id && shell.operator !== "private") ?? null;
+	return backgroundWork?.list(sessionId).find((shell) => shell.id === id && shell.operator !== "private") ?? null;
 }
 
 function shellLiveLines(shell: BackgroundShell): string[] {
@@ -388,7 +337,7 @@ export async function runShellMonitor(
 		return monitorErr(
 			`action=${action} applies to worker runs, not background shells (use status, peek, collect, or cancel).`,
 		);
-	const shell = findOwnedShell(work, id, options?.sessionId);
+	const shell = findOwnedShell(work, id, options?.sessionId ?? null);
 	if (!shell || !work) return unknownBackgroundShell(id);
 	if (action === "status" || action === "peek") {
 		const elapsed = formatElapsedSeconds(Math.max(0, Date.now() - shell.startedAt));
@@ -427,16 +376,7 @@ export async function runShellMonitor(
 			return monitorErr(
 				`background command '${id}' already finished (${backgroundShellOutcome(shell)}); nothing to cancel`,
 			);
-		work.stop(id, "canceled through monitor by the owning session");
-		const settled = await work.wait(id, 10_000, options?.signal);
-		const result = settled && settled.state !== "running" ? work.collect(id) : null;
-		return settled && result
-			? shellCollected(settled, result, { action: "cancel", target: id, shellAborted: true })
-			: {
-					kind: "ok",
-					output: `cancellation signalled for ${id}; collect with monitor(action="collect", target=${JSON.stringify(id)}) once it exits.`,
-					details: { action: "cancel", target: id, complete: false },
-				};
+		return killBackground([id], { ...options, backgroundWork: work });
 	}
 	const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(
 		args.timeout_ms,
@@ -450,7 +390,7 @@ export async function runShellMonitor(
 		options?.signal,
 		options?.operatorMail,
 		waitSliceMs,
-		options?.sessionId,
+		options?.sessionId ?? null,
 	);
 }
 
@@ -536,7 +476,7 @@ export async function collectBackgroundShell(
 	signal: AbortSignal | undefined,
 	operatorMail?: OperatorMailChannel,
 	waitSliceMs?: number,
-	sessionId?: string,
+	sessionId?: string | null,
 ): Promise<ToolResult> {
 	let shell = findOwnedShell(backgroundWork, batchId, sessionId);
 	if (shell === null || backgroundWork === undefined) return unknownBackgroundShell(batchId);

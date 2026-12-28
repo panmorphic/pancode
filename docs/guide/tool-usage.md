@@ -805,7 +805,7 @@ gateway(op="call", capability="web_fetch", args={url: "https://example.com", for
 
 ## monitor: observe, guide, cancel, or answer dispatched work
 
-Inspects, waits on, guides, cancels, or answers permission requests for detached worker runs, background commands (`sh-<n>`), jobs (`job-<n>`), peer sessions (`session:<id>` / `task:<id>`), and plans (`plan:<id>` / `fleet-...`). Observation actions (`list`, `status`, `peek`, `record`, `answer`, `tools`, `wait`, `collect`) are read/parallel; `guide`, `cancel`, `approve`, and `deny` are sequential dispatch actions. Source: [monitor.ts](../../src/tools/monitor.ts).
+Use `target` for a run, batch, `sh-N`, `job-...`, `session:<id>`, `task:<id>` or plan. Source: [monitor.ts](../../src/tools/monitor.ts).
 
 | `action` | Returns / Effect |
 | --- | --- |
@@ -821,13 +821,6 @@ Inspects, waits on, guides, cancels, or answers permission requests for detached
 | `cancel` | Ends a running worker, assignment, background command, job, or plan. |
 | `approve`, `deny` | Answers `request_id` on a worker run. One approval covers one call. |
 
-```text
-monitor(target="run-01H...", action="peek")
-monitor(action="collect", target="sh-2")
-monitor(target="run-01H...", action="guide", message="Skip the docs sweep; limit the fix to tests/contracts and report the diff.")
-monitor(target="run-01H...", action="approve", request_id="req-...")
-```
-
 - `timeout_ms` is at most 600000. A timeout returns `timedOut: true` and leaves the work running.
 - `wait` and `collect` return early with `permissionPending: true` when a worker needs the main agent's decision; answer with `monitor(action="approve"|"deny", target=<run_id>, request_id=...)`.
 - Below `yolo` an `approve` goes on to the operator, and a headless run denies it. At `yolo` it is granted only inside the worker's own permit.
@@ -837,11 +830,6 @@ monitor(target="run-01H...", action="approve", request_id="req-...")
 ## graph: edit an open collective plan
 
 Behind the gateway (`gateway(op="call", capability="graph", args=...)`). Modifies a live open collective plan: `revise`, `rewire`, `cancel`, `admit_proposal`, or `refuse_proposal`. Source: [graph.ts](../../src/tools/graph.ts).
-
-```text
-gateway(op="call", capability="graph", args={action: "revise", target: "c1", task: "t2", base: 1, message: "Keep the check in tests/contracts"})
-gateway(op="call", capability="graph", args={action: "admit_proposal", target: "c1", proposal_id: "p1"})
-```
 
 ## tasks: the session task board
 

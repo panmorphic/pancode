@@ -1104,7 +1104,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	// Once a run leaves the stream, however it ended, its last request is no prefix anything will extend.
 	phaseListeners.add((next, prev) => {
 		if (prev.kind === "streaming" && next.kind !== "streaming") keepalive.cancel();
-		if (next.kind === "idle" && prev.kind !== "idle") wakeQueue.poke();
 	});
 
 	const steering = createChatLoopSteering(afterMachine, state);

@@ -134,7 +134,7 @@ interface ToolRowSpec {
 	/** Progressive and past tense of the action, for a running and a settled row. */
 	verbs: readonly [running: string, settled: string];
 	/**
-	 * Verbs that depend on the call's arguments: a steer that cancels, a fetch
+	 * Verbs that depend on the call's arguments: a monitor that cancels, a fetch
 	 * that posts, a monitor call that waits. `details` is the settled result's,
 	 * null while the call runs. Null keeps `verbs`.
 	 */

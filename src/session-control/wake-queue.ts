@@ -24,15 +24,13 @@ export interface WakeSurface {
 export interface WakeQueue {
 	enqueue(item: WakeItem): Promise<MachineTurnResult>;
 	bind(surface: WakeSurface): () => void;
-	poke(): void;
 	dispose(): void;
 }
 
 type WakeChat = Pick<ChatLoop, "submit" | "turnPhase" | "queuedMessages" | "getSessionId"> &
-	Partial<Pick<ChatLoop, "submitMachineTurn" | "machineTurnAvailable" | "wakeQueue">>;
+	Partial<Pick<ChatLoop, "submitMachineTurn">>;
 
 const refused = (reason: string): MachineTurnResult => ({ status: "refused", turnId: null, reason });
-const isolated = (item: WakeItem) => item.constraints !== undefined || item.operatorAuthored === true;
 
 function formatWakeMessage(items: ReadonlyArray<Pick<WakeItem, "label" | "result">>, running: ReadonlyArray<string>) {
 	return [
@@ -51,7 +49,7 @@ function toRequest(
 	sessionId: string,
 	current: () => boolean,
 ): MachineTurnRequest {
-	const solo = items.length === 1 ? items[0] : undefined;
+	const machine = items.find((i) => i.kind !== "work");
 	const displayLine = items
 		.map((i) => i.displayLine)
 		.filter(Boolean)
@@ -59,32 +57,23 @@ function toRequest(
 	const origins = [...new Set(items.map((i) => i.origin).filter(Boolean))];
 	const origin = origins.length === 1 ? (origins[0] ?? "wake") : origins.join(" + ") || "wake";
 	const announcedWork = items.flatMap((i) => i.announcedWork ?? []);
-	const titleText = items
-		.map((i) => i.titleText)
-		.filter(Boolean)
-		.join("\n");
-	const signals = items.flatMap((i) => (i.signal ? [i.signal] : []));
 	return {
-		jobId: solo?.jobId ?? "wake",
-		executionId: solo?.executionId ?? randomUUID(),
-		text: formatWakeMessage(items, running),
+		jobId: machine?.jobId ?? "background-work",
+		executionId: machine?.executionId ?? randomUUID(),
+		// A safety judge must never read status or peer data as the operator's words.
+		text: machine?.operatorAuthored && machine.result ? machine.result : formatWakeMessage(items, running),
 		origin,
 		sessionId,
-		signal:
-			signals.length === 0
-				? new AbortController().signal
-				: signals.length === 1
-					? (signals[0] as AbortSignal)
-					: AbortSignal.any(signals),
+		signal: machine?.signal ?? new AbortController().signal,
 		isAdmissionCurrent: current,
-		...(titleText ? { titleText } : {}),
+		...(machine?.titleText !== undefined ? { titleText: machine.titleText } : {}),
 		...(displayLine ? { display: { text: displayLine, note: origin } } : {}),
 		...(announcedWork.length ? { announcedWork } : {}),
-		...(solo?.operatorAuthored ? { operatorAuthored: true } : {}),
-		...(solo?.constraints ? { constraints: solo.constraints } : {}),
-		...(solo?.notice ? { notice: solo.notice } : {}),
+		...(machine?.operatorAuthored ? { operatorAuthored: true } : {}),
+		...(machine?.constraints ? { constraints: machine.constraints } : {}),
+		...(machine?.notice ? { notice: machine.notice } : {}),
 		onStarting: () => {
-			if (items.some((i) => i.onStarting && !i.onStarting())) return false;
+			if (machine?.onStarting && !machine.onStarting()) return false;
 			for (const i of items) i.onAdmitted?.();
 			return true;
 		},
@@ -105,10 +94,6 @@ export function createWakeQueue(deps: { chat: () => WakeChat; coalesceMs?: numbe
 	let flushing = false;
 	let disposed = false;
 
-	const canRun = (chat: WakeChat, item: WakeItem) =>
-		item.kind === "work"
-			? chatIsIdle(chat) && (surface.operatorIdle?.() ?? true)
-			: (chat.machineTurnAvailable?.() ?? chatIsIdle(chat));
 	const schedule = (ms: number): void => {
 		if (disposed || flushing || !queue.length) return;
 		if (ms <= 0) {
@@ -126,32 +111,32 @@ export function createWakeQueue(deps: { chat: () => WakeChat; coalesceMs?: numbe
 
 	const flush = async (): Promise<void> => {
 		if (disposed || flushing || !queue.length) return;
-		let chat: WakeChat;
-		try {
-			chat = deps.chat();
-		} catch {
-			return;
-		}
+		const chat = deps.chat();
 		for (let i = queue.length - 1; i >= 0; i -= 1) {
 			const e = queue[i];
-			if (e && (e.item.signal?.aborted || e.item.isAdmissionCurrent?.() === false)) {
+			if (
+				e &&
+				(e.item.signal?.aborted ||
+					e.item.isAdmissionCurrent?.() === false ||
+					(e.item.kind === "work" && (!chatIsIdle(chat) || surface.operatorIdle?.() === false)))
+			) {
 				queue.splice(i, 1);
 				e.resolve(refused("wake admission is no longer current"));
 			}
 		}
-		const headIdx = queue.findIndex((e) => canRun(chat, e.item));
-		const head = headIdx >= 0 ? queue[headIdx] : undefined;
+		const head = queue.shift();
 		if (!head) return;
-		const batch = isolated(head.item) ? queue.splice(headIdx, 1) : [];
-		if (!isolated(head.item)) {
-			for (let i = 0; i < queue.length; ) {
-				const c = queue[i];
-				if (c && !isolated(c.item) && canRun(chat, c.item)) batch.push(...queue.splice(i, 1));
-				else i += 1;
-			}
+		// A job owns its start, constraints, cancellation and receipt. Only merge work notices with one mail turn.
+		const batch = [head];
+		let machine = head.item.kind !== "work";
+		while (head.item.kind !== "job" && queue[0] && queue[0].item.sessionId === head.item.sessionId) {
+			const { kind } = queue[0].item;
+			if (kind === "job" || (kind === "mail" && machine)) break;
+			machine ||= kind === "mail";
+			batch.push(...queue.splice(0, 1));
 		}
 		const items = batch.map((e) => e.item);
-		const sessionId = items.find((i) => i.sessionId !== undefined)?.sessionId ?? chat.getSessionId();
+		const sessionId = head.item.sessionId ?? chat.getSessionId();
 		const current = () =>
 			!disposed &&
 			(sessionId === null || chat.getSessionId() === sessionId) &&
@@ -161,8 +146,8 @@ export function createWakeQueue(deps: { chat: () => WakeChat; coalesceMs?: numbe
 		flushing = true;
 		let result: MachineTurnResult = refused("wake did not run");
 		try {
-			if (chat.submitMachineTurn && sessionId !== null) {
-				result = await chat.submitMachineTurn(req);
+			if (machine) {
+				if (chat.submitMachineTurn && sessionId !== null) result = await chat.submitMachineTurn(req);
 			} else {
 				let admitted = false;
 				await chat.submit(req.text, {
@@ -204,7 +189,6 @@ export function createWakeQueue(deps: { chat: () => WakeChat; coalesceMs?: numbe
 				if (surface === next) surface = {};
 			};
 		},
-		poke: () => schedule(0),
 		dispose() {
 			disposed = true;
 			if (timer) clearTimeout(timer);

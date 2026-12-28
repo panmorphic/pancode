@@ -602,7 +602,7 @@ function backgroundedBashResult(shell: BackgroundShell, command: string): ToolRe
 const KILL_BACKGROUND = /^\s*kill(?:\s+-(?:9|15|KILL|TERM|INT))?((?:\s+sh-\d+)+)\s*$/u;
 const KILL_BACKGROUND_WAIT_MS = 10_000;
 
-async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOptions): Promise<ToolResult> {
+export async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOptions): Promise<ToolResult> {
 	const work = options.backgroundWork;
 	const known = new Set(work?.list(options.sessionId ?? null).map((shell) => shell.id));
 	const unknown = ids.filter((id) => !known.has(id));

@@ -19,10 +19,10 @@ function bashCommandMutates(command: unknown): boolean {
 }
 
 /**
- * Whether one tool call may change state (write, edit, mutating bash/git, dispatch-class except steer cancel,
+ * Whether one tool call may change state (write, edit, mutating bash/git, dispatch-class except run or task cancel,
  * unclassified MCP tools, or a gateway chain with a mutating step). Expects canonical PanCode names (Claude SDK calls
  * map through `mapClaudeToolCall` first) or external `mcp__<server>__<tool>` names. Reads, pure checks, verify,
- * ledger/tasks/finish, and steer cancel return false. The mutation hold (`src/engine/mutation-hold.ts`) and a headless
+ * ledger/tasks/finish, and run or task cancel return false. The mutation hold (`src/engine/mutation-hold.ts`) and a headless
  * run's no-op verdict both read it.
  */
 export function isMutatingToolCall(
@@ -48,8 +48,9 @@ export function isMutatingToolCall(
 		const fields = checkGitFields(args ?? {});
 		return fields.ok && !isGitInspectOp(fields.op);
 	}
+	const action = builtinActionPolicy(name, args);
+	if (action) return action.actionClass !== "read" && action.mutates !== false;
 	if (name === ToolNames.Verify || declaredReadOnly?.(name) === true) return false;
-	if (builtinActionPolicy(name, args)?.mutates === false) return false;
 	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
 	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.
 	if (classified.actionClass === "unknown") {

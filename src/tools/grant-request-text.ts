@@ -6,7 +6,7 @@ import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.
 /**
  * How a worker permission request routed to the main agent reads in dispatch
  * and monitor output (Phase D): what it asks, who may decide, and the exact
- * steer call that answers it. Only the bounded preview appears here.
+ * monitor call that answers it. Only the bounded preview appears here.
  */
 export function grantRequestLines(view: WorkerGrantView): string[] {
 	const remainingMs = Date.parse(view.deadlineAt) - Date.now();

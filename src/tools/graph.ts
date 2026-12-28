@@ -79,7 +79,11 @@ async function applyEditAction(
 ): Promise<ToolResult> {
 	const onRunning = args.on_running ?? "refuse";
 	if (onRunning !== "refuse" && onRunning !== "restart") return err("on_running must be 'refuse' or 'restart'");
-	const hasArrays = Array.isArray(args.revise) || Array.isArray(args.rewire) || Array.isArray(args.cancel);
+	if (action === "cancel" && (args.revise !== undefined || args.rewire !== undefined))
+		return err("cancel cannot revise or rewire tasks; use action=revise for a mixed edit");
+	if (action === "rewire" && (args.revise !== undefined || args.cancel !== undefined))
+		return err("rewire takes only dependency edits; use action=revise for a mixed edit");
+	const hasArrays = [args.revise, args.rewire, args.cancel].some((v) => Array.isArray(v) && v.length);
 	const single = hasArrays
 		? null
 		: {
@@ -271,7 +275,7 @@ export function createGraphTool(deps: GraphToolDeps): BuiltinToolSurface {
 	return {
 		...graphToolSurface,
 		async run(args, options): Promise<ToolResult> {
-			const action = str(args.action);
+			const action = args.action;
 			if (
 				action !== "revise" &&
 				action !== "rewire" &&
@@ -283,9 +287,13 @@ export function createGraphTool(deps: GraphToolDeps): BuiltinToolSurface {
 			const target = str(args.target);
 			if (!target) return err("missing target (collective id or member run id)");
 			const caller = options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null;
-			const byCol = editableCollective(deps.dispatch.collectives, { collective: target }, caller);
-			const resolved = byCol.ok ? byCol : editableCollective(deps.dispatch.collectives, { runId: target }, caller);
-			if (!resolved.ok) return err(!byCol.ok ? byCol.reason : resolved.reason);
+			const registry = deps.dispatch.collectives;
+			const resolved = editableCollective(
+				registry,
+				registry?.get(target) ? { collective: target } : { runId: target },
+				caller,
+			);
+			if (!resolved.ok) return err(resolved.reason);
 			return action === "admit_proposal" || action === "refuse_proposal"
 				? decideProposal(deps, action, args, resolved.handle, options)
 				: applyEditAction(deps, action, args, resolved.handle, options);

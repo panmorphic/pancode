@@ -311,9 +311,10 @@ export async function runGatewayChain(
 		// permission surface; it must not race other operations, even though the
 		// context tool's ordinary observation modes support concurrency.
 		return (
-			(policy?.executionMode ?? spec?.executionMode) === "parallel" &&
-			(policy?.actionClass ?? spec?.baseActionClass) === "read" &&
-			spec?.safetyCall === undefined &&
+			spec !== undefined &&
+			(policy?.executionMode ?? spec.executionMode) === "parallel" &&
+			(policy?.actionClass ?? spec.baseActionClass) === "read" &&
+			(spec.safetyCall === undefined || policy !== null) &&
 			step.capability !== ToolNames.Context
 		);
 	};

@@ -421,7 +421,7 @@ function envelopeSummaryLine(envelope: DispatchEnvelopeSummary): string {
 
 /**
  * The model-facing dispatch result. `compact` (the default) keeps each run's key facts, its trust or verdict line and
- * evidence notices, and an excerpt of its answer, pointing at `monitor(mode="record")` for the rest; `full` returns
+ * evidence notices, and an excerpt of its answer, pointing at `monitor(action="record")` for the rest; `full` returns
  * each answer up to its share of `maxOutputBytes`, the form a caller gets by setting max_output_bytes (WTF-P 0.8.3 C3).
  */
 export function formatDispatchOutput(

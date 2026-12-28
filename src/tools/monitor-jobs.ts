@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { monitorTargetKind } from "../core/builtin-tools.js";
 import { formatElapsed } from "../core/format-time.js";
 import type { JobRecord } from "../core/job-types.js";
 import { jobIsComplete } from "../domains/scheduling/index.js";
@@ -56,7 +58,8 @@ export async function runJobMonitor(
 	const slice = waiting ? cacheWaitSliceMs(options?.promptCacheTtlMs) : undefined;
 	const waitSliceMs = slice !== undefined && (timeout as number) > slice ? slice : undefined;
 	let job = jobs.status(id);
-	if (!job) return err("unknown job or creator session/process/cwd ownership does not match.");
+	if (!job || (options?.sessionId !== undefined && job.owner.sessionId !== options.sessionId))
+		return err("unknown job or creator session/process/cwd ownership does not match.");
 	if (
 		waiting &&
 		options?.turnId !== undefined &&
@@ -127,11 +130,11 @@ export function createJobMonitorTool(jobs: JobOperations): BuiltinToolSurface {
 	return {
 		...monitorToolSurface,
 		async run(args, options) {
-			const raw = typeof args.target === "string" ? args.target.trim() : "";
-			const id = raw.startsWith("job:") ? raw.slice(4).trim() : raw;
+			if (args.mode !== undefined) return err("use action, not mode");
+			const id = typeof args.target === "string" ? args.target.trim() : "";
 			const action = typeof args.action === "string" ? args.action : id ? "status" : "list";
-			if (action === "list" && !id) return listJobMonitor(jobs);
-			return id
+			if (action === "list" && args.target === undefined) return listJobMonitor(jobs);
+			return monitorTargetKind(id) === "job"
 				? runJobMonitor(jobs, id, action, args, options)
 				: err("worker monitoring is unavailable on this host; pass a job target or action=list.");
 		},

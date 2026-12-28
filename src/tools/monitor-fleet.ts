@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { runRecordEnded } from "../core/views/run-lifecycle.js";
+import { hostname } from "node:os";
 import { pancodeStateDir } from "../core/xdg.js";
-import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { writeRootCancelRequest } from "../domains/dispatch/cancel-requests.js";
 import { fleetEndLines, fleetEndStepRuns } from "../domains/dispatch/fleet-end-document.js";
 import {
 	type FleetRootRecord,
@@ -178,7 +178,6 @@ export async function monitorFleetRoot(input: {
 	waitSliceMs?: number;
 	signal: AbortSignal | undefined;
 	ownership: DispatchOwnership;
-	dispatch?: DispatchContract;
 	onCollected?: (rootId: string) => void;
 	operatorMail?: OperatorMailChannel;
 }): Promise<ToolResult> {
@@ -196,17 +195,18 @@ export async function monitorFleetRoot(input: {
 	if (!input.ownership.inProject(view.record.cwd))
 		return err(`fleet root '${rootId}' belongs to another project; only sessions in that project can inspect it`);
 	if (mode === "cancel") {
-		const active =
-			input.dispatch
-				?.listRuns(undefined, (r) => !runRecordEnded(r) && input.ownership.ownsRun(r))
-				.filter((r) => r.lineage?.rootRunId === rootId || r.id === rootId) ?? [];
-		if (!active.length)
-			return err(`playbook root '${rootId}' has no active worker runs owned by this session to cancel.`);
-		for (const r of active) input.dispatch?.abort(r.id, { cause: "steer", detail: "canceled through monitor" });
+		if (
+			!view.record.session ||
+			view.record.session !== input.ownership.owner.sessionId ||
+			view.record.host !== hostname()
+		)
+			return err(`only the owning session on ${view.record.host} can cancel fleet root '${rootId}'`);
+		if (view.state !== "running") return err(`fleet root '${rootId}' is ${view.state}; nothing to cancel`);
+		writeRootCancelRequest(rootId, "canceled through monitor by the dispatching session");
 		return {
 			kind: "ok",
-			output: `cancellation signalled for ${active.length} active step run(s) of ${rootId}: ${active.map((r) => r.id).join(", ")}.`,
-			details: { action: "cancel", target: rootId, canceledRunIds: active.map((r) => r.id) },
+			output: `cancellation requested for fleet root ${rootId}.`,
+			details: { action: "cancel", target: rootId },
 		};
 	}
 	if (mode === "peek" || mode === "tools")

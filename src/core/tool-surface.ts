@@ -37,7 +37,7 @@ export type ToolPlacement = "direct" | "gateway";
  * code never goes through the shell (row 145), context directly so skills,
  * workspace, settings, budget and recall match workers without a gateway
  * round-trip, gateway as the composition wrapper, and the orchestrator's own
- * job (dispatch, verify, ask_user, and monitor, steer and tasks, which follow a
+ * job (dispatch, verify, ask_user, and monitor and tasks, which follow a
  * dispatch through: behind the gateway 53 of 54 overnight dispatches blocked on
  * their workers). The set is fixed for the session (#423). Everything else is
  * learned on demand; workers retain their recipe surface.

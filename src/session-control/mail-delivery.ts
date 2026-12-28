@@ -41,9 +41,9 @@ import { turnAuthoredChecks } from "../core/call-fact.js";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
+import { isRecord } from "../core/type-guards.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
-import { formatTurnEndRef } from "../tools/monitor-collect.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
 import { type TurnPhase, turnIsOver } from "./turn-state.js";
 
@@ -506,8 +506,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (host === null || deps.sessionId() !== host.sessionId) return;
 		const failure = runFailureNote(event);
 		const outcome = failure === null ? "done" : "failed";
-		const turnEnd = deps.api().lastTurnEnd?.() ?? null;
-		const note = (turnEnd !== null ? formatTurnEndRef(turnEnd) : (failure ?? "turn ended")).slice(0, 2000);
+		const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
 		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 		const stillQueued = new Set(
 			deps
@@ -653,7 +652,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		}
 		if (deps.headless || turnInFlight) return;
 		const api = deps.api();
-		if (api.machineTurnAvailable?.() !== true) return;
+		if (!api.submitMachineTurn || api.machineTurnAvailable?.() !== true) return;
 		const batch = pending;
 		pending = [];
 		const tasks = batch.flatMap((d) => (d.task === undefined ? [] : [d.task]));
@@ -687,9 +686,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		};
 		const admitted = api.wakeQueue
 			? api.wakeQueue.enqueue({ ...common, kind: "mail", label: origin, result: body, displayLine })
-			: api.submitMachineTurn
-				? api.submitMachineTurn({ ...common, text: body, display: { text: displayLine, note: origin } })
-				: Promise.resolve({ status: "refused" as const, turnId: null, reason: "no wake admission seam" });
+			: api.submitMachineTurn({ ...common, text: body, display: { text: displayLine, note: origin } });
 		void admitted
 			.then(
 				(result) => {
@@ -698,14 +695,20 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						if (host === current) pending = [...batch, ...pending];
 						return;
 					}
-					const end = deps.api().lastTurnEnd?.() ?? null;
-					const note = (
-						end !== null
-							? formatTurnEndRef(end)
-							: result.status === "succeeded"
-								? "turn ended"
-								: `turn ${result.status}${result.reason ? `: ${result.reason}` : ""}`
-					).slice(0, 2000);
+					if (host !== current || !tasks.length) return;
+					let note = `turn ${result.status}${result.reason ? `: ${result.reason}` : ""}`.slice(0, 2000);
+					// A successor may already have settled. Only cite the turn that took this mail.
+					if (result.turnId) {
+						const entries = deps.readEntries();
+						for (let i = entries.length - 1; i >= 0; i--) {
+							const entry = entries[i];
+							if (!isRecord(entry) || entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
+							if (!isRecord(entry.data) || entry.data.turnId !== result.turnId) continue;
+							const end = entry.data.turnEnd;
+							if (isRecord(end) && typeof end.id === "string") note = `turn_end=${end.id}`;
+							break;
+						}
+					}
 					for (const task of tasks) settle(current, task, result.status === "succeeded" ? "done" : "failed", note);
 				},
 				() => {
