@@ -501,7 +501,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				return;
 			}
 			recordOpaque(id, effectiveTool, effectiveArgs);
-			if ((!mutated && launchMutationCount === rev) || (mutated && checkSettled)) {
+			const checkedAfterOwnMutation = mutated && fact.outcome === "passed" && (!fact.check || checkSettled);
+			const checkedRev = launchMutationCount + (checkedAfterOwnMutation ? 1 : 0);
+			if (checkedRev === rev) {
 				toolsRanAt.set(effectiveTool, rev);
 				if (effectiveTool === ToolNames.Verify) verifyCallsRanAt.set(id, rev);
 				if (fact.of && call.tool !== effectiveTool) toolsRanAt.set(call.tool, rev);
@@ -535,7 +537,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				failedWrites.delete(t);
 			}
 			if (call.readPath !== null) readPaths.add(call.readPath);
-			const checkedRev = mutated && checkSettled ? rev : launchMutationCount;
 			if (effectiveTool === ToolNames.Bash && effectiveCommand) {
 				const split = splitGroundingBashChecks(
 					effectiveCommand,
