@@ -84,28 +84,24 @@ export function coordinatorDispatchParameters() {
 	return Type.Object({
 		host: Type.Optional(HostTargetSchema),
 		route: Type.Optional(RouteTargetSchema),
-		list: Type.Optional(Type.Boolean({ description: "List worker recipes and tools." })),
-		agent: Type.Optional(Type.String({ description: "Recipe id from list." })),
+		list: Type.Optional(Type.Boolean({ description: "List recipes and tools." })),
+		agent: Type.Optional(Type.String({ description: "Recipe id from Agents/list." })),
 		task: Type.Optional(
 			Type.String({
-				description:
-					"Self-contained assignment (outcome & constraints), not operator text; omit with list/tasks/playbook. Checker runs `check: <cmd>` lines.",
+				description: "Self-contained assignment (outcome, constraints); omit with list/tasks/playbook.",
 			}),
 		),
 		intent: Type.Optional(intent),
 		// No `tags`: store grants are taught on demand (gateway describe dispatch); the canonical schema admits them.
 		// `context` stays off too, but a model cannot ask for a field it never saw, so a fork worker ran isolated (FL-5).
 		// The tool description leaves briefing to this line, and detach to its own sentence, to stay in the byte budget.
-		briefing: Type.Optional(
-			Type.String({ description: "Parent evidence; fork/splice history: gateway describe dispatch." }),
-		),
+		briefing: Type.Optional(Type.String({ description: "Parent evidence; fork/splice: describe dispatch." })),
 		// A plain string: this schema is checked before the canonical one, so an
 		// enum here would refuse the compete and council modes describe teaches.
 		// The last clause is the only cue that those modes exist at all.
 		mode: Type.Optional(
 			Type.String({
-				description:
-					"parallel|sequential|pipeline; compete, council, review, select, envelope, team: gateway describe dispatch.",
+				description: "parallel|sequential|pipeline; compete/council/review/select/envelope/team: describe dispatch.",
 			}),
 		),
 		// false is accepted as omitted: a model told "expected true" spent a round on it (bt-23).
@@ -166,13 +162,13 @@ const DispatchVerificationSchema = Type.Array(
 	Type.Object(
 		{
 			check: Type.String(),
-			timeout_ms: Type.Optional(Type.Integer({ minimum: 1, description: "Within the check's declared bounds." })),
+			timeout_ms: Type.Optional(Type.Integer({ minimum: 1 })),
 		},
 		{ additionalProperties: false },
 	),
 	{
 		maxItems: 8,
-		description: 'Array of {check:"id"} of declared ids; never invent ids or pass shell commands.',
+		description: 'Declared ids as [{check:"id"}]; never shell cmds.',
 	},
 );
 

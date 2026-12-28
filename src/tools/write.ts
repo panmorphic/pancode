@@ -33,10 +33,10 @@ function partialRewriteNote(previousContent: string, diff: EditDiffDocumentResul
 export const writeTool: BuiltinToolSurface = {
 	name: ToolNames.Write,
 	description:
-		"Write a UTF-8 text file, creating parent directories and overwriting an existing file. Use edit for a partial change. Publishes atomically through symlinks, preserving mode bits. External writers are not locked and the last rename wins.",
+		"Create or overwrite a UTF-8 file (creates parent dirs, atomic rename, preserves mode/symlink). Use edit for partial changes.",
 	parameters: Type.Object({
-		path: Type.String({ description: "File path (relative or absolute)." }),
-		content: Type.String({ description: "Full UTF-8 file contents." }),
+		path: Type.String({ description: "File path." }),
+		content: Type.String({ description: "Full UTF-8 contents." }),
 	}),
 	async run(args, options): Promise<ToolResult> {
 		const pathArg = typeof args.path === "string" ? args.path : null;

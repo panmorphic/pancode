@@ -28,23 +28,18 @@ export function createMemoryNoteTool(deps: MemoryNoteDeps): BuiltinToolSurface {
 	return {
 		name: ToolNames.MemoryNote,
 		description:
-			"Keep a note for later sessions in this repository. Give command when the note is about a command that succeeded in this session, or path for a file read in this session and quote in backticks, inside the note, the text from that read the note relies on; PanCode binds it as evidence. A note is unverified until other sessions confirm it or the operator approves it; memory_recall finds it meanwhile.",
+			"Save an unverified note for later sessions in this repo (found via memory_recall; unverified until confirmed or approved). Bind evidence with a succeeded command, or a read path plus backtick-quoted text from that read inside note.",
 		parameters: Type.Object({
 			note: Type.String({
 				minLength: 1,
 				maxLength: MEMORY_NOTE_MAX_CHARS,
-				description: "What a later session should know.",
+				description: "Note text.",
 			}),
-			command: Type.Optional(
-				Type.String({ minLength: 1, description: "A command that succeeded from the workspace root in this session." }),
-			),
+			command: Type.Optional(Type.String({ minLength: 1, description: "Succeeded workspace-root command." })),
 			path: Type.Optional(
-				Type.String({
-					minLength: 1,
-					description: "A repository file read in this session; the note must quote in backticks text that read showed.",
-				}),
+				Type.String({ minLength: 1, description: "Read repo file (quote text from it in backticks in note)." }),
 			),
-			applies_when: Type.Optional(Type.String({ minLength: 1, description: "The condition the note holds under." })),
+			applies_when: Type.Optional(Type.String({ minLength: 1, description: "Condition when note holds." })),
 		}),
 		async run(args): Promise<ToolResult> {
 			if (!deps.enabled()) return { kind: "error", message: "memory_note: note writing is off for this session" };

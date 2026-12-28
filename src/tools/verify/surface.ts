@@ -37,34 +37,23 @@ export function isVerifyListing(args: unknown): boolean {
 export const verifyToolSurface: ToolSurface = {
 	name: ToolNames.Verify,
 	description:
-		'Run a declared or build/CI-derived check; an undeclared id lists them. check="frontend" validates the HTML/CSS/JS artifact at path.',
+		'Run a declared or build/CI check; omit check ({}) or pass an unknown id to list. check="frontend" validates path.',
 	parameters: Type.Object({
 		check: Type.Optional(
 			Type.String({
-				description: `Check id, package script (${VERIFICATION_SCRIPT_FAMILY_HINT}), or "frontend"; omit to list.`,
+				description: `Check id, script (${VERIFICATION_SCRIPT_FAMILY_HINT}), or "frontend"; omit to list.`,
 			}),
 		),
-		path: Type.Optional(Type.String({ description: "frontend: artifact file in the workspace." })),
-		args: Type.Optional(
-			Type.Array(Type.String(), {
-				description: "Extra args: after -- for package scripts, else appended.",
-			}),
-		),
+		path: Type.Optional(Type.String({ description: "frontend: artifact path." })),
+		args: Type.Optional(Type.Array(Type.String(), { description: "Extra args." })),
 		browser: Type.Optional(StringEnum(BROWSER_MODES, { description: "frontend: browser mode." })),
-		cwd: Type.Optional(Type.String({ description: "Package script cwd." })),
+		cwd: Type.Optional(Type.String({ description: "Script cwd." })),
 		unsandboxed: Type.Optional(
-			Type.Boolean({
-				description:
-					"Leave the sandbox only after it failed a check (credentials, unwritable paths); the operator decides.",
-			}),
+			Type.Boolean({ description: "Retry outside sandbox only after sandbox broke it; operator decides." }),
 		),
 		unsandboxed_reason: Type.Optional(Type.String({ description: UNSANDBOXED_REASON_DESCRIPTION })),
-		timeout_ms: Type.Optional(Type.Number({ description: "Timeout ms (not declared checks)." })),
-		max_output_bytes: Type.Optional(
-			Type.Number({
-				description: "Returned-text cap.",
-			}),
-		),
+		timeout_ms: Type.Optional(Type.Number({ description: "Timeout ms (non-declared)." })),
+		max_output_bytes: Type.Optional(Type.Number({ description: "Output byte cap." })),
 	}),
 	prepareArguments: prepareVerifyArguments,
 };

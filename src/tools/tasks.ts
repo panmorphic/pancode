@@ -567,44 +567,42 @@ function fullTasksParameters() {
 	return Type.Object({
 		ops: Type.Array(
 			Type.Object({
-				op: StringEnum(TASKS_OPS, {
-					description: "plan, add, start, done, block, drop, pick, list, or limit.",
-				}),
+				op: StringEnum(TASKS_OPS),
 				title: Type.Optional(Type.String({ description: "Board title (plan)." })),
 				tasks: Type.Optional(Type.Array(Type.String(), { description: "Task titles (plan, add)." })),
 				initialStatus: Type.Optional(
 					StringEnum(["pending", "blocked"], {
-						description: "Initial state for plan/add; use blocked plus note for proposals awaiting a decision.",
+						description: "plan/add: use blocked + note for proposals awaiting a decision.",
 					}),
 				),
 				id: Type.Optional(
 					Type.String({
-						description: 'Task id like "t2"; for add, the task to insert after; operator id "u2" for pick.',
+						description: 'Task id ("t2"); add: insert after; pick: operator id "u2".',
 					}),
 				),
 				note: Type.Optional(
 					Type.String({
-						description: "Completion claim with failed/unrun checks (done), or reason (block, drop, initialStatus=blocked).",
+						description: "Observed result and failed/unrun checks (done), or reason (block/drop/blocked).",
 					}),
 				),
-				scope: Type.Optional(Type.String({ description: "limit: what could not be verified, in one sentence." })),
+				scope: Type.Optional(Type.String({ description: "limit: unverified check, one sentence." })),
 				reason: Type.Optional(
 					StringEnum(LIMITATION_REASONS, {
-						description: `limit: ${LIMITATION_REASON_TEXT.join("; ")}.`,
+						description:
+							"limit: no-runner (none applies), blocked (gate/denial), out-of-scope, environment, write-root (outside worker roots), remove (worker unlink), other.",
 					}),
 				),
 				paths: Type.Optional(
 					Type.Array(Type.String(), {
-						description:
-							"limit: repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
+						description: "limit: repo-relative unverified, write-root, or remove paths.",
 					}),
 				),
 			}),
-			{ minItems: 1, description: "Operations applied in order, all or nothing, stored as one board snapshot." },
+			{ minItems: 1 },
 		),
 		scope: Type.Optional(
 			StringEnum(["board", "thread"], {
-				description: "board (default), or thread for this session's goal (single list or done op).",
+				description: "board (default), or thread for session goal (single list or done op).",
 			}),
 		),
 	});
@@ -857,20 +855,15 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 		name: ToolNames.Tasks,
 		description: limitOnly
 			? 'Record a needed check or boundary that could not run here with ops=[{op:"limit", scope, reason, paths?}]. ' +
-				"Applied in order, all or nothing. The receipt stands in for validation evidence at the finish gate, " +
-				'signals outside-write-root paths with reason="write-root", or asks the host to unlink exact-file roots with reason="remove".'
-			: "Live session task board and limitation recorder. Takes ops: [...] applied in order, all or nothing, stored as one board snapshot. " +
-				"Ops: plan, add, start, done, block, drop, pick, list, limit. " +
-				"Use for 3+ authorized steps or any dispatched work: plan replaces the board; add appends or inserts after id; each row is one checkable step (dispatch and collection share a row). " +
-				"start a row before work; mark rows done with a note of what you observed (naming failed or unrun checks) as soon as you check their results. " +
-				"done automatically starts the next pending row unless the same call starts another. " +
-				"Use limit (scope, reason, optional paths) to record a check this turn needed but could not run; the receipt stands in for validation evidence at the finish gate. " +
-				"Read the returned board: add newly needed steps, drop moot ones. Use list if state is missing or stale. " +
-				"block unfinished work with a reason or drop it; a done note is a claim, not a verification receipt. " +
-				"For operator handoff, pick the intended uN before work, no others, and use its linked tN; CLI hand alone does not pick it. " +
-				"Confirm the returned row is completed and the operator task done on the same session/board link; report IDs and states. " +
-				"A self-created plan is not operator authorization; for proposal-only work, plan/add with initialStatus=blocked and a note naming the decision. " +
-				'scope="thread" lists this session\'s goal (ops=[{op:"list"}]), or proposes settling it (ops=[{op:"done", note:"..."}]); only the operator\'s confirmation persists it.',
+				"Applied in order, all or nothing. Stands in for validation evidence at the finish gate, " +
+				'signals outside-write-root paths (reason="write-root"), or asks the host to unlink exact-file roots (reason="remove").'
+			: 'Session task board and limitation recorder. Pass ops: [...] applied in order, all or nothing. Example: {"ops":[{"op":"plan","title":"Fix bug","tasks":["Reproduce","Fix","Verify"]},{"op":"start","id":"t1"}]}. ' +
+				"plan replaces the board; add appends or inserts after id; start before work; done with an observed note auto-starts the next pending row unless the call starts another; block/drop take a reason note; list re-reads state. " +
+				"limit (scope, reason, paths?) records a check that could not run and stands in at the finish gate. " +
+				"A done note is a claim, not verification; read the returned board to add needed steps or drop moot ones. " +
+				"For operator handoff, pick uN before work (no others), use its linked tN, and confirm both states and the link before reporting. " +
+				'For proposal-only work, pass initialStatus="blocked" with a note naming the decision. ' +
+				'scope="thread" reads (ops=[{op:"list"}]) or proposes settling (ops=[{op:"done", note:"..."}]) the session goal (operator confirms).',
 		parameters: limitOnly ? limitOnlyTasksParameters() : fullTasksParameters(),
 		prepareArguments: prepareTasksArgs,
 		run: runBoardBatch,

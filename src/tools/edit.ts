@@ -89,17 +89,17 @@ async function classifyEndings(bytes: Buffer): Promise<"\n" | "\r\n"> {
 }
 
 const editEntrySchema = Type.Object({
-	oldText: Type.String({ description: "Exact unique text to replace; must not overlap other edits." }),
-	newText: Type.String({ description: "Replacement text." }),
+	oldText: Type.String({ description: "Unique text to replace." }),
+	newText: Type.String({ description: "Replacement." }),
 });
 
 const cellOperationSchema = Type.Object({
 	op: StringEnum(CELL_OPERATIONS),
 	cell: Type.Union([Type.Integer(), Type.String()], {
-		description: "Cell number as read shows it, or its id; insert goes after it, 0 at the top.",
+		description: "Cell index or id (insert after; 0=top).",
 	}),
 	source: Type.Optional(Type.String({ description: "Whole cell source." })),
-	type: Type.Optional(StringEnum(NOTEBOOK_CELL_TYPES, { description: "Default code on insert." })),
+	type: Type.Optional(StringEnum(NOTEBOOK_CELL_TYPES, { description: "Default code." })),
 });
 
 const CELLS_SHAPE_REFUSAL =
@@ -112,11 +112,11 @@ const EDITS_SHAPE_REFUSAL =
 export const editTool: BuiltinToolSurface = {
 	name: ToolNames.Edit,
 	description:
-		"Edit one file with exact text replacements. Each oldText must match a unique region of the original file; matching tries exact text first, then quote/dash/NFKC and trailing-space normalization, then indentation relaxation. Several non-overlapping edits to one file go in one call. Files above 1 MiB require exact matches and skip diffs to bound allocation. Refuses NUL bytes, invalid UTF-8, and mixed or bare-CR line endings. LF replacement text adopts the file's LF or CRLF endings; the UTF-8 BOM is preserved. On a .ipynb notebook oldText matches cell source as read shows it, cells replaces, inserts or deletes whole cells, and a changed code cell loses its stale outputs. Publishes atomically through symlinks with mode bits preserved. External writers are not locked; the last rename wins. Returned file identities describe publication, not a precondition on an earlier model read.",
+		"Edit one UTF-8 file by exact unique text replacements (matches exact text first, then quote/dash/NFKC/indentation; batch non-overlapping edits in one call). Preserves BOM, line endings, symlinks and mode bits. On .ipynb notebooks, cells replaces/inserts/deletes whole cells and clears stale code outputs. Atomic rename; external writers are not locked.",
 	parameters: Type.Object({
-		path: Type.String({ description: "File path (relative or absolute)." }),
-		edits: Type.Optional(Type.Array(editEntrySchema, { description: "One or more targeted replacements." })),
-		cells: Type.Optional(Type.Array(cellOperationSchema, { description: "Notebook cell changes." })),
+		path: Type.String({ description: "File path." }),
+		edits: Type.Optional(Type.Array(editEntrySchema, { description: "Targeted replacements." })),
+		cells: Type.Optional(Type.Array(cellOperationSchema, { description: "Notebook cell ops." })),
 	}),
 	prepareArguments: prepareEditArguments,
 	async run(rawArgs, options): Promise<ToolResult> {

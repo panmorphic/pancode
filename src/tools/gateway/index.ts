@@ -40,25 +40,25 @@ export type { McpCapabilitySource } from "./mcp-capability-types.js";
 const GATEWAY_OPS = ["find", "describe", "call", "chain"] as const;
 
 const DESCRIPTION =
-	'Discover builtin, extension and MCP capabilities. op="find" searches; an exact name adds its schema. op="describe" returns a schema; op="call" runs it with args under its own admission; op="chain" runs steps of any tool but gateway. Put capability at top level, its parameters in args. After an argument error, describe the capability before retrying. Discovery grants no authority.';
+	"Reach secondary capabilities: find (search; exact name includes schema), describe (return schema), call (run capability with args under its own admission), chain (run non-gateway steps). Put capability at top level, its params in args. After an arg error, describe first.";
 
 const gatewayToolSurface: ToolSurface = {
 	name: ToolNames.Gateway,
 	description: DESCRIPTION,
 	parameters: Type.Object({
-		op: StringEnum(GATEWAY_OPS, { description: "Gateway operation." }),
-		capability: Type.Optional(Type.String({ description: "describe and call: the capability name." })),
-		query: Type.Optional(Type.String({ description: "find: task terms or the next step." })),
+		op: StringEnum(GATEWAY_OPS),
+		capability: Type.Optional(Type.String({ description: "describe/call: capability name." })),
+		query: Type.Optional(Type.String({ description: "find: search terms." })),
 		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 300, description: "find: page size." })),
 		offset: Type.Optional(Type.Integer({ minimum: 0, description: "find: nextOffset." })),
 		// The find payload names the exact refresh call for a server whose catalog
 		// is missing, so the remedy is taught where it is needed rather than
 		// carried in every turn's attached schema.
-		server: Type.Optional(Type.String({ description: "find: one MCP server id." })),
-		refresh: Type.Optional(Type.Boolean({ description: "find: list that server live." })),
+		server: Type.Optional(Type.String({ description: "find: MCP server id." })),
+		refresh: Type.Optional(Type.Boolean({ description: "find: refresh that server live." })),
 		args: Type.Optional(
 			Type.Record(Type.String(), Type.Unknown(), {
-				description: "call: the capability's arguments matching its described schema; nest them here.",
+				description: "call: capability params nested here.",
 			}),
 		),
 		steps: Type.Optional(
@@ -76,7 +76,7 @@ const gatewayToolSurface: ToolSurface = {
 					// A known edit and its check finish in one round (Astra r9-3); the full
 					// step contract stays in describe, so the attached bytes barely move.
 					description:
-						'chain: a known edit then its check is [{id:e,capability:edit,args:{path,edits}},{id:v,capability:verify,args:{check},after:[e]}]. Bindings: describe capability="gateway".',
+						'chain: e.g. [{id:"e",capability:"edit",args:{path,edits}},{id:"v",capability:"verify",args:{check},after:["e"]}]. Bindings: describe gateway.',
 				},
 			),
 		),

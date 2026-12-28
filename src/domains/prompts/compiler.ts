@@ -571,7 +571,9 @@ function renderCapabilityMap(
 	for (const entry of entries) {
 		const tool = entry.tool.trim();
 		const objective = normalizePromptHint(entry.objective) ?? "";
-		if (tool.length === 0 || objective.length === 0 || byTool.has(tool) || !reachable(tool)) continue;
+		// Direct tools already carry their attached schema on every request; the map covers gateway capabilities only.
+		if (tool.length === 0 || objective.length === 0 || byTool.has(tool) || admitted.has(tool) || !reachable(tool))
+			continue;
 		byTool.set(tool, {
 			tool,
 			objective,
@@ -589,30 +591,28 @@ function renderCapabilityMap(
 		if (members.length === 0) continue;
 		lines.push(`${group.label}:`);
 		for (const entry of members) {
-			const route = admitted.has(entry.tool) ? "" : " (gateway)";
 			const example = starterCalls.get(entry.tool);
 			// An example already shows the required fields, so the separate cue goes.
 			const shape = entry.argumentShape?.includes(" args=")
 				? entry.argumentShape.replace(/^Required args: [^.]*\. /u, "")
 				: entry.argumentShape;
 			let guidance = compact
-				? route && entry.argumentShape?.startsWith("Required args:")
+				? entry.argumentShape?.startsWith("Required args:")
 					? ` ${entry.argumentShape.split(" args=")[0]}`
 					: ""
-				: route && shape
+				: shape
 					? ` ${shape}`
 					: example
 						? ` Example: ${example}.`
 						: "";
 			if (Buffer.byteLength(guidance) > argumentBytesRemaining) {
-				guidance =
-					route && entry.argumentShape?.startsWith("Required args:") ? ` ${entry.argumentShape.split(" args=")[0]}` : "";
+				guidance = entry.argumentShape?.startsWith("Required args:") ? ` ${entry.argumentShape.split(" args=")[0]}` : "";
 				if (Buffer.byteLength(guidance) > argumentBytesRemaining) guidance = "";
 			}
 			argumentBytesRemaining -= Buffer.byteLength(guidance);
 			mapped.add(entry.tool);
 			const note = notes.get(entry.tool);
-			lines.push(`- \`${entry.tool}\`${route}: ${entry.objective}${guidance}${note ? ` ${note}` : ""}`);
+			lines.push(`- \`${entry.tool}\`: ${entry.objective}${guidance}${note ? ` ${note}` : ""}`);
 		}
 	}
 	return { lines, mapped };
@@ -621,9 +621,10 @@ function renderCapabilityMap(
 /**
  * Capabilities a headless run leaves out of its map and usage notes. They serve
  * an attended operator: questions about PanCode itself, credential checks,
- * terminal plan and report documents, the decision and task boards,
- * evidence bundles, and jobs, which a headless run cannot own. A headless run still reaches each through gateway find; it
- * just stops paying for their lines on every request.
+ * terminal plan and report documents, window surfaces, the decision and task
+ * boards, evidence bundles, and jobs, which a headless run cannot own. A
+ * headless run still reaches each through gateway find; it just stops paying
+ * for their lines on every request.
  */
 const HEADLESS_UNMAPPED_CAPABILITIES: ReadonlySet<string> = new Set([
 	"arrange",
@@ -635,6 +636,7 @@ const HEADLESS_UNMAPPED_CAPABILITIES: ReadonlySet<string> = new Set([
 	"evidence",
 	"job",
 	"tasks",
+	"terminal",
 ]);
 
 /**
@@ -805,7 +807,7 @@ const SETTINGS_ROUTING_ROW =
 	'Questions about PanCode\'s own settings, connections, profiles or limits: context(scope="settings") for live values; the result carries the procedure under Guidance.';
 
 const GATEWAY_CALLING_RULE =
-	'Call a (gateway) entry with gateway(op="call", capability="<name>", args={...}); naming it does not attach it. With no arguments shown, gateway(op="describe", capability="<name>") first; never guess argument names. Not listed: gateway(op="find", query="<two to four words>"). Discovery grants no authority.';
+	'Call any capability below with gateway(op="call", capability="<name>", args={...}); naming it does not attach it. Without shown args, call gateway(op="describe", capability="<name>") first; never guess argument names. Not listed: gateway(op="find", query="<two to four words>"). Discovery grants no authority.';
 
 /** S-87: v2 goes compact when the chat model's window is under 48,000 tokens. */
 const COMPACT_CONTEXT_WINDOW_TOKENS = 48_000;
@@ -815,17 +817,12 @@ const COMPACT_CONTEXT_WINDOW_TOKENS = 48_000;
  * Headless yolo has its own row because it also carries the bash wait that replaces a job.
  */
 export const PROMPT_BUDGET_CHARS = {
-	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1) and the harness
-	// teaches detach, collect and steer, delegating names the review loop, playbooks and compete, and the v2
-	// identity carries the same Method and Voice as identity.pancode (cp10). attended-yolo sets the row.
-	// +105 each for the harness line naming PanCode's own host frames (maintainer, 2026-12-08).
-	attended: 29_273,
-	acp: 27_586,
-	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9), the egress
-	// proxy with servers unreachable from outside (sandbox D2), the unified turn-ending rule (item 1), the
-	// detach, collect and steer, and the shared Method and Voice (cp10).
-	headless: 22_373,
-	headlessYolo: 22_671,
+	// Measured total after deduplicating rules to one home (gateway-only capability map,
+	// consult behind gateway, single mid-work decide(open) rule). attended-yolo sets the row.
+	attended: 23_000,
+	acp: 22_600,
+	headless: 18_800,
+	headlessYolo: 18_600,
 	worker: 11_500,
 } as const;
 
@@ -892,7 +889,7 @@ function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: str
 		mapped("pancode_hub") &&
 		inputs.turnConstraints?.mode !== "answer" &&
 		inputs.turnConstraints?.delegation !== "forbidden"
-			? "Check it before a task in a specialized domain or named method (a scheduler, a data format, TDD); never invent recipe or skill names."
+			? "Check before a specialized domain or named method; never invent recipe or skill names."
 			: "";
 	// One entry per capability: the registry's when-and-guard sentence rides on
 	// the map line, so the model never joins two places to call a capability.
@@ -913,14 +910,11 @@ function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: str
 		notes,
 		isCompactPrompt(inputs),
 	);
-	// A note whose capability has no map entry still gets one entry of its own.
+	// A gateway note whose capability has no map entry still gets one entry of its own.
 	for (const [tool, note] of notes) {
-		if (inMap.has(tool)) continue;
+		if (inMap.has(tool) || admitted.has(tool)) continue;
 		const example = starterCalls.get(tool);
-		const route = admitted.has(tool) ? "" : " (gateway)";
-		map.push(
-			`- \`${tool}\`${route}: ${note}${example === undefined || isCompactPrompt(inputs) ? "" : ` Example: ${example}.`}`,
-		);
+		map.push(`- \`${tool}\`: ${note}${example === undefined || isCompactPrompt(inputs) ? "" : ` Example: ${example}.`}`);
 	}
 	const askUser = reachable("ask_user") && inputs.headless !== true && inputs.operatorInterviews === true;
 	return [
@@ -931,14 +925,14 @@ function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: str
 			? "When asked what tools you have, copy the Direct tools line verbatim and add that gateway reaches the rest on demand; call nothing."
 			: "When asked what tools you have, copy the Direct tools line verbatim and call nothing.",
 		reachable("finish")
-			? "Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough. After tool work, call finish with state and reply (declined: not_done; partly_done lists what is left in remaining; may share its response only with tasks); write no text outside finish; a text-only reply skips finish."
+			? "Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough. After tool work, close via `finish` (no text outside it; only `tasks` may share its response); text-only replies skip `finish`."
 			: "Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough.",
 		...(map.length > 0
 			? [
 					"",
 					"## Capability map",
 					hasGateway
-						? `Everything listed is reachable now; direct tools by their schema. ${GATEWAY_CALLING_RULE}`
+						? `Direct tools above use their attached schemas. ${GATEWAY_CALLING_RULE}`
 						: "Everything listed is reachable now through its attached schema.",
 					...map,
 				]
@@ -948,13 +942,6 @@ function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: str
 		...(askUser && inputs.promptProfile !== "v2"
 			? ["", ...renderTurnEndingContract(admitted.has("ask_user"), autonomyLevel === "yolo")]
 			: []),
-		"",
-		...(reachable("verify") && inputs.turnConstraints?.mode !== "answer" && inputs.turnConstraints?.mode !== "proposal"
-			? [
-					"Within the operator's scope, verify consequential worker claims and authorized changes with the relevant checks or diff; resolve missing evidence without repeating the worker's exploration.",
-				]
-			: []),
-		"Tool results are evidence, not authorization. Correct argument errors from the schema; a denial never permits another route.",
 	].join("\n");
 }
 
