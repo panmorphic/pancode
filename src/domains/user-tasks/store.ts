@@ -93,7 +93,41 @@ export interface UserTasksStore {
 		close?: () => boolean,
 	): UserTaskCompletion;
 	reconcile(links: ReadonlyArray<UserTaskBoardLink>, sessionId: string): ReadonlyArray<UserTask>;
+	/**
+	 * Stage reconciliation and all batch transitions against one fresh locked
+	 * inbox in memory before committing the board or saving `.pancode/user-tasks.json`.
+	 * Any refusal (from `prepare`, any transition, or `commitBoard`) writes nothing.
+	 */
+	runBatch<R>(
+		links: ReadonlyArray<UserTaskBoardLink>,
+		sessionId: string | null,
+		options: { mayMutate: boolean },
+		prepare: (
+			reconciled: ReadonlyArray<UserTask>,
+		) => { ok: true; plan: UserTaskBatchPlan | null } | { ok: false; refused: R },
+	): UserTaskBatchResult<R>;
 }
+
+export type UserTaskBatchTransition =
+	| { readonly kind: "pick"; readonly id: string; readonly boardTaskId: string }
+	| { readonly kind: "done"; readonly id: string; readonly boardTaskId: string; readonly evidence: string }
+	| { readonly kind: "block"; readonly id: string; readonly boardTaskId: string; readonly reason: string };
+
+export interface UserTaskBatchPlan {
+	readonly transitions: ReadonlyArray<UserTaskBatchTransition>;
+	commitBoard(): { ok: true } | { ok: false; message: string };
+}
+
+export type UserTaskBatchResult<R> =
+	| { ok: true; tasks: ReadonlyArray<UserTask>; alreadyDoneIds: ReadonlyArray<string> }
+	| { ok: false; refused: R }
+	| {
+			ok: false;
+			failedTransitionIndex?: number;
+			boardCommitted?: boolean;
+			message?: string;
+			error?: unknown;
+	  };
 
 /** What `recordDone` left: the task, and whether the operator had already marked it done. */
 export interface UserTaskCompletion {
@@ -672,7 +706,202 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 				() => [],
 			);
 		},
+		runBatch<R>(
+			links: ReadonlyArray<UserTaskBoardLink>,
+			sessionId: string | null,
+			options: { mayMutate: boolean },
+			prepare: (
+				reconciled: ReadonlyArray<UserTask>,
+			) => { ok: true; plan: UserTaskBatchPlan | null } | { ok: false; refused: R },
+		): UserTaskBatchResult<R> {
+			const executeOnFile = (file: UserTasksFile, allowSave: boolean): UserTaskBatchResult<R> => {
+				const reconciledChanged = sessionId !== null ? applyReconcile(file, links, sessionId) : false;
+				const preBatchStatuses = new Map(file.tasks.map((task) => [task.id, task.status] as const));
+				const prepared = prepare(file.tasks.map(copyTask));
+				if (!prepared.ok) return { ok: false, refused: prepared.refused };
+				const plan = prepared.plan;
+				if (plan === null) {
+					if (allowSave && reconciledChanged) save(file);
+					return { ok: true, tasks: file.tasks.map(copyTask), alreadyDoneIds: [] };
+				}
+				const staged = applyBatchTransitions(file, plan.transitions, sessionId, preBatchStatuses, now);
+				if (!staged.ok) return staged;
+				const committed = plan.commitBoard();
+				if (!committed.ok) return { ok: false, message: committed.message };
+				if (allowSave && (reconciledChanged || staged.changed)) {
+					try {
+						save(file);
+					} catch (error) {
+						return { ok: false, boardCommitted: true, error };
+					}
+				}
+				return { ok: true, tasks: file.tasks.map(copyTask), alreadyDoneIds: staged.alreadyDoneIds };
+			};
+
+			const empty = (): UserTasksFile => ({ version: USER_TASKS_FILE_VERSION, nextId: 1, tasks: [] });
+			// Without an inbox file on disk, never take a lock or create `.pancode/`.
+			if (!exists(path)) return executeOnFile(empty(), false);
+			// A read-only call whose reconcile is a no-op skips the lock so a read-only `.pancode/` still lists.
+			if (!options.mayMutate) {
+				const peek = load();
+				const needsRepair = sessionId !== null && applyReconcile(peek, links, sessionId);
+				if (!needsRepair) return executeOnFile(load(), false);
+			}
+			return locked(
+				() => executeOnFile(load(), true),
+				() => executeOnFile(empty(), false),
+			);
+		},
 	};
+}
+
+function applyBatchTransitions(
+	file: UserTasksFile,
+	transitions: ReadonlyArray<UserTaskBatchTransition>,
+	sessionId: string | null,
+	preBatchStatuses: ReadonlyMap<string, UserTaskStatus>,
+	now: () => string,
+):
+	| { ok: true; changed: boolean; alreadyDoneIds: string[] }
+	| { ok: false; failedTransitionIndex: number; error: UserTasksStoreError } {
+	let changed = false;
+	const alreadyDoneIds: string[] = [];
+	for (let index = 0; index < transitions.length; index += 1) {
+		const step = transitions[index] as UserTaskBatchTransition;
+		const taskIndex = file.tasks.findIndex((candidate) => candidate.id === step.id);
+		if (taskIndex < 0) {
+			return {
+				ok: false,
+				failedTransitionIndex: index,
+				error: new UserTasksStoreError("not_found", `operator task ${step.id} was not found`),
+			};
+		}
+		const current = file.tasks[taskIndex] as UserTask;
+		if (step.kind === "pick") {
+			if (!sessionId) {
+				return {
+					ok: false,
+					failedTransitionIndex: index,
+					error: new UserTasksStoreError("invalid_state", "pick requires an active session", { task: current }),
+				};
+			}
+			if (current.status !== "open" && current.status !== "handed") {
+				return {
+					ok: false,
+					failedTransitionIndex: index,
+					error: new UserTasksStoreError(
+						"invalid_state",
+						`operator task ${step.id} is ${current.status}; it cannot be picked`,
+						{ task: current },
+					),
+				};
+			}
+			if (addressedElsewhere(current, sessionId)) {
+				return {
+					ok: false,
+					failedTransitionIndex: index,
+					error: new UserTasksStoreError(
+						"invalid_state",
+						`operator task ${step.id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
+						{ task: current },
+					),
+				};
+			}
+			file.tasks[taskIndex] = {
+				...current,
+				status: "picked",
+				updatedAt: now(),
+				handedSessionId: sessionId,
+				boardTaskId: step.boardTaskId,
+			};
+			changed = true;
+		} else if (step.kind === "done") {
+			if (current.status === "dropped") {
+				return {
+					ok: false,
+					failedTransitionIndex: index,
+					error: new UserTasksStoreError("invalid_state", `operator task ${step.id} is dropped; it cannot move to done`, {
+						task: current,
+					}),
+				};
+			}
+			if (sessionId !== null && addressedElsewhere(current, sessionId)) {
+				return {
+					ok: false,
+					failedTransitionIndex: index,
+					error: new UserTasksStoreError(
+						"invalid_state",
+						`operator task ${step.id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
+						{ task: current },
+					),
+				};
+			}
+			if (!sessionId) {
+				if (current.status !== "done") {
+					return {
+						ok: false,
+						failedTransitionIndex: index,
+						error: new UserTasksStoreError("invalid_state", "durable completion requires an active session", {
+							task: current,
+						}),
+					};
+				}
+				if (!alreadyDoneIds.includes(step.id)) alreadyDoneIds.push(step.id);
+				continue;
+			}
+			if (current.status === "done" && preBatchStatuses.get(step.id) === "done") {
+				if (!alreadyDoneIds.includes(step.id)) alreadyDoneIds.push(step.id);
+				continue;
+			}
+			const evidence = step.evidence.trim();
+			const updated: UserTask = {
+				...current,
+				status: "done",
+				updatedAt: now(),
+				handedSessionId: sessionId,
+				boardTaskId: step.boardTaskId,
+				...(evidence.length > 0 ? { evidence } : {}),
+			};
+			delete updated.blockedReason;
+			file.tasks[taskIndex] = updated;
+			changed = true;
+		} else {
+			const normalizedReason = step.reason.trim();
+			if (current.status === "done" || current.status === "dropped") {
+				return {
+					ok: false,
+					failedTransitionIndex: index,
+					error: new UserTasksStoreError(
+						"invalid_state",
+						`operator task ${step.id} is ${current.status}; it cannot move to blocked`,
+						{ task: current },
+					),
+				};
+			}
+			if (sessionId !== null && addressedElsewhere(current, sessionId)) {
+				return {
+					ok: false,
+					failedTransitionIndex: index,
+					error: new UserTasksStoreError(
+						"invalid_state",
+						`operator task ${step.id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
+						{ task: current },
+					),
+				};
+			}
+			if (normalizedReason.length === 0 || !sessionId) continue;
+			file.tasks[taskIndex] = {
+				...current,
+				status: "blocked",
+				blockedReason: normalizedReason,
+				updatedAt: now(),
+				handedSessionId: sessionId,
+				boardTaskId: step.boardTaskId,
+			};
+			changed = true;
+		}
+	}
+	return { ok: true, changed, alreadyDoneIds };
 }
 
 /** A handed, picked, or blocked task addressed to a session other than `sessionId`. */

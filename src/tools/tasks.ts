@@ -15,7 +15,12 @@ import {
 	unverifiedTaskChecks,
 } from "../domains/session/task-board.js";
 import type { Evidence, MemberRef, Thread, ThreadRow } from "../domains/session/thread-contract.js";
-import { type UserTask, type UserTasksStore, UserTasksStoreError } from "../domains/user-tasks/store.js";
+import {
+	type UserTask,
+	type UserTaskBatchTransition,
+	type UserTasksStore,
+	UserTasksStoreError,
+} from "../domains/user-tasks/store.js";
 import { StringEnum } from "../engine/ai.js";
 import type { AskUserHandler, AskUserQuestion, AskUserResult } from "./ask-user.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -292,212 +297,52 @@ function mutationFromOp(
 
 type BoardApplyResult = ReturnType<TaskBoardStore["apply"]>;
 
-type LinkedInboxOp =
-	| { kind: "pick"; opIndex: number; userTaskId: string; rowId: string }
-	| { kind: "done"; opIndex: number; userTaskId: string; rowId: string; evidence: string }
-	| { kind: "block"; opIndex: number; userTaskId: string; rowId: string; reason: string };
+type LinkedBatchStep = {
+	readonly opIndex: number;
+	readonly transition: UserTaskBatchTransition;
+};
 
-function droppedRowMessage(userTaskId: string, rowId: string): string {
-	return `the operator dropped ${userTaskId}; ${rowId} is unchanged. Drop it with op="drop" id="${rowId}" instead of completing it`;
-}
-
-function precheckLinkedInboxOp(
-	link: LinkedInboxOp,
-	sessionId: string | null,
-	userTasks: ReadonlyArray<UserTask>,
-): string | null {
-	const durable = userTasks.find((task) => task.id === link.userTaskId);
-	if (link.kind === "pick") return null;
-	if (durable?.status === "dropped") return droppedRowMessage(durable.id, link.rowId);
+function formatInboxTransitionError(step: LinkedBatchStep, sessionId: string | null, error: unknown): ToolResult {
+	const { opIndex, transition } = step;
+	const durable = error instanceof UserTasksStoreError ? error.task : undefined;
+	if (transition.kind === "pick") {
+		if (error instanceof UserTasksStoreError && error.code === "not_found") {
+			return opFailure(opIndex, "pick", `operator task ${transition.id} was not found`);
+		}
+		if (durable && durable.status !== "open" && durable.status !== "handed") {
+			return opFailure(opIndex, "pick", `operator task ${transition.id} is ${durable.status}; it cannot be picked`);
+		}
+		if (durable?.handedSessionId !== undefined && sessionId !== null && durable.handedSessionId !== sessionId) {
+			return opFailure(
+				opIndex,
+				"pick",
+				`operator task ${transition.id} is handed to session ${durable.handedSessionId}; only that session picks it`,
+			);
+		}
+		return opFailure(opIndex, "pick", `could not pick operator task ${transition.id}: ${errorText(error)}`);
+	}
+	if (durable?.status === "dropped") {
+		return opFailure(
+			opIndex,
+			transition.kind,
+			`the operator dropped ${durable.id}; ${transition.boardTaskId} is unchanged. Drop it with op="drop" id="${transition.boardTaskId}" instead`,
+		);
+	}
+	if (transition.kind === "block" && durable?.status === "done") {
+		return opFailure(
+			opIndex,
+			"block",
+			`operator task ${durable.id} is already done; ${transition.boardTaskId} is unchanged. Close it with op="done" or drop it with op="drop" instead of blocking it`,
+		);
+	}
 	if (durable && durable.handedSessionId !== undefined && sessionId !== null && durable.handedSessionId !== sessionId) {
-		return `the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${link.rowId} is unchanged and ${durable.id} stays with that session. Drop it with op="drop" id="${link.rowId}" instead`;
+		return opFailure(
+			opIndex,
+			transition.kind,
+			`the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${transition.boardTaskId} is unchanged and ${durable.id} stays with that session. Drop it with op="drop" id="${transition.boardTaskId}" instead`,
+		);
 	}
-	if (link.kind === "done" && !sessionId && durable?.status !== "done") {
-		return "durable completion requires an active session";
-	}
-	if (link.kind === "block" && durable?.status === "done") {
-		return `the operator already marked ${durable.id} done; ${link.rowId} is unchanged. Close it with op="done" or drop it with op="drop" instead of blocking it`;
-	}
-	return null;
-}
-
-function runLinkedInboxOp(
-	store: UserTasksStore,
-	link: LinkedInboxOp,
-	sessionId: string | null,
-	userTasks: ReadonlyArray<UserTask>,
-	commitBoard: (() => BoardApplyResult) | null,
-	opNames: ReadonlyArray<TasksOp>,
-	limitations: ReadonlyArray<LimitationRecord>,
-): { boardResult?: BoardApplyResult; operatorDone?: boolean; task?: UserTask } | { error: ToolResult } {
-	const applied: { result?: BoardApplyResult } = {};
-	const doCommit = (): boolean => {
-		if (commitBoard === null) return true;
-		applied.result = commitBoard();
-		return applied.result.ok;
-	};
-	if (link.kind === "pick") {
-		if (!sessionId) return { error: opFailure(link.opIndex, "pick", "pick requires an active session") };
-		try {
-			const task = store.recordPicked(link.userTaskId, sessionId, () => (doCommit() ? link.rowId : null));
-			if (commitBoard !== null && applied.result === undefined) {
-				return { error: opFailure(link.opIndex, "pick", `operator task ${link.userTaskId} was not checked`) };
-			}
-			return { ...(applied.result ? { boardResult: applied.result } : {}), ...(task !== null ? { task } : {}) };
-		} catch (error) {
-			const durable = error instanceof UserTasksStoreError ? error.task : undefined;
-			if (durable && durable.status !== "open" && durable.status !== "handed") {
-				return {
-					error: opFailure(
-						link.opIndex,
-						"pick",
-						`operator task ${link.userTaskId} is ${durable.status}; it cannot be picked`,
-					),
-				};
-			}
-			if (durable?.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-				return {
-					error: opFailure(
-						link.opIndex,
-						"pick",
-						`operator task ${link.userTaskId} is handed to session ${durable.handedSessionId}; only that session picks it`,
-					),
-				};
-			}
-			if (error instanceof UserTasksStoreError && error.code === "not_found") {
-				return { error: opFailure(link.opIndex, "pick", `operator task ${link.userTaskId} was not found`) };
-			}
-			if (applied.result?.ok) {
-				return {
-					error: {
-						kind: "error",
-						message: `tasks: ${link.rowId} durably picked up ${link.userTaskId}, but the operator inbox update failed: ${errorText(error)}`,
-						details: batchDetails(opNames, applied.result.board, limitations),
-					},
-				};
-			}
-			return {
-				error: opFailure(link.opIndex, "pick", `could not pick operator task ${link.userTaskId}: ${errorText(error)}`),
-			};
-		}
-	}
-	if (link.kind === "done") {
-		if (!sessionId) {
-			const durable = userTasks.find((task) => task.id === link.userTaskId);
-			if (durable?.status === "dropped")
-				return { error: opFailure(link.opIndex, "done", droppedRowMessage(durable.id, link.rowId)) };
-			if (durable?.status !== "done") {
-				return { error: opFailure(link.opIndex, "done", "durable completion requires an active session") };
-			}
-			const result = commitBoard ? commitBoard() : undefined;
-			return { ...(result ? { boardResult: result } : {}), operatorDone: true };
-		}
-		try {
-			const completion = store.recordDone(link.userTaskId, sessionId, link.rowId, link.evidence, doCommit);
-			if (commitBoard !== null && applied.result === undefined) {
-				return {
-					error: opFailure(
-						link.opIndex,
-						"done",
-						`${link.rowId} is unchanged; operator task ${link.userTaskId} was not checked`,
-					),
-				};
-			}
-			return {
-				...(applied.result ? { boardResult: applied.result } : {}),
-				operatorDone: completion.alreadyDone,
-				task: completion.task,
-			};
-		} catch (error) {
-			const durable = error instanceof UserTasksStoreError ? error.task : undefined;
-			if (durable?.status === "dropped")
-				return { error: opFailure(link.opIndex, "done", droppedRowMessage(durable.id, link.rowId)) };
-			if (durable && durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-				return {
-					error: opFailure(
-						link.opIndex,
-						"done",
-						`the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${link.rowId} is unchanged and ${durable.id} stays with that session. Drop it with op="drop" id="${link.rowId}" instead of completing it`,
-					),
-				};
-			}
-			if (applied.result?.ok) {
-				return {
-					error: {
-						kind: "error",
-						message: `tasks: ${link.rowId} completed durably, but operator task ${link.userTaskId} could not be updated: ${errorText(error)}`,
-						details: batchDetails(opNames, applied.result.board, limitations),
-					},
-				};
-			}
-			return {
-				error: opFailure(
-					link.opIndex,
-					"done",
-					`${link.rowId} is unchanged; operator task ${link.userTaskId} could not be checked: ${errorText(error)}`,
-				),
-			};
-		}
-	}
-	// link.kind === "block"
-	if (link.reason.trim().length === 0 || !sessionId) {
-		const durable = userTasks.find((task) => task.id === link.userTaskId);
-		if (durable?.status === "dropped")
-			return { error: opFailure(link.opIndex, "block", droppedRowMessage(durable.id, link.rowId)) };
-		const result = commitBoard ? commitBoard() : undefined;
-		return { ...(result ? { boardResult: result } : {}) };
-	}
-	try {
-		const task = store.recordBlocked(link.userTaskId, sessionId, link.rowId, link.reason, doCommit);
-		if (commitBoard !== null && applied.result === undefined) {
-			return {
-				error: opFailure(
-					link.opIndex,
-					"block",
-					`${link.rowId} is unchanged; operator task ${link.userTaskId} was not checked`,
-				),
-			};
-		}
-		return { ...(applied.result ? { boardResult: applied.result } : {}), task };
-	} catch (error) {
-		const durable = error instanceof UserTasksStoreError ? error.task : undefined;
-		if (durable?.status === "dropped")
-			return { error: opFailure(link.opIndex, "block", droppedRowMessage(durable.id, link.rowId)) };
-		if (durable?.status === "done") {
-			return {
-				error: opFailure(
-					link.opIndex,
-					"block",
-					`the operator already marked ${durable.id} done; ${link.rowId} is unchanged. Close it with op="done" or drop it with op="drop" instead of blocking it`,
-				),
-			};
-		}
-		if (durable && durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-			return {
-				error: opFailure(
-					link.opIndex,
-					"block",
-					`the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${link.rowId} is unchanged and ${durable.id} stays with that session. Drop it with op="drop" id="${link.rowId}" instead of blocking it`,
-				),
-			};
-		}
-		if (applied.result?.ok) {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: ${link.rowId} blocked durably, but operator task ${link.userTaskId} could not be updated: ${errorText(error)}`,
-					details: batchDetails(opNames, applied.result.board, limitations),
-				},
-			};
-		}
-		return {
-			error: opFailure(
-				link.opIndex,
-				"block",
-				`${link.rowId} is unchanged; operator task ${link.userTaskId} could not be checked: ${errorText(error)}`,
-			),
-		};
-	}
+	return opFailure(opIndex, transition.kind, errorText(error));
 }
 
 const THREAD_OP_KEYS: ReadonlySet<string> = new Set(["op", "note"]);
@@ -802,18 +647,6 @@ function limitOnlyTasksParameters() {
 
 export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 	const limitOnly = deps.limitOnly === true;
-	const reconcileUserTasks = (): ReadonlyArray<UserTask> => {
-		if (!deps.userTasks) return [];
-		const sessionId = deps.getSessionId?.();
-		if (!sessionId) return deps.userTasks.snapshot();
-		const links =
-			deps.board
-				.snapshot()
-				?.tasks.flatMap((task) =>
-					task.userTaskId ? [{ userTaskId: task.userTaskId, boardTaskId: task.id, status: task.status }] : [],
-				) ?? [];
-		return deps.userTasks.reconcile(links, sessionId);
-	};
 
 	const runBoardBatch = async (rawArgs: Record<string, unknown>, options?: ToolInvokeOptions): Promise<ToolResult> => {
 		const args = prepareTasksArgs(rawArgs);
@@ -831,213 +664,236 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 		const allowedOps: ReadonlyArray<string> = limitOnly ? ["limit"] : TASKS_OPS;
 		const sessionId = deps.getSessionId?.() ?? null;
 		const sessionKey = options?.sessionId ?? options?.runId ?? "";
-		const opNames: TasksOp[] = [];
-		const mutations: Array<{ opIndex: number; op: TasksOp; mutation: TaskBoardMutation }> = [];
-		const limitations: LimitationRecord[] = [];
-		const pickedInBatch = new Set<string>();
+		const rawOps = args.ops;
+		const hasNonLimitOp = rawOps.some((item) => !isRecord(item) || item.op !== "limit");
+		const mayMutateBoard = rawOps.some((item) => isRecord(item) && item.op !== "limit" && item.op !== "list");
+
+		let opNames: TasksOp[] = [];
+		let limitations: LimitationRecord[] = [];
 		let sawBoardOp = false;
 		let lastBoardOp: TasksOp | undefined;
+		let preparedBatch: PreparedTaskBoardBatch | null = null;
+		let linkedSteps: LinkedBatchStep[] = [];
+		let committedBoardResult: BoardApplyResult | undefined;
 
-		// Reconcile userTasks only if at least one non-limit op is present.
-		const hasNonLimitOp = args.ops.some((item) => !isRecord(item) || item.op !== "limit");
-		let userTasks: ReadonlyArray<UserTask> = [];
-		if (!limitOnly && hasNonLimitOp) {
-			try {
-				userTasks = reconcileUserTasks();
-			} catch (error) {
-				return { kind: "error", message: `tasks: could not reconcile the operator task inbox: ${errorText(error)}` };
-			}
-		}
+		const prepareAgainstInbox = (reconciledTasks: ReadonlyArray<UserTask>) => {
+			opNames = [];
+			limitations = [];
+			sawBoardOp = false;
+			lastBoardOp = undefined;
+			preparedBatch = null;
+			linkedSteps = [];
+			committedBoardResult = undefined;
+			const mutations: Array<{ opIndex: number; op: TasksOp; mutation: TaskBoardMutation }> = [];
+			const pickedInBatch = new Set<string>();
 
-		// Phase 1: validate every op in order before mutating anything.
-		for (let index = 0; index < args.ops.length; index += 1) {
-			const rawEntry = args.ops[index];
-			if (!isRecord(rawEntry)) {
-				return opFailure(index, "unknown", "each entry in ops must be an object with an op field");
-			}
-			const rawOp = typeof rawEntry.op === "string" ? rawEntry.op : "";
-			if (!allowedOps.includes(rawOp)) {
-				const reason = limitOnly
-					? `only op="limit" is permitted in this context (got "${rawOp}")`
-					: `unknown op "${rawOp}"; expected one of ${TASKS_OPS.join(", ")}`;
-				return opFailure(index, rawOp || "unknown", reason);
-			}
-			const op = rawOp as TasksOp;
-			const keyErr = unknownOpKeyError(op, rawEntry);
-			if (keyErr) return opFailure(index, op, keyErr);
-			opNames.push(op);
-
-			if (op === "limit") {
-				const checked = validateLimitationOp(rawEntry, sessionKey);
-				if (!checked.ok) return opFailure(index, "limit", checked.message, checked.refusal);
-				limitations.push(checked.limitation);
-				continue;
-			}
-
-			sawBoardOp = true;
-			lastBoardOp = op;
-			if (op === "list") continue;
-
-			const entry =
-				options?.turnConstraints?.mode === "proposal" && (op === "plan" || op === "add")
-					? {
-							...rawEntry,
-							initialStatus: "blocked",
-							note: stringArg(rawEntry, "note") ?? "Awaiting the operator's decision on this proposal.",
-						}
-					: rawEntry;
-
-			if (op === "pick") {
-				if (!deps.userTasks) return opFailure(index, "pick", "operator task inbox is unavailable");
-				if (!sessionId) return opFailure(index, "pick", "pick requires an active session");
-				const id = stringArg(entry, "id");
-				if (!id || !/^u[1-9]\d*$/.test(id)) {
-					return opFailure(index, "pick", 'pick requires an operator task id (e.g. id="u3")');
+			for (let index = 0; index < rawOps.length; index += 1) {
+				const rawEntry = rawOps[index];
+				if (!isRecord(rawEntry)) {
+					return {
+						ok: false as const,
+						refused: opFailure(index, "unknown", "each entry in ops must be an object with an op field"),
+					};
 				}
-				if (pickedInBatch.has(id)) {
-					return opFailure(index, "pick", `operator task ${id} is already picked in this call`);
+				const rawOp = typeof rawEntry.op === "string" ? rawEntry.op : "";
+				if (!allowedOps.includes(rawOp)) {
+					const reason = limitOnly
+						? `only op="limit" is permitted in this context (got "${rawOp}")`
+						: `unknown op "${rawOp}"; expected one of ${TASKS_OPS.join(", ")}`;
+					return { ok: false as const, refused: opFailure(index, rawOp || "unknown", reason) };
 				}
-				const durable = userTasks.find((task) => task.id === id);
-				if (!durable) return opFailure(index, "pick", `operator task ${id} was not found`);
-				if (durable.status !== "open" && durable.status !== "handed") {
-					return opFailure(index, "pick", `operator task ${id} is ${durable.status}; it cannot be picked`);
+				const op = rawOp as TasksOp;
+				const keyErr = unknownOpKeyError(op, rawEntry);
+				if (keyErr) return { ok: false as const, refused: opFailure(index, op, keyErr) };
+				opNames.push(op);
+
+				if (op === "limit") {
+					const checked = validateLimitationOp(rawEntry, sessionKey);
+					if (!checked.ok) {
+						return { ok: false as const, refused: opFailure(index, "limit", checked.message, checked.refusal) };
+					}
+					limitations.push(checked.limitation);
+					continue;
 				}
-				if (durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-					return opFailure(
-						index,
-						"pick",
-						`operator task ${id} is handed to session ${durable.handedSessionId}; only that session picks it`,
-					);
-				}
-				pickedInBatch.add(id);
-				mutations.push({
-					opIndex: index,
-					op: "pick",
-					mutation: {
+
+				sawBoardOp = true;
+				lastBoardOp = op;
+				if (op === "list") continue;
+
+				const entry =
+					options?.turnConstraints?.mode === "proposal" && (op === "plan" || op === "add")
+						? {
+								...rawEntry,
+								initialStatus: "blocked",
+								note: stringArg(rawEntry, "note") ?? "Awaiting the operator's decision on this proposal.",
+							}
+						: rawEntry;
+
+				if (op === "pick") {
+					if (!deps.userTasks) {
+						return { ok: false as const, refused: opFailure(index, "pick", "operator task inbox is unavailable") };
+					}
+					if (!sessionId) {
+						return { ok: false as const, refused: opFailure(index, "pick", "pick requires an active session") };
+					}
+					const id = stringArg(entry, "id");
+					if (!id || !/^u[1-9]\d*$/.test(id)) {
+						return {
+							ok: false as const,
+							refused: opFailure(index, "pick", 'pick requires an operator task id (e.g. id="u3")'),
+						};
+					}
+					if (pickedInBatch.has(id)) {
+						return {
+							ok: false as const,
+							refused: opFailure(index, "pick", `operator task ${id} is already picked in this call`),
+						};
+					}
+					const durable = reconciledTasks.find((task) => task.id === id);
+					if (!durable) {
+						return { ok: false as const, refused: opFailure(index, "pick", `operator task ${id} was not found`) };
+					}
+					if (durable.status !== "open" && durable.status !== "handed") {
+						return {
+							ok: false as const,
+							refused: opFailure(index, "pick", `operator task ${id} is ${durable.status}; it cannot be picked`),
+						};
+					}
+					if (durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
+						return {
+							ok: false as const,
+							refused: opFailure(
+								index,
+								"pick",
+								`operator task ${id} is handed to session ${durable.handedSessionId}; only that session picks it`,
+							),
+						};
+					}
+					pickedInBatch.add(id);
+					mutations.push({
+						opIndex: index,
 						op: "pick",
-						title: durable.title,
-						userTaskId: durable.id,
-						...(durable.acceptance ? { verification: durable.acceptance.verification } : {}),
-					},
-				});
-				continue;
+						mutation: {
+							op: "pick",
+							title: durable.title,
+							userTaskId: durable.id,
+							...(durable.acceptance ? { verification: durable.acceptance.verification } : {}),
+						},
+					});
+					continue;
+				}
+
+				const mutation = mutationFromOp(op, entry);
+				if ("error" in mutation) return { ok: false as const, refused: opFailure(index, op, mutation.error) };
+				mutations.push({ opIndex: index, op, mutation });
 			}
 
-			const mutation = mutationFromOp(op, entry);
-			if ("error" in mutation) return opFailure(index, op, mutation.error);
-			mutations.push({ opIndex: index, op, mutation });
-		}
-
-		// Simulate all board mutations together in memory (all or nothing, ONE snapshot).
-		let prepared: PreparedTaskBoardBatch | null = null;
-		if (mutations.length > 0) {
+			if (mutations.length === 0) return { ok: true as const, plan: null };
 			const batch = deps.board.prepareBatch(mutations.map((item) => item.mutation));
 			if (!batch.ok) {
 				const culprit = mutations[batch.failedIndex];
-				return opFailure(culprit?.opIndex ?? batch.failedIndex, culprit?.op ?? "unknown", batch.message);
+				return {
+					ok: false as const,
+					refused: opFailure(culprit?.opIndex ?? batch.failedIndex, culprit?.op ?? "unknown", batch.message),
+				};
 			}
-			prepared = batch.prepared;
-		}
+			const prepared = batch.prepared;
+			preparedBatch = prepared;
+			if (prepared === null) return { ok: true as const, plan: null };
 
-		// Collect linked operator-task updates and pre-validate them before writing anything.
-		const linkedOps: LinkedInboxOp[] = [];
-		if (prepared !== null && deps.userTasks) {
-			for (const { opIndex, mutation } of mutations) {
-				if (mutation.op === "pick") {
-					const row = prepared.board.tasks.find((task) => task.userTaskId === mutation.userTaskId);
-					if (!row)
-						return opFailure(opIndex, "pick", `durable pickup for ${mutation.userTaskId} did not produce a board row`);
-					linkedOps.push({ kind: "pick", opIndex, userTaskId: mutation.userTaskId, rowId: row.id });
-				} else if (mutation.op === "done") {
-					const row =
-						prepared.before?.tasks.find((task) => task.id === mutation.id && task.userTaskId) ??
-						prepared.board.tasks.find((task) => task.id === mutation.id && task.userTaskId);
-					if (row?.userTaskId) {
-						linkedOps.push({
-							kind: "done",
-							opIndex,
-							userTaskId: row.userTaskId,
-							rowId: row.id,
-							evidence: mutation.evidence,
-						});
-					}
-				} else if (mutation.op === "block") {
-					const row =
-						prepared.before?.tasks.find((task) => task.id === mutation.id && task.userTaskId) ??
-						prepared.board.tasks.find((task) => task.id === mutation.id && task.userTaskId);
-					if (row?.userTaskId) {
-						linkedOps.push({
-							kind: "block",
-							opIndex,
-							userTaskId: row.userTaskId,
-							rowId: row.id,
-							reason: mutation.reason,
-						});
-					}
+			// Each link was resolved at its own simulation step in prepareBatch, never by looking up reusable tN ids.
+			linkedSteps = prepared.linkedSteps.map((step): LinkedBatchStep => {
+				const opIndex = mutations[step.mutationIndex]?.opIndex ?? step.mutationIndex;
+				if (step.kind === "pick") {
+					return { opIndex, transition: { kind: "pick", id: step.userTaskId, boardTaskId: step.rowId } };
 				}
+				if (step.kind === "done") {
+					return {
+						opIndex,
+						transition: { kind: "done", id: step.userTaskId, boardTaskId: step.rowId, evidence: step.evidence },
+					};
+				}
+				return {
+					opIndex,
+					transition: { kind: "block", id: step.userTaskId, boardTaskId: step.rowId, reason: step.reason },
+				};
+			});
+
+			return {
+				ok: true as const,
+				plan: {
+					transitions: linkedSteps.map((item) => item.transition),
+					commitBoard() {
+						committedBoardResult = prepared.commit();
+						return committedBoardResult.ok
+							? { ok: true as const }
+							: { ok: false as const, message: committedBoardResult.message };
+					},
+				},
+			};
+		};
+
+		let userTasks: ReadonlyArray<UserTask> = [];
+		let alreadyDoneIds: ReadonlyArray<string> = [];
+
+		if (!limitOnly && hasNonLimitOp && deps.userTasks) {
+			const currentLinks =
+				deps.board
+					.snapshot()
+					?.tasks.flatMap((task) =>
+						task.userTaskId ? [{ userTaskId: task.userTaskId, boardTaskId: task.id, status: task.status }] : [],
+					) ?? [];
+			let batchOutcome: ReturnType<UserTasksStore["runBatch"]>;
+			try {
+				batchOutcome = deps.userTasks.runBatch(currentLinks, sessionId, { mayMutate: mayMutateBoard }, prepareAgainstInbox);
+			} catch (error) {
+				return { kind: "error", message: `tasks: could not update the operator task inbox: ${errorText(error)}` };
 			}
-			for (const link of linkedOps) {
-				const err = precheckLinkedInboxOp(link, sessionId, userTasks);
-				if (err !== null) return opFailure(link.opIndex, link.kind, err);
+			if (!batchOutcome.ok) {
+				if ("refused" in batchOutcome) return batchOutcome.refused as ToolResult;
+				if (batchOutcome.failedTransitionIndex !== undefined) {
+					const step = linkedSteps[batchOutcome.failedTransitionIndex];
+					if (step !== undefined) return formatInboxTransitionError(step, sessionId, batchOutcome.error);
+				}
+				if (batchOutcome.boardCommitted && committedBoardResult?.ok) {
+					return {
+						kind: "error",
+						message: `tasks: board updated durably, but the operator inbox could not be saved: ${errorText(batchOutcome.error)}`,
+						details: batchDetails(opNames, committedBoardResult.board, limitations),
+					};
+				}
+				const why = batchOutcome.message ?? errorText(batchOutcome.error);
+				return { kind: "error", message: `tasks: ${why}; nothing changed` };
+			}
+			userTasks = batchOutcome.tasks;
+			alreadyDoneIds = batchOutcome.alreadyDoneIds;
+		} else {
+			const prepared = prepareAgainstInbox([]);
+			if (!prepared.ok) return prepared.refused;
+			if (prepared.plan !== null) {
+				const committed = prepared.plan.commitBoard();
+				if (!committed.ok) return { kind: "error", message: `tasks: ${committed.message}; nothing changed` };
 			}
 		}
 
-		// Phase 2: commit ONE taskLedger snapshot (under inbox lock when linked to operator tasks).
 		let finalBoard: TaskBoardSnapshot | null = null;
 		let boardNotes: ReadonlyArray<string> = [];
-		const operatorAlreadyDoneNotes: string[] = [];
-
-		if (prepared !== null) {
-			if (linkedOps.length === 0 || !deps.userTasks) {
-				const result = prepared.commit();
-				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
-				finalBoard = result.board;
-				boardNotes = result.notes;
-			} else {
-				let boardCommitted: BoardApplyResult | undefined;
-				for (let i = 0; i < linkedOps.length; i += 1) {
-					const link = linkedOps[i] as LinkedInboxOp;
-					const outcome = runLinkedInboxOp(
-						deps.userTasks,
-						link,
-						sessionId,
-						userTasks,
-						i === 0 ? () => prepared.commit() : null,
-						opNames,
-						limitations,
-					);
-					if ("error" in outcome) return outcome.error;
-					if (outcome.boardResult !== undefined) boardCommitted = outcome.boardResult;
-					if (outcome.operatorDone) {
-						operatorAlreadyDoneNotes.push(
-							`note: the operator already marked ${link.userTaskId} done; ${link.rowId} is closed and the operator task is unchanged`,
-						);
-					}
-					if (outcome.task) {
-						userTasks = userTasks.map((task) => (task.id === outcome.task?.id ? outcome.task : task));
-					}
-				}
-				if (boardCommitted === undefined) {
-					return { kind: "error", message: "tasks: board batch did not commit; nothing changed" };
-				}
-				if (!boardCommitted.ok) return { kind: "error", message: `tasks: ${boardCommitted.message}` };
-				finalBoard = boardCommitted.board;
-				boardNotes = boardCommitted.notes;
-				if (linkedOps.some((link) => link.kind === "pick")) {
-					try {
-						userTasks = deps.userTasks.snapshot();
-					} catch (error) {
-						return {
-							kind: "error",
-							message: `tasks: operator task was durably picked up, but the operator inbox could not be read back: ${errorText(error)}`,
-							details: batchDetails(opNames, finalBoard, limitations),
-						};
-					}
-				}
+		if (committedBoardResult !== undefined) {
+			if (!committedBoardResult.ok) {
+				return { kind: "error", message: `tasks: ${committedBoardResult.message}; nothing changed` };
 			}
+			finalBoard = committedBoardResult.board;
+			boardNotes = committedBoardResult.notes;
 		} else if (sawBoardOp) {
 			finalBoard = deps.board.snapshot();
 		}
+
+		const operatorAlreadyDoneNotes = alreadyDoneIds.map((userTaskId) => {
+			const rowId =
+				linkedSteps.find((step) => step.transition.kind === "done" && step.transition.id === userTaskId)?.transition
+					.boardTaskId ?? "linked row";
+			return `note: the operator already marked ${userTaskId} done; ${rowId} is closed and the operator task is unchanged`;
+		});
 
 		// Render output cleanly for every op family that ran.
 		const outputLines: string[] = [];
@@ -1047,7 +903,8 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 		}
 		outputLines.push(...operatorAlreadyDoneNotes);
 		for (const note of boardNotes) outputLines.push(`note: ${note}`);
-		if (prepared?.autoStartedId) outputLines.push(`note: started next pending task ${prepared.autoStartedId}`);
+		const autoStartedId = (preparedBatch as PreparedTaskBoardBatch | null)?.autoStartedId;
+		if (autoStartedId) outputLines.push(`note: started next pending task ${autoStartedId}`);
 		if (sawBoardOp) {
 			if (finalBoard !== null) {
 				const afterHint = lastBoardOp === "list" || lastBoardOp === "pick" ? undefined : lastBoardOp;

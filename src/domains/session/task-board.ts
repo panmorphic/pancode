@@ -153,12 +153,31 @@ export type TaskBoardMutationResult =
 	| { ok: true; board: TaskBoardSnapshot; notes: ReadonlyArray<string> }
 	| { ok: false; message: string };
 
+export type PreparedBoardLinkedStep =
+	| { readonly mutationIndex: number; readonly kind: "pick"; readonly userTaskId: string; readonly rowId: string }
+	| {
+			readonly mutationIndex: number;
+			readonly kind: "done";
+			readonly userTaskId: string;
+			readonly rowId: string;
+			readonly evidence: string;
+	  }
+	| {
+			readonly mutationIndex: number;
+			readonly kind: "block";
+			readonly userTaskId: string;
+			readonly rowId: string;
+			readonly reason: string;
+	  };
+
 export interface PreparedTaskBoardBatch {
 	readonly before: TaskBoardSnapshot | null;
 	readonly board: TaskBoardSnapshot;
 	readonly notes: ReadonlyArray<string>;
 	/** Next pending row started automatically by `done` when no explicit `start` ran in the same batch. */
 	readonly autoStartedId: string | null;
+	/** Operator-task links resolved at each mutation's own step in the batch simulation. */
+	readonly linkedSteps: ReadonlyArray<PreparedBoardLinkedStep>;
 	/** Persist the prepared snapshot as ONE taskLedger row. */
 	commit(): TaskBoardMutationResult;
 }
@@ -603,6 +622,32 @@ function applyMutation(
 }
 
 /**
+ * Clear earlier observed check rows when a task is started/restarted, keeping
+ * declared acceptance requirements but resetting them back to `required` without
+ * their old results or timestamps.
+ */
+function resetObservedChecks(task: TaskBoardTask): TaskBoardTask {
+	const declared = task.requiredValidationEvidence;
+	if (!declared?.length) return task;
+	const observedPrefix = `${task.id}.observed.`;
+	const acceptancePrefix = `${task.id}.acceptance.`;
+	const retained: TaskLedgerValidationEvidence[] = [];
+	for (const row of declared) {
+		if (row.id.startsWith(observedPrefix)) continue;
+		if (row.id.startsWith(acceptancePrefix)) {
+			const { observedAt: _old, ...rest } = row;
+			retained.push({ ...rest, status: "required" });
+			continue;
+		}
+		retained.push({ ...row });
+	}
+	const next: TaskBoardTask = { ...task };
+	if (retained.length > 0) next.requiredValidationEvidence = retained;
+	else delete next.requiredValidationEvidence;
+	return next;
+}
+
+/**
  * Record what was observed at the moment a task closes or blocks. An acceptance
  * declaration takes the result of the check it names; anything else gets its own
  * row. Rows stay apart from the note, so the ledger keeps claim and check separate.
@@ -630,7 +675,11 @@ function withObservedChecks(task: TaskBoardTask, observed: ReadonlyArray<Observe
 				observedAt: item.observedAt,
 			});
 		});
-	if (rows.length === 0) return task;
+	if (rows.length === 0) {
+		if (task.requiredValidationEvidence === undefined) return task;
+		const { requiredValidationEvidence: _cleared, ...rest } = task;
+		return rest;
+	}
 	return { ...task, requiredValidationEvidence: rows };
 }
 
@@ -640,8 +689,13 @@ function applyStatusMutation(
 	observed: ReadonlyArray<ObservedCheck>,
 ): TaskBoardTask {
 	switch (mutation.op) {
-		case "start":
-			return { ...task, status: "active" };
+		case "start": {
+			if (task.status === "active") return { ...task, status: "active" };
+			const restarted: TaskBoardTask = { ...resetObservedChecks(task), status: "active" };
+			delete restarted.evidence;
+			delete restarted.reason;
+			return restarted;
+		}
 		case "done": {
 			const done: TaskBoardTask = {
 				...withObservedChecks(task, observed),
@@ -714,25 +768,31 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		}
 	};
 
-	const activeLeaf = (): string | null => {
-		const explicit = deps.getActiveLeafTurnId?.();
-		if (explicit) return explicit;
-		if (!deps.readEntries) return null;
+	const resolveActiveLeaf = (): { ok: true; leaf: string | null } | { ok: false; message: string } => {
 		try {
-			return activeLeafFromEntries(deps.readEntries());
-		} catch {
-			// A failed read leaves the snapshot unanchored rather than blocking persistence.
-			return null;
+			if (deps.getActiveLeafTurnId) {
+				const explicit = deps.getActiveLeafTurnId();
+				if (explicit) return { ok: true, leaf: explicit };
+			}
+			if (!deps.readEntries) return { ok: true, leaf: null };
+			return { ok: true, leaf: activeLeafFromEntries(deps.readEntries()) };
+		} catch (error) {
+			return {
+				ok: false,
+				message: `could not resolve active branch leaf for task board: ${error instanceof Error ? error.message : String(error)}`,
+			};
 		}
 	};
 
 	const persist = (next: TaskBoardSnapshot): string | null => {
 		if (!deps.appendEntry) return "durable task-ledger persistence is unavailable for operator-linked work";
+		const anchor = resolveActiveLeaf();
+		if (!anchor.ok) return anchor.message;
 		try {
-			deps.appendEntry(toTaskLedgerEntryFields(next, activeLeaf()));
+			deps.appendEntry(toTaskLedgerEntryFields(next, anchor.leaf));
 			return null;
 		} catch (error) {
-			return `could not persist operator-linked task board: ${error instanceof Error ? error.message : String(error)}`;
+			return `could not persist task board: ${error instanceof Error ? error.message : String(error)}`;
 		}
 	};
 
@@ -758,6 +818,7 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		let hasStartOp = false;
 		let lastDoneId: string | null = null;
 		const allNotes: string[] = [];
+		const linkedSteps: PreparedBoardLinkedStep[] = [];
 		let requiresAck = false;
 		const operatorDescriptions: Array<{ mutation: TaskBoardMutation; before: TaskBoardSnapshot | null }> = [];
 
@@ -775,6 +836,10 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				}
 			}
 			const stepBefore = working;
+			const targetAtStep =
+				mutation.op === "done" || mutation.op === "block"
+					? stepBefore?.tasks.find((task) => task.id === mutation.id)
+					: undefined;
 			const result = applyMutation(working, mutation, observed);
 			if ("error" in result) return { ok: false, failedIndex: index, message: result.error };
 			if (options.by === "operator" || (mutation.op === "add" && mutation.origin === "user")) {
@@ -790,6 +855,19 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			} else if (mutation.op === "add" || mutation.op === "pick") {
 				const prevIds = new Set(working?.tasks.map((task) => task.id) ?? []);
 				for (const task of result.board.tasks) if (!prevIds.has(task.id)) createdInCall.add(task.id);
+				if (mutation.op === "pick") {
+					const pickedRow = result.board.tasks.find(
+						(task) => !prevIds.has(task.id) && task.userTaskId === mutation.userTaskId,
+					);
+					if (pickedRow !== undefined) {
+						linkedSteps.push({
+							mutationIndex: index,
+							kind: "pick",
+							userTaskId: mutation.userTaskId,
+							rowId: pickedRow.id,
+						});
+					}
+				}
 				statusChangedInCall = true;
 			} else if (mutation.op === "start") {
 				const prevRow = working?.tasks.find((task) => task.id === mutation.id);
@@ -799,9 +877,27 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				}
 				hasStartOp = true;
 			} else if (mutation.op === "done") {
+				if (targetAtStep?.userTaskId) {
+					linkedSteps.push({
+						mutationIndex: index,
+						kind: "done",
+						userTaskId: targetAtStep.userTaskId,
+						rowId: targetAtStep.id,
+						evidence: mutation.evidence,
+					});
+				}
 				lastDoneId = mutation.id;
 				statusChangedInCall = true;
 			} else {
+				if (mutation.op === "block" && targetAtStep?.userTaskId) {
+					linkedSteps.push({
+						mutationIndex: index,
+						kind: "block",
+						userTaskId: targetAtStep.userTaskId,
+						rowId: targetAtStep.id,
+						reason: mutation.reason,
+					});
+				}
 				statusChangedInCall = true;
 			}
 			working = result.board;
@@ -833,9 +929,10 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				board: nextBoard,
 				notes: allNotes,
 				autoStartedId,
+				linkedSteps,
 				commit(): TaskBoardMutationResult {
 					const error = persist(nextBoard);
-					if (error && ((operatorDescriptions.length > 0 && deps.appendEntry) || requiresAck)) {
+					if (error && (deps.appendEntry !== undefined || requiresAck)) {
 						return { ok: false, message: error };
 					}
 					for (const item of operatorDescriptions) {
@@ -880,8 +977,9 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			const tasks = board.tasks.map((task) =>
 				task === row ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
 			);
-			board = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
-			persist(board);
+			const next = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
+			if (deps.appendEntry && persist(next) !== null) return;
+			board = next;
 		},
 		detachRun(runId: string, outcome = "ended"): void {
 			syncToSession();
@@ -891,8 +989,9 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 					? { ...task, runs: task.runs.map((run) => (run.id === runId ? { ...run, outcome } : run)) }
 					: task,
 			);
-			board = { ...board, tasks, activeRunIds: board.activeRunIds.filter((id) => id !== runId) };
-			persist(board);
+			const next = { ...board, tasks, activeRunIds: board.activeRunIds.filter((id) => id !== runId) };
+			if (deps.appendEntry && persist(next) !== null) return;
+			board = next;
 		},
 		takeOperatorEdits(): string[] {
 			syncToSession();

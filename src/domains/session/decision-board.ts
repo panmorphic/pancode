@@ -310,6 +310,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 		},
 		recordAgentDecision(input: AgentDecisionInput): AgentDecisionOutcome {
 			syncToSession();
+			const entries = deps.readEntries?.() ?? [];
 			const quote = input.operatorWords !== undefined ? collapse(input.operatorWords) : undefined;
 			if (input.open === true && quote !== undefined) {
 				throw new Error(
@@ -322,7 +323,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 						`decision board: operator words must quote the sentence that states the choice (at least ${OPERATOR_QUOTE_MIN_CHARS} characters)`,
 					);
 				}
-				if (!operatorSaid(deps.readEntries?.() ?? [], quote)) {
+				if (!operatorSaid(entries, quote)) {
 					throw new Error(
 						"decision board: operator words were not found verbatim in any message the operator typed on this branch; quote their message exactly",
 					);
@@ -343,8 +344,22 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 				priorWasOpen = prior.open === true;
 				break;
 			}
+			if (priorWasOpen && quote !== undefined && superseded !== null) {
+				let openEntryIndex = -1;
+				for (let index = entries.length - 1; index >= 0; index -= 1) {
+					const candidate = entries[index];
+					if (isDecisionLedgerEntry(candidate) && candidate.interviewId === superseded.interviewId) {
+						openEntryIndex = index;
+						break;
+					}
+				}
+				if (openEntryIndex < 0 || !operatorSaid(entries.slice(openEntryIndex + 1), quote)) {
+					throw new Error(
+						`decision board: '${input.key}' is open and can only be closed by a later message the operator typed on this branch after the open decision was recorded`,
+					);
+				}
+			}
 			const now = (deps.now?.() ?? new Date()).toISOString();
-			const entries = deps.readEntries?.() ?? [];
 			const parentTurnId = deps.getActiveLeafTurnId?.() ?? activeLeafFromEntries(entries);
 			if (!parentTurnId) throw new Error("decision board: no active branch leaf is available for the decision");
 			if (superseded !== null) {
