@@ -266,9 +266,11 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 				});
 			},
 			decideLoop: decide,
-			async onStepSettled(_step, { receipt }, seat) {
-				if (receipt.gate?.role !== "builder" || !gateRuns.isPipelineStepFailure(receipt)) return;
-				const { cycle } = receipt.gate;
+			async onStepSettled(_step, run, seat) {
+				const gate = run?.receipt.gate;
+				if (!run || gate?.role !== "builder" || !gateRuns.isPipelineStepFailure(run.receipt)) return;
+				const { receipt } = run;
+				const { cycle } = gate;
 				const why = gateRuns.pipelineFailureReason(receipt);
 				const draft: gateDecisions.GateDecisionDraft = {
 					group,

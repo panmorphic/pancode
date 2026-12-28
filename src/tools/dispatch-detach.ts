@@ -70,10 +70,11 @@ type StepRuns = ReadonlyMap<string, CompletedRun>;
 export interface DispatchPlanLaunchInput {
 	deps: RegisteredDispatchToolDeps;
 	requests: ReadonlyArray<DispatchRequest>;
-	mode: "parallel" | "sequential" | "pipeline" | "review";
+	mode: "parallel" | "sequential" | "pipeline" | "review" | "council";
 	sessionId: string | null | undefined;
 	origin?: string | undefined;
 	loops?: ReadonlyArray<ExecutionPlanLoop> | undefined;
+	stepDependencies?: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
 	writers?: 1 | undefined;
 	reservationOwnerId?: string | undefined;
 	timeoutMs?: number | undefined;
@@ -88,14 +89,23 @@ export interface DispatchPlanLaunchInput {
 			request: DispatchRequest,
 			handoffs: ReadonlyArray<ExecutionHandoff>,
 			completed: StepRuns,
-		) => DispatchRequest;
+		) => DispatchRequest | null;
+		seatMember?: (step: ExecutionPlanAgentStep, request: DispatchRequest) => string | undefined;
+		onDispatchError?: (step: ExecutionPlanAgentStep, request: DispatchRequest, error: unknown) => string | null;
+		onStepStarted?: (step: ExecutionPlanAgentStep, request: DispatchRequest, runId: string) => void;
+		stepDeadline?: (
+			step: ExecutionPlanAgentStep,
+			request: DispatchRequest,
+		) => { ms: number; onTimeout: () => void } | undefined;
 		stageOutput?: (request: DispatchRequest, summary: EventSummary) => PendingGateDecisionHandle | undefined;
 		decideLoop?: (
 			input: ExecutionLoopDecisionInput,
 			completed: StepRuns,
 			seat: PlanSeatInfo,
 		) => Promise<ExecutionLoopDecision>;
-		onStepSettled?: (step: ExecutionPlanStep, run: CompletedRun, seat: PlanSeatInfo) => Promise<void>;
+		onStepSettled?: (step: ExecutionPlanStep, run: CompletedRun | undefined, seat: PlanSeatInfo) => Promise<void>;
+		onCollectiveOpened?: (ref: LedgerBoardRef) => void;
+		beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"];
 	};
 }
 
@@ -185,6 +195,7 @@ export function launchDispatchPlan(
 	const resolutions = new Map<string, DispatchPlanTaskResolution>();
 	const steps: ExecutionPlanAgentStep[] = [];
 	const parallel = mode === "parallel";
+	const concurrent = parallel || mode === "council";
 	const batch = parallel && (requests.length > 1 || input.envelope !== undefined || input.select !== undefined);
 	const origin =
 		input.origin ??
@@ -219,7 +230,7 @@ export function launchDispatchPlan(
 			agentId: request.agentId,
 			task: request.task,
 			executionRole: request.executionRole ?? (writer ? "builder" : "explorer"),
-			dependencies: !parallel && previous ? [previous.id] : [],
+			dependencies: input.stepDependencies?.get(id) ?? (!parallel && previous ? [previous.id] : []),
 			scope: writer ? "workspace" : "readonly",
 			expectedResultContract:
 				specs.get(request.agentId)?.resultContract?.kind ?? (writer ? "code-report" : "scout-report"),
@@ -235,10 +246,10 @@ export function launchDispatchPlan(
 		rootTask: origin,
 		steps,
 		...(input.loops ? { loops: input.loops } : {}),
-		maxWorkers: parallel ? Math.max(1, Math.min(steps.length, dispatch.maxWorkers?.() ?? steps.length)) : 1,
+		maxWorkers: concurrent ? Math.max(1, Math.min(steps.length, dispatch.maxWorkers?.() ?? steps.length)) : 1,
 		...(writers ? { writers } : {}),
 		...((mode === "sequential" || mode === "pipeline") && steps.length > 1 ? { edgePolicy: mode } : {}),
-		onFailure: parallel ? "continue" : "stop",
+		onFailure: concurrent ? "continue" : "stop",
 	});
 	const live = new Map<string, DetachedBatchRun>();
 	const completed = new Map<string, CompletedRun>();
@@ -280,6 +291,7 @@ export function launchDispatchPlan(
 		}
 	};
 	const { decideLoop: decideHook, onStepSettled: settledHook, stageOutput: stageHook } = hooks ?? {};
+	const closeHook = beforeCollectiveClose ?? hooks?.beforeCollectiveClose;
 	const adapter: ExecutionSchedulerAdapter = {
 		...input.resume,
 		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
@@ -290,11 +302,10 @@ export function launchDispatchPlan(
 		sharedVerification,
 		...(envelope ? { ledgerEnvelope: envelope } : {}),
 		ledgerIsolation: deps.getSandboxIsolation?.() ?? "unenforced",
-		...(beforeCollectiveClose ? { beforeCollectiveClose } : {}),
+		...(closeHook ? { beforeCollectiveClose: closeHook } : {}),
 		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
 		onStepSettled(step) {
-			const run = completed.get(step.id);
-			if (run) return settledHook?.(step, run, seats.get(step.id));
+			return settledHook?.(step, completed.get(step.id), seats.get(step.id));
 		},
 		initialStepWrites(step) {
 			const roots = byStep.get(step.id)?.intent?.writeRoots;
@@ -302,6 +313,7 @@ export function launchDispatchPlan(
 		},
 		onCollectiveOpened(handle) {
 			collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
+			hooks?.onCollectiveOpened?.(collective);
 		},
 		onLedgerUnavailable(reason) {
 			unavailable = reason;
@@ -352,9 +364,28 @@ export function launchDispatchPlan(
 			if (hooks && seatTask && collective) seats.set(step.id, { ...collective, task: seatTask });
 			const { reservation: _old, runIdHint, ...rawBase } = byStep.get(step.id) as DispatchRequest;
 			const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed) : rawBase;
+			const skipStep = (reason?: string) => {
+				const assignmentId = `canceled-${step.id}`;
+				return {
+					assignmentId,
+					result: Promise.resolve({
+						stepId: step.id,
+						assignmentId,
+						terminalRunId: "",
+						runDigest: "",
+						output: "",
+						succeeded: false,
+						integrityValid: true,
+						...(reason ? { failureReason: reason } : {}),
+					}),
+				};
+			};
+			if (base === null) return skipStep();
+			const seatMember = hooks?.seatMember?.(step, base);
+			const seated = seatMember && place.seat ? { seat: { ...place.seat, member: seatMember } } : place;
 			const request: DispatchRequest = {
 				...base,
-				...place,
+				...seated,
 				...(base.worktree ? upstream?.chainBase : {}),
 				...(!hooks?.prepareStep && handoffs.length ? { predecessorHandoffs: handoffs } : {}),
 				...(!launched.has(step.id) && runIdHint ? { runIdHint } : {}),
@@ -398,26 +429,27 @@ export function launchDispatchPlan(
 					}
 				}
 			} catch (error) {
+				const skipped = hooks?.onDispatchError?.(step, request, error);
+				if (skipped !== undefined && skipped !== null) {
+					markInitial(step.id, undefined, error);
+					return skipStep(skipped);
+				}
 				if ((!background && !signal?.aborted) || !isAdmissionCancellation(error)) throw error;
 				markInitial(step.id, undefined, error);
-				const assignmentId = `canceled-${step.id}`;
-				return {
-					assignmentId,
-					result: Promise.resolve({
-						stepId: step.id,
-						assignmentId,
-						terminalRunId: "",
-						runDigest: "",
-						output: "",
-						succeeded: false,
-						integrityValid: true,
-						failureReason: error instanceof Error ? error.message : String(error),
-					}),
-				};
+				return skipStep(error instanceof Error ? error.message : String(error));
 			}
 			const member = { runId, assignmentId: runId, agentId: request.agentId };
 			live.set(runId, member);
 			guard.adopt(runId);
+			hooks?.onStepStarted?.(step, request, runId);
+			const deadline = hooks?.stepDeadline?.(step, request);
+			let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+			if (deadline && (input.timeoutMs === undefined || deadline.ms < input.timeoutMs)) {
+				deadlineTimer = setTimeout(() => {
+					deadline.onTimeout();
+					dispatch.abort(runId, { cause: "timeout", detail: `member deadline of ${deadline.ms}ms passed` });
+				}, deadline.ms);
+			}
 			nextRun.fire();
 			nextRun = createBackgroundSwitch();
 			markInitial(step.id, member);
@@ -454,7 +486,10 @@ export function launchDispatchPlan(
 							...(partial ? { partialWork: receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work" } : {}),
 						};
 					})
-					.finally(() => live.delete(runId)),
+					.finally(() => {
+						if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
+						live.delete(runId);
+					}),
 			};
 		},
 		cancel(id, reason) {

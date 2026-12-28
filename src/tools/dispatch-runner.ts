@@ -26,7 +26,7 @@ import {
 	type RegisteredDispatchToolDeps,
 } from "./dispatch-call.js";
 import { competeErrorMessage, competeResult, runApplyWinner, runCompete } from "./dispatch-compete.js";
-import { councilResult, runCouncil } from "./dispatch-council.js";
+import { runCouncil } from "./dispatch-council.js";
 import {
 	backgroundedDispatchResult,
 	createBackgroundSwitch,
@@ -606,11 +606,9 @@ export async function runDispatchTool(
 			? "a dependency plan drives its stages from this turn"
 			: mode === "compete"
 				? "compete holds its judge gate in this turn"
-				: mode === "council"
-					? "council holds its rounds and synthesis in this turn"
-					: deps.dispatch.detached === undefined
-						? "detached batch records are unavailable in this context"
-						: null;
+				: deps.dispatch.detached === undefined
+					? "detached batch records are unavailable in this context"
+					: null;
 	// Phase D: a worker ask routed to the main agent needs a caller that can
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
@@ -631,7 +629,7 @@ export async function runDispatchTool(
 	}));
 	// Refuse a detach the runner cannot honour before any outside-root approval is asked.
 	if (snapshot.detach && resolvedPlan?.topology !== "fleet") {
-		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline") {
+		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline" && mode !== "council") {
 			return { kind: "error", message: `dispatch: detach does not support '${mode}' mode` };
 		}
 	}
@@ -754,9 +752,25 @@ export async function runDispatchTool(
 					{ ...options, ...(sessionId == null ? {} : { sessionId }) },
 					telemetryContext,
 				);
-				const outcome = await runCouncil(deps, requests[0], council, timeoutMs, options?.signal, clipTelemetry, sessionId);
-				return withApprovalHeaderLines(councilResult(deps, outcome), dispatchApprovalLines(outcome.runs, approvedExternal));
+				const res = await runCouncil({
+					deps,
+					base: requests[0],
+					council,
+					timeoutMs,
+					signal: options?.signal,
+					clipTelemetry,
+					sessionId,
+					reservationOwnerId,
+					background,
+					onUpdate: options?.onUpdate,
+					detach: snapshot.detach,
+					approvedExternal,
+					operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,
+				});
+				return snapshot.detach ? withApprovalHeaderLines(res, dispatchApprovalLines([], approvedExternal)) : res;
 			} catch (err) {
+				if (err instanceof DispatchBackgroundedError)
+					return await backgroundedDispatchResult(deps, err, "council", options?.sessionId ?? null);
 				return { kind: "error", message: dispatchErrorMessage(err) };
 			}
 		}
