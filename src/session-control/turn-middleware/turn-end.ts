@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { formatAuthoredCheckNotice, latestTurnEntries, turnAuthoredChecks } from "../../core/call-fact.js";
 import { runtimeModelField } from "../../core/model-tier.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -86,12 +87,33 @@ export function createTurnEnd(
 		pinFinishRound,
 	): Promise<boolean> => {
 		// Fleet design 4.3: the host seals every ended turn, the claim beside its assessment from the turn's facts.
+		const buildTurnSeal = (completion: ReturnType<typeof sealCompletion>) => {
+			const entries = deps.readSessionEntries?.() ?? [];
+			const authoredChecks = turnAuthoredChecks(latestTurnEntries(entries), deps.sessionCwd?.() ?? process.cwd());
+			const doubt = formatAuthoredCheckNotice(authoredChecks);
+			return {
+				declared: completion.declared,
+				claimed: completion.claimed,
+				assessed: completion.assessed,
+				facts: [...completion.facts],
+				unverified: [
+					...completion.unverified,
+					...(doubt !== null && !completion.unverified.includes(doubt) ? [doubt] : []),
+				],
+				authoredChecks,
+				doubt,
+			};
+		};
 		state.turnSealedCompletion = sealCompletion(
 			state.turnCompletion,
 			deps.hostCompletionFacts?.() ?? [],
 			deps.missingOutputs?.() ?? [],
 		);
-		if (!deps.middleware) return false;
+		state.turnSeal = buildTurnSeal(state.turnSealedCompletion);
+		if (!deps.middleware) {
+			if (state.turnSeal.doubt !== null) deps.emitFooterNotice("warning", state.turnSeal.doubt, "finish.authored-check");
+			return false;
+		}
 		// A turn `finish` ended closes on the reply the model wrote beside it (fleet design 4.3): that text is the
 		// final answer, as a settled stop turn's would be. Any other terminal tool's result stands in for the reply.
 		const declared = terminalToolResult?.toolName === ToolNames.Finish;
@@ -175,6 +197,7 @@ export function createTurnEnd(
 			[...facts, ...(deps.hostCompletionFacts?.() ?? [])],
 			deps.missingOutputs?.() ?? [],
 		);
+		state.turnSeal = buildTurnSeal(state.turnSealedCompletion);
 		// `finish` is turn-terminal: a declared turn never continues, and what a nudge would have asked is sealed
 		// as a fact above. An undeclared turn keeps today's continuations.
 		const declaredTurn = state.turnCompletion !== null;
@@ -300,6 +323,14 @@ export function createTurnEnd(
 				entered.delete(yieldedToFinish);
 			}
 			yieldedToFinish = null;
+		}
+		if (
+			!state.continuation.requested &&
+			yieldedToFinish === null &&
+			state.turnSeal?.doubt !== null &&
+			state.turnSeal !== null
+		) {
+			deps.emitFooterNotice("warning", state.turnSeal.doubt, "finish.authored-check");
 		}
 		// A declared turn, a locked request or a spent nudge left these firings nothing to carry.
 		suppressUnentered(firings, entered);

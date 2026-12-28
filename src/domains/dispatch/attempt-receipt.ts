@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { formatAuthoredCheckNotice, turnAuthoredChecks } from "../../core/call-fact.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { runtimeSpeaksResponseSchemaDialect } from "../../core/response-schema.js";
 import { workerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
@@ -15,6 +16,7 @@ import { defaultRoutingIntent } from "./routing-intent.js";
 import {
 	createRunResultQuality,
 	deriveRunVerification,
+	filterIndependentVerifyFacts,
 	typedValidationFactsFromObservedEffects,
 	typedValidationFactsFromVerifyCalls,
 	unclassifiedAfterLastCheck,
@@ -122,9 +124,14 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const safetyMetadata = safety.policy?.metadata() ?? null;
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
 		const finalToolStats = snapshotToolStats(toolStats);
+		const authoredChecks = turnAuthoredChecks(attempt.finishContractEntries, envelope.cwd);
+		const authoredCheckNotice = formatAuthoredCheckNotice(authoredChecks);
 		const typedValidations = [
-			...typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
-			...typedValidationFactsFromObservedEffects(effectsSnapshot),
+			...filterIndependentVerifyFacts(
+				typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
+				authoredChecks,
+			),
+			...typedValidationFactsFromObservedEffects(effectsSnapshot, authoredChecks),
 		];
 		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
 		const observedReads =
@@ -168,6 +175,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			operatorProfileApplied: lifecycle.operatorProfileApplied,
 			...(validationGrounding !== null ? { validationGrounding } : {}),
 			...(unclassified !== null ? { unclassifiedAfterLastCheck: unclassified } : {}),
+			...(authoredCheckNotice !== null ? { authoredCheckNotice } : {}),
 			...(lifecycle.capabilityMismatch !== null
 				? {
 						capabilityMismatch: {

@@ -1234,6 +1234,8 @@ export interface RunResult {
 	 * this only discloses them. Absent when none ran.
 	 */
 	unclassifiedAfterLastCheck?: RunResultUnclassifiedCommands;
+	/** One-line host notice when every passing check was self-written, worker-written or of unknown authorship. */
+	authoredCheckNotice?: string;
 	/** Read-only recipe admitted against a mutating task; absent when the pairing was sound. */
 	capabilityMismatch?: RunCapabilityMismatch;
 	/**

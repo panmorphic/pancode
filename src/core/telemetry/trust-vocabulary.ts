@@ -94,3 +94,8 @@ export const FAILURE_CAUSE_TAGS: ReadonlySet<EvidenceTag> = new Set(FAILURE_CAUS
 
 /** Source id prefix of a validation fact observed from a command the worker ran, not one it reported. */
 export const OBSERVED_COMMAND_PREFIX = "command:";
+
+/** Source id prefixes for checks whose scripts were authored by this agent, by a worker, or by an unknown author. */
+export const AUTHORED_SCRIPT_PREFIX = "authored:";
+export const WORKER_SCRIPT_PREFIX = "worker-authored:";
+export const UNKNOWN_AUTHORSHIP_PREFIX = "unknown-authorship:";

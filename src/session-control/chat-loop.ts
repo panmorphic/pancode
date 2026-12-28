@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { TurnAuthoredCheckSummary } from "../core/call-fact.js";
 import type { SandboxAvailability } from "../core/sandbox/types.js";
 import type { CommsRoundOutcome, CommsRoundRequest } from "../domains/attach/index.js";
 import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
+import type { TurnOutcomeSeal } from "../lib/turn-control/index.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { BackgroundWork } from "../tools/background-work.js";
 import type { SealedCompletion } from "../tools/finish.js";
@@ -582,6 +584,10 @@ export interface ChatLoop {
 	lastRunSnapshot?(): ChatLoopRunSnapshot | null;
 	/** How the last turn ended as the host sealed it (fleet design 4.3); null before a turn ends. */
 	lastTurnCompletion?(): SealedCompletion | null;
+	/** The host's seal of the last evaluated turn (completion + authored checks + doubt); null when never evaluated. */
+	lastTurnSeal?(): TurnOutcomeSeal | null;
+	/** Plain host question: are all standing passing checks of the last turn self-written, and which files? */
+	lastTurnAuthoredChecks?(): TurnAuthoredCheckSummary | null;
 	/** How the last step pipeline ended, or null when the last prompt ran none (bt-15). */
 	stepPipeline?(): StepPipelineEnd | null;
 	/** What the conversation is doing. Whether PanCode is busy is `kind !== "idle"`, and nothing else. */
@@ -1145,6 +1151,8 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		getSessionId: () => deps.session?.current()?.id ?? null,
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
+		lastTurnSeal: () => (state.turnSeal ? structuredClone(state.turnSeal) : null),
+		lastTurnAuthoredChecks: () => (state.turnSeal ? structuredClone(state.turnSeal.authoredChecks) : null),
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
 		whenIdle: turnPhase.whenIdle,

@@ -37,7 +37,7 @@ import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import type { createEngineAgent } from "../engine/agent.js";
 import type { MainRequestRecord } from "../engine/in-prefix-summary.js";
 import type { AgentMessage } from "../engine/types.js";
-import type { TurnFailureRecord } from "../lib/turn-control/outcome.js";
+import type { TurnFailureRecord, TurnOutcomeSeal } from "../lib/turn-control/outcome.js";
 import type { SealedCompletion } from "../tools/finish.js";
 import type { AskUserToolPolicy } from "../tools/registry/contract.js";
 import { rebaseToolMarkupReprompt, type ToolMarkupRepromptBudget } from "./chat-loop/messages.js";
@@ -430,6 +430,8 @@ export interface ChatTurnState {
 	turnCompletion: CompletionDeclaration | null;
 	/** The host's seal of how the last turn ended: the claim beside its assessment from the turn's facts (fleet design 4.3). */
 	turnSealedCompletion: SealedCompletion | null;
+	/** The host's persisted turn seal (completion + authored-check doubt); null until evaluated for this turn. */
+	turnSeal: TurnOutcomeSeal | null;
 	/** A tool other than `finish` ran since the operator's prompt; a continuation of that prompt keeps it. */
 	turnCalledWork: boolean;
 	/** The one pinned `finish` round an unattended turn gets is spent; a continuation of that prompt keeps it. */
@@ -585,7 +587,7 @@ export type TurnMiddlewareState = TurnStateView<
 	| "turnCompletion"
 	| "turnToolCalls"
 	| "turnToolNames",
-	"toolProseAbortReason" | "turnSealedCompletion"
+	"toolProseAbortReason" | "turnSeal" | "turnSealedCompletion"
 >;
 
 /** turn-context: reads the turn for compaction and memory; owns the replayed provider context. */
@@ -689,6 +691,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "turnCompletion"
 	| "turnReplied"
 	| "turnRetryAttempts"
+	| "turnSeal"
 	| "turnSealedCompletion"
 	| "turnToolCalls"
 	| "turnToolNames"
@@ -794,6 +797,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "turnCompletion"
 	| "turnReplied"
 	| "turnRetryAttempts"
+	| "turnSeal"
 	| "turnSealedCompletion"
 	| "turnSharedWorkerNote"
 	| "turnToolCalls"
@@ -893,6 +897,7 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "stepTurnScope"
 	| "submitGeneration"
 	| "turnCompletion"
+	| "turnSeal"
 	| "turnSealedCompletion"
 >;
 
@@ -964,6 +969,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		turnCollectedDetachedBatch: false,
 		turnCompletion: null,
 		turnSealedCompletion: null,
+		turnSeal: null,
 		turnCalledWork: false,
 		finishRoundSpent: false,
 		finishOutputRefused: false,
@@ -1051,6 +1057,7 @@ export function beginSubmit(
 		| "turnCalledWork"
 		| "turnCompletion"
 		| "turnReplied"
+		| "turnSeal"
 		| "turnSealedCompletion"
 	>,
 	kind: "prompt" | "continuation",
@@ -1058,6 +1065,7 @@ export function beginSubmit(
 	beginRound(state);
 	state.turnCompletion = null;
 	state.turnSealedCompletion = null;
+	state.turnSeal = null;
 	if (kind !== "prompt") return;
 	state.turnCalledWork = false;
 	state.finishRoundSpent = false;

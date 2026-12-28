@@ -4,6 +4,7 @@ import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
 import {
+	AUTHORED_SCRIPT_PREFIX,
 	OBSERVED_COMMAND_PREFIX,
 	TRUST_ABSENCE_REASONS,
 	TRUST_ARTIFACT_KINDS,
@@ -12,6 +13,8 @@ import {
 	TRUST_STATUS_SOURCE_KINDS,
 	TRUST_STATUS_STATES,
 	type TrustStatusAxis,
+	UNKNOWN_AUTHORSHIP_PREFIX,
+	WORKER_SCRIPT_PREFIX,
 } from "../../core/telemetry/trust-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { parseWorkerContextProvenance } from "../../lib/worker-wire/context-seed.js";
@@ -495,9 +498,18 @@ export function settledQualityFails(quality: RunTrustFacts["quality"]): boolean 
 	return quality.resultContract?.conformance === "fail" || quality.resultContract?.quality === "fail";
 }
 
+function isNonIndependentValidationFact(sourceId: string): boolean {
+	return (
+		sourceId.startsWith(AUTHORED_SCRIPT_PREFIX) ||
+		sourceId.startsWith(WORKER_SCRIPT_PREFIX) ||
+		sourceId.startsWith(UNKNOWN_AUTHORSHIP_PREFIX)
+	);
+}
+
 export function settledQualityValidates(quality: RunTrustFacts["quality"]): boolean {
 	if (quality === null) return false;
-	if (quality.typedValidations.some((fact) => fact.passed)) return true;
+	if (quality.typedValidations.some((fact) => fact.passed && !isNonIndependentValidationFact(fact.sourceId)))
+		return true;
 	return quality.resultContract?.quality === "pass";
 }
 
@@ -556,6 +568,29 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 	}
 	if (settledQualityFails(facts.quality))
 		return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
+	const nonIndependent =
+		facts.quality?.typedValidations.filter((fact) => fact.passed && isNonIndependentValidationFact(fact.sourceId)) ?? [];
+	const hasIndependentVerify =
+		facts.quality?.typedValidations.some((fact) => fact.passed && fact.sourceId === "tool:verify") === true;
+	if (nonIndependent.length > 0 && !hasIndependentVerify) {
+		const selfFacts = nonIndependent.filter((fact) => fact.sourceId.startsWith(AUTHORED_SCRIPT_PREFIX));
+		const workerFacts = nonIndependent.filter((fact) => fact.sourceId.startsWith(WORKER_SCRIPT_PREFIX));
+		const authorityId =
+			selfFacts.length > 0
+				? "self-authored-check"
+				: workerFacts.length > 0
+					? "worker-authored-check"
+					: "unknown-authorship-check";
+		return attributed(
+			"unknown",
+			source,
+			{ kind: "validator", id: authorityId },
+			uniqueBoundedReferences([
+				runRecordReference(facts),
+				...nonIndependent.map((fact) => sha256Reference("validation_result", fact.sourceId, fact.validatorDigest)),
+			]),
+		);
+	}
 	const grounding = facts.validationGrounding;
 	// An unobserved tool lane's claims are unknown, never ungrounded (DESIGN 4.8 V1); a failing one already lowered it.
 	if (grounding?.basis === "unobserved-lane" && grounding.ungrounded.length > 0)

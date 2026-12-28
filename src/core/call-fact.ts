@@ -25,12 +25,33 @@ export type CallFactChanges =
 	| { readonly kind: "paths"; readonly paths: readonly string[] }
 	| { readonly kind: "unknown"; readonly paths?: readonly string[] };
 
+/** Files a check executed that a dispatched worker wrote for this session. */
+export interface CallFactWorkerAuthored {
+	readonly agentId: string;
+	readonly runId: string;
+	readonly paths: readonly string[];
+}
+
 export interface CallFactCheck {
 	readonly identity: string;
 	readonly name: string;
 	readonly settled: boolean;
 	readonly declared: readonly string[];
 	readonly authored: readonly string[];
+	/** Files executed by this check that a worker wrote for this session (another author). */
+	readonly authoredBy?: readonly CallFactWorkerAuthored[];
+	/** True when the host could not see what the check executed or who wrote it: unknown, never independent. */
+	readonly authorshipUnknown?: true;
+}
+
+/** One plain answer to "are all passing checks of this turn self-written, and which files?". */
+export interface TurnAuthoredCheckSummary {
+	readonly allPassingSelfWritten: boolean;
+	readonly files: readonly string[];
+	readonly byWorkers: readonly CallFactWorkerAuthored[];
+	readonly hasUnknownAuthorship: boolean;
+	readonly passingChecks: number;
+	readonly independentPassingChecks: number;
 }
 
 export interface CallFact {
@@ -91,6 +112,23 @@ function isOneOf<T extends string>(value: unknown, values: readonly T[]): value 
 	return typeof value === "string" && (values as readonly string[]).includes(value);
 }
 
+function isWorkerAuthoredList(value: unknown): value is readonly CallFactWorkerAuthored[] {
+	return (
+		Array.isArray(value) &&
+		value.every(
+			(entry) =>
+				typeof entry === "object" &&
+				entry !== null &&
+				!Array.isArray(entry) &&
+				typeof (entry as Record<string, unknown>).agentId === "string" &&
+				((entry as Record<string, unknown>).agentId as string).length > 0 &&
+				typeof (entry as Record<string, unknown>).runId === "string" &&
+				((entry as Record<string, unknown>).runId as string).length > 0 &&
+				isStringArray((entry as Record<string, unknown>).paths),
+		)
+	);
+}
+
 export function isCallFact(value: unknown): value is CallFact {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const rec = value as Record<string, unknown>;
@@ -120,12 +158,154 @@ export function isCallFact(value: unknown): value is CallFact {
 			typeof check.name !== "string" ||
 			typeof check.settled !== "boolean" ||
 			!isStringArray(check.declared) ||
-			!isStringArray(check.authored)
+			!isStringArray(check.authored) ||
+			(check.authoredBy !== undefined && !isWorkerAuthoredList(check.authoredBy)) ||
+			(check.authorshipUnknown !== undefined && check.authorshipUnknown !== true)
 		)
 			return false;
 	}
 	if (rec.steps !== undefined && (!Array.isArray(rec.steps) || !rec.steps.every(isCallFact))) return false;
 	return true;
+}
+
+function collectCallFacts(entries: ReadonlyArray<unknown>): CallFact[] {
+	const out: CallFact[] = [];
+	const push = (fact: CallFact): void => {
+		if (fact.steps !== undefined && fact.steps.length > 0) {
+			for (const step of fact.steps) push(step);
+			return;
+		}
+		out.push(fact);
+	};
+	for (const entry of entries) {
+		if (isCallFact(entry)) {
+			push(entry);
+			continue;
+		}
+		if (typeof entry !== "object" || entry === null) continue;
+		const row = entry as { kind?: unknown; role?: unknown; payload?: unknown };
+		if (row.kind !== "message" || row.role !== "tool_result") continue;
+		if (typeof row.payload !== "object" || row.payload === null) continue;
+		const fact = (row.payload as { fact?: unknown }).fact;
+		if (isCallFact(fact)) push(fact);
+	}
+	return out;
+}
+
+function stripControlChars(value: string): string {
+	let out = "";
+	for (const char of value) {
+		const cp = char.codePointAt(0);
+		out += cp !== undefined && (cp < 32 || cp === 127) ? " " : char;
+	}
+	return out.trim();
+}
+
+function displayAuthoredPath(target: string, cwd: string | undefined): string {
+	const clean = stripControlChars(target);
+	if (cwd === undefined || cwd.length === 0) return clean;
+	const normCwd = cwd.replace(/\\/gu, "/").replace(/\/+$/u, "");
+	const normTarget = clean.replace(/\\/gu, "/");
+	if (normCwd.length > 0 && normTarget.startsWith(`${normCwd}/`)) return normTarget.slice(normCwd.length + 1);
+	return clean;
+}
+
+/**
+ * Entries of the latest operator/machine turn: from the last non-queued `user` message row onward.
+ */
+export function latestTurnEntries(entries: ReadonlyArray<unknown>): ReadonlyArray<unknown> {
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = entries[index];
+		if (typeof entry !== "object" || entry === null) continue;
+		const row = entry as { kind?: unknown; role?: unknown; payload?: unknown };
+		if (row.kind !== "message" || row.role !== "user") continue;
+		const queued =
+			typeof row.payload === "object" && row.payload !== null ? (row.payload as { queued?: unknown }).queued : undefined;
+		if (queued === "steer" || queued === "follow-up") continue;
+		return entries.slice(index);
+	}
+	return entries;
+}
+
+/**
+ * Plain host question: are all standing passing checks of this turn self-written, and which files?
+ * Standing means settled at the turn's latest workspace revision, with latest outcome `passed`.
+ */
+export function turnAuthoredChecks(entries: ReadonlyArray<unknown>, cwd?: string): TurnAuthoredCheckSummary {
+	const facts = collectCallFacts(entries);
+	let latestRevision = 0;
+	for (const fact of facts) {
+		latestRevision = Math.max(latestRevision, fact.revisionAfter ?? fact.revision);
+	}
+	const standingByIdentity = new Map<string, { outcome: CallFactOutcome; check: CallFactCheck }>();
+	for (const fact of facts) {
+		if (fact.delivery !== "ran" || fact.check === undefined || !fact.check.settled) continue;
+		const atRevision = fact.revisionAfter ?? fact.revision;
+		if (atRevision < latestRevision) continue;
+		if (fact.outcome !== "passed" && fact.outcome !== "failed") continue;
+		standingByIdentity.set(fact.check.identity, { outcome: fact.outcome, check: fact.check });
+	}
+	const selfFiles = new Set<string>();
+	const workerMap = new Map<string, { agentId: string; runId: string; paths: Set<string> }>();
+	let hasUnknownAuthorship = false;
+	let passingChecks = 0;
+	let independentPassingChecks = 0;
+	for (const { outcome, check } of standingByIdentity.values()) {
+		if (outcome !== "passed") continue;
+		passingChecks += 1;
+		const hasSelf = check.authored.length > 0;
+		const hasWorkers = (check.authoredBy?.length ?? 0) > 0;
+		const isUnknown = check.authorshipUnknown === true;
+		if (hasSelf) {
+			for (const file of check.authored) selfFiles.add(displayAuthoredPath(file, cwd));
+		}
+		if (hasWorkers && check.authoredBy !== undefined) {
+			for (const entry of check.authoredBy) {
+				const key = `${entry.agentId}\0${entry.runId}`;
+				const group = workerMap.get(key) ?? { agentId: entry.agentId, runId: entry.runId, paths: new Set<string>() };
+				for (const file of entry.paths) group.paths.add(displayAuthoredPath(file, cwd));
+				workerMap.set(key, group);
+			}
+		}
+		if (isUnknown) hasUnknownAuthorship = true;
+		if (!hasSelf && !hasWorkers && !isUnknown) independentPassingChecks += 1;
+	}
+	const files = [...selfFiles];
+	const byWorkers: CallFactWorkerAuthored[] = [...workerMap.values()].map((entry) => ({
+		agentId: entry.agentId,
+		runId: entry.runId,
+		paths: [...entry.paths],
+	}));
+	return {
+		allPassingSelfWritten: passingChecks > 0 && independentPassingChecks === 0 && files.length > 0,
+		files,
+		byWorkers,
+		hasUnknownAuthorship,
+		passingChecks,
+		independentPassingChecks,
+	};
+}
+
+/**
+ * The one line every surface prints when no independent passing check stands and a passing check was written
+ * by this agent, by a worker, or by an unknown author; null when independent validation stands or no check passed.
+ */
+export function formatAuthoredCheckNotice(summary: TurnAuthoredCheckSummary): string | null {
+	if (summary.passingChecks === 0 || summary.independentPassingChecks > 0) return null;
+	const parts: string[] = [];
+	if (summary.files.length > 0) {
+		parts.push(`checked by its own script ${summary.files.map(stripControlChars).join(", ")}`);
+	}
+	for (const worker of summary.byWorkers) {
+		const prefix = parts.length === 0 ? "checked by " : "";
+		parts.push(
+			`${prefix}worker ${stripControlChars(worker.agentId)} (${stripControlChars(worker.runId)}) script ${worker.paths.map(stripControlChars).join(", ")}`,
+		);
+	}
+	if (parts.length === 0 && summary.hasUnknownAuthorship) {
+		parts.push("checked by script of unknown authorship");
+	}
+	return parts.length > 0 ? parts.join("; ") : null;
 }
 
 /**
@@ -229,6 +409,7 @@ export interface KilledShellFactInput {
 export interface CallFactStartToken {
 	readonly args: Record<string, unknown>;
 	readonly startRevision: number;
+	readonly startMs?: number;
 	readonly beforeStats?: ReadonlyMap<string, string | null>;
 }
 
@@ -266,5 +447,5 @@ export interface CallFactProducer {
 	/** Combine step facts of a gateway chain into the outer chain CallFact without re-classifying. */
 	settleChain(startRevision: number, steps: ReadonlyArray<CallFact>, failed: boolean): CallFact;
 	/** Reset tracked state for a new or resumed session. */
-	reset(initialRevision?: number): void;
+	reset(initialRevision?: number, entries?: ReadonlyArray<unknown>): void;
 }

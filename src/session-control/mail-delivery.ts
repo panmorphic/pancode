@@ -37,6 +37,7 @@
  * tasks the stopped turn carried stay open: each is handed to the model again once that turn has settled.
  */
 import { randomUUID } from "node:crypto";
+import { formatAuthoredCheckNotice, latestTurnEntries, turnAuthoredChecks } from "../core/call-fact.js";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
@@ -576,6 +577,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						sessionId === current && !disposed
 							? interruptTask(task, notice)
 							: Promise.resolve("the assignee session was switched away"),
+					turnAuthoredCheckLine: () => {
+						if (sessionId !== current || disposed) return null;
+						const entries = deps.readEntries();
+						const summary = turnAuthoredChecks(latestTurnEntries(entries), process.cwd());
+						return formatAuthoredCheckNotice(summary);
+					},
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
 					readMail: () => new Set(deps.readEntries().flatMap((entry) => mailIdsIn(JSON.stringify(entry)))),
 					takeTeamRoutes: (team) =>

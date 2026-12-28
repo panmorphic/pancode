@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { formatAuthoredCheckNotice, type TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import type { RunOwnerTelemetryContext } from "../../core/telemetry/context.js";
 import { mainAgent } from "../../core/telemetry/context.js";
@@ -13,6 +14,7 @@ import {
 	createRunResultQuality,
 	creditStandingDispatchRuns,
 	deriveRunVerification,
+	filterIndependentVerifyFacts,
 	typedValidationFactsFromObservedEffects,
 	typedValidationFactsFromVerifyCalls,
 	unclassifiedAfterLastCheck,
@@ -220,6 +222,8 @@ export async function recordHeadlessMainAgentRun(input: {
 	stoppedChecks?: ReadonlyArray<{ id: string; command: string }>;
 	/** Passing dispatch run records still standing at the end, as the observed line names them (bt-verify7a). */
 	dispatchRuns?: ReadonlyArray<string>;
+	/** Authored-check summary from this run's CallFacts. */
+	authoredChecks?: TurnAuthoredCheckSummary;
 	/** The answer stdout printed for this run; absent when it printed none. */
 	answer?: HeadlessStoredAnswer;
 }): Promise<void> {
@@ -259,9 +263,14 @@ export async function recordHeadlessMainAgentRun(input: {
 	};
 	const toolStats = sortedToolStats(input.stats.toolStats);
 	const checkFreshness = input.stats.runEffects.checkFreshness();
+	const authoredCheckNotice =
+		input.authoredChecks !== undefined ? formatAuthoredCheckNotice(input.authoredChecks) : null;
 	const typedValidations = [
-		...typedValidationFactsFromVerifyCalls(toolStats, input.stats.verifyCalls, checkFreshness),
-		...typedValidationFactsFromObservedEffects(input.stats.runEffects.snapshot()),
+		...filterIndependentVerifyFacts(
+			typedValidationFactsFromVerifyCalls(toolStats, input.stats.verifyCalls, checkFreshness),
+			input.authoredChecks,
+		),
+		...typedValidationFactsFromObservedEffects(input.stats.runEffects.snapshot(), input.authoredChecks),
 	];
 	const unclassified = unclassifiedAfterLastCheck(input.stats.runEffects.snapshot());
 	const hostVerification = acceptanceHostVerification(input.acceptance ?? [], snapshot.cwd, input.stoppedChecks ?? []);
@@ -317,6 +326,7 @@ export async function recordHeadlessMainAgentRun(input: {
 		safety: headlessSafetySummary(input.stats),
 		noop: headlessNoop(input.stats),
 		...(unclassified !== null ? { unclassifiedAfterLastCheck: unclassified } : {}),
+		...(authoredCheckNotice !== null ? { authoredCheckNotice } : {}),
 		...(input.costCap !== undefined ? { costCap: input.costCap } : {}),
 		...(snapshot.runtimeResolution ? { runtimeResolution: snapshot.runtimeResolution } : {}),
 		terminalReason: mainAgentTerminalReason(outcome).terminalReason,

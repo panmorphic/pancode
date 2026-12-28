@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import { reminderGist } from "../../core/reminder-gist.js";
 import { runOverrides, withRunOverrides } from "../../core/run-overrides.js";
@@ -236,6 +237,10 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 				process.stderr.write(runTextSummaryLine(chat.getSessionId(), terminal.outcome, usage, summary.workers));
 			}
 			const dispatchRuns = headlessDispatchRuns(options, entriesBefore, runStats.runEffects);
+			const authoredChecks =
+				options.readEntries !== undefined
+					? turnAuthoredChecks(options.readEntries().slice(Math.max(0, entriesBefore)), process.cwd())
+					: undefined;
 			await recordHeadlessMainAgentRun({
 				runId,
 				chat,
@@ -249,6 +254,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 				acceptance,
 				stoppedChecks,
 				dispatchRuns,
+				...(authoredChecks !== undefined ? { authoredChecks } : {}),
 				...(answer !== null ? { answer } : {}),
 			});
 		})().catch((error: unknown) => {
@@ -590,6 +596,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	);
 	// Fleet design 4.3: the envelope carries the host's seal of the typed declaration, never a reading of the answer:
 	// the claim, its assessment from the turn's facts, and state = assessed.
+	const authoredNotice = observed?.authoredCheck ?? chat.lastTurnSeal?.()?.doubt ?? null;
 	noteRunCompletion({
 		declared: sealedCompletion.declared,
 		claimed: sealedCompletion.claimed,
@@ -597,7 +604,9 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		state: sealedCompletion.assessed,
 		...(sealedCompletion.facts.length > 0 ? { facts: sealedCompletion.facts } : {}),
 		limitations: sealedCompletion.limitations,
-		unverified: [...new Set([...sealedCompletion.unverified, ...notRunLines])],
+		unverified: [
+			...new Set([...sealedCompletion.unverified, ...notRunLines, ...(authoredNotice !== null ? [authoredNotice] : [])]),
+		],
 		...(sealedCompletion.remaining !== undefined ? { remaining: sealedCompletion.remaining } : {}),
 	});
 	if (options.outputSchema !== undefined) {

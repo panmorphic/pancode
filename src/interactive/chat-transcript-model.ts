@@ -74,6 +74,8 @@ export interface ChatPanelTurnUsage {
 	workersChangedAt?: number;
 	/** Commands the run put in the background that were still running at its end; the receipt states them. */
 	commandsLeft?: number;
+	/** Standing doubt from the turn's host seal (e.g. self-written check); rendered as one line below the reply only when it stands. */
+	doubt?: string;
 }
 
 /** What one Markdown layout of the open reply cost and how long the reply was then. */

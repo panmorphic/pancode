@@ -261,6 +261,7 @@ export async function settleSubmittedTurn(
 			const noAnswer = ending?.kind === "no_answer" ? ending.cause : undefined;
 			const record = reduceTurnOutcome({
 				...collected,
+				...(state.turnSeal !== null ? { seal: state.turnSeal } : {}),
 				turnId: userTurnId,
 				turnIndex,
 				continuation,

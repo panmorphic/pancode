@@ -242,7 +242,18 @@ export function agentRunCompletion(receipt: RunResult): RunCompletionV2 {
 			why: RECORDED_LIMITATION_WHY[item.reason] ?? "other",
 		})),
 	];
-	const unverified = sealedResultLimitations(receipt).map((item) => limitationLine(redactUrlCredentials(item)));
+	const authoredUnverified =
+		receipt.verification?.state === "unknown" &&
+		typeof receipt.verification.detail === "string" &&
+		receipt.verification.detail.startsWith("checked by ")
+			? [limitationLine(redactUrlCredentials(receipt.verification.detail))]
+			: [];
+	const unverified = [
+		...new Set([
+			...sealedResultLimitations(receipt).map((item) => limitationLine(redactUrlCredentials(item))),
+			...authoredUnverified,
+		]),
+	];
 	if (receipt.output?.state !== "final")
 		return { declared: false, claimed: null, assessed: "unknown", state: "unknown", limitations, unverified };
 	const facts: NonNullable<RunCompletionV2["facts"]> = [];

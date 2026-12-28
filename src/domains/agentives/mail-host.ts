@@ -189,6 +189,8 @@ interface MailHostOptions {
 	sessionId: string;
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
+	/** One-line host notice when the session's turn passed only self-written/worker-written/unknown checks. */
+	turnAuthoredCheckLine?(): string | null;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -1072,17 +1074,39 @@ interface HeldTaskManagerDeps {
 	deliver(envelope: ReadableMail, task?: string, relayedKind?: "launch" | "peer"): void;
 	getPost(): MailOpsPost | null;
 	interruptTask?: (task: string, notice: string) => Promise<string>;
+	turnAuthoredCheckLine?: () => string | null;
 }
 
 function createHeldTaskManager(deps: HeldTaskManagerDeps) {
-	const { state, timers, isClosed, serial, record, flushWriter, deliver, getPost, interruptTask } = deps;
+	const {
+		state,
+		timers,
+		isClosed,
+		serial,
+		record,
+		flushWriter,
+		deliver,
+		getPost,
+		interruptTask,
+		turnAuthoredCheckLine,
+	} = deps;
 
 	const move = async (
 		task: HeldTask,
 		next: MailTaskState,
 		note?: string,
 	): Promise<{ sent: Promise<MailSendResult> } | null> => {
-		const trimmed = note?.slice(0, 2000);
+		const authoredLine = next === "done" ? (turnAuthoredCheckLine?.() ?? null) : null;
+		let combined = note;
+		if (authoredLine !== null && authoredLine.length > 0 && !(note ?? "").includes(authoredLine)) {
+			if (note === undefined || note.trim().length === 0) {
+				combined = authoredLine;
+			} else {
+				const maxBase = Math.max(0, 2000 - authoredLine.length - 1);
+				combined = `${note.slice(0, maxBase)}\n${authoredLine}`;
+			}
+		}
+		const trimmed = combined?.slice(0, 2000);
 		await record({
 			kind: "task",
 			assigner: task.assigner,
@@ -1473,6 +1497,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		deliver,
 		getPost: () => postRef,
 		...(options.interruptTask !== undefined ? { interruptTask: options.interruptTask } : {}),
+		...(options.turnAuthoredCheckLine !== undefined ? { turnAuthoredCheckLine: options.turnAuthoredCheckLine } : {}),
 	});
 
 	const after = async (envelope: Envelope, relayedKind?: "launch" | "peer"): Promise<void> => {
