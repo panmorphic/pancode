@@ -52,6 +52,7 @@ export interface CallFact {
 	/** A delayed command can change the tree more than one revision after launch. */
 	readonly revisionAfter?: number;
 	readonly changes: CallFactChanges;
+	readonly created?: readonly string[];
 	readonly workerWrites?: Readonly<Record<string, string>>;
 	readonly changedScripts?: readonly string[];
 	readonly check?: CallFactCheck;
@@ -124,6 +125,7 @@ export function isCallFact(value: unknown): value is CallFact {
 	if (changes.kind === "none" && changes.paths !== undefined) return false;
 	if (changes.kind === "paths" && !isStringArray(changes.paths)) return false;
 	if (changes.kind === "unknown" && changes.paths !== undefined && !isStringArray(changes.paths)) return false;
+	if (rec.created !== undefined && !isStringArray(rec.created)) return false;
 	if (rec.workerWrites !== undefined && !isWorkerMap(rec.workerWrites)) return false;
 	if (rec.changedScripts !== undefined && !isStringArray(rec.changedScripts)) return false;
 	if (rec.check !== undefined) {

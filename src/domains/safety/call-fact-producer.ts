@@ -78,7 +78,12 @@ function workerPaths(runs: unknown, cwd: string): Record<string, string> {
 	return paths;
 }
 
-function checkFiles(reading: CallClassification, writers: Iterable<string>, scripts: ReadonlySet<string>, cwd: string) {
+function checkFiles(
+	reading: CallClassification,
+	created: ReadonlySet<string>,
+	scripts: ReadonlySet<string>,
+	cwd: string,
+) {
 	const { shellCommand: command, base } = reading;
 	const files = new Set(command ? executedFiles(command, base, cwd) : []);
 	const single = command ? shellAndSegments(command) : null;
@@ -91,7 +96,7 @@ function checkFiles(reading: CallClassification, writers: Iterable<string>, scri
 	}
 	const suite = SUITES.has(validationMatch(program, args) ?? "") || run?.script.startsWith("test:") === true;
 	if (suite) {
-		for (const file of writers) {
+		for (const file of created) {
 			const rel = path.relative(base, file);
 			if (!rel.startsWith("..") && isTestFilePath(rel.split(path.sep).join("/"))) files.add(file);
 		}
@@ -204,11 +209,13 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 	let cachedOutputTarget: CheckOutputReader | undefined;
 	let cachedDeclared: ReadonlyArray<DeclaredVerifierCommand> | undefined;
 	const writers = new Map<string, string | null>();
+	const createdFiles = new Set<string>();
 	const scripts = new Set<string>();
 	const manifests = new Map<string, Record<string, unknown>>();
-	const remember = (fact: Pick<CallFact, "changes" | "workerWrites" | "changedScripts">) => {
-		const { changes, workerWrites, changedScripts } = fact;
+	const remember = (fact: Pick<CallFact, "changes" | "created" | "workerWrites" | "changedScripts">) => {
+		const { changes, created, workerWrites, changedScripts } = fact;
 		if (changes.kind !== "none") for (const file of changes.paths ?? []) writers.set(file, null);
+		for (const file of created ?? []) createdFiles.add(file);
 		for (const [file, worker] of Object.entries(workerWrites ?? {})) writers.set(file, worker);
 		for (const script of changedScripts ?? []) scripts.add(script);
 	};
@@ -263,7 +270,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		result: CallFactToolResultView | undefined,
 		beforeStats?: ReadonlyMap<string, string | null>,
 		input?: CallFactSettlementInput,
-	): Pick<CallFact, "changes" | "check" | "workerWrites" | "changedScripts"> => {
+	): Pick<CallFact, "changes" | "created" | "check" | "workerWrites" | "changedScripts"> => {
 		const cwd = currentCwd();
 		const failed = outcome !== "passed";
 		// A post-execution flow block withholds the result, not any writes the body already made.
@@ -303,12 +310,16 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		} else if (reading.verdict === "unknown") {
 			changes = { kind: "unknown" };
 		}
+		const changed = changes.kind === "none" ? [] : (changes.paths ?? []);
+		const created = changed.filter(
+			(file) => beforeStats?.get(file) === null && (!failed || pathStatFingerprint(file) !== null),
+		);
 		const workerWrites =
 			input?.tool === ToolNames.Dispatch || input?.tool === ToolNames.Monitor
 				? workerPaths(result?.details?.runs, cwd)
 				: {};
 		const changedScripts: string[] = [];
-		for (const file of [...(changes.kind === "none" ? [] : (changes.paths ?? [])), ...Object.keys(workerWrites)]) {
+		for (const file of [...changed, ...Object.keys(workerWrites)]) {
 			const before = manifests.get(file);
 			if (!before) continue;
 			const after = parsePackageJson(file, cwd);
@@ -319,6 +330,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		}
 		const observed = {
 			changes,
+			...(created.length ? { created } : {}),
 			...(Object.keys(workerWrites).length ? { workerWrites } : {}),
 			...(changedScripts.length ? { changedScripts } : {}),
 		};
@@ -327,7 +339,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const verdictReached = outcome === "passed" || outcome === "failed";
 		let check = checkFactOf(reading, verdictReached && settlement.settled && statusAttributable);
 		const command = reading.shellCommand;
-		const { files, suite } = checkFiles(reading, writers.keys(), scripts, cwd);
+		const { files, suite } = checkFiles(reading, createdFiles, scripts, cwd);
 		if (input?.tool === ToolNames.RunScript && typeof input.args?.script === "string")
 			files.add(path.resolve(reading.base, input.args.script));
 		// Keep arbitrary script executions out of the completion classifier and its exit codes.
@@ -505,10 +517,13 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				manifests.set(file, pkg.ok ? pkg.scripts : {});
 			}
 			let beforeStats: Map<string, string | null> | undefined;
-			if (NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0) {
-				const abs = path.resolve(currentCwd(), args.path);
-				beforeStats = new Map([[abs, pathStatFingerprint(abs)]]);
-			}
+			const targets =
+				NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0
+					? [path.resolve(cwd, args.path)]
+					: tool === ToolNames.Bash && typeof args?.command === "string"
+						? classify(tool, args).changedPaths
+						: [];
+			if (targets.length > 0) beforeStats = new Map(targets.map((abs) => [abs, pathStatFingerprint(abs)]));
 			return {
 				args,
 				startRevision: currentRevision,
@@ -675,6 +690,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 
 		reset(initialRevision = 0, entries = []) {
 			writers.clear();
+			createdFiles.clear();
 			manifests.clear();
 			scripts.clear();
 			for (const fact of callFactsIn(entries)) if (!fact.steps?.length) remember(fact);
