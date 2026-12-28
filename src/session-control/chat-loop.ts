@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { type TurnAuthoredCheckSummary, turnAuthoredChecks } from "../core/call-fact.js";
 import type { SandboxAvailability } from "../core/sandbox/types.js";
 import type { CommsRoundOutcome, CommsRoundRequest } from "../domains/attach/index.js";
 import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
@@ -585,6 +586,7 @@ export interface ChatLoop {
 	lastRunSnapshot?(): ChatLoopRunSnapshot | null;
 	/** How the last turn ended as the host sealed it (fleet design 4.3); null before a turn ends. */
 	lastTurnCompletion?(): SealedCompletion | null;
+	lastTurnAuthoredChecks?(): TurnAuthoredCheckSummary;
 	/** The last settled TurnEnd record on the active branch (live or resumed); null before a turn ends. */
 	lastTurnEnd?(): TurnEnd | null;
 	/** One-word label derived on demand from {@link lastTurnEnd}; never stored. */
@@ -1153,6 +1155,11 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		getSessionId: () => deps.session?.current()?.id ?? null,
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
+		lastTurnAuthoredChecks: () =>
+			turnAuthoredChecks(
+				activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined),
+				deps.session?.current()?.cwd ?? process.cwd(),
+			),
 		lastTurnEnd: () => {
 			// A cancelled submit waiting for worker receipts can append its sidecar after its successor's.
 			const entries = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);

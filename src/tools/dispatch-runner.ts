@@ -31,10 +31,9 @@ import {
 	runDetached,
 } from "./dispatch-detach.js";
 import { recoverPendingGateEvidence } from "./dispatch-gate-runs.js";
-import { PipelineHaltError, runBatch, runPipeline, runSequential, runWriterLimitedBatch } from "./dispatch-modes.js";
+import { PipelineHaltError, runForegroundPlan } from "./dispatch-modes.js";
 import {
 	type ApprovedExternalReadRoot,
-	type CompletedRun,
 	completeRun,
 	dispatchApprovalLines,
 	dispatchDetails,
@@ -56,7 +55,6 @@ import {
 	type DispatchAddToCollectiveExecutionSnapshot,
 	type DispatchApplyWinnerExecutionSnapshot,
 	type DispatchDiscardExecutionSnapshot,
-	type DispatchEnvelopeSummary,
 	type DispatchExecutionSnapshot,
 	type DispatchLandExecutionSnapshot,
 	type DispatchResultForm,
@@ -481,11 +479,9 @@ export async function runDispatchTool(
 			...(snapshot.detach ? { detached: true } : {}),
 			...(options?.turnConstraints === undefined ? {} : { turnConstraints: structuredClone(options.turnConstraints) }),
 			...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
-			// Detached runs observe the turn signal only while initial admission is in flight (see invocationDispatch).
-			...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
 			...(deadlineAt === undefined ? {} : { deadlineAt }),
 		},
-		snapshot.detach ? options?.signal : undefined,
+		options?.signal,
 	);
 	deps.dispatch = invocation.dispatch;
 	let review = snapshot.review === undefined ? undefined : structuredClone(snapshot.review);
@@ -610,19 +606,12 @@ export async function runDispatchTool(
 					? "council holds its rounds and synthesis in this turn"
 					: review !== undefined
 						? "a review gate holds its cycle state in this turn"
-						: mode === "pipeline" && requests.length > 1
-							? "a pipeline threads each step's output through this turn"
-							: deps.dispatch.detached === undefined
-								? "detached batch records are unavailable in this context"
-								: null;
+						: deps.dispatch.detached === undefined
+							? "detached batch records are unavailable in this context"
+							: null;
 	// Phase D: a worker ask routed to the main agent needs a caller that can
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
-	const grantRouteRefusal =
-		backgroundRefusal ??
-		(snapshot.writers === 1 && mode === "parallel" && requests.length > 1 && !snapshot.detach
-			? "a writer-limited batch admits its writers from this turn"
-			: null);
 	const mainCanSteer =
 		turnAllowsTool(options?.turnConstraints, ToolNames.Steer) &&
 		(options?.allowedTools === undefined || options.allowedTools.includes(ToolNames.Steer)) &&
@@ -634,14 +623,14 @@ export async function runDispatchTool(
 		...(mainCanSteer
 			? {
 					mainGrantRoute:
-						grantRouteRefusal === null ? { kind: "yield" as const } : { kind: "refused" as const, reason: grantRouteRefusal },
+						backgroundRefusal === null ? { kind: "yield" as const } : { kind: "refused" as const, reason: backgroundRefusal },
 				}
 			: {}),
 	}));
 	// Refuse a detach the runner cannot honour before any outside-root approval is asked.
 	if (snapshot.detach && resolvedPlan?.topology !== "fleet") {
-		if (mode !== "parallel") {
-			return { kind: "error", message: `dispatch: detach only supports parallel mode; got '${mode}'` };
+		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline") {
+			return { kind: "error", message: `dispatch: detach does not support '${mode}' mode` };
 		}
 		if (review !== undefined) {
 			return {
@@ -740,22 +729,6 @@ export async function runDispatchTool(
 			}
 		}
 
-		if (snapshot.detach) {
-			try {
-				return withApprovalHeaderLines(
-					await runDetached(
-						deps,
-						requests,
-						options?.sessionId ?? null,
-						reservationOwnerId === undefined ? undefined : { reservationOwnerId },
-					),
-					dispatchApprovalLines([], approvedExternal),
-				);
-			} catch (err) {
-				return { kind: "error", message: dispatchErrorMessage(err) };
-			}
-		}
-
 		if (mode === "compete") {
 			return runCompeteMode({
 				deps,
@@ -818,48 +791,34 @@ export async function runDispatchTool(
 		}
 
 		try {
-			let runs: CompletedRun[];
-			// Only the concurrent fan-out has peers, so only it has a board.
-			let board: string | null = null;
-			let envelopeSummary: DispatchEnvelopeSummary | undefined;
-			const { envelope, select } = snapshot;
-			const yieldMail = grantRouteRefusal === null ? options?.operatorMail : undefined;
-			if (mode === "pipeline" && requests.length > 1) {
-				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
-					explicitPreserve: args.apply === "preserve",
-				});
-			} else if (mode === "sequential" || mode === "pipeline" || (requests.length === 1 && !envelope && !select)) {
-				// A single-task pipeline has nothing to thread, so it degrades to
-				// plain sequential and no pipeline-input message is sent.
-				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId, yieldMail);
-			} else {
-				const batch =
-					snapshot.writers === 1
-						? await runWriterLimitedBatch(
-								deps,
-								requests,
-								effectiveTimeoutMs,
-								options?.signal,
-								sessionId,
-								envelope,
-								select,
-								deadlineAt,
-							)
-						: await runBatch(
-								deps,
-								requests,
-								effectiveTimeoutMs,
-								options?.signal,
-								background,
-								sessionId,
-								envelope,
-								select,
-								deadlineAt,
-								yieldMail,
-							);
-				({ runs, board, envelope: envelopeSummary } = batch);
+			const plan = {
+				deps,
+				requests,
+				mode,
+				sessionId,
+				reservationOwnerId,
+				timeoutMs: effectiveTimeoutMs,
+				writers: snapshot.writers,
+				envelope: snapshot.envelope,
+				select: snapshot.select,
+				onUpdate: options?.onUpdate,
+			} as const;
+			if (snapshot.detach) {
+				return withApprovalHeaderLines(await runDetached(plan), dispatchApprovalLines([], approvedExternal));
 			}
-			runs = await withNotRetried(deps, runs);
+			const {
+				runs: completed,
+				board,
+				envelope: envelopeSummary,
+			} = await runForegroundPlan({
+				...plan,
+				background,
+				deadlineAt,
+				signal: options?.signal,
+				explicitPreserve: args.apply === "preserve",
+				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,
+			});
+			const runs = await withNotRetried(deps, completed);
 			const output = formatDispatchOutput(
 				mode,
 				runs,

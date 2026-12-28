@@ -885,6 +885,7 @@ describe("memory off marker", () => {
 			payload: {
 				toolCallId: id,
 				outcome: "ok",
+				fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 				result: { content: [{ type: "text", text: "done" }], details: { kind: "ok", outcome: "success", exitCode: 0 } },
 			},
 		},
@@ -1193,6 +1194,7 @@ describe("memory route redaction", () => {
 		messageEntry(`${id}-r`, "tool_result", {
 			toolCallId: id,
 			outcome: "ok",
+			fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 			result: { content: [{ type: "text", text: "done" }], details: { kind: "ok", outcome: "success", exitCode: 0 } },
 		}),
 		messageEntry(`${id}-a`, "assistant", { text: "done", stopReason: "stop" }),
@@ -1377,6 +1379,13 @@ describe("memory session isolation", () => {
 			toolName: "dispatch",
 			toolArgs: { action: "run" },
 			metadata: { resultKind: "error", errorMessage: "dispatch verify id is undeclared" },
+			fact: {
+				v: 1 as const,
+				delivery: "ran" as const,
+				outcome: "failed" as const,
+				revision: 0,
+				changes: { kind: "none" as const },
+			},
 		};
 		try {
 			registration.evaluate(failure);
@@ -1393,6 +1402,13 @@ describe("memory session isolation", () => {
 				...failure,
 				toolArgs: { action: "run", task: "verify p-limit" },
 				metadata: { resultKind: "ok" },
+				fact: {
+					v: 1 as const,
+					delivery: "ran" as const,
+					outcome: "passed" as const,
+					revision: 0,
+					changes: { kind: "none" as const },
+				},
 			});
 			registration.evaluate({
 				...failure,
@@ -1664,6 +1680,17 @@ describe("memory session isolation", () => {
 				toolCallId: "reused",
 				toolArgs: { path },
 				metadata: { resultKind: error ? "error" : "ok" },
+				...(hook === "after_tool"
+					? {
+							fact: {
+								v: 1 as const,
+								delivery: "ran" as const,
+								outcome: error ? ("failed" as const) : ("passed" as const),
+								revision: 0,
+								changes: { kind: "none" as const },
+							},
+						}
+					: {}),
 			});
 		registration.evaluate({ hook: "turn_start", sessionId: "A", text: "Private A task" });
 		tool("after_tool", "A-file", true);
@@ -2688,6 +2715,7 @@ describe("memory tiers (M3)", () => {
 			toolArgs: { command: "node check.mjs" },
 			metadata: { resultKind: "error", errorMessage: "missing --ok" },
 			toolResultDetails: { outcome: "error", exitCode: 1 },
+			fact: { v: 1, delivery: "ran", outcome: "failed", revision: 0, changes: { kind: "none" } },
 		});
 		regA.evaluate({
 			hook: "after_tool",
@@ -2696,6 +2724,7 @@ describe("memory tiers (M3)", () => {
 			toolArgs: { command: "node check.mjs --ok" },
 			metadata: { resultKind: "ok" },
 			toolResultDetails: { outcome: "success", exitCode: 0 },
+			fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 		});
 		strictEqual(regA.sideArmCount(), 1);
 		runtimeA.dispose();

@@ -66,7 +66,6 @@ interface Rung {
 
 /** Ops that observe content rather than change it. */
 const READ_CLASS = new Set<PathObservation["op"]>(["read", "grep", "find", "ls", "code_nav"]);
-const MUTATING = new Set<PathObservation["op"]>(["write", "edit"]);
 /**
  * Ops whose output is superseded by re-running the identical call. `read` is
  * left to `superseded_read`, which supersedes by line coverage rather than by
@@ -79,34 +78,33 @@ const SEARCH_OPS = new Set<PathObservation["op"]>(["grep", "find", "bash"]);
 const RECEIPT_TOOLS = new Set(["dispatch", "monitor"]);
 
 /**
- * The mutation that invalidated this observation: the first successful one
- * after it. A failed edit (`oldText not found`, permission denied) changed
- * nothing, and the read it was aimed at is exactly what the model needs to fix
- * the edit.
+ * The mutation that invalidated this observation: the first call after it whose
+ * Fact reports a change to this path. A failed or unchanged edit changed
+ * nothing, and the read it was aimed at is what the model needs to fix it.
  */
 function firstMutationAfter(observation: PathObservation, index: PathIndex): PathObservation | null {
 	for (const other of index.byPath.get(observation.path) ?? []) {
-		if (other.entryIndex > observation.entryIndex && MUTATING.has(other.op) && !other.isError) return other;
+		if (other.entryIndex > observation.entryIndex && other.mutated) return other;
 	}
 	return null;
 }
 
-/** The most recent later read of the same file that covers this one's lines. */
+/** The most recent later read of the same file that ran, passed, and covers this one's lines. */
 function lastCoveringRead(observation: PathObservation, index: PathIndex): PathObservation | null {
 	let found: PathObservation | null = null;
 	for (const other of index.byPath.get(observation.path) ?? []) {
-		if (other.entryIndex <= observation.entryIndex || other.op !== "read" || other.isError) continue;
+		if (other.entryIndex <= observation.entryIndex || other.op !== "read" || !other.passed) continue;
 		if (covers(other.range, observation.range)) found = other;
 	}
 	return found;
 }
 
-/** Every surfaced path went on to be read. A path nobody read is an unread path. */
+/** Every surfaced path went on to be read cleanly. A path nobody read is an unread path. */
 function isListingConsumed(observation: PathObservation, index: PathIndex): boolean {
 	if (observation.surfaced.length === 0) return false;
 	for (const path of observation.surfaced) {
 		const readLater = (index.byPath.get(path) ?? []).some(
-			(other) => other.op === "read" && !other.isError && other.entryIndex > observation.entryIndex,
+			(other) => other.op === "read" && other.passed && other.entryIndex > observation.entryIndex,
 		);
 		if (!readLater) return false;
 	}
@@ -114,7 +112,7 @@ function isListingConsumed(observation: PathObservation, index: PathIndex): bool
 }
 
 /**
- * Every surfaced path was read or changed afterwards. The generalization of
+ * Every surfaced path was read cleanly or changed afterwards. The generalization of
  * a consumed listing to match-line results: a grep whose hits were all edited
  * has done its job even when no read followed.
  */
@@ -122,8 +120,7 @@ function isSearchNarrowed(observation: PathObservation, index: PathIndex): boole
 	if (!SEARCH_OPS.has(observation.op) || observation.surfaced.length === 0) return false;
 	for (const path of observation.surfaced) {
 		const usedLater = (index.byPath.get(path) ?? []).some(
-			(other) =>
-				!other.isError && other.entryIndex > observation.entryIndex && (other.op === "read" || MUTATING.has(other.op)),
+			(other) => other.entryIndex > observation.entryIndex && ((other.op === "read" && other.passed) || other.mutated),
 		);
 		if (!usedLater) return false;
 	}
@@ -132,15 +129,15 @@ function isSearchNarrowed(observation: PathObservation, index: PathIndex): boole
 
 /**
  * The edit echo is redundant once a later whole-file read shows the file as
- * it now stands, or a later successful mutation changed the same file again.
+ * it now stands, or a later mutation changed the same file again.
  * An edit carries no line range, so only a full read is taken to cover it.
  */
 function diffAppliedBy(observation: PathObservation, index: PathIndex): PathObservation | null {
-	if (!MUTATING.has(observation.op) || observation.toolCallId === null || observation.path.length === 0) return null;
+	if (!observation.mutated || observation.toolCallId === null || observation.path.length === 0) return null;
 	for (const other of index.byPath.get(observation.path) ?? []) {
-		if (other.entryIndex <= observation.entryIndex || other.isError) continue;
-		if (other.op === "read" && covers(other.range, null)) return other;
-		if (MUTATING.has(other.op)) return other;
+		if (other.entryIndex <= observation.entryIndex) continue;
+		if (other.op === "read" && other.passed && covers(other.range, null)) return other;
+		if (other.mutated) return other;
 	}
 	return null;
 }

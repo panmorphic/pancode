@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { callFactRowState } from "../../core/call-fact.js";
 import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import type { TierPolicy } from "../../core/presentation-tier.js";
 import type { SkillLoadRefusal } from "../../core/skill-activation.js";
@@ -331,7 +332,7 @@ export function classMark(
  * The 2-cell left-edge mark for a tool row: semantic outcome glyph once settled
  * (when `useOutcomeLead` is true), or the tool's class mark while unsettled or preserved.
  */
-function settledLeadMark(
+export function settledLeadMark(
 	toolClass: ToolClass,
 	status: HeaderStatus,
 	acts = classActs(toolClass),
@@ -364,9 +365,9 @@ export function resolveRow(call: ToolExecutionStart | ToolExecutionFinished): Re
 	}
 	const details = detailsOf(finished?.result);
 	const refusedGateway =
-		finished?.isError === true &&
+		callFactRowState(finished?.fact) === "refused" &&
 		call.viaGateway === true &&
-		(finished.outcome === "blocked" ||
+		(finished?.outcome === "blocked" ||
 			details?.nestedBlockedVerdict !== undefined ||
 			(isRecord(details?.refusal) &&
 				(details.refusal.kind === "unknown_capability" || details.refusal.kind === "tool_surface")));
@@ -499,7 +500,7 @@ export function displayText(value: string, style?: "code" | "url" | "path"): str
  * nothing.
  */
 export function resolvedPairs(row: ResolvedToolRow, finished: ToolExecutionFinished | null): readonly ToolRowPair[] {
-	if (finished === null || finished.isError || finished.outcome !== undefined || row.spec.pairs === undefined) return [];
+	if (!finished || callFactRowState(finished.fact) !== "ran" || !row.spec.pairs) return [];
 	return row.spec.pairs(row.args, detailsOf(finished.result));
 }
 
@@ -601,7 +602,9 @@ export function sublineParts(
 	// the row must not read "edited" or "completed" beside its error glyph.
 	const failedChange = !notRun && status === "error" && row.spec.class === "mutate";
 	const usePastVerb = settled && (status !== "error" || row.spec.class === "execute" || tallied);
-	const namesTool = status === "forming" || status === "ready" || (notRun && finished?.outcome === "blocked");
+	const unjudged = finished !== null && status === undefined;
+	const namesTool =
+		status === "forming" || status === "ready" || unjudged || (notRun && finished?.outcome === "blocked");
 	const verb = namesTool
 		? sanitizeCallTargetText(row.toolName)
 		: notRun
@@ -716,27 +719,25 @@ function dispatchErrorStatus(finished: ToolExecutionFinished): "error" | "partia
 	return refusedTasksOf(finished.result).length > 0 ? "unfinished" : "error";
 }
 
-/** A question the operator dismissed finished cleanly, but nothing was answered, so its mark is not a success. */
+/** A settled call's header status, read from its host CallFact. Without a Fact, no judgment is shown. */
 export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
+	if (finished.fact === undefined) return undefined;
 	if (finished.notRunCause !== undefined) return "not_run";
-	// verify in a workspace that declares and derives no check ran nothing and failed nothing (its result stays an error
-	// so it never reads as a pass); a red `✗ failed` told the user something broke.
-	if (detailsOf(finished.result)?.noChecksDeclared === true) return "no_checks";
-	// A delegation whose worker was cancelled did not fail; its card under the row already says who stopped it.
-	if (finished.isError) {
-		const details = detailsOf(finished.result);
-		if (details?.outcome === "canceled" || finished.cardsSettled === "canceled") return "cancelled";
-		// A command the run ended under, by a stop or the host, did not fail on its own: it wears ⊘ like the turn's
-		// receipt beside it rather than ✗. Its own timeout is still a failure.
-		if (details?.aborted === true && details.timedOut !== true && resolveRow(finished).spec.class === "execute")
-			return "cancelled";
-		return resolveRow(finished).spec.class === "delegate" ? dispatchErrorStatus(finished) : "error";
-	}
 	const details = detailsOf(finished.result);
-	if (resolveRow(finished).spec.class === "interaction" && details?.cancelled === true) return "cancelled";
-	// A wait that ran out its own timeout (monitor wait or collect, a pane wait) returned, but what it waited on has
-	// not settled: `timed out ✓` read as the work being done.
-	return details?.timedOut === true ? "unfinished" : "ok";
+	const state = callFactRowState(finished.fact);
+	if ((state === "ran" || finished.fact.delivery === "not_started") && details?.noChecksDeclared === true)
+		return "no_checks";
+	if (state === "ran")
+		return resolveRow(finished).spec.class === "interaction" && details?.cancelled === true ? "cancelled" : "ok";
+	if (state === "stopped") return "cancelled";
+	if (state === "still_running" || state === "held") return "unfinished";
+	if (state === "withheld") return finished.outcome === "blocked" ? "error" : "unfinished";
+	if (state === "timed_out") return resolveRow(finished).spec.class === "execute" ? "error" : "unfinished";
+	if (state === "failed" && resolveRow(finished).spec.class === "delegate") {
+		if (details?.outcome === "canceled" || finished.cardsSettled === "canceled") return "cancelled";
+		return dispatchErrorStatus(finished);
+	}
+	return "error";
 }
 
 function sublineStatus(call: ToolExecutionStart | ToolExecutionFinished): HeaderStatus {
@@ -895,7 +896,7 @@ function chainSublineParts(
 		status === "no_checks" ||
 		status === "error";
 	const verb =
-		status === "forming" || status === "ready"
+		status === undefined || status === "forming" || status === "ready"
 			? sanitizeCallTargetText(call.toolName)
 			: didNotRun(finished)
 				? finished?.outcome === "blocked"
@@ -907,9 +908,13 @@ function chainSublineParts(
 	const planned = gatewayChainPlan(call.toolName, call.args).length;
 	const count = steps.length + pending.length > 0 ? steps.length + pending.length : planned;
 	const facts: string[] = [];
-	const failed = steps.filter((step) => step.isError).length;
+	const failed =
+		finished?.fact?.steps?.filter((step) => {
+			const state = callFactRowState(step);
+			return state === "failed" || state === "timed_out" || state === "refused";
+		}).length ?? 0;
 	if (failed > 0) facts.push(`${failed} failed`);
-	if (pending.length > 0) facts.push(`${pending.length} not run`);
+	if (finished?.fact && pending.length > 0) facts.push(`${pending.length} not run`);
 	if (finished?.evictedReason !== undefined) facts.push("evicted", finished.evictedReason);
 	const object = count > 0 ? ` ${count} ${count === 1 ? "step" : "steps"}` : "";
 	const factText =

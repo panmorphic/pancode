@@ -83,6 +83,10 @@ export function renderTurnUsageLine(
 					),
 				)
 			: [];
+	const doubtRows =
+		usage.doubt !== undefined && usage.doubt.length > 0
+			? hangProseLines(wrapTextWithAnsi(usage.doubt, room).map((row) => `${AMBER_WARN()}${releaseSpaces(row)}${RESET}`))
+			: [];
 	// Reserve the whole clock before adding optional facts. If even the required facts overflow,
 	// shorten the wait label first, then wrap at a fact boundary as in Detailed.
 	const finish = (facts: string[]): string[] => {
@@ -106,7 +110,7 @@ export function renderTurnUsageLine(
 			}
 			return dimText(row);
 		});
-		return [...hangProseLines(styled, glyph), ...noAnswer];
+		return [...hangProseLines(styled, glyph), ...doubtRows, ...noAnswer];
 	};
 	const briefFacts = (label: string): string[] => {
 		const notes = [

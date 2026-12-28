@@ -219,7 +219,13 @@ export interface HeadlessMainAgentRunStats {
 	 */
 	pendingCalls: Map<
 		string,
-		{ tool: string; reads: boolean; mayChange: boolean; limits?: ReadonlyArray<Record<string, unknown>> }
+		{
+			tool: string;
+			reads: boolean;
+			mayChange: boolean;
+			limits?: ReadonlyArray<Record<string, unknown>>;
+			planStepIds?: readonly string[];
+		}
 	>;
 	pendingVerifyCalls: Map<string, VerifyCallStart>;
 	verifyCalls: VerifyCallOutcome[];

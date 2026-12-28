@@ -107,7 +107,7 @@ export function resolveRecallByPath(
 	const visible = new Set(compactionCut(active).visible.map((entry) => entry.turnId));
 	for (let i = index.observations.length - 1; i >= 0; i -= 1) {
 		const observation = index.observations[i];
-		if (observation === undefined || observation.op !== "read" || observation.isError) continue;
+		if (observation === undefined || observation.op !== "read" || !observation.passed) continue;
 		if (observation.path !== wanted || !visible.has(observation.ref.entry) || !view.evicted.has(observation.ref.entry))
 			continue;
 		return resolveRecall(entries, view, observation.ref.entry, activeLeafTurnId);

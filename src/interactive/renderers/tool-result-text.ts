@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { type CallFact, callFactRowState } from "../../core/call-fact.js";
 import type { OutputStyle } from "../../core/defaults.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { type DiffDocument, fromPlainTextDiff, ownDiff } from "../../core/views/diff-model.js";
 import { projectDiff } from "../../core/views/diff-presentation.js";
@@ -35,32 +37,19 @@ import {
 	truncate,
 } from "./tool-call-model.js";
 
-/**
- * The status line a failed command's error text ends with: `bash: command
- * failed (exit 1)`, `Command exited with code 1`, a timeout or an abort. The
- * row states it as a fact, so the body leaves it out. A status that carries the
- * only diagnosis (`bash: command failed (exit 127): not found`) keeps that
- * diagnosis as the body line.
- */
+/** Trailing command status line stripped from failed output bodies since the row already states it. */
 const COMMAND_STATUS_LINE =
-	/^(?:bash: command failed \(exit (?<exit>[^)]+)\)(?:: (?<message>.+))?|Command exited with code (?<code>[0-9?]+)|bash: command (?<timeout>timed out) after \d+ms|bash: this command ran past its own .+ (?<newTimeout>timeout) and was stopped\..*|bash: this command printed nothing and used no CPU for .+ and was stopped as (?<idle>idle) \(.*|bash: command (?<aborted>aborted)(?: after \d+s of its \S+ time limit\. The host ended the run(?:: (?<cause>.+)| and recorded no cause\.))?)$/u;
+	/^(?:bash: command failed \(exit (?<exit>[^)]+)\)(?:: (?<message>.+))?|Command exited with code (?<code>[0-9?]+)|bash: command timed out after \d+ms|bash: this command ran past its own .+ timeout and was stopped\..*|bash: this command printed nothing and used no CPU for .+ and was stopped as (?<idle>idle) \(.*|bash: command aborted(?: after \d+s of its \S+ time limit\. The host ended the run(?:: (?<cause>.+)| and recorded no cause\.))?)$/u;
 
 const VERIFY_TIMEOUT_LINE =
 	/^verify: (?:run \d+(?:\/| of )\d+: )?timed out after (?:(?<seconds>\d+(?:\.\d+)?) s|(?<ms>\d+)ms)(?: \(.*\))?$/u;
 
 interface CommandStatus {
-	/** Index of the status line in the result text's lines. */
 	index: number;
-	exit: string | null;
-	timedOut: boolean;
-	/** The command was stopped as idle (safety.limits.bashIdleSeconds), not by its timeout. */
+	exit?: string | null;
 	idle: boolean;
-	/** Explicit timeout wording from a verify timeout line (`<N> s`), when present. */
 	timeoutSeconds: string | null;
-	aborted: boolean;
-	/** Text the status line carried beyond the status itself. */
 	message: string | null;
-	/** Why the run ended under an aborted command, as the host recorded it. */
 	cause: string | null;
 }
 
@@ -75,117 +64,76 @@ export function commandStatusLine(result: unknown): CommandStatus | null {
 	for (let index = lines.length - 1; index >= 0; index -= 1) {
 		const line = (lines[index] ?? "").trim();
 		if (line.length === 0) continue;
-		const match = COMMAND_STATUS_LINE.exec(line);
-		if (match?.groups === undefined) break;
-		const exit = match.groups.exit ?? match.groups.code ?? null;
-		const message = match.groups.message ?? null;
+		const g = COMMAND_STATUS_LINE.exec(line)?.groups;
+		if (g === undefined) break;
+		const exit = g.exit ?? g.code ?? null;
+		const msg = g.message ?? null;
 		return {
 			index,
 			exit,
-			timedOut: match.groups.timeout !== undefined || match.groups.newTimeout !== undefined,
-			idle: match.groups.idle !== undefined,
+			idle: g.idle !== undefined,
 			timeoutSeconds: null,
-			aborted: match.groups.aborted !== undefined,
-			// `command exited with code 3` after `(exit 3)` restates the row's own fact, so it is no diagnosis.
-			message: message !== null && message.trim().toLowerCase() === `command exited with code ${exit}` ? null : message,
-			cause: match.groups.cause ?? null,
+			message: msg !== null && msg.trim().toLowerCase() === `command exited with code ${exit}` ? null : msg,
+			cause: g.cause ?? null,
 		};
 	}
 	for (let index = 0; index < lines.length; index += 1) {
 		const line = (lines[index] ?? "").trim();
 		if (line.length === 0) continue;
-		const match = VERIFY_TIMEOUT_LINE.exec(line);
-		if (match?.groups === undefined) return null;
+		const g = VERIFY_TIMEOUT_LINE.exec(line)?.groups;
+		if (g === undefined) return null;
 		const timeoutSeconds =
-			match.groups.seconds !== undefined
-				? `${match.groups.seconds} s`
-				: match.groups.ms !== undefined
-					? formatVerifyTimeoutSeconds(Number(match.groups.ms))
-					: null;
-		return {
-			index,
-			exit: null,
-			timedOut: true,
-			idle: false,
-			timeoutSeconds,
-			aborted: false,
-			message: null,
-			cause: null,
-		};
+			g.seconds !== undefined ? `${g.seconds} s` : g.ms !== undefined ? formatVerifyTimeoutSeconds(Number(g.ms)) : null;
+		return { index, idle: false, timeoutSeconds, message: null, cause: null };
 	}
 	return null;
 }
 
-/**
- * A command stopped as idle rather than by its timeout: the details say so
- * (`timedOut` with `timedOutBy: "idle"`), or, when a bridge dropped the
- * details, the status line bash wrote does (FX-40).
- */
 export function stoppedIdle(
 	details: Record<string, unknown> | null | undefined,
 	status: CommandStatus | null,
 ): boolean {
-	return (details?.timedOut === true && details.timedOutBy === "idle") || status?.idle === true;
+	return details?.timedOutBy === "idle" || status?.idle === true;
 }
 
-/** A failed command's output without the status line its row already states. */
-export function withoutCommandStatus(result: unknown): unknown {
+export function withoutCommandStatus(result: unknown, fact?: CallFact, toolName?: string): unknown {
 	const status = commandStatusLine(result);
-	const text = unwrapResultEnvelope(result);
-	if (status === null || typeof text !== "string") return result;
+	const text = unwrapResultEnvelope(result, fact, toolName);
+	if (status === null || typeof text !== "string") return text;
 	const lines = text.split("\n");
 	if (status.message !== null) lines[status.index] = status.message;
 	else {
 		lines.splice(status.index, 1);
-		if (status.index === 0) {
-			while (lines[0] !== undefined && lines[0].trim().length === 0) lines.shift();
-		}
+		if (status.index === 0) while (lines[0] !== undefined && lines[0].trim().length === 0) lines.shift();
 	}
 	return lines.join("\n").replace(/\n+$/u, "");
 }
 
-/**
- * The engine loop wraps tool results in `{ content: [{ type: "text", text }, ...] }`
- * envelopes. Rendering that JSON verbatim hides the actual output and, for a
- * mixed result, can dump a base64 image into the terminal. Text blocks are
- * joined, image blocks become compact MIME/size placeholders, and unknown
- * content blocks are named without serializing their payload.
- */
-const KILLED_OUTCOMES: ReadonlySet<unknown> = new Set(["abort", "aborted", "timeout", "timed-out", "output-cap"]);
 const KILLED_STATUS_RE =
 	/^(?:bash: command (?:aborted|timed out|output exceeded)\b|(?:bash: command failed \(exit |Command exited with code )(?:124|1(?:2[89]|[3-9]\d)|2\d\d)\b)/u;
 const TAIL_NOTE_PREFIX = "[Output tail-truncated";
 const STDOUT_TAIL_MARK = "--- stdout tail ---";
 const STDERR_TAIL_MARK = "--- stderr tail ---";
 
-/**
- * A process killed below the shell still gives the shell an exit code: `timeout` exits 124 and a signal death reads as
- * 128 plus the signal. Exit 1 is a process that finished and said so (#446).
- */
 export function exitMeansKilled(code: unknown): boolean {
 	return typeof code === "number" && (code === 124 || code >= 128);
 }
 
-/**
- * Whether a result is the output of a process that did not exit on its own, or of one still running under a tool that
- * reports each stream's tail. A row without details is judged by the status paragraph the tool wrote (#446).
- */
-function killedWithOpenOutput(result: unknown, text: string): boolean {
+/** Whether trailing output may end mid-URL because its process was cut short or is still running (#446). */
+function killedWithOpenOutput(result: unknown, text: string, fact?: CallFact, toolName?: string): boolean {
 	const details = detailsOf(result);
 	if (details?.outputEndsOpen === false) return false;
-	if (details === null) return KILLED_STATUS_RE.test(text.slice(text.lastIndexOf("\n\n") + 2));
-	if (KILLED_OUTCOMES.has(details.outcome) || isRecord(details.progress)) return true;
-	// Process results carry both flags. A monitor or pane wait reports only a timeout of its own wait, and a monitor's
-	// exit code is its worker's, so neither says this text was cut (#446).
-	if ("aborted" in details && "timedOut" in details) {
-		return (
-			details.aborted === true ||
-			details.timedOut === true ||
-			typeof details.signal === "string" ||
-			exitMeansKilled(details.exitCode)
-		);
-	}
-	if ("outcome" in details) return false;
+	if (isRecord(details?.progress)) return true;
+	// A monitor wait's timeout and exit status describe the worker, not a cut in this text.
+	if (toolName === ToolNames.Monitor && fact?.of === undefined) return false;
+	const state = callFactRowState(fact);
+	if (state === "stopped" || state === "timed_out" || fact?.outcome === "capped") return true;
+	// A missing Fact must not release a partial credential on replay. A signal can cut
+	// the last line even when the shell reports an ordinary exit (#446).
+	if (typeof details?.signal === "string" || details?.exitCode === null) return true;
+	if (!fact && text.includes("\n\nbash: this command ")) return true;
+	if (typeof details?.exitCode === "number") return exitMeansKilled(details.exitCode);
+	if (!fact && (toolName === ToolNames.RunScript || toolName === ToolNames.Verify)) return true;
 	return KILLED_STATUS_RE.test(text.slice(text.lastIndexOf("\n\n") + 2));
 }
 
@@ -214,9 +162,9 @@ function holdKilledOutput(text: string, running: boolean): string {
 	return paragraphs.join("\n\n");
 }
 
-export function unwrapResultEnvelope(result: unknown): unknown {
+export function unwrapResultEnvelope(result: unknown, fact?: CallFact, toolName?: string): unknown {
 	const unwrapped = resultEnvelopeText(result);
-	return typeof unwrapped === "string" && killedWithOpenOutput(result, unwrapped)
+	return typeof unwrapped === "string" && killedWithOpenOutput(result, unwrapped, fact, toolName)
 		? holdKilledOutput(unwrapped, isRecord(detailsOf(result)?.progress))
 		: unwrapped;
 }
@@ -331,13 +279,12 @@ function renderOutputRows(text: string, width: number, isError: boolean, rowLimi
 }
 
 function renderStructuredOutputRows(
-	value: unknown,
+	unwrapped: unknown,
 	width: number,
 	isError: boolean,
 	rowLimit: number,
 ): string[] | null {
 	const bodyWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
-	const unwrapped = unwrapResultEnvelope(value);
 	const structured =
 		typeof unwrapped === "string"
 			? (tryRenderJson(unwrapped, bodyWidth, { lineLimit: rowLimit }) ??
@@ -467,7 +414,7 @@ export function asBashArgs(args: unknown): BashArgs | null {
 }
 
 export function resultLineCount(result: unknown): number {
-	const unwrapped = unwrapResultEnvelope(result);
+	const unwrapped = resultEnvelopeText(result);
 	if (typeof unwrapped !== "string" || unwrapped.length === 0) return 0;
 	// A note to the model is not output, so it adds no lines to what the command printed.
 	const normalized = splitModelNotes(unwrapped).body.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -488,11 +435,12 @@ export function renderBashResultBlock(
 	width: number,
 	isError: boolean,
 	opts: ToolBodyRenderOptions = {},
+	fact?: CallFact,
 ): string[] {
 	const out: string[] = [];
 	const commandLine = `${shellMark("$")} ${highlightBashCommand(stripShellWrapperForDisplay(args.command))}`;
 	out.push(...cardRows(commandLine, width, isError));
-	const unwrapped = unwrapResultEnvelope(result);
+	const unwrapped = unwrapResultEnvelope(result, fact, ToolNames.Bash);
 	if (isEmptyResult(unwrapped)) {
 		out.push(...cardRows(toolMeta("(no output)"), width, isError));
 		return out;
@@ -506,8 +454,10 @@ export function renderResultBlock(
 	isError: boolean,
 	width: number,
 	opts: ToolBodyRenderOptions = {},
+	fact?: CallFact,
+	toolName?: string,
 ): string[] {
-	const unwrapped = unwrapResultEnvelope(result);
+	const unwrapped = unwrapResultEnvelope(result, fact, toolName);
 	if (isEmptyResult(unwrapped)) {
 		return cardRows(toolMeta("(no output)"), width, isError);
 	}

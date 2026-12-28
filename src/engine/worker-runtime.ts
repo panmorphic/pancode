@@ -273,7 +273,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		},
 		onFinish(event) {
 			if (event.toolCallId !== undefined) {
-				if (event.fact !== undefined) noteToolSettled(event.toolCallId);
+				if (event.fact !== undefined) noteToolSettled(event.toolCallId, event.fact);
 				runEffects.checkOutcome(event.toolCallId, event.outcome, event.unresolved);
 			}
 			emit({ type: "pancode_tool_finish", payload: event });

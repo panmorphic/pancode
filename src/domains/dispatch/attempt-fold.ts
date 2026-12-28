@@ -3,7 +3,6 @@
 
 import { relative, resolve as resolvePath } from "node:path";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
-import { type CallFact, isCallFact } from "../../core/call-fact.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { formatCheckCommand, MAX_REFUSED_PACKAGE_CHECKS } from "../../core/host-verification.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
@@ -34,13 +33,13 @@ import {
 import { isRunOutcomeCode } from "./types.js";
 import {
 	appendDispatchFinishContractEntry,
+	createWorkerFactFold,
 	foldAssistantCall,
 	foldModelCallEvent,
 	foldToolDecision,
 	readStringArrayOrNull,
 	readStringOrNull,
 	recordWorkerRunEffect,
-	recordWorkerVerifyCall,
 } from "./worker-event-fold.js";
 
 type WorkerFoldEvent = {
@@ -79,7 +78,6 @@ type WorkerFoldEvent = {
 		policySource?: string;
 		reason?: string;
 		skillActivation?: unknown;
-		fact?: unknown;
 		// Worker permission-escalation fields (pancode_permission_escalated /
 		// pancode_permission_resolved escalate path).
 		requestId?: string;
@@ -96,16 +94,7 @@ type WorkerFoldEvent = {
 	args?: unknown;
 	result?: unknown;
 	isError?: boolean;
-	fact?: unknown;
 };
-
-function takeEndedCallFact(pending: Map<string, CallFact>, event: WorkerFoldEvent): CallFact | undefined {
-	if (event.type !== "tool_execution_end") return undefined;
-	const callId = readStringOrNull(event.toolCallId);
-	const fact = callId !== null ? pending.get(callId) : undefined;
-	if (callId !== null) pending.delete(callId);
-	return fact ?? (isCallFact(event.fact) ? event.fact : undefined);
-}
 
 /**
  * Records the provider failure a call ended on. For native (`http`) workers, a later call the provider answered means
@@ -242,9 +231,8 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
 		upstreamResponses,
-		verifyCalls,
 	} = attempt;
-	const pendingCallFacts = new Map<string, CallFact>();
+	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
 
 	const foldWorkerEvent = (raw: unknown): void => {
 		if (raw !== null && typeof raw === "object" && "type" in raw && raw.type === "pancode_telemetry") {
@@ -345,14 +333,13 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			const finishEntry = appendDispatchFinishContractEntry(
 				finishContractEntries,
 				event,
-				acceptsOutcomeCodeEvents ? takeEndedCallFact(pendingCallFacts, event) : undefined,
+				acceptsOutcomeCodeEvents ? workerFacts.observe(event, reachedTool, outputLimitCalls) : undefined,
 			);
 			if (finishEntry !== null) {
 				attempt.finishContractAssistantText = finishEntry.assistantText;
 				attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
 			}
 			recordWorkerRunEffect(runEffects, event, attempt.spec.helperResult === true);
-			recordWorkerVerifyCall(verifyCalls, event);
 			if (
 				event.type === "tool_execution_end" &&
 				lifecycle.runtimeKind === "http" &&
@@ -636,8 +623,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			});
 		}
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-			if (acceptsOutcomeCodeEvents && typeof event.payload.toolCallId === "string" && isCallFact(event.payload.fact))
-				pendingCallFacts.set(event.payload.toolCallId, event.payload.fact);
 			recordToolCompletion(inFlightTools, event.payload);
 			recordCallFinish(inFlightCalls, event.payload);
 			const callId = event.payload.toolCallId ?? "";
@@ -658,5 +643,5 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			);
 		}
 	};
-	return { foldWorkerEvent };
+	return { foldWorkerEvent, workerFacts };
 }
