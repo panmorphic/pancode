@@ -3,7 +3,7 @@
 import { basename } from "node:path";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
-import { errorText } from "../core/type-guards.js";
+import { errorText, isRecord } from "../core/type-guards.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import {
 	type TaskBoardMutation,
@@ -14,28 +14,35 @@ import {
 	unverifiedTaskChecks,
 } from "../domains/session/task-board.js";
 import type { Evidence, MemberRef, Thread, ThreadRow } from "../domains/session/thread-contract.js";
-import { type UserTask, type UserTasksStore, UserTasksStoreError } from "../domains/user-tasks/store.js";
+import {
+	type UserTask,
+	type UserTaskBatchResult,
+	type UserTaskBatchTransition,
+	type UserTasksStore,
+	UserTasksStoreError,
+} from "../domains/user-tasks/store.js";
 import { StringEnum } from "../engine/ai.js";
 import type { AskUserHandler, AskUserQuestion, AskUserResult } from "./ask-user.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import {
+	LIMITATION_REASON_TEXT,
+	LIMITATION_REASONS,
+	type LimitationRecord,
+	OFF_ENUM_REASON,
+	prepareLimitationOp,
+	validateLimitationOp,
+} from "./limitation.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
 /**
- * The tasks tool: the session task board. The agent declares what it is
- * about to do (action="plan"), names its current focus ("start"), and closes
- * each task with a completion claim ("done" + note) or an honest reason
- * ("block"/"drop"). Every mutation persists a full taskLedger snapshot to the
- * session, so the board is replayable, survives resume, and feeds the footer
- * tasks row, the /tasks overlay, and the turn-end open-tasks nudge.
- *
- * Every action returns the whole rendered board, not just an ack: local
- * models keep the current state in the tool result instead of having to
- * track it across turns.
+ * The tasks tool: one batched surface for the session task board and typed
+ * limitations (`op="limit"`). Every call takes `ops: [...]`, applied in order,
+ * all or nothing, and persists at most ONE `taskLedger` row per call.
  */
 
-const TASKS_ACTIONS = ["plan", "add", "pick", "start", "done", "block", "drop", "list"] as const;
-type TasksAction = (typeof TASKS_ACTIONS)[number];
+const TASKS_OPS = ["plan", "add", "start", "done", "block", "drop", "pick", "list", "limit"] as const;
+type TasksOp = (typeof TASKS_OPS)[number];
 
 /** Plain-text status markers for model-facing output; the TUI owns glyphs. */
 const STATUS_MARK: Record<TaskBoardTask["status"], string> = {
@@ -72,6 +79,8 @@ interface TasksToolDeps {
 	askUser?: AskUserHandler;
 	/** True only when a human operator is attached; headless runs are false even with scripted answers. */
 	interactive?: boolean;
+	/** Worker surface: exposes and permits only `op="limit"` so workers gain no board or goal authority. */
+	limitOnly?: boolean;
 }
 
 /**
@@ -88,14 +97,14 @@ function waitingTrailer(tasks: ReadonlyArray<UserTask>, sessionId?: string | nul
 		.map(
 			(task) =>
 				`operator tasks waiting: ${task.id} ${JSON.stringify(task.title)} — durable status=${task.status}; ` +
-				`not completed; pick only if this is the intended operator task, with action="pick" id="${task.id}" before work`,
+				`not completed; pick only if this is the intended operator task, with ops=[{op:"pick", id:"${task.id}"}] before work`,
 		);
 }
 
 function renderTaskBoardText(
 	board: TaskBoardSnapshot,
 	userTasks: ReadonlyArray<UserTask> = [],
-	after?: TasksAction,
+	after?: TasksOp,
 	sessionId?: string | null,
 ): string {
 	const counts = taskBoardCounts(board);
@@ -148,7 +157,7 @@ function renderTaskBoardText(
 		lines.push("next: review this board; add any newly needed authorized step and drop any that no longer apply.");
 	} else if ((after === "plan" || after === "start") && counts.open > 0) {
 		lines.push(
-			`next: carry out only operator-authorized work; use action="start" before working a pending task. ` +
+			`next: carry out only operator-authorized work; use op="start" before working a pending task. ` +
 				`An explicit request to start a demo or inspection authorizes read-only work within that request's scope without another approval. ` +
 				`Block only tasks that propose unrequested file changes or await a real operator decision, naming that decision; continue other authorized tasks.`,
 		);
@@ -157,32 +166,48 @@ function renderTaskBoardText(
 	return lines.join("\n");
 }
 
-function boardDetails(action: TasksAction, board: TaskBoardSnapshot | null): Record<string, unknown> {
-	if (!board) return { action };
-	const counts = taskBoardCounts(board);
-	return {
-		action,
-		boardId: board.boardId,
-		title: board.title,
-		counts,
-		tasks: board.tasks.map((task) => ({ ...task })),
-	};
+function batchDetails(
+	ops: ReadonlyArray<TasksOp>,
+	board: TaskBoardSnapshot | null,
+	limitations: ReadonlyArray<LimitationRecord>,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = { ops: [...ops] };
+	if (board !== null) {
+		out.boardId = board.boardId;
+		out.title = board.title;
+		out.counts = taskBoardCounts(board);
+		out.tasks = board.tasks.map((task) => ({ ...task }));
+	}
+	if (limitations.length > 0) out.limitations = limitations.map((item) => ({ ...item, paths: [...item.paths] }));
+	return out;
 }
 
-const TASKS_KEYS: ReadonlySet<string> = new Set(["action", "scope", "title", "tasks", "initialStatus", "id", "note"]);
+const TOP_KEYS: ReadonlySet<string> = new Set(["ops", "scope"]);
+const LIMIT_ONLY_TOP_KEYS: ReadonlySet<string> = new Set(["ops"]);
+
+const OP_KEYS: Readonly<Record<TasksOp, ReadonlySet<string>>> = {
+	plan: new Set(["op", "title", "tasks", "initialStatus", "note"]),
+	add: new Set(["op", "tasks", "id", "initialStatus", "note"]),
+	start: new Set(["op", "id"]),
+	done: new Set(["op", "id", "note"]),
+	block: new Set(["op", "id", "note"]),
+	drop: new Set(["op", "id", "note"]),
+	pick: new Set(["op", "id"]),
+	list: new Set(["op"]),
+	limit: new Set(["op", "scope", "reason", "paths"]),
+};
 
 // Keys small models guessed in place of the real ones (bt-22). Dropping them
-// silently left `done` without its note and `start` without its id, behind
-// errors that never named the right key; the tool layer accepts no key
-// aliases, so an unknown key is refused with the key to use instead.
-const TASKS_KEY_HINTS: Readonly<Record<string, string>> = {
+// silently left `done` without its note and `start` without its id; refusing
+// unknown keys names the exact key to use instead.
+const OP_KEY_HINTS: Readonly<Record<string, string>> = {
+	action: "op",
 	task_id: "id",
 	taskId: "id",
 	task: "id",
 	evidence: "note",
 	verification: "note",
 	summary: "note",
-	reason: "note",
 	notes: "note",
 	comment: "note",
 	result: "note",
@@ -193,228 +218,32 @@ const TASKS_KEY_HINTS: Readonly<Record<string, string>> = {
 	initial_status: "initialStatus",
 };
 
-type BoardApplyResult = ReturnType<TaskBoardStore["apply"]>;
-
-type LinkedCompletion = { result: BoardApplyResult; operatorDone: boolean; task?: UserTask } | { error: ToolResult };
-
-function droppedRowError(userTaskId: string, rowId: string): { error: ToolResult } {
+function opFailure(index: number, opLabel: string, reason: string, refusal?: string): ToolResult {
+	const suffix = /nothing changed|nothing was recorded/iu.test(reason) ? "" : "; nothing changed";
 	return {
-		error: {
-			kind: "error",
-			message: `tasks: the operator dropped ${userTaskId}; ${rowId} is unchanged. Drop it with action="drop" id="${rowId}" instead of completing it`,
-		},
+		kind: "error",
+		message: `tasks: op ${index + 1} (${opLabel}): ${reason}${suffix}`,
+		...(refusal ? { details: { refusal } } : {}),
 	};
 }
 
-/**
- * Complete board row `row`, linked to an operator task. The inbox check, the
- * board mutation and the inbox write run under one inbox lock, so a drop or a
- * re-hand to another session that lands after this call's reconcile still
- * leaves the row open and the inbox untouched.
- */
-function completeLinkedRow(
-	store: UserTasksStore,
-	row: { id: string; userTaskId: string },
-	sessionId: string | null | undefined,
-	reconciled: ReadonlyArray<UserTask>,
-	evidence: string,
-	apply: () => BoardApplyResult,
-): LinkedCompletion {
-	if (!sessionId) {
-		// Without a session only a task the operator already finished may close; done is terminal, so nothing can race it.
-		const durable = reconciled.find((task) => task.id === row.userTaskId);
-		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
-		if (durable?.status !== "done") {
-			return { error: { kind: "error", message: "tasks: durable completion requires an active session" } };
-		}
-		return { result: apply(), operatorDone: true };
-	}
-	const applied: { result?: BoardApplyResult } = {};
-	try {
-		const completion = store.recordDone(row.userTaskId, sessionId, row.id, evidence, () => {
-			applied.result = apply();
-			return applied.result.ok;
-		});
-		if (applied.result === undefined) {
-			return {
-				error: { kind: "error", message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} was not checked` },
-			};
-		}
-		return { result: applied.result, operatorDone: completion.alreadyDone, task: completion.task };
-	} catch (error) {
-		const durable = error instanceof UserTasksStoreError ? error.task : undefined;
-		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
-		// A row left over after the operator re-handed its task stays open: completing it
-		// would close work the other session now owns.
-		if (durable && durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${row.id} is unchanged and ${durable.id} stays with that session. Drop it with action="drop" id="${row.id}" instead of completing it`,
-				},
-			};
-		}
-		if (applied.result?.ok) {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: ${row.id} completed durably, but operator task ${row.userTaskId} could not be updated: ${errorText(error)}`,
-					details: boardDetails("done", applied.result.board),
-				},
-			};
-		}
-		return {
-			error: {
-				kind: "error",
-				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorText(error)}`,
-			},
-		};
-	}
-}
-
-type LinkedBlock = { result: BoardApplyResult; task?: UserTask } | { error: ToolResult };
-
-/**
- * Block board row `row`, linked to an operator task. Runs under the same inbox
- * lock and ownership checks as `completeLinkedRow`, recording the session's
- * blocker on `.pancode/user-tasks.json` so CLI, `/tasks`, and ACP see it.
- */
-function blockLinkedRow(
-	store: UserTasksStore,
-	row: { id: string; userTaskId: string },
-	sessionId: string | null | undefined,
-	reconciled: ReadonlyArray<UserTask>,
-	reason: string,
-	apply: () => BoardApplyResult,
-): LinkedBlock {
-	if (reason.trim().length === 0) return { result: apply() };
-	if (!sessionId) {
-		const durable = reconciled.find((task) => task.id === row.userTaskId);
-		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
-		return { result: apply() };
-	}
-	const applied: { result?: BoardApplyResult } = {};
-	try {
-		const task = store.recordBlocked(row.userTaskId, sessionId, row.id, reason, () => {
-			applied.result = apply();
-			return applied.result.ok;
-		});
-		if (applied.result === undefined) {
-			return {
-				error: { kind: "error", message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} was not checked` },
-			};
-		}
-		return { result: applied.result, task };
-	} catch (error) {
-		const durable = error instanceof UserTasksStoreError ? error.task : undefined;
-		if (durable?.status === "dropped") return droppedRowError(durable.id, row.id);
-		if (durable?.status === "done") {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: the operator already marked ${durable.id} done; ${row.id} is unchanged. Close it with action="done" or drop it with action="drop" instead of blocking it`,
-				},
-			};
-		}
-		if (durable && durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${row.id} is unchanged and ${durable.id} stays with that session. Drop it with action="drop" id="${row.id}" instead of blocking it`,
-				},
-			};
-		}
-		if (applied.result?.ok) {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: ${row.id} blocked durably, but operator task ${row.userTaskId} could not be updated: ${errorText(error)}`,
-					details: boardDetails("block", applied.result.board),
-				},
-			};
-		}
-		return {
-			error: {
-				kind: "error",
-				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorText(error)}`,
-			},
-		};
-	}
-}
-
-/**
- * Pick operator task `id` for `sessionId`. The inbox check, the board pickup
- * and the inbox write run under one inbox lock, so a re-hand to another session
- * that lands after this call's reconcile refuses the pickup before the board
- * moves and never leaves an orphan runnable row in this session.
- */
-function pickOperatorTask(
-	store: UserTasksStore,
-	board: TaskBoardStore,
-	id: string,
-	sessionId: string,
-): { result: Extract<BoardApplyResult, { ok: true }> } | { error: ToolResult } {
-	const picked: { result?: BoardApplyResult; rowId?: string } = {};
-	try {
-		store.recordPicked(id, sessionId, (task) => {
-			picked.result = board.apply({
-				op: "pick",
-				title: task.title,
-				userTaskId: task.id,
-				...(task.acceptance ? { verification: task.acceptance.verification } : {}),
-			});
-			if (!picked.result.ok) return null;
-			const row = picked.result.board.tasks.find(
-				(candidate) => candidate.userTaskId === task.id && candidate.status === "pending",
-			);
-			if (row === undefined) return null;
-			picked.rowId = row.id;
-			return row.id;
-		});
-	} catch (error) {
-		const durable = error instanceof UserTasksStoreError ? error.task : undefined;
-		if (durable && durable.status !== "open" && durable.status !== "handed") {
-			return { error: { kind: "error", message: `tasks: operator task ${id} is ${durable.status}; it cannot be picked` } };
-		}
-		if (durable?.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: operator task ${id} is handed to session ${durable.handedSessionId}; only that session picks it`,
-				},
-			};
-		}
-		if (error instanceof UserTasksStoreError && error.code === "not_found") {
-			return { error: { kind: "error", message: `tasks: operator task ${id} was not found` } };
-		}
-		if (picked.result?.ok && picked.rowId !== undefined) {
-			return {
-				error: {
-					kind: "error",
-					message: `tasks: ${picked.rowId} durably picked up ${id}, but the operator inbox update failed: ${errorText(error)}`,
-					details: boardDetails("pick", picked.result.board),
-				},
-			};
-		}
-		return { error: { kind: "error", message: `tasks: could not pick operator task ${id}: ${errorText(error)}` } };
-	}
-	if (picked.result === undefined) {
-		return { error: { kind: "error", message: `tasks: operator task ${id} was not checked; nothing was picked` } };
-	}
-	if (!picked.result.ok) return { error: { kind: "error", message: `tasks: ${picked.result.message}` } };
-	if (picked.rowId === undefined) {
-		return { error: { kind: "error", message: `tasks: durable pickup for ${id} did not produce a board row` } };
-	}
-	return { result: picked.result };
-}
-
-function unknownKeyError(args: Record<string, unknown>): string | null {
-	const unknown = Object.keys(args).find((key) => !TASKS_KEYS.has(key));
+function unknownTopKeyError(args: Record<string, unknown>, limitOnly: boolean): string | null {
+	const allowed = limitOnly ? LIMIT_ONLY_TOP_KEYS : TOP_KEYS;
+	const unknown = Object.keys(args).find((key) => !allowed.has(key));
 	if (unknown === undefined) return null;
-	const hint = TASKS_KEY_HINTS[unknown];
-	return hint
-		? `tasks: unknown key "${unknown}"; use ${hint}`
-		: `tasks: unknown key "${unknown}"; tasks takes only action, scope, title, tasks, initialStatus, id and note`;
+	if (limitOnly) {
+		return `tasks: unknown key "${unknown}"; pass ops: [{ op: "limit", scope: "...", reason: "..." }]`;
+	}
+	return `tasks: unknown key "${unknown}"; tasks takes ops: [{ op: "...", ... }] and optional scope`;
+}
+
+function unknownOpKeyError(op: TasksOp, entry: Record<string, unknown>): string | null {
+	const allowed = OP_KEYS[op];
+	const unknown = Object.keys(entry).find((key) => !(op === "limit" && key === OFF_ENUM_REASON) && !allowed.has(key));
+	if (unknown === undefined) return null;
+	if (unknown === "reason" && op !== "limit") return 'unknown key "reason"; use note';
+	const hint = OP_KEY_HINTS[unknown];
+	return hint ? `unknown key "${unknown}"; use ${hint}` : `unknown key "${unknown}" for op "${op}"`;
 }
 
 function stringArg(args: Record<string, unknown>, key: string): string | null {
@@ -429,55 +258,99 @@ function taskTitlesArg(args: Record<string, unknown>): string[] {
 	return [];
 }
 
-function mutationFromArgs(action: TasksAction, args: Record<string, unknown>): TaskBoardMutation | { error: string } {
-	const initialStatus = args.initialStatus;
+function mutationFromOp(
+	op: Exclude<TasksOp, "list" | "limit" | "pick">,
+	entry: Record<string, unknown>,
+): TaskBoardMutation | { error: string } {
+	const initialStatus = entry.initialStatus;
 	if (initialStatus !== undefined && initialStatus !== "pending" && initialStatus !== "blocked") {
-		return { error: 'tasks: initialStatus must be pending or blocked, e.g. initialStatus="blocked"' };
-	}
-	if (initialStatus !== undefined && action !== "plan" && action !== "add") {
-		return { error: `tasks: initialStatus applies only to plan and add; omit it for action="${action}"` };
+		return { error: 'initialStatus must be pending or blocked, e.g. initialStatus="blocked"' };
 	}
 	const initial: { initialStatus?: "pending" | "blocked"; reason?: string } = {
 		...(initialStatus ? { initialStatus } : {}),
-		...(initialStatus === "blocked" ? { reason: stringArg(args, "note") ?? "" } : {}),
+		...(initialStatus === "blocked" ? { reason: stringArg(entry, "note") ?? "" } : {}),
 	};
-	switch (action) {
+	switch (op) {
 		case "plan": {
-			const title = stringArg(args, "title");
-			if (!title) return { error: 'tasks: plan requires title (the board name), e.g. title="Fix the flaky test"' };
-			return { op: "plan", title, tasks: taskTitlesArg(args), ...initial };
+			const title = stringArg(entry, "title");
+			if (!title) return { error: 'plan requires title (the board name), e.g. title="Fix the flaky test"' };
+			return { op: "plan", title, tasks: taskTitlesArg(entry), ...initial };
 		}
 		case "add": {
-			const after = stringArg(args, "id");
-			return { op: "add", tasks: taskTitlesArg(args), ...(after ? { after } : {}), ...initial };
+			const after = stringArg(entry, "id");
+			return { op: "add", tasks: taskTitlesArg(entry), ...(after ? { after } : {}), ...initial };
 		}
-		case "pick":
-			return { error: "pick is resolved from the durable operator task inbox" };
 		case "start":
 		case "done":
 		case "block":
 		case "drop": {
-			const id = stringArg(args, "id");
-			if (!id) return { error: `tasks: ${action} requires id (e.g. id="t2")` };
-			const note = stringArg(args, "note");
-			if (action === "start") return { op: "start", id };
-			if (action === "done") return { op: "done", id, evidence: note ?? "" };
-			if (action === "block") return { op: "block", id, reason: note ?? "" };
+			const id = stringArg(entry, "id");
+			if (!id) return { error: `${op} requires id (e.g. id="t2")` };
+			const note = stringArg(entry, "note");
+			if (op === "start") return { op: "start", id };
+			if (op === "done") return { op: "done", id, evidence: note ?? "" };
+			if (op === "block") return { op: "block", id, reason: note ?? "" };
 			return note ? { op: "drop", id, reason: note } : { op: "drop", id };
 		}
-		case "list":
-			return { error: "unreachable" };
 	}
 }
 
-const THREAD_KEYS: ReadonlySet<string> = new Set(["action", "scope", "note"]);
+type LinkedBatchStep = {
+	readonly opIndex: number;
+	readonly transition: UserTaskBatchTransition;
+};
+
+function formatInboxTransitionError(step: LinkedBatchStep, sessionId: string | null, error: unknown): ToolResult {
+	const { opIndex, transition } = step;
+	const durable = error instanceof UserTasksStoreError ? error.task : undefined;
+	if (transition.kind === "pick") {
+		if (error instanceof UserTasksStoreError && error.code === "not_found") {
+			return opFailure(opIndex, "pick", `operator task ${transition.id} was not found`);
+		}
+		if (durable && durable.status !== "open" && durable.status !== "handed") {
+			return opFailure(opIndex, "pick", `operator task ${transition.id} is ${durable.status}; it cannot be picked`);
+		}
+		if (durable?.handedSessionId !== undefined && sessionId !== null && durable.handedSessionId !== sessionId) {
+			return opFailure(
+				opIndex,
+				"pick",
+				`operator task ${transition.id} is handed to session ${durable.handedSessionId}; only that session picks it`,
+			);
+		}
+		return opFailure(opIndex, "pick", `could not pick operator task ${transition.id}: ${errorText(error)}`);
+	}
+	if (durable?.status === "dropped") {
+		return opFailure(
+			opIndex,
+			transition.kind,
+			`the operator dropped ${durable.id}; ${transition.boardTaskId} is unchanged. Drop it with op="drop" id="${transition.boardTaskId}" instead`,
+		);
+	}
+	if (transition.kind === "block" && durable?.status === "done") {
+		return opFailure(
+			opIndex,
+			"block",
+			`operator task ${durable.id} is already done; ${transition.boardTaskId} is unchanged. Close it with op="done" or drop it with op="drop" instead of blocking it`,
+		);
+	}
+	if (durable && durable.handedSessionId !== undefined && sessionId !== null && durable.handedSessionId !== sessionId) {
+		return opFailure(
+			opIndex,
+			transition.kind,
+			`the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${transition.boardTaskId} is unchanged and ${durable.id} stays with that session. Drop it with op="drop" id="${transition.boardTaskId}" instead`,
+		);
+	}
+	return opFailure(opIndex, transition.kind, errorText(error));
+}
+
+const THREAD_OP_KEYS: ReadonlySet<string> = new Set(["op", "note"]);
 const NO_GOAL = "tasks: no goal is bound to this session";
 const SETTLE_OPTIONS = { settle: "Settle this goal", keep: "Keep it open" } as const;
 
 type ThreadRead = NonNullable<Awaited<ReturnType<TasksThreadPort["read"]>>>;
 
-function threadDetails(action: "list" | "done", thread: Thread, state: string): Record<string, unknown> {
-	return { scope: "thread", action, threadId: thread.id, revision: thread.revision, state };
+function threadDetails(op: "list" | "done", thread: Thread, state: string): Record<string, unknown> {
+	return { scope: "thread", ops: [op], threadId: thread.id, revision: thread.revision, state };
 }
 
 function linksSummary(thread: Thread): string | null {
@@ -550,27 +423,36 @@ function settleAnswer(result: AskUserResult): "confirmed" | "kept" | { refused: 
 }
 
 /**
- * Goal-thread scope: list reads the bound goal; done proposes settling it. Settling persists only on the attached
- * operator's one-shot confirmation and a fresh read showing the same goal, revision and member, still not busy.
+ * Goal-thread scope: single-op `ops: [{ op: "list" }]` reads the bound goal; `ops: [{ op: "done", note }]`
+ * proposes settling it. Settling persists only on the attached operator's one-shot confirmation and a fresh read.
  */
 async function runThreadScope(
 	deps: TasksToolDeps,
 	args: Record<string, unknown>,
 	options: ToolInvokeOptions | undefined,
 ): Promise<ToolResult> {
-	const action = typeof args.action === "string" ? args.action : "";
-	const extra = Object.keys(args).find((key) => !THREAD_KEYS.has(key));
-	if ((action !== "list" && action !== "done") || extra !== undefined) {
-		const culprit = extra !== undefined ? `key "${extra}"` : `action "${action}"`;
+	const topErr = unknownTopKeyError(args, false);
+	if (topErr) return { kind: "error", message: topErr };
+	if (!Array.isArray(args.ops) || args.ops.length !== 1 || !isRecord(args.ops[0])) {
 		return {
 			kind: "error",
-			message: `tasks: scope="thread" takes only action="list" or action="done" with note; ${culprit} is not accepted`,
+			message: 'tasks: scope="thread" takes exactly one op: ops=[{ op: "list" }] or ops=[{ op: "done", note: "..." }]',
+		};
+	}
+	const entry = args.ops[0];
+	const op = typeof entry.op === "string" ? entry.op : "";
+	const extra = Object.keys(entry).find((key) => !THREAD_OP_KEYS.has(key));
+	if ((op !== "list" && op !== "done") || extra !== undefined) {
+		const culprit = extra !== undefined ? `key "${extra}"` : `op "${op}"`;
+		return {
+			kind: "error",
+			message: `tasks: scope="thread" takes only op="list" or op="done" with note; ${culprit} is not accepted`,
 		};
 	}
 	const port = deps.thread;
 	if (!port) return { kind: "error", message: NO_GOAL };
-	const note = stringArg(args, "note");
-	if (action === "done" && !note) {
+	const note = stringArg(entry, "note");
+	if (op === "done" && !note) {
 		return { kind: "error", message: 'tasks: scope="thread" done requires note, the reason the goal is complete' };
 	}
 	let first: ThreadRead | null;
@@ -580,7 +462,7 @@ async function runThreadScope(
 		return { kind: "error", message: `tasks: could not read the goal: ${errorText(error)}` };
 	}
 	if (!first) return { kind: "error", message: NO_GOAL };
-	if (action === "list") {
+	if (op === "list") {
 		return { kind: "ok", output: renderThreadText(first), details: threadDetails("list", first.thread, first.row.state) };
 	}
 	const title = JSON.stringify(first.row.title);
@@ -650,214 +532,362 @@ async function runThreadScope(
 	}
 }
 
+function prepareSingleOp(raw: unknown): unknown {
+	if (!isRecord(raw)) return raw;
+	const prepared: Record<string, unknown> = { ...raw };
+	if (prepared.op === "limit") return prepareLimitationOp(prepared);
+	const idPrefix = prepared.op === "pick" ? "u" : "t";
+	if (prepared.id !== undefined) {
+		if (typeof prepared.id === "number" && Number.isFinite(prepared.id)) prepared.id = `${idPrefix}${prepared.id}`;
+		else if (typeof prepared.id === "string" && /^\d+$/.test(prepared.id.trim()))
+			prepared.id = `${idPrefix}${prepared.id.trim()}`;
+	}
+	if (typeof prepared.tasks === "string" && prepared.tasks.trim().startsWith("[")) {
+		try {
+			const parsed = JSON.parse(prepared.tasks);
+			if (Array.isArray(parsed)) prepared.tasks = parsed;
+		} catch {
+			// leave the raw string; taskTitlesArg treats it as one title
+		}
+	}
+	if (Array.isArray(prepared.tasks)) {
+		prepared.tasks = prepared.tasks.map((task: unknown) =>
+			task !== null && typeof task === "object" && "title" in task && typeof task.title === "string" ? task.title : task,
+		);
+	}
+	return prepared;
+}
+
+function prepareTasksArgs(args: Record<string, unknown>): Record<string, unknown> {
+	if (args.scope === "thread" || !Array.isArray(args.ops)) return args;
+	return { ...args, ops: args.ops.map(prepareSingleOp) };
+}
+
+function fullTasksParameters() {
+	return Type.Object({
+		ops: Type.Array(
+			Type.Object({
+				op: StringEnum(TASKS_OPS, {
+					description: "plan, add, start, done, block, drop, pick, list, or limit.",
+				}),
+				title: Type.Optional(Type.String({ description: "Board title (plan)." })),
+				tasks: Type.Optional(Type.Array(Type.String(), { description: "Task titles (plan, add)." })),
+				initialStatus: Type.Optional(
+					StringEnum(["pending", "blocked"], {
+						description: "Initial state for plan/add; use blocked plus note for proposals awaiting a decision.",
+					}),
+				),
+				id: Type.Optional(
+					Type.String({
+						description: 'Task id like "t2"; for add, the task to insert after; operator id "u2" for pick.',
+					}),
+				),
+				note: Type.Optional(
+					Type.String({
+						description: "Completion claim with failed/unrun checks (done), or reason (block, drop, initialStatus=blocked).",
+					}),
+				),
+				scope: Type.Optional(Type.String({ description: "limit: what could not be verified, in one sentence." })),
+				reason: Type.Optional(
+					StringEnum(LIMITATION_REASONS, {
+						description: `limit: ${LIMITATION_REASON_TEXT.join("; ")}.`,
+					}),
+				),
+				paths: Type.Optional(
+					Type.Array(Type.String(), {
+						description:
+							"limit: repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
+					}),
+				),
+			}),
+			{ minItems: 1, description: "Operations applied in order, all or nothing, stored as one board snapshot." },
+		),
+		scope: Type.Optional(
+			StringEnum(["board", "thread"], {
+				description: "board (default), or thread for this session's goal (single list or done op).",
+			}),
+		),
+	});
+}
+
+function limitOnlyTasksParameters() {
+	return Type.Object({
+		ops: Type.Array(
+			Type.Object({
+				op: StringEnum(["limit"] as const, { description: 'Always "limit".' }),
+				scope: Type.String({ description: "What could not be verified, in one sentence." }),
+				reason: StringEnum(LIMITATION_REASONS, {
+					description: `${LIMITATION_REASON_TEXT.join("; ")}.`,
+				}),
+				paths: Type.Optional(
+					Type.Array(Type.String(), {
+						description:
+							"Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
+					}),
+				),
+			}),
+			{ minItems: 1, description: "Limitation operations applied in order, all or nothing." },
+		),
+	});
+}
+
 export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
-	const reconcileUserTasks = (): ReadonlyArray<UserTask> => {
-		if (!deps.userTasks) return [];
-		const sessionId = deps.getSessionId?.();
-		if (!sessionId) return deps.userTasks.snapshot();
-		const links =
-			deps.board
-				.snapshot()
-				?.tasks.flatMap((task) =>
-					task.userTaskId ? [{ userTaskId: task.userTaskId, boardTaskId: task.id, status: task.status }] : [],
-				) ?? [];
-		return deps.userTasks.reconcile(links, sessionId);
+	const limitOnly = deps.limitOnly === true;
+
+	const runBoardBatch = async (rawArgs: Record<string, unknown>, options?: ToolInvokeOptions): Promise<ToolResult> => {
+		const args = prepareTasksArgs(rawArgs);
+		const topError = unknownTopKeyError(args, limitOnly);
+		if (topError) return { kind: "error", message: topError };
+		if (!Array.isArray(args.ops) || args.ops.length === 0) {
+			return {
+				kind: "error",
+				message: limitOnly
+					? 'tasks: ops must be a non-empty array of limit operations, e.g. ops=[{ op: "limit", scope: "...", reason: "write-root", paths: ["..."] }]'
+					: `tasks: ops must be a non-empty array of operations (${TASKS_OPS.join(", ")})`,
+			};
+		}
+
+		const allowedOps: ReadonlyArray<string> = limitOnly ? ["limit"] : TASKS_OPS;
+		const sessionId = deps.getSessionId?.() ?? null;
+		const sessionKey = options?.sessionId ?? options?.runId ?? "";
+		const rawOps = args.ops;
+		const hasNonLimitOp = rawOps.some((item) => !isRecord(item) || item.op !== "limit");
+		const mayMutateBoard = rawOps.some((item) => isRecord(item) && item.op !== "limit" && item.op !== "list");
+
+		const opNames: TasksOp[] = [];
+		const limitations: LimitationRecord[] = [];
+		let lastBoardOp: TasksOp | undefined;
+		let linkedSteps: LinkedBatchStep[] = [];
+		const boardNotes: string[] = [];
+		const mutations: Array<{ opIndex: number; mutation: TaskBoardMutation }> = [];
+
+		const prepareAgainstInbox = (reconciledTasks: ReadonlyArray<UserTask>) => {
+			for (let index = 0; index < rawOps.length; index += 1) {
+				const rawEntry = rawOps[index];
+				if (!isRecord(rawEntry)) {
+					return {
+						ok: false as const,
+						refused: opFailure(index, "unknown", "each entry in ops must be an object with an op field"),
+					};
+				}
+				const rawOp = typeof rawEntry.op === "string" ? rawEntry.op : "";
+				if (!allowedOps.includes(rawOp)) {
+					const reason = limitOnly
+						? `only op="limit" is permitted in this context (got "${rawOp}")`
+						: `unknown op "${rawOp}"; expected one of ${TASKS_OPS.join(", ")}`;
+					return { ok: false as const, refused: opFailure(index, rawOp || "unknown", reason) };
+				}
+				const op = rawOp as TasksOp;
+				const keyErr = unknownOpKeyError(op, rawEntry);
+				if (keyErr) return { ok: false as const, refused: opFailure(index, op, keyErr) };
+				opNames.push(op);
+
+				if (op === "limit") {
+					const checked = validateLimitationOp(rawEntry, sessionKey);
+					if (!checked.ok) {
+						return { ok: false as const, refused: opFailure(index, "limit", checked.message, checked.refusal) };
+					}
+					limitations.push(checked.limitation);
+					continue;
+				}
+
+				lastBoardOp = op;
+				if (op === "list") continue;
+
+				const entry =
+					options?.turnConstraints?.mode === "proposal" && (op === "plan" || op === "add")
+						? {
+								...rawEntry,
+								initialStatus: "blocked",
+								note: stringArg(rawEntry, "note") ?? "Awaiting the operator's decision on this proposal.",
+							}
+						: rawEntry;
+
+				if (op === "pick") {
+					if (!deps.userTasks) {
+						return { ok: false as const, refused: opFailure(index, "pick", "operator task inbox is unavailable") };
+					}
+					if (!sessionId) {
+						return { ok: false as const, refused: opFailure(index, "pick", "pick requires an active session") };
+					}
+					const id = stringArg(entry, "id");
+					if (!id || !/^u[1-9]\d*$/.test(id)) {
+						return {
+							ok: false as const,
+							refused: opFailure(index, "pick", 'pick requires an operator task id (e.g. id="u3")'),
+						};
+					}
+					const durable = reconciledTasks.find((task) => task.id === id);
+					if (!durable) {
+						return { ok: false as const, refused: opFailure(index, "pick", `operator task ${id} was not found`) };
+					}
+					mutations.push({
+						opIndex: index,
+						mutation: {
+							op: "pick",
+							title: durable.title,
+							userTaskId: durable.id,
+							...(durable.acceptance ? { verification: durable.acceptance.verification } : {}),
+						},
+					});
+					continue;
+				}
+
+				const mutation = mutationFromOp(op, entry);
+				if ("error" in mutation) return { ok: false as const, refused: opFailure(index, op, mutation.error) };
+				mutations.push({ opIndex: index, mutation });
+			}
+
+			if (mutations.length === 0) return { ok: true as const, plan: null };
+			const batch = deps.board.prepareBatch(mutations.map((item) => item.mutation));
+			if (!batch.ok) {
+				const culprit = mutations[batch.failedIndex];
+				return {
+					ok: false as const,
+					refused: opFailure(culprit?.opIndex ?? batch.failedIndex, culprit?.mutation.op ?? "unknown", batch.message),
+				};
+			}
+			const prepared = batch.prepared;
+			if (prepared === null) return { ok: true as const, plan: null };
+			boardNotes.push(...prepared.notes);
+			if (prepared.autoStartedId) boardNotes.push(`started next pending task ${prepared.autoStartedId}`);
+
+			// Each link was resolved at its own simulation step in prepareBatch, never by looking up reusable tN ids.
+			linkedSteps = prepared.linkedSteps.map((step): LinkedBatchStep => {
+				const opIndex = mutations[step.mutationIndex]?.opIndex ?? step.mutationIndex;
+				if (step.kind === "pick") {
+					return { opIndex, transition: { kind: "pick", id: step.userTaskId, boardTaskId: step.rowId } };
+				}
+				if (step.kind === "done") {
+					return {
+						opIndex,
+						transition: { kind: "done", id: step.userTaskId, boardTaskId: step.rowId, evidence: step.evidence },
+					};
+				}
+				return {
+					opIndex,
+					transition: { kind: "block", id: step.userTaskId, boardTaskId: step.rowId, reason: step.reason },
+				};
+			});
+
+			return {
+				ok: true as const,
+				plan: {
+					transitions: linkedSteps.map((item) => item.transition),
+					commitBoard: prepared.commit,
+				},
+			};
+		};
+
+		let userTasks: ReadonlyArray<UserTask> = [];
+		let alreadyDoneIds: ReadonlyArray<string> = [];
+		const commitFailure = (why: string) => {
+			const index = mutations.at(-1)?.opIndex ?? 0;
+			return opFailure(index, opNames[index] ?? "unknown", why);
+		};
+
+		if (!limitOnly && hasNonLimitOp && deps.userTasks) {
+			const currentLinks =
+				deps.board
+					.snapshot()
+					?.tasks.flatMap((task) =>
+						task.userTaskId ? [{ userTaskId: task.userTaskId, boardTaskId: task.id, status: task.status }] : [],
+					) ?? [];
+			let batchOutcome: UserTaskBatchResult<ToolResult>;
+			try {
+				batchOutcome = deps.userTasks.runBatch(currentLinks, sessionId, { mayMutate: mayMutateBoard }, prepareAgainstInbox);
+			} catch (error) {
+				const index = linkedSteps.at(-1)?.opIndex ?? 0;
+				return {
+					kind: "error",
+					message: `tasks: op ${index + 1} (${opNames[index] ?? "inbox"}): could not update the operator task inbox: ${errorText(error)}`,
+				};
+			}
+			if (!batchOutcome.ok) {
+				if ("refused" in batchOutcome) return batchOutcome.refused;
+				if ("message" in batchOutcome) return commitFailure(batchOutcome.message);
+				const step = linkedSteps[batchOutcome.failedTransitionIndex];
+				return step
+					? formatInboxTransitionError(step, sessionId, batchOutcome.error)
+					: commitFailure(batchOutcome.error.message);
+			}
+			userTasks = batchOutcome.tasks;
+			alreadyDoneIds = batchOutcome.alreadyDoneIds;
+		} else {
+			const prepared = prepareAgainstInbox([]);
+			if (!prepared.ok) return prepared.refused;
+			if (prepared.plan !== null) {
+				const committed = prepared.plan.commitBoard();
+				if (!committed.ok) return commitFailure(committed.message);
+			}
+		}
+
+		const finalBoard = hasNonLimitOp ? deps.board.snapshot() : null;
+
+		const operatorAlreadyDoneNotes = alreadyDoneIds.map((userTaskId) => {
+			const rowId =
+				linkedSteps.find((step) => step.transition.kind === "done" && step.transition.id === userTaskId)?.transition
+					.boardTaskId ?? "linked row";
+			return `note: the operator already marked ${userTaskId} done; ${rowId} is closed and the operator task is unchanged`;
+		});
+
+		const outputLines: string[] = [];
+		for (const limitation of limitations) {
+			const pathSuffix = limitation.paths.length > 0 ? ` paths=${limitation.paths.join(",")}` : "";
+			outputLines.push(`limitation recorded: ${limitation.scope} (reason=${limitation.reason}${pathSuffix})`);
+		}
+		outputLines.push(...operatorAlreadyDoneNotes);
+		for (const note of boardNotes) outputLines.push(`note: ${note}`);
+		if (hasNonLimitOp) {
+			if (finalBoard !== null) {
+				const afterHint = lastBoardOp === "list" || lastBoardOp === "pick" ? undefined : lastBoardOp;
+				outputLines.push(renderTaskBoardText(finalBoard, userTasks, afterHint, sessionId));
+			} else {
+				outputLines.push(
+					'no task board yet; for an operator handoff, pick the intended uN before work; otherwise declare one with ops=[{op:"plan", title:"...", tasks:[...]}]',
+					...waitingTrailer(userTasks, sessionId),
+				);
+			}
+		}
+		const output = outputLines.join("\n") + (hasNonLimitOp ? "" : "\n");
+		return { kind: "ok", output, details: batchDetails(opNames, finalBoard, limitations) };
 	};
 
 	const spec: BuiltinToolSurface = {
 		name: ToolNames.Tasks,
-		description:
-			"Live session task board for three or more authorized steps or any dispatched work. plan replaces the board; " +
-			"add appends or inserts after id. Each row is one checkable step, including a dispatch and its collection. " +
-			"start one row before work. As soon as you check the result, mark it done with a note of what you observed, naming failed or unrun checks. " +
-			"At most one done per model response. It may share the next known start and work call; never predict a result. " +
-			"Read the returned board: add newly needed steps, drop moot ones. Use list if state is missing or stale, e.g. after a dispatch. " +
-			"block unfinished work with a reason or drop it; a done note is a claim, not a verification receipt. " +
-			"For operator handoff, pick the intended uN before work, no others, and use its linked tN; CLI hand alone does not pick it. " +
-			"Confirm the returned row is completed and the operator task done on the same session/board link; report IDs and states. " +
-			"Reconcile failed or partial updates before claiming completion. A self-created plan is not operator authorization. " +
-			"For proposal-only work, plan/add with initialStatus=blocked and a note naming the decision; wait for explicit operator go-ahead. " +
-			"A skill choice is not approval. Continue authorized work, including a requested read-only demo or inspection, without asking again. " +
-			"scope=\"thread\" lists this session's goal, or proposes settling it with done and a note; only the operator's confirmation persists it.",
-		parameters: Type.Object({
-			action: StringEnum(TASKS_ACTIONS, { description: "Board action." }),
-			scope: Type.Optional(
-				StringEnum(["board", "thread"], {
-					description: "board (default), or thread for this session's goal (list, done).",
-				}),
-			),
-			title: Type.Optional(Type.String({ description: "Board title (plan)." })),
-			tasks: Type.Optional(Type.Array(Type.String(), { description: "Task titles (plan, add)." })),
-			initialStatus: Type.Optional(
-				StringEnum(["pending", "blocked"], {
-					description: "Initial state for plan/add; use blocked plus note for proposals awaiting a decision.",
-				}),
-			),
-			id: Type.Optional(
-				Type.String({ description: 'Task id like "t2"; for add, the task to insert after; operator id "u2" for pick.' }),
-			),
-			note: Type.Optional(
-				Type.String({
-					description: "Completion claim with failed/unrun checks (done), or reason (block, drop).",
-				}),
-			),
-		}),
-		prepareArguments(args) {
-			const prepared = { ...args };
-			if (prepared.scope === "thread") return prepared;
-			// Weak-model shapes: a numeric or bare-number id becomes "tN", and a
-			// JSON-string tasks array is parsed back into a real array.
-			const idPrefix = prepared.action === "pick" ? "u" : "t";
-			const taskId = (id: unknown): unknown => {
-				if (typeof id === "number" && Number.isFinite(id)) return `${idPrefix}${id}`;
-				if (typeof id === "string" && /^\d+$/.test(id.trim())) return `${idPrefix}${id.trim()}`;
-				return id;
-			};
-			if (prepared.id !== undefined) prepared.id = taskId(prepared.id);
-			// `create` with `items` is a plan with tasks under other names (C-24); `complete` aliases `done` (272).
-			if (prepared.action === "complete") prepared.action = "done";
-			if (prepared.action === "create") {
-				prepared.action = "plan";
-				if (prepared.tasks === undefined && prepared.items !== undefined) {
-					prepared.tasks = prepared.items;
-					delete prepared.items;
-				}
-			}
-			if (typeof prepared.tasks === "string" && prepared.tasks.trim().startsWith("[")) {
-				try {
-					const parsed = JSON.parse(prepared.tasks);
-					if (Array.isArray(parsed)) prepared.tasks = parsed;
-				} catch {
-					// leave the raw string; taskTitlesArg treats it as one title
-				}
-			}
-			if (Array.isArray(prepared.tasks)) {
-				prepared.tasks = prepared.tasks.map((task: unknown) =>
-					task !== null && typeof task === "object" && "title" in task && typeof task.title === "string" ? task.title : task,
-				);
-			}
-			return prepared;
-		},
-		async run(args, options): Promise<ToolResult> {
-			if (options?.turnConstraints?.mode === "proposal" && (args.action === "plan" || args.action === "add")) {
-				args = {
-					...args,
-					initialStatus: "blocked",
-					note: stringArg(args, "note") ?? "Awaiting the operator's decision on this proposal.",
-				};
-			}
-			const action = typeof args.action === "string" ? args.action : "";
-			if (!(TASKS_ACTIONS as ReadonlyArray<string>).includes(action)) {
-				return {
-					kind: "error",
-					message: `tasks: unknown action '${action}'; to create a board use action="plan" with title="..." and tasks=["first task", "second task"]`,
-				};
-			}
-			const keyError = unknownKeyError(args);
-			if (keyError) return { kind: "error", message: keyError };
-			const typedAction = action as TasksAction;
-			let userTasks: ReadonlyArray<UserTask>;
-			try {
-				userTasks = reconcileUserTasks();
-			} catch (error) {
-				return { kind: "error", message: `tasks: could not reconcile the operator task inbox: ${errorText(error)}` };
-			}
-			const currentSessionId = deps.getSessionId?.() ?? null;
-			if (typedAction === "list") {
-				const board = deps.board.snapshot();
-				const output = board
-					? renderTaskBoardText(board, userTasks, undefined, currentSessionId)
-					: [
-							'no task board yet; for an operator handoff, pick the intended uN before work; otherwise declare one with action="plan"',
-							...waitingTrailer(userTasks, currentSessionId),
-						].join("\n");
-				return { kind: "ok", output, details: boardDetails("list", board) };
-			}
-			if (typedAction === "pick") {
-				if (!deps.userTasks) return { kind: "error", message: "tasks: operator task inbox is unavailable" };
-				const sessionId = deps.getSessionId?.();
-				if (!sessionId) return { kind: "error", message: "tasks: pick requires an active session" };
-				const id = stringArg(args, "id");
-				if (!id || !/^u[1-9]\d*$/.test(id)) {
-					return { kind: "error", message: 'tasks: pick requires an operator task id (e.g. id="u3")' };
-				}
-				const pickup = pickOperatorTask(deps.userTasks, deps.board, id, sessionId);
-				if ("error" in pickup) return pickup.error;
-				const result = pickup.result;
-				try {
-					userTasks = deps.userTasks.snapshot();
-				} catch (error) {
-					return {
-						kind: "error",
-						message: `tasks: ${id} was durably picked up, but the operator inbox could not be read back: ${errorText(error)}`,
-						details: boardDetails("pick", result.board),
-					};
-				}
-				return {
-					kind: "ok",
-					output: renderTaskBoardText(result.board, userTasks, undefined, sessionId),
-					details: boardDetails("pick", result.board),
-				};
-			}
-			const before = deps.board.snapshot();
-			const mutation = mutationFromArgs(typedAction, args);
-			if ("error" in mutation) return { kind: "error", message: mutation.error };
-			const completedUserTask =
-				typedAction === "done" && mutation.op === "done"
-					? before?.tasks.find((task) => task.id === mutation.id && task.userTaskId)
-					: undefined;
-			const blockedUserTask =
-				typedAction === "block" && mutation.op === "block"
-					? before?.tasks.find((task) => task.id === mutation.id && task.userTaskId)
-					: undefined;
-			let result: BoardApplyResult;
-			let operatorDone = false;
-			const linkedUserTaskId = completedUserTask?.userTaskId;
-			const linkedBlockedUserTaskId = blockedUserTask?.userTaskId;
-			if (completedUserTask && linkedUserTaskId && deps.userTasks) {
-				const row = { id: completedUserTask.id, userTaskId: linkedUserTaskId };
-				const evidence = mutation.op === "done" ? mutation.evidence : "";
-				const completion = completeLinkedRow(deps.userTasks, row, deps.getSessionId?.(), userTasks, evidence, () =>
-					deps.board.apply(mutation),
-				);
-				if ("error" in completion) return completion.error;
-				result = completion.result;
-				operatorDone = completion.operatorDone;
-				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
-				const recorded = completion.task;
-				if (recorded) userTasks = userTasks.map((task) => (task.id === recorded.id ? recorded : task));
-			} else if (blockedUserTask && linkedBlockedUserTaskId && deps.userTasks && mutation.op === "block") {
-				const row = { id: blockedUserTask.id, userTaskId: linkedBlockedUserTaskId };
-				const blocked = blockLinkedRow(deps.userTasks, row, deps.getSessionId?.(), userTasks, mutation.reason, () =>
-					deps.board.apply(mutation),
-				);
-				if ("error" in blocked) return blocked.error;
-				result = blocked.result;
-				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
-				const recorded = blocked.task;
-				if (recorded) userTasks = userTasks.map((task) => (task.id === recorded.id ? recorded : task));
-			} else {
-				result = deps.board.apply(mutation);
-				if (!result.ok) return { kind: "error", message: `tasks: ${result.message}` };
-			}
-			const noteLines = [
-				...(operatorDone && completedUserTask
-					? [
-							`note: the operator already marked ${completedUserTask.userTaskId} done; ${completedUserTask.id} is closed and the operator task is unchanged`,
-						]
-					: []),
-				...result.notes.map((note) => `note: ${note}`),
-			];
-			const output = [...noteLines, renderTaskBoardText(result.board, userTasks, typedAction, currentSessionId)].join(
-				"\n",
-			);
-			return { kind: "ok", output, details: boardDetails(typedAction, result.board) };
-		},
+		description: limitOnly
+			? 'Record a needed check or boundary that could not run here with ops=[{op:"limit", scope, reason, paths?}]. ' +
+				"Applied in order, all or nothing. The receipt stands in for validation evidence at the finish gate, " +
+				'signals outside-write-root paths with reason="write-root", or asks the host to unlink exact-file roots with reason="remove".'
+			: "Live session task board and limitation recorder. Takes ops: [...] applied in order, all or nothing, stored as one board snapshot. " +
+				"Ops: plan, add, start, done, block, drop, pick, list, limit. " +
+				"Use for 3+ authorized steps or any dispatched work: plan replaces the board; add appends or inserts after id; each row is one checkable step (dispatch and collection share a row). " +
+				"start a row before work; mark rows done with a note of what you observed (naming failed or unrun checks) as soon as you check their results. " +
+				"done automatically starts the next pending row unless the same call starts another. " +
+				"Use limit (scope, reason, optional paths) to record a check this turn needed but could not run; the receipt stands in for validation evidence at the finish gate. " +
+				"Read the returned board: add newly needed steps, drop moot ones. Use list if state is missing or stale. " +
+				"block unfinished work with a reason or drop it; a done note is a claim, not a verification receipt. " +
+				"For operator handoff, pick the intended uN before work, no others, and use its linked tN; CLI hand alone does not pick it. " +
+				"Confirm the returned row is completed and the operator task done on the same session/board link; report IDs and states. " +
+				"A self-created plan is not operator authorization; for proposal-only work, plan/add with initialStatus=blocked and a note naming the decision. " +
+				'scope="thread" lists this session\'s goal (ops=[{op:"list"}]), or proposes settling it (ops=[{op:"done", note:"..."}]); only the operator\'s confirmation persists it.',
+		parameters: limitOnly ? limitOnlyTasksParameters() : fullTasksParameters(),
+		prepareArguments: prepareTasksArgs,
+		run: runBoardBatch,
 	};
+
 	return {
 		...spec,
 		run: (args, options) => {
-			if (args.scope === "thread") return runThreadScope(deps, args, options);
+			if (args.scope === "thread") {
+				if (limitOnly) {
+					return Promise.resolve({
+						kind: "error",
+						message: 'tasks: scope="thread" is not permitted in this context; only op="limit" is allowed',
+					});
+				}
+				return runThreadScope(deps, prepareTasksArgs(args), options);
+			}
 			if (args.scope !== undefined && args.scope !== "board") {
 				return Promise.resolve({ kind: "error", message: 'tasks: scope must be "board" or "thread"' });
 			}

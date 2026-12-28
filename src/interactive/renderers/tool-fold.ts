@@ -74,8 +74,11 @@ export function toolFoldFamily(wire: ToolExecutionFinished): ToolFoldFamily | nu
 	const row = resolveRow(call);
 	// Board housekeeping on one task: seven `dropped task tN` rows with their notes took 21 rows between two answers.
 	if (row.toolName === ToolNames.Tasks) {
-		const action = argText(row.args, "action");
-		return action !== null && argText(row.args, "id") !== null ? `tasks:${action}` : null;
+		const ops = Array.isArray(row.args.ops) ? row.args.ops : [];
+		const first =
+			ops.length === 1 && ops[0] !== null && typeof ops[0] === "object" ? (ops[0] as Record<string, unknown>) : null;
+		const op = first === null ? null : argText(first, "op");
+		return op !== null && first !== null && argText(first, "id") !== null ? `tasks:${op}` : null;
 	}
 	const toolClass = row.spec.class;
 	if (toolClass === "observe" || toolClass === "search") return "explore";
@@ -108,7 +111,14 @@ function renderTaskRun(calls: readonly ToolExecutionFinished[], width: number): 
 	const last = calls.at(-1);
 	if (first === undefined || last === undefined) return [];
 	const verb = (first.spec.verbsFor?.(first.args, null) ?? first.spec.verbs)[1];
-	const ids = rows.flatMap((row) => argText(row.args, "id") ?? []).join(", ");
+	const ids = rows
+		.flatMap((row) => {
+			const ops = Array.isArray(row.args.ops) ? row.args.ops : [];
+			const item =
+				ops.length === 1 && ops[0] !== null && typeof ops[0] === "object" ? (ops[0] as Record<string, unknown>) : null;
+			return item === null ? [] : (argText(item, "id") ?? []);
+		})
+		.join(", ");
 	const facts = [
 		`${calls.length} tasks`,
 		sanitizeCallTargetText(ids),

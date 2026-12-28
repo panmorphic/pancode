@@ -71,7 +71,8 @@ export function createWorkerGating(scope: WorkerRunScope) {
 	// merely a delivery tool: an orientation run delivers through code_nav.
 	const workerCanWrite =
 		input.readOnly !== true && activeWorkerTools.some((tool) => tool === ToolNames.Edit || tool === ToolNames.Write);
-	const workerCanPlan = activeWorkerTools.includes(ToolNames.Tasks);
+	// Workers receive `tasks` restricted to `op="limit"` only, never board planning.
+	const workerCanPlan = false;
 	const readStreakRegistration =
 		deliveryTools.length > 0 && workerCanWrite
 			? createReadStreakRegistration({

@@ -44,7 +44,6 @@ import { pancodeDocsToolSurface, pancodeHubToolSurface } from "./gateway/pancode
 import { grepTool } from "./grep.js";
 import { lazyTool } from "./lazy-tool.js";
 import { createLedgerTool } from "./ledger.js";
-import { limitationTool } from "./limitation.js";
 import { lsTool } from "./ls.js";
 import { networkToolsDisabled } from "./network-policy.js";
 import { assertBuiltinToolPolicy } from "./policy.js";
@@ -220,6 +219,8 @@ export interface CoreToolBootstrapDeps {
 	storeGrant?: { tags: ReadonlyArray<string>; dispatchRunId?: string };
 	/** A read-only worker registry: its gateway refuses a withheld write as read-only, as admission does. */
 	readOnly?: boolean;
+	/** Worker registry: restrict `tasks` to `op="limit"` only so workers gain no board or goal authority. */
+	tasksLimitOnly?: boolean;
 }
 
 interface CoreToolRegistration {
@@ -426,9 +427,6 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		...builtin(credentialPresentTool, { path: "src/tools/credential-present.ts", scope: "core" }),
 	});
 	registry.register({
-		...builtin(limitationTool, { path: "src/tools/limitation.ts", scope: "core" }),
-	});
-	registry.register({
 		...builtin(createDecideTool(deps.decisionBoard ? { decisionBoard: deps.decisionBoard } : {}), {
 			path: "src/tools/decide.ts",
 			scope: "core",
@@ -586,6 +584,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 				...(deps.session ? { thread: sessionGoalPort(deps.session) } : {}),
 				...(deps.askUser ? { askUser: deps.askUser } : {}),
 				interactive,
+				...(deps.tasksLimitOnly === true ? { limitOnly: true } : {}),
 			}),
 			{
 				path: "src/tools/tasks.ts",

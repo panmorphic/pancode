@@ -318,7 +318,7 @@ export function renderProjectOrientation(
 			`Entry candidates: ${orientation.entries.map((p) => JSON.stringify(p)).join(", ")}; confirm execution with source.`,
 		);
 	lines.push(
-		"Navigation: code_nav mode=symbol|path|entries|outline|deps|dependents; use code_nav mode=project to retrieve current Git and durable operator task evidence. Session progress/blockers: tasks action=list. Recorded task status is not passing verification.",
+		'Navigation: code_nav mode=symbol|path|entries|outline|deps|dependents; use code_nav mode=project to retrieve current Git and durable operator task evidence. Session progress/blockers: tasks ops=[{op:"list"}]. Recorded task status is not passing verification.',
 		"</project-orientation>",
 	);
 	const prefixCount = unknownInputs.length ? 3 : 2;
