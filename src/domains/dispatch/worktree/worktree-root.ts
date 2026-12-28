@@ -20,11 +20,11 @@ import { lstatSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { readFile, statfs } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { sha256Hex } from "../core/hash.js";
-import { gitExecFileAsync, gitExecFileSync } from "../core/internal-git-run.js";
-import { relativePathEscapes } from "../core/path-containment.js";
-import { taskWorktreeClaimParent } from "../core/task-worktree-claim.js";
-import { errorText } from "../core/type-guards.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { gitExecFileAsync, gitExecFileSync } from "../../../core/internal-git-run.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
+import { taskWorktreeClaimParent } from "../../../core/task-worktree-claim.js";
+import { errorText } from "../../../core/type-guards.js";
 
 export type WorktreeRootSetting = "auto" | "tmpfs" | "disk" | (string & {});
 

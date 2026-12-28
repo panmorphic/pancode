@@ -419,6 +419,10 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		tool: "tool",
 		skill: "name",
 		capabilities: "tool",
+		fact: {
+			...keep("v", "delivery", "outcome", "revision", "changes", "changedCount", "checkSettled"),
+			of: "id",
+		},
 	},
 	// A rule and the policy source it came from are the operator's own names.
 	"tool.decided": {

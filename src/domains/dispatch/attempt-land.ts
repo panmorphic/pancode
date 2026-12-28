@@ -2,16 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative } from "node:path";
-import { heldLandCardPin, landHeldTaskBranch } from "../../tools/task-land.js";
-import {
-	applyTaskWorktree,
-	discardTaskWorktree,
-	settleTaskWorktree,
-	withStrayWrites,
-} from "../../tools/task-worktree.js";
-import { mergeDestination, previewTaskWorktree, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
-import { WORKTREE_COMMIT_REFUSED } from "../../tools/task-worktree-reasons.js";
-import { protectedPathsChangedByWorktreeBranch } from "../../tools/worktree-branch-diff.js";
 import { mutationReportFailures, resultContractAuthorship } from "../agents/result-contract-builder-report.js";
 import { activeRunAborted, moveActiveRun } from "./active-run-state.js";
 import type { FinalizingAttempt, VerifiedSettlement } from "./attempt-state.js";
@@ -26,6 +16,16 @@ import { mergeCardCauseNote } from "./merge-card.js";
 import { landCardClause, partialResultDetail, taskWorktreeCommitMessage } from "./merge-gate.js";
 import { accountUnappliedTaskWorktree, snapshotUnappliedTaskWorktree } from "./run-finish.js";
 import type { RunResultDraft } from "./types.js";
+import { heldLandCardPin, landHeldTaskBranch } from "./worktree/task-land.js";
+import {
+	applyTaskWorktree,
+	discardTaskWorktree,
+	settleTaskWorktree,
+	withStrayWrites,
+} from "./worktree/task-worktree.js";
+import { mergeDestination, previewTaskWorktree, type TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
+import { WORKTREE_COMMIT_REFUSED } from "./worktree/task-worktree-reasons.js";
+import { protectedPathsChangedByWorktreeBranch } from "./worktree/worktree-branch-diff.js";
 
 export async function landAttemptWorktree(
 	rt: DispatchRuntime,

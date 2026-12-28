@@ -6,6 +6,7 @@
  * pump; none of them holds state of its own.
  */
 
+import type { CallFact } from "../../core/call-fact.js";
 import { readCallFailure } from "../../core/call-failure.js";
 import { modelRoutingObservationFromRecord } from "../../core/model-router-routing.js";
 import { differingResponseModelId, responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
@@ -234,6 +235,7 @@ function messageText(value: unknown): string {
 export function appendDispatchFinishContractEntry(
 	entries: unknown[],
 	event: Record<string, unknown>,
+	fact?: CallFact,
 ): { assistantText: string; assistantTurnId: string } | null {
 	const eventType = event.type;
 	if (eventType === "tool_execution_start") {
@@ -263,6 +265,7 @@ export function appendDispatchFinishContractEntry(
 				toolCallId,
 				isError: event.isError === true,
 				result: event.result ?? null,
+				...(fact !== undefined ? { fact } : {}),
 			},
 		});
 		return null;

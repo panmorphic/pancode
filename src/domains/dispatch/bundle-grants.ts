@@ -3,22 +3,6 @@
 
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import { countNoun } from "../../core/views/count-words.js";
-import {
-	discardCompeteResult,
-	discardTaskLandResult,
-	executeTaskLand,
-	firstErrorLine,
-	hostLandRefusal,
-	landCardPin,
-	landCardPinDrift,
-	type PlannedDiscardTarget,
-	planDiscardTarget,
-	planTaskLand,
-	type TaskLandPlan,
-	withTaskLandLock,
-} from "../../tools/task-land.js";
-import { taskWorktreeRemote } from "../../tools/task-worktree.js";
-import { allowedWorktreeParents } from "../../tools/worktree-root.js";
 import { activeRunAborted, moveActiveRun } from "./active-run-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
@@ -46,6 +30,22 @@ import { dispatchOwnership } from "./ownership.js";
 import { recordRunLanding } from "./run-directory-records.js";
 import { keptTaskRun, type RunResultRead } from "./run-result-facts.js";
 import { bootClock, createWorkerApprovalWindows } from "./worker-approval-window.js";
+import {
+	discardCompeteResult,
+	discardTaskLandResult,
+	executeTaskLand,
+	firstErrorLine,
+	hostLandRefusal,
+	landCardPin,
+	landCardPinDrift,
+	type PlannedDiscardTarget,
+	planDiscardTarget,
+	planTaskLand,
+	type TaskLandPlan,
+	withTaskLandLock,
+} from "./worktree/task-land.js";
+import { taskWorktreeRemote } from "./worktree/task-worktree.js";
+import { allowedWorktreeParents } from "./worktree/worktree-root.js";
 
 type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
 

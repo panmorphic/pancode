@@ -352,6 +352,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 			currentToolInvokeOptions,
 			turnRuntime.toolTelemetry,
 			state.sessionToolLimits,
+			turnRuntime.callFacts,
 		);
 		const compiled = await context.ensureSessionPrompt(runtime);
 		context.logPromptCompileIfPending();

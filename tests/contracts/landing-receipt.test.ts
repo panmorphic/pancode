@@ -16,9 +16,13 @@ import { attemptChain, keptTaskRun } from "../../src/domains/dispatch/run-result
 import { openRunRegistry, readLedgerSnapshot } from "../../src/domains/dispatch/state.js";
 import { readTaskOutcome } from "../../src/domains/dispatch/task-outcome.js";
 import type { RunLineage, RunResultDraft } from "../../src/domains/dispatch/types.js";
+import { executeTaskLand, planTaskLand } from "../../src/domains/dispatch/worktree/task-land.js";
+import {
+	applyTaskWorktree,
+	createTaskWorktree,
+	settleTaskWorktree,
+} from "../../src/domains/dispatch/worktree/task-worktree.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
-import { executeTaskLand, planTaskLand } from "../../src/tools/task-land.js";
-import { applyTaskWorktree, createTaskWorktree, settleTaskWorktree } from "../../src/tools/task-worktree.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { writeSettledRun } from "../harness/settled-run.js";

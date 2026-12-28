@@ -22,7 +22,6 @@ import { isClaudeSdkTool } from "../../engine/claude/tool-safety.js";
 import { attestedToolSchemaSignature } from "../../engine/worker-tools.js";
 import { type AutonomyLevel, admissionAutonomy, effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { networkToolsDisabled } from "../../tools/network-policy.js";
-import { type CheckoutRootLookup, gitCheckoutRoot } from "../../tools/task-worktree.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { INTERNAL_HELPER_RESULT_KINDS } from "../agents/result-contract.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";
@@ -57,6 +56,7 @@ import { requestedWriteNone, resolveRunRole } from "./obligation.js";
 import type { DispatchPathScope } from "./path-scope.js";
 import type { FleetPlacementPreview } from "./placement.js";
 import { canonicalContextAttached } from "./worker-dynamic-prompt.js";
+import { type CheckoutRootLookup, gitCheckoutRoot } from "./worktree/task-worktree.js";
 
 /** The level a worker's permit and ask routing take from the operator's settings: contained yolo is default. */
 export function operatorAdmissionAutonomy(

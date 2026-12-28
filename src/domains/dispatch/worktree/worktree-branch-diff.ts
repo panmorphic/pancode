@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { relativePathEscapes } from "../core/path-containment.js";
-import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
-import { isSecretBearingPath } from "../domains/safety/read-fetch-taint.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
+import { isSecretBearingPath } from "../../safety/index.js";
+import type { MeasuredDiff } from "../evidence-packet.js";
 import type { TaskWorktreeReceipt } from "./task-worktree.js";
 import { LEFT_UNCOMMITTED_LIST_LIMIT } from "./worktree-commit.js";
 import { git, gitBytes } from "./worktree-git.js";

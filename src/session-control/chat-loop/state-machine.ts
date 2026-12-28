@@ -592,6 +592,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 			currentToolInvokeOptions,
 			turnRuntime.toolTelemetry,
 			state.sessionToolLimits,
+			turnRuntime.callFacts,
 		);
 		try {
 			await context.ensureSessionPrompt(runtime, false, undefined, true);
@@ -860,6 +861,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 				currentToolInvokeOptions,
 				turnRuntime.toolTelemetry,
 				state.sessionToolLimits,
+				turnRuntime.callFacts,
 			);
 		},
 		...(deps.registerPrewarmEndpointSlot ? { registerEndpointSlot: deps.registerPrewarmEndpointSlot } : {}),

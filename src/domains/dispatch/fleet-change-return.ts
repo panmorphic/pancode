@@ -13,13 +13,6 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { canonicalDeliveryJson, deriveDeliveryKeys } from "../../lib/worker-wire/delivery-codec.js";
 import type { WorkManifest } from "../../lib/worker-wire/delivery-work.js";
-import type { TaskWorktree, TaskWorktreeRemote } from "../../tools/task-worktree.js";
-import {
-	COMMIT_IDENTITY,
-	type GitIdent,
-	hostCommitIdents,
-	LEFT_UNCOMMITTED_LIST_LIMIT,
-} from "../../tools/worktree-commit.js";
 import {
 	applyOrReconcileStagedWork,
 	assembleStagedWorkArtifacts,
@@ -39,6 +32,13 @@ import {
 } from "./delivery-state.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
+import type { TaskWorktree, TaskWorktreeRemote } from "./worktree/task-worktree.js";
+import {
+	COMMIT_IDENTITY,
+	type GitIdent,
+	hostCommitIdents,
+	LEFT_UNCOMMITTED_LIST_LIMIT,
+} from "./worktree/worktree-commit.js";
 
 /**
  * Remote operations own only this run's worktree and branch. Nothing removes them on failure.

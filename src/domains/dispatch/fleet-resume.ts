@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { stepStart } from "../../tools/task-worktree-step.js";
 import type { Playbook } from "../agents/playbook.js";
 import { type ExecutionPlan, executionPlanAncestors, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot } from "./fleet-root-record.js";
 import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
 import type { FleetRunRecord } from "./state.js";
+import { stepStart } from "./worktree/task-worktree-step.js";
 
 interface FleetResumeStepDiff {
 	index: number;
