@@ -17,8 +17,16 @@ import {
 	modelCandidatesForStatus,
 	resolveModelCapabilities,
 } from "../../domains/providers/index.js";
-import { mutationPathsForTool } from "../../domains/safety/finish-mutations.js";
+import { heredocDataWriteTargets } from "../../domains/safety/command-path-walks.js";
+import {
+	capabilityEntries,
+	ranToNonzeroExitResultId,
+	stringFromFirst,
+	successfulToolResultId,
+} from "../../domains/safety/finish-entries.js";
+import { mutatingReceipts, mutationPathsForTool } from "../../domains/safety/finish-mutations.js";
 import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
 import { absentOutputs, namedOutputs } from "../../domains/session/output-obligations.js";
 import type { RetrySettings } from "../../domains/session/retry.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
@@ -182,23 +190,32 @@ function chainResultPaths(details: unknown, info: ChainWriteInfo | undefined): s
 	return paths;
 }
 
-/**
- * What the settled user turn changed: none, concrete paths, or unknown. Reads only successful tool receipts of the
- * turn, so even a cancelled turn preserves every file edit that settled before the cancel.
- */
-export function collectTurnEffects(messages: ReadonlyArray<unknown>): TurnEndEffects {
-	const paths: string[] = [];
-	const seen = new Set<string>();
-	const addPath = (target: string): void => {
-		if (target.length === 0 || seen.has(target)) return;
-		seen.add(target);
-		paths.push(target);
-	};
+function collectDispatchRunEffects(
+	details: unknown,
+	addPath: (target: string) => void,
+	noteUnknown: (reason: string) => void,
+): void {
+	if (!isRecord(details) || !Array.isArray(details.runs)) return;
+	for (const run of details.runs) {
+		const placement = isRecord(run) && isRecord(run.placement) ? run.placement : null;
+		if (placement?.mode === "current" && Array.isArray(placement.changedPaths)) {
+			for (const item of placement.changedPaths) if (typeof item === "string") addPath(item);
+		} else if (placement?.mode === "worktree" && placement.apply === "merge" && placement.applied === true) {
+			noteUnknown("merged_worktree");
+		}
+	}
+}
+
+function collectTurnEffectsFromMessages(
+	messages: ReadonlyArray<unknown>,
+	addPath: (target: string) => void,
+	noteUnknown: (reason: string) => void,
+): void {
 	const writing = new Map<string, string[]>();
+	const heredocs = new Map<string, string[]>();
 	const unknownMutating = new Set<string>();
 	const dispatchCalls = new Set<string>();
 	const chainCalls = new Map<string, ChainWriteInfo>();
-	let unknownReason: string | null = null;
 	const start = userTurnStartIndex(messages, messages.length);
 	for (let cursor = start; cursor < messages.length; cursor += 1) {
 		const message = messages[cursor] as
@@ -225,33 +242,115 @@ export function collectTurnEffects(messages: ReadonlyArray<unknown>): TurnEndEff
 				} else if (toolName === ToolNames.Bash && isMutatingToolCall(toolName, args)) {
 					unknownMutating.add(block.id);
 				}
+				if (toolName === ToolNames.Bash && typeof args?.command === "string") {
+					const settled = heredocDataWriteTargets(args.command);
+					if (settled.length > 0) heredocs.set(block.id, settled);
+				}
 			}
-		} else if (message?.role === "toolResult" && message.isError !== true && typeof message.toolCallId === "string") {
+		} else if (message?.role === "toolResult" && typeof message.toolCallId === "string") {
+			const details = isRecord(message.details) ? message.details : null;
+			// A failed dispatch batch can still carry succeeded siblings' edits in the workspace.
+			if (dispatchCalls.has(message.toolCallId) && details?.outcome !== "blocked") {
+				collectDispatchRunEffects(details, addPath, noteUnknown);
+				continue;
+			}
+			if (message.isError === true) {
+				// A heredoc written ahead of a failing command is still on disk.
+				if (typeof details?.exitCode === "number" && details.exitCode !== 0) {
+					for (const target of heredocs.get(message.toolCallId) ?? []) addPath(target);
+					if (unknownMutating.has(message.toolCallId)) noteUnknown("shell_mutation");
+				}
+				continue;
+			}
 			const targets = writing.get(message.toolCallId);
 			if (targets !== undefined) {
 				for (const target of targets) addPath(target);
 				continue;
 			}
 			const chainInfo = chainCalls.get(message.toolCallId);
-			if (chainInfo !== undefined || (isRecord(message.details) && message.details.op === "chain")) {
-				for (const target of chainResultPaths(message.details, chainInfo)) addPath(target);
+			if (chainInfo !== undefined || details?.op === "chain") {
+				for (const target of chainResultPaths(details, chainInfo)) addPath(target);
 				continue;
 			}
-			if (dispatchCalls.has(message.toolCallId) && isRecord(message.details) && Array.isArray(message.details.runs)) {
-				for (const run of message.details.runs) {
-					const placement = isRecord(run) && isRecord(run.placement) ? run.placement : null;
-					if (placement?.mode === "current" && Array.isArray(placement.changedPaths)) {
-						for (const item of placement.changedPaths) if (typeof item === "string") addPath(item);
-					} else if (placement?.mode === "worktree" && placement.apply === "merge" && placement.applied === true) {
-						unknownReason ??= "merged_worktree";
-					}
+			if (unknownMutating.has(message.toolCallId)) noteUnknown("shell_mutation");
+		}
+	}
+}
+
+/**
+ * What the settled submit changed: none, concrete paths, or unknown. Reads the submit's durable session receipts on
+ * the active branch (surviving mid-turn compaction, heredoc writes before nonzero exit, and failed dispatch batches'
+ * succeeded sibling edits), falling back to submit evidence messages only when no durable tool rows were written.
+ */
+export function collectTurnEffects(input: {
+	entries: ReadonlyArray<SessionEntry>;
+	userTurnId: string;
+	leafTurnId: string | null;
+	workspaceRoot: string;
+	fallbackMessages?: ReadonlyArray<unknown>;
+}): TurnEndEffects {
+	const paths: string[] = [];
+	const seen = new Set<string>();
+	const addPath = (target: string): void => {
+		if (target.length === 0 || seen.has(target)) return;
+		seen.add(target);
+		paths.push(target);
+	};
+	let unknownReason: string | null = null;
+	const noteUnknown = (reason: string): void => {
+		unknownReason ??= reason;
+	};
+	const branch = activePath(input.entries, input.leafTurnId ?? undefined);
+	const startIdx = branch.findIndex((entry) => entry.turnId === input.userTurnId);
+	const turnEntries = startIdx >= 0 ? branch.slice(startIdx + 1) : [];
+	const hasDurableReceipts = turnEntries.some(
+		(entry) => entry.kind === "bashExecution" || (entry.kind === "message" && entry.role === "tool_result"),
+	);
+	if (hasDurableReceipts) {
+		const { paths: receiptPaths } = mutatingReceipts(turnEntries, { workspaceRoot: input.workspaceRoot });
+		for (const target of receiptPaths) addPath(target);
+		const dispatchCalls = new Set<string>();
+		const unknownShellCalls = new Set<string>();
+		for (const entry of capabilityEntries(turnEntries)) {
+			const record = isRecord(entry) ? entry : null;
+			if (record?.kind !== "message") continue;
+			const payload = isRecord(record.payload) ? record.payload : null;
+			if (payload === null) continue;
+			if (record.role === "tool_call") {
+				const rawName = stringFromFirst(payload, ["name", "toolName", "tool"]);
+				if (rawName === null) continue;
+				const { toolName, args } = effectiveToolCall(rawName, payload.args ?? payload.arguments ?? payload.input);
+				const callId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]);
+				if (callId === null) continue;
+				if (toolName === ToolNames.Dispatch && args?.list !== true) {
+					dispatchCalls.add(callId);
+				} else if (
+					toolName === ToolNames.Bash &&
+					mutationPathsForTool(toolName, args).length === 0 &&
+					isMutatingToolCall(toolName, args)
+				) {
+					unknownShellCalls.add(callId);
 				}
 				continue;
 			}
-			if (unknownMutating.has(message.toolCallId)) {
-				unknownReason ??= "shell_mutation";
+			if (record.role === "tool_result") {
+				const callId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]);
+				if (callId === null) continue;
+				if (dispatchCalls.has(callId) && payload.outcome !== "blocked") {
+					const result = isRecord(payload.result) ? payload.result : null;
+					collectDispatchRunEffects(result?.details, addPath, noteUnknown);
+					continue;
+				}
+				if (
+					unknownShellCalls.has(callId) &&
+					(successfulToolResultId(entry) !== null || ranToNonzeroExitResultId(entry) !== null)
+				) {
+					noteUnknown("shell_mutation");
+				}
 			}
 		}
+	} else if (input.fallbackMessages !== undefined) {
+		collectTurnEffectsFromMessages(input.fallbackMessages, addPath, noteUnknown);
 	}
 	if (paths.length > 0) return { kind: "paths", paths };
 	if (unknownReason !== null) return { kind: "unknown", reason: unknownReason };

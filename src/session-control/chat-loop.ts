@@ -7,6 +7,7 @@ import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { BackgroundWork } from "../tools/background-work.js";
 import type { SealedCompletion } from "../tools/finish.js";
+import type { JobOperations } from "../tools/job-types.js";
 import { type AttachController, type AttachScreenPorts, createAttachController } from "./attach-host.js";
 import type { MachineTurnProjectionHost, MachineTurnRequest, MachineTurnResult } from "./job-turn-types.js";
 import type { TurnControlRunner } from "./turn-control-runner.js";
@@ -742,7 +743,9 @@ export interface CreateChatLoopDeps {
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
 	middlewareRegistrar?: Pick<MiddlewareRegistrar, "registerHook">;
 	getTaskEstablished?: () => boolean;
-	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorkers">;
+	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorkers"> & Partial<Pick<DispatchContract, "detached">>;
+	/** Live job state reader for settled TurnEnd outstanding handles; absent falls back to turn tool receipts. */
+	jobOperations?: Pick<JobOperations, "list" | "status">;
 	memoryCommitBridge?: MemoryInterventionRegistration | undefined;
 	interactiveGuidance?: boolean;
 	/** An ACP client that advertised interviews: the prompt offers ask_user without the TUI-only guidance. */

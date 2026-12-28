@@ -439,6 +439,10 @@ export interface ChatTurnState {
 	turnCalledWork: boolean;
 	/** The one pinned `finish` round an unattended turn gets is spent; a continuation of that prompt keeps it. */
 	finishRoundSpent: boolean;
+	/** This operator prompt already spent its one unwatched return for a host-fact doubt (continuation or pinned finish). */
+	doubtReturnSpent: boolean;
+	/** True while the one pinned `finish` doubt-return round is in flight; when it settles the turn ends in any case. */
+	pinnedFinishInFlight: boolean;
 	/**
 	 * This operator prompt's one refusal of a `finish(done)` while an output its session named is absent is spent (M-4);
 	 * reset on a handed-over operator message, and a yolo continuation of the prompt keeps it.
@@ -572,6 +576,8 @@ export type TurnRuntimeState = TurnStateView<
 	| "turnCompletion"
 	| "turnCalledWork"
 	| "finishRoundSpent"
+	| "doubtReturnSpent"
+	| "pinnedFinishInFlight"
 	| "finishOutputRefused"
 	| "turnReplied"
 >;
@@ -583,6 +589,7 @@ export type TurnMiddlewareState = TurnStateView<
 	| "continuation"
 	| "currentTurnConstraints"
 	| "currentTurnOrigin"
+	| "promptOrigin"
 	| "finishRoundSpent"
 	| "lastTurnId"
 	| "synthesisToolLock"
@@ -592,7 +599,7 @@ export type TurnMiddlewareState = TurnStateView<
 	| "turnCompletion"
 	| "turnToolCalls"
 	| "turnToolNames",
-	"toolProseAbortReason" | "turnEndAssessment" | "turnSealedCompletion"
+	"doubtReturnSpent" | "toolProseAbortReason" | "turnEndAssessment" | "turnSealedCompletion"
 >;
 
 /** turn-context: reads the turn for compaction and memory; owns the replayed provider context. */
@@ -668,6 +675,8 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
 	| "finishRoundSpent"
+	| "doubtReturnSpent"
+	| "pinnedFinishInFlight"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
 	| "lastMainRequest"
@@ -764,6 +773,8 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
 	| "finishRoundSpent"
+	| "doubtReturnSpent"
+	| "pinnedFinishInFlight"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
 	| "lastHistoricalImageNoticeKey"
@@ -980,6 +991,8 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		lastTurnEnd: null,
 		turnCalledWork: false,
 		finishRoundSpent: false,
+		doubtReturnSpent: false,
+		pinnedFinishInFlight: false,
 		finishOutputRefused: false,
 		turnReplied: false,
 		currentPendingSkillPolicy: undefined,
@@ -1062,6 +1075,8 @@ export function beginSubmit(
 		| RoundAccounting
 		| "finishOutputRefused"
 		| "finishRoundSpent"
+		| "doubtReturnSpent"
+		| "pinnedFinishInFlight"
 		| "turnCalledWork"
 		| "turnCompletion"
 		| "turnEndAssessment"
@@ -1074,9 +1089,11 @@ export function beginSubmit(
 	state.turnCompletion = null;
 	state.turnEndAssessment = null;
 	state.turnSealedCompletion = null;
+	state.pinnedFinishInFlight = false;
 	if (kind !== "prompt") return;
 	state.turnCalledWork = false;
 	state.finishRoundSpent = false;
+	state.doubtReturnSpent = false;
 	state.finishOutputRefused = false;
 	state.turnReplied = false;
 }

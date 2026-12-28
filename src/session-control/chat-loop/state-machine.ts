@@ -44,6 +44,27 @@ import { createWorkerReceipts, noOutcomeUsage } from "../worker-receipts.js";
 import { notConfiguredNotice } from "./messages.js";
 import type { ChatLoopAfterBus } from "./scope.js";
 
+/** Build the TurnEnd record for a turn cancelled before admission from its pre-yield snapshot. */
+function buildCanceledBeforeAdmissionTurnEnd(
+	headless: boolean,
+	runningShells: ReadonlyArray<{ id: string; command: string; operator?: "shared" | "private" }>,
+): TurnEnd {
+	const claim: TurnEndClaim = { kind: "none", reason: headless ? "not_given" : "watched" };
+	// A turn cancelled before admission never started any shell itself, so running shells are `dependedOn: false`.
+	const handles = runningShells
+		.filter((shell) => shell.operator !== "private")
+		.map((shell) => ({ kind: "shell" as const, id: shell.id, label: shell.command, dependedOn: false }));
+	return {
+		id: newTurnEndId(),
+		terminal: { kind: "cancelled", cause: "cancelled_before_admission" },
+		reply: { kind: "none", reason: "cancelled_before_admission" },
+		effects: { kind: "none" },
+		claim,
+		assessment: assessTurnEnd(claim, [], [], "settled"),
+		outstanding: { questions: [], approvals: [], handles },
+	};
+}
+
 /** The endpoint stream slot an out-of-turn round holds; both calls are idempotent (#250). */
 interface EndpointSlot {
 	acquire(): void;
@@ -714,6 +735,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 	const writeTurnOutcome = async (
 		record: TurnOutcomeRecord,
 		settle: {
+			parentTurnId?: string | null;
 			stopReason: unknown;
 			retries: number;
 			cause: FailureCause | undefined;
@@ -722,7 +744,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 			missing: ReadonlyArray<string>;
 		},
 	): Promise<void> => {
-		const parentTurnId = state.lastTurnId;
+		const parentTurnId = settle.parentTurnId !== undefined ? settle.parentTurnId : state.lastTurnId;
 		deps.session?.appendEntry({ kind: "custom", customType: "turnOutcome", parentTurnId, display: false, data: record });
 		outcomeCollector.seedClarificationStreak(record.conversation.clarificationStreak);
 		await recordTurnSettled(
@@ -751,39 +773,31 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 	}): Promise<void> => {
 		if (!deps.session?.current()) return;
 		try {
+			// Snapshot branch leaf, generation, and running handles BEFORE awaiting worker receipts so a successor submit
+			// cannot reparent this row or lose its own state.
+			const parentTurnIdAtCancel = state.lastTurnId;
+			const generationAtCancel = state.submitGeneration;
+			const sessionIdAtCancel = deps.session.current()?.id ?? null;
+			const turnIndexAtCancel = operatorTurnIndex();
+			const taskEstablishedAtCancel = deps.getTaskEstablished?.() ?? false;
 			if (input.controlRunIds !== null) outcomeCollector.recordControl(input.userTurnId, input.controlRunIds);
 			const collected = outcomeCollector.take(input.userTurnId);
-			const missingReceipts = await workerReceipts.awaitSeal(collected.harness.runIds);
-			const sessionId = deps.session.current()?.id ?? null;
-			const claim: TurnEndClaim = {
-				kind: "none",
-				reason: deps.headless === true ? "not_given" : "watched",
-			};
-			const handles = (deps.backgroundWork?.list(sessionId) ?? [])
-				.filter((shell) => shell.state === "running" && shell.operator !== "private")
+			const runningShellsAtCancel = (deps.backgroundWork?.list(sessionIdAtCancel) ?? [])
+				.filter((shell) => shell.state === "running")
 				.map((shell) => ({
-					kind: "shell" as const,
 					id: shell.id,
-					label: shell.command,
-					dependedOn: shell.operator === undefined,
+					command: shell.command,
+					...(shell.operator !== undefined ? { operator: shell.operator } : {}),
 				}));
-			const turnEnd: TurnEnd = {
-				id: newTurnEndId(),
-				terminal: { kind: "cancelled", cause: "cancelled_before_admission" },
-				reply: { kind: "none", reason: "cancelled_before_admission" },
-				effects: { kind: "none" },
-				claim,
-				assessment: assessTurnEnd(claim, [], [], "settled"),
-				outstanding: { questions: [], approvals: [], handles },
-			};
-			state.lastTurnEnd = turnEnd;
+			const missingReceipts = await workerReceipts.awaitSeal(collected.harness.runIds);
+			const turnEnd = buildCanceledBeforeAdmissionTurnEnd(deps.headless === true, runningShellsAtCancel);
 			const record = reduceTurnOutcome({
 				...collected,
 				turnId: input.userTurnId,
-				turnIndex: operatorTurnIndex(),
+				turnIndex: turnIndexAtCancel,
 				continuation: input.continuation,
 				finalAssistantText: "",
-				taskEstablished: deps.getTaskEstablished?.() ?? false,
+				taskEstablished: taskEstablishedAtCancel,
 				canceled: true,
 				tokens: {
 					coordinator: noOutcomeUsage(),
@@ -795,12 +809,20 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 				turnEnd,
 			});
 			await writeTurnOutcome(record, {
+				parentTurnId: parentTurnIdAtCancel,
 				stopReason: "aborted",
 				retries: 0,
 				cause: "operator_cancel",
 				runIds: collected.harness.runIds,
 				missing: missingReceipts,
 			});
+			if (
+				state.submitGeneration === generationAtCancel &&
+				state.activeUserTurnId === null &&
+				state.lastTurnId === parentTurnIdAtCancel
+			) {
+				state.lastTurnEnd = turnEnd;
+			}
 		} catch (error) {
 			emitNotice(
 				`[PanCode] turn end could not be stored: ${error instanceof Error ? error.message : String(error)}`,

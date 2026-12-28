@@ -357,6 +357,7 @@ export function startBootChat(input: BootChatInput) {
 		hostCompletionFacts: () => cells.declaredCompletionFacts,
 		teamRoutes: input.teamRoutes,
 		...(dispatch ? { outcomeDispatch: dispatch } : {}),
+		...(jobHost ? { jobOperations: jobHost.operations } : {}),
 		getTaskEstablished: taskEstablished,
 		visionSidecar,
 		getReadySkillCount,

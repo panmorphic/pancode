@@ -208,6 +208,26 @@ export function createEffectAppliers(
 		);
 	};
 
+	/** Watched turns show host-fact doubts in one footer line and end without a second reply round. */
+	const announceWatchedDoubt = (effects: ReadonlyArray<MiddlewareEffect>): void => {
+		const facts = (state.turnEndAssessment?.facts ?? state.turnSealedCompletion?.facts ?? []).filter(
+			(fact) => fact !== "no_checks_declared",
+		);
+		if (facts.length === 0) return;
+		const noteOf = (fact: CompletionFact): string => {
+			for (const effect of effects)
+				if (effect.kind === "request_continuation" && effect.fact === fact && effect.note) return effect.note;
+			for (const effect of effects)
+				if (effect.kind === "inject_reminder" && effect.fact === fact && effect.retired)
+					return retiredChecksNote(effect.retired);
+			return COMPLETION_FACT_NOTES[fact];
+		};
+		const withRemedy = (fact: CompletionFact): string =>
+			fact === "open_task" ? `${noteOf(fact)} (ask the agent to mark them done or dropped)` : noteOf(fact);
+		const open = [...new Set(facts.map(withRemedy))].join("; ");
+		deps.emitFooterNotice("warning", open, "finish.assessed");
+	};
+
 	const notifyOperator = (message: string, key: string): void => {
 		// `notify_operator` is the operator-only advisory channel. An advisory is not part
 		// of the work, so it takes the footer's fading slot instead of a callout in the transcript.
@@ -258,6 +278,7 @@ export function createEffectAppliers(
 		applyTurnEndReminder,
 		pairedReminderPersists,
 		announceAssessment,
+		announceWatchedDoubt,
 		notifyOperator,
 		applyRequestContinuation,
 	};

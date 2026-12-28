@@ -7,7 +7,7 @@
  */
 
 import { performance } from "node:perf_hooks";
-import { replySegment } from "../../core/answer-segments.js";
+import { finishReplyFromContent, replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
@@ -406,9 +406,9 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 				if (attached.includes(tool)) return true;
 				return attached.includes("gateway") && (deps.gatewayCapabilityNames?.().includes(tool) ?? false);
 			});
-			// CLI-P49: the turn has replied exactly when the headless answer has a segment, read by the same typed
-			// predicate after the written-calls stamp: no narration beside a work call, failed message or dead markup.
-			if (replySegment(event.message) !== null) {
+			// CLI-P49: a plain assistant reply marks the turn replied here; a `finish` call's reply is accepted only once
+			// `tool_execution_end` confirms `finish` succeeded (not refused beside a failed `tasks` sibling).
+			if (replySegment(event.message) !== null && finishReplyFromContent(event.message.content) === null) {
 				state.turnReplied = true;
 			}
 		}
@@ -561,6 +561,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			).toolName === ToolNames.Finish
 		) {
 			markRefusedFinishMessage(scope.localRuntime.agent.state.messages, enrichedEvent.toolCallId);
+			markRefusedFinishMessage(state.runEvidence.attempt(), enrichedEvent.toolCallId);
 		}
 		try {
 			// Recorded first, so the transcript keeps the ledger's tree of the result. A failed write still shows the call.
