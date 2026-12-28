@@ -178,7 +178,7 @@ export interface PluginListOptions {
 	cwd?: string;
 	scope?: PluginScope;
 	all?: boolean;
-	kind?: HubEntryKind;
+	kind?: HubEntryKind | undefined;
 }
 
 export interface PluginMutationOptions extends PluginListOptions {

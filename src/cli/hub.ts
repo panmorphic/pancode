@@ -51,15 +51,12 @@ import {
 	inactiveCopyRemedy,
 	inactiveHubCopies,
 	inspectHubCopy,
+	installedCopiesNamed,
+	listHubDriftTargets,
+	listOperatorCopies,
 	readHubInventory,
 } from "../domains/hub/hub-inventory.js";
 import { HUB_PQ_ROOT_PUBLIC_KEYS, HUB_ROOT_PUBLIC_KEYS } from "../domains/hub/hub-keys.js";
-import {
-	installedCopiesNamed,
-	listHubDriftTargets,
-	listInstalledHubPacks as listInstalledPlugins,
-	listOperatorCopies,
-} from "../domains/hub/hub-packs.js";
 import { describeHubPair, type HubPair, pairsForTarget } from "../domains/hub/hub-pairing.js";
 import {
 	autoRefreshRemoteIndex,
@@ -75,7 +72,7 @@ import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../doma
 import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
 import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
 import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../domains/plugins/hub-types.js";
-import type { PluginScope } from "../domains/plugins/index.js";
+import { listInstalledPackages as listInstalledPlugins, type PluginScope } from "../domains/plugins/index.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import { readCommand } from "./lib/flags.js";

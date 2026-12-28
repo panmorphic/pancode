@@ -21,12 +21,14 @@ import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { loadManifestFromRoot, trimString } from "./discovery.js";
 import {
 	assertManagedBase,
+	assertManagedDir,
 	type InstallStateLayout,
 	type InstallStateRead,
 	installStatePath,
 	readInstallState,
 } from "./install-store.js";
 import { extensionContentDigestWithCapture } from "./integrity.js";
+import { extensionInvocation } from "./operator-commands.js";
 import type {
 	ExtensionListOptions,
 	ExtensionLoadScope,
@@ -35,8 +37,10 @@ import type {
 	ExtensionScope,
 	ExtensionState,
 	InstalledExtension,
+	ServedPluginReader,
 } from "./types.js";
 
+const EXTENSION_KEY_PREFIX = "extension:";
 type ExtensionInstallRecord = ExtensionState["installed"][string];
 type StateReadResult = InstallStateRead<ExtensionInstallRecord>;
 
@@ -46,39 +50,47 @@ export interface InstalledExtensionRecord {
 	captured?: ReadonlyMap<string, Buffer>;
 }
 
+function pluginStateBaseDir(scope: ExtensionScope, cwd = process.cwd()): string {
+	return scope === "user"
+		? path.join(pancodeConfigPath(), "plugins")
+		: path.join(pancodeProjectRoot(cwd, path.join("plugins", "state.json")), ".pancode", "plugins");
+}
+
 /** Resolves without creating the config root: read-only `doctor` must leave a fresh home empty. */
 export function extensionBaseDir(scope: ExtensionScope, cwd = process.cwd()): string {
 	return scope === "user"
 		? path.join(pancodeConfigPath(), "extensions")
-		: path.join(pancodeProjectRoot(cwd, path.join("extensions", "state.json")), ".pancode", "extensions");
+		: path.join(pancodeProjectRoot(cwd, path.join("plugins", "state.json")), ".pancode", "extensions");
 }
 
-export const EXTENSION_STATE: InstallStateLayout<ExtensionInstallRecord> = {
-	noun: "extension",
-	dir: "extensions",
-	baseDir: extensionBaseDir,
-	readRecord: (_id, raw) => readInstallRecord(raw),
-	packRef: (id) => `extension:${id}`,
+const EXTENSION_STATE: InstallStateLayout<ExtensionInstallRecord> = {
+	noun: "plugin",
+	dir: "plugins",
+	baseDir: pluginStateBaseDir,
+	readRecord: (key, raw) =>
+		key.startsWith(EXTENSION_KEY_PREFIX) ? readInstallRecord(raw) : (null as unknown as ExtensionInstallRecord),
+	packRef: (key) => (key.startsWith(EXTENSION_KEY_PREFIX) ? key : `${EXTENSION_KEY_PREFIX}${key}`),
 };
 
-export function statePath(scope: ExtensionScope, cwd: string): string {
+function statePath(scope: ExtensionScope, cwd: string): string {
 	return installStatePath(EXTENSION_STATE, scope, cwd);
 }
 
-export function readState(scope: ExtensionScope, cwd: string): StateReadResult {
+function readState(scope: ExtensionScope, cwd: string): StateReadResult {
 	return readInstallState(EXTENSION_STATE, scope, cwd);
 }
 
-export function managedBaseError(scope: ExtensionScope, cwd: string): string | undefined {
+function managedBaseError(scope: ExtensionScope, cwd: string): string | undefined {
 	try {
 		assertManagedBase(EXTENSION_STATE, scope, cwd);
+		assertManagedDir(scope, cwd, "extensions", extensionBaseDir(scope, cwd), "extension");
 		return undefined;
 	} catch (error) {
 		return error instanceof Error ? error.message : String(error);
 	}
 }
 
-export function lexists(candidate: string): boolean {
+function lexists(candidate: string): boolean {
 	try {
 		lstatSync(candidate);
 		return true;
@@ -89,7 +101,7 @@ export function lexists(candidate: string): boolean {
 }
 
 /** A dev package outranks both installed scopes for the session it is loaded in. */
-export function scopeRank(scope: ExtensionLoadScope): number {
+function scopeRank(scope: ExtensionLoadScope): number {
 	return scope === "dev" ? 3 : scope === "project" ? 2 : 1;
 }
 
@@ -168,8 +180,9 @@ function installedFromRoot(
 	const manifest = candidate.manifest;
 	const diagnostics = [...candidate.diagnostics];
 	const id = manifest?.id ?? fallbackId;
+	const stateKey = `${EXTENSION_KEY_PREFIX}${id}`;
 	const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
-	const provenance = stateResult.state.installed[id];
+	const provenance = stateResult.state.installed[stateKey] ?? undefined;
 	const expectedDigest = provenance?.contentDigest;
 	let observedDigest: string | undefined;
 	let captured: ReadonlyMap<string, Buffer> | undefined;
@@ -187,11 +200,11 @@ function installedFromRoot(
 			path: statePath(scope, cwd),
 		});
 	} else if (!provenance) {
-		const refused = stateResult.invalid.find((entry) => entry.id === id);
+		const refused = stateResult.invalid.find((entry) => entry.id === stateKey);
 		diagnostics.push({
 			type: "error",
 			message: refused
-				? `install record installed.${id} is invalid (${refused.reason}), so the package is not loaded; run \`pancode doctor --fix\` to drop it, then \`pancode hub install ${refused.pack}\``
+				? `install record installed.${stateKey} is invalid (${refused.reason}), so the package is not loaded; run \`pancode doctor --fix\` to drop it, then \`pancode hub install ${refused.pack}\``
 				: `extension ${id} is not recorded in install state; reinstall with --force`,
 			path: statePath(scope, cwd),
 		});
@@ -265,7 +278,7 @@ function installedFromRoot(
 		scope,
 		rootPath: root,
 		manifestPath: candidate.manifestPath ?? root,
-		enabled: !stateResult.state.disabled.includes(id),
+		enabled: !stateResult.state.disabled.includes(stateKey),
 		valid: manifest !== undefined && candidate.valid && contentVerified,
 		compatible,
 		effective: false,
@@ -404,4 +417,66 @@ export function listExtensionRecords(
 
 export function listExtensionEntries(cwd = process.cwd(), options: ExtensionListOptions = {}): InstalledExtension[] {
 	return listExtensionRecords(cwd, options).map((record) => record.entry);
+}
+
+function annotateServedPlugins(entries: InstalledExtension[], cwd: string, servedPlugins: ServedPluginReader): void {
+	if (!entries.some((entry) => entry.plugin)) return;
+	let served: ReturnType<ServedPluginReader> = () => null;
+	try {
+		served = servedPlugins(cwd);
+	} catch {
+		// Unreadable plugin state serves no prompts: every takeover stays off and the plain prompts keep working.
+	}
+	for (const entry of entries) {
+		if (!entry.plugin) continue;
+		const plugin = served(entry.plugin);
+		entry.pluginPrompts = plugin?.prompts ?? [];
+		if (plugin) entry.pluginSource = plugin.source;
+		else delete entry.pluginSource;
+	}
+}
+
+export function listInstalledExtensionRecords(
+	servedPlugins: ServedPluginReader,
+	cwd = process.cwd(),
+	options: ExtensionListOptions = {},
+	overlay?: ExtensionSessionOverlay,
+): InstalledExtensionRecord[] {
+	const records = listExtensionRecords(cwd, options, overlay);
+	annotateServedPlugins(
+		records.map((record) => record.entry),
+		cwd,
+		servedPlugins,
+	);
+	return records;
+}
+
+export function listInstalledExtensions(
+	servedPlugins: ServedPluginReader,
+	cwd = process.cwd(),
+	options: ExtensionListOptions = {},
+	overlay?: ExtensionSessionOverlay,
+): InstalledExtension[] {
+	return listInstalledExtensionRecords(servedPlugins, cwd, options, overlay).map((record) => record.entry);
+}
+
+/**
+ * Whether an enabled extension declares `/token` as its own command or as a
+ * `replaces: prompt` takeover of its plugin's prompt, read from manifests
+ * alone, so `pancode run` can send the line to the extension runtime rather
+ * than refuse it or hand it to the model before any runtime starts (WTF-P F04).
+ */
+export function installedExtensionClaims(token: string, cwd = process.cwd()): boolean {
+	return listExtensionEntries(cwd).some(
+		(entry) =>
+			entry.loadable &&
+			entry.runtimeV2?.commands.some(
+				(command) =>
+					token === extensionInvocation(entry.id, command.name) ||
+					("replaces" in command &&
+						command.replaces === "prompt" &&
+						entry.plugin !== undefined &&
+						token === `${entry.plugin}:${command.name}`),
+			) === true,
+	);
 }

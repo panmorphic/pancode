@@ -77,7 +77,7 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/semantic -> src/domains/safety", 1],
 		["src/domains/session -> src/domains/telemetry", 2],
 		["src/domains/share -> src/domains/agents", 1],
-		["src/domains/share -> src/domains/extensions", 5],
+		["src/domains/share -> src/domains/extensions", 4],
 		["src/domains/store -> src/domains/providers", 1],
 		["src/domains/system-one -> src/domains/providers", 5],
 		["src/domains/telemetry -> src/domains/providers", 6],

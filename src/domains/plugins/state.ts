@@ -35,7 +35,7 @@ import { verifiedCandidate } from "../../core/verified-tree.js";
 import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { evaluatePancodeCompatibility } from "../extensions/compatibility.js";
-import { isExtensionId, loadManifestFromRoot } from "../extensions/index.js";
+import { isExtensionId, listExtensionEntries, loadManifestFromRoot } from "../extensions/index.js";
 import {
 	assertManagedBase,
 	assertManagedDir,
@@ -51,9 +51,14 @@ import {
 	uniqueSibling,
 	writeInstallState,
 } from "../extensions/install-store.js";
-import type { ExtensionModelAssignment } from "../extensions/types.js";
+import type {
+	ExtensionInstallOptions,
+	ExtensionInstallResult,
+	ExtensionModelAssignment,
+	InstalledExtension,
+} from "../extensions/types.js";
 import { readPluginManifest } from "./discovery.js";
-import { passPluginCandidate } from "./discovery-pass.js";
+import { passDerived, passPluginCandidate } from "./discovery-pass.js";
 import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
 import { isHubKind, isPackRequirementRef } from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
@@ -500,7 +505,7 @@ function assertExpectedState(expect: PluginExpectedState | undefined, cwd: strin
  * A standalone extension lives in its own directory and never competes with a
  * plugin of the same name.
  */
-function packageNamespace(kind: HubEntryKind | undefined): "extension" | "plugin" {
+export function packageNamespace(kind: HubEntryKind | undefined): "extension" | "plugin" {
 	return kind === "extension" ? "extension" : "plugin";
 }
 
@@ -762,6 +767,21 @@ function blockUntrustedProjectPlugins(entries: ReadonlyArray<InstalledPlugin>, c
 	}
 }
 
+function extensionAsInstalledPlugin(entry: InstalledExtension): InstalledPlugin {
+	if (entry.scope === "dev") throw new Error(`dev extension ${entry.id} is not an installed package`);
+	const { provenance, overriddenBy, ...rest } = entry;
+	return {
+		...rest,
+		scope: entry.scope,
+		...(provenance ? { provenance: { ...provenance, scope: entry.scope } } : {}),
+		...(overriddenBy !== undefined && overriddenBy !== "dev" ? { overriddenBy } : {}),
+		kind: "extension",
+		resources: {},
+		manifest: extensionManifestProjection(entry),
+		trust: "trusted",
+	};
+}
+
 /**
  * `id` reads only that plugin's copies. Precedence and workspace trust depend
  * on nothing but same-id peers and the scope, so its entries come out as in a
@@ -778,6 +798,39 @@ export function listInstalledPlugins(
 	return entries
 		.filter((entry) => options.all || entry.effective || entry.trustBlocked || !entry.valid || !entry.compatible)
 		.sort((a, b) => a.id.localeCompare(b.id) || a.scope.localeCompare(b.scope));
+}
+
+/** The one listing for plugins, skills, and extensions alike. */
+export function listInstalledPackages(
+	cwd = process.cwd(),
+	options: PluginListOptions & { id?: string } = {},
+): InstalledPlugin[] {
+	const plugins = options.kind === "extension" ? [] : listInstalledPlugins(cwd, options);
+	const extensions =
+		options.kind && options.kind !== "extension"
+			? []
+			: passDerived(`hub-extensions\0${cwd}\0${JSON.stringify(options)}`, () =>
+					listExtensionEntries(cwd, options)
+						.filter((entry) => options.id === undefined || entry.id === options.id)
+						.map(extensionAsInstalledPlugin),
+				);
+	return [...plugins, ...extensions];
+}
+
+/** Install a standalone extension through the one package writer and return its extension listing row. */
+export function installExtension(sourcePath: string, options: ExtensionInstallOptions = {}): ExtensionInstallResult {
+	const result = installPlugin(sourcePath, { ...options, expectedKind: "extension" });
+	const cwd = options.cwd ?? process.cwd();
+	const scope = options.scope ?? "user";
+	const extension = result.diagnostics.some((diag) => diag.type === "error")
+		? undefined
+		: listExtensionEntries(cwd, { scope, all: true }).find((entry) => entry.id === result.plugin?.id);
+	return {
+		...(extension ? { extension } : {}),
+		...(result.contentDigest ? { contentDigest: result.contentDigest } : {}),
+		...(result.recovery ? { recovery: result.recovery } : {}),
+		diagnostics: result.diagnostics,
+	};
 }
 
 export function readPluginInstallRecord(id: string, options: PluginListOptions = {}): PluginInstallRecord | undefined {
@@ -1029,7 +1082,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		if (moved && !preserveBackup) preserveBackup = retainRecovery(backup, previousDigest);
 		if (moved && preserveBackup) sweepRecoveryCopies(target);
 		const plugin = isExtension
-			? undefined
+			? listInstalledPackages(cwd, { scope, all: true, kind: "extension", id }).find((entry) => entry.id === id)
 			: listInstalledPlugins(cwd, { scope, all: true }).find((entry) => entry.id === id);
 		const diagnostics = isExtension
 			? [

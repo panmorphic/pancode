@@ -33,8 +33,8 @@ import { loadManifestFromRoot } from "../extensions/discovery.js";
 import { envelopeReviewLines, reviewExtensionEnvelope } from "../extensions/envelope-review.js";
 import { extensionContentDigest } from "../extensions/integrity.js";
 import { extensionBaseDir, listExtensionEntries } from "../extensions/listing.js";
-import { installExtension } from "../extensions/state.js";
 import type { ExtensionScope } from "../extensions/types.js";
+import { installExtension } from "../plugins/index.js";
 
 export type ShareScope = "project" | "user";
 type ShareEntryType = "project-context" | "prompt" | "skill" | "agent" | "playbook" | "settings" | "extension";

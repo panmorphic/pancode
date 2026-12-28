@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import type { ExtensionsContract } from "./contract.js";
-import type { ExtensionSessionOverlay } from "./listing.js";
+import { type ExtensionSessionOverlay, listInstalledExtensionRecords, listInstalledExtensions } from "./listing.js";
 import {
 	type BuildExtensionSnapshotInput,
 	buildExtensionSnapshot,
@@ -10,7 +10,6 @@ import {
 	EXTENSION_SNAPSHOT_DIAGNOSTIC_MESSAGE_CAP,
 } from "./snapshot.js";
 import { bindExtensionSnapshotStore, createExtensionSnapshotStore } from "./snapshot-store.js";
-import { listInstalledExtensionRecords, listInstalledExtensions } from "./state.js";
 import type {
 	ExtensionReloadCandidate,
 	ExtensionReloadRejection,

@@ -19,12 +19,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type HubDomain, type HubLineageKind, hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import {
-	installExtension,
-	loadManifestFromRoot,
-	readExtensionInstallRecord,
-	reviewExtensionEnvelope,
-} from "../extensions/index.js";
+import { loadManifestFromRoot, reviewExtensionEnvelope } from "../extensions/index.js";
 import {
 	bundledHubIndexPath,
 	bundledPluginCatalog,
@@ -39,7 +34,9 @@ import {
 } from "../plugins/catalog.js";
 import type { HubComponentKind, HubPackEntry, HubRequirementRef } from "../plugins/hub-types.js";
 import {
+	packageBaseDir as hubPackBaseDir,
 	installPlugin,
+	listInstalledPackages as listInstalledPlugins,
 	type PluginExpectedState,
 	type PluginInstallRecord,
 	type PluginMutationResult,
@@ -48,17 +45,16 @@ import {
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
-import { classifyHubOrigin, delistedHubCopyNotice, hubCopyState, hubQueryMatches } from "./hub-inventory.js";
 import {
-	extensionHubCopy,
-	hubPackBaseDir,
+	classifyHubOrigin,
+	delistedHubCopyNotice,
+	hubCopyState,
+	hubQueryMatches,
 	installedCopiesNamed,
-	listInstalledHubPacks as listInstalledPlugins,
 	listOperatorCopies,
 	type OperatorHubCopy,
 	readHubInstallLedgers,
-	readHubInstallRecord,
-} from "./hub-packs.js";
+} from "./hub-inventory.js";
 import { remoteIndexRows } from "./hub-trust.js";
 import { type HubPackValidationResult, validateHubPack } from "./hub-validation.js";
 import { bareSkillRemedy, isBareSkillDirectory } from "./skills/bare-skill.js";
@@ -360,7 +356,7 @@ export function resolveInstalledHubEntry(
 		ref,
 	)[0];
 	if (!item) throw new Error(`pack not installed: ${ref}`);
-	const saved = readHubInstallRecord(item.id, { ...options, scope: item.scope }, item.kind);
+	const saved = readPluginInstallRecord(item.id, { ...options, scope: item.scope, kind: item.kind });
 	return {
 		scope: item.scope,
 		kind: item.kind ?? "plugin",
@@ -505,12 +501,8 @@ export function planHubInstall(
 		entry.name,
 		hubEntryPublisher(entry),
 		(["user", "project"] as const).flatMap((scope) => {
-			const copy =
-				entry.kind === "extension"
-					? readExtensionInstallRecord(entry.name, { cwd, scope })
-					: readPluginInstallRecord(entry.name, { cwd, scope });
-			const sameNamespace = entry.kind === "extension" || !copy || !("kind" in copy) || copy.kind !== "extension";
-			return copy && sameNamespace ? [{ scope, publisher: copy.publisher }] : [];
+			const copy = readPluginInstallRecord(entry.name, { cwd, scope, kind: entry.kind });
+			return copy ? [{ scope, publisher: copy.publisher }] : [];
 		}),
 	);
 	if (collision) throw new Error(collision);
@@ -588,11 +580,11 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		let hasRecord = true;
 		try {
 			hasRecord =
-				readHubInstallRecord(
-					plan.entry.name,
-					{ ...(plan.cwd ? { cwd: plan.cwd } : {}), scope: plan.scope ?? "user" },
-					plan.entry.kind,
-				) !== undefined;
+				readPluginInstallRecord(plan.entry.name, {
+					...(plan.cwd ? { cwd: plan.cwd } : {}),
+					scope: plan.scope ?? "user",
+					kind: plan.entry.kind,
+				}) !== undefined;
 		} catch {
 			// Corrupt install state must still refuse unforced replacement; let the locked writer report it.
 		}
@@ -609,6 +601,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 						{
 							scope: plan.scope ?? "user",
 							id: plan.entry.name,
+							...(plan.entry.kind === "extension" ? { namespace: "extension" as const } : {}),
 							partial: true,
 							recorded: true,
 							tree: plan.expectedInstalledDigest,
@@ -617,23 +610,6 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 				}
 			: undefined);
 	const origin = hubPlanOrigin(plan);
-	if (plan.entry.kind === "extension") {
-		const result = installExtension(plan.sourceRoot, {
-			...(plan.cwd ? { cwd: plan.cwd } : {}),
-			...(plan.lifecycle ? { lifecycle: plan.lifecycle } : {}),
-			scope: plan.scope ?? "user",
-			force: plan.force ?? false,
-			expectedDigest: plan.sha256,
-			expectedId: plan.entry.name,
-			...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
-			...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
-			// The staged root is a working copy; the record keeps the catalog ref or local source an update resolves.
-			source: origin.source,
-			origin,
-			publisher: hubEntryPublisher(plan.entry),
-		});
-		return { ...result, ...(result.extension ? { plugin: extensionHubCopy(result.extension) } : {}) };
-	}
 	return installPlugin(plan.sourceRoot, {
 		...(plan.cwd ? { cwd: plan.cwd } : {}),
 		...(plan.lifecycle ? { lifecycle: plan.lifecycle } : {}),
@@ -643,11 +619,15 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		expectedId: plan.entry.name,
 		expectedKind: plan.entry.kind,
 		...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
+		...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
 		...(expect ? { expect } : {}),
+		source: origin.source,
 		origin,
 		publisher: hubEntryPublisher(plan.entry),
 		// The tier is honoured only on rows from PanCode's own indexes; other rows keep the writer's default.
-		...(plan.entry.tier ? { trust: plan.entry.tier === "listed" ? ("foreign" as const) : ("trusted" as const) } : {}),
+		...(plan.entry.kind !== "extension" && plan.entry.tier
+			? { trust: plan.entry.tier === "listed" ? ("foreign" as const) : ("trusted" as const) }
+			: {}),
 		...(plan.requiredBy ? { requiredBy: plan.requiredBy } : {}),
 	});
 }
@@ -755,7 +735,7 @@ export function planHubUpdate(
 	)[0];
 	if (!plugin) throw new Error(`pack not installed: ${id}`);
 	const kind = plugin.kind ?? "plugin";
-	const record = readHubInstallRecord(plugin.id, { ...options, scope: plugin.scope }, kind);
+	const record = readPluginInstallRecord(plugin.id, { ...options, scope: plugin.scope, kind });
 	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
 	if (record?.origin.kind === "interop")

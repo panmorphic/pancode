@@ -130,7 +130,7 @@ export function uniqueSibling(target: string, purpose: string): string {
 	);
 }
 
-export function emptyInstallState<R>(): InstallState<R> {
+function emptyInstallState<R>(): InstallState<R> {
 	return { version: 1, disabled: [], installed: {} };
 }
 

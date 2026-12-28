@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
-import { listInstalledExtensions } from "../../../../../src/domains/extensions/state.js";
+import { listInstalledExtensions } from "../../../../../src/domains/extensions/index.js";
 import { readHubInventory } from "../../../../../src/domains/hub/hub-inventory.js";
 import { offeredStarters, readServedPlugins } from "../../../../../src/domains/plugins/index.js";
 

@@ -7,18 +7,16 @@ import { type LoadResult, loadDomains } from "../core/domain-loader.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import {
-	assignExtensionModel,
 	discoverExtensionPackages,
 	type ExtensionDiagnostic,
 	type ExtensionScope,
 	listExtensionEntries,
 	listInstalledExtensions,
-	readExtensionInstallRecord,
 } from "../domains/extensions/index.js";
 import { extensionInvocation } from "../domains/extensions/operator-commands.js";
 import { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import { bundledPackBehindNotice } from "../domains/hub/index.js";
-import { readServedPlugins } from "../domains/plugins/index.js";
+import { assignExtensionModel, readPluginInstallRecord, readServedPlugins } from "../domains/plugins/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
 import { printError, printOk } from "./argv.js";
@@ -252,7 +250,7 @@ async function servicesCommand(args: ReadonlyArray<string>): Promise<number> {
 		}
 		return hasErrors(result.diagnostics) ? 1 : 0;
 	}
-	const assigned = readExtensionInstallRecord(id, location)?.services?.model;
+	const assigned = readPluginInstallRecord(id, { ...location, kind: "extension" })?.services?.model;
 	const store = extension.runtimeV2?.services?.store;
 	if (json) {
 		process.stdout.write(

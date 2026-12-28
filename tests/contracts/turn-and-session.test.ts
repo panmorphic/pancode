@@ -59,14 +59,14 @@ import {
 	settleOrphanedRunJournal,
 } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { listInstalledExtensions } from "../../src/domains/extensions/index.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
-import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import type { CompactResult } from "../../src/domains/memory/compaction/types.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { nextFiringId } from "../../src/domains/middleware/fired-record.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
-import { readServedPlugins } from "../../src/domains/plugins/index.js";
+import { installExtension, readServedPlugins } from "../../src/domains/plugins/index.js";
 import type { CompiledSessionPrompt } from "../../src/domains/prompts/compiler.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import { sessionStartFacts } from "../../src/domains/prompts/extension.js";

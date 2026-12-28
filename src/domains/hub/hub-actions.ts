@@ -10,7 +10,6 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
-import { projectRootFromPackageBase, pruneGeneratedProjectDir } from "../../core/project-ignore-prune.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
 	approveOperatorProjectInstall,
@@ -18,11 +17,8 @@ import {
 	type ProjectInstallBaseline,
 } from "../../core/workspace-trust.js";
 import {
-	disableExtension,
 	type ExtensionCapabilityEnvelope,
-	enableExtension,
 	type PackBinaryFailure,
-	removeExtension,
 	reviewExtensionEnvelope,
 	syncPackBinaries,
 } from "../extensions/index.js";
@@ -35,11 +31,16 @@ import {
 	type HubPackEntry,
 	type HubRequirementRef,
 	type HubTier,
+	packageNamespace as hubNamespace,
+	packageBaseDir as hubPackBaseDir,
 	type InstalledPlugin,
+	installStateKey,
 	isHubComponentKind,
 	isHubKind,
+	listInstalledPackages as listInstalledPlugins,
 	listInstalledPlugins as listPluginCopies,
 	newlyBrokenDependents,
+	observePluginCopy as observeHubCopy,
 	type PluginDependentBreak,
 	type PluginDiagnostic,
 	type PluginExpectedCopy,
@@ -49,6 +50,7 @@ import {
 	pluginContentDigest,
 	readPluginInstallRecord,
 	removePlugin,
+	withPluginScopeLock,
 } from "../plugins/index.js";
 import {
 	classifyHubRequirements,
@@ -75,14 +77,6 @@ import {
 	reviewStepEgressPresets,
 } from "./hub-egress.js";
 import { type HubCopyState, hubCopyState, readHubInventory } from "./hub-inventory.js";
-import {
-	hubNamespace,
-	hubPackBaseDir,
-	listInstalledHubPacks as listInstalledPlugins,
-	observeHubCopy,
-	readHubInstallRecord,
-	withHubScopeLock,
-} from "./hub-packs.js";
 import { type HubPair, readHubPairs } from "./hub-pairing.js";
 import { validateHubPack } from "./hub-validation.js";
 
@@ -758,7 +752,7 @@ function verifyHubStep(
 	let record: HubStepVerification["record"] = "absent";
 	let recordedDigest: string | undefined;
 	try {
-		const saved = readHubInstallRecord(identity.name, { cwd, scope: identity.scope }, identity.kind);
+		const saved = readPluginInstallRecord(identity.name, { cwd, scope: identity.scope, kind: identity.kind });
 		record = saved ? "recorded" : "absent";
 		recordedDigest = saved?.contentDigest;
 	} catch {
@@ -845,40 +839,15 @@ function writerError(diagnostics: PluginDiagnostic[]): PluginDiagnostic | undefi
 
 function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult {
 	const { identity } = step;
-	if (identity.kind === "extension") {
-		const projectRoot =
-			step.operation === "remove" && identity.scope === "project"
-				? projectRootFromPackageBase(hubPackBaseDir("extension", "project", plan.cwd))
-				: undefined;
-		const result = withHubScopeLock("extension", identity.scope, plan.cwd, () => {
-			for (const expected of step.expected) {
-				const observed = observeHubCopy(expected.scope, expected.id, plan.cwd, "extension");
-				if (JSON.stringify(expected) !== JSON.stringify(observed))
-					throw new PluginWriterRefusal("stale_plan", "extension copy changed since the hub review");
-			}
-			if (step.operation === "install" || step.operation === "update") {
-				const source = staged.get(plan.id)?.get(stepKey(identity));
-				if (!source) throw new Error("extension install source was released");
-				// Apply only the envelope the operator reviewed; a review that could not be read leaves none to match.
-				const review = plan.reviews?.find((item) => item.ref === identity.ref && item.scope === identity.scope);
-				source.expectedEnvelopeDigest = review?.envelopeDigest ?? null;
-				return commitHubInstallPlan(source);
-			}
-			const options = { cwd: plan.cwd, scope: identity.scope };
-			if (step.operation === "enable") return enableExtension(identity.name, options);
-			if (step.operation === "disable") return disableExtension(identity.name, options);
-			return removeExtension(identity.name, options);
-		});
-		// Retry project `.pancode/` pruning now that `state.json.lock` has been released.
-		if (projectRoot !== undefined && result.removed && !result.recovery) {
-			pruneGeneratedProjectDir(projectRoot);
-		}
-		return result;
-	}
-	const scoped = { cwd: plan.cwd, scope: identity.scope, expect: { copies: step.expected } };
+	const scoped = { cwd: plan.cwd, scope: identity.scope, kind: identity.kind, expect: { copies: step.expected } };
 	if (step.operation === "install" || step.operation === "update") {
 		const stagedPlan = staged.get(plan.id)?.get(stepKey(identity));
 		if (!stagedPlan) throw new Error(`plan ${plan.id} has no staged source for ${identity.ref}; it was released`);
+		if (identity.kind === "extension") {
+			// Apply only the envelope the operator reviewed; a review that could not be read leaves none to match.
+			const review = plan.reviews?.find((item) => item.ref === identity.ref && item.scope === identity.scope);
+			stagedPlan.expectedEnvelopeDigest = review?.envelopeDigest ?? null;
+		}
 		stagedPlan.expect = scoped.expect;
 		return commitHubInstallPlan(stagedPlan);
 	}
@@ -903,13 +872,10 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baselines: InstallBas
 	// A peer scope lock prevents concurrent edits to the peer dir; skip it when the peer dir is absent or read-only
 	// (e.g. a sandboxed project-scope install where the user config dir is mounted read-only).
 	const holdPeer =
-		step.expected.some((fact) => fact.scope === peer) &&
-		isWritableDirectory(hubPackBaseDir(step.identity.kind, peer, plan.cwd));
+		step.expected.some((fact) => fact.scope === peer) && isWritableDirectory(hubPackBaseDir("plugin", peer, plan.cwd));
 	let result: PluginMutationResult;
 	try {
-		result = holdPeer
-			? withHubScopeLock(step.identity.kind, peer, plan.cwd, () => runWriter(plan, step))
-			: runWriter(plan, step);
+		result = holdPeer ? withPluginScopeLock(peer, plan.cwd, () => runWriter(plan, step)) : runWriter(plan, step);
 	} catch (error: unknown) {
 		if (error instanceof PluginWriterRefusal) {
 			const outcome = failed(step, error.code === "dependents" ? "refused" : error.code, error.message);
@@ -937,7 +903,9 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baselines: InstallBas
 	const approved =
 		baseline != null &&
 		result.contentDigest !== undefined &&
-		approveOperatorProjectInstall(plan.cwd, baseline, [{ id: step.identity.name, contentDigest: result.contentDigest }]);
+		approveOperatorProjectInstall(plan.cwd, baseline, [
+			{ id: installStateKey(step.identity.name, step.identity.kind), contentDigest: result.contentDigest },
+		]);
 	// A plugin writer reports the copy's listing diagnostics, read before the
 	// approval; an approved copy reports them as they read now.
 	const diagnostics =

@@ -9,10 +9,9 @@
  */
 
 import type { HubRequirementRef } from "../plugins/hub-types.js";
-import type { PluginScope } from "../plugins/types.js";
+import { type InstalledPlugin, listInstalledPackages, type PluginScope } from "../plugins/index.js";
 import { discoverHub, type HubEntry } from "./hub.js";
 import { type HubCopyState, hubCopyState } from "./hub-inventory.js";
-import { type HubInstalledPack, listInstalledHubPacks } from "./hub-packs.js";
 
 /** The other half of a pair, seen from one side. */
 export interface HubPair {
@@ -34,7 +33,7 @@ type PairEntry = Pick<HubEntry, "kind" | "name" | "plugin">;
 function pluginPair(
 	plugin: string,
 	catalog: ReadonlyArray<PairEntry>,
-	installed: ReadonlyArray<HubInstalledPack>,
+	installed: ReadonlyArray<InstalledPlugin>,
 ): HubPair {
 	const copies = installed.filter((item) => (item.kind ?? "plugin") === "plugin" && item.id === plugin);
 	return {
@@ -51,7 +50,7 @@ function extensionPair(
 	extension: string,
 	plugin: string,
 	catalog: ReadonlyArray<PairEntry>,
-	installed: ReadonlyArray<HubInstalledPack>,
+	installed: ReadonlyArray<InstalledPlugin>,
 ): HubPair {
 	return {
 		ref: `extension:${extension}`,
@@ -72,7 +71,7 @@ function extensionPair(
 export function pairsForTarget(
 	target: PairEntry,
 	catalog: ReadonlyArray<PairEntry>,
-	installed: ReadonlyArray<HubInstalledPack>,
+	installed: ReadonlyArray<InstalledPlugin>,
 	includeCatalogLinks: boolean,
 ): HubPair[] {
 	if (target.kind === "extension") return target.plugin ? [pluginPair(target.plugin, catalog, installed)] : [];
@@ -92,7 +91,7 @@ export function pairsForTarget(
 export function readHubPairs(options: { cwd?: string; catalog?: string } = {}): HubPairs {
 	const cwd = options.cwd ?? process.cwd();
 	const catalog = discoverHub({ cwd, ...(options.catalog ? { catalog: options.catalog } : {}) }).entries;
-	const installed = listInstalledHubPacks(cwd, { all: true });
+	const installed = listInstalledPackages(cwd, { all: true });
 	const serving = new Map<string, Set<string>>();
 	const link = (extension: string, plugin: string | undefined): void => {
 		if (!plugin) return;
