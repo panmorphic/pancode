@@ -6,15 +6,6 @@ import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { currentThreadLayer } from "../../core/settings-layers.js";
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
-import {
-	type CheckoutRootLookup,
-	checkoutRootLookup,
-	cleanupAccountedTaskWorktree,
-	createAsyncCheckoutRootLookup,
-	createTaskWorktree,
-} from "../../tools/task-worktree.js";
-import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
-import { prepareWorktreeRootAsync } from "../../tools/worktree-root.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { AdmissionCanceledError, asDispatchAdmissionError, DispatchAdmissionError } from "./admission-error.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
@@ -34,6 +25,15 @@ import { releaseDispatchReservationMemberAsync, rollbackDispatchReservation } fr
 import { resolveRunWall, runTimeoutDeadlineAt, runWallCapMs } from "./run-limits.js";
 import { newRunId } from "./state.js";
 import type { RunResult } from "./types.js";
+import {
+	type CheckoutRootLookup,
+	checkoutRootLookup,
+	cleanupAccountedTaskWorktree,
+	createAsyncCheckoutRootLookup,
+	createTaskWorktree,
+} from "./worktree/task-worktree.js";
+import { keptTaskWorktreeDetail } from "./worktree/task-worktree-preview.js";
+import { prepareWorktreeRootAsync } from "./worktree/worktree-root.js";
 import { canonicalWriteRoots, joinWriterSet, type WriterSetLease } from "./writer-set.js";
 
 function combineAbortSignals(a: AbortSignal | undefined, b: AbortSignal | undefined): AbortSignal | undefined {

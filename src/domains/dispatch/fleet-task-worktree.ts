@@ -11,6 +11,7 @@
 
 import { existsSync } from "node:fs";
 import { noRepository } from "../../core/internal-git-run.js";
+import type { RunResult } from "./types.js";
 import {
 	applyTaskWorktree,
 	createTaskWorktree,
@@ -19,18 +20,17 @@ import {
 	reopenTaskWorktree,
 	settleTaskWorktree,
 	type TaskWorktree,
-} from "../../tools/task-worktree.js";
-import { loadKeptTaskWorktree, taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
-import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
-import { WORKTREE_COMMIT_REFUSED } from "../../tools/task-worktree-reasons.js";
-import { dropStepStart, keepStepStart, restartSteps } from "../../tools/task-worktree-step.js";
-import { gitFailureReason } from "../../tools/worktree-git.js";
+} from "./worktree/task-worktree.js";
+import { loadKeptTaskWorktree, taskWorktreeHoldsWork } from "./worktree/task-worktree-claims.js";
+import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
+import { WORKTREE_COMMIT_REFUSED } from "./worktree/task-worktree-reasons.js";
+import { dropStepStart, keepStepStart, restartSteps } from "./worktree/task-worktree-step.js";
+import { gitFailureReason } from "./worktree/worktree-git.js";
 import {
 	allowedWorktreeParents,
 	prepareWorktreeRootAsync,
 	type WorktreeRootSetting,
-} from "../../tools/worktree-root.js";
-import type { RunResult } from "./types.js";
+} from "./worktree/worktree-root.js";
 
 interface FleetTaskWorktreeInput {
 	/** The operator's checkout the run was started in. */

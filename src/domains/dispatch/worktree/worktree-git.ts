@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitExecFileSync, gitSpawn } from "../core/internal-git-run.js";
-import { isStrictDescendant } from "../core/path-containment.js";
-import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
+import { withoutRepositoryEnv } from "../../../core/internal-git.js";
+import { gitExecFileSync, gitSpawn } from "../../../core/internal-git-run.js";
+import { isStrictDescendant } from "../../../core/path-containment.js";
+import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../../core/tool-env-controls.js";
 
 interface GitOptions {
 	env?: NodeJS.ProcessEnv;

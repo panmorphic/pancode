@@ -11,7 +11,6 @@ import type {
 	WorkerModelLoad,
 } from "../../lib/worker-wire/protocol.js";
 import { workerSpecCanWrite } from "../../lib/worker-wire/spec-contract.js";
-import { restoreTaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js";
 import { createDirectiveRecorder } from "../agentives/index.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
 import { mergeFlowRestrictions } from "../safety/information-flow.js";
@@ -35,6 +34,7 @@ import { workerApprovalCeilingMs } from "./worker-approval-window.js";
 import { adoptWorkerModelLoad } from "./worker-model-loads.js";
 import { prelaunchNativeWorker, spawnNativeWorker, type WorkerSpec } from "./worker-spawn.js";
 import { buildDispatchWorkerSpec, hookExtensionIds } from "./worker-spec.js";
+import { restoreTaskWorktreeOverlay } from "./worktree/task-worktree-overlay.js";
 
 export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: AdmittedAttempt) {
 	const { config, firstNotice, middleware, now, safety } = rt.core;

@@ -61,7 +61,7 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { errorText } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { isGitRepository } from "../../tools/compete-worktrees.js";
+import { isGitRepository } from "./worktree/compete-worktrees.js";
 
 /** Typed step failure an operator can act on: widen the declaration, or don't write there. */
 export const WRITE_BOUNDARY_VIOLATION_REASON = "writes_boundary_violation";

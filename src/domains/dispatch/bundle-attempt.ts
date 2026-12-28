@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { type CheckoutRootLookup, createAsyncCheckoutRootLookup } from "../../tools/task-worktree.js";
 import { asDispatchAdmissionError } from "./admission-error.js";
 import { admitAttemptRoute, delegateToAcpPeer, openAttemptAdmission } from "./attempt-admit.js";
 import { createAttemptFold } from "./attempt-fold.js";
@@ -18,6 +17,7 @@ import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import type { RunResult } from "./types.js";
+import { type CheckoutRootLookup, createAsyncCheckoutRootLookup } from "./worktree/task-worktree.js";
 
 export function createNativeAttempt(rt: DispatchRuntime) {
 	async function admitDispatchAttempt(

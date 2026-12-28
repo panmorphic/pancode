@@ -26,8 +26,13 @@ import {
 import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
+import { parseCompeteBranch } from "../../domains/dispatch/worktree/compete-worktrees.js";
+import {
+	gitCheckoutRoot,
+	gitHeadIsUnborn,
+	WORKTREE_UNBORN_HEAD_MESSAGE,
+} from "../../domains/dispatch/worktree/task-worktree.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
-import { parseCompeteBranch } from "../compete-worktrees.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
 	councilMemberPersona,
@@ -65,7 +70,6 @@ import {
 	type DispatchToolDeps,
 	effectiveDispatchTimeoutMs,
 } from "../dispatch-types.js";
-import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitDiscardCall,
 	admitLandCall,

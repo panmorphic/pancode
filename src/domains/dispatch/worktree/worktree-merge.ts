@@ -2,14 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { gitCommitAttributionEnabled, landCommitAttribution } from "../core/git-commit-attribution.js";
-import { withoutRepositoryEnv } from "../core/internal-git.js";
-import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
-import {
-	captureWikiLandingAfter,
-	captureWikiLandingBefore,
-	scheduleWikiLandingOffer,
-} from "../domains/context/index.js";
+import { gitCommitAttributionEnabled, landCommitAttribution } from "../../../core/git-commit-attribution.js";
+import { withoutRepositoryEnv } from "../../../core/internal-git.js";
+import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
+import { captureWikiLandingAfter, captureWikiLandingBefore, scheduleWikiLandingOffer } from "../../context/index.js";
 import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
 import { hostCommitIdentity, nullDelimitedPaths } from "./worktree-commit.js";
 import { git, gitBytes, gitErrorOutput, gitFailureReason } from "./worktree-git.js";

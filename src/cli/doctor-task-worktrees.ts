@@ -4,15 +4,19 @@ import { existsSync } from "node:fs";
 import { readSettings } from "../core/config.js";
 import { shellQuote } from "../core/shell-quote.js";
 import { rawDurationMs } from "../core/timers.js";
-import type { DoctorFinding } from "../domains/install/doctor.js";
-import { gitCheckoutRoot, type PreservedTaskWorktree } from "../tools/task-worktree.js";
-import { clearStaleTaskClaim, inspectCommand, listPreservedTaskWorktrees } from "../tools/task-worktree-claims.js";
+import { gitCheckoutRoot, type PreservedTaskWorktree } from "../domains/dispatch/worktree/task-worktree.js";
+import {
+	clearStaleTaskClaim,
+	inspectCommand,
+	listPreservedTaskWorktrees,
+} from "../domains/dispatch/worktree/task-worktree-claims.js";
 import {
 	allowedWorktreeParents,
 	HOST_WORKTREE_ROOT_FACTS,
 	resolveWorktreeRoot,
 	type WorktreeRootFacts,
-} from "../tools/worktree-root.js";
+} from "../domains/dispatch/worktree/worktree-root.js";
+import type { DoctorFinding } from "../domains/install/doctor.js";
 import { formatBytes } from "./install-presenter.js";
 
 function ageLabel(createdAt: string | null, now: number): string {
