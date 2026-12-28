@@ -26,6 +26,7 @@ interface BackgroundControl {
 	level: BackgroundLevel;
 	/** Operator-facing name of the call, e.g. `bash "pnpm test"` or `dispatch (parallel)`. */
 	label: string;
+	stop?: () => void;
 	convert(): BackgroundOutcome;
 }
 
@@ -78,6 +79,7 @@ export interface BackgroundWork {
 	 * the level acted on and what is still in front.
 	 */
 	backgroundNext(): BackgroundOutcome;
+	backgroundDispatch(): (() => void) | null;
 	/** Label of the call a press would act on, or null when nothing running can be sent back. */
 	foreground(): string | null;
 	/** How many attached dispatches are registered; the interrupt refusal means only dispatch. */
@@ -355,6 +357,15 @@ export function createBackgroundWork(): BackgroundWork {
 			const next = innermost();
 			if (next === undefined || next === target) return outcome;
 			return { ok: outcome.ok, message: `${outcome.message}; ${next.label} is still in front` };
+		},
+		backgroundDispatch() {
+			const stops: Array<() => void> = [];
+			for (const control of controls.values())
+				if (control.level === "dispatch" && control.stop && control.convert().ok) stops.push(control.stop);
+			if (!stops.length) return null;
+			return () => {
+				for (const stop of stops) stop();
+			};
 		},
 		foreground: () => innermost()?.label ?? null,
 		dispatchCount() {

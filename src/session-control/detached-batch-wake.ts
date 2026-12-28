@@ -339,7 +339,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 
 /** What a session can leave running after its turn ends. */
 export interface BackgroundWorkSources {
-	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner" | "getRun" | "assignments">;
+	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner" | "getRun" | "assignments" | "collectives">;
 	fleetRuns?: Pick<FleetRunLauncher, "uncollected" | "markCollected"> | null;
 	backgroundWork?: Pick<BackgroundWork, "views" | "subscribe">;
 }

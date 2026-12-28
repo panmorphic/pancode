@@ -657,6 +657,7 @@ export async function runDispatchTool(
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
+		...(!snapshot.detach ? { stop: () => background.stop?.() } : {}),
 	});
 	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
@@ -798,11 +799,15 @@ export async function runDispatchTool(
 				requests,
 				mode,
 				sessionId,
+				turnId: options?.turnId,
+				deadlineAt,
 				reservationOwnerId,
 				timeoutMs: effectiveTimeoutMs,
 				writers: snapshot.writers,
 				envelope: snapshot.envelope,
 				select: snapshot.select,
+				turnConstraints: options?.turnConstraints,
+				hostRun: options?.hostRun,
 				onUpdate: options?.onUpdate,
 			} as const;
 			if (snapshot.detach) {
@@ -815,7 +820,6 @@ export async function runDispatchTool(
 			} = await runForegroundPlan({
 				...plan,
 				background,
-				deadlineAt,
 				signal: options?.signal,
 				explicitPreserve: args.apply === "preserve",
 				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,

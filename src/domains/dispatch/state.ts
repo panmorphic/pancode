@@ -20,7 +20,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
@@ -31,14 +31,37 @@ import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
 import { EXECUTION_ROLE_VOCABULARY, gatePositionRole } from "../../core/telemetry/run-vocabulary.js";
 import { RunSpendSumsSchema, RunUsageFactsSchema } from "../../core/telemetry/schemas.js";
+import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
+import type { LedgerBoardRef } from "./agent-ledger.js";
+import type { DispatchPreparationOptions, DispatchRequest, DispatchSelectRule } from "./contract.js";
 import type { ExecutionRole } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { pruneGateDecisionArtifacts } from "./gate-decisions.js";
 import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
+
+export interface DispatchPlanOptions {
+	turnId?: string | undefined;
+	mode: "parallel" | "sequential" | "pipeline";
+	writers?: 1 | undefined;
+	envelope?: { deadlineMs?: number; tokens?: number; runs?: number } | undefined;
+	select?: DispatchSelectRule | undefined;
+	deadlineAt?: number | undefined;
+	turnConstraints?: TurnConstraints | undefined;
+	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
+}
+
+export interface DispatchPlanState extends DispatchPlanOptions {
+	sessionId: string | null;
+	maxWorkers: number;
+	requests: Record<string, DispatchRequest>;
+	started: Record<string, string>;
+	collective?: LedgerBoardRef;
+	baseCommit?: string | undefined;
+}
 
 /** One fleet root's durable record. */
 export interface FleetRunRecord {
@@ -61,6 +84,7 @@ export interface FleetRunRecord {
 	/** The scope its caller declared for every step (`dispatch(playbook=..., intent=...)`); a resume runs on it too. */
 	intent?: DispatchIntent;
 	steps: Array<{ stepId: string; result: ExecutionStepResult }>;
+	dispatch?: DispatchPlanState;
 }
 
 interface LedgerOptions {
@@ -176,6 +200,22 @@ export function writeFleetRun(record: FleetRunRecord): string {
 	const text = `${JSON.stringify(record, null, 2)}\n`;
 	safeResourceWrite(fleetRunPath(record.id), text, { mode: 0o600 });
 	return text;
+}
+
+export function deleteDispatchPlan(id: string): void {
+	if (!/^fleet-[a-f0-9]{12}$/.test(id) || !readFleetRun(id)?.dispatch) return;
+	for (const sub of ["", "owners", "results"])
+		rmSync(join(pancodeStateDir(), "fleet-runs", sub, `${id}.json`), { force: true });
+}
+
+export function publishDispatchPlan(record: FleetRunRecord): void {
+	const prior = record.resumedFrom;
+	if (!prior) return void writeFleetRun(record);
+	withStateFileLockSync(fleetRunPath(prior), () => {
+		if (!readFleetRun(prior)?.dispatch) throw new Error("Plan was already continued.");
+		writeFleetRun(record);
+		deleteDispatchPlan(prior);
+	});
 }
 
 /**
