@@ -43,7 +43,7 @@ import {
 	recordWorkerVerifyCall,
 } from "./worker-event-fold.js";
 
-interface WorkerFoldEvent {
+type WorkerFoldEvent = {
 	type?: string;
 	message?: {
 		role?: string;
@@ -97,7 +97,7 @@ interface WorkerFoldEvent {
 	result?: unknown;
 	isError?: boolean;
 	fact?: unknown;
-}
+};
 
 function takeEndedCallFact(pending: Map<string, CallFact>, event: WorkerFoldEvent): CallFact | undefined {
 	if (event.type !== "tool_execution_end") return undefined;
@@ -345,7 +345,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			const finishEntry = appendDispatchFinishContractEntry(
 				finishContractEntries,
 				event,
-				takeEndedCallFact(pendingCallFacts, event),
+				acceptsOutcomeCodeEvents ? takeEndedCallFact(pendingCallFacts, event) : undefined,
 			);
 			if (finishEntry !== null) {
 				attempt.finishContractAssistantText = finishEntry.assistantText;
@@ -636,7 +636,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			});
 		}
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-			if (typeof event.payload.toolCallId === "string" && isCallFact(event.payload.fact))
+			if (acceptsOutcomeCodeEvents && typeof event.payload.toolCallId === "string" && isCallFact(event.payload.fact))
 				pendingCallFacts.set(event.payload.toolCallId, event.payload.fact);
 			recordToolCompletion(inFlightTools, event.payload);
 			recordCallFinish(inFlightCalls, event.payload);

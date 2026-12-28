@@ -7,7 +7,6 @@ export {
 	BUDGET_ROLL_REASON,
 	EXPLORATION_STALLED_REASON,
 } from "./autonomy-window.js";
-export { type CallFactProducerOptions, createCallFactProducer } from "./call-fact-producer.js";
 export { extractCommandPathWalks } from "./command-path-walks.js";
 export type { SafetyContract, SafetyDecision } from "./contract.js";
 export { executedFiles } from "./finish-executed-files.js";

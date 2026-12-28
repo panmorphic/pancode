@@ -33,12 +33,6 @@ export interface CallFactCheck {
 	readonly authored: readonly string[];
 }
 
-export interface CallFactStep {
-	readonly id: string;
-	readonly tool: string;
-	readonly fact: CallFact;
-}
-
 export interface CallFact {
 	readonly v: typeof CALL_FACT_VERSION;
 	/** Did the call do what was asked of it as a call. */
@@ -49,10 +43,12 @@ export interface CallFact {
 	readonly of?: string;
 	/** Count of workspace tree changes settled when this call started; a pass on an older revision is stale. */
 	readonly revision: number;
+	/** A delayed command can change the tree more than one revision after launch. */
+	readonly revisionAfter?: number;
 	readonly changes: CallFactChanges;
 	readonly check?: CallFactCheck;
-	/** Per-step facts for a gateway chain, in plan order. */
-	readonly steps?: readonly CallFactStep[];
+	/** Plan order identifies each step without copying the model's labels. */
+	readonly steps?: readonly CallFact[];
 }
 
 /** Content-free citation carried by `tool.settled`: paths and command strings never enter the journal. */
@@ -103,6 +99,13 @@ export function isCallFact(value: unknown): value is CallFact {
 	if (!isOneOf(rec.outcome, CALL_FACT_OUTCOMES)) return false;
 	if (rec.of !== undefined && (typeof rec.of !== "string" || rec.of.length === 0)) return false;
 	if (typeof rec.revision !== "number" || !Number.isInteger(rec.revision) || rec.revision < 0) return false;
+	if (
+		rec.revisionAfter !== undefined &&
+		(typeof rec.revisionAfter !== "number" ||
+			!Number.isSafeInteger(rec.revisionAfter) ||
+			rec.revisionAfter < rec.revision)
+	)
+		return false;
 	if (typeof rec.changes !== "object" || rec.changes === null || Array.isArray(rec.changes)) return false;
 	const changes = rec.changes as Record<string, unknown>;
 	if (!isOneOf(changes.kind, CALL_FACT_CHANGE_KINDS)) return false;
@@ -121,14 +124,7 @@ export function isCallFact(value: unknown): value is CallFact {
 		)
 			return false;
 	}
-	if (rec.steps !== undefined) {
-		if (!Array.isArray(rec.steps)) return false;
-		for (const step of rec.steps) {
-			if (typeof step !== "object" || step === null || Array.isArray(step)) return false;
-			const stepRec = step as Record<string, unknown>;
-			if (typeof stepRec.id !== "string" || typeof stepRec.tool !== "string" || !isCallFact(stepRec.fact)) return false;
-		}
-	}
+	if (rec.steps !== undefined && (!Array.isArray(rec.steps) || !rec.steps.every(isCallFact))) return false;
 	return true;
 }
 
@@ -145,14 +141,7 @@ export function nextRevisionFromCallFacts(entries: ReadonlyArray<unknown>): numb
 		if (typeof row.payload !== "object" || row.payload === null) continue;
 		const fact = (row.payload as { fact?: unknown }).fact;
 		if (!isCallFact(fact)) continue;
-		const after = fact.revision + (fact.changes.kind !== "none" ? 1 : 0);
-		if (after > next) next = after;
-		if (fact.steps !== undefined) {
-			for (const step of fact.steps) {
-				const stepAfter = step.fact.revision + (step.fact.changes.kind !== "none" ? 1 : 0);
-				if (stepAfter > next) next = stepAfter;
-			}
-		}
+		next = Math.max(next, fact.revisionAfter ?? fact.revision);
 	}
 	return next;
 }
@@ -238,7 +227,7 @@ export interface KilledShellFactInput {
 }
 
 export interface CallFactStartToken {
-	readonly toolCallId?: string;
+	readonly args: Record<string, unknown>;
 	readonly startRevision: number;
 	readonly beforeStats?: ReadonlyMap<string, string | null>;
 }
@@ -250,7 +239,6 @@ export interface CallFactSettlementInput {
 	readonly verdictOutcome: "ok" | "error" | "blocked";
 	readonly result?: CallFactToolResultView;
 	readonly blocked?: "refused" | "denied-park" | "redundant-repeat";
-	readonly unresolved?: boolean;
 	readonly notExecuted?: "observation_budget";
 	readonly supportsImages?: boolean;
 	readonly runningShell?: RunningShellFactInput;
@@ -265,7 +253,7 @@ export interface CallFactProducer {
 	/** Current count of settled workspace tree changes. */
 	revision(): number;
 	/** Capture start revision (and pre-call stats for non-opaque writers) before executing a tool. */
-	start(toolCallId: string | undefined, tool: string, args: Record<string, unknown> | undefined): CallFactStartToken;
+	start(tool: string, args: Record<string, unknown>): CallFactStartToken;
 	/** Settle one call that reached admission or execution, calling classifyCall and settleCheckCall once. */
 	settle(token: CallFactStartToken | undefined, input: CallFactSettlementInput): CallFact;
 	/** Settle one call finalized by the engine before execution (held sibling, refused, or not_started). */
@@ -276,7 +264,7 @@ export interface CallFactProducer {
 		delivery: PreExecutionSettlement,
 	): CallFact;
 	/** Combine step facts of a gateway chain into the outer chain CallFact without re-classifying. */
-	settleChain(startRevision: number, steps: ReadonlyArray<CallFactStep>, failed: boolean): CallFact;
+	settleChain(startRevision: number, steps: ReadonlyArray<CallFact>, failed: boolean): CallFact;
 	/** Reset tracked state for a new or resumed session. */
 	reset(initialRevision?: number): void;
 }

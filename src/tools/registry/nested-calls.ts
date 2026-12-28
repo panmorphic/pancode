@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { AsyncLocalStorage } from "node:async_hooks";
-import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
+import { type CallFactStartToken, delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
 import { withToolTelemetryContext } from "../../core/telemetry/context.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { ToolDenial } from "../../domains/safety/denial.js";
@@ -24,6 +24,9 @@ export const nestedExecutions = new WeakMap<
 >();
 
 export const nestedChainResults = new WeakMap<ToolResult, ExecutionProvenance>();
+
+/** Only the registry knows which arguments reached the body after admission and hook rewrites. */
+export const callFactStarts = new WeakMap<RegistryVerdict, CallFactStartToken>();
 
 const nestedBlockedExecutions = new WeakMap<object, ExecutionProvenance>();
 

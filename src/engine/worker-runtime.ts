@@ -184,9 +184,6 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		get runEffects() {
 			return runEffects;
 		},
-		get callFacts() {
-			return callFacts;
-		},
 		get middlewareToolChoice() {
 			return middlewareToolChoice;
 		},

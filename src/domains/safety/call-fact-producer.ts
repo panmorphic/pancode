@@ -18,7 +18,6 @@ import {
 	type CallFactOutcome,
 	type CallFactProducer,
 	type CallFactSettlementInput,
-	type CallFactStep,
 	type CallFactToolResultView,
 	type KilledShellFactInput,
 	type PreExecutionSettlement,
@@ -41,7 +40,7 @@ import { statSync } from "./judged-files.js";
 import { checkOutputReader, gitRunsConfiguredHelpers } from "./run-effects.js";
 import { shellWritesOnlyNamedTargets } from "./shell-command-verdict.js";
 
-export interface CallFactProducerOptions {
+interface CallFactProducerOptions {
 	cwd: string | (() => string);
 	env?: NodeJS.ProcessEnv;
 	scratchRoots?: ReadonlyArray<string> | (() => ReadonlyArray<string>);
@@ -66,17 +65,6 @@ function pathStatFingerprint(target: string): string | null {
 	}
 }
 
-function dedupePaths(paths: ReadonlyArray<string>): string[] {
-	const out: string[] = [];
-	const seen = new Set<string>();
-	for (const entry of paths) {
-		if (seen.has(entry)) continue;
-		seen.add(entry);
-		out.push(entry);
-	}
-	return out;
-}
-
 function checkFactOf(reading: CallClassification, settled: boolean): CallFactCheck | undefined {
 	if (reading.verdict !== "check" || reading.identity === null || reading.name === null) return undefined;
 	return {
@@ -94,7 +82,7 @@ function commandOutcomeOf(
 	isCheck: boolean,
 ): { outcome: CallFactOutcome; echoed: number | null } {
 	const details = result?.details;
-	if (details?.lost === true) return { outcome: "none", echoed: null };
+	if (verdictOutcome === "blocked" || details?.lost === true) return { outcome: "none", echoed: null };
 	const judged = isRecord(details?.judgement) ? details.judgement : null;
 	const execution = judged?.execution;
 	// A stop landing while a timer fires sets both flags; `details.outcome` names the one the result reports.
@@ -104,6 +92,7 @@ function commandOutcomeOf(
 	if (details?.timedOut === true || details?.shellTimedOut === true) return { outcome: "timed_out", echoed: null };
 	if (details?.aborted === true || details?.shellAborted === true) return { outcome: "stopped", echoed: null };
 	if (details?.outputCapped === true) return { outcome: "capped", echoed: null };
+	if (details?.unresolved === true) return { outcome: "none", echoed: null };
 	const exitCode = details?.exitCode;
 	// SIGPIPE (141) returns kind="ok" for non-check pipes (`grep | head`), while a check never passes on nonzero exit.
 	const pipeClosedOk = !isCheck && result?.kind === "ok" && exitCode === 141;
@@ -126,15 +115,15 @@ function mergeChanges(list: ReadonlyArray<CallFactChanges>): CallFactChanges {
 			paths.push(...item.paths);
 		}
 	}
-	const unique = dedupePaths(paths);
+	const unique = [...new Set(paths)];
 	if (unknown) return unique.length > 0 ? { kind: "unknown", paths: unique } : { kind: "unknown" };
 	if (unique.length > 0) return { kind: "paths", paths: unique };
 	return { kind: "none" };
 }
 
-function chainFailureOutcome(steps: ReadonlyArray<CallFactStep>): CallFactOutcome {
+function chainFailureOutcome(steps: ReadonlyArray<CallFact>): CallFactOutcome {
 	for (let index = steps.length - 1; index >= 0; index -= 1) {
-		const outcome = steps[index]?.fact.outcome;
+		const outcome = steps[index]?.outcome;
 		if (outcome === "timed_out" || outcome === "stopped" || outcome === "capped" || outcome === "failed") return outcome;
 	}
 	return "failed";
@@ -166,6 +155,7 @@ function isWithheldCall(input: CallFactSettlementInput, reading: CallClassificat
 export function createCallFactProducer(options: CallFactProducerOptions): CallFactProducer {
 	let currentRevision = Math.max(0, Math.floor(options.initialRevision ?? 0));
 	const backgroundedShells = new Map<string, LaunchedShell>();
+	let collected = new WeakMap<CallFactToolResultView, CallFact>();
 	let cachedCwd: string | null = null;
 	let cachedGitHelpers: boolean | undefined;
 	let cachedOutputTarget: CheckOutputReader | undefined;
@@ -223,7 +213,8 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 	): { changes: CallFactChanges; check?: CallFactCheck } => {
 		const cwd = currentCwd();
 		const failed = outcome !== "passed";
-		const settleOutcome = outcome === "none" ? null : failed ? "error" : "ok";
+		// A post-execution flow block withholds the result, not any writes the body already made.
+		const settleOutcome = outcome === "none" && result !== undefined ? null : failed ? "error" : "ok";
 		const settlement = settleCheckCall(reading, failed, settleOutcome, startRevision === currentRevision);
 		let changes: CallFactChanges = { kind: "none" };
 		if (settlement.mutation) {
@@ -237,7 +228,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 					(target) => beforeStats.has(target) && pathStatFingerprint(target) === beforeStats.get(target),
 				);
 			if (!unchangedWrite && !failedNonOpaqueUnmoved) {
-				const paths = dedupePaths(reading.changedPaths);
+				const paths = [...new Set(reading.changedPaths)];
 				if (!reading.opaque) {
 					changes = paths.length > 0 ? { kind: "paths", paths } : { kind: "none" };
 				} else {
@@ -271,6 +262,14 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		cwdArg: string | undefined,
 		storedResult: CallFactToolResultView,
 	): CallFact => {
+		// Re-reading a stored result neither runs its check again nor changes the tree a second time.
+		const prior = collected.get(storedResult);
+		if (prior)
+			return {
+				...prior,
+				changes: { kind: "none" },
+				...(prior.check ? { check: { ...prior.check, settled: false } } : {}),
+			};
 		const launched = backgroundedShells.get(id);
 		backgroundedShells.delete(id);
 		const reading =
@@ -284,26 +283,22 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			storedResult.kind === "error" ? "error" : "ok",
 			reading?.verdict === "check",
 		);
-		if (reading === null) {
-			return {
-				v: CALL_FACT_VERSION,
-				delivery: "ran",
-				outcome,
-				...(launched?.toolCallId !== undefined ? { of: launched.toolCallId } : {}),
-				revision: startRevision,
-				changes: { kind: "none" },
-			};
-		}
-		const { changes, check } = settleExecutedReading(reading, outcome, echoed, startRevision, storedResult);
-		return {
+		const { changes, check } =
+			reading === null
+				? { changes: { kind: "none" } as const, check: undefined }
+				: settleExecutedReading(reading, outcome, echoed, startRevision, storedResult);
+		const fact: CallFact = {
 			v: CALL_FACT_VERSION,
 			delivery: "ran",
 			outcome,
 			...(launched?.toolCallId !== undefined ? { of: launched.toolCallId } : {}),
 			revision: startRevision,
+			revisionAfter: currentRevision,
 			changes,
-			...(check !== undefined ? { check } : {}),
+			...(check !== undefined ? { check: launched ? check : { ...check, settled: false } } : {}),
 		};
+		collected.set(storedResult, fact);
+		return fact;
 	};
 
 	const settleKilledShells = (killed: ReadonlyArray<KilledShellFactInput>, fallbackRevision: number): CallFact => {
@@ -367,6 +362,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				outcome: "none",
 				...(firstOf !== undefined ? { of: firstOf } : {}),
 				revision: earliestRevision,
+				revisionAfter: currentRevision,
 				changes,
 			};
 		}
@@ -379,6 +375,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			outcome,
 			...(firstOf !== undefined ? { of: firstOf } : {}),
 			revision: earliestRevision,
+			revisionAfter: currentRevision,
 			changes,
 		};
 	};
@@ -388,14 +385,14 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			return currentRevision;
 		},
 
-		start(toolCallId, tool, args) {
+		start(tool, args) {
 			let beforeStats: Map<string, string | null> | undefined;
 			if (NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0) {
 				const abs = path.resolve(currentCwd(), args.path);
 				beforeStats = new Map([[abs, pathStatFingerprint(abs)]]);
 			}
 			return {
-				...(toolCallId !== undefined ? { toolCallId } : {}),
+				args,
 				startRevision: currentRevision,
 				...(beforeStats !== undefined ? { beforeStats } : {}),
 			};
@@ -477,7 +474,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			}
 
 			// 6. Refused by safety policy, denied approval park, or structured tool refusal.
-			if (input.verdictOutcome === "blocked" || isRefusalToolResultError(input.result)) {
+			if ((input.verdictOutcome === "blocked" && !token) || isRefusalToolResultError(input.result)) {
 				settleCheckCall(reading, true, "blocked", startRevision === currentRevision);
 				const check = checkFactOf(reading, false);
 				return {
@@ -496,7 +493,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				details?.outcome === "abort" ||
 				details?.aborted === true ||
 				(isRecord(details?.judgement) && details.judgement.execution === "aborted");
-			const unresolvedNotStarted = (input.unresolved === true || details?.unresolved === true) && !aborted;
+			const unresolvedNotStarted = details?.unresolved === true && !aborted;
 			if (unresolvedNotStarted) {
 				settleCheckCall(reading, true, "blocked", startRevision === currentRevision);
 				const check = checkFactOf(reading, false);
@@ -522,9 +519,10 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			);
 			return {
 				v: CALL_FACT_VERSION,
-				delivery: "ran",
+				delivery: input.verdictOutcome === "blocked" ? "withheld" : "ran",
 				outcome,
 				revision: startRevision,
+				...(currentRevision !== startRevision ? { revisionAfter: currentRevision } : {}),
 				changes,
 				...(check !== undefined ? { check } : {}),
 			};
@@ -551,7 +549,8 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				delivery: "ran",
 				outcome: failed ? chainFailureOutcome(steps) : "passed",
 				revision: startRevision,
-				changes: mergeChanges(steps.map((step) => step.fact.changes)),
+				revisionAfter: currentRevision,
+				changes: mergeChanges(steps.map((step) => step.changes)),
 				steps: [...steps],
 			};
 		},
@@ -559,6 +558,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		reset(initialRevision = 0) {
 			currentRevision = Math.max(0, Math.floor(initialRevision));
 			backgroundedShells.clear();
+			collected = new WeakMap();
 			cachedGitHelpers = undefined;
 			cachedOutputTarget = undefined;
 			cachedDeclared = undefined;

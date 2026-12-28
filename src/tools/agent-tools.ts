@@ -24,7 +24,6 @@ import type { TSchema } from "typebox";
 import {
 	type CallFact,
 	type CallFactProducer,
-	type CallFactStartToken,
 	citeCallFact,
 	delegatedCallFactOf,
 	isMixedMediaWithheld,
@@ -41,7 +40,7 @@ import { telemetryHub } from "../core/telemetry/hub.js";
 import { DECLARED_CHECK_KINDS } from "../core/telemetry/session-vocabulary.js";
 import type { ToolSettled } from "../core/telemetry/tool-schemas.js";
 import type { ToolName } from "../core/tool-names.js";
-import { isMcpToolName, ToolNames } from "../core/tool-names.js";
+import { isBuiltinToolName, isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { surfaceSpecPlacement, withGatewayForCapabilities } from "../core/tool-surface.js";
 import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
 import { errorText, isRecord } from "../core/type-guards.js";
@@ -66,6 +65,7 @@ import { OBSERVATION_BUDGET_NOT_EXECUTED } from "./observation.js";
 import { applyToolProfile, type ToolProfileName } from "./profiles.js";
 import { prepareToolArgs } from "./registry/call-prep.js";
 import type { RegistryVerdict, ToolInvokeOptions, ToolRegistry } from "./registry/contract.js";
+import { callFactStarts } from "./registry/nested-calls.js";
 import {
 	isDispositionedToolResultError,
 	isRefusalToolResultError,
@@ -281,20 +281,21 @@ interface RunValidatedToolCallInput {
  */
 export function settleCallFactForVerdict(
 	producer: CallFactProducer | undefined,
-	token: CallFactStartToken | undefined,
-	tool: string,
+	tool: ToolName,
 	args: Record<string, unknown> | undefined,
 	verdict: RegistryVerdict | null,
 	options: Partial<ToolInvokeOptions> | undefined,
 ): CallFact | undefined {
 	if (producer === undefined) return undefined;
+	const token = verdict === null ? undefined : callFactStarts.get(verdict);
+	if (token) args = token.args;
 	if (verdict !== null) {
 		const delegated =
 			delegatedCallFactOf(verdict) ?? (verdict.kind === "ok" ? delegatedCallFactOf(verdict.result) : undefined);
 		if (delegated !== undefined) return delegated;
 	}
 	if (verdict === null) {
-		return producer.settle(token, {
+		return producer.settle(undefined, {
 			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
 			tool,
 			args,
@@ -319,20 +320,22 @@ export function settleCallFactForVerdict(
 		});
 	}
 	const { result } = verdict;
+	if (!verdict.executionStarted && result.kind === "error")
+		return producer.settlePreExecution(options?.toolCallId, tool, args, "not_started");
 	const collected = collectedShellRecord(result);
 	const running = runningShellRecord(result);
 	const killed = killedShellRecord(result);
 	const omittedImages = omittedImagesOf(result);
 	const preExecution = preExecutionSettlementOf(result);
 	const mixedMediaWithheld = isMixedMediaWithheld(result);
+	const builtin = isBuiltinToolName(tool);
 	return producer.settle(token, {
 		...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
 		tool,
 		args,
 		verdictOutcome: result.kind === "error" ? "error" : "ok",
-		result,
-		...(result.details?.unresolved === true ? { unresolved: true } : {}),
-		...(result.kind === "ok" && result.details?.notExecuted === OBSERVATION_BUDGET_NOT_EXECUTED
+		result: builtin ? result : { kind: result.kind },
+		...(builtin && result.kind === "ok" && result.details?.notExecuted === OBSERVATION_BUDGET_NOT_EXECUTED
 			? { notExecuted: OBSERVATION_BUDGET_NOT_EXECUTED }
 			: {}),
 		...(options?.supportsImages !== undefined ? { supportsImages: options.supportsImages } : {}),
@@ -445,25 +448,16 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 			toolSettledFacets(spec.name, args, result, extra?.skillActivation),
 		);
 	};
-	const factToken = invokeOpts.callFacts?.start(callId, spec.name, args);
 	const hasInvokeOpts = Object.keys(invokeOpts).length > 0;
-	let verdictPromise: ReturnType<typeof registry.invoke>;
+	let verdict: RegistryVerdict;
 	try {
-		verdictPromise = registry.invoke({ tool: spec.name, args }, hasInvokeOpts ? invokeOpts : undefined);
+		verdict = await registry.invoke({ tool: spec.name, args }, hasInvokeOpts ? invokeOpts : undefined);
 	} catch (err) {
-		const fact = settleCallFactForVerdict(invokeOpts.callFacts, factToken, spec.name, args, null, invokeOpts);
+		const fact = settleCallFactForVerdict(invokeOpts.callFacts, spec.name, args, null, invokeOpts);
 		finish("error", { ...withCallId, reason: errorText(err), ...(fact !== undefined ? { fact } : {}) });
 		throw err;
 	}
-	let verdict: Awaited<typeof verdictPromise>;
-	try {
-		verdict = await verdictPromise;
-	} catch (err) {
-		const fact = settleCallFactForVerdict(invokeOpts.callFacts, factToken, spec.name, args, null, invokeOpts);
-		finish("error", { ...withCallId, reason: errorText(err), ...(fact !== undefined ? { fact } : {}) });
-		throw err;
-	}
-	const fact = settleCallFactForVerdict(invokeOpts.callFacts, factToken, spec.name, args, verdict, invokeOpts);
+	const fact = settleCallFactForVerdict(invokeOpts.callFacts, spec.name, args, verdict, invokeOpts);
 	const withFact = fact !== undefined ? { fact } : {};
 	if (verdict.kind !== "ok") {
 		finish("blocked", {

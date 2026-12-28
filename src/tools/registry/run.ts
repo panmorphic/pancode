@@ -3,6 +3,7 @@
 
 import path from "node:path";
 import {
+	type CallFactStartToken,
 	delegatedCallFactOf,
 	markPreExecutionSettlement,
 	omittedImagesOf,
@@ -60,6 +61,7 @@ import {
 import type { ExecutionProvenance, RegistryDeps, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 import { applyToolResultEffects, firstBlockToolEffect, guardRuleIds } from "./hook-effects.js";
 import {
+	callFactStarts,
 	nestedBlockedVerdict,
 	nestedChainResults,
 	nestedExecutions,
@@ -432,6 +434,11 @@ export function createRegistryRun(reg: RegistryScope) {
 			}
 			if (snapshot.note !== null) beforeEffects = [...beforeEffects, snapshot.note];
 			let bodyResult: ToolResult | undefined;
+			let factStart: CallFactStartToken | undefined;
+			const withStart = (verdict: RegistryVerdict): RegistryVerdict => {
+				if (factStart) callFactStarts.set(verdict, factStart);
+				return verdict;
+			};
 			// What this result or the error of a body that threw will carry,
 			// decided from the path or tool name before the body runs, so a link
 			// swapped in afterwards cannot unlabel it and so the label exists
@@ -517,6 +524,7 @@ export function createRegistryRun(reg: RegistryScope) {
 					reg.recordRegistryDisposition(call, verdict.decision, "blocked", { reasonCode: "host_effect_not_admitted" });
 					return verdict;
 				}
+				factStart = options?.callFacts?.start(spec.name, preparedArgs);
 				bodyStartedAt = performance.now();
 				execution = { executionStarted: true };
 				notifyBodyStart(options);
@@ -562,7 +570,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				if (resultWithheld !== null) {
 					// Nothing of the result reaches the model, so the turn pool pays for none of it (C-17).
 					settleObservationCharge(result, 0);
-					return resultWithheld;
+					return withStart(resultWithheld);
 				}
 				// A refusal settles only after its label is absorbed: an MCP server's
 				// refusal quotes the server's own text, which the source rule labels
@@ -612,7 +620,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				} else {
 					settleObservationCharge(finalResult);
 				}
-				return { kind: "ok", result: finalResult, decision, ...execution };
+				return withStart({ kind: "ok", result: finalResult, decision, ...execution });
 			} catch (err) {
 				// A held mixed-media reservation is released, not left pending, when shaping or a hook throws (#66).
 				if (bodyResult !== undefined) settleObservationCharge(bodyResult, 0);
@@ -620,7 +628,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				// A body that threw may have read the source before failing, so
 				// its message carries the same label as a result would.
 				const errorWithheld = withheld(ruleRestrictions, "error");
-				if (errorWithheld !== null) return errorWithheld;
+				if (errorWithheld !== null) return withStart(errorWithheld);
 				const result: ToolResult = withFlowRestrictions({ kind: "error", message }, ruleRestrictions);
 				const errorSizing = resolveResultSizing(spec, options);
 				const after = afterEffects(result, toolResultDigestFor(spec, result, resultDisposition, options, errorSizing));
@@ -640,12 +648,12 @@ export function createRegistryRun(reg: RegistryScope) {
 						? withApprovalNote(shapedError, approvalNoteInput)
 						: shapedError;
 				const finalError = errorSizing.strictFit ? recordResolvedResultSizing(notedError, errorSizing) : notedError;
-				return {
+				return withStart({
 					kind: "ok",
 					result: finalError,
 					decision,
 					...execution,
-				};
+				});
 			}
 		} finally {
 			// A call handed to the ask route keeps its prepared arguments: its refusal or its approved run releases them.

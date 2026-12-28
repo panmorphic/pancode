@@ -13,7 +13,7 @@ import { telemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { createCallFactProducer } from "../../domains/safety/index.js";
+import { createCallFactProducer } from "../../domains/safety/call-fact-producer.js";
 import { createRunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
 import type { AgentEvent } from "../types.js";
 import {

@@ -10,7 +10,7 @@
 
 import { nextRevisionFromCallFacts } from "../core/call-fact.js";
 import type { CallSettled } from "../core/telemetry/schemas.js";
-import { createCallFactProducer } from "../domains/safety/index.js";
+import { createCallFactProducer } from "../domains/safety/call-fact-producer.js";
 import { createCacheBaselineTracker } from "../domains/telemetry/cache-physics.js";
 import { cleanupEngineSessionResources } from "../engine/ai.js";
 import type { ToolTelemetry } from "../tools/agent-tools.js";

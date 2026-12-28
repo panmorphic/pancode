@@ -82,7 +82,7 @@ function readOnlyRefusesGateway(ctx: GatewayToolContext, name: string, args: Rec
  */
 async function invokeGatewayInner(
 	ctx: GatewayToolContext,
-	name: string,
+	name: ToolName,
 	args: Record<string, unknown>,
 	options: ToolInvokeOptions,
 ): ReturnType<ToolRegistry["invoke"]> {
@@ -96,10 +96,9 @@ async function invokeGatewayInner(
 			options.onParked?.(ms);
 		},
 	};
-	const factToken = inner.callFacts?.start(inner.toolCallId, name, args);
 	const settle = (verdict: Awaited<ReturnType<ToolRegistry["invoke"]>> | null): void => {
 		if (verdict?.kind === "not_visible") return;
-		const fact = settleCallFactForVerdict(inner.callFacts, factToken, name, args, verdict, inner);
+		const fact = settleCallFactForVerdict(inner.callFacts, name, args, verdict, inner);
 		if (verdict !== null && fact !== undefined) recordDelegatedCallFact(verdict, fact);
 		const durationMs = Math.max(0, Math.round(performance.now() - started - parkedMs));
 		withToolTelemetryContext(inner, () =>

@@ -127,7 +127,6 @@ function enrichToolExecutionEnd(
 	notRun: boolean,
 	protocolRetry: boolean,
 	admission: SettledToolOutcome | undefined,
-	fact: CallFact | undefined,
 ): Extract<AgentEvent, { type: "tool_execution_end" }> {
 	return {
 		...event,
@@ -135,7 +134,6 @@ function enrichToolExecutionEnd(
 		resultSummary: toolResultSummary(event.result),
 		...(notRun ? { notRun: "output_limit" } : {}),
 		...(protocolRetry ? { protocolRetry: true } : {}),
-		...(fact !== undefined ? { fact } : {}),
 		...(admission === undefined
 			? {}
 			: {
@@ -277,6 +275,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 		const eventClock = performance.now();
 		scope.lastActivityAt = eventClock;
 		let enrichedEvent = event;
+		let fact: CallFact | undefined;
 		if (event.type === "message_end" && event.message.role === "assistant") {
 			scope.requiredToolReminder = middlewareToolChoice.completeRound(event.message);
 			const cutOff = outputLimitCutOffToolCallIds(event.message);
@@ -317,7 +316,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			scope.rt.startedCallLabels.delete(event.toolCallId);
 			const startedArgs = scope.rt.startedCallArgs.get(event.toolCallId);
 			scope.rt.startedCallArgs.delete(event.toolCallId);
-			const fact = admission?.fact ?? settlePreExecutionToolCall(scope, event, startedArgs, notRun, admission);
+			fact = admission?.fact ?? settlePreExecutionToolCall(scope, event, startedArgs, notRun, admission);
 			if (callLabel !== undefined && !notRun && !event.isError) state.turnCallsDone.push(callLabel);
 			if (
 				(!event.isError && isCollectedBatchResult(event.toolName, event.result)) ||
@@ -333,7 +332,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			// seconds of reading rendered it as a 31-second command.
 			const engineSpan = startedAt === undefined ? undefined : Math.round(Math.max(0, eventClock - startedAt));
 			const durationMs = admission?.durationMs ?? engineSpan;
-			enrichedEvent = enrichToolExecutionEnd(event, durationMs, notRun, protocolRetry, admission, fact);
+			enrichedEvent = enrichToolExecutionEnd(event, durationMs, notRun, protocolRetry, admission);
 		} else if (event.type === "agent_end") {
 			// The engine's failure path (an abort or a thrown provider error)
 			// replaces the run's message window with one synthetic zero-usage
@@ -513,7 +512,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 		try {
 			// Recorded first, so the transcript keeps the ledger's tree of the result. A failed write still shows the call.
 			if (enrichedEvent.type === "tool_execution_end")
-				publicEvent = { ...enrichedEvent, ...persistence.appendToolResultTurn(enrichedEvent) };
+				publicEvent = { ...enrichedEvent, ...persistence.appendToolResultTurn(enrichedEvent, fact) };
 		} finally {
 			if (publicEvent) deps.emit(publicEvent);
 		}

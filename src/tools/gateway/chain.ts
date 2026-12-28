@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type CallFactStep, delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
+import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
 import {
 	carriesToolResultNote,
 	recordedToolResultNotes,
@@ -510,30 +510,19 @@ export async function runGatewayChain(
 				};
 		if (options?.callFacts !== undefined) {
 			const callFacts = options.callFacts;
-			const stepFacts: CallFactStep[] = steps.map((step) => {
+			const stepFacts = steps.map((step) => {
 				const stepCallId = options.toolCallId !== undefined ? `${options.toolCallId}:${step.id}` : undefined;
 				const result = results.get(step.id);
-				if (bindingErrors.has(step.id) || result === undefined) {
-					return {
-						id: step.id,
+				if (bindingErrors.has(step.id) || result === undefined)
+					return callFacts.settlePreExecution(stepCallId, step.capability, step.args, "not_started");
+				return (
+					delegatedCallFactOf(result) ??
+					callFacts.settle(undefined, {
 						tool: step.capability,
-						fact: callFacts.settlePreExecution(stepCallId, step.capability, step.args, "not_started"),
-					};
-				}
-				const existing = delegatedCallFactOf(result);
-				return {
-					id: step.id,
-					tool: step.capability,
-					fact:
-						existing ??
-						callFacts.settle(undefined, {
-							...(stepCallId !== undefined ? { toolCallId: stepCallId } : {}),
-							tool: step.capability,
-							args: executedArgs.get(step.id) ?? step.args,
-							verdictOutcome: result.kind === "error" ? "error" : "ok",
-							result,
-						}),
-				};
+						args: executedArgs.get(step.id),
+						verdictOutcome: result.kind,
+					})
+				);
 			});
 			recordDelegatedCallFact(chainResult, callFacts.settleChain(startRevision, stepFacts, failed));
 		}
