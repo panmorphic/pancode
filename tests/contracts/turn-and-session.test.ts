@@ -380,7 +380,7 @@ describe("turn-outcome-settlement", () => {
 					await emit({ type: "agent_start" });
 					await emit({ type: "turn_start" });
 					if (source === "monitor" || source === "pending") {
-						const args = { op: "call", capability: "monitor", args: { mode: "collect", batch_id: "fixture" } };
+						const args = { op: "call", capability: "monitor", args: { action: "collect", target: "fixture" } };
 						await emit({ type: "tool_execution_start", toolName: "gateway", toolCallId: "collect", args });
 						await emit({
 							type: "tool_execution_end",

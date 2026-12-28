@@ -55,7 +55,7 @@ export interface DispatchedRunsSettlement {
 	/** Final attempts that ended without delivering (a retried attempt is not final). */
 	undelivered: ReadonlyArray<RunEnvelope>;
 	/**
-	 * Final attempts of assignments the dispatching session canceled through steer (ns:61). The caller asked for the
+	 * Final attempts of assignments the dispatching session canceled through monitor (ns:61). The caller asked for the
 	 * cancel, so they read canceled and do not fail the run. A cancel during a scheduled retry finds the last attempt
 	 * already sealed failed; its entry here still reads canceled and names that attempt's ending in its detail.
 	 */
@@ -75,7 +75,7 @@ function asSteerCanceled(run: RunEnvelope): RunEnvelope {
 		...run,
 		outcome: "canceled",
 		outcomeCode: null,
-		outcomeDetail: `canceled through steer by the dispatching session before its retry; the last attempt ended ${ended}`,
+		outcomeDetail: `canceled through monitor by the dispatching session before its retry; the last attempt ended ${ended}`,
 	};
 }
 
@@ -205,7 +205,7 @@ export async function settleDispatchedRuns(
 			run.outcome !== null &&
 			UNDELIVERED_OUTCOMES.has(run.outcome),
 	);
-	// The dispatch domain's typed marker, never the outcome text: only a cancel the steer tool issued leaves the list.
+	// The dispatch domain's typed marker, never the outcome text: only a cancel the monitor tool issued leaves the list.
 	const steerCanceled = failed.filter((run) => dispatch.canceledBySteer?.(run.id) === true);
 	const undeliveredCandidates = failed.filter((run) => !steerCanceled.includes(run));
 	const superseded = options.supersede === true ? undeliveredCandidates.filter((run) => supersededBy(run, runs)) : [];

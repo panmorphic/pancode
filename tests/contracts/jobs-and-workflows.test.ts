@@ -1231,7 +1231,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 			status: (id) => hostY.get(id, owner),
 			subscribe: () => () => {},
 		});
-		const st = await mon.run({ job_id: createdY.id });
+		const st = await mon.run({ target: createdY.id });
 		ok(st.kind === "ok" && st.output.includes('allow=["mcp_zulipchat-grc__poll_agent_events"'));
 		for (let i = 0; i < 2; i++) {
 			clock += 1000;

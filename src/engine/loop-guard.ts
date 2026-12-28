@@ -477,7 +477,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				// A successful collect that observed fewer pending runs restarts only
 				// this collect call; other tools retain their normal repeat keys.
 				const collectEpoch =
-					input.toolName === ToolNames.Monitor && input.toolArgs?.mode === "collect"
+					input.toolName === ToolNames.Monitor && input.toolArgs?.action === "collect"
 						? evidence.collectEpoch(turnKey, input.toolArgs)
 						: null;
 				const credit =

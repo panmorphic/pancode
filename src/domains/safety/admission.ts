@@ -18,8 +18,7 @@ import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../..
 import { resolveVerifyCall } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import { isTaskGateCall } from "../../tools/verify/task-gates.js";
-import type { ActionClass, ClassifierCall } from "./action-classifier.js";
-import { STEER_CANCEL_REASON } from "./action-classifier.js";
+import { type ActionClass, type ClassifierCall, CONTROL_CANCEL_REASON } from "./action-classifier.js";
 import { autonomyCallInputs } from "./autonomy-inputs.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
@@ -331,11 +330,8 @@ function withCwd(call: ClassifierCall, cwd: string | undefined): ClassifierCall 
 /**
  * What a read-only run admits: a read, a shell command or verify check that
  * runs where it can change no user file, a dispatch, whose workers inherit
- * the run's read-only constraint, or a steer cancel, which stops a worker and
- * writes nothing (the steer tool refuses a run this session did not dispatch).
- * For the main session the shell's place is
- * the read-only sandbox its admission chose; for a worker, the OS sandbox its
- * spawn confines writes with, which every verify check's command runs under.
+ * the run's read-only constraint, or a cancel control action (`monitor` /
+ * `graph`), which stops work and writes nothing.
  */
 function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerConfined: boolean): boolean {
 	// Only listing surfaces is read-only; opening a peer Panos or mutating tabs escapes a read-only run.
@@ -346,9 +342,9 @@ function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerCo
 	if (actionClass === "git_destructive") return false;
 	if (call.tool === ToolNames.Dispatch && actionClass === "dispatch") return true;
 	if (
-		call.tool === ToolNames.Steer &&
+		(call.tool === ToolNames.Monitor || call.tool === ToolNames.Graph) &&
 		actionClass === "dispatch" &&
-		decision.classification.reasons.includes(STEER_CANCEL_REASON)
+		decision.classification.reasons.includes(CONTROL_CANCEL_REASON)
 	) {
 		return true;
 	}
@@ -589,14 +585,18 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	}
 	// Moving window actions behind the gateway must not lift a task or skill denial of terminal.
 	const arranging = call.tool === ToolNames.Arrange;
-	if (
-		!turnAllowsTool(constraints.turnConstraints, call.tool) ||
-		(arranging && toolLimitListMatches(constraints.turnConstraints?.deniedTools ?? [], ToolNames.Terminal)) ||
+	const monitored = input.capability?.tool === ToolNames.Monitor ? input.effects[0]?.tool : undefined;
+	const outsideScope = (tool: string) =>
+		!turnAllowsTool(constraints.turnConstraints, tool) ||
 		(constraints.allowedTools !== undefined &&
 			!turnAllowsTool(
 				{ allowedTools: [...constraints.allowedTools] as NonNullable<TurnConstraints["allowedTools"]> },
-				call.tool,
-			))
+				tool,
+			));
+	if (
+		outsideScope(call.tool) ||
+		(arranging && toolLimitListMatches(constraints.turnConstraints?.deniedTools ?? [], ToolNames.Terminal)) ||
+		(monitored !== undefined && outsideScope(monitored))
 	) {
 		return deny("tool_scope", `${call.tool} is outside this task's admitted tool scope.`, decision);
 	}
@@ -609,7 +609,8 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	}
 	const surfaceViolation =
 		evaluateSkillToolSurface(constraints.pendingSkillPolicy, call.tool) ??
-		(arranging ? evaluateSkillToolSurface(constraints.pendingSkillPolicy, ToolNames.Terminal) : null);
+		(arranging ? evaluateSkillToolSurface(constraints.pendingSkillPolicy, ToolNames.Terminal) : null) ??
+		(monitored ? evaluateSkillToolSurface(constraints.pendingSkillPolicy, monitored) : null);
 	if (surfaceViolation) {
 		return deny("skill_surface", `${call.tool} blocked: outside active skill tool surface`, decision, {
 			skillViolation: surfaceViolation,

@@ -669,7 +669,7 @@ export async function runDetached(input: DispatchPlanLaunchInput, onStarted?: ()
 }
 
 const detachedNextStep = (batchId: string): string =>
-	`Runs continue in the background, and PanCode names the batch at your next tool call once it finishes: keep working, do not poll. monitor(mode="collect", batch_id="${batchId}") returns the results and waits if you have nothing else to do; steer(action="guide" or "cancel", run_id=<id>) redirects a run.`;
+	`Runs continue in the background, and PanCode names the batch at your next tool call once it finishes: keep working, do not poll. monitor(action="collect", target="${batchId}") returns the results and waits if you have nothing else to do; monitor(action="guide" or "cancel", target=<id>) redirects a run.`;
 
 // Runs with unconfined write roots lose bash/verify; tell the caller up front (CLI-H2).
 const CHECKS_WITHHELD_DETACHED =
@@ -730,7 +730,7 @@ export async function backgroundedDispatchResult(
 	const { batchId, live, collective, yielded, operatorMailPending, settled } = converted;
 	const liveIds = live.map((run) => run.assignmentId);
 	if (!deps.dispatch.detached) {
-		const msg = `dispatch: the operator moved this call to the background, but detached batch records are unavailable in this context; ${liveIds.join(", ")} keep running and can only be reached with monitor(mode="wait", run_id=<id>)`;
+		const msg = `dispatch: the operator moved this call to the background, but detached batch records are unavailable in this context; ${liveIds.join(", ")} keep running and can only be reached with monitor(action="wait", target=<id>)`;
 		return { kind: "error", message: msg, details: { mode: "detached", assignmentIds: liveIds } };
 	}
 	const failed = await registerBatchRecord(deps, batchId, live, sessionId, collective);
@@ -748,7 +748,7 @@ export async function backgroundedDispatchResult(
 		...(yielded.length ? ["", ...yielded.flatMap(grantRequestLines)] : []),
 		...(settled.length
 			? [
-					`${settled.length} earlier ${mode} step(s) had already finished: ${settled.map((r) => r.receipt.runId).join(", ")}. Read them with monitor(mode="record", run_id=<id>).`,
+					`${settled.length} earlier ${mode} step(s) had already finished: ${settled.map((r) => r.receipt.runId).join(", ")}. Read them with monitor(action="record", target=<id>).`,
 				]
 			: []),
 		"",

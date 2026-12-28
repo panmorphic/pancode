@@ -1027,7 +1027,7 @@ describe("dispatch session ownership across sessions", () => {
 				strictEqual(receipt.sessionId, "session-a");
 				strictEqual(a.contract.getRun(runId)?.sessionId, "session-a");
 				deepStrictEqual(a.contract.owner?.(), { sessionId: "session-a", cwd: process.cwd() });
-				const read = okResult(await a.call(ToolNames.Monitor, { mode: "record", run_id: runId }));
+				const read = okResult(await a.call(ToolNames.Monitor, { action: "record", target: runId }));
 				strictEqual((read.details?.runIntegrity as { state: string }).state, "verified", "the stamp is inside the seal");
 			} finally {
 				await a.stop();
@@ -1051,12 +1051,12 @@ describe("dispatch session ownership across sessions", () => {
 				);
 
 				match(
-					errorMessage(await b.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-a" })),
+					errorMessage(await b.call(ToolNames.Monitor, { action: "collect", target: "batch-a" })),
 					/batch 'batch-a' belongs to another session/,
 				);
 				strictEqual(getDetachedBatch("batch-a")?.collectedAt, null, "a refused collect leaves the batch open");
 
-				const collected = okResult(await a.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-a" }));
+				const collected = okResult(await a.call(ToolNames.Monitor, { action: "collect", target: "batch-a" }));
 				strictEqual(collected.details?.collected, true);
 			} finally {
 				await b.stop();
@@ -1077,7 +1077,7 @@ describe("dispatch session ownership across sessions", () => {
 			const stranger = await openSession(scratch, "session-x", process.cwd());
 			try {
 				match(
-					errorMessage(await fork.call(ToolNames.Steer, { run_id: handle.runId, action: "cancel" })),
+					errorMessage(await fork.call(ToolNames.Monitor, { target: handle.runId, action: "cancel" })),
 					/belongs to session session-p, which this session was forked from;/,
 				);
 				strictEqual(parent.workers[0]?.aborts(), 0, "the fork never touched the parent's live worker");
@@ -1090,12 +1090,12 @@ describe("dispatch session ownership across sessions", () => {
 				);
 				deepStrictEqual(openDetachedBatchViews(stranger.contract), [], "a non-ancestor is never nudged");
 				match(
-					errorMessage(await stranger.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-p" })),
+					errorMessage(await stranger.call(ToolNames.Monitor, { action: "collect", target: "batch-p" })),
 					/batch 'batch-p' belongs to another session/,
 				);
 
 				strictEqual(
-					okResult(await fork.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-p" })).details?.collected,
+					okResult(await fork.call(ToolNames.Monitor, { action: "collect", target: "batch-p" })).details?.collected,
 					true,
 				);
 				deepStrictEqual(openDetachedBatchViews(parent.contract), [], "the first collect silences every nudge");
@@ -1118,11 +1118,11 @@ describe("dispatch session ownership across sessions", () => {
 				await notice.acknowledge?.();
 				strictEqual((await turn()).block, null, "the parent is told once after committing the notice");
 				match(
-					okResult(await parent.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-p" })).output,
+					okResult(await parent.call(ToolNames.Monitor, { action: "collect", target: "batch-p" })).output,
 					/batch batch-p \(already collected by session session-f\)/,
 				);
 				match(
-					errorMessage(await fork.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-p" })),
+					errorMessage(await fork.call(ToolNames.Monitor, { action: "collect", target: "batch-p" })),
 					/batch 'batch-p' was already collected/,
 				);
 			} finally {
@@ -1255,8 +1255,8 @@ describe("dispatch session ownership across sessions", () => {
 				// Answering the adopted brokered ask is the ask's, not steering the run (live wave 32): the fork's agent
 				// approves through steer, and below yolo that puts the card in front of the fork's operator.
 				const grantId = contract.grants?.list({ sessionId: "session-f", pendingOnly: true })[0]?.requestId ?? "";
-				const approving = callAs(contract, "session-f", ToolNames.Steer, {
-					run_id: brokered.runId,
+				const approving = callAs(contract, "session-f", ToolNames.Monitor, {
+					target: brokered.runId,
 					action: "approve",
 					request_id: grantId,
 				});
@@ -1267,13 +1267,13 @@ describe("dispatch session ownership across sessions", () => {
 				match(okResult(await approving).output, new RegExp(`^the operator approved request ${grantId}`));
 				match(
 					errorMessage(
-						await callAs(contract, "session-f", ToolNames.Steer, { run_id: brokered.runId, action: "guide", message: "x" }),
+						await callAs(contract, "session-f", ToolNames.Monitor, { target: brokered.runId, action: "guide", message: "x" }),
 					),
 					/belongs to session session-p, which this session was forked from;/,
 					"answering the ask does not let the fork steer the run",
 				);
 				match(
-					errorMessage(await callAs(contract, "session-f", ToolNames.Steer, { run_id: handle.runId, action: "cancel" })),
+					errorMessage(await callAs(contract, "session-f", ToolNames.Monitor, { target: handle.runId, action: "cancel" })),
 					/belongs to session session-p, which this session was forked from;/,
 					"adopting the ask does not adopt the run",
 				);
@@ -1304,7 +1304,7 @@ describe("dispatch session ownership across sessions", () => {
 			try {
 				parent.workers[0]?.finish();
 				await handle.finalPromise;
-				okResult(await fork.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-g" }));
+				okResult(await fork.call(ToolNames.Monitor, { action: "collect", target: "batch-g" }));
 			} finally {
 				await fork.stop();
 				await parent.stop();
@@ -1324,7 +1324,7 @@ describe("dispatch session ownership across sessions", () => {
 			try {
 				parent.workers[0]?.finishRefused(ToolNames.Read);
 				await handle.finalPromise;
-				okResult(await fork.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-r" }));
+				okResult(await fork.call(ToolNames.Monitor, { action: "collect", target: "batch-r" }));
 				const parentTurns = createTurnControlRunner({
 					dispatch: parent.contract,
 					getTurnConstraints: () => undefined,
@@ -1347,20 +1347,20 @@ describe("dispatch session ownership across sessions", () => {
 			const { a, runId } = await finishedRunInA(scratch, projectA);
 			const b = await openSession(scratch, "session-b", process.cwd());
 			try {
-				const listed = okResult(await b.call(ToolNames.Monitor, { mode: "list" }));
+				const listed = okResult(await b.call(ToolNames.Monitor, { action: "list" }));
 				strictEqual(listed.output, "No dispatched runs recorded for this session.");
-				const own = okResult(await a.call(ToolNames.Monitor, { mode: "list" }));
+				const own = okResult(await a.call(ToolNames.Monitor, { action: "list" }));
 				deepStrictEqual(own.details?.runs, [{ runId, agentId: "scout", state: "succeeded" }]);
 
-				for (const mode of ["status", "record", "tools", "peek", "wait"]) {
+				for (const action of ["status", "record", "tools", "peek", "wait"]) {
 					match(
-						errorMessage(await b.call(ToolNames.Monitor, { mode, run_id: runId, timeout_ms: 5 })),
+						errorMessage(await b.call(ToolNames.Monitor, { action, target: runId, timeout_ms: 5 })),
 						new RegExp(`run '${runId}' belongs to another project`),
-						mode,
+						action,
 					);
 				}
 				match(
-					errorMessage(await b.call(ToolNames.Monitor, { mode: "collect", run_ids: [runId] })),
+					errorMessage(await b.call(ToolNames.Monitor, { action: "collect", target: [runId] })),
 					new RegExp(`run '${runId}' belongs to another session`),
 				);
 			} finally {
@@ -1373,14 +1373,14 @@ describe("dispatch session ownership across sessions", () => {
 			const { a, runId } = await finishedRunInA(scratch, process.cwd());
 			const sibling = await openSession(scratch, "session-sibling", process.cwd());
 			try {
-				okResult(await sibling.call(ToolNames.Monitor, { mode: "status", run_id: runId }));
-				okResult(await sibling.call(ToolNames.Monitor, { mode: "record", run_id: runId }));
+				okResult(await sibling.call(ToolNames.Monitor, { action: "status", target: runId }));
+				okResult(await sibling.call(ToolNames.Monitor, { action: "record", target: runId }));
 				strictEqual(
-					okResult(await sibling.call(ToolNames.Monitor, { mode: "list" })).output,
+					okResult(await sibling.call(ToolNames.Monitor, { action: "list" })).output,
 					"No dispatched runs recorded for this session.",
 				);
 				match(
-					errorMessage(await sibling.call(ToolNames.Monitor, { mode: "collect", run_ids: [runId] })),
+					errorMessage(await sibling.call(ToolNames.Monitor, { action: "collect", target: [runId] })),
 					/belongs to another session/,
 				);
 			} finally {
@@ -1395,15 +1395,15 @@ describe("dispatch session ownership across sessions", () => {
 			const b = await openSession(scratch, "session-b", process.cwd());
 			try {
 				match(
-					errorMessage(await b.call(ToolNames.Steer, { run_id: handle.runId, action: "cancel" })),
+					errorMessage(await b.call(ToolNames.Monitor, { target: handle.runId, action: "cancel" })),
 					/belongs to session session-a;/,
 				);
 				match(
-					errorMessage(await b.call(ToolNames.Steer, { run_id: handle.runId, action: "guide", message: "stop" })),
+					errorMessage(await b.call(ToolNames.Monitor, { target: handle.runId, action: "guide", message: "stop" })),
 					/belongs to session session-a;/,
 				);
 				strictEqual(a.workers[0]?.aborts(), 0, "A's worker was never touched");
-				okResult(await a.call(ToolNames.Steer, { run_id: handle.runId, action: "cancel" }));
+				okResult(await a.call(ToolNames.Monitor, { target: handle.runId, action: "cancel" }));
 				strictEqual(a.workers[0]?.aborts(), 1);
 				await handle.finalPromise;
 			} finally {
@@ -1933,7 +1933,7 @@ describe("detached batch wake", () => {
 		assert.equal(h.submits.length, 1, "the request wakes the session once");
 		const text = h.submits[0]?.text ?? "";
 		assert.match(text, /widen write roots to docs\/guide/);
-		assert.match(text, /steer\(run_id="r1-attempt", action="approve" or "deny", request_id="req-w1"\)/);
+		assert.match(text, /monitor\(action="approve" or "deny", target="r1-attempt", request_id="req-w1"\)/);
 		assert.match(text, /continues this assignment as a new attempt with the wider write roots/);
 	});
 });

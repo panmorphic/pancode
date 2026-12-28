@@ -409,7 +409,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 			stderrMessage = failureMessage;
 		}
 		// The delegation failed after its workers ran. An earlier cause keeps the exit; this line still says where their
-		// work is and how to land it. A run canceled through steer never explains the failure: steer runs between the main
+		// work is and how to land it. A run canceled through monitor never explains the failure: it runs between the main
 		// agent's calls, so it reaches a detached run and not one a failed call waited for.
 		const workerFailure =
 			settlement.undelivered.length > 0
@@ -449,10 +449,10 @@ export function resolveHeadlessTerminalVerdict(params: {
 			answerMessage = structuredVerdict.json;
 		}
 		if (terminal.exitCode === 0 && !runStats.changeAsked) appendStderr(blockedCallsNotice(runStats));
-		// ns:61: a worker the run canceled through steer did not fail it, but stderr still names it.
+		// ns:61: a worker the run canceled through monitor did not fail it, but stderr still names it.
 		if (settlement.canceled.length > 0) {
 			appendStderr(
-				`pancode run: ${settlement.canceled.length} dispatched worker(s) canceled through steer: ${describeRuns(settlement.canceled)}`,
+				`pancode run: ${settlement.canceled.length} dispatched worker(s) canceled through monitor: ${describeRuns(settlement.canceled)}`,
 			);
 		}
 	}

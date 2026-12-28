@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { builtinActionPolicy } from "../../core/builtin-tools.js";
 import { gitCallIdentity } from "../../core/git-inspect.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
 import { isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
@@ -83,7 +84,11 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		`${turnKey}|${hashToolCall(ToolNames.Monitor, args ?? {})}`;
 
 	const observedCollectPendingCount = (input: MiddlewareHookInput): number | null => {
-		if (input.toolName !== ToolNames.Monitor || input.toolArgs?.mode !== "collect" || input.metadata?.resultKind !== "ok")
+		if (
+			input.toolName !== ToolNames.Monitor ||
+			input.toolArgs?.action !== "collect" ||
+			input.metadata?.resultKind !== "ok"
+		)
 			return null;
 		const details = input.toolResultDetails;
 		const runCount = details?.runCount;
@@ -128,8 +133,10 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		const lastResult = typeof outcome === "string" ? outcome : null;
 		const changed =
 			previous !== undefined && previous.lastResult !== null && lastResult !== null && previous.lastResult !== lastResult;
-		// Runs and peers change what a monitor or ledger read answers, so it never claims a repeated result (307).
-		const shared = tool === ToolNames.Monitor || (tool === ToolNames.Ledger && input.toolArgs?.action === "read");
+		// Runs and peers change what a monitor read or ledger read answers, so it never claims a repeated result (307).
+		const shared =
+			(tool === ToolNames.Monitor && builtinActionPolicy(tool, input.toolArgs)?.actionClass === "read") ||
+			(tool === ToolNames.Ledger && input.toolArgs?.action === "read");
 		const repeatedResult = !shared && previous !== undefined && lastResult !== null && previous.lastResult === lastResult;
 		setBoundedEntry(
 			repeatCredit,
