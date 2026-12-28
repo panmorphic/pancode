@@ -22,7 +22,7 @@ import { parse } from "yaml";
 import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
 import { reviewExtensionEnvelope } from "../../src/domains/extensions/envelope-review.js";
-import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import {
 	type FetchPluginCommitOptions,
 	fetchPluginCommit,
@@ -75,10 +75,10 @@ export interface ChangedFile {
 
 export interface HubReviewDeps {
 	fetchPluginCommit: (source: HubRowSource, options?: FetchPluginCommitOptions) => PluginSource;
-	validateHubPack: (root: string) => HubPackValidationResult;
+	validateHubEntry: (root: string) => HubValidationResult;
 }
 
-const defaultDeps: HubReviewDeps = { fetchPluginCommit, validateHubPack };
+const defaultDeps: HubReviewDeps = { fetchPluginCommit, validateHubEntry };
 
 /** The commands or endpoints declared by a pack's `mcp.json`, one entry per server. */
 function serverLaunches(root: string): string[] {
@@ -318,7 +318,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 					expectedSha256: row.sha256 as string,
 					verifySigner: auth.signer,
 				});
-				const result = deps.validateHubPack(fetched.root);
+				const result = deps.validateHubEntry(fetched.root);
 				if (!result.valid || !result.manifest) {
 					const messages = [
 						...result.diagnostics.map((d) => d.message),

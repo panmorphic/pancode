@@ -158,8 +158,8 @@ function createCommandTool(extension: LoadableExtension, tool: ExtensionCommandT
 						message: `${name}: extension disabled, removed, replaced, or changed; restart after reviewing its installation`,
 					};
 				}
-				const { bundledPackBehindNotice } = await import("../domains/hub/hub-inventory.js");
-				const behind = bundledPackBehindNotice({
+				const { bundledPluginBehindNotice } = await import("../domains/hub/hub-inventory.js");
+				const behind = bundledPluginBehindNotice({
 					kind: "extension",
 					name: current.id,
 					version: current.version,

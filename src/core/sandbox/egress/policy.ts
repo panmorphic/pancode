@@ -46,19 +46,19 @@ export function egressPresetForOrigin(origin: EgressOrigin): EgressPresetName | 
 	return null;
 }
 
-export type EgressPresetPacks = Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
-type EgressPresetPacksProvider = (cwd: string) => EgressPresetPacks | undefined;
+export type EgressPresetPlugins = Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
+type EgressPresetPluginsProvider = (cwd: string) => EgressPresetPlugins | undefined;
 
-let presetPacksProvider: EgressPresetPacksProvider | undefined;
+let presetPluginsProvider: EgressPresetPluginsProvider | undefined;
 
 /** Register the host reader of installed packs declaring each egress preset, keeping workers free of plugin imports. */
-export function provideEgressPresetPacks(provider: EgressPresetPacksProvider | undefined): void {
-	presetPacksProvider = provider;
+export function provideEgressPresetPlugins(provider: EgressPresetPluginsProvider | undefined): void {
+	presetPluginsProvider = provider;
 }
 
 /** Installed packs declaring each egress preset for `cwd`, when the host has registered a reader. */
-export function installedEgressPresetPacks(cwd: string): EgressPresetPacks | undefined {
-	return presetPacksProvider?.(cwd);
+export function installedEgressPresetPlugins(cwd: string): EgressPresetPlugins | undefined {
+	return presetPluginsProvider?.(cwd);
 }
 
 /**
@@ -69,7 +69,7 @@ export function installedEgressPresetPacks(cwd: string): EgressPresetPacks | und
 export function egressRefusalHint(
 	origins: readonly EgressOrigin[],
 	denyHint?: string,
-	presetPacks?: EgressPresetPacks,
+	presetPlugins?: EgressPresetPlugins,
 ): string {
 	const presets: EgressPresetName[] = [];
 	for (const origin of origins) {
@@ -79,7 +79,7 @@ export function egressRefusalHint(
 	const base = denyHint?.trim() ?? "";
 	if (presets.length === 0) return base;
 	const describePreset = (preset: EgressPresetName): string => {
-		const packs = presetPacks?.[preset];
+		const packs = presetPlugins?.[preset];
 		return packs !== undefined && packs.length > 0 ? `"${preset}" (declared by ${packs.join(", ")})` : `"${preset}"`;
 	};
 	const presetHint =

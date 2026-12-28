@@ -21,7 +21,7 @@ import { fsyncDirectory, retryRefusedSync, safeResourceWrite } from "../../core/
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { validateHubCatalog } from "../plugins/catalog.js";
-import type { HubPackEntry } from "../plugins/hub-types.js";
+import type { HubCatalogEntry } from "../plugins/hub-types.js";
 import { HUB_INDEX_MAX_BYTES } from "../plugins/index.js";
 import { HUB_PQ_ROOT_PUBLIC_KEYS, HUB_ROOT_PUBLIC_KEYS } from "./hub-keys.js";
 import {
@@ -620,7 +620,7 @@ export function remoteIndexRows(
 		rootKeys?: ReadonlyArray<string>;
 		pqRootKeys?: ReadonlyArray<string>;
 	},
-): { rows: HubPackEntry[]; status: RemoteIndexStatus; state?: HubTrustState } {
+): { rows: HubCatalogEntry[]; status: RemoteIndexStatus; state?: HubTrustState } {
 	if (
 		(options.url ?? configuredHubIndexUrl()) === "" ||
 		(options.rootKeys ?? HUB_ROOT_PUBLIC_KEYS).length === 0 ||
@@ -634,7 +634,7 @@ export function remoteIndexRows(
 	const now = (options.now ?? (() => new Date()))().getTime();
 	if (!(now < Date.parse(state.expires))) {
 		diagnostics.push(
-			`The hub remote index expired at ${state.expires}; run pancode hub refresh. Installed packs keep loading.`,
+			`The hub remote index expired at ${state.expires}; run pancode hub refresh. Installed plugins and extensions keep loading.`,
 		);
 		return { rows: [], status: "expired", state };
 	}

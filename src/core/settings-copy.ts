@@ -832,7 +832,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"safety.confine": {
 		label: "Confined integrations",
 		description:
-			"Host-launched integrations that run in PanCode's OS sandbox: mcp:<server id> (main-session MCP servers), extension:<extension id> (a pack's binaries and panes), hooks (project and extension command hooks), git (the typed git tool) and jobs (scheduled job commands). Any other runs on the host as before and is labelled unconfined in its result, doctor and approval card. A project may only add entries.",
+			"Host-launched integrations that run in PanCode's OS sandbox: mcp:<server id> (main-session MCP servers), extension:<extension id> (an extension's binaries and panes), hooks (project and extension command hooks), git (the typed git tool) and jobs (scheduled job commands). Any other runs on the host as before and is labelled unconfined in its result, doctor and approval card. A project may only add entries.",
 	},
 	"safety.homeReads.main": {
 		label: "Session shell home reads",

@@ -9,7 +9,7 @@ import {
 	type PancodeExtensionManifest,
 } from "@pancode/sdk/pack";
 import { sha256Hex } from "../../core/hash.js";
-import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
+import { hubRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
 import { verifiedCandidate } from "../../core/verified-tree.js";
@@ -387,7 +387,7 @@ function scanScope(
 		const revocation = revKey ? revoked.get(revKey) : undefined;
 		if (revocation) {
 			contentVerified = false;
-			diagnostics.push(errDiag(packRevokedMessage(id, revocation), rootPath));
+			diagnostics.push(errDiag(hubRevokedMessage(id, revocation), rootPath));
 		}
 		const valid =
 			(isExt ? em !== undefined && Boolean(extCand?.valid) : Boolean(plgCand?.valid) && pm?.name === id) &&

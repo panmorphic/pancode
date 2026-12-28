@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { enabledPluginResourceRoots } from "../plugins/index.js";
-import { resolvePackPathReference, resolvePackReferences } from "./pack-references.js";
+import { resolvePluginPathReference, resolvePluginReferences } from "./plugin-references.js";
 /**
  * Repo-owned playbooks (Symphony P5: work policy lives in the repo, versioned
  * and strictly validated). A playbook is what the fleet runs.
@@ -1029,14 +1029,14 @@ export function resolvePlaybookReferences(
 	// Authored text is resolved after schema parsing; paths cannot inject YAML keys.
 	return {
 		...playbook,
-		body: resolvePackReferences(playbook.body, context),
+		body: resolvePluginReferences(playbook.body, context),
 		steps: playbook.steps.map((step) => {
 			if (step.kind === "code" && step.args)
-				return { ...step, args: step.args.map((arg) => resolvePackPathReference(arg, context)) };
+				return { ...step, args: step.args.map((arg) => resolvePluginPathReference(arg, context)) };
 			if (step.kind === "loop" && step.check.kind === "code" && step.check.args)
 				return {
 					...step,
-					check: { ...step.check, args: step.check.args.map((arg) => resolvePackPathReference(arg, context)) },
+					check: { ...step.check, args: step.check.args.map((arg) => resolvePluginPathReference(arg, context)) },
 				};
 			return step;
 		}),

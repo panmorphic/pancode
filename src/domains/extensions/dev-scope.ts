@@ -6,8 +6,8 @@ import type { ExtensionCapabilityEnvelope, ExtensionDiagnostic } from "@pancode/
 import { capabilityEnvelope, envelopeDigest, envelopeGrowth } from "@pancode/sdk/pack";
 import { registerDevRoot, releaseDevRoots } from "../../core/dev-roots.js";
 import { sha256Hex } from "../../core/hash.js";
+import { recordHubActivity } from "../../core/hub-activity.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { recordPackActivity } from "../../core/pack-activity.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -452,7 +452,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 			const entry =
 				[...this.copies.values()].find((copy) => copy.record.entry.id === id)?.record.entry ??
 				listExtensionEntries(this.cwd(), { all: true }).find((entry) => entry.id === id);
-			if (entry) recordPackActivity({ kind, owner: extensionIdentity(entry), outcome: "operator" });
+			if (entry) recordHubActivity({ kind, owner: extensionIdentity(entry), outcome: "operator" });
 		} catch {
 			// Activity cannot change the operator's session-only consent or mute decision.
 		}

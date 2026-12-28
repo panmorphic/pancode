@@ -14,7 +14,7 @@ import { pancodeConfigPath } from "../../core/xdg.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { isSecretArgKey, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import { withFrontmatterCache } from "../agents/index.js";
-import { validateHubPack } from "../hub/hub-validation.js";
+import { validateHubEntry } from "../hub/hub-validation.js";
 import { loadPromptTemplates } from "../hub/prompts/loader.js";
 import { bareSkillIdentity, bareSkillManifest } from "../hub/skills/bare-skill.js";
 import { normalizedSkillHash } from "../hub/skills/content-hash.js";
@@ -30,7 +30,7 @@ import {
 	pluginBaseDir,
 	readPluginManifest,
 } from "../plugins/index.js";
-import type { ForeignPackFormat, InstalledPlugin, PluginExpectedCopy, PluginOrigin } from "../plugins/types.js";
+import type { ForeignPluginFormat, InstalledPlugin, PluginExpectedCopy, PluginOrigin } from "../plugins/types.js";
 import {
 	convertedResource,
 	detectForeignPlugin,
@@ -106,7 +106,7 @@ export interface PreparedAdoption {
 	note: string;
 	omitted: string[];
 	requirements: string[];
-	format?: ForeignPackFormat;
+	format?: ForeignPluginFormat;
 	outcomes?: ForeignResourceOutcome[];
 	unsupported?: string[];
 }
@@ -143,7 +143,7 @@ function preparePortablePackage(root: string): PreparedAdoption {
 	// The portable skills/ convention needs no PanCode component graph. Enumerate
 	// through the shared readers so implicit components and actual runtime names
 	// get the same checks as explicitly declared components.
-	const validation = withFrontmatterCache(() => validateHubPack(root), true);
+	const validation = withFrontmatterCache(() => validateHubEntry(root), true);
 	if (!validation.valid)
 		throw new Error(
 			`Not adoptable: invalid component content (${validation.validation.diagnostics

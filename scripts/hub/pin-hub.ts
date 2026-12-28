@@ -22,7 +22,7 @@ import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { safeResourceWrite } from "../../src/core/safe-resource-write.js";
 import { HUB_ENTRY_KINDS } from "../../src/core/views/hub-words.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
-import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import { type HubCatalogBaseline, validateHubCatalog } from "../../src/domains/plugins/catalog.js";
 import type { HubDomain, HubLineage, HubRequirementRef } from "../../src/domains/plugins/hub-types.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
@@ -330,7 +330,7 @@ for (const target of packages) {
 		);
 }
 
-// Collect skill names in a lightweight pass so validateHubPack runs once per pack.
+// Collect skill names in a lightweight pass so validateHubEntry runs once per pack.
 const knownSkills = new Set<string>();
 for (const { directory } of packages) {
 	for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
@@ -353,10 +353,10 @@ for (const { directory } of packages) {
 const validatedPackages: {
 	directory: string;
 	expectedKind: string;
-	result: ReturnType<typeof validateHubPack>;
+	result: ReturnType<typeof validateHubEntry>;
 }[] = [];
 // Warnings speak to whoever is pinning; the check runs inside every lint and stays quiet.
-function reportAuthoringWarnings(result: ReturnType<typeof validateHubPack>): void {
+function reportAuthoringWarnings(result: ReturnType<typeof validateHubEntry>): void {
 	if (checkMode) return;
 	for (const resource of result.validation.resources)
 		for (const diag of resource.diagnostics)
@@ -365,7 +365,7 @@ function reportAuthoringWarnings(result: ReturnType<typeof validateHubPack>): vo
 }
 for (const target of packages) {
 	const effectiveDir = stagedDirs.get(target.directory) ?? target.directory;
-	const result = validateHubPack(effectiveDir, { authoring: { knownSkills } });
+	const result = validateHubEntry(effectiveDir, { authoring: { knownSkills } });
 	reportAuthoringWarnings(result);
 	const launcherErrors = unpinnedLaunches(effectiveDir);
 	if (!result.valid || launcherErrors.length > 0) {
@@ -382,7 +382,7 @@ for (const target of packages) {
 
 // Validate authoring templates
 for (const templatePath of templateTargets) {
-	const result = validateHubPack(templatePath, { authoring: { knownSkills } });
+	const result = validateHubEntry(templatePath, { authoring: { knownSkills } });
 	reportAuthoringWarnings(result);
 	if (!result.valid) {
 		const msgs = [

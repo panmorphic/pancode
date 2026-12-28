@@ -10,8 +10,8 @@
 import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
 import type { CallFact } from "../core/call-fact.js";
 import type { PancodeSettings } from "../core/config.js";
+import type { HubIdentity } from "../core/hub-identity.js";
 import { messageUsageForAccounting } from "../core/message-accounting.js";
-import type { PackIdentity } from "../core/pack-identity.js";
 import { mainRoute } from "../core/route-layers.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { sumFactSums, sumFacts } from "../core/telemetry/pricing.js";
@@ -71,7 +71,7 @@ interface QueuedInjection {
 interface TurnPersistenceDeps {
 	/** Runs before any turn is written, so a ledger fact can precede the text it describes. */
 	beforeTurnRecorded?: (session: SessionContract) => void;
-	getToolOwner?: (name: string) => PackIdentity | undefined;
+	getToolOwner?: (name: string) => HubIdentity | undefined;
 	state: TurnPersistenceState;
 	session?: SessionContract | undefined;
 	/** Names the row ids recovery records reserved for the host-authored assistants they hold. */
@@ -170,7 +170,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 	const { state } = deps;
 	const persistedAssistantMessages = new WeakSet<object>();
 	const assistantRowIds = new WeakMap<object, string>();
-	const toolOwners = new Map<string, PackIdentity>();
+	const toolOwners = new Map<string, HubIdentity>();
 
 	// --- ledger appends -------------------------------------------------------
 	// Every turn this loop writes parents onto `state.lastTurnId`, the loop's own

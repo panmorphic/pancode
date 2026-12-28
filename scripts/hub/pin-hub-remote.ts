@@ -16,7 +16,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { hubEnvelopeDigest, hubMcpDigest } from "../../src/domains/hub/hub-digests.js";
-import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import { skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
 import {
 	canonicalHubRepo,
@@ -350,7 +350,7 @@ export function authorizePublisherSource(
 }
 
 /** The licence a pack declares in its own manifest, if any. */
-export function packLicense(root: string, result: Pick<HubPackValidationResult, "manifest">): string | undefined {
+export function packLicense(root: string, result: Pick<HubValidationResult, "manifest">): string | undefined {
 	if (result.manifest?.pancode.kind === "extension") return loadManifestFromRoot(root).manifest?.license;
 	return result.manifest?.license;
 }
@@ -378,7 +378,7 @@ function declaredMcpServers(root: string): string[] {
  */
 export function buildRegistryRow(
 	root: string,
-	result: Pick<HubPackValidationResult, "manifest" | "contentDigest" | "validation">,
+	result: Pick<HubValidationResult, "manifest" | "contentDigest" | "validation">,
 	location: RowLocation,
 	editorial: { category: HubDomain; lineage: HubLineage },
 	trust: RowTrust = { publisher: "pancode", tier: "core" },
@@ -570,10 +570,10 @@ export function readRevokedList(root: string): { revoked: Array<Record<string, u
 
 export interface CommunityFetchDeps {
 	fetchPluginCommit: (source: HubRowSource, options?: FetchPluginCommitOptions) => PluginSource;
-	validateHubPack: (root: string) => HubPackValidationResult;
+	validateHubEntry: (root: string) => HubValidationResult;
 }
 
-const defaultDeps: CommunityFetchDeps = { fetchPluginCommit, validateHubPack };
+const defaultDeps: CommunityFetchDeps = { fetchPluginCommit, validateHubEntry };
 
 type CommunityRowResult = { ok: true; row: RegistryRow } | { ok: false; error: string };
 
@@ -602,7 +602,7 @@ function refreshCommunityRow(
 			expectedSha256: row.sha256 as string,
 			verifySigner: auth.signer,
 		});
-		const result = deps.validateHubPack(fetched.root);
+		const result = deps.validateHubEntry(fetched.root);
 		if (!result.valid || !result.manifest) {
 			const messages = [
 				...result.diagnostics.map((d) => d.message),

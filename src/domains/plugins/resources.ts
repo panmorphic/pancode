@@ -3,7 +3,7 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
-import { provideEgressPresetPacks } from "../../core/sandbox/egress/policy.js";
+import { provideEgressPresetPlugins } from "../../core/sandbox/egress/policy.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { PLUGIN_RESOURCE_KINDS, pluginResourcePath } from "./discovery.js";
@@ -112,7 +112,7 @@ export function clearPluginSnapshots(): void {
 	snapshots.clear();
 }
 
-provideEgressPresetPacks((cwd) => {
+provideEgressPresetPlugins((cwd) => {
 	const snapshot = committedPluginSnapshot(cwd);
 	if (snapshot === undefined) return undefined;
 	const byPreset: Partial<Record<EgressPresetName, string[]>> = {};

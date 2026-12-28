@@ -13,7 +13,7 @@ import { EGRESS_PRESET_NAMES, type EgressPresetName } from "../../core/sandbox/t
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir, pancodeConfigPath } from "../../core/xdg.js";
 import { isExtensionId } from "./extension-discovery.js";
-import { type HubEntryKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
+import { type HubEntryKind, isHubKind, isHubRequirementRef } from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
 import { extensionBaseDir, pluginBaseDir } from "./paths.js";
 import { FOREIGN_PACKAGE_FORMATS, type PluginInstallRecord, type PluginScope } from "./types.js";
@@ -158,7 +158,7 @@ function readInstallRecord(key: string, entry: unknown): PluginInstallRecord {
 		"contentDigest must be a SHA-256 digest",
 	);
 	must(validOrigin(entry.origin), "origin is not a valid origin");
-	must(isHubKind(entry.kind), "kind is not a pack kind");
+	must(isHubKind(entry.kind), "kind is not a hub kind");
 	must(
 		(parsed.kind === "extension") === (entry.kind === "extension"),
 		parsed.kind === "extension"
@@ -173,7 +173,7 @@ function readInstallRecord(key: string, entry: unknown): PluginInstallRecord {
 	);
 	if (entry.services !== undefined) validateServices(entry.services);
 	must(
-		entry.requiredBy === undefined || (Array.isArray(entry.requiredBy) && entry.requiredBy.every(isPackRequirementRef)),
+		entry.requiredBy === undefined || (Array.isArray(entry.requiredBy) && entry.requiredBy.every(isHubRequirementRef)),
 		"requiredBy must list plugin:<name> or skill:<name> references",
 	);
 	must(

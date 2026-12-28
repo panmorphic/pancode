@@ -6,8 +6,8 @@
  * never in a read-only turn.
  */
 import type { ExtensionBinaryDeclaration } from "@pancode/sdk/pack";
-import { recordPackActivity } from "../../../core/pack-activity.js";
-import type { PackIdentity } from "../../../core/pack-identity.js";
+import { recordHubActivity } from "../../../core/hub-activity.js";
+import type { HubIdentity } from "../../../core/hub-identity.js";
 import { runCommandVector } from "../../../core/safe-exec.js";
 import { type HostLaunchLabel, notConfinedLabel } from "../../../core/sandbox/host-launch.js";
 import { seamLaunchLabel, seamOrHostLaunch, settleHostLaunch } from "../../../core/sandbox/host-launch-record.js";
@@ -19,13 +19,13 @@ import { telemetryHub } from "../../../core/telemetry/hub.js";
 import { isSecretArgKey, redactSecretString } from "../../../lib/secrets/redaction.js";
 import {
 	BINARY_RUN_LIMITS,
-	type PackBinaryRunRequest,
-	packBinaryPath,
-	packBinaryRoot,
-	packBinarySha256,
+	type ExtensionBinaryRunRequest,
+	extensionBinaryPath,
+	extensionBinaryRoot,
+	extensionBinarySha256,
 } from "./binaries.js";
 
-export interface PackBinaryRunResult {
+export interface ExtensionBinaryRunResult {
 	exitCode: number | null;
 	timedOut: boolean;
 	stdout: string;
@@ -57,7 +57,7 @@ function normalizeParent(parent: string): BinaryParentKind {
 		: "unknown";
 }
 
-type PackBinaryRefusalCode = "background-request" | "read-only" | "not-installed" | "no-sandbox";
+type ExtensionBinaryRefusalCode = "background-request" | "read-only" | "not-installed" | "no-sandbox";
 
 /** Where one pinned program runs (P8): its label, and the policy when `safety.confine` names the extension. */
 type PackLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string };
@@ -82,7 +82,7 @@ export function packLaunch(
 			workspace,
 			scratchRoots: [],
 			stateDirs: [storeDir],
-			extraReadableRoots: [packBinaryRoot(extensionId)],
+			extraReadableRoots: [extensionBinaryRoot(extensionId)],
 			network: "off",
 			homeReads: layeredMainHomeReads(workspace),
 		}),
@@ -90,8 +90,8 @@ export function packLaunch(
 }
 
 /** Who asks for a program, read when the call arrives: the request it serves and whether this turn is read-only. */
-export interface PackBinaryCaller {
-	owner: PackIdentity;
+export interface ExtensionBinaryCaller {
+	owner: HubIdentity;
 	sessionId: string | null;
 	/** The kind of runtime request the call belongs to. */
 	parent: string;
@@ -99,9 +99,9 @@ export interface PackBinaryCaller {
 }
 
 /** Why `ctx.binaries` may not act for this request, or null. */
-function packBinaryRefusal(
-	caller: Pick<PackBinaryCaller, "parent" | "readOnly">,
-): { code: PackBinaryRefusalCode; reason: string } | null {
+function extensionBinaryRefusal(
+	caller: Pick<ExtensionBinaryCaller, "parent" | "readOnly">,
+): { code: ExtensionBinaryRefusalCode; reason: string } | null {
 	const parent = normalizeParent(caller.parent);
 	if (!BINARY_PARENTS.has(parent))
 		return {
@@ -123,11 +123,11 @@ function shownArgs(args: ReadonlyArray<string>): string[] {
 	return args.length > SHOWN_ARGS ? [...shown, `(${args.length - SHOWN_ARGS} more)`] : shown;
 }
 
-interface PackBinaryOutcome {
+interface ExtensionBinaryOutcome {
 	outcome: "ok" | "failed" | "timeout" | "refused";
 	/** Where the program ran and how its launch settled; absent when it was refused before a launch was decided. */
 	launch?: SandboxLaunchRecord;
-	reasonCode?: PackBinaryRefusalCode | undefined;
+	reasonCode?: ExtensionBinaryRefusalCode | undefined;
 	reason?: string;
 	exitCode?: number | null;
 	durationMs?: number;
@@ -137,13 +137,13 @@ interface PackBinaryOutcome {
  * Journals one run of a pinned program or its refusal, content-free, and puts its arguments, clipped and redacted,
  * in the extension's activity. Observability never fails the run it describes.
  */
-function recordPackBinaryRun(
-	caller: PackBinaryCaller,
+function recordExtensionBinaryRun(
+	caller: ExtensionBinaryCaller,
 	binary: ExtensionBinaryDeclaration,
 	args: ReadonlyArray<string>,
-	result: PackBinaryOutcome,
+	result: ExtensionBinaryOutcome,
 ): void {
-	const sha256 = packBinarySha256(binary);
+	const sha256 = extensionBinarySha256(binary);
 	const parent = normalizeParent(caller.parent);
 	const { owner } = caller;
 	try {
@@ -173,7 +173,7 @@ function recordPackBinaryRun(
 	} catch {
 		// The journal has no authority over the run.
 	}
-	recordPackActivity({
+	recordHubActivity({
 		owner,
 		kind: "binary:run",
 		outcome: result.outcome,
@@ -192,25 +192,25 @@ function recordPackBinaryRun(
 }
 
 /** The pinned copy's path for this caller, or the refusal it journaled and throws. */
-function admitPackBinary(
+function admitExtensionBinary(
 	extensionId: string,
 	binary: ExtensionBinaryDeclaration,
 	args: ReadonlyArray<string>,
-	caller: PackBinaryCaller,
+	caller: ExtensionBinaryCaller,
 	launch: PackLaunch,
 ): string {
-	const callerRefusal = packBinaryRefusal(caller);
+	const callerRefusal = extensionBinaryRefusal(caller);
 	if (callerRefusal !== null) {
-		recordPackBinaryRun(caller, binary, args, {
+		recordExtensionBinaryRun(caller, binary, args, {
 			outcome: "refused",
 			reasonCode: callerRefusal.code,
 			reason: callerRefusal.reason,
 		});
 		throw new Error(callerRefusal.reason);
 	}
-	const resolved = packBinaryPath(extensionId, binary);
+	const resolved = extensionBinaryPath(extensionId, binary);
 	if ("reason" in resolved) {
-		recordPackBinaryRun(caller, binary, args, {
+		recordExtensionBinaryRun(caller, binary, args, {
 			outcome: "refused",
 			reasonCode: "not-installed",
 			reason: resolved.reason,
@@ -218,7 +218,7 @@ function admitPackBinary(
 		throw new Error(resolved.reason);
 	}
 	if ("refused" in launch) {
-		recordPackBinaryRun(caller, binary, args, {
+		recordExtensionBinaryRun(caller, binary, args, {
 			outcome: "refused",
 			reasonCode: "no-sandbox",
 			reason: launch.refused,
@@ -237,16 +237,16 @@ function admitPackBinary(
 export async function runPackBinary(
 	extensionId: string,
 	binaries: ReadonlyArray<ExtensionBinaryDeclaration>,
-	request: PackBinaryRunRequest,
+	request: ExtensionBinaryRunRequest,
 	storeDir: string,
-	caller: PackBinaryCaller,
+	caller: ExtensionBinaryCaller,
 	signal?: AbortSignal,
 	launchFor: () => PackLaunch = () => ({ label: notConfinedLabel("extension-binary", `extension:${extensionId}`) }),
-): Promise<PackBinaryRunResult> {
+): Promise<ExtensionBinaryRunResult> {
 	const binary = binaries.find((entry) => entry.name === request.name);
 	if (!binary) throw new Error(`binary '${request.name}' is not declared`);
 	const launch = launchFor();
-	const binaryPath = admitPackBinary(extensionId, binary, request.args, caller, launch);
+	const binaryPath = admitExtensionBinary(extensionId, binary, request.args, caller, launch);
 	const { label, policy } = launch as Exclude<PackLaunch, { refused: string }>;
 	const started = performance.now();
 	let result: Awaited<ReturnType<typeof runCommandVector>>;
@@ -262,7 +262,7 @@ export async function runPackBinary(
 			...(signal ? { signal } : {}),
 		});
 	} catch (error) {
-		recordPackBinaryRun(caller, binary, request.args, {
+		recordExtensionBinaryRun(caller, binary, request.args, {
 			outcome: "failed",
 			launch: settleHostLaunch(label, { outcome: "launch-failed" }),
 			durationMs: performance.now() - started,
@@ -270,7 +270,7 @@ export async function runPackBinary(
 		});
 		throw error;
 	}
-	recordPackBinaryRun(caller, binary, request.args, {
+	recordExtensionBinaryRun(caller, binary, request.args, {
 		outcome: result.timedOut ? "timeout" : result.exitCode === 0 ? "ok" : "failed",
 		launch: seamOrHostLaunch(result.sandbox, label, result),
 		exitCode: result.exitCode,

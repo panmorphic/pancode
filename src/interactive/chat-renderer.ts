@@ -19,9 +19,9 @@ import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, readContextOperation } from "../core/context-operation.js";
 import type { SmoothStreaming } from "../core/defaults.js";
 import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
-import type { PackActivity } from "../core/pack-activity.js";
-import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/pack-activity.js";
-import { isPackIdentity } from "../core/pack-identity.js";
+import type { HubActivity } from "../core/hub-activity.js";
+import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/hub-activity.js";
+import { isHubIdentity } from "../core/hub-identity.js";
 import { isSkillSurfaceChange, SKILL_SURFACE_ENTRY } from "../core/skill-activation.js";
 import { parseQueuedMembers } from "../core/views/steering-format.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
@@ -539,8 +539,8 @@ function renderCustomEntry(
 		return operation ? renderContextOperationResult(operation, width) : [];
 	}
 	if (entry.customType === EXTENSION_ACTIVITY || entry.customType === PLUGIN_RESOURCE_USE) {
-		const activity = entry.data as PackActivity | null;
-		return activity && isPackIdentity(activity.owner) && typeof activity.kind === "string"
+		const activity = entry.data as HubActivity | null;
+		return activity && isHubIdentity(activity.owner) && typeof activity.kind === "string"
 			? renderNoticeRow(packageActivityText(activity), "info", width)
 			: [];
 	}

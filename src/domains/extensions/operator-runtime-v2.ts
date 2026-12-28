@@ -21,7 +21,7 @@ import type {
 import type { ExtensionKeyValueHost, OutputOrigin } from "@pancode/sdk/pack";
 import { RUNTIME_LIMITS, RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
 import { extensionDataPaths } from "../../core/extension-session-files.js";
-import { recordPackActivity } from "../../core/pack-activity.js";
+import { recordHubActivity } from "../../core/hub-activity.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { layeredConfineList, layeredSandboxMode } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -40,7 +40,7 @@ import { ExtensionRequestTimeout, ExtensionRuntimeProcessV2, type RuntimeProcess
 import type { ExtensionSandboxReport } from "./runtime-sandbox.js";
 import { createExtensionKeyValueHost } from "./runtime-state.js";
 import { type ExtensionGlobWatch, watchExtensionGlobs } from "./runtime-watch.js";
-import { type PackBinaryCaller, packLaunch, runPackBinary } from "./services/binary-runs.js";
+import { type ExtensionBinaryCaller, packLaunch, runPackBinary } from "./services/binary-runs.js";
 import type { ExtensionKeyClaims } from "./services/keys.js";
 import { pruneOrphanedExtensionSessionState } from "./session-state.js";
 import { type ActiveExtensionWorkspace, ExtensionSurfaceModel } from "./surface-model.js";
@@ -280,7 +280,7 @@ interface ObservationQueue {
  */
 export class OperatorExtensionRuntimeV2 {
 	private activity(entry: InstalledExtension, kind: string, outcome?: string, details?: Record<string, unknown>): void {
-		recordPackActivity({
+		recordHubActivity({
 			owner: extensionIdentity(entry),
 			kind,
 			...(outcome ? { outcome } : {}),
@@ -469,7 +469,7 @@ export class OperatorExtensionRuntimeV2 {
 		const blobs = entry.runtimeV2.services?.store ? services?.blobs : undefined;
 		const binaries = entry.runtimeV2.binaries ?? [];
 		// Read when each call arrives: a runtime started for a writable turn serves read-only turns too.
-		const caller = (parent: string): PackBinaryCaller => ({
+		const caller = (parent: string): ExtensionBinaryCaller => ({
 			owner: extensionIdentity(entry),
 			sessionId: context.sessionId,
 			parent,

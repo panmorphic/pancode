@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export interface PackIdentity {
+export interface HubIdentity {
 	kind: string;
 	id: string;
 	version: string;
@@ -9,7 +9,7 @@ export interface PackIdentity {
 	envelopeDigest?: string;
 }
 
-export function isPackIdentity(value: unknown): value is PackIdentity {
+export function isHubIdentity(value: unknown): value is HubIdentity {
 	if (!value || typeof value !== "object") return false;
 	const item = value as Record<string, unknown>;
 	return (

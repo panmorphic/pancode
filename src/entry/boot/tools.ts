@@ -23,7 +23,7 @@ import { createSessionRereadPort } from "../../domains/context/working-set/sessi
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import { createRouteQuotaDenial } from "../../domains/dispatch/index.js";
-import { bundledPackBehindNotice } from "../../domains/hub/index.js";
+import { bundledPluginBehindNotice } from "../../domains/hub/index.js";
 import {
 	canonicalMemoryRepositoryIdentity,
 	type MemoryRuntime,
@@ -523,7 +523,7 @@ export function registerBootTools(input: BootToolsInput) {
 		try {
 			for (const pack of pluginSnapshotFor(process.cwd()).packages) {
 				if (!pack.loadable || pack.kind === "extension") continue;
-				const behind = bundledPackBehindNotice({
+				const behind = bundledPluginBehindNotice({
 					kind: pack.kind ?? "plugin",
 					name: pack.id,
 					version: pack.version,

@@ -5,7 +5,7 @@ import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmdirSync, rmSy
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
-import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
+import { hubRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
@@ -287,7 +287,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 						(options.expectedEnvelopeDigest ?? undefined) !== envelope
 					? "extension capability envelope differs from the one reviewed; review a fresh plan"
 					: preRevocation
-						? packRevokedMessage(id, preRevocation)
+						? hubRevokedMessage(id, preRevocation)
 						: isSameOrDescendant(canonicalizeExistingPath(resolvedBase), canonicalizeExistingPath(source)) ||
 								isSameOrDescendant(canonicalizeExistingPath(source), canonicalizeExistingPath(target))
 							? `${noun} source overlaps its managed installation destination`
@@ -311,12 +311,12 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				options.trust !== reviewed.trust ||
 				!options.expectedDigest
 			)
-				throw new Error("Imported packs require a fresh review of the original source and the installed copy.");
+				throw new Error("Imported plugins require a fresh review of the original source and the installed copy.");
 		}
 		if (!isExtension) {
 			const previousKind = previous?.kind ?? readPluginManifest(target).manifest?.pancode.kind;
 			if (previousKind && previousKind !== kind)
-				throw new Error("pack kind cannot change during replacement; remove it explicitly first");
+				throw new Error("kind cannot change during replacement; remove it explicitly first");
 		}
 		const origin = options.origin ?? { kind: "local" as const, source };
 		const publisher = options.publisher ?? derivedPublisher(origin.source);
@@ -359,7 +359,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				throw new Error(`staged ${noun} differs from the verified source tree`);
 			if (pluginContentDigest(source) !== digest) throw new Error(`${noun} source changed while staging`);
 			const commitRevocation = revokedHubDigests().get(digest);
-			if (commitRevocation) throw new Error(packRevokedMessage(id, commitRevocation));
+			if (commitRevocation) throw new Error(hubRevokedMessage(id, commitRevocation));
 			assertUnchangedInstallState(scope, cwd, bytes);
 			if (lexists(target)) {
 				renameSync(target, backup);

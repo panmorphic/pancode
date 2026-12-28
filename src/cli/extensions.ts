@@ -9,7 +9,7 @@ import { readLayeredSettings } from "../core/settings-layers.js";
 import type { ExtensionDiagnostic, ExtensionScope } from "../domains/extensions/index.js";
 import { extensionInvocation } from "../domains/extensions/operator-commands.js";
 import { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
-import { bundledPackBehindNotice } from "../domains/hub/index.js";
+import { bundledPluginBehindNotice } from "../domains/hub/index.js";
 import {
 	assignExtensionModel,
 	discoverExtensionPackages,
@@ -121,7 +121,7 @@ async function runHeadlessCommand(id: string, command: string, args: string[], j
 		isIdle: () => true,
 		onlyId: id,
 		onDiagnostic: (line) => process.stderr.write(`pancode: ${line}\n`),
-		behindBundledNotice: bundledPackBehindNotice,
+		behindBundledNotice: bundledPluginBehindNotice,
 	});
 	const controller = new AbortController();
 	const cancel = (): void => {

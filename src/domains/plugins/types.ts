@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { HubIdentity } from "../../core/hub-identity.js";
 import type { LifecycleContext } from "../../core/hub-receipts.js";
-import type { PackIdentity } from "../../core/pack-identity.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 
 export type PluginScope = "user" | "project";
@@ -42,7 +43,7 @@ export interface PluginExpectedCopy {
 	enabled?: boolean;
 	recordedDigest?: string;
 	kind?: HubEntryKind;
-	trust?: PackTrust;
+	trust?: PluginTrust;
 	/** Compared JSON-equal, so identical bytes with a different origin still stale a plan. */
 	origin?: PluginOrigin;
 }
@@ -98,7 +99,7 @@ export interface PluginCandidate {
 
 /** Format of a foreign package as it was found on disk; author labels never set this. */
 export const FOREIGN_PACKAGE_FORMATS = ["portable", "claude-code", "codex", "agent-skill"] as const;
-export type ForeignPackFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
+export type ForeignPluginFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
 /**
  * `interop` is a package imported from an installed local agent; `import` is an
  * explicit source path or GitHub tree. Both always carry foreign trust.
@@ -106,12 +107,12 @@ export type ForeignPackFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
 export type PluginOrigin =
 	| { kind: "local" | "github"; source: string; commit?: string }
 	| { kind: "catalog"; source: string; commit?: string; index: "bundled" | "remote" | "operator" }
-	| { kind: "interop"; host: string; source: string; format?: ForeignPackFormat; marketplace?: string }
+	| { kind: "interop"; host: string; source: string; format?: ForeignPluginFormat; marketplace?: string }
 	| {
 			kind: "import";
 			source: string;
 			transport: "local" | "github";
-			format: ForeignPackFormat;
+			format: ForeignPluginFormat;
 			/** The exact commit a GitHub import was fetched at. */
 			commit?: string;
 			host?: string;
@@ -120,7 +121,7 @@ export type PluginOrigin =
 export function isForeignPluginOrigin(origin: PluginOrigin | undefined): boolean {
 	return origin !== undefined && (origin.kind === "interop" || origin.kind === "import");
 }
-export type PackTrust = "trusted" | "foreign";
+export type PluginTrust = "trusted" | "foreign";
 
 export interface PluginProvenance {
 	id: string;
@@ -138,7 +139,7 @@ export interface InstalledPlugin {
 	kind?: HubEntryKind;
 	/** Extension copy only: the plugin name this extension serves. */
 	plugin?: string;
-	trust?: PackTrust;
+	trust?: PluginTrust;
 	/** Where the install record says the package came from. */
 	origin?: PluginOrigin;
 	/** The validated install record from `plugins/state.json`, when present. */
@@ -167,7 +168,7 @@ export interface InstalledPlugin {
 }
 
 export interface PluginResourceRoot {
-	owner?: PackIdentity;
+	owner?: HubIdentity;
 	id: string;
 	scope: PluginScope;
 	path: string;
@@ -175,7 +176,7 @@ export interface PluginResourceRoot {
 	source: string;
 	provenance: PluginProvenance;
 	generation: number;
-	trust?: PackTrust;
+	trust?: PluginTrust;
 }
 
 export interface PluginListOptions {
@@ -200,7 +201,7 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	/** Durable source recorded in install state when `sourcePath` is only a staged working copy. */
 	source?: string;
 	origin?: PluginOrigin;
-	trust?: PackTrust;
+	trust?: PluginTrust;
 	expectedKind?: HubEntryKind;
 	/** Who answers for the package; defaults to the GitHub owner of the origin, else local. */
 	publisher?: string;
@@ -223,7 +224,7 @@ export interface PluginInstallRecord {
 	source: string;
 	origin: PluginOrigin;
 	contentDigest: string;
-	trust: PackTrust;
+	trust: PluginTrust;
 	publisher: string;
 	/** Extension only: digest of the capability envelope reviewed at install; absent without an api 2 runtime. */
 	envelopeDigest?: string;

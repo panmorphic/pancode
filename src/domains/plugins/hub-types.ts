@@ -44,7 +44,7 @@ export const HUB_LINEAGE_LIMITS = {
 } as const;
 
 /** A plugin manifest's `requires` entry: a plugin-backed pack by kind and name, no version. */
-export function isPackRequirementRef(value: unknown): value is HubRequirementRef {
+export function isHubRequirementRef(value: unknown): value is HubRequirementRef {
 	return typeof value === "string" && /^(?:plugin|skill):[a-z0-9][a-z0-9.-]*$/u.test(value);
 }
 
@@ -124,7 +124,7 @@ export interface HubRowSource {
 }
 
 /** The same record is used in bundled, user, and project hub indexes. */
-export interface HubPackEntry {
+export interface HubCatalogEntry {
 	kind: HubEntryKind;
 	name: string;
 	description: string;
