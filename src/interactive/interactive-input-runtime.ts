@@ -120,6 +120,10 @@ export interface InteractiveInputRuntimeDeps {
 		hasApprovalCommand?(): boolean;
 		/** Copy the latest structured approval command to the system clipboard (write-only). */
 		copyCommand?(): void;
+		/** Send Panos back with the last turn's standing doubt facts. */
+		sendBackDoubt?(): boolean;
+		/** Show the full TurnEnd record, facts, checks, and review of the last turn. */
+		openTurnRecord?(): void;
 		/** Rotate inline next-prompt suggestions on a clean empty composer (#55). */
 		rotateSuggestion?(): boolean;
 		/** Start or stop dictation into the draft; returns false when blocked by a non-composer surface. */
@@ -528,6 +532,8 @@ function buildKeyActionDeps(
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
+		...(deps.actions.sendBackDoubt ? { sendBackDoubt: deps.actions.sendBackDoubt } : {}),
+		...(deps.actions.openTurnRecord ? { openTurnRecord: deps.actions.openTurnRecord } : {}),
 		...(deps.actions.rotateSuggestion ? { rotateSuggestion: deps.actions.rotateSuggestion } : {}),
 		...(deps.actions.dictate ? { dictate: deps.actions.dictate } : {}),
 		clearDraft,

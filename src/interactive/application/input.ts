@@ -10,6 +10,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
+import { deriveTurnEndLabel, formatDoubtReturnMessage, formatTurnReviewNote } from "../../core/turn-end.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
@@ -18,6 +19,7 @@ import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { ApplicationInputResult } from "../application-controller.js";
+import { appendNotice } from "../command-output.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dockTop } from "../dock.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
@@ -900,6 +902,28 @@ export function createAppInput(scope: ApplicationScope) {
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
+	const openTurnRecord = (): void => {
+		const e = deps.chat.lastTurnEnd?.();
+		const text = e
+			? [
+					`Turn ${e.id} (${deriveTurnEndLabel(e)}) · ${e.terminal.kind}${e.terminal.cause ? `: ${e.terminal.cause}` : ""}`,
+					`claim: ${e.claim.kind === "declared" ? e.claim.state : e.claim.reason} · assessed: ${e.assessment.verdict} · facts: ${e.assessment.facts.join(", ") || "none"}${e.doubtReturned ? " · returned" : ""}`,
+					...(e.effects.kind !== "none" && e.effects.paths?.length ? [`effects: ${e.effects.paths.join(", ")}`] : []),
+					...(e.review ? [`review: ${formatTurnReviewNote(e.review)}`] : []),
+					...(e.doubts?.length ? [`doubts: ${e.doubts.join("; ")}`] : []),
+				].join("\n")
+			: "No turn record yet.";
+		appendNotice("info", text, scope.appPresentation.busNoticeSink);
+	};
+	const sendBackDoubt = (): boolean => {
+		const facts = deps.chat.lastTurnDoubts?.() ?? [];
+		if (!facts.length || deps.chat.turnInFlight?.()) {
+			notify("info", facts.length ? "Wait until the current turn ends." : "No standing doubt on the last turn.", "doubt");
+			return false;
+		}
+		void deps.chat.submit(formatDoubtReturnMessage(facts));
+		return true;
+	};
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
 		onFocusIn: () => {
@@ -988,6 +1012,8 @@ export function createAppInput(scope: ApplicationScope) {
 			copyCommand: () => {
 				void commandClipboard.copyLatest();
 			},
+			sendBackDoubt,
+			openTurnRecord,
 			rotateSuggestion: suggestionActions.rotateSuggestion,
 			dictate: voice.press,
 			isDictationActive: voice.isActive,

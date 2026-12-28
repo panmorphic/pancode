@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { lastTurnReply } from "../../core/answer-segments.js";
-import { type CallFact, isCallFact } from "../../core/call-fact.js";
+import { type CallFact, isCallFact, turnAuthoredChecks } from "../../core/call-fact.js";
 import { runtimeModelField } from "../../core/model-tier.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -15,7 +15,7 @@ import { MIDDLEWARE_HOOK_TEXT_MAX_CHARS } from "../../domains/middleware/index.j
 import { STALLED_TURN_REQUEST_CONTINUATION_MESSAGE } from "../../domains/middleware/stalled-turn.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
-import { sealCompletion } from "../../tools/finish.js";
+import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
 import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
 import type { AgentRuntime } from "../turn-state.js";
@@ -77,12 +77,19 @@ export function createTurnEnd(
 		terminalToolResult,
 		pinFinishRound,
 	): Promise<boolean> => {
-		const observed = turnCallFacts(deps.session?.readEntries?.() ?? [], state.activeUserTurnId, state.lastTurnId);
+		const entries = deps.session?.readEntries?.() ?? [];
+		const observed = turnCallFacts(entries, state.activeUserTurnId, state.lastTurnId);
+		const seal = turnAuthoredChecks(
+			activePath(entries, state.lastTurnId ?? undefined),
+			deps.session?.current()?.cwd ?? process.cwd(),
+			state.activeUserTurnId ?? undefined,
+		);
 		const collectAssessment = (facts: CompletionFact[] = []) => {
 			state.turnSealedCompletion = sealCompletion(
 				state.turnCompletion,
 				[...facts, ...observed.facts, ...(deps.hostCompletionFacts?.() ?? [])],
 				deps.missingOutputs?.() ?? [],
+				seal,
 			);
 		};
 		collectAssessment();
@@ -166,11 +173,16 @@ export function createTurnEnd(
 		);
 		collectAssessment(facts);
 		const declaredTurn = state.turnCompletion !== null;
-		const watched = deps.headless === false;
+		const watched =
+			deps.headless === false &&
+			!unattendedTurn({ headless: false, origin: state.currentTurnOrigin?.origin, promptOrigin: state.promptOrigin });
+		const reviewOwed =
+			seal.allPassingSelfWritten && !(state.turnSealedCompletion?.facts.includes("failed_check") ?? false);
 		const suppressesDoubtContinuation = (effect: MiddlewareEffect) =>
 			effect.kind === "request_continuation" &&
 			effect.fact !== undefined &&
 			(watched ||
+				(reviewOwed && effect.fact === "unvalidated_mutation") ||
 				(state.finishRoundSpent && !(effect.reserved === "verification" && state.continuation.verificationNudgeSpent)));
 		/** Esc can arrive while a hook is running, after the assistant already reported a normal stop. */
 		const cutShort = (): boolean => {
@@ -193,7 +205,8 @@ export function createTurnEnd(
 		// footer advisories included, or voices a continuation the turn drops) is sealed, not delivered: the operator
 		// reads the assessment in one footer line and the model is not reminded. A model-only fact is context for the
 		// next turn and still rides its request; a factless advisory the footer already carries stays there.
-		const watchedDoubt = watched && factsRaiseDoubt(state.turnSealedCompletion?.facts ?? []);
+		const watchedDoubt =
+			watched && (factsRaiseDoubt(state.turnSealedCompletion?.facts ?? []) || seal.allPassingSelfWritten);
 		if (declaredTurn || watchedDoubt) announceAssessment(effects);
 		let yieldedToFinish: string | null = null;
 		const apply = (effects: ReadonlyArray<MiddlewareEffect>): void => {
@@ -255,6 +268,7 @@ export function createTurnEnd(
 					!declaredTurn &&
 					!otherContinuation &&
 					turnAllowsContinuation(state.currentTurnConstraints) &&
+					state.turnSealedCompletion?.doubts?.length &&
 					pinFinishRound?.() === true
 				) {
 					const firingId = firings.get(effect);

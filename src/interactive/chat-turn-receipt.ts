@@ -4,7 +4,7 @@
 import { formatCount, formatElapsed, wallClockLocal } from "../core/format-time.js";
 /** The receipt row under a finished turn: outcome, duration, spend, cache and worker facts. */
 import { renderCalls } from "../core/telemetry/render.js";
-import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { turnNoAnswerSentence, writtenCallsFact } from "../session-control/chat-loop/messages.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
 import { AMBER_WARN, dimText, GREEN_OK, hangProseLines, PROSE_GUTTER_WIDTH, RED_CRIT, RESET } from "./chat-ink.js";
@@ -85,7 +85,7 @@ export function renderTurnUsageLine(
 			: [];
 	const doubtRows =
 		usage.doubt !== undefined && usage.doubt.length > 0
-			? hangProseLines(wrapTextWithAnsi(usage.doubt, room).map((row) => `${AMBER_WARN()}${releaseSpaces(row)}${RESET}`))
+			? hangProseLines([`${AMBER_WARN()}${truncateToWidth(releaseSpaces(usage.doubt), room)}${RESET}`])
 			: [];
 	// Reserve the whole clock before adding optional facts. If even the required facts overflow,
 	// shorten the wait label first, then wrap at a fact boundary as in Detailed.

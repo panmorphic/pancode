@@ -10,7 +10,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
 import { missingOutputRefusal } from "../../domains/session/output-obligations.js";
-import { finishSiblingRefusal } from "../../tools/finish.js";
+import { finishSiblingRefusal, unattendedTurn } from "../../tools/finish.js";
 import type { AgentBuildScope } from "./scope.js";
 import type { TurnRuntimeDeps } from "./types.js";
 
@@ -39,12 +39,18 @@ export function createToolGates(scope: AgentBuildScope) {
 
 	// M-4: the first finish(done) of an operator prompt while an output its session named is absent does not run.
 	const missingOutputGate = (toolCall: { name: string; arguments: unknown }) => {
-		if (state.finishOutputRefused) return undefined;
+		const unattended = unattendedTurn({
+			headless: deps.headless === true,
+			origin: state.currentTurnOrigin?.origin,
+			promptOrigin: state.promptOrigin,
+		});
+		if (state.finishOutputRefused || (unattended && state.finishRoundSpent)) return undefined;
 		const effective = effectiveToolCall(toolCall.name, toolCall.arguments);
 		if (effective.toolName !== ToolNames.Finish || effective.args?.state !== "done") return undefined;
 		const missing = deps.missingOutputs?.() ?? [];
 		if (missing.length === 0) return undefined;
 		state.finishOutputRefused = true;
+		if (unattended) state.finishRoundSpent = true;
 		return { block: true as const, reason: missingOutputRefusal(missing) };
 	};
 	// Refused calls count toward the run's tool-call cap as executed ones do.

@@ -175,6 +175,7 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 		runIdentity: undefined,
 		runFirstCallVerdict: null,
 		requiredToolReminder: null,
+		requiredToolRule: null,
 		turnEndFiredFor: null,
 		pendingTerminalToolResult: null,
 		get requestStructure() {

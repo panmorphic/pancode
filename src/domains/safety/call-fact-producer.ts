@@ -113,6 +113,21 @@ function pathStatFingerprint(target: string): string | null {
 	}
 }
 
+function beforeStatsFor(
+	tool: string,
+	args: Record<string, unknown>,
+	cwd: string,
+	classify: (tool: string, args: Record<string, unknown>) => CallClassification,
+): Map<string, string | null> | undefined {
+	const targets =
+		NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0
+			? [path.resolve(cwd, args.path)]
+			: tool === ToolNames.Bash && typeof args?.command === "string"
+				? classify(tool, args).changedPaths
+				: [];
+	return targets.length > 0 ? new Map(targets.map((abs) => [abs, pathStatFingerprint(abs)])) : undefined;
+}
+
 function checkFactOf(reading: CallClassification, settled: boolean): CallFactCheck | undefined {
 	if (reading.verdict !== "check" || reading.identity === null || reading.name === null) return undefined;
 	return {
@@ -516,14 +531,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				const pkg = parsePackageJson(file, cwd);
 				manifests.set(file, pkg.ok ? pkg.scripts : {});
 			}
-			let beforeStats: Map<string, string | null> | undefined;
-			const targets =
-				NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0
-					? [path.resolve(cwd, args.path)]
-					: tool === ToolNames.Bash && typeof args?.command === "string"
-						? classify(tool, args).changedPaths
-						: [];
-			if (targets.length > 0) beforeStats = new Map(targets.map((abs) => [abs, pathStatFingerprint(abs)]));
+			const beforeStats = beforeStatsFor(tool, args, cwd, classify);
 			return {
 				args,
 				startRevision: currentRevision,

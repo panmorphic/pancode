@@ -7,6 +7,7 @@ import { runOverrides, withRunOverrides } from "../../core/run-overrides.js";
 import { isUnreportedUsageNotice } from "../../core/telemetry/pricing.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { formatTurnReviewNote } from "../../core/turn-end.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { runStatusForOutcome } from "../../domains/dispatch/outcome.js";
 import { runUsageFromCalls } from "../../domains/dispatch/run-call-usage.js";
@@ -591,6 +592,13 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	// Fleet design 4.3: the envelope carries the host's seal of the typed declaration, never a reading of the answer:
 	// the claim, its assessment from the turn's facts, and state = assessed.
 	const authoredNotice = observed?.authoredCheck ?? null;
+	const review = chat.lastTurnEnd?.()?.review;
+	const reviewNote = review ? formatTurnReviewNote(review) : null;
+	const extraUnverified = [
+		...notRunLines,
+		...(authoredNotice ? [authoredNotice] : []),
+		...(reviewNote && (review?.status !== "passed" || review?.sameModel) ? [reviewNote] : []),
+	];
 	noteRunCompletion({
 		declared: sealedCompletion.declared,
 		claimed: sealedCompletion.claimed,
@@ -598,9 +606,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		state: sealedCompletion.assessed,
 		...(sealedCompletion.facts.length > 0 ? { facts: sealedCompletion.facts } : {}),
 		limitations: sealedCompletion.limitations,
-		unverified: [
-			...new Set([...sealedCompletion.unverified, ...notRunLines, ...(authoredNotice !== null ? [authoredNotice] : [])]),
-		],
+		unverified: [...new Set([...sealedCompletion.unverified, ...extraUnverified])],
 		...(sealedCompletion.remaining !== undefined ? { remaining: sealedCompletion.remaining } : {}),
 	});
 	if (options.outputSchema !== undefined) {
@@ -651,6 +657,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 				})
 			: null;
 	if (observedLine !== null) process.stderr.write(`${observedLine}\n`);
+	if (reviewNote !== null && mode === "text") process.stderr.write(`pancode run: ${reviewNote}\n`);
 	if (unreportedUsage !== null && mode === "text")
 		process.stderr.write(`pancode run: ${redactUrlCredentials(unreportedUsage)}\n`);
 	writeUnusedAnswers();

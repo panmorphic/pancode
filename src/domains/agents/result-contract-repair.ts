@@ -12,12 +12,9 @@ import { MUTATION_FAILURE_RULE } from "./result-contract-schema.js";
 import type { ResultContract } from "./result-contract-types.js";
 
 /**
- * Bounded in-worker repair rounds for a terminal result that missed its
- * contract. A local model with few active parameters routinely gathers correct
- * evidence and then emits the wrong terminal shape; without feedback that run
- * is lost. Two rounds is the whole allowance, and the run fails after them.
+ * Shared budget of one return round for a worker's terminal report, unmet obligations, or standing host doubts.
  */
-export const RESULT_CONTRACT_REPAIR_LIMIT = 2;
+export const RESULT_CONTRACT_REPAIR_LIMIT = 1;
 
 /** Live-read anchors quoted back to the model in a repair round. */
 const RESULT_CONTRACT_ANCHOR_LIMIT = 12;
@@ -158,12 +155,9 @@ interface ResultContractRepairInput {
  * use remains closed unless dispatch preauthorized a larger revision phase.
  */
 function resultContractRepairMessage(input: ResultContractRepairInput): string {
-	const last = input.attempt >= RESULT_CONTRACT_REPAIR_LIMIT;
 	const boundArtifact = input.contract.kind === "artifact-report" && input.contract.path !== undefined;
 	const lines = [
-		last
-			? "FINAL RESULT REQUIRED IN THIS RESPONSE. Your previous response still did not satisfy this run's result contract."
-			: "Your previous response did not satisfy this run's result contract.",
+		"FINAL RESULT REQUIRED IN THIS RESPONSE. Your previous response did not satisfy this run's result contract.",
 		`Validator reason: ${input.reason}`,
 		input.toolsAvailable === true
 			? "You may use the admitted tools to repair this validator failure, then emit the required terminal result."

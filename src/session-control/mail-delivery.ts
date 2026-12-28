@@ -40,6 +40,7 @@ import { randomUUID } from "node:crypto";
 import { turnAuthoredChecks } from "../core/call-fact.js";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
+import { formatTurnReviewNote } from "../core/turn-end.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
@@ -497,6 +498,14 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		lastEnd = event;
 	};
 
+	const settledTaskOutcome = (failure: string | null, fallback: string) => {
+		const end = deps.api().lastTurnEnd?.();
+		const missing = !failure && end?.assessment.facts.includes("missing_output");
+		const note =
+			failure ?? (missing ? `missing output: ${end?.assessment.missingOutputs?.join(", ") || "absent"}` : fallback);
+		return { outcome: (!failure && !missing ? "done" : "failed") as "done" | "failed", note: note.slice(0, 2000) };
+	};
+
 	const onTurnPhase = (next: TurnPhase, prev: TurnPhase): void => {
 		if (prev.kind === "streaming" && next.kind !== "streaming") oldRouteRuns = false;
 		if (lastEnd === null || !turnIsOver(next, prev)) return;
@@ -504,8 +513,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		lastEnd = null;
 		if (host === null || deps.sessionId() !== host.sessionId) return;
 		const failure = runFailureNote(event);
-		const outcome = failure === null ? "done" : "failed";
-		const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
+		const { outcome, note } = settledTaskOutcome(failure, "the run that carried it ended without a status report");
 		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 		const stillQueued = new Set(
 			deps
@@ -577,8 +585,15 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						sessionId === current && !disposed
 							? interruptTask(task, notice)
 							: Promise.resolve("the assignee session was switched away"),
-					turnAuthoredCheckLine: () =>
-						sessionId === current && !disposed ? turnAuthoredChecks(deps.readEntries(), process.cwd()).doubt : null,
+					turnAuthoredCheckLine: () => {
+						if (sessionId !== current || disposed) return null;
+						const r = deps.api().lastTurnEnd?.()?.review;
+						return (
+							[turnAuthoredChecks(deps.readEntries(), process.cwd()).doubt, r && formatTurnReviewNote(r)]
+								.filter(Boolean)
+								.join("; ") || null
+						);
+					},
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
 					readMail: () => new Set(deps.readEntries().flatMap((entry) => mailIdsIn(JSON.stringify(entry)))),
 					takeTeamRoutes: (team) =>
@@ -692,12 +707,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						if (host === current) pending = [...batch, ...pending];
 						return;
 					}
-					const outcome = result.status === "succeeded" ? "done" : "failed";
-					const note =
+					const fail =
 						result.status === "succeeded"
-							? "the turn that carried it ended without a status report"
-							: `the turn that carried it ${result.status}${result.reason === undefined ? "" : `: ${result.reason}`}`;
-					for (const task of tasks) settle(current, task, outcome, note.slice(0, 2000));
+							? null
+							: `the turn that carried it ${result.status}${result.reason ? `: ${result.reason}` : ""}`;
+					const { outcome, note } = settledTaskOutcome(fail, "the turn that carried it ended without a status report");
+					for (const task of tasks) settle(current, task, outcome, note);
 				},
 				() => {
 					refused = true;

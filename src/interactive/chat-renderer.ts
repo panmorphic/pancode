@@ -23,6 +23,7 @@ import type { PackActivity } from "../core/pack-activity.js";
 import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/pack-activity.js";
 import { isPackIdentity } from "../core/pack-identity.js";
 import { isSkillSurfaceChange, SKILL_SURFACE_ENTRY } from "../core/skill-activation.js";
+import type { TurnEnd } from "../core/turn-end.js";
 import { parseQueuedMembers } from "../core/views/steering-format.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import type {
@@ -713,15 +714,19 @@ function replayEntries(
 	const placedAssignments = new Set<string>();
 	// A settled run's duration and operator wait as the live clocks measured them, which ledger rows only approximate.
 	const turnTimings = recordedTurnTimings(selected);
-	// Persisted turn seals from `turnOutcome` custom entries, keyed by turnId, so doubts stand on replay too.
 	const turnDoubts = new Map<string, string>();
 	for (const entry of selected) {
 		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
 		const data = payloadObject(entry.data);
+		const end = payloadObject(data?.turnEnd) as unknown as TurnEnd | null;
 		const seal = payloadObject(data?.seal);
-		if (typeof data?.turnId === "string" && typeof seal?.doubt === "string" && seal.doubt.length > 0) {
-			turnDoubts.set(data.turnId, seal.doubt);
-		}
+		if (typeof data?.turnId !== "string") continue;
+		const text = end?.doubts?.length
+			? `Doubt: ${end.doubts.join("; ")}`
+			: typeof seal?.doubt === "string" && seal.doubt
+				? `Doubt: ${seal.doubt}`
+				: null;
+		if (text !== null) turnDoubts.set(data.turnId, text);
 	}
 	// A run's settle waits for the next operator row or the end of the replay.
 	let pendingSettle: (() => void) | null = null;

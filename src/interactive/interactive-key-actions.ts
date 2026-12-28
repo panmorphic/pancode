@@ -25,6 +25,8 @@ export interface KeyBindingDeps {
 	focusHeader?: () => boolean;
 	openDecisions: () => void;
 	backgroundDispatch: () => void;
+	sendBackDoubt?: () => boolean;
+	openTurnRecord?: () => void;
 	openModelSelector: () => void;
 	openHub: () => void;
 	openTree: () => void;
@@ -122,6 +124,12 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 			return true;
 		case "pancode.dispatch.background":
 			deps.backgroundDispatch();
+			return true;
+		case "pancode.doubt.return":
+			return deps.sendBackDoubt?.() ?? false;
+		case "pancode.turn.record":
+			if (!deps.openTurnRecord) return false;
+			deps.openTurnRecord();
 			return true;
 		case "pancode.model.select":
 			deps.openModelSelector();

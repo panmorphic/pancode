@@ -8,10 +8,15 @@
  * the providers or the ledger directly.
  */
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { markColdRouteFailure, markRouteRefusal } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
+import { gitExecFileAsync } from "../core/internal-git-run.js";
+import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../core/tool-surface.js";
+import type { DoubtReviewer } from "../core/turn-end.js";
 import { isRecord } from "../core/type-guards.js";
 import {
 	assertSideTargetAvailable,
@@ -46,6 +51,7 @@ import { activePath, extendsSnapshot, findLastEntry } from "../domains/session/t
 import type { EngineDestination, SystemOne } from "../domains/system-one/index.js";
 import type { JudgeScreenResult } from "../domains/system-one/points/index.js";
 import { JUDGE_SCREEN_POINT, judgeScreenResults } from "../domains/system-one/points/index.js";
+import { redactSecretString } from "../lib/secrets/redaction.js";
 import { type AskUserQuestion, normalizeAskUserQuestions } from "../tools/ask-user.js";
 import { capturedJudgeCallId, withJudgeCallCapture, withSidePurpose } from "./side-request-admission.js";
 
@@ -227,14 +233,20 @@ export function createSafetyJudgeCompletion(deps: {
 	/** The session a cold slot's fallback is announced to, once; absent announces once for the process. */
 	sessionId?: () => string | null;
 }): SafetyJudgeCompletion {
-	const ask = async (request: Parameters<SafetyJudgeCompletion>[0], entry: ResolvedSideTarget) => {
+	const ask = async (
+		request: Parameters<SafetyJudgeCompletion>[0] & { admit?: (c: string, m: string) => string | null },
+		entry: Pick<ResolvedSideTarget, "target" | "model" | "origin" | "implicit">,
+	) => {
 		const connectionId = entry.target.connection;
 		const connection = deps.providers.getConnection(connectionId);
 		if (connection === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' is not configured`));
 		const wireModelId = entry.model ?? connection.defaultModel ?? null;
 		if (wireModelId === null) throw markColdRouteFailure(new Error(`connection '${connectionId}' names no model to ask`));
 		assertSideTargetAvailable(deps.providers, connectionId, wireModelId);
-		const refusal = deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId });
+		const refusal =
+			deps.flowRefusal({ connectionId: connection.id, runtimeId: connection.runtime, wireModelId }) ??
+			request.admit?.(connection.id, wireModelId) ??
+			null;
 		// The flow policy judges this destination alone: the chain's next target may be one the session's context can reach.
 		if (refusal !== null) throw markRouteRefusal(new Error(refusal));
 		const endpointKey = modelEndpointKey(connection, wireModelId);
@@ -252,20 +264,27 @@ export function createSafetyJudgeCompletion(deps: {
 				maxTokens: request.maxTokens,
 				signal: request.signal,
 			});
-			return { text: answer.text, connectionId, model: wireModelId };
+			return { text: answer.text, connectionId, model: wireModelId, ...(entry.implicit ? { fellBackToMain: true } : {}) };
 		} finally {
 			release();
 		}
 	};
-	return async (request) =>
-		walkSideRouteChain({
+	return async (request) => {
+		const resolution = resolveSideRoute(deps.providers, deps.settings(), "judge");
+		if (resolution.targets.length === 0 && request.connectionId && request.model) {
+			const target = { connection: request.connectionId, model: request.model, thinkingLevel: null };
+			const origin = { scope: "default" as const, key: "main", index: 0 };
+			return ask(request, { target, model: request.model, origin, implicit: true });
+		}
+		return walkSideRouteChain({
 			providers: deps.providers,
 			role: "judge",
-			resolution: resolveSideRoute(deps.providers, deps.settings(), "judge"),
+			resolution,
 			sessionId: deps.sessionId?.() ?? null,
 			...(request.signal ? { signal: request.signal } : {}),
 			run: (entry) => ask(request, entry),
 		});
+	};
 }
 
 /**
@@ -402,7 +421,7 @@ export function createSafetyJudgeHost(deps: {
 	loadAllowanceMs?: (connectionId: string, model: string | null) => number;
 	/** Either escalation threshold was reached; contained yolo ends its run on it (ob-yolo D4). */
 	onEscalation?: (note: SafetyJudgeNote) => void;
-}): SafetyJudgeSeat & { escapeScopes: EscapeScopeLedger } {
+}): SafetyJudgeSeat & { escapeScopes: EscapeScopeLedger; reviewDoubt: DoubtReviewer } {
 	const seat = createSafetyJudge({
 		config: () => {
 			const settings = deps.settings();
@@ -454,6 +473,7 @@ export function createSafetyJudgeHost(deps: {
 		review: (subject) => withJudgeCallCapture(() => seat.review(subject)),
 		operatorApproved: () => seat.operatorApproved(),
 		escapeScopes: createEscapeScopeHost(deps),
+		reviewDoubt: reviewThroughJudge(deps.complete, deps.admitScriptFlow),
 	};
 }
 
@@ -488,4 +508,95 @@ function createEscapeScopeHost(deps: {
 			return roots === undefined ? [process.cwd()] : [roots.workspace, ...roots.scratch];
 		},
 	});
+}
+
+const DOUBT_REVIEW_SYSTEM =
+	'Review work whose only passing checks were self-written. Read request, claim, host facts, and diff. Reply ONLY with JSON: {"verdict":"pass"|"fail","reason":"one short sentence","findings":["defect"]}.';
+
+async function boundedReviewDiff(cwd: string, paths: ReadonlyArray<string>, signal: AbortSignal): Promise<string> {
+	const rels = [...new Set(paths)]
+		.slice(0, 20)
+		.map((p) => path.relative(cwd, path.resolve(cwd, p)))
+		.filter((r) => r && !r.startsWith("..") && !path.isAbsolute(r));
+	let text = "";
+	try {
+		const opts = { cwd, timeout: 5_000, maxBuffer: 65_536, signal };
+		if (rels.length)
+			text = (await gitExecFileAsync(["diff", "HEAD", "--no-ext-diff", "--", ...rels], opts)).stdout.trim();
+	} catch {
+		// Non-git dir or unborn HEAD; fall back to reading files below.
+	}
+	for (const rel of rels) {
+		if (signal.aborted || text.length >= 16_000 || text.includes(`b/${rel}`)) continue;
+		try {
+			const body = readFileSync(path.resolve(cwd, rel), "utf8");
+			if (body.length <= 262_144 && !body.includes("\u0000")) text += `${text ? "\n\n" : ""}+++ ${rel}\n${body}`;
+		} catch {
+			// Unreadable, directory, or removed path.
+		}
+	}
+	const safe = redactSecretString(text || "(no readable diff)");
+	return safe.length > 16_000 ? `${safe.slice(0, 15_983)}\n[diff truncated]` : safe;
+}
+
+function reviewThroughJudge(complete: SafetyJudgeCompletion, admitPaths?: SafetyJudgeScriptFlow): DoubtReviewer {
+	return async (input) => {
+		if (input.signal?.aborted) return { status: "cancelled", reason: "nobody read it: cancelled" };
+		const ctrl = new AbortController();
+		const timer = setTimeout(() => ctrl.abort("timeout"), 30_000);
+		timer.unref();
+		const signal = input.signal ? AbortSignal.any([input.signal, ctrl.signal]) : ctrl.signal;
+		let flowBlocked: string | null = null;
+		const admit = (connectionId: string, model: string) =>
+			(flowBlocked ??= admitPaths?.({ connectionId, model, paths: input.changedPaths }) ?? null);
+		try {
+			const diff = await boundedReviewDiff(input.cwd, input.changedPaths, signal);
+			const facts = input.facts.map((f) => `- ${f}`).join("\n") || "- none";
+			const user = redactSecretString(
+				`Request:\n${input.request.slice(0, 4_000)}\n\nClaim:\n${input.claim.slice(0, 4_000)}\n\nFacts:\n${facts}\n\nDiff:\n${diff}`,
+			);
+			const race = new Promise<never>((_, rej) =>
+				signal.addEventListener("abort", () => rej(signal.reason), { once: true }),
+			);
+			const req = {
+				connectionId: input.authorConnection,
+				model: input.authorModel,
+				system: DOUBT_REVIEW_SYSTEM,
+				user,
+				schema: { type: "object" },
+				maxTokens: 512,
+				signal,
+				admit,
+			} as Parameters<SafetyJudgeCompletion>[0];
+			const ans: { text: string; model?: string | null; fellBackToMain?: boolean } = await Promise.race([
+				complete(req),
+				race,
+			]);
+			const model = ans.model ?? input.authorModel;
+			const meta = { model, sameModel: model === input.authorModel, fellBackToMain: ans.fellBackToMain === true };
+			const parsed = parseJsonObjectPayload(ans.text);
+			const v = parsed.ok && isRecord(parsed.value) ? parsed.value : null;
+			if (v?.verdict !== "pass" && v?.verdict !== "fail")
+				return { status: "timed_out", ...meta, reason: "nobody read it: unparsable review verdict" };
+			const clip = (s: unknown, n: number) => (typeof s === "string" ? s.replace(/\s+/gu, " ").trim().slice(0, n) : "");
+			const reason = clip(v.reason, 300);
+			const rawFindings = Array.isArray(v.findings) ? v.findings.slice(0, 6) : [];
+			const findings = rawFindings.map((x) => clip(x, 240)).filter(Boolean);
+			const status = v.verdict === "pass" ? ("passed" as const) : ("failed" as const);
+			return {
+				status,
+				...meta,
+				...(reason ? { reason } : {}),
+				...(status === "failed" && findings.length ? { findings } : {}),
+			};
+		} catch (error) {
+			if (input.signal?.aborted) return { status: "cancelled", reason: "nobody read it: cancelled" };
+			if (ctrl.signal.aborted) return { status: "timed_out", reason: "nobody read it: no answer within 30 s" };
+			const msg = flowBlocked ?? (error instanceof Error ? error.message : String(error));
+			const status = flowBlocked || /information-flow|restricted/iu.test(msg) ? "blocked" : "timed_out";
+			return { status, reason: `nobody read it: ${msg}` };
+		} finally {
+			clearTimeout(timer);
+		}
+	};
 }

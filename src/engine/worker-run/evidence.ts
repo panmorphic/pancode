@@ -7,7 +7,12 @@
  * observations, and the thrash note that tells a stalled run to write or report.
  */
 
-import { citeCallFact, type PreExecutionSettlement, preExecutionSettlementOf } from "../../core/call-fact.js";
+import {
+	type CallFact,
+	citeCallFact,
+	type PreExecutionSettlement,
+	preExecutionSettlementOf,
+} from "../../core/call-fact.js";
 import { observedToolCallOrigin, telemetryContext, withToolTelemetryContext } from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -58,8 +63,10 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 	});
 	const startedCallArgs = new Map<string, unknown>();
 	const settledCallIds = new Set<string>();
-	const noteToolSettled = (toolCallId: string): void => {
+	const settledFacts: CallFact[] = [];
+	const noteToolSettled = (toolCallId: string, fact?: CallFact): void => {
 		settledCallIds.add(toolCallId);
+		if (fact !== undefined) settledFacts.push(fact);
 	};
 
 	/**
@@ -138,6 +145,7 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 					isRecord(startedArgs) ? startedArgs : undefined,
 					delivery,
 				);
+				settledFacts.push(fact);
 				Object.assign(event, { fact });
 				const ctx = withToolTelemetryContext(
 					{
@@ -243,5 +251,5 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 		}
 	};
 
-	return { thrashOutcome, runEffects, callFacts, noteToolSettled, onToolEvent };
+	return { thrashOutcome, runEffects, callFacts, settledFacts, noteToolSettled, onToolEvent };
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { COMPLETION_FACT_NOTES } from "../../core/turn-end.js";
 import type { CompletionFact, MiddlewareEffect, MiddlewareReminderSeverity } from "../../domains/middleware/index.js";
 import {
 	FINISH_CONTRACT_ADVISORY_MESSAGE,
@@ -17,18 +18,6 @@ import type { NoticeSource } from "../notice-source.js";
 import type { AgentRuntime } from "../turn-state.js";
 import type { createReminderBuffer } from "./buffer.js";
 import type { TurnMiddlewareScope } from "./scope.js";
-
-/** What a sealed fact still leaves open, in plain words, when no continuation note names it. */
-const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
-	unvalidated_mutation: "the change has no validation evidence yet",
-	no_checks_declared: "no check is declared in this workspace, so PanCode did not judge the change",
-	failed_check: "a check failed after the last change",
-	uncollected_run: "detached runs are still uncollected",
-	open_task: "tasks are still open",
-	observation_budget: "the observation pool refused the last reads, so what they would return was not read",
-	missing_output: "a file the operator asked for does not exist",
-	unavailable_check: "a check could not run because its program is not installed",
-};
 
 /** The transcript level of a reminder: advice informs, a warning or a hard stop warns. */
 export function reminderNoticeLevel(severity: MiddlewareReminderSeverity): "info" | "warning" {

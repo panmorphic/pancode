@@ -184,6 +184,9 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		get runEffects() {
 			return runEffects;
 		},
+		get settledFacts() {
+			return settledFacts;
+		},
 		get middlewareToolChoice() {
 			return middlewareToolChoice;
 		},
@@ -262,7 +265,8 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 	} = createWorkerGating(scope);
 	const contractCwd = input.cwd ?? process.cwd();
 
-	const { thrashOutcome, runEffects, callFacts, noteToolSettled, onToolEvent } = createWorkerEvidence(scope);
+	const { thrashOutcome, runEffects, callFacts, settledFacts, noteToolSettled, onToolEvent } =
+		createWorkerEvidence(scope);
 	const { terminalHandoffActive, pushHelperTool, beforeToolCall, finishTurn, onAssistantBatch, onMessageEnd } =
 		createWorkerResult(scope);
 
@@ -273,7 +277,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		},
 		onFinish(event) {
 			if (event.toolCallId !== undefined) {
-				if (event.fact !== undefined) noteToolSettled(event.toolCallId);
+				if (event.fact !== undefined) noteToolSettled(event.toolCallId, event.fact);
 				runEffects.checkOutcome(event.toolCallId, event.outcome, event.unresolved);
 			}
 			emit({ type: "pancode_tool_finish", payload: event });
