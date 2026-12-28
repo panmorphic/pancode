@@ -3,19 +3,38 @@
 import { appendHostHandoffNotes } from "../core/host-verification.js";
 import { heldLedger, pendingGraphProposals } from "../domains/agentives/index.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
-import type { DispatchContract, DispatchRequest, WorkerGrantView } from "../domains/dispatch/contract.js";
+import type {
+	DispatchContract,
+	DispatchPlanTaskResolution,
+	DispatchRequest,
+	DispatchSelectRule,
+	WorkerGrantView,
+} from "../domains/dispatch/contract.js";
 import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
-import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../domains/dispatch/execution-plan.js";
-import { executePlan } from "../domains/dispatch/execution-scheduler.js";
+import {
+	compileExecutionPlan,
+	type ExecutionPlan,
+	type ExecutionPlanAgentStep,
+	type ExecutionPlanEdgePolicy,
+	endpointWaveLimit,
+} from "../domains/dispatch/execution-plan.js";
+import {
+	type ExecutionPlanResult,
+	type ExecutionSchedulerAdapter,
+	executePlan,
+} from "../domains/dispatch/execution-scheduler.js";
 import { type LiveCollectiveHandle, revisedStepRequest } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
+import type { RunResult } from "../domains/dispatch/types.js";
 import {
+	createDispatchAbortGuard,
 	fallbackProgressBus,
 	isAdmissionCancellation,
 	type RegisteredDispatchToolDeps,
 	sessionLedgerId,
 } from "./dispatch-call.js";
+import { isPipelineStepFailure } from "./dispatch-gate-runs.js";
 import {
 	closeWhenSettled,
 	openPeerLedger,
@@ -23,8 +42,8 @@ import {
 	seatRequests,
 	seatSerialized,
 } from "./dispatch-ledger.js";
-import type { CompletedRun } from "./dispatch-output.js";
-import type { DispatchToolDeps } from "./dispatch-types.js";
+import { type CompletedRun, completeRun } from "./dispatch-output.js";
+import { type DispatchEnvelopeSettings, type DispatchToolDeps, envelopeLimitsFor } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -125,76 +144,229 @@ export function watchOperatorMailYield(operatorMail: OperatorMailChannel | undef
 	};
 }
 
+export type DispatchPlanMode = "parallel" | "sequential" | "pipeline";
+
 interface RunDetachedOptions {
 	reservationOwnerId?: string;
+	mode?: DispatchPlanMode;
+	writers?: 1;
+	onUpdate?: (result: ToolResult) => void;
 }
 
-async function runDetachedCollective(
-	deps: RegisteredDispatchToolDeps,
-	requests: ReadonlyArray<DispatchRequest>,
-	sessionId: string | null,
-	options?: RunDetachedOptions,
-): Promise<ToolResult> {
-	const detached = deps.dispatch.detached;
-	if (!detached) {
-		return { kind: "error", message: "dispatch: detach is not supported in this context" };
+export interface DispatchPlanLaunchInput {
+	deps: RegisteredDispatchToolDeps;
+	requests: ReadonlyArray<DispatchRequest>;
+	mode: DispatchPlanMode;
+	sessionId: string | null | undefined;
+	writers?: 1;
+	detached: boolean;
+	reservationOwnerId?: string;
+	timeoutMs?: number;
+	signal?: AbortSignal;
+	envelope?: DispatchEnvelopeSettings;
+	select?: DispatchSelectRule;
+	onUpdate?: (result: ToolResult) => void;
+	beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"];
+}
+
+export interface DispatchPlanLaunch {
+	readonly plan: ExecutionPlan;
+	readonly planPromise: Promise<ExecutionPlanResult>;
+	readonly initialStepIds: ReadonlyArray<string>;
+	/** Created only for detached starts; foreground callers never wait on startup first. */
+	readonly startupPromise?: Promise<void>;
+	/** Resolves once the first live run has received a run id (never rejects). */
+	readonly firstRunStarted: Promise<void>;
+	detachToBackground(): void;
+	disposeForeground(): void;
+	isAbortGuardExpired(): boolean;
+	liveRuns(): DetachedBatchRun[];
+	completedRuns(): CompletedRun[];
+	activeRunIds(): string[];
+	openedHandle(): LiveCollectiveHandle | undefined;
+	hasPeerBoard(): boolean;
+	ledgerUnavailableReason(): string | undefined;
+	startedInitialRuns(): { startedStepIds: string[]; canceledStepIds: string[]; runs: DetachedBatchRun[] };
+}
+
+function receiptHasChanges(receipt: RunResult): boolean {
+	return (
+		(receipt.checkoutChanges?.changedPaths.length ?? 0) > 0 ||
+		(receipt.worktree?.changedPaths?.length ?? 0) > 0 ||
+		receipt.worktree?.commit !== undefined
+	);
+}
+
+function initialLaunchableStepIds(plan: ExecutionPlan): string[] {
+	const ids: string[] = [];
+	let agents = 0;
+	let writers = 0;
+	const byEndpoint = new Map<string, number>();
+	for (const step of plan.steps) {
+		if (step.kind !== "agent" || step.dependencies.length > 0) continue;
+		const isWriter = step.scope === "workspace" || (step.writes?.length ?? 0) > 0;
+		if (plan.writers === 1 && isWriter && writers >= 1) continue;
+		if (agents >= plan.maxWorkers) continue;
+		if (step.endpoint !== undefined) {
+			const cap = endpointWaveLimit(step.endpoint);
+			if ((byEndpoint.get(step.endpoint.key) ?? 0) >= cap) continue;
+			byEndpoint.set(step.endpoint.key, (byEndpoint.get(step.endpoint.key) ?? 0) + 1);
+		}
+		agents += 1;
+		if (isWriter) writers += 1;
+		ids.push(step.id);
 	}
-	const preview = deps.dispatch.preview;
-	const collectives = deps.dispatch.collectives;
-	if (preview === undefined || collectives === undefined) {
-		return { kind: "error", message: "dispatch: detached collective requires preview and collectives support" };
-	}
-	const specs = deps.getAgentSpecs();
-	const steps: ExecutionPlanAgentStep[] = requests.map((request, index) => {
-		const spec = specs.find((candidate) => candidate.id === request.agentId);
-		const isWorkspace =
-			request.readOnly !== true &&
-			((request.intent?.writeRoots.length ?? 0) > 0 ||
-				spec?.capabilityClass === "workspace-edit" ||
-				spec?.capabilityClass === "artifact-write");
+	return ids;
+}
+
+function planOriginFor(mode: DispatchPlanMode, writers: 1 | undefined, detached: boolean): string {
+	if (detached && mode === "parallel" && writers !== 1) return "dispatch detached batch";
+	if (mode === "parallel" && writers === 1) return "dispatch writer-limited batch";
+	if (mode === "parallel") return "dispatch parallel batch";
+	return `dispatch ${mode}`;
+}
+
+function edgePolicyFor(mode: DispatchPlanMode, stepCount: number): ExecutionPlanEdgePolicy | undefined {
+	if (stepCount <= 1) return undefined;
+	if (mode === "pipeline") {
 		return {
-			kind: "agent",
-			// The reservation names a task by its place in the call, which a refused sibling leaves a gap in.
-			id: request.reservation?.memberId ?? `task-${index + 1}`,
-			agentId: request.agentId,
-			executionRole: isWorkspace ? "builder" : "explorer",
-			task: request.task,
-			dependencies: [],
-			scope: isWorkspace ? "workspace" : "readonly",
-			expectedResultContract: isWorkspace ? "code-report" : "scout-report",
-			requestedAuthority: isWorkspace ? "workspace-edit" : "read-only",
-			approvedAuthority: isWorkspace ? "workspace-edit" : "read-only",
+			chainWorktreeBase: true,
+			carryOutput: "pipeline",
+			partialWorkToReviewer: true,
+			haltOnQualityFail: true,
 		};
-	});
+	}
+	if (mode === "sequential") {
+		return { chainWorktreeBase: true, carryOutput: "none" };
+	}
+	return undefined;
+}
+
+/**
+ * Shared `executePlan` adapter for detached and foreground batch, writer-limited batch,
+ * sequential, and pipeline dispatches. Foreground is a detached plan that the caller awaits
+ * directly (never waiting on detached startup first, so any pre-launch failure reaches it once).
+ */
+export function launchDispatchPlan(input: DispatchPlanLaunchInput): DispatchPlanLaunch {
+	const {
+		deps,
+		requests,
+		mode,
+		sessionId,
+		writers,
+		detached: initialDetached,
+		timeoutMs,
+		signal,
+		envelope,
+		select,
+		onUpdate,
+		beforeCollectiveClose,
+	} = input;
+	const providedOwnerId =
+		input.reservationOwnerId ?? requests.find((request) => request.reservation !== undefined)?.reservation?.ownerId;
+	const preview = deps.dispatch.preview;
+	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
+	const previewCache = new Map<string, DispatchPlanTaskResolution>();
+	const steps: ExecutionPlanAgentStep[] = [];
+	try {
+		for (const [index, request] of requests.entries()) {
+			const spec = specs.get(request.agentId);
+			const isWorkspace =
+				request.readOnly !== true &&
+				((request.intent?.writeRoots.length ?? 0) > 0 ||
+					(writers === 1
+						? spec?.capabilityClass !== "read-only"
+						: spec?.capabilityClass === "workspace-edit" || spec?.capabilityClass === "artifact-write"));
+			const id = request.reservation?.memberId ?? `task-${index + 1}`;
+			const resolution = preview?.(request);
+			if (resolution !== undefined) previewCache.set(id, resolution);
+			const prevStep = steps[index - 1];
+			const dependencies = (mode === "sequential" || mode === "pipeline") && prevStep !== undefined ? [prevStep.id] : [];
+			steps.push({
+				kind: "agent",
+				id,
+				agentId: request.agentId,
+				executionRole: request.executionRole ?? (isWorkspace ? "builder" : "explorer"),
+				task: request.task,
+				dependencies,
+				scope: isWorkspace ? "workspace" : "readonly",
+				expectedResultContract: isWorkspace ? "code-report" : "scout-report",
+				requestedAuthority: isWorkspace ? "workspace-edit" : "read-only",
+				approvedAuthority: isWorkspace ? "workspace-edit" : "read-only",
+				...(resolution?.endpoint !== undefined
+					? { endpoint: { key: resolution.endpoint.key, limit: resolution.endpoint.limit } }
+					: {}),
+			});
+		}
+	} catch (error) {
+		if (providedOwnerId !== undefined) {
+			try {
+				deps.dispatch.reservations?.rollbackUnconsumed(providedOwnerId);
+			} catch (rollbackError) {
+				reportDispatchDiagnostic("rollback unconsumed dispatch reservation", rollbackError);
+			}
+		}
+		throw error;
+	}
+	const configuredMaxWorkers = deps.dispatch.maxWorkers?.();
+	const maxWorkers =
+		mode === "sequential" || mode === "pipeline"
+			? 1
+			: Math.max(
+					1,
+					configuredMaxWorkers !== undefined && Number.isInteger(configuredMaxWorkers) && configuredMaxWorkers >= 1
+						? Math.min(steps.length, configuredMaxWorkers)
+						: steps.length,
+				);
+	const edgePolicy = edgePolicyFor(mode, steps.length);
 	const plan = compileExecutionPlan({
-		topology: "parallel",
-		rootTask: "detached batch",
-		maxWorkers: Math.max(1, steps.length),
-		onFailure: "continue",
+		topology: mode,
+		rootTask: planOriginFor(mode, writers, initialDetached),
+		maxWorkers,
+		...(writers === 1 ? { writers: 1 as const } : {}),
+		...(edgePolicy !== undefined ? { edgePolicy } : {}),
+		onFailure: mode === "parallel" ? "continue" : "stop",
 		steps,
 	});
+	const stepOrder: string[] = steps.map((step) => step.id);
 	const byStep = new Map<string, DispatchRequest>(
 		steps.map((step, index) => [step.id, structuredClone(requests[index] as DispatchRequest)]),
 	);
-	const providedOwnerId = options?.reservationOwnerId;
-	const initialStepIds = steps.map((step) => step.id);
+	const initialStepIds = initialLaunchableStepIds(plan);
 	const startedByStep = new Map<string, DetachedBatchRun>();
 	const canceledInitialSteps = new Map<string, unknown>();
 	const canceledAssignmentIds = new Set<string>();
+	const activeRunIdSet = new Set<string>();
+	const liveByStep = new Map<string, DetachedBatchRun>();
+	const completedByStep = new Map<string, CompletedRun>();
+	const forcePeerBoard = mode === "parallel" && (steps.length > 1 || envelope !== undefined || select !== undefined);
 	let openedHandle: LiveCollectiveHandle | undefined;
+	let ledgerSettled = false;
+	let ledgerUnavailableReason: string | undefined;
+	let isDetached = initialDetached;
+	let firstStarted = false;
+	let resolveFirstRun: () => void = () => {};
+	const firstRunStarted = new Promise<void>((resolve) => {
+		resolveFirstRun = resolve;
+	});
+	const markFirstRunStarted = (): void => {
+		if (firstStarted) return;
+		firstStarted = true;
+		resolveFirstRun();
+	};
+
 	let startupDone = false;
 	let resolveStartup: () => void = () => {};
 	let rejectStartup: (error: unknown) => void = () => {};
-	const startupPromise = new Promise<void>((resolve, reject) => {
-		resolveStartup = resolve;
-		rejectStartup = reject;
-	});
+	const startupPromise = initialDetached
+		? new Promise<void>((resolve, reject) => {
+				resolveStartup = resolve;
+				rejectStartup = reject;
+			})
+		: undefined;
 	const checkStartupReady = (): void => {
-		if (startupDone) return;
-		if (
-			openedHandle !== undefined &&
-			initialStepIds.every((id) => startedByStep.has(id) || canceledInitialSteps.has(id))
-		) {
+		if (!initialDetached || startupDone) return;
+		if (ledgerSettled && initialStepIds.every((id) => startedByStep.has(id) || canceledInitialSteps.has(id))) {
 			startupDone = true;
 			if (startedByStep.size > 0) {
 				resolveStartup();
@@ -210,15 +382,44 @@ async function runDetachedCollective(
 			}
 		}
 	};
+
+	const planAbort = initialDetached ? undefined : new AbortController();
+	const abortGuard = initialDetached
+		? undefined
+		: createDispatchAbortGuard(deps.dispatch, () => activeRunIdSet, timeoutMs, signal);
+	const forwardAbort = (): void => {
+		if (planAbort !== undefined && !planAbort.signal.aborted) {
+			planAbort.abort(abortGuard?.signal.reason);
+		}
+	};
+	if (abortGuard !== undefined) {
+		if (abortGuard.signal.aborted) forwardAbort();
+		else abortGuard.signal.addEventListener("abort", forwardAbort, { once: true });
+	}
+	const detachForegroundSignal = (): void => {
+		if (abortGuard !== undefined) {
+			abortGuard.signal.removeEventListener("abort", forwardAbort);
+			abortGuard.dispose();
+		}
+	};
+
 	let providedOwnerUsed = false;
 	let syntheticReserveSeq = 0;
 	const launchedSteps = new Set<string>();
 	const ledgerId = sessionLedgerId(deps.dispatch, sessionId);
+	const startedAtMs = Date.now();
+	const ledgerEnvelope = envelopeLimitsFor(envelope, startedAtMs);
+	const ledgerIsolation = deps.getSandboxIsolation?.();
 
-	const planPromise = executePlan(plan, {
-		collectives,
+	const adapter: ExecutionSchedulerAdapter = {
+		...(deps.dispatch.collectives !== undefined ? { collectives: deps.dispatch.collectives } : {}),
 		ownerSessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
 		ledgerId,
+		ledgerOrigin: planOriginFor(mode, writers, initialDetached),
+		...(ledgerEnvelope !== undefined ? { ledgerEnvelope } : {}),
+		...(ledgerIsolation !== undefined ? { ledgerIsolation } : {}),
+		...(forcePeerBoard ? { forcePeerBoard: true } : {}),
+		...(beforeCollectiveClose !== undefined ? { beforeCollectiveClose } : {}),
 		initialStepWrites(step) {
 			const writeRoots = byStep.get(step.id)?.intent?.writeRoots;
 			if (writeRoots !== undefined && writeRoots.length > 0) return [...writeRoots];
@@ -226,9 +427,18 @@ async function runDetachedCollective(
 		},
 		onCollectiveOpened(handle) {
 			openedHandle = handle;
+			ledgerSettled = true;
+			checkStartupReady();
+		},
+		onLedgerUnavailable(reason) {
+			ledgerUnavailableReason = reason;
+			ledgerSettled = true;
+			onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
 			checkStartupReady();
 		},
 		awaitPendingDecisions(handle) {
+			// A foreground call holds the main agent's turn, so main cannot answer a graph.propose until it returns.
+			if (!isDetached) return Promise.resolve();
 			const held = heldLedger(handle.ledgerId);
 			const current = held?.collective(handle.collectiveId);
 			if (
@@ -263,19 +473,31 @@ async function runDetachedCollective(
 			});
 		},
 		onEditAddStep(step, request) {
-			if (request !== undefined) byStep.set(step.id, structuredClone(request));
+			if (request !== undefined) {
+				byStep.set(step.id, structuredClone(request));
+				if (!stepOrder.includes(step.id)) stepOrder.push(step.id);
+			}
 		},
 		onEditRollbackStep(stepId) {
 			byStep.delete(stepId);
+			previewCache.delete(stepId);
+			const idx = stepOrder.indexOf(stepId);
+			if (idx !== -1) stepOrder.splice(idx, 1);
 		},
 		onEditReviseStep(step, change) {
 			const existing = byStep.get(step.id);
 			if (existing === undefined) return;
+			previewCache.delete(step.id);
 			byStep.set(step.id, revisedStepRequest(existing, step, change));
 		},
 		preflight(step) {
 			const request = byStep.get(step.id);
-			if (request === undefined) throw new Error(`detached plan step '${step.id}' has no request`);
+			if (request === undefined) throw new Error(`dispatch plan step '${step.id}' has no request`);
+			const cached = previewCache.get(step.id);
+			if (cached !== undefined) {
+				return { step, costUpperBoundUsd: cached.costUpperBoundUsd, hostId: cached.host.id };
+			}
+			if (preview === undefined) return { step, costUpperBoundUsd: 0, hostId: "local" };
 			const resolution = preview(request);
 			return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
 		},
@@ -287,25 +509,50 @@ async function runDetachedCollective(
 			syntheticReserveSeq += 1;
 			return { ownerId: `detached-${Date.now().toString(36)}-${syntheticReserveSeq}` };
 		},
-		async run(step, handoffs, reservation, place) {
+		async run(step, handoffs, reservation, place, stepSignal, edge) {
 			const base = byStep.get(step.id);
-			if (base === undefined) throw new Error(`detached plan step '${step.id}' has no request`);
+			if (base === undefined) throw new Error(`dispatch plan step '${step.id}' has no request`);
 			const isFirstLaunch = !launchedSteps.has(step.id);
 			launchedSteps.add(step.id);
 			const { reservation: _staleReservation, runIdHint: baseRunIdHint, ...cleanBase } = base;
 			const useReservation = providedOwnerId !== undefined && reservation.ownerId === providedOwnerId;
+			const worktreeChain =
+				edge?.worktreeBase !== undefined && cleanBase.worktree === true
+					? {
+							taskWorktreeBase: edge.worktreeBase,
+							...(edge.worktreeLandBase !== undefined ? { taskWorktreeLandBase: edge.worktreeLandBase } : {}),
+						}
+					: {};
+			const edgeInput =
+				edge?.pipelineInput !== undefined
+					? { pipelineInput: edge.pipelineInput }
+					: handoffs.length > 0
+						? { predecessorHandoffs: handoffs }
+						: {};
 			const request: DispatchRequest = {
 				...cleanBase,
+				...worktreeChain,
+				...edgeInput,
 				...(isFirstLaunch && baseRunIdHint !== undefined ? { runIdHint: baseRunIdHint } : {}),
-				predecessorHandoffs: handoffs,
 				...(useReservation ? { reservation } : {}),
 				...place,
 			};
+			const batched = mode === "parallel" && requests.length > 1;
+			const preparation = isDetached
+				? { detached: true, ...(batched ? { batched: true } : {}) }
+				: {
+						...(batched ? { batched: true } : {}),
+						...(abortGuard !== undefined
+							? { signal: abortGuard.signal }
+							: stepSignal !== undefined
+								? { signal: stepSignal }
+								: {}),
+					};
 			let handle: Awaited<ReturnType<typeof deps.dispatch.dispatch>>;
 			try {
-				handle = await deps.dispatch.dispatch(request, undefined, { detached: true });
+				handle = await deps.dispatch.dispatch(request, undefined, preparation);
 			} catch (error) {
-				if (isAdmissionCancellation(error)) {
+				if (isDetached && isAdmissionCancellation(error)) {
 					// Keep already-started detached siblings running; settle only this queued step as canceled.
 					const detail = error instanceof Error ? error.message : String(error);
 					if (initialStepIds.includes(step.id)) {
@@ -330,26 +577,64 @@ async function runDetachedCollective(
 				}
 				throw error;
 			}
+			const batchRun: DetachedBatchRun = {
+				runId: handle.runId,
+				assignmentId: handle.runId,
+				agentId: request.agentId,
+			};
+			activeRunIdSet.add(handle.runId);
+			liveByStep.set(step.id, batchRun);
+			if (!isDetached) abortGuard?.adopt(handle.runId);
+			markFirstRunStarted();
 			if (initialStepIds.includes(step.id)) {
-				startedByStep.set(step.id, {
-					runId: handle.runId,
-					assignmentId: handle.runId,
-					agentId: request.agentId,
-				});
+				startedByStep.set(step.id, batchRun);
 				checkStartupReady();
 			}
 			const completion = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps)).completion;
 			return {
 				assignmentId: handle.runId,
-				result: completion.then(({ receipt }) => ({
-					stepId: step.id,
-					assignmentId: handle.runId,
-					terminalRunId: receipt.runId,
-					runDigest: receipt.digest,
-					output: appendHostHandoffNotes(receipt),
-					succeeded: receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded"),
-					integrityValid: true,
-				})),
+				result: completion.then(
+					({ receipt, summary }) => {
+						activeRunIdSet.delete(handle.runId);
+						liveByStep.delete(step.id);
+						const completed = completeRun(deps, receipt, summary);
+						completedByStep.set(step.id, completed);
+						const qualityFailed = receipt.quality?.resultContract?.quality === "fail";
+						const outcomeDetail = receipt.outcomeDetail ?? receipt.failureMessage;
+						const wt = receipt.worktree;
+						return {
+							stepId: step.id,
+							assignmentId: handle.runId,
+							terminalRunId: receipt.runId,
+							runDigest: receipt.digest ?? "",
+							output: appendHostHandoffNotes(receipt),
+							succeeded: !isPipelineStepFailure(receipt),
+							integrityValid: true,
+							...(wt !== undefined
+								? {
+										worktree: {
+											...(wt.base !== undefined ? { base: wt.base } : {}),
+											...(wt.commit !== undefined ? { commit: wt.commit } : {}),
+											applied: wt.applied,
+											branch: wt.branch,
+											...(wt.reason !== undefined ? { reason: wt.reason } : {}),
+											...(wt.detail !== undefined ? { detail: wt.detail } : {}),
+											...(wt.changedPaths !== undefined ? { changedPaths: wt.changedPaths } : {}),
+										},
+									}
+								: {}),
+							...(receipt.outcomeCode != null ? { outcomeCode: receipt.outcomeCode } : {}),
+							...(outcomeDetail != null ? { outcomeDetail } : {}),
+							...(qualityFailed ? { qualityFailed: true } : {}),
+							...(receiptHasChanges(receipt) ? { hasChanges: true } : {}),
+						};
+					},
+					(error: unknown) => {
+						activeRunIdSet.delete(handle.runId);
+						liveByStep.delete(step.id);
+						throw error;
+					},
+				),
 			};
 		},
 		cancel: (assignmentId, reason) => {
@@ -364,35 +649,93 @@ async function runDetachedCollective(
 				deps.dispatch.reservations?.rollbackUnconsumed(ownerId);
 			}
 		},
-	});
-	planPromise.then(
-		() => {
-			if (!startupDone) {
-				startupDone = true;
-				rejectStartup(new Error("detached collective closed before its runs started"));
-			}
-		},
-		(error) => {
-			if (!startupDone) {
-				startupDone = true;
-				rejectStartup(error);
-			}
-		},
-	);
-	await startupPromise;
-	// Keep the background scheduler promise handled after startup succeeds.
-	planPromise.catch((error) => {
-		reportDispatchDiagnostic("detached collective scheduler", error);
-	});
+	};
 
-	const startedStepIds = initialStepIds.filter((id) => startedByStep.has(id));
-	const canceledStepIds = initialStepIds.filter((id) => canceledInitialSteps.has(id));
-	const runs = startedStepIds.map((id) => startedByStep.get(id) as DetachedBatchRun);
+	const planPromise = executePlan(plan, adapter, planAbort?.signal);
+	if (initialDetached) {
+		planPromise.then(
+			() => {
+				if (!startupDone) {
+					startupDone = true;
+					rejectStartup(new Error("detached collective closed before its runs started"));
+				}
+			},
+			(error) => {
+				if (!startupDone) {
+					startupDone = true;
+					rejectStartup(error);
+				} else {
+					reportDispatchDiagnostic("detached collective scheduler", error);
+				}
+			},
+		);
+	}
+
+	return {
+		plan,
+		planPromise,
+		initialStepIds,
+		...(startupPromise !== undefined ? { startupPromise } : {}),
+		firstRunStarted,
+		detachToBackground() {
+			isDetached = true;
+			detachForegroundSignal();
+		},
+		disposeForeground() {
+			detachForegroundSignal();
+		},
+		isAbortGuardExpired: () => abortGuard?.isExpired() === true,
+		liveRuns: () => [...liveByStep.values()],
+		completedRuns: () =>
+			stepOrder.flatMap((id) => {
+				const completed = completedByStep.get(id);
+				return completed === undefined ? [] : [completed];
+			}),
+		activeRunIds: () => [...activeRunIdSet],
+		openedHandle: () => openedHandle,
+		hasPeerBoard: () => forcePeerBoard || (plan.maxWorkers >= 2 && stepOrder.length > 1),
+		ledgerUnavailableReason: () => ledgerUnavailableReason,
+		startedInitialRuns() {
+			const startedStepIds = initialStepIds.filter((id) => startedByStep.has(id));
+			const canceledStepIds = initialStepIds.filter((id) => canceledInitialSteps.has(id));
+			const runs = startedStepIds.map((id) => startedByStep.get(id) as DetachedBatchRun);
+			return { startedStepIds, canceledStepIds, runs };
+		},
+	};
+}
+
+async function runDetachedCollective(
+	deps: RegisteredDispatchToolDeps,
+	requests: ReadonlyArray<DispatchRequest>,
+	sessionId: string | null,
+	options?: RunDetachedOptions,
+): Promise<ToolResult> {
+	const detached = deps.dispatch.detached;
+	if (!detached) {
+		return { kind: "error", message: "dispatch: detach is not supported in this context" };
+	}
+	if (deps.dispatch.preview === undefined || deps.dispatch.collectives === undefined) {
+		return { kind: "error", message: "dispatch: detached collective requires preview and collectives support" };
+	}
+	const launch = launchDispatchPlan({
+		deps,
+		requests,
+		mode: options?.mode ?? "parallel",
+		...(options?.writers === 1 ? { writers: 1 as const } : {}),
+		sessionId,
+		detached: true,
+		...(options?.reservationOwnerId !== undefined ? { reservationOwnerId: options.reservationOwnerId } : {}),
+		...(options?.onUpdate !== undefined ? { onUpdate: options.onUpdate } : {}),
+	});
+	await launch.startupPromise;
+
+	const { startedStepIds, canceledStepIds, runs } = launch.startedInitialRuns();
 	const assignmentIds = runs.map((run) => run.assignmentId);
-	const collectiveRef =
-		openedHandle === undefined ? null : { ledger: openedHandle.ledgerId, collective: openedHandle.collectiveId };
+	const handle = launch.openedHandle();
+	const collectiveRef = handle === undefined ? null : { ledger: handle.ledgerId, collective: handle.collectiveId };
 	const batchId =
 		collectiveRef !== null ? `${collectiveRef.ledger}/${collectiveRef.collective}` : `batch-${Date.now().toString(36)}`;
+	const unavailable = launch.ledgerUnavailableReason();
 	return registerAndFormatDetachedBatch(deps, detached, {
 		batchId,
 		runs,
@@ -401,6 +744,7 @@ async function runDetachedCollective(
 		collective: collectiveRef,
 		stepIds: startedStepIds,
 		...(canceledStepIds.length > 0 ? { canceledStepIds } : {}),
+		...(unavailable !== undefined ? { ledgerUnavailable: unavailable } : {}),
 	});
 }
 
@@ -479,9 +823,10 @@ async function registerAndFormatDetachedBatch(
 		collective: { ledger: string; collective: string } | null;
 		stepIds?: ReadonlyArray<string>;
 		canceledStepIds?: ReadonlyArray<string>;
+		ledgerUnavailable?: string;
 	},
 ): Promise<ToolResult> {
-	const { batchId, runs, assignmentIds, sessionId, collective, stepIds, canceledStepIds } = input;
+	const { batchId, runs, assignmentIds, sessionId, collective, stepIds, canceledStepIds, ledgerUnavailable } = input;
 	// The runs are live; make their assignment records durable before returning
 	// so an immediate collect resolves the logical assignment (and any queued
 	// retry) instead of falling back to a bare, possibly-failed first attempt.
@@ -510,6 +855,7 @@ async function registerAndFormatDetachedBatch(
 			? ` (${canceledStepIds.length} queued canceled: ${canceledStepIds.join(", ")})`
 			: "";
 	const lines = [
+		...(ledgerUnavailable !== undefined ? [`[warning] ${ledgerUnavailable}`] : []),
 		`dispatch (detached) batch=${batchId}${collectiveTag} started ${runs.length} run(s)${canceledTag}`,
 		...runs.map((run, index) => {
 			const withheld = deps.dispatch.getRun(run.runId)?.projection?.withheld ?? [];

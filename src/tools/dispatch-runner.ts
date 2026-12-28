@@ -481,11 +481,9 @@ export async function runDispatchTool(
 			...(snapshot.detach ? { detached: true } : {}),
 			...(options?.turnConstraints === undefined ? {} : { turnConstraints: structuredClone(options.turnConstraints) }),
 			...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
-			// Detached runs observe the turn signal only while initial admission is in flight (see invocationDispatch).
-			...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
 			...(deadlineAt === undefined ? {} : { deadlineAt }),
 		},
-		snapshot.detach ? options?.signal : undefined,
+		options?.signal,
 	);
 	deps.dispatch = invocation.dispatch;
 	let review = snapshot.review === undefined ? undefined : structuredClone(snapshot.review);
@@ -618,11 +616,7 @@ export async function runDispatchTool(
 	// Phase D: a worker ask routed to the main agent needs a caller that can
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
-	const grantRouteRefusal =
-		backgroundRefusal ??
-		(snapshot.writers === 1 && mode === "parallel" && requests.length > 1 && !snapshot.detach
-			? "a writer-limited batch admits its writers from this turn"
-			: null);
+	const grantRouteRefusal = backgroundRefusal;
 	const mainCanSteer =
 		turnAllowsTool(options?.turnConstraints, ToolNames.Steer) &&
 		(options?.allowedTools === undefined || options.allowedTools.includes(ToolNames.Steer)) &&
@@ -743,12 +737,12 @@ export async function runDispatchTool(
 		if (snapshot.detach) {
 			try {
 				return withApprovalHeaderLines(
-					await runDetached(
-						deps,
-						requests,
-						options?.sessionId ?? null,
-						reservationOwnerId === undefined ? undefined : { reservationOwnerId },
-					),
+					await runDetached(deps, requests, options?.sessionId ?? null, {
+						...(reservationOwnerId === undefined ? {} : { reservationOwnerId }),
+						...(mode === "parallel" || mode === "sequential" || mode === "pipeline" ? { mode } : {}),
+						...(snapshot.writers === 1 ? { writers: 1 as const } : {}),
+						...(options?.onUpdate === undefined ? {} : { onUpdate: options.onUpdate }),
+					}),
 					dispatchApprovalLines([], approvedExternal),
 				);
 			} catch (err) {
@@ -844,6 +838,10 @@ export async function runDispatchTool(
 								envelope,
 								select,
 								deadlineAt,
+								background,
+								yieldMail,
+								reservationOwnerId,
+								options?.onUpdate,
 							)
 						: await runBatch(
 								deps,
@@ -856,6 +854,8 @@ export async function runDispatchTool(
 								select,
 								deadlineAt,
 								yieldMail,
+								reservationOwnerId,
+								options?.onUpdate,
 							);
 				({ runs, board, envelope: envelopeSummary } = batch);
 			}

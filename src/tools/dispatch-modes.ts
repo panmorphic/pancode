@@ -45,25 +45,17 @@ import {
 import {
 	type BackgroundSwitch,
 	DispatchBackgroundedError,
+	type DispatchPlanLaunch,
+	launchDispatchPlan,
 	watchGrantYield,
 	watchOperatorMailYield,
 } from "./dispatch-detach.js";
 import { isPipelineStepFailure, pipelineFailureReason } from "./dispatch-gate-runs.js";
-import {
-	closeWhenSettled,
-	openPeerLedger,
-	openSerializedLedger,
-	seatRequests,
-	seatSerialized,
-} from "./dispatch-ledger.js";
+import { closeWhenSettled, openSerializedLedger, seatSerialized } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import {
-	type DispatchEnvelopeSettings,
-	type DispatchEnvelopeSummary,
-	type DispatchToolDeps,
-	envelopeLimitsFor,
-} from "./dispatch-types.js";
+import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
+import type { ToolResult } from "./tool-spec.js";
 
 export class PipelineHaltError extends Error {
 	constructor(
@@ -512,18 +504,14 @@ async function recordBatchWorktreeSubmissions(
 	}
 }
 
-/** Close once with the batch's envelope spend; idempotent once the collective is closed. */
-async function closeBatchCollective(
+/** Compute the batch's envelope spend before `executePlan` closes the collective. */
+function computeBatchEnvelope(
 	board: { ledger: string; collective: string },
-	canceled: boolean,
 	envelope: DispatchEnvelopeSettings | undefined,
 	startedMono: number,
 	runs: ReadonlyArray<CompletedRun>,
-): Promise<DispatchEnvelopeSummary | undefined> {
-	if (envelope === undefined) {
-		await closeCollective(board.ledger, board.collective, canceled);
-		return undefined;
-	}
+): { closeEnvelope: CloseEnvelope; summary: DispatchEnvelopeSummary } | undefined {
+	if (envelope === undefined) return undefined;
 	const view = readCollective(board.ledger, board.collective);
 	if (view === undefined || view.close !== undefined) return undefined;
 	const elapsedMs = Math.max(0, Math.round(performance.now() - startedMono));
@@ -554,14 +542,141 @@ async function closeBatchCollective(
 		...(seatCreditsNanoAiu !== undefined ? { seatCreditsNanoAiu: Math.max(0, Math.round(seatCreditsNanoAiu)) } : {}),
 	};
 	const closeEnvelope: CloseEnvelope = { spend, ...(endedBy === undefined ? {} : { endedBy }) };
-	await closeCollective(board.ledger, board.collective, canceled, undefined, closeEnvelope);
 	return {
-		limits: { ...envelope, ...(deadlineAt !== undefined ? { deadlineAt } : {}) },
-		...closeEnvelope,
+		closeEnvelope,
+		summary: {
+			limits: { ...envelope, ...(deadlineAt !== undefined ? { deadlineAt } : {}) },
+			...closeEnvelope,
+		},
 	};
 }
 
-export async function runBatch(
+/**
+ * Await a foreground plan directly (never waiting on detached startup first) while racing
+ * operator backgrounding, worker permission yields, and pending operator steer mail.
+ */
+async function waitForForegroundPlan(
+	deps: RegisteredDispatchToolDeps,
+	launch: DispatchPlanLaunch,
+	background: BackgroundSwitch | undefined,
+	operatorMail: OperatorMailChannel | undefined,
+): Promise<void> {
+	let backgrounded = false;
+	const completion = launch.planPromise.then(() => ({ kind: "completed" as const }));
+	const grantYield = watchGrantYield(deps.dispatch, () => launch.activeRunIds());
+	const mailYield = watchOperatorMailYield(operatorMail);
+	const never = new Promise<never>(() => {});
+	const interrupt = launch.firstRunStarted.then(() =>
+		Promise.race([
+			background !== undefined ? background.requested.then(() => ({ kind: "background" as const })) : never,
+			grantYield.requested,
+			mailYield.requested,
+		]),
+	);
+	try {
+		const settled = await Promise.race([completion, interrupt]).finally(() => {
+			grantYield.dispose();
+			mailYield.dispose();
+		});
+		if (settled.kind === "completed") return;
+		const live = launch.liveRuns();
+		if (live.length === 0) {
+			await launch.planPromise;
+			return;
+		}
+		backgrounded = true;
+		launch.detachToBackground();
+		launch.planPromise.catch((error) => {
+			reportDispatchDiagnostic("backgrounded collective scheduler", error);
+		});
+		const handle = launch.openedHandle();
+		const collectiveRef = handle === undefined ? null : { ledger: handle.ledgerId, collective: handle.collectiveId };
+		const boardRef = launch.hasPeerBoard() ? collectiveRef : null;
+		const batchId =
+			collectiveRef !== null ? `${collectiveRef.ledger}/${collectiveRef.collective}` : newGateGroupId("batch");
+		throw new DispatchBackgroundedError(
+			batchId,
+			live,
+			launch.completedRuns(),
+			[],
+			boardRef,
+			settled.kind === "yield" ? settled.views : [],
+			collectiveRef,
+			settled.kind === "mail",
+		);
+	} finally {
+		if (!backgrounded) launch.disposeForeground();
+	}
+}
+
+async function runParallelPlan(input: {
+	deps: RegisteredDispatchToolDeps;
+	requests: ReadonlyArray<DispatchRequest>;
+	writers?: 1;
+	timeoutMs: number | undefined;
+	signal: AbortSignal | undefined;
+	background?: BackgroundSwitch;
+	sessionId: string | null | undefined;
+	envelope?: DispatchEnvelopeSettings;
+	select?: DispatchSelectRule;
+	deadlineAt?: number;
+	operatorMail?: OperatorMailChannel;
+	reservationOwnerId?: string;
+	onUpdate?: (result: ToolResult) => void;
+}): Promise<BatchOutcome> {
+	const {
+		deps,
+		requests,
+		writers,
+		timeoutMs,
+		signal,
+		background,
+		sessionId,
+		envelope,
+		select,
+		deadlineAt,
+		operatorMail,
+		reservationOwnerId,
+		onUpdate,
+	} = input;
+	const startedMono = performance.now();
+	let envelopeSummary: DispatchEnvelopeSummary | undefined;
+	let launch!: DispatchPlanLaunch;
+	launch = launchDispatchPlan({
+		deps,
+		requests,
+		mode: "parallel",
+		...(writers === 1 ? { writers: 1 as const } : {}),
+		sessionId,
+		detached: false,
+		...(reservationOwnerId !== undefined ? { reservationOwnerId } : {}),
+		...(timeoutMs !== undefined ? { timeoutMs } : {}),
+		...(signal !== undefined ? { signal } : {}),
+		...(envelope !== undefined ? { envelope } : {}),
+		...(select !== undefined ? { select } : {}),
+		...(onUpdate !== undefined ? { onUpdate } : {}),
+		async beforeCollectiveClose(boardRef) {
+			const settledRuns = launch.completedRuns();
+			await recordBatchWorktreeSubmissions(boardRef, settledRuns, select, signal, deadlineAt);
+			const computed = computeBatchEnvelope(boardRef, envelope, startedMono, settledRuns);
+			if (computed === undefined) return undefined;
+			envelopeSummary = computed.summary;
+			return { envelope: computed.closeEnvelope };
+		},
+	});
+	await waitForForegroundPlan(deps, launch, background, operatorMail);
+	const runs = launch.completedRuns();
+	const handle = launch.openedHandle();
+	const boardRef =
+		handle !== undefined && launch.hasPeerBoard() ? { ledger: handle.ledgerId, collective: handle.collectiveId } : null;
+	return {
+		runs,
+		board: boardRef === null ? null : renderAgentLedgerSection(boardRef, answeredOnBoard(deps, boardRef)),
+		...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
+	};
+}
+
+export function runBatch(
 	deps: RegisteredDispatchToolDeps,
 	requests: ReadonlyArray<DispatchRequest>,
 	timeoutMs: number | undefined,
@@ -572,99 +687,27 @@ export async function runBatch(
 	select?: DispatchSelectRule,
 	deadlineAt?: number,
 	operatorMail?: OperatorMailChannel,
+	reservationOwnerId?: string,
+	onUpdate?: (result: ToolResult) => void,
 ): Promise<BatchOutcome> {
-	// This arm is the concurrent parallel fan-out, so its peers can see each
-	// other. The ledger opens before admission and every request carries it, so
-	// no worker spawns into a dispatch whose board it cannot reach.
-	const startedAtMs = Date.now();
-	const startedMono = performance.now();
-	const collective = await openPeerLedger(
-		sessionLedgerId(deps.dispatch, sessionId),
+	return runParallelPlan({
+		deps,
 		requests,
-		"dispatch parallel batch",
-		undefined,
-		envelopeLimitsFor(envelope, startedAtMs),
-	);
-	const board = { ledger: collective.ledger, collective: collective.collective };
-	const ledgered = seatRequests(collective, requests);
-	let assignmentIds: ReadonlyArray<string> = [];
-	// Create the guard before admission so operator Escape or timeout reaches queued members immediately.
-	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => assignmentIds, timeoutMs, signal);
-	// The board closes when the batch settles, in this call or, once
-	// backgrounded, when its still-live runs do; the converted record carries
-	// the board so a later collect can render it.
-	let backgrounded = false;
-	try {
-		const handle = await deps.dispatch.dispatchBatch(ledgered, { signal: abortGuard.signal });
-		assignmentIds = handle.assignmentIds;
-		// A cancel or timeout that landed as dispatchBatch returned missed assignmentIds, so adopt aborts them now.
-		for (const runId of assignmentIds) abortGuard.adopt(runId);
-		const registered = deps.runEvents.registerBatch(
-			handle,
-			ledgered.map((request) => request.agentId),
-			fallbackProgressBus(deps),
-		);
-		const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
-		const grantYield = watchGrantYield(deps.dispatch, () => handle.assignmentIds);
-		const mailYield = watchOperatorMailYield(operatorMail);
-		const settled = await Promise.race([
-			completion,
-			background.requested.then(() => ({ kind: "background" as const })),
-			grantYield.requested,
-			mailYield.requested,
-		]).finally(() => {
-			grantYield.dispose();
-			mailYield.dispose();
-		});
-		if (settled.kind === "background" || settled.kind === "yield" || settled.kind === "mail") {
-			// The batch drain keeps metering; only this await unwinds. Every run in
-			// a parallel batch is already live, so the whole batch converts.
-			completion.catch(() => {});
-			backgrounded = true;
-			closeWhenSettled(collective, completion);
-			throw new DispatchBackgroundedError(
-				`${board.ledger}/${board.collective}`,
-				handle.assignmentIds.map((runId, index) => ({
-					runId,
-					assignmentId: runId,
-					agentId: ledgered[index]?.agentId ?? "unknown",
-				})),
-				[],
-				[],
-				board,
-				settled.kind === "yield" ? settled.views : [],
-				board,
-				settled.kind === "mail",
-			);
-		}
-		const { summaries, receipts } = settled.value;
-		const runs = receipts.map((receipt) =>
-			completeRun(
-				deps,
-				receipt,
-				summaries.get(receipt.runId) ?? {
-					count: 0,
-					lastAssistantText: "",
-					terminalAttemptRunId: receipt.runId,
-				},
-			),
-		);
-		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
-		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedMono, runs);
-		// Closing flushes the ledger before the final snapshot is rendered.
-		return {
-			runs,
-			board: renderAgentLedgerSection(board, answeredOnBoard(deps, board)),
-			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
-		};
-	} finally {
-		abortGuard.dispose();
-		if (!backgrounded) await closeBatchCollective(board, signal?.aborted === true, envelope, startedMono, []);
-	}
+		timeoutMs,
+		signal,
+		background,
+		sessionId,
+		...(envelope !== undefined ? { envelope } : {}),
+		...(select !== undefined ? { select } : {}),
+		...(deadlineAt !== undefined ? { deadlineAt } : {}),
+		...(operatorMail !== undefined ? { operatorMail } : {}),
+		...(reservationOwnerId !== undefined ? { reservationOwnerId } : {}),
+		...(onUpdate !== undefined ? { onUpdate } : {}),
+	});
 }
 
 /** Admit one checkout writer at a time while every read-only peer remains concurrent. */
-export async function runWriterLimitedBatch(
+export function runWriterLimitedBatch(
 	deps: RegisteredDispatchToolDeps,
 	requests: ReadonlyArray<DispatchRequest>,
 	timeoutMs: number | undefined,
@@ -673,69 +716,24 @@ export async function runWriterLimitedBatch(
 	envelope?: DispatchEnvelopeSettings,
 	select?: DispatchSelectRule,
 	deadlineAt?: number,
+	background?: BackgroundSwitch,
+	operatorMail?: OperatorMailChannel,
+	reservationOwnerId?: string,
+	onUpdate?: (result: ToolResult) => void,
 ): Promise<BatchOutcome> {
-	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
-	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
-	const writers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass !== "read-only");
-	const ordered = [...readers, ...writers];
-	const startedAtMs = Date.now();
-	const startedMono = performance.now();
-	const collective = await openPeerLedger(
-		sessionLedgerId(deps.dispatch, sessionId),
-		ordered,
-		"dispatch writer-limited batch",
-		1,
-		envelopeLimitsFor(envelope, startedAtMs),
-	);
-	const withSeats = seatRequests(collective, ordered);
-	const seated = new Map(ordered.map((request, index) => [request, withSeats[index] ?? request]));
-	const board = { ledger: collective.ledger, collective: collective.collective };
-	const activeIds = new Set<string>();
-	const completed = new Map<DispatchRequest, CompletedRun>();
-	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
-	const start = async (request: DispatchRequest): Promise<CompletedRun> => {
-		const ledgered = seated.get(request) ?? request;
-		const handle = await deps.dispatch.dispatch(ledgered, undefined, { signal: abortGuard.signal });
-		activeIds.add(handle.runId);
-		try {
-			// A cancel or timeout that landed during spawn missed activeIds, so adopt aborts the run now.
-			abortGuard.adopt(handle.runId);
-			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
-			const value = await registered.completion;
-			const run = completeRun(deps, value.receipt, value.summary);
-			completed.set(request, run);
-			return run;
-		} finally {
-			activeIds.delete(handle.runId);
-		}
-	};
-	const readerSettled = Promise.allSettled(readers.map((request) => start(request)));
-	try {
-		let writerError: unknown;
-		let hasWriterError = false;
-		try {
-			for (const writer of writers) await start(writer);
-		} catch (error) {
-			writerError = error;
-			hasWriterError = true;
-		}
-		const readerResults = await readerSettled;
-		if (hasWriterError) throw writerError;
-		const rejectedReader = readerResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
-		if (rejectedReader !== undefined) throw rejectedReader.reason;
-		const runs = requests
-			.map((request) => completed.get(request))
-			.filter((run): run is CompletedRun => run !== undefined);
-		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
-		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedMono, runs);
-		return {
-			runs,
-			board: renderAgentLedgerSection(board, answeredOnBoard(deps, board)),
-			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
-		};
-	} finally {
-		await readerSettled;
-		abortGuard.dispose();
-		await closeBatchCollective(board, signal?.aborted === true, envelope, startedMono, [...completed.values()]);
-	}
+	return runParallelPlan({
+		deps,
+		requests,
+		writers: 1,
+		timeoutMs,
+		signal,
+		...(background !== undefined ? { background } : {}),
+		sessionId,
+		...(envelope !== undefined ? { envelope } : {}),
+		...(select !== undefined ? { select } : {}),
+		...(deadlineAt !== undefined ? { deadlineAt } : {}),
+		...(operatorMail !== undefined ? { operatorMail } : {}),
+		...(reservationOwnerId !== undefined ? { reservationOwnerId } : {}),
+		...(onUpdate !== undefined ? { onUpdate } : {}),
+	});
 }
