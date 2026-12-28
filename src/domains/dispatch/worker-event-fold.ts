@@ -235,35 +235,23 @@ export function appendDispatchFinishContractEntry(
 	fact?: CallFact,
 ): { assistantText: string; assistantTurnId: string } | null {
 	const eventType = event.type;
-	if (eventType === "tool_execution_start") {
+	if (eventType === "tool_execution_start" || eventType === "tool_execution_end") {
 		const toolCallId = readStringOrNull(event.toolCallId) ?? `worker-tool-${entries.length + 1}`;
 		const toolName = readStringOrNull(event.toolName) ?? readStringOrNull(event.tool) ?? "tool";
 		entries.push({
 			kind: "message",
-			role: "tool_call",
+			role: eventType === "tool_execution_start" ? "tool_call" : "tool_result",
 			turnId: toolCallId,
-			payload: {
-				name: toolName,
-				toolCallId,
-				args: event.args ?? {},
-			},
-		});
-		return null;
-	}
-	if (eventType === "tool_execution_end") {
-		const toolCallId = readStringOrNull(event.toolCallId) ?? `worker-tool-${entries.length + 1}`;
-		const toolName = readStringOrNull(event.toolName) ?? readStringOrNull(event.tool) ?? "tool";
-		entries.push({
-			kind: "message",
-			role: "tool_result",
-			turnId: toolCallId,
-			payload: {
-				toolName,
-				toolCallId,
-				isError: event.isError === true,
-				result: event.result ?? null,
-				...(fact !== undefined ? { fact } : {}),
-			},
+			payload:
+				eventType === "tool_execution_start"
+					? { name: toolName, toolCallId, args: event.args ?? {} }
+					: {
+							toolName,
+							toolCallId,
+							isError: event.isError === true,
+							result: event.result ?? null,
+							...(fact !== undefined ? { fact } : {}),
+						},
 		});
 		return null;
 	}

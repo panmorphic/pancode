@@ -164,8 +164,9 @@ export function readAwaySummary(
 		for (const q of end.outstanding.questions) if (q.trim().length > 0) questions.add(q.trim());
 	}
 
-	const passedChecks = [...checks.values()].filter((c) => c.passed).map((c) => c.name);
-	const failedChecks = [...checks.values()].filter((c) => !c.passed).map((c) => c.name);
+	const passedChecks: string[] = [];
+	const failedChecks: string[] = [];
+	for (const c of checks.values()) (c.passed ? passedChecks : failedChecks).push(c.name);
 	const lastEnd = awayTurns[awayTurns.length - 1]?.end as TurnEnd;
 
 	return {

@@ -5,6 +5,7 @@ import type { CallFact, CallFactProducer } from "../../core/call-fact.js";
 import { withoutLeadingCdTo } from "../../core/leading-cd.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { asRecord } from "../../core/type-guards.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import type { ObservedCheck } from "../session/task-board.js";
@@ -15,7 +16,6 @@ import { readCommand } from "./command-reading.js";
 import { type DeclaredVerifierCommand, declaredCheckRuns, declaredVerifierCommands } from "./declared-checks.js";
 import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";
 import {
-	asRecord,
 	callFactOf,
 	capabilityEntries,
 	packageScriptId,

@@ -1284,15 +1284,6 @@ describe("the limitation op on tasks", () => {
 			sessionId !== undefined ? { sessionId } : undefined,
 		);
 
-	it("rejects a reason outside the enum", async () => {
-		const result = await tasksTool.run(
-			{ ops: [{ op: "limit", scope: "tests could not run", reason: "because" }] },
-			{ sessionId: "s-reject-enum" },
-		);
-		strictEqual(result.kind, "error");
-		ok(result.kind === "error" && result.message.includes("not a reason value"), JSON.stringify(result));
-	});
-
 	it("refuses the first off-enum reason in a session with every reason listed, then files later ones (row 382)", async () => {
 		// The wave-69 luna h4 shape: prose in reason. The registry prepares the args before run, as both call paths do.
 		const prose = { scope: "hello.txt check", reason: "checks are not applicable to this task" };
