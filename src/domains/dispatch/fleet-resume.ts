@@ -238,7 +238,8 @@ export function openDispatchPlan(
 		if (
 			!prior ||
 			prior.fleet !== plan.rootTask ||
-			prior.dispatch?.sessionId !== dispatch.sessionId ||
+			(prior.dispatch?.compete?.contest ?? prior.dispatch?.sessionId) !==
+				(dispatch.compete?.contest ?? dispatch.sessionId) ||
 			liveFleetRoot(resumedFrom) ||
 			prior.steps.some(({ stepId, result }) => resume?.replayed?.get(stepId)?.runDigest !== result.runDigest)
 		)
@@ -285,14 +286,17 @@ export function openDispatchPlan(
 	};
 }
 
-export async function findResumablePlans(sessionId: string | null, cwd: string) {
+export async function findResumablePlans(sessionId: string | null, cwd: string, contest?: string) {
 	const all = store.listFleetRuns().filter((r): r is ResumableDispatchPlan["record"] => !!r.dispatch);
 	const superseded = new Set(all.flatMap((r) => (r.resumedFrom ? [r.resumedFrom] : [])));
 	const out: ResumableDispatchPlan[] = [];
 	for (const record of all) {
 		const d = record.dispatch;
-		if (d.sessionId !== sessionId || superseded.has(record.id) || record.endedAt !== null || liveFleetRoot(record.id))
-			continue;
+		const wrongOwner =
+			contest !== undefined
+				? d.compete?.contest !== contest
+				: d.compete?.contest !== undefined || d.sessionId !== sessionId;
+		if (wrongOwner || superseded.has(record.id) || record.endedAt !== null || liveFleetRoot(record.id)) continue;
 		await sealGoneFleetRootJournal(record.id);
 		const plan = compileExecutionPlan({
 			topology: d.mode,

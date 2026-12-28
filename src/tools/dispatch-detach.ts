@@ -284,9 +284,9 @@ export function launchDispatchPlan(
 	const options = { turnId, writers, envelope: limits, select, deadlineAt, turnConstraints, hostRun, council, compete };
 	const resume = prior ? { replayed: prior.replayed, resumedFrom: prior.record.id } : input.resume;
 	const fleet =
-		mode === "review" || (mode === "compete" && !compete)
+		mode === "review"
 			? null
-			: openDispatchPlan(plan, cwd, { ...saved, ...options, mode }, resume);
+			: openDispatchPlan(plan, compete?.contest ? compete.root : cwd, { ...saved, ...options, mode }, resume);
 	let resolveStartup!: () => void;
 	let rejectStartup!: (error: unknown) => void;
 	const startup = detached

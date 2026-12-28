@@ -26,6 +26,8 @@ import { closeCollective, hostLedger, readContest, releaseHostLedger, seatName }
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
+import { findResumablePlans, type ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
+import { deleteDispatchPlan, listFleetRuns } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import {
 	cleanupCompeteGroup,
@@ -257,22 +259,24 @@ export async function resumeContest(
 			...(hint !== undefined ? { hint } : {}),
 		});
 		input.changed();
-		await runRounds(input, { ...contest, settings }, resolved, unit);
+		await runRounds(input, { ...contest, settings }, resolved, unit, hint !== undefined);
 	});
 }
 
 /** Clear what an owner that died left of its last round, and move the branch it may not have moved after a result. */
-async function settleInterrupted(contest: ContestView, warn: ContestRun["warn"]): Promise<void> {
+async function settleInterrupted(contest: ContestView, warn: ContestRun["warn"], keepWorktrees = false): Promise<void> {
 	const { id, settings, rounds } = contest;
 	const last = contest.collectives.at(-1);
 	if (last !== undefined && last.close === undefined) {
 		// Closed first, so a leftover that cannot be removed fails this resume and not the ones after it.
 		await closeCollective(id, last.id, true);
-		const group = competeGroupOf(last);
-		const ownership = loadCompeteGroup(settings.root, group);
-		// Boot recovery may already have settled the judge's answer; the round runs again either way.
-		if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(ownership);
-		else await settleRecoveredCompeteDecision(settings.root, group, null);
+		if (!keepWorktrees) {
+			const group = competeGroupOf(last);
+			const ownership = loadCompeteGroup(settings.root, group);
+			// Boot recovery may already have settled the judge's answer; the round runs again either way.
+			if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(ownership);
+			else await settleRecoveredCompeteDecision(settings.root, group, null);
+		}
 	}
 	const results = rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
 	for (const { round, kept, vote } of settings.form === "climb" ? results.slice(-1) : results)
@@ -336,6 +340,7 @@ async function runRounds(
 	contest: ContestView,
 	{ base, select, holdout }: Pick<ReturnType<typeof resolveContest>, "base" | "select" | "holdout">,
 	unit?: ContestUnit,
+	restartRound = false,
 ): Promise<void> {
 	const { deps, signal, warn, changed } = run;
 	const { id, settings } = contest;
@@ -382,15 +387,16 @@ async function runRounds(
 		return pairedGain(rule.direction, from.values, to.values);
 	};
 
-	/** Each group opened one collective, so their count numbers the one of the last round. */
-	const note = async (entry: ContestEntry): Promise<void> =>
-		append(await hostLedger(id, undefined, root), entry, `c${Math.max(1, groups.size)}`);
+	const note = async (entry: ContestEntry): Promise<void> => {
+		const ledger = await hostLedger(id, undefined, root);
+		await append(ledger, entry, ledger.collectiveViews().at(-1)?.id ?? "c1");
+	};
 
 	// A climb goes on from its last winner; an arena leaves this at the start, where every round of it begins.
 	let result =
 		(climb ? contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit : undefined) ?? start;
-	const playRound = async (round: number): Promise<boolean> => {
-		const group = newGateGroupId("compete");
+	const playRound = async (round: number, prior?: ResumableDispatchPlan): Promise<boolean> => {
+		const group = prior?.record.dispatch.compete?.group ?? newGateGroupId("compete");
 		groups.add(group);
 		const admission = new AbortController();
 		const closeAdmission = (): void => {
@@ -413,6 +419,7 @@ async function runRounds(
 			// A contest started outside a session's turn has no owner but this process.
 			gateTelemetry: telemetryContext() ?? processTelemetryContext(),
 			...(deadlineAt !== undefined ? { deadlineAt, timeoutMs: Math.max(0, deadlineAt - Date.now()) } : {}),
+			...(prior ? { resume: prior } : {}),
 			contest: {
 				id,
 				group,
@@ -458,9 +465,19 @@ async function runRounds(
 	let stop: Omit<ContestStop, "spentUsd">;
 	try {
 		stop = { reason: "finished" };
+		const last = contest.collectives.at(-1);
 		// A session older than the owner's death still lists its runs as running, and their spend as unknown.
-		if (contest.collectives.at(-1)?.close === undefined) await deps.dispatch.settleDeadRuns?.(own);
-		await settleInterrupted(contest, warn);
+		if (last?.close === undefined) await deps.dispatch.settleDeadRuns?.(own);
+		const openGroup = last && last.close === undefined ? competeGroupOf(last) : undefined;
+		let prior =
+			!restartRound && openGroup && loadCompeteGroup(root, openGroup)?.state === "active"
+				? (await findResumablePlans(null, root, id)).find(
+						(p) => p.record.dispatch.compete?.group === openGroup && p.record.dispatch.baseCommit === result,
+					)
+				: undefined;
+		for (const r of listFleetRuns())
+			if (r.dispatch?.compete?.contest === id && r.id !== prior?.record.id) deleteDispatchPlan(r.id);
+		await settleInterrupted(contest, warn, prior !== undefined);
 		await sweepStaleMeasureCheckouts(root);
 		let next = contest.rounds.length + 1;
 		if (climb && next === 1) {
@@ -476,10 +493,11 @@ async function runRounds(
 		}
 		for (; next <= settings.rounds; next += 1) {
 			const reason = interrupted() ?? (capReached() ? "cost-cap" : null);
-			if (reason !== null || !(await playRound(next))) {
+			if (reason !== null || !(await playRound(next, prior))) {
 				stop = { reason: reason ?? interrupted() ?? "failed" };
 				break;
 			}
+			prior = undefined;
 		}
 	} catch (error) {
 		stop = { reason: interrupted() ?? "failed", detail: competeErrorMessage(error).slice(0, 400) };

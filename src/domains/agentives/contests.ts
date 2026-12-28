@@ -6,7 +6,6 @@
  * blinding (judges and reviewers never receive a ledger binding or candidate entries), and records D15 isolation
  * honestly (`unenforced` whenever the OS sandbox is off or unproved, never "sealed").
  */
-import { ownerState } from "../../core/process-identity.js";
 import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
 import { ledgerDir, ledgerFilesVersion } from "./segment.js";
@@ -227,16 +226,9 @@ export function awaitsVote({ settings }: ContestView, { collective, vote }: Cont
 /** What a view says for the runs {@link blindRuns} makes it leave out. */
 export const BLIND_RUNS_NOTE = "an arena's coders are left out until your vote; pancode arena list shows the round";
 
-/**
- * The rounds whose coders nobody may tell apart yet: those that wait for the operator's vote and the one being played.
- * Its owner died with an interrupted round, which never gets a vote, so that one is blind only as long as another waits.
- */
+/** The rounds whose coders nobody may tell apart yet: those waiting for a vote, and an interrupted one that may still get one. */
 export function blindRounds(view: ContestView): CollectiveView[] {
-	const { owner } = view.settings;
-	const blind = view.collectives.filter((each) => each.blind);
-	const held =
-		blind.length > 0 && (view.rounds.some((round) => awaitsVote(view, round)) || ownerState(owner) !== "gone");
-	return held ? blind : [];
+	return view.collectives.filter((each) => each.blind);
 }
 
 /**
