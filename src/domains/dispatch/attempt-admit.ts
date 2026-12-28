@@ -50,7 +50,7 @@ import {
 import { newRunId } from "./state.js";
 import type { RunPhaseMarks } from "./types.js";
 import { type JobSpec, validateJobSpec } from "./validation.js";
-import { hookExtensionIds, protectedArtifactStateForRequest } from "./worker-spec.js";
+import { protectedArtifactStateForRequest } from "./worker-spec.js";
 
 /**
  * Strip host-owned fields before validating a dispatch request as a model-authored `JobSpec`, then restore them onto
@@ -329,22 +329,23 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 	);
 	rt.route.recordRouteResolution(req, admission.routeResolution);
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
+	const eventIdentity = {
+		agentId: req.agentId,
+		task: req.task,
+		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
+		requestOrigin: admission.lifecycle.requestOrigin,
+		connectionId: admission.connectionId,
+		wireModelId: admission.wireModelId,
+		runtimeId: admission.runtimeId,
+		runtimeKind: admission.runtimeKind,
+	};
 	const queuedIdentity =
 		req.lineage === undefined && req.runIdHint !== undefined
 			? {
 					runId: req.runIdHint,
 					sessionId: req.ownerSessionId ?? null,
-					agentId: req.agentId,
-					task: req.task,
-					...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-					requestOrigin: admission.lifecycle.requestOrigin,
-					connectionId: admission.connectionId,
-					wireModelId: admission.wireModelId,
-					runtimeId: admission.runtimeId,
-					runtimeKind: admission.runtimeKind,
-					...(admission.fleetBoardExtras !== undefined
-						? { budget: admission.budgetEnvelope, ...admission.fleetBoardExtras }
-						: {}),
+					...eventIdentity,
+					...admission.fleetBoard,
 				}
 			: null;
 	const launch = await rt.capacity.acquireDispatchLaunch(
@@ -391,7 +392,7 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 			reportDispatchDiagnostic("open run telemetry journal", error);
 		}
 	}
-	return { admission, launch, runRegistryRef, telemetryContext, callUsage, closeRunJournal };
+	return { admission, eventIdentity, launch, runRegistryRef, telemetryContext, callUsage, closeRunJournal };
 }
 
 function reverifyQueuedMeteredLaunch(input: {
@@ -434,7 +435,6 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		agents,
 		assertConnectionNotCoolingDown,
 		cooldownKey,
-		firstNotice,
 		getEffectiveSettings,
 		now,
 		previewHost,
@@ -668,7 +668,6 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					thinkingLevel: lifecycle.connection.thinkingLevel,
 					host: placed.id,
 				});
-	attempt.specAutonomySettings = withLiveAutonomy(lifecycle.settings);
 	const narrowPermitToLiveLevel = (): boolean => {
 		if (lifecycle.permit.allowance.executeAutonomy !== "yolo") return false;
 		const live = withLiveAutonomy(getEffectiveSettings() ?? lifecycle.settings);
@@ -699,12 +698,6 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 			"dispatch: fleet.permissions.mode=main routes worker asks to the main agent, but this placement launches through a remote transport, which cannot carry a bound grant yet; use fleet.permissions.mode escalate or deny for this work",
 		);
 	}
-	const unhooked = rt.preview.assertWorkerHooksCarried(lifecycle.connection.runtime, lifecycle.admission.allowedTools);
-	if (unhooked.length > 0) {
-		const notice = `extension tool hooks of ${hookExtensionIds(unhooked)} do not run for ${lifecycle.connection.runtime.id} workers; their tool calls are unhooked`;
-		if (firstNotice(`unhooked\0${notice}`)) options?.workerHooks?.notify?.(notice);
-	}
-	const { budget: _boardBudget, ...fleetBoardExtras } = fleetBoardFields(req, lifecycle, endpoint, placement);
 	const driverAdmission: DriverAdmission = {
 		req,
 		routeResolution,
@@ -721,12 +714,11 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		answerBudgetBytes: lifecycle.answerBudgetBytes,
 		withheldPaths: lifecycle.envelope.withheld,
 		recipe: lifecycle.recipe,
-		permit: lifecycle.permit,
 		host: placed,
 		launchHost: placement?.host ?? null,
 		launchEndpoint: endpoint,
 		admissionEstimateUsd,
-		fleetBoardExtras,
+		fleetBoard: fleetBoardFields(req, lifecycle, endpoint, placement),
 		budgetExempt: budgetExemptRoute(lifecycle.connection.effectivePricing),
 		stallTimeoutMs: null,
 		beforeQueueGrant: async () => {
@@ -755,7 +747,8 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	attempt.req = req;
 	attempt.remoteReturn = remoteReturn;
 	return {
-		driverAdmission,
+		admission: driverAdmission,
+		steerSequence: 0,
 		lifecycle,
 		placement,
 		sharedStoreGrant,

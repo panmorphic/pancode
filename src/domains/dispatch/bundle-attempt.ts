@@ -3,12 +3,7 @@
 
 import { asDispatchAdmissionError } from "./admission-error.js";
 import { acquireAttemptLaunch, admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
-import {
-	createAttemptFold,
-	createAttemptMeters,
-	createAttemptSteering,
-	createNativeAttemptStream,
-} from "./attempt-fold.js";
+import { createAttemptMeters, createAttemptSteering, createNativeAttemptStream } from "./attempt-fold.js";
 import { gradeAttemptResult } from "./attempt-grade.js";
 import { landAttemptWorktree } from "./attempt-land.js";
 import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
@@ -22,8 +17,12 @@ import type {
 	AdmittedAttempt,
 	AttemptDriver,
 	AttemptSettlementState,
+	DriverRunningAttempt,
+	DriverSpawned,
 	DriverSpawnedAttempt,
+	LaunchedAttempt,
 	NativeAttemptState,
+	OpenedAttempt,
 	RunningAttempt,
 	SpawnedAttempt,
 } from "./attempt-state.js";
@@ -32,6 +31,7 @@ import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import { type CheckoutRootLookup, createAsyncCheckoutRootLookup } from "./worktree/task-worktree.js";
 
@@ -40,8 +40,8 @@ type NativeDriverState = Awaited<ReturnType<typeof admitAttemptRoute>>;
 export function createNativeAttempt(rt: DispatchRuntime) {
 	const nativeDriver: AttemptDriver<NativeDriverState> = {
 		async admit(attempt) {
-			const route = await admitAttemptRoute(rt, attempt);
-			return { admission: route.driverAdmission, state: route };
+			const state = await admitAttemptRoute(rt, attempt);
+			return { admission: state.admission, state };
 		},
 		async spawn(attempt, state) {
 			const admitted: AdmittedAttempt = Object.assign(attempt, state);
@@ -49,13 +49,15 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 			return Object.assign(prepared, await spawnAttemptWorker(rt, prepared)).spawned;
 		},
 		stream: (attempt) => createNativeAttemptStream(rt, attempt as SpawnedAttempt),
-		steer(attempt, _state, text, sequence) {
+		steer(attempt, state, text) {
+			// A rejected write still consumed a directive number in the native ledger.
+			const sequence = ++state.steerSequence;
 			attempt.directives?.record(sequence, text);
 			if (!attempt.sendToWorker?.({ type: "steer", text, sequence })) {
 				attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");
-				return false;
+				return null;
 			}
-			return true;
+			return sequence;
 		},
 		async settle(attempt, _state, exited) {
 			const running = attempt as RunningAttempt;
@@ -75,60 +77,57 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		},
 	};
 
-	async function runWithDriver<TState>(
-		attempt: NativeAttemptState,
-		opened: ReturnType<typeof openAttemptAdmission> & NativeAttemptState,
-		driver: AttemptDriver<TState>,
-		preparation?: DispatchPreparationOptions,
-	) {
+	async function runWithDriver<TState>(attempt: OpenedAttempt, driver: AttemptDriver<TState>) {
 		// Seated before capacity admission, so a request that times out in the queue ends its attempt there.
-		attempt.ledgerSeat = await seatRequest(opened.req);
-		let driverState!: TState;
-		const running = await (async () => {
+		attempt.ledgerSeat = await seatRequest(attempt.req);
+		const signal = attempt.preparation?.signal;
+		let driverState: TState;
+		let launched: LaunchedAttempt | undefined;
+		let spawned: DriverSpawned | undefined;
+		let running: DriverRunningAttempt;
+		try {
 			try {
-				let launched: Awaited<ReturnType<typeof acquireAttemptLaunch>>;
-				try {
-					const admitted = await driver.admit(opened);
-					driverState = admitted.state;
-					launched = await acquireAttemptLaunch(rt, opened, admitted.admission);
-				} catch (error) {
-					throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
-				}
-				const launchedAttempt = Object.assign(opened, launched);
-				let spawned: Awaited<ReturnType<AttemptDriver<TState>["spawn"]>>;
-				try {
-					spawned = await driver.spawn(launchedAttempt, driverState);
-				} catch (error) {
-					await launchedAttempt.closeRunJournal();
-					launchedAttempt.launch.fail();
-					throw error;
-				}
-				if (!spawned.heldFollower) launchedAttempt.timing.workerSpawnedAt = new Date(rt.core.now()).toISOString();
-				Object.assign(attempt, {
+				const admitted = await driver.admit(attempt);
+				driverState = admitted.state;
+				launched = Object.assign(attempt, await acquireAttemptLaunch(rt, attempt, admitted.admission));
+			} catch (error) {
+				throw asDispatchAdmissionError(error, signal?.aborted === true);
+			}
+			spawned = await driver.spawn(launched, driverState);
+			if (!spawned.heldFollower) attempt.timing.workerSpawnedAt = new Date(rt.core.now()).toISOString();
+			const spawnedAttempt: DriverSpawnedAttempt = Object.assign(
+				launched,
+				{
+					spawned,
 					toolTelemetryIngestionErrors: 0,
 					finishContractAssistantText: "",
 					finishContractAssistantTurnId: null,
 					outcomeCode: null,
 					runIdForPermissionAudit: null,
-				});
-				const spawnedAttempt: DriverSpawnedAttempt = Object.assign(
-					launchedAttempt,
-					{ spawned },
-					createAttemptMeters(spawned.outputCaptureOptions),
-					createAttemptSteering(
-						spawned.canSteer ? (text, seq) => driver.steer(spawnedAttempt, driverState, text, seq) : undefined,
-					),
-				);
-				const stream = driver.stream(spawnedAttempt, driverState);
-				const folding = Object.assign(spawnedAttempt, { stream }, createAttemptFold(rt, spawnedAttempt, stream));
-				return Object.assign(folding, await openAttemptRun(rt, folding));
-			} catch (error) {
-				attempt.prelaunched?.discard();
-				failAttemptSeat(attempt.ledgerSeat, error, preparation?.signal?.aborted);
-				throw error;
+				},
+				createAttemptMeters(spawned.outputCaptureOptions),
+				createAttemptSteering(spawned.canSteer ? (text) => driver.steer(spawnedAttempt, driverState, text) : undefined),
+			);
+			const folding = Object.assign(spawnedAttempt, { stream: driver.stream(spawnedAttempt, driverState) });
+			running = Object.assign(folding, await openAttemptRun(rt, folding));
+		} catch (error) {
+			void spawned?.done.catch(() => {});
+			try {
+				spawned?.killOnSetupFailure();
+			} catch (killError) {
+				reportDispatchDiagnostic("stop orphaned worker after setup failure", killError);
 			}
-		})();
-		return await startAttemptSettlement(rt, running, driver, driverState);
+			try {
+				attempt.unsubscribeAgentLedger?.();
+				await launched?.closeRunJournal();
+			} finally {
+				launched?.launch.fail();
+				attempt.prelaunched?.discard();
+				failAttemptSeat(attempt.ledgerSeat, error, signal?.aborted);
+			}
+			throw error;
+		}
+		return startAttemptSettlement(rt, running, driver, driverState);
 	}
 
 	async function admitDispatchAttempt(
@@ -143,7 +142,7 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		const attempt = {} as NativeAttemptState;
 		attempt.admissionTicket = admissionTicket;
 		attempt.checkoutRoot = checkoutRoot ?? (await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]));
-		let opened: ReturnType<typeof openAttemptAdmission> & NativeAttemptState;
+		let opened: OpenedAttempt;
 		try {
 			opened = Object.assign(
 				attempt,
@@ -152,9 +151,7 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		} catch (error) {
 			throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
 		}
-		return opened.req.delegationAgentId !== undefined
-			? await runWithDriver(attempt, opened, rt.acp, preparation)
-			: await runWithDriver(attempt, opened, nativeDriver, preparation);
+		return opened.req.delegationAgentId ? runWithDriver(opened, rt.acp) : runWithDriver(opened, nativeDriver);
 	}
 
 	return { admitDispatchAttempt };

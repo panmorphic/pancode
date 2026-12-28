@@ -16,17 +16,11 @@ export async function startAttemptSettlement<TState>(
 	driver: AttemptDriver<TState>,
 	driverState: TState,
 ) {
-	const { activeRun, admission, closeRunJournal, envelope, eventPump, finalPromise, launch, req, runRegistryRef } =
-		attempt;
+	const { activeRun, closeRunJournal, envelope, eventPump, finalPromise, launch, req, runRegistryRef } = attempt;
 	const finalizing: FinalizingRun = {
 		runId: envelope.id,
 		req,
-		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-		requestOrigin: admission.lifecycle.requestOrigin,
-		connectionId: admission.connectionId,
-		wireModelId: admission.wireModelId,
-		runtimeId: admission.runtimeId,
-		runtimeKind: admission.runtimeKind,
+		...attempt.eventIdentity,
 		lineage: attempt.lineage,
 		hostRun: attempt.hostRun,
 	};

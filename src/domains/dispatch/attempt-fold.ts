@@ -18,7 +18,7 @@ import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { WORKER_REFUSAL_LIMIT_PREFIX } from "../../lib/worker-wire/spec-contract.js";
 import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv, resolveVerifyJudgment } from "../safety/index.js";
 import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
-import type { DriverSpawnedAttempt, DriverStream, SpawnedAttempt } from "./attempt-state.js";
+import type { DriverFoldingAttempt, DriverSpawnedAttempt, DriverStream, SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createWorkerOutputCapture } from "./event-pump.js";
@@ -224,9 +224,9 @@ export function createAttemptMeters(outputCaptureOptions: Parameters<typeof crea
 	};
 }
 
-function emitPermissionAudit(
+export function emitPermissionAudit(
 	bus: DispatchRuntime["context"]["bus"],
-	attempt: { req: { ownerSessionId?: string | null }; runIdForPermissionAudit: string | null },
+	attempt: DriverSpawnedAttempt,
 	input: {
 		tool: string;
 		actionClass: string;
@@ -247,7 +247,7 @@ function emitPermissionAudit(
 		...(input.origin !== undefined ? { origin: input.origin } : {}),
 		...(attempt.runIdForPermissionAudit !== null ? { requestedBy: attempt.runIdForPermissionAudit } : {}),
 	};
-	if (input.emitRequest && input.requestId && input.origin) {
+	if (input.emitRequest && input.requestId !== undefined && input.origin) {
 		emitApproval(bus, "approval.requested", {
 			...common,
 			requestId: input.requestId,
@@ -264,7 +264,7 @@ function emitPermissionAudit(
 	});
 }
 
-export function createAttemptSteering(send: ((text: string, sequence: number) => boolean) | undefined) {
+export function createAttemptSteering(send: ((text: string) => number | null) | undefined) {
 	const entries: RunSteeringProvenance[] = [];
 	let closed = false;
 	return {
@@ -272,8 +272,8 @@ export function createAttemptSteering(send: ((text: string, sequence: number) =>
 			? (text: string): boolean => {
 					const canonicalText = text.trim();
 					if (closed || canonicalText.length === 0) return false;
-					const sequence = entries.length + 1;
-					if (!send(canonicalText, sequence)) return false;
+					const sequence = send(canonicalText);
+					if (sequence === null) return false;
 					entries.push({
 						sequence,
 						bytes: Buffer.byteLength(canonicalText, "utf8"),
@@ -298,12 +298,23 @@ export function createAttemptSteering(send: ((text: string, sequence: number) =>
 	};
 }
 
-function foldSharedAttemptEvent(
-	rt: DispatchRuntime,
+export function foldAttemptToolDecision(
 	attempt: DriverSpawnedAttempt,
-	stream: DriverStream,
-	raw: unknown,
+	payload: NonNullable<WorkerFoldEvent["payload"]>,
+	tool: string,
 ): void {
+	foldToolDecision(
+		payload,
+		tool,
+		attempt.safetyDecisionCounts,
+		attempt.blockedAttempts,
+		attempt.guardBlockedAttempts,
+		attempt.permissionRequestedAttempts,
+	);
+}
+
+export function foldAttemptEvent(rt: DispatchRuntime, attempt: DriverFoldingAttempt, raw: unknown): void {
+	const { stream } = attempt;
 	if (isRecord(raw) && raw.type === "pancode_telemetry") {
 		attempt.runJournal?.worker(raw);
 		if (attempt.callUsage && !attempt.callUsage.observe(raw)) attempt.callUsage.gap();
@@ -324,7 +335,7 @@ function foldSharedAttemptEvent(
 		const finishEntry = appendDispatchFinishContractEntry(
 			attempt.finishContractEntries,
 			event,
-			stream.observeFinishFact?.(event) as Parameters<typeof appendDispatchFinishContractEntry>[2],
+			stream.observeFinishFact?.(event),
 		);
 		if (finishEntry !== null) {
 			attempt.finishContractAssistantText = finishEntry.assistantText;
@@ -334,45 +345,11 @@ function foldSharedAttemptEvent(
 	foldModelCallEvent(event, attempt.upstreamResponses);
 	if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
 		recordToolCompletion(attempt.inFlightTools, event.payload);
-		if (!stream.handlesToolAndPermissionFold) {
-			recordToolFinish(attempt.toolStats, event.payload);
-			foldToolDecision(
-				event.payload,
-				event.payload.tool,
-				attempt.safetyDecisionCounts,
-				attempt.blockedAttempts,
-				attempt.guardBlockedAttempts,
-				attempt.permissionRequestedAttempts,
-			);
-		}
-	}
-	if (
-		!stream.handlesToolAndPermissionFold &&
-		event.type === "pancode_permission_resolved" &&
-		event.payload &&
-		typeof event.payload.tool === "string"
-	) {
-		const auditId = attempt.runIdForPermissionAudit;
-		emitPermissionAudit(rt.context.bus, attempt, {
-			tool: event.payload.tool,
-			actionClass: typeof event.payload.actionClass === "string" ? event.payload.actionClass : "unknown",
-			requestId:
-				typeof event.payload.requestId === "string" ? event.payload.requestId : `delegation-permission-${Date.now()}`,
-			origin: auditId !== null ? `delegation:${auditId}` : "delegation:unknown",
-			reason: typeof event.payload.reason === "string" ? event.payload.reason : `${event.payload.tool} requires approval`,
-			granted: false,
-			decidedBy: "policy:no-operator",
-			emitRequest: true,
-		});
 	}
 	stream.fold(raw);
 }
 
 const announcedThinkingWarnings = new Set<string>();
-
-export function createAttemptFold(rt: DispatchRuntime, attempt: DriverSpawnedAttempt, stream: DriverStream) {
-	return { foldEvent: (raw: unknown): void => foldSharedAttemptEvent(rt, attempt, stream, raw) };
-}
 
 export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedAttempt): DriverStream {
 	const { context } = rt;
@@ -744,14 +721,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 				attempt.gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
 			else recordToolFinish(toolStats, { ...event.payload, tool });
 			if (isSkillActivation(event.payload.skillActivation)) attempt.skillActivations.push(event.payload.skillActivation);
-			foldToolDecision(
-				event.payload,
-				tool,
-				attempt.safetyDecisionCounts,
-				attempt.blockedAttempts,
-				attempt.guardBlockedAttempts,
-				attempt.permissionRequestedAttempts,
-			);
+			foldAttemptToolDecision(attempt, event.payload, tool);
 		}
 	};
 	const sessionKey = req.ownerSessionId ?? "default";
@@ -775,7 +745,6 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
 			: {}),
 		fold: foldNativeDriverEvent,
-		handlesToolAndPermissionFold: true,
 		observeFinishFact: (event) =>
 			attempt.acceptsOutcomeCodeEvents
 				? workerFacts.observe(event, attempt.reachedTool, attempt.outputLimitCalls)

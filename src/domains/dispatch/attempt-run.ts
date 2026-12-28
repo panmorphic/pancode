@@ -5,6 +5,7 @@ import { detectRunIdentity } from "../../core/run-identity.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { activeRunStoppable, WORKING } from "./active-run-state.js";
 import { collectiveMemberTokenBudget } from "./attempt-admit.js";
+import { foldAttemptEvent } from "./attempt-fold.js";
 import { joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledger.js";
 import type { DriverFoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -20,7 +21,7 @@ import type { RunEnvelope, RunResult } from "./types.js";
 export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFoldingAttempt) {
 	const { recordingJournal } = rt.core;
 	const { context } = rt;
-	const { admission, closeRunJournal, launch, req, runRegistryRef, spawned, stream, timing } = attempt;
+	const { admission, eventIdentity, launch, req, runRegistryRef, spawned, stream, timing } = attempt;
 
 	// The worker or peer is already live; any failure to establish its tracking row
 	// must not leave an orphaned subprocess holding a concurrency slot.
@@ -28,32 +29,15 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 	let runningRowPersisted: Promise<void> = Promise.resolve();
 	let identity!: ReturnType<typeof detectRunIdentity>;
 	const { lifecycle } = admission;
-	const eventIdentity = {
-		agentId: req.agentId,
-		task: req.task,
-		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-		requestOrigin: lifecycle.requestOrigin,
-		connectionId: admission.connectionId,
-		wireModelId: admission.wireModelId,
-		runtimeId: admission.runtimeId,
-		runtimeKind: admission.runtimeKind,
-	};
 	try {
 		envelope = runRegistryRef.create({
 			projection: runLedgerProjection(req, lifecycle.pathScope, admission.withheldPaths),
 			...(req.runIdHint !== undefined ? { id: req.runIdHint } : {}),
-			agentId: req.agentId,
+			...eventIdentity,
 			executionRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
-			...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-			requestOrigin: lifecycle.requestOrigin,
 			...rootOriginFields(req),
-			task: req.task,
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			budget: admission.budgetEnvelope,
-			connectionId: admission.connectionId,
-			wireModelId: admission.wireModelId,
-			runtimeId: admission.runtimeId,
-			runtimeKind: admission.runtimeKind,
 			...(admission.routeWarning !== undefined ? { routeWarning: admission.routeWarning } : {}),
 			timing,
 			sessionId: req.ownerSessionId ?? null,
@@ -83,7 +67,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 				capabilities: spawned.seatCapabilities,
 				...(spawned.seatWorktree ? { worktree: true } : {}),
 			});
-		spawned.onRunOpened?.(envelope.id, joined ? seat : null);
+		spawned.onRunOpened?.(envelope.id, seat);
 		identity = detectRunIdentity();
 		const ledgerLineage = publishedLineage(attempt.lineage, attempt.hostRun);
 		const ledgerAgent = spawned.ledgerAgent(envelope.id);
@@ -114,7 +98,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 			sessionId: req.ownerSessionId ?? null,
 			...rootOriginFields(req),
 			budget: admission.budgetEnvelope,
-			...admission.fleetBoardExtras,
+			...admission.fleetBoard,
 		};
 		const startedLineage = attempt.lineage;
 		const journalContext = attempt.runJournal?.context ?? rt.route.sinklessRunContext(runId, req.ownerSessionId);
@@ -143,13 +127,15 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 				{
 					runId,
 					...eventIdentity,
-					...fleetIdentity,
+					...(admission.fleetBoard ? fleetIdentity : { sessionId: req.ownerSessionId ?? null }),
 				},
 				attempt.runJournal?.context,
 			);
 		}
 		if (spawned.heldFollower) {
 			attempt.onFollowerStarted = (started) => {
+				// A held follower can lose execute autonomy while waiting. Retries inherit its launch permit.
+				if (lifecycle.permit) activeRun.permit = lifecycle.permit;
 				try {
 					// Replace only this process's own vouch: a row written after the start already names the
 					// worker, and one that settled meanwhile keeps what it recorded.
@@ -166,18 +152,10 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 					reportDispatchDiagnostic("record a held follower's start", error);
 				}
 			};
-			if (attempt.followerWorker !== null) attempt.onFollowerStarted(attempt.followerWorker);
 		} else publishStarted(spawned.pid, spawned.processCommand);
 	} catch (error) {
 		// A capture started above would otherwise keep its manifest at "recording".
 		if (envelope !== undefined) recordingJournal.terminal(envelope.id, "failed");
-		try {
-			spawned.killOnSetupFailure();
-		} catch (killError) {
-			reportDispatchDiagnostic("stop orphaned worker after ledger failure", killError);
-		}
-		await closeRunJournal();
-		launch.fail();
 		throw error;
 	}
 
@@ -201,18 +179,11 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 			() => undefined,
 		),
 		recipe: admission.recipe,
-		...(admission.permit ? { permit: admission.permit } : {}),
+		...(lifecycle.permit ? { permit: lifecycle.permit } : {}),
 		...(spawned.detached ? { detached: true } : {}),
 		startedAt,
 		timing,
-		connectionId: admission.connectionId,
-		wireModelId: admission.wireModelId,
-		runtimeId: admission.runtimeId,
-		runtimeKind: admission.runtimeKind,
-		...(admission.agentAudience !== undefined ? { agentAudience: admission.agentAudience } : {}),
-		requestOrigin: lifecycle.requestOrigin,
-		agentId: req.agentId,
-		task: req.task,
+		...eventIdentity,
 		budget: admission.budgetEnvelope,
 		cwd: lifecycle.cwd,
 		host: spawned.activeHost,
@@ -229,6 +200,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 		meter: attempt.tokenMeter,
 		finalPromise,
 	};
+	if (attempt.followerWorker) attempt.onFollowerStarted?.(attempt.followerWorker);
 
 	const envelopeSeat = attempt.ledgerSeat;
 	const collectiveView = envelopeSeat === null ? undefined : envelopeSeat.ledger.collective(envelopeSeat.ref.collective);
@@ -255,7 +227,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 	const eventPump = startDispatchEventPump(
 		stream.events,
 		(raw) => {
-			attempt.foldEvent(raw);
+			foldAttemptEvent(rt, attempt, raw);
 			enforceEnvelopeTokenShare();
 		},
 		{
@@ -275,7 +247,6 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: DriverFolding
 	// The worker or peer is live and its ledger row exists, so from here it can write and the batch barrier
 	// has to wait for it. Registered after the try/catch above, so a failed setup never marks the barrier live.
 	attempt.settlement?.live(envelope.id);
-	attempt.envelope = envelope;
 	attempt.runningRowPersisted = runningRowPersisted;
 	attempt.identity = identity;
 	return {

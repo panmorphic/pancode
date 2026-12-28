@@ -412,7 +412,6 @@ export async function sealAttemptReceipt(
 			settlement.journalMeta(terminal),
 		);
 		if (attempt.ledgerSeat !== null) endAttemptSeat(attempt.ledgerSeat, receipt, settlement.seatTainted(receipt));
-		await settlement.afterSeal?.(receipt, worktreeReceipt);
 		if (settlement.persistLedgerSync) await runRegistryRef.persist();
 		else void rt.runs.persistLedgerInBackground(runRegistryRef, envelope.id);
 		if (worktreeReceipt?.applied !== true && req.taskWorktree !== undefined && !settlement.claimReleased) {
@@ -424,6 +423,8 @@ export async function sealAttemptReceipt(
 				settlement.discardIdleWorktree,
 			);
 		}
+		// Record a remote checkout only if the local worktree claim survived settlement.
+		await settlement.afterSeal?.(receipt, worktreeReceipt);
 		recordConnectionOutcome(
 			envelope.id,
 			admission.connectionId,

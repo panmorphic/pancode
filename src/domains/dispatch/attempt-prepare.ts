@@ -31,7 +31,7 @@ import {
 import { workerApprovalCeilingMs } from "./worker-approval-window.js";
 import { adoptWorkerModelLoad } from "./worker-model-loads.js";
 import { prelaunchNativeWorker, spawnNativeWorker, type WorkerSpec } from "./worker-spawn.js";
-import { buildDispatchWorkerSpec } from "./worker-spec.js";
+import { buildDispatchWorkerSpec, hookExtensionIds } from "./worker-spec.js";
 import { restoreTaskWorktreeOverlay } from "./worktree/task-worktree-overlay.js";
 
 export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: AdmittedAttempt) {
@@ -54,9 +54,14 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	} = attempt;
 
 	try {
+		// Capacity admission may have waited. Check the current grants and hooks before resolving credentials.
+		attempt.specAutonomySettings = rt.core.withLiveAutonomy(lifecycle.settings);
 		narrowPermitToLiveLevel();
-		// Capacity admission may have waited. Resolve the subscription again at
-		// launch so a CLI peer never starts with the queued snapshot's old token.
+		const unhooked = rt.preview.assertWorkerHooksCarried(lifecycle.connection.runtime, lifecycle.admission.allowedTools);
+		if (unhooked.length > 0) {
+			const notice = `extension tool hooks of ${hookExtensionIds(unhooked)} do not run for ${lifecycle.connection.runtime.id} workers; their tool calls are unhooked`;
+			if (rt.core.firstNotice(`unhooked\0${notice}`)) options?.workerHooks?.notify?.(notice);
+		}
 		const claudeLaunch = lifecycle.connection.runtime.auth === "claude-cli";
 		const launchCredential = claudeLaunch
 			? await resolveClaudeLaunchCredential(

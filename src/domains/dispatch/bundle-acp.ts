@@ -15,7 +15,7 @@ import { resolveAcpDelegationLifecycle } from "./acp-delegation-lifecycle.js";
 import { stopEvidence } from "./active-run-state.js";
 import { DispatchAdmissionError } from "./admission-error.js";
 import { acpToolActionClass } from "./admission-scope.js";
-import type { WorkerFoldEvent } from "./attempt-fold.js";
+import { emitPermissionAudit, foldAttemptToolDecision, type WorkerFoldEvent } from "./attempt-fold.js";
 import type {
 	AttemptDriver,
 	DriverAdmission,
@@ -53,6 +53,7 @@ import { hasDurableFinalOutput, MAX_ACP_FAILURE_DETAIL_BYTES } from "./run-outco
 import { receiptPermitSummary } from "./run-receipt-summary.js";
 import {
 	blockedWriteAttempts,
+	recordToolFinish,
 	snapshotToolStats,
 	snapshotUnfinishedTools,
 	summarizeToolActivity,
@@ -69,6 +70,7 @@ interface AcpDriverState {
 	continuation: ReturnType<typeof resolveAcpContinuation> | null;
 	askPeerQuestion: (question: AcpPeerQuestion, signal: AbortSignal) => Promise<string | null>;
 	peerQuestions: { open: number };
+	steerSequence: number;
 	acp?: AcpDelegationRunHandle;
 }
 
@@ -220,7 +222,7 @@ async function admitAcp(
 			budgetExempt: true,
 			stallTimeoutMs: lifecycle.agentConfig.stallTimeoutMs ?? DEFAULT_ACP_STALL_TIMEOUT_MS,
 		},
-		state: { lifecycle, continuation, askPeerQuestion, peerQuestions },
+		state: { lifecycle, continuation, askPeerQuestion, peerQuestions, steerSequence: 0 },
 	};
 }
 
@@ -284,7 +286,9 @@ async function spawnAcp(rt: DispatchRuntime, attempt: LaunchedAttempt, state: Ac
 		heldFollower: false,
 		activeHost: null,
 		seatRole: withAttemptRole(req.executionRole, req.lineage?.attempt ?? 0),
-		seatCapabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
+		get seatCapabilities() {
+			return acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig);
+		},
 		ledgerAgent: (runId) =>
 			continuation?.kind === "reopen"
 				? continuation.agent
@@ -295,7 +299,7 @@ async function spawnAcp(rt: DispatchRuntime, attempt: LaunchedAttempt, state: Ac
 	};
 }
 
-function streamAcp(attempt: DriverSpawnedAttempt, state: AcpDriverState): DriverStream {
+function streamAcp(rt: DispatchRuntime, attempt: DriverSpawnedAttempt, state: AcpDriverState): DriverStream {
 	const acp = state.acp;
 	if (acp === undefined) throw new Error("ACP peer has not spawned");
 	let reportedSpoofedOutcome = false;
@@ -312,6 +316,24 @@ function streamAcp(attempt: DriverSpawnedAttempt, state: AcpDriverState): Driver
 			if (event.type === "message_end" && event.message?.role === "assistant") {
 				const errorMessage = foldAssistantCall(event.message, attempt.tokenMeter, attempt.upstreamResponses, null);
 				if (errorMessage !== null) attempt.failureMessage = errorMessage;
+			}
+			const { payload } = event;
+			if (typeof payload?.tool !== "string") return;
+			if (event.type === "pancode_tool_finish") {
+				recordToolFinish(attempt.toolStats, payload);
+				foldAttemptToolDecision(attempt, payload, payload.tool);
+			}
+			if (event.type === "pancode_permission_resolved") {
+				emitPermissionAudit(rt.context.bus, attempt, {
+					tool: payload.tool,
+					actionClass: typeof payload.actionClass === "string" ? payload.actionClass : "unknown",
+					requestId: typeof payload.requestId === "string" ? payload.requestId : `delegation-permission-${Date.now()}`,
+					origin: `delegation:${attempt.envelope.id}`,
+					reason: typeof payload.reason === "string" ? payload.reason : `${payload.tool} requires approval`,
+					granted: false,
+					decidedBy: "policy:no-operator",
+					emitRequest: true,
+				});
 			}
 		},
 	};
@@ -543,8 +565,8 @@ export function createAcpDelegation(rt: DispatchRuntime): AttemptDriver<AcpDrive
 	return {
 		admit: (attempt) => admitAcp(rt, attempt),
 		spawn: (attempt, state) => spawnAcp(rt, attempt, state),
-		stream: (attempt, state) => streamAcp(attempt, state),
-		steer: (_attempt, state, text) => state.acp?.steer?.(text) === true,
+		stream: (attempt, state) => streamAcp(rt, attempt, state),
+		steer: (_attempt, state, text) => (state.acp?.steer?.(text) ? ++state.steerSequence : null),
 		settle: (attempt, state, exited) => settleAcp(rt, attempt, state, exited),
 	};
 }

@@ -13,7 +13,7 @@ import type { FlowRestrictionSet } from "../safety/information-flow.js";
 import type { WorkerPermit } from "../safety/worker-permit.js";
 import type { TelemetrySessionLease } from "../telemetry/session-journals.js";
 import type { acquireAttemptLaunch, admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
-import type { createAttemptFold, createAttemptMeters, createAttemptSteering } from "./attempt-fold.js";
+import type { createAttemptMeters, createAttemptSteering } from "./attempt-fold.js";
 import type { gradeAttemptResult } from "./attempt-grade.js";
 import type { landAttemptWorktree } from "./attempt-land.js";
 import type { AttemptLedgerSeat } from "./attempt-ledger.js";
@@ -24,6 +24,7 @@ import type { spawnAttemptWorker } from "./attempt-spawn.js";
 import type { verifyAttemptOnHost } from "./attempt-verify.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
+import type { fleetBoardFields } from "./bundle-support.js";
 import type { ActiveRun, DispatchLifecycleStage, ProbeClaim } from "./bundle-types.js";
 import type { CheckoutSnapshot } from "./checkout-changes.js";
 import type {
@@ -162,7 +163,7 @@ type DriverLifecycle = Pick<
 	| "rulesApplied"
 	| "operatorProfileApplied"
 	| "runtimeLimitations"
-> & { toolSignature: string | null };
+> & { toolSignature: string | null; permit?: WorkerPermit };
 
 export interface DriverAdmission {
 	req: DispatchRequest;
@@ -180,12 +181,11 @@ export interface DriverAdmission {
 	answerBudgetBytes: number;
 	withheldPaths?: Parameters<typeof runLedgerProjection>[2];
 	recipe: AgentRecipe | null;
-	permit?: WorkerPermit;
 	host: RunHostIdentity;
 	launchHost: RunHostIdentity | null;
 	launchEndpoint: Parameters<DispatchRuntime["capacity"]["acquireDispatchLaunch"]>[4];
 	admissionEstimateUsd: number;
-	fleetBoardExtras?: Record<string, unknown>;
+	fleetBoard?: ReturnType<typeof fleetBoardFields>;
 	budgetExempt: boolean;
 	stallTimeoutMs: number | null;
 	beforeQueueGrant?: () => Promise<void>;
@@ -221,9 +221,7 @@ export interface DriverStream {
 	events: AsyncIterable<unknown>;
 	prelude?: ReadonlyArray<unknown>;
 	fold(raw: unknown): void;
-	observeFinishFact?(event: Record<string, unknown>): unknown;
-	/** When omitted, shared fold records `pancode_tool_finish` stats/decisions and policy permission audits. */
-	handlesToolAndPermissionFold?: true;
+	observeFinishFact?: (event: Record<string, unknown>) => ReturnType<NativeAttemptState["workerFacts"]["observe"]>;
 	progress?(event: unknown): unknown | null;
 }
 
@@ -278,7 +276,8 @@ export interface AttemptDriver<TState = unknown> {
 	admit(attempt: OpenedAttempt): Promise<{ admission: DriverAdmission; state: TState }>;
 	spawn(attempt: LaunchedAttempt, state: TState): Promise<DriverSpawned>;
 	stream(attempt: DriverSpawnedAttempt, state: TState): DriverStream;
-	steer(attempt: DriverSpawnedAttempt, state: TState, text: string, sequence: number): boolean;
+	/** The sequence the runtime will acknowledge, or null when it did not accept the steer. */
+	steer(attempt: DriverSpawnedAttempt, state: TState, text: string): number | null;
 	settle(attempt: DriverRunningAttempt, state: TState, exited: DriverExited): Promise<DriverSettlement>;
 }
 
@@ -288,9 +287,7 @@ export type DriverSpawnedAttempt = LaunchedAttempt & { spawned: DriverSpawned } 
 		typeof createAttemptMeters
 	> &
 	ReturnType<typeof createAttemptSteering>;
-export type DriverFoldingAttempt = DriverSpawnedAttempt & { stream: DriverStream } & ReturnType<
-		typeof createAttemptFold
-	>;
+export type DriverFoldingAttempt = DriverSpawnedAttempt & { stream: DriverStream };
 export type DriverRunningAttempt = DriverFoldingAttempt & Awaited<ReturnType<typeof openAttemptRun>>;
 
 export type AdmittedAttempt = LaunchedAttempt & Awaited<ReturnType<typeof admitAttemptRoute>>;
@@ -299,8 +296,7 @@ export type SpawnedAttempt = PreparedAttempt &
 	Awaited<ReturnType<typeof spawnAttemptWorker>> &
 	ReturnType<typeof createAttemptMeters> &
 	ReturnType<typeof createAttemptSteering>;
-export type RunningAttempt = SpawnedAttempt & { stream: DriverStream } & ReturnType<typeof createAttemptFold> &
-	Awaited<ReturnType<typeof openAttemptRun>>;
+export type RunningAttempt = SpawnedAttempt & DriverRunningAttempt;
 export type FinalizingAttempt = RunningAttempt & ReturnType<typeof createAttemptReceiptDraft>;
 
 /** The settlement of a native attempt after its worker exits: grade, host verification, landing, seal. */

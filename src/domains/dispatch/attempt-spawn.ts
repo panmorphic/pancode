@@ -442,7 +442,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		prefixLeader?.release();
 		throw error;
 	}
-	if (!heldFollower) timing.workerSpawnedAt = new Date(now()).toISOString();
 	const { modelRoute } = attempt;
 	if (modelRoute !== null) {
 		const closeRoute = (): void => modelRoute.close();
@@ -494,7 +493,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// before the seal, so the stop detail reads this snapshot (M-37).
 	const inFlightCalls = new Map<string, InFlightCall>();
 	attempt.callsAtAbort = null;
-	attempt.toolTelemetryIngestionErrors = 0;
 	const skillActivations: SkillActivation[] = [];
 	const pendingCapabilities = new Map<string, string>();
 	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
@@ -511,7 +509,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// A gateway wrapper's finish waits for its result: a chain's settled steps count as the calls they are, so the
 	// wrapper counts only when none settled. Counting both made an N-step chain N + 1 calls (bt-14).
 	const gatewayFinishes = new Map<string, ToolFinishPayload>();
-	attempt.runIdForPermissionAudit = null;
 	// The worker's own tool calls, folded into what this run changed and what
 	// it validated. The sealed mutation-report contract is measured against
 	// this, so a reported path the run never touched cannot seal as fact.
@@ -528,15 +525,11 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			});
 		},
 	});
-	attempt.finishContractAssistantText = "";
-	attempt.finishContractAssistantTurnId = null;
-
 	attempt.permissionDenialDetail = null;
 	// The worker hit its execute refusal limit, then whether its one report reply arrived.
 	attempt.refusalLimit = null;
 	attempt.providerErrorMessage = null;
 
-	attempt.outcomeCode = null;
 	const trustedOutcomeCodes = new Set<RunOutcomeCode>();
 	// The native worker's own repair-round count; it stays unreported for every other runtime (C-28).
 
@@ -605,16 +598,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const spawned: DriverSpawned = {
 		pid: worker.pid,
 		...(worker.processCommand !== undefined ? { processCommand: worker.processCommand } : {}),
-		done: workerDone.then(
-			(value) => {
-				abortSubmit();
-				return value;
-			},
-			(err) => {
-				abortSubmit();
-				throw err;
-			},
-		),
+		done: workerDone.finally(abortSubmit),
 		abort: () => {
 			attempt.callsAtAbort ??= [...inFlightCalls.values()];
 			abortSubmit();
