@@ -13,12 +13,11 @@ import {
 } from "../agents/result-contract-builder-report.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import type { ActionClass } from "../safety/action-classifier.js";
-import { activeRunAborted, moveActiveRun, stopEvidence } from "./active-run-state.js";
+import { activeRunAborted, stopEvidence } from "./active-run-state.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
-import type { AttemptSettlementState, FinalizingAttempt } from "./attempt-state.js";
+import type { AttemptSettlementState, DriverExited, FinalizingAttempt } from "./attempt-state.js";
 import { confirmWorkerFailures } from "./attempt-verify.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { awaitEventDrain, recordFinalRunTimingAndDrops } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { dispatchResultContract } from "./execution-role.js";
 import {
@@ -63,6 +62,7 @@ import {
 	type ValidationGroundingInput,
 } from "./validation-grounding.js";
 import { countCheckingCalls } from "./worker-event-fold.js";
+import type { SpawnedWorkerResult } from "./worker-spawn.js";
 import {
 	recordedLimitationsFromEntries,
 	resolveWriteRootRequest,
@@ -139,6 +139,7 @@ export async function gradeAttemptResult(
 	rt: DispatchRuntime,
 	attempt: FinalizingAttempt,
 	settling: AttemptSettlementState,
+	exited: DriverExited,
 ) {
 	const { getProtectedArtifactState, recordingJournal, safety } = rt.core;
 	const {
@@ -146,46 +147,25 @@ export async function gradeAttemptResult(
 		callUsage,
 		envelope,
 		escalationCounts,
-		eventPump,
 		finishContractEntries,
 		grantAttempt,
 		inFlightTools,
-		runRegistryRef,
 		lifecycle,
-		outputCapture,
 		placed,
 		remoteReturn,
 		req,
 		runEffects,
-		snapshotSteeringProvenance,
 		telemetryIngestionErrorsOf,
-		timing,
 		tokenMeter,
 		toolStats,
 		toolTelemetryCoverageOf,
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
-		workerDone,
 	} = attempt;
 
-	const result = await workerDone;
-	moveActiveRun(activeRun, { type: "exited" });
-	// #425: stop board traffic as soon as the process settles, before receipt work awaits.
-	attempt.unsubscribeAgentLedger?.();
-	attempt.unsubscribeAgentLedger = null;
+	const result = exited.rawResult as SpawnedWorkerResult;
+	const { capturedOutput, drained, endedAt, steering } = exited;
 	recordingJournal.gap(envelope.id, result.droppedDisplayFrames ?? 0);
-	// The receipt reads meters the domain pump fills. Finalization
-	// always waits (bounded by the drain grace) for the pump to finish
-	// the source stream, whether or not an external consumer ever
-	// subscribed, so a fast worker cannot seal a zero-token receipt.
-	const drained = await awaitEventDrain(eventPump.done);
-	if (!drained) {
-		attempt.runJournal?.gap("writer-drop");
-		callUsage?.gap();
-		recordingJournal.gap(envelope.id, 1);
-		attempt.toolTelemetryIngestionErrors += 1;
-		reportDispatchDiagnostic(`run ${envelope.id}`, new Error("event stream did not drain before run finalization"));
-	}
 	const malformedFrames = malformedWorkerStdoutLineCount(result);
 	const lostCallFrames = malformedFrames + (result.evidenceIncomplete !== undefined ? 1 : 0);
 	if (lostCallFrames > 0) {
@@ -207,7 +187,6 @@ export async function gradeAttemptResult(
 		rt.grants.grantBroker.revokeRun(envelope.id, "the worker exited", { final: true });
 		rt.grants.grantRunFallbacks.delete(envelope.id);
 	}
-	const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, timing, runRegistryRef);
 	const sshDelivery = attempt.worker.delivery;
 	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
 	const evidence: RunTerminationEvidence = {
@@ -345,7 +324,7 @@ export async function gradeAttemptResult(
 	const wallHandback =
 		resolvedOutcomeCode.code === "worker_run_timeout"
 			? wallHandbackOutcomeDetail({
-					reported: hasDurableFinalOutput(outputCapture.snapshot()),
+					reported: hasDurableFinalOutput(capturedOutput),
 					unfinishedTools: snapshotUnfinishedTools(inFlightTools),
 					runningAtStop: attempt.callsAtAbort,
 					hostStopped: evidence.abortCause === "timeout",
@@ -406,10 +385,6 @@ export async function gradeAttemptResult(
 		if (resolution.ok && routable) rt.retry.writeRootPark.stage(envelope.id, resolution.request);
 		writeRootRequest = writeRootRequestDetail(askedWriteRoots, resolution, routable);
 	}
-	// Close steering provenance before taking receipt snapshots. A late
-	// acknowledgement after the bounded drain cannot race the sealed facts.
-	const steering = snapshotSteeringProvenance();
-	const capturedOutput = outputCapture.snapshot();
 	const finalText = capturedOutput?.state === "final" ? capturedOutput.text : null;
 	if (
 		settling.finalOutcome === "succeeded" &&

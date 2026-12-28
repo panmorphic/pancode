@@ -430,6 +430,19 @@ export function recordSubmission(
 	}).id;
 }
 
+export function recordVerdict(
+	ref: { ledger: string; collective: string; task?: string },
+	fact: Omit<BodyOf<"verdict">, "kind">,
+): string | null {
+	const ledger = heldLedger(ref.ledger);
+	if (ledger?.state !== "open" || ledger.collective(ref.collective)?.close !== undefined) return null;
+	return ledger.record({
+		collective: ref.collective,
+		...(ref.task ? { task: ref.task } : {}),
+		body: { kind: "verdict", ...fact },
+	}).id;
+}
+
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
 export function skipTasks(
 	ledgerId: string,
@@ -449,6 +462,8 @@ export function skipTasks(
 
 function closeOutcome(view: CollectiveView, canceled: boolean): BodyOf<"collective.close">["outcome"] {
 	if (canceled) return "canceled";
+	if (view.policy.origin.startsWith("review:"))
+		return view.verdicts.at(-1)?.outcome === "passed" ? "succeeded" : "failed";
 	const ends = view.attempts.flatMap((attempt) => (attempt.end === undefined ? [] : [attempt.end.outcome]));
 	const won = view.tasks.filter((task) =>
 		view.attempts.some((attempt) => attempt.task === task.id && attempt.end?.outcome === "succeeded"),
