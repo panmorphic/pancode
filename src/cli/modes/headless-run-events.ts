@@ -376,14 +376,15 @@ export function recordToolEnd(
 		eventFact?.of === undefined &&
 		(state === "failed" || state === "timed_out" || state === "stopped" || state === "held");
 	const outcome = state === undefined ? undefined : blocked ? "blocked" : failed ? "error" : "ok";
+	// A withheld image was read. Only a budget notice replaced the call itself (C-17).
+	const notExecuted = state === "withheld" ? resultNotExecuted(event.result) : undefined;
 	if (children.length === 0) {
 		const { durationMs } = event as { durationMs?: number };
 		recordToolFinish(stats.toolStats, {
 			tool,
 			...(durationMs !== undefined ? { durationMs } : {}),
 			...(outcome !== undefined ? { outcome: failed && tool === ToolNames.Finish ? "blocked" : outcome } : {}),
-			// A withheld image was read. Only a budget notice replaced the call itself (C-17).
-			notExecuted: state === "withheld" ? resultNotExecuted(event.result) : undefined,
+			notExecuted,
 			unresolved: state === "still_running",
 		});
 		if (tool === ToolNames.Tasks && state === "ran" && (event as { unresolved?: unknown }).unresolved !== true) {
@@ -491,7 +492,10 @@ export function recordToolEnd(
 	const effectiveAction = pending?.reads === true ? "read" : action;
 	if (blocked || decision === "blocked") {
 		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(effectiveAction);
-	} else if (state === "ran") {
+	} else if (
+		state === "ran" ||
+		(state === "withheld" && tool === ToolNames.Read && notExecuted !== "observation_budget")
+	) {
 		// An artifact writes a report/plan/review rather than a workspace change.
 		if (!terminating && !isArtifact && pending?.mayChange === true && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
