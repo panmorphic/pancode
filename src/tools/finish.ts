@@ -64,7 +64,7 @@ export function sealCompletion(
 		declared: true,
 		claimed: declaration.state,
 		assessed:
-			declaration.state === "done" && (factsRaiseDoubt(unique) || (review && review.status !== "passed"))
+			declaration.state === "done" && (factsRaiseDoubt(unique) || review?.status === "failed")
 				? "partly_done"
 				: declaration.state,
 		limitations: declaration.limitations,
