@@ -21,21 +21,20 @@
  * (src/tools/gateway/index.ts), which adds its own notice line.
  */
 
-import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { isRecord } from "../core/type-guards.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, requestRunRole } from "../domains/dispatch/execution-role.js";
 import {
+	declaredIntentPathProvenance,
 	declaredScopeReplacementDiagnostic,
 	offloadedBriefingSource,
-	registerOffloadedBriefingSource,
 	relativizeWorkspaceAbsoluteTokens,
 	resolveDispatchPathScope,
 } from "../domains/dispatch/path-scope.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
-import { dispatchTaskArgs, takeBriefingRepair, takeWorkspacePathRepairs } from "./dispatch-arguments.js";
+import { dispatchTaskArgs, takeDispatchRepairs } from "./dispatch-arguments.js";
 import type { DispatchMode } from "./dispatch-types.js";
 
 const NOTICE_PREFIX = "[dispatch normalize]";
@@ -140,59 +139,48 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 		dispatchTaskArgs(args, (positions[index] ?? index + 1) - 1);
 
 	for (const [index, request] of requests.entries()) {
-		const pathRepairs = takeWorkspacePathRepairs(request);
-		const briefingRepair = takeBriefingRepair(request);
-		if (briefingRepair !== null) {
-			notices.push(
-				`${NOTICE_PREFIX} ${label(index)}: wrote oversized briefing (${briefingRepair.originalBytes} bytes > ${DISPATCH_BRIEFING_MAX_BYTES}) to ${briefingRepair.filePath} for the worker to read; keep inline briefings within ${DISPATCH_BRIEFING_MAX_BYTES} bytes.`,
-			);
-		}
-		// Never treat an outside Scout's external cwd as the session workspace for path rewriting.
-		if (request.externalReadRoot !== undefined) continue;
+		const { paths, briefing } = takeDispatchRepairs(request);
 		const cwd = request.cwd ?? process.cwd();
-		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd);
-		// Briefing prose only enters scope inference when no typed intent is declared.
-		let inlineBriefing: { text: string; rewrites: Array<{ from: string; to: string }> } | undefined;
-		let offloadedBriefingRewrites: Array<{ from: string; to: string }> = [];
-		if (request.intent === undefined && request.briefing !== undefined) {
-			const originalSource = offloadedBriefingSource(request.briefing);
-			if (originalSource !== undefined && briefingRepair !== null) {
-				const rewritten = relativizeWorkspaceAbsoluteTokens(originalSource, cwd);
-				if (rewritten.rewrites.length > 0) {
-					safeResourceWrite(briefingRepair.filePath, rewritten.text, { encoding: "utf8", mode: 0o600 });
-					registerOffloadedBriefingSource(request.briefing, rewritten.text);
-					offloadedBriefingRewrites = rewritten.rewrites;
-				}
-			} else {
-				inlineBriefing = relativizeWorkspaceAbsoluteTokens(request.briefing, cwd);
-			}
-		}
-		const textRewrites = [...task.rewrites, ...(inlineBriefing?.rewrites ?? []), ...offloadedBriefingRewrites];
-		if (task.rewrites.length > 0 || (inlineBriefing !== undefined && inlineBriefing.rewrites.length > 0)) {
-			requests[index] = {
-				...request,
-				task: task.text,
-				...(inlineBriefing !== undefined ? { briefing: inlineBriefing.text } : {}),
-			};
-		}
-		if (pathRepairs.length === 0 && textRewrites.length === 0) continue;
-		const droppedReads = pathRepairs.filter((entry) => entry.to === null).map((entry) => entry.from);
-		const relativized = [
-			...new Map([
-				...pathRepairs
-					.filter((entry): entry is typeof entry & { to: string } => entry.to !== null)
-					.map((entry) => [entry.from, `${entry.from} -> ${entry.to}`] as const),
-				...textRewrites.map((entry) => [entry.from, `${entry.from} -> ${entry.to}`] as const),
-			]).values(),
+		const task =
+			request.externalReadRoot === undefined ? relativizeWorkspaceAbsoluteTokens(request.task, cwd) : undefined;
+		const inline =
+			request.intent === undefined && request.briefing !== undefined && !briefing
+				? relativizeWorkspaceAbsoluteTokens(request.briefing, cwd)
+				: undefined;
+		const reads = paths.filter((entry) => entry.field === "intent.read_roots");
+		const rewrites = [
+			...paths.filter((entry) => entry.field !== "intent.read_roots"),
+			...(task?.rewrites ?? []),
+			...(inline?.rewrites ?? briefing?.rewrites ?? []),
 		];
+		if (!reads.length && !rewrites.length && !briefing) continue;
+		// Keep relative reads through the repository and enclosing-intent checks, then drop redundant absolute grants.
+		let intent = request.intent;
+		if (intent && reads.length) {
+			const dropped = new Set(reads.map((entry) => entry.to));
+			const readRoots = intent.readRoots.filter((path) => !dropped.has(path));
+			intent = { ...intent, readRoots, pathProvenance: declaredIntentPathProvenance({ ...intent, readRoots }) };
+		}
+		requests[index] = {
+			...request,
+			task: task?.text ?? request.task,
+			...(inline ? { briefing: inline.text } : {}),
+			...(intent ? { intent } : {}),
+		};
 		const parts: string[] = [];
-		if (relativized.length > 0)
-			parts.push(`read absolute workspace paths as workspace-relative (${relativized.join(", ")})`);
-		if (droppedReads.length > 0)
-			parts.push(`dropped workspace read root${droppedReads.length === 1 ? "" : "s"} (${droppedReads.join(", ")})`);
-		notices.push(
-			`${NOTICE_PREFIX} ${label(index)}: ${parts.join("; ")}; name workspace paths relative to the workspace root.`,
-		);
+		if (rewrites.length) {
+			const named = [...new Set(rewrites.map(({ from, to }) => `${from} -> ${to}`))];
+			parts.push(`read absolute workspace paths as workspace-relative (${named.join(", ")})`);
+		}
+		if (reads.length)
+			parts.push(
+				`dropped workspace read root${reads.length === 1 ? "" : "s"} (${reads.map(({ from }) => from).join(", ")})`,
+			);
+		if (briefing)
+			parts.push(
+				`wrote oversized briefing (${briefing.originalBytes} bytes > ${DISPATCH_BRIEFING_MAX_BYTES}) to ${briefing.filePath} for the worker to read`,
+			);
+		notices.push(`${NOTICE_PREFIX} ${label(index)}: ${parts.join("; ")}.`);
 	}
 
 	for (const [index, request] of requests.entries()) {
@@ -255,7 +243,9 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	for (const [index, request] of requests.entries()) {
 		const spec = specs.find((entry) => entry.id === request.agentId);
 		if (spec === undefined) continue;
-		const mentioned = mentionedMcpTools(`${request.task}\n${request.briefing ?? ""}`);
+		const mentioned = mentionedMcpTools(
+			`${request.task}\n${offloadedBriefingSource(request.briefing) ?? request.briefing ?? ""}`,
+		);
 		if (mentioned.length === 0) continue;
 		const denied = new Set(request.denyTools ?? []);
 		const admitted = new Set<string>(spec.tools);

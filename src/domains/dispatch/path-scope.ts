@@ -10,7 +10,7 @@ import {
 	resolvePathBoundary,
 	writeRootsCover,
 } from "../../core/path-boundary.js";
-import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
+import { canonicalizeExistingPath, canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { defaultPancodePrivateDirs, resolvePancodeDirs } from "../../core/xdg.js";
 import {
@@ -190,9 +190,6 @@ type InferredPathToken =
 	| { kind: "token"; token: string }
 	| { kind: "anchored"; token: string; resolved: string }
 	| { kind: "dropped"; token: string };
-
-/** Subdirectory under `<state>/scratch/` where oversized dispatch briefings are written for the run. */
-export const DISPATCH_BRIEFINGS_SUBDIR = "dispatch-briefings";
 
 /**
  * Host-owned mapping from an exact offloaded briefing reference string back to its
@@ -534,22 +531,17 @@ function withoutNonWorkspaceTokens(text: string): string {
 /** The words an absolute token naming the run's own working directory becomes. */
 const WORKING_DIRECTORY_PHRASE = "the working directory";
 
-/** Direct credential folder and file names that never enter a repaired path, even inside a workspace. */
+const CREDENTIAL_PATHS = [...HOME_SECRET_RELATIVE_PATHS, ...HOME_AGENT_SECRET_RELATIVE_PATHS];
+const OUTSIDE_CREDENTIAL_NAMES = new Set(HOME_SECRET_RELATIVE_PATHS.map((entry) => entry.split("/")[0] ?? entry));
 const WORKSPACE_CREDENTIAL_NAMES = new Set([
-	...HOME_SECRET_RELATIVE_PATHS.filter((entry) => !entry.includes("/")),
+	...CREDENTIAL_PATHS.filter((entry) => !entry.includes("/")),
 	".docker",
 	".ipython",
 	...WORKSPACE_SECRET_PATHS.filter((entry) => entry.endsWith("/")).map((entry) => entry.slice(0, -1)),
 ]);
 
 /** Multi-segment credential paths that never enter a repaired path, even inside a workspace. */
-const WORKSPACE_CREDENTIAL_SUBPATHS = [
-	...new Set([
-		...HOME_SECRET_RELATIVE_PATHS.filter((entry) => entry.includes("/")),
-		...HOME_AGENT_SECRET_RELATIVE_PATHS.filter((entry) => entry.includes("/")),
-		".git/config",
-	]),
-];
+const WORKSPACE_CREDENTIAL_SUBPATHS = [...CREDENTIAL_PATHS.filter((entry) => entry.includes("/")), ".git/config"];
 
 /** Single-segment secret file name patterns from WORKSPACE_SECRET_PATHS. */
 const WORKSPACE_SECRET_SEGMENT_RES: ReadonlyArray<RegExp> = WORKSPACE_SECRET_PATHS.filter(
@@ -563,7 +555,18 @@ function matchesSubpath(rel: string, subpath: string): boolean {
 	return rel === subpath || rel.startsWith(`${subpath}/`) || rel.endsWith(`/${subpath}`) || rel.includes(`/${subpath}/`);
 }
 
-function directoryHoldsWorkspaceCredential(root: string): boolean {
+function workspaceCredential(rel: string): boolean {
+	return (
+		rel
+			.split("/")
+			.some(
+				(part) =>
+					WORKSPACE_CREDENTIAL_NAMES.has(part) || WORKSPACE_SECRET_SEGMENT_RES.some((pattern) => pattern.test(part)),
+			) || WORKSPACE_CREDENTIAL_SUBPATHS.some((subpath) => matchesSubpath(rel, subpath))
+	);
+}
+
+function directoryHoldsCredential(root: string, workspace: string | undefined): boolean {
 	let budget = WORKSPACE_CREDENTIAL_SCAN_ENTRIES;
 	const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
 	for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
@@ -576,26 +579,35 @@ function directoryHoldsWorkspaceCredential(root: string): boolean {
 		budget -= entries.length;
 		if (budget < 0) return true;
 		for (const entry of entries) {
-			if (WORKSPACE_CREDENTIAL_NAMES.has(entry.name)) return true;
+			const child = join(next.dir, entry.name);
+			if (
+				workspace === undefined
+					? OUTSIDE_CREDENTIAL_NAMES.has(entry.name)
+					: workspaceCredential(relative(workspace, child).split(sep).join("/"))
+			)
+				return true;
 			if (
 				entry.isDirectory() &&
 				next.depth + 1 < WORKSPACE_CREDENTIAL_SCAN_DEPTH &&
 				entry.name !== "node_modules" &&
 				entry.name !== ".git"
 			) {
-				queue.push({ dir: join(next.dir, entry.name), depth: next.depth + 1 });
+				queue.push({ dir: child, depth: next.depth + 1 });
 			}
 		}
 	}
 	return false;
 }
 
-export function sensitiveWorkspacePathReason(canonicalTarget: string, canonicalWorkspace: string): string | null {
+/** Outside grants retain their directory policy; workspace repairs also check protected components below the session root. */
+export function sensitivePathReason(canonicalTarget: string, canonicalWorkspace?: string, scan = true): string | null {
 	const home = canonicalizeExistingPath(process.env.HOME ?? homedir());
 	const isRoot = canonicalTarget === canonicalWorkspace;
 	const overlaps = (dir: string): boolean => {
 		const target = canonicalizeExistingPath(dir);
-		return isSameOrDescendant(canonicalTarget, target) || (!isRoot && isSameOrDescendant(target, canonicalTarget));
+		return (
+			isSameOrDescendant(canonicalTarget, target) || (scan && !isRoot && isSameOrDescendant(target, canonicalTarget))
+		);
 	};
 	const { config, state } = resolvePancodeDirs();
 	if (
@@ -607,22 +619,18 @@ export function sensitiveWorkspacePathReason(canonicalTarget: string, canonicalW
 	}
 	if (workerSecretPaths(home).some(overlaps)) return "is or contains a credential store";
 	if (isRoot) return null;
-	const rel = relative(canonicalWorkspace, canonicalTarget).split(sep).join("/");
-	const parts = rel.split("/");
 	if (
-		parts.some(
-			(part) => WORKSPACE_CREDENTIAL_NAMES.has(part) || WORKSPACE_SECRET_SEGMENT_RES.some((pattern) => pattern.test(part)),
-		) ||
-		WORKSPACE_CREDENTIAL_SUBPATHS.some((subpath) => matchesSubpath(rel, subpath))
+		canonicalWorkspace !== undefined &&
+		workspaceCredential(relative(canonicalWorkspace, canonicalTarget).split(sep).join("/"))
 	) {
 		return "is or contains a credential store";
 	}
-	try {
-		if (statSync(canonicalTarget).isDirectory() && directoryHoldsWorkspaceCredential(canonicalTarget)) {
-			return "is or contains a credential store";
-		}
-	} catch {
-		// Non-existent target is judged by its nearest existing parent and path segments above.
+	if (
+		scan &&
+		statSync(canonicalTarget, { throwIfNoEntry: false })?.isDirectory() &&
+		directoryHoldsCredential(canonicalTarget, canonicalWorkspace)
+	) {
+		return "is or contains a credential store";
 	}
 	return null;
 }
@@ -648,23 +656,31 @@ export function classifyWorkspaceAbsolutePath(
 ): WorkspaceAbsolutePathKind {
 	if (rawPath.split(/[\\/]/u).includes("..")) return { kind: "parent-traversal" };
 	const resolvedBase = resolve(baseRoot);
-	const canonicalBase = canonicalizeExistingPath(resolvedBase);
-	const canonicalWorkspace = canonicalizeExistingPath(resolve(workspaceRoot));
+	const canonicalBase = canonicalizePath(resolvedBase);
+	const canonicalWorkspace = canonicalizePath(resolve(workspaceRoot));
+	if (canonicalBase === null || canonicalWorkspace === null || !isAbsolute(rawPath))
+		return { kind: "outside", canonical: null };
 	const canonicalTarget = canonicalizeRawPath(rawPath, canonicalBase);
 	if (canonicalTarget === null) return { kind: "outside", canonical: null };
 	const insideBase = isSameOrDescendant(canonicalTarget, canonicalBase);
 	const insideWorkspace = isSameOrDescendant(canonicalTarget, canonicalWorkspace);
 	if (!insideBase || !insideWorkspace) {
 		const lexical = resolve(rawPath);
-		if (isSameOrDescendant(lexical, resolvedBase) || isSameOrDescendant(lexical, canonicalBase)) {
+		if (
+			isSameOrDescendant(lexical, resolvedBase) ||
+			isSameOrDescendant(lexical, canonicalBase) ||
+			(!insideWorkspace && isSameOrDescendant(lexical, canonicalWorkspace))
+		) {
 			return { kind: "symlink-out", canonical: canonicalTarget };
 		}
 		return { kind: "outside", canonical: canonicalTarget };
 	}
-	const sensitive = sensitiveWorkspacePathReason(canonicalTarget, canonicalWorkspace);
+	const sensitive = sensitivePathReason(canonicalTarget, canonicalWorkspace);
 	if (sensitive !== null) return { kind: "sensitive", reason: sensitive };
 	if (canonicalTarget === canonicalBase) return { kind: "root", canonical: canonicalTarget };
 	const rel = relative(canonicalBase, canonicalTarget).split(sep).join("/");
+	if (rel !== rel.trim() || /[\p{Cc}\p{Cf}]/u.test(rel))
+		return { kind: "sensitive", reason: "cannot be normalized without changing its target" };
 	return {
 		kind: "inside",
 		canonical: canonicalTarget,
@@ -704,7 +720,7 @@ export function relativizeWorkspaceAbsoluteTokens(
 			let to: string | null = null;
 			if (classified.kind === "root") to = WORKING_DIRECTORY_PHRASE;
 			else if (classified.kind === "inside") to = classified.relative;
-			else if (classified.kind === "outside") {
+			else if (classified.kind === "outside" && classified.canonical !== null) {
 				const anchored = token.slice(1);
 				const walks = anchored.split("/").some((segment) => segment === ".." || segment === ".");
 				if (!walks && !existsSync(token) && existsSync(resolve(base, anchored))) {
