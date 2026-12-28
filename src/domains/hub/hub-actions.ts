@@ -856,8 +856,6 @@ function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult
 	return removePlugin(identity.name, scoped);
 }
 
-type InstallBaselines = Partial<Record<"extensions" | "plugins", ProjectInstallBaseline | null>>;
-
 function isWritableDirectory(dir: string): boolean {
 	try {
 		accessSync(dir, fsConstants.W_OK);
@@ -867,7 +865,7 @@ function isWritableDirectory(dir: string): boolean {
 	}
 }
 
-function applyStep(plan: HubActionPlan, step: HubPlanStep, baselines: InstallBaselines): HubStepOutcome {
+function applyStep(plan: HubActionPlan, step: HubPlanStep, baseline: ProjectInstallBaseline | null): HubStepOutcome {
 	const peer = peerOf(step.identity.scope);
 	// A peer scope lock prevents concurrent edits to the peer dir; skip it when the peer dir is absent or read-only
 	// (e.g. a sandboxed project-scope install where the user config dir is mounted read-only).
@@ -896,14 +894,11 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baselines: InstallBas
 	}
 	// The operator's own project install is approved before anything reads it
 	// back, so the outcome, `config trust` and `hub inventory` see one verdict.
-	const baseline =
-		step.operation === "install" && step.identity.scope === "project"
-			? baselines[step.identity.kind === "extension" ? "extensions" : "plugins"]
-			: null;
+	const stepBaseline = step.operation === "install" && step.identity.scope === "project" ? baseline : null;
 	const approved =
-		baseline != null &&
+		stepBaseline !== null &&
 		result.contentDigest !== undefined &&
-		approveOperatorProjectInstall(plan.cwd, baseline, [
+		approveOperatorProjectInstall(plan.cwd, stepBaseline, [
 			{ id: installStateKey(step.identity.name, step.identity.kind), contentDigest: result.contentDigest },
 		]);
 	// A plugin writer reports the copy's listing diagnostics, read before the
@@ -980,19 +975,16 @@ export function applyHubAction(
 		preRemovalAdded = capturePreRemovalEgressAdded(plan);
 		// Captured before any step runs: an operator install may approve only a
 		// surface that had no state or was trusted (workspace trust).
-		const baselines: InstallBaselines = {};
-		for (const step of plan.steps) {
-			if (step.operation !== "install" || step.identity.scope !== "project") continue;
-			const surface = step.identity.kind === "extension" ? "extensions" : "plugins";
-			if (!(surface in baselines)) baselines[surface] = captureProjectInstallBaseline(plan.cwd, surface);
-		}
+		const baseline = plan.steps.some((step) => step.operation === "install" && step.identity.scope === "project")
+			? captureProjectInstallBaseline(plan.cwd, "plugins")
+			: null;
 		let aborted = false;
 		for (const step of plan.steps) {
 			if (aborted) {
 				outcomes.push(unattempted(step));
 				continue;
 			}
-			const outcome = applyStep(plan, step, baselines);
+			const outcome = applyStep(plan, step, baseline);
 			outcomes.push(outcome);
 			// A durable commit with a verification problem still stops the batch;
 			// later steps must not build on a copy whose state cannot be proven.

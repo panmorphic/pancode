@@ -6,6 +6,7 @@ import {
 	existsSync,
 	lstatSync,
 	readdirSync,
+	readFileSync,
 	realpathSync,
 	renameSync,
 	rmdirSync,
@@ -1398,4 +1399,52 @@ export function repairPluginInstallRecords(scope: PluginScope, cwd = process.cwd
 		for (const move of moves) sweepRecoveryCopies(move.from);
 		return { path: file, valid: Object.keys(state.installed).length, invalid: [], dropped };
 	});
+}
+
+export type PackageHoldKind = "text" | "code" | "servers" | "network";
+
+/** What one project-installed plugin or extension holds, read from its manifest without executing code. */
+export function projectPackageHolds(
+	workspaceRoot: string,
+	entry: { id: string; kind?: string | null },
+): PackageHoldKind[] | null {
+	const parsed = parseInstallStateKey(entry.id);
+	const isExt = parsed.kind === "extension" || entry.kind === "extension";
+	if (!isPackageId(parsed.id, isExt ? "extension" : "plugin")) return null;
+	const root = path.join(workspaceRoot, ".pancode", isExt ? "extensions" : "plugins", parsed.id);
+	try {
+		const stat = lstatSync(root);
+		if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
+	} catch {
+		return null;
+	}
+	const holds: PackageHoldKind[] = [];
+	if (isExt) {
+		const manifest = loadManifestFromRoot(root).manifest;
+		if (!manifest) return null;
+		if (manifest.runtimeV2 || manifest.capabilities || lexists(path.join(root, "hooks.yaml"))) holds.push("code");
+		if (manifest.runtimeV2?.permissions.net) holds.push("network");
+		return holds;
+	}
+	const manifest = readPluginManifest(root).manifest;
+	if (!manifest) return null;
+	const hasTextResources = Object.values(manifest.pancode.resources).some((value) => Boolean(value));
+	const hasTextComponents = manifest.pancode.components.some((c) => c.kind !== "script" && c.kind !== "tool");
+	if (hasTextResources || hasTextComponents || lexists(path.join(root, "SKILL.md"))) holds.push("text");
+	if (manifest.pancode.components.some((c) => c.kind === "script" || c.kind === "tool")) holds.push("code");
+	let remoteMcp = false;
+	const mcpPath = path.join(root, "mcp.json");
+	try {
+		const mcpStat = lstatSync(mcpPath);
+		if (mcpStat.isFile() && !mcpStat.isSymbolicLink()) {
+			const parsedMcp = JSON.parse(readFileSync(mcpPath, "utf8")) as unknown;
+			const servers = isRecord(parsedMcp) && isRecord(parsedMcp.mcpServers) ? Object.values(parsedMcp.mcpServers) : [];
+			if (servers.length > 0) holds.push("servers");
+			remoteMcp = servers.some((server) => isRecord(server) && typeof server.url === "string" && server.url.length > 0);
+		}
+	} catch {
+		// Unreadable or absent mcp.json declares no servers here.
+	}
+	if ((manifest.pancode.egressPresets?.length ?? 0) > 0 || remoteMcp) holds.push("network");
+	return holds;
 }

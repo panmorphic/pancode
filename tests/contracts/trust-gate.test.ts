@@ -201,11 +201,10 @@ test("S3-01: local-file addition invalidates the entire surface and revocation s
 
 function writePackageState(
 	workspace: string,
-	surface: "extensions" | "plugins",
 	installed: Record<string, Record<string, string>>,
 	disabled: string[] = [],
 ): void {
-	const dir = join(workspace, ".pancode", surface);
+	const dir = join(workspace, ".pancode", "plugins");
 	mkdirSync(dir, { recursive: true });
 	const records = Object.fromEntries(
 		Object.entries(installed).map(([id, entry]) => [id, { publisher: "local", ...entry }]),
@@ -217,10 +216,15 @@ test("a version 1 record is asked about again and every record is written as ver
 	const home = await isolatePancodeEnv("pancode-trust-packages-v1-");
 	try {
 		const workspace = join(home.dir, "workspace");
-		writePackageState(workspace, "extensions", {
-			a: { source: "./a", contentDigest: "a".repeat(64), installedAt: "2026-10-01T00:00:00.000Z" },
+		writePackageState(workspace, {
+			"extension:a": {
+				kind: "extension",
+				source: "./a",
+				contentDigest: "a".repeat(64),
+				installedAt: "2026-10-01T00:00:00.000Z",
+			},
 		});
-		const snapshot = captureProjectSurface(workspace, "extensions");
+		const snapshot = captureProjectSurface(workspace, "plugins");
 		ok(snapshot.contentHash);
 		const recordFile = join(
 			workspaceTrustDirectory(),
@@ -228,11 +232,11 @@ test("a version 1 record is asked about again and every record is written as ver
 		);
 		mkdirSync(workspaceTrustDirectory(), { recursive: true });
 		const record = (version: number) =>
-			JSON.stringify({ version, workspaceRoot: snapshot.workspaceRoot, surfaces: { extensions: snapshot.contentHash } });
+			JSON.stringify({ version, workspaceRoot: snapshot.workspaceRoot, surfaces: { plugins: snapshot.contentHash } });
 		writeFileSync(recordFile, record(1));
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "untrusted");
+		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "untrusted");
 		writeFileSync(recordFile, record(2));
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "trusted");
+		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "trusted");
 		writeFileSync(join(workspace, ".pancode", "hooks.yaml"), "[]\n");
 		approve(workspace, "hooks");
 		const rewritten = JSON.parse(readFileSync(recordFile, "utf8")) as {
@@ -240,11 +244,11 @@ test("a version 1 record is asked about again and every record is written as ver
 			surfaces: Record<string, unknown>;
 		};
 		strictEqual(rewritten.version, 2);
-		strictEqual(rewritten.surfaces.extensions, snapshot.contentHash);
-		strictEqual(captureProjectSurface(workspace, "extensions").verdict, "trusted");
-		recordProjectPackageTrust(captureProjectSurface(workspace, "extensions"));
+		strictEqual(rewritten.surfaces.plugins, snapshot.contentHash);
+		strictEqual(captureProjectSurface(workspace, "plugins").verdict, "trusted");
+		recordProjectPackageTrust(captureProjectSurface(workspace, "plugins"));
 		strictEqual((JSON.parse(readFileSync(recordFile, "utf8")) as { version: number }).version, 2);
-		revokeProjectSurfaceTrust(workspace, "extensions");
+		revokeProjectSurfaceTrust(workspace, "plugins");
 		strictEqual((JSON.parse(readFileSync(recordFile, "utf8")) as { version: number }).version, 2);
 	} finally {
 		home.restore();

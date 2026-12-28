@@ -14,7 +14,7 @@ export { ACP_TRUST_META_KEY } from "./types.js";
  */
 import { captureProjectSurface, type ProjectTrustSurface } from "../core/workspace-trust.js";
 
-const TRUST_SURFACES: ReadonlyArray<ProjectTrustSurface> = ["settings", "hooks", "safety", "extensions", "plugins"];
+const TRUST_SURFACES: ReadonlyArray<ProjectTrustSurface> = ["settings", "hooks", "safety", "plugins"];
 
 /** Capability entry: the surfaces this build reports and where the report lands. */
 export const ACP_TRUST_CAPABILITY = {

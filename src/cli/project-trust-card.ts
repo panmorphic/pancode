@@ -19,6 +19,7 @@ import { describeMissing } from "../domains/install/setup-status.js";
 // The leaf, not the domain index: the index loads OAuth, the model SDK and node:http, all ahead of the first frame.
 import { MCP_TRUST_ACTION_CLASSES, resolveMcpServers } from "../domains/mcp/trust.js";
 import { loadUserHooks, type UserHookDeclarationBatch } from "../domains/middleware/hooks.js";
+import { projectPackageHolds } from "../domains/plugins/index.js";
 import { loadProjectSafetyPolicy } from "../domains/safety/project-policy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { credentialMissing } from "./default-connection.js";
@@ -180,18 +181,19 @@ function packageSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 	if (entries === null) return ["install state cannot be parsed"];
 	if (entries.length === 0) return ["(none)"];
 	const approvedIds =
-		snapshot.surface === "extensions" || snapshot.surface === "plugins"
-			? projectPackageTrust(snapshot.workspaceRoot, snapshot.surface).approvedIds
+		snapshot.surface === "plugins"
+			? projectPackageTrust(snapshot.workspaceRoot, "plugins").approvedIds
 			: new Set<string>();
 	const pending = entries.filter((entry) => !approvedIds.has(entry.id));
 	const shown = pending.length > 0 ? pending : entries;
 	return [
 		shown
-			.map((entry) =>
-				entry.requiredBy.length > 0
-					? `${clean(entry.id)} (required by ${clean(entry.requiredBy.join(", "))})`
-					: clean(entry.id),
-			)
+			.map((entry) => {
+				const holds = projectPackageHolds(snapshot.workspaceRoot, entry);
+				const tag = holds === null ? "unreadable" : holds.length > 0 ? holds.join(", ") : "none";
+				const label = `${clean(entry.id)} [${tag}]`;
+				return entry.requiredBy.length > 0 ? `${label} (required by ${clean(entry.requiredBy.join(", "))})` : label;
+			})
 			.join(", "),
 	];
 }
@@ -278,7 +280,7 @@ export function trustProjectCard(model: ProjectTrustCardModel): TrustProjectCard
 	for (const { surface, snapshot } of model.surfaces) {
 		try {
 			if (snapshot.contentHash === null) throw new Error(`project ${surface} cannot be read, so it cannot be trusted`);
-			if (surface === "extensions" || surface === "plugins") recordProjectPackageTrust(snapshot);
+			if (surface === "plugins") recordProjectPackageTrust(snapshot);
 			else recordProjectSurfaceTrust(snapshot.workspaceRoot, surface, snapshot.contentHash);
 			trusted.push(surface);
 		} catch (error) {
@@ -313,7 +315,7 @@ function readReviewFile(filePath: string): { path: string; text: string } | null
 }
 
 function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: string; text: string }> {
-	if (snapshot.surface !== "plugins" && snapshot.surface !== "extensions") return [];
+	if (snapshot.surface !== "plugins") return [];
 	const entries = projectPackageEntries(snapshot);
 	if (!entries || entries.length === 0) return [];
 	const files: Array<{ path: string; text: string }> = [];
@@ -334,8 +336,10 @@ function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: str
 		});
 	};
 	for (const entry of entries) {
-		if (entry.id === "." || entry.id === ".." || !/^[a-zA-Z0-9._-]+$/u.test(entry.id)) continue;
-		const root = join(snapshot.workspaceRoot, ".pancode", snapshot.surface, entry.id);
+		const isExt = entry.id.startsWith("extension:");
+		const dirName = isExt ? entry.id.slice("extension:".length) : entry.id;
+		if (dirName === "." || dirName === ".." || !/^[a-zA-Z0-9._-]+$/u.test(dirName)) continue;
+		const root = join(snapshot.workspaceRoot, ".pancode", isExt ? "extensions" : "plugins", dirName);
 		try {
 			const stat = lstatSync(root);
 			if (stat.isSymbolicLink()) {
@@ -346,8 +350,9 @@ function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: str
 		} catch {
 			continue;
 		}
-		if (snapshot.surface === "extensions") {
+		if (isExt) {
 			push(join(root, "pancode-extension.yaml"));
+			push(join(root, "pancode-extension.yml"));
 			push(join(root, "pancode-extension.json"));
 			continue;
 		}

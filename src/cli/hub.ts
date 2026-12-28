@@ -15,7 +15,7 @@ import {
 	hubDomainLabel,
 	hubLineageLabel,
 } from "../core/views/hub-words.js";
-import { projectPackagesTrusted } from "../core/workspace-trust.js";
+import { projectPackageTrust } from "../core/workspace-trust.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
 import { loadManifestFromRoot } from "../domains/extensions/index.js";
 import {
@@ -72,7 +72,11 @@ import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../doma
 import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
 import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
 import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../domains/plugins/hub-types.js";
-import { listInstalledPackages as listInstalledPlugins, type PluginScope } from "../domains/plugins/index.js";
+import {
+	installStateKey,
+	listInstalledPackages as listInstalledPlugins,
+	type PluginScope,
+} from "../domains/plugins/index.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import { readCommand } from "./lib/flags.js";
@@ -536,11 +540,12 @@ async function runLifecycleStep(
 function printRefreshNote(apply: HubApplyResult, cwd = process.cwd()): void {
 	if (!apply.committed) return;
 	const refresh = apply.refresh;
+	const approved = projectPackageTrust(cwd, "plugins").approvedIds;
 	const untrustedProject = apply.outcomes.some(
 		(item) =>
 			item.status === "committed" &&
 			item.identity.scope === "project" &&
-			!projectPackagesTrusted(cwd, item.identity.kind === "extension" ? "extensions" : "plugins"),
+			!approved.has(installStateKey(item.identity.name, item.identity.kind)),
 	);
 	const touchedExtension = apply.outcomes.some(
 		(item) => item.status === "committed" && item.identity.kind === "extension",

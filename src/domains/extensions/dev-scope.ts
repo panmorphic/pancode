@@ -9,7 +9,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { recordPackActivity } from "../../core/pack-activity.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
-import { projectPackagesTrusted } from "../../core/workspace-trust.js";
+import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { extensionIdentity } from "./activity.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
@@ -113,13 +113,19 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 
 	constructor(private readonly cwd: () => string) {}
 
+	/** An approval given for plugins alone never covers extensions. */
+	private extensionsApproved(): boolean {
+		const trust = projectPackageTrust(this.cwd(), "plugins");
+		return trust.verdict === "trusted" && [...trust.approvedIds].some((id) => id.startsWith("extension:"));
+	}
+
 	/**
 	 * Folders under the workspace's dev directory that hold a manifest. A cloned
 	 * repository can ship one, so they are claimed only in a workspace whose
 	 * project extensions the operator approved; `add` stays the explicit path.
 	 */
 	discover(): string[] {
-		if (!projectPackagesTrusted(this.cwd(), "extensions")) return [];
+		if (!this.extensionsApproved()) return [];
 		const found: string[] = [];
 		for (const root of this.devFolders()) {
 			if (this.roots.has(root)) continue;
@@ -131,9 +137,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 
 	/** Dev folders `discover` skips because the workspace's project extensions are not approved. */
 	withheld(): string[] {
-		return projectPackagesTrusted(this.cwd(), "extensions")
-			? []
-			: this.devFolders().filter((root) => !this.roots.has(root));
+		return this.extensionsApproved() ? [] : this.devFolders().filter((root) => !this.roots.has(root));
 	}
 
 	private devFolders(): string[] {

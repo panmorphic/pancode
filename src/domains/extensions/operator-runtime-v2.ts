@@ -204,7 +204,7 @@ function inactiveReason(entry: InstalledExtension): string | undefined {
 	if (entry.overriddenBy) return `shadowed by the ${entry.overriddenBy} copy`;
 	// A trusted surface can still block one record, so name the record rather than the surface.
 	if (entry.trustBlocked)
-		return `project extension ${entry.id} is not approved for this workspace; pancode config trust extensions reviews it`;
+		return `project extension ${entry.id} is not approved for this workspace; pancode config trust plugins reviews it`;
 	if (!entry.valid)
 		return entry.diagnostics.find((diagnostic) => diagnostic.type === "error")?.message ?? "invalid package";
 	if (!entry.compatible) return "not compatible with this PanCode version";

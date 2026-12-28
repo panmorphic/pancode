@@ -336,9 +336,9 @@ function listScope(scope: ExtensionScope, cwd = process.cwd()): InstalledExtensi
 function blockUntrustedProjectExtensions(records: ReadonlyArray<InstalledExtensionRecord>, cwd: string): void {
 	const project = records.filter((record) => record.entry.scope === "project");
 	if (project.length === 0) return;
-	const trust = projectPackageTrust(cwd, "extensions");
+	const trust = projectPackageTrust(cwd, "plugins");
 	for (const { entry } of project) {
-		if (trust.approvedIds.has(entry.id)) continue;
+		if (trust.approvedIds.has(`${EXTENSION_KEY_PREFIX}${entry.id}`)) continue;
 		entry.trustBlocked = true;
 		// Under a trusted surface only a record nobody approved lands here, and a
 		// disabled one is named too because it would otherwise shadow a user copy.
@@ -347,8 +347,8 @@ function blockUntrustedProjectExtensions(records: ReadonlyArray<InstalledExtensi
 				type: "warning",
 				message:
 					trust.verdict === "trusted"
-						? `project extension ${entry.id} is not approved for this workspace, so it neither loads nor shadows a user copy; review with pancode config trust extensions`
-						: "project extensions are not trusted for this workspace and are not loaded; review with pancode config trust extensions",
+						? `project extension ${entry.id} is not approved for this workspace, so it neither loads nor shadows a user copy; review with pancode config trust plugins`
+						: "project extensions are not trusted for this workspace and are not loaded; review with pancode config trust plugins",
 				path: statePath("project", cwd),
 			});
 		}

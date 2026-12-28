@@ -47,7 +47,7 @@ export interface ProjectSurfaceSnapshot {
 	scripts?: ProjectSurfaceFile[];
 }
 
-type PackageTrustSurface = "extensions" | "plugins";
+type PackageTrustSurface = "plugins";
 type PackageIdentityApproval = { identities: string[] };
 type RevokedSurfaceApproval = { revoked: true };
 /** A digest approves exact bytes; an identity set approves enabled package identities; a revocation blocks inheritance. */
@@ -76,7 +76,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const HANDBOOK_TRUST_FILES: ReadonlyArray<string> = ["PANCODE.override.md", "PANCODE.md", "PANCODE-DEV.md"];
 
 function isPackageSurface(surface: ProjectTrustSurface): surface is PackageTrustSurface {
-	return surface === "extensions" || surface === "plugins";
+	return surface === "plugins";
 }
 
 /**
@@ -84,8 +84,8 @@ function isPackageSurface(surface: ProjectTrustSurface): surface is PackageTrust
  * reinstall of identical content or a disable never asks for consent again.
  * trust stays in, so a project flipping a plugin from foreign to trusted does.
  * envelopeDigest stays in, so a recorded capability envelope change does too.
- * A plugin record's kind stays in, since it moves the package between the
- * extension and plugin precedence namespaces.
+ * kind and the record key (`<name>` vs `extension:<id>`) stay in, so an approval
+ * given for plugins alone never covers an extension.
  * Returns null for install state that cannot be parsed.
  */
 function packageIdentities(surface: PackageTrustSurface, text: string | null): PackageIdentities | null {
@@ -122,7 +122,7 @@ function packageIdentities(surface: PackageTrustSurface, text: string | null): P
 				source: entry.source ?? null,
 				origin: entry.origin ?? null,
 				trust: entry.trust ?? null,
-				...(surface === "plugins" ? { kind: entry.kind ?? null } : {}),
+				kind: entry.kind ?? null,
 			}),
 		);
 		all.add(identity);
@@ -343,11 +343,11 @@ export function revokeProjectSurfaceTrust(workspaceRoot: string, surface: Projec
 }
 
 function surfacePaths(root: string, surface: ProjectTrustSurface): string[] {
-	if (surface === "extensions" || surface === "plugins") {
-		// The install state records every project package's content digest and the
-		// loaders reverify each tree against it, so the identities parsed from this
-		// one file pin the project packages the operator reviewed.
-		return [join(root, ".pancode", surface, "state.json")];
+	if (surface === "plugins") {
+		// The install state records every project plugin and extension's content digest
+		// and the loaders reverify each tree against it, so the identities parsed from
+		// this one file pin the project packages the operator reviewed.
+		return [join(root, ".pancode", "plugins", "state.json")];
 	}
 	if (surface === "handbook") {
 		// Pinned for a repository a session did not start in, whose handbook
@@ -620,8 +620,8 @@ function captureOwnProjectSurface(workspaceRoot: string, surface: ProjectTrustSu
 	return captureOwnProjectSurfaceWithApproval(workspaceRoot, surface).snapshot;
 }
 
-/** Whether the operator approved this workspace's project-scoped extensions or plugins. */
-export function projectPackagesTrusted(workspaceRoot: string, surface: "extensions" | "plugins"): boolean {
+/** Whether the operator approved this workspace's project-scoped plugins and extensions. */
+export function projectPackagesTrusted(workspaceRoot: string, surface: PackageTrustSurface = "plugins"): boolean {
 	try {
 		return captureProjectSurface(workspaceRoot, surface).verdict === "trusted";
 	} catch {

@@ -651,7 +651,7 @@ export function inactiveCopyRemedy(copy: Pick<HubCopy, "ref" | "scope" | "state"
 			return `enable with pancode hub enable ${copy.ref} --${copy.scope}`;
 		case "untrusted":
 			return copy.ref.startsWith("extension:")
-				? "approve with /trust in a session, or pancode config trust extensions and then /reload"
+				? "approve with /trust in a session, or pancode config trust plugins and then /reload"
 				: "approve with /trust in a session, or pancode config trust plugins and then /reload hub";
 		default:
 			return `inspect with pancode hub inspect ${copy.ref} --${copy.scope}`;
