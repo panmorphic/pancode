@@ -529,7 +529,7 @@ function reviewThroughJudge(
 			const [fid, ctrl] = [`rv_${randomUUID()}`, new AbortController()];
 			const rid = () => capturedJudgeCallId() ?? fid;
 			if (input.signal?.aborted) return { id: rid(), status: "cancelled" };
-			const timer = setTimeout(() => ctrl.abort("timeout"), 30_000).unref();
+			const timer = setTimeout(() => ctrl.abort("timeout"), 30_000);
 			const signal = input.signal ? AbortSignal.any([input.signal, ctrl.signal]) : ctrl.signal;
 			let flowBlocked: string | null = null;
 			try {
