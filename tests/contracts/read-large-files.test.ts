@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { configureGuardrails } from "../../src/core/guardrails.js";
-import type { Observation } from "../../src/tools/observation.js";
+import { finalizeObservation, type Observation, reserveObservation } from "../../src/tools/observation.js";
 import { READ_SCAN_CHUNK_BYTES, type ReadFileIdentity, readTool } from "../../src/tools/read.js";
 import { isolatePancodeEnvForTest, makeScratchHome, type ScratchHome } from "../harness/scratch-env.js";
 
@@ -96,5 +96,39 @@ describe("read windowed reader", () => {
 		const clean = await read(late, { offset: 2, limit: 1 });
 		strictEqual(clean.body, "clean\n");
 		match((await refusal(late, { tail: 1 })).message, new RegExp(`NUL byte at byte offset ${prefix.length + 7} of`));
+	});
+
+	it("says an image the spent observation pool refused was not delivered, and keeps the line hint for text", async () => {
+		const options = { sessionId: "read-pool-refusal", turnId: "turn-1" };
+		for (let round = 0; round < 64; round += 1) {
+			const reservation = reserveObservation(4 * 1024 * 1024, options);
+			if (reservation.exhausted) break;
+			finalizeObservation({
+				tool: "read",
+				unit: "lines",
+				output: "x".repeat(reservation.callCapBytes),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation,
+			});
+		}
+		const image = join(scratch.dir, "shot.png");
+		writeFileSync(image, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
+		const refusedImage = await readTool.run({ path: image }, options);
+		ok(refusedImage.kind === "ok");
+		strictEqual(refusedImage.images, undefined);
+		strictEqual(refusedImage.details?.notExecuted, "observation_budget");
+		match(refusedImage.output, /^\[observation budget exhausted/u);
+		match(refusedImage.output, /The image was not delivered and nothing in it has been seen\. Read it again by itself/u);
+		doesNotMatch(refusedImage.output, /offset|limit\b|grep/u);
+
+		const text = join(scratch.dir, "notes.txt");
+		writeFileSync(text, "one\ntwo\n");
+		const refusedText = await readTool.run({ path: text }, options);
+		ok(refusedText.kind === "ok");
+		strictEqual(refusedText.details?.notExecuted, "observation_budget");
+		match(refusedText.output, /Use offset\/limit in a follow-up turn or grep\/find for a narrower section\./u);
+		doesNotMatch(refusedText.output, /image/u);
 	});
 });

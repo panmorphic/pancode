@@ -1017,6 +1017,8 @@ export function observationBudgetExhausted(input: {
 	reservation: ObservationReservation;
 	subject: string;
 	hint: string;
+	/** What a refilling pool's notice ends with, when narrowing arguments cannot shrink what the call returns. */
+	refillHint?: string;
 }): ToolResult {
 	const { tool, unit, reservation, subject, hint } = input;
 	const spent = `${poolSpent(reservation)} of ${formatSize(reservation.limitBytes)}${templateBound(reservation)}${reserveClause(reservation)}`;
@@ -1046,8 +1048,9 @@ export function observationBudgetExhausted(input: {
 	}
 	const message = rolled
 		? `observation budget for this turn is spent before ${tool} ${subject} (${spent}), so this call did not run. ` +
-			`${ROLL_NEXT} make this call again there and keep working on the task. Reading more than one budget ` +
-			`takes several batches, so narrow each read (offset/limit) and continue.`
+			`${ROLL_NEXT} make this call again there and keep working on the task. ` +
+			(input.refillHint ??
+				"Reading more than one budget takes several batches, so narrow each read (offset/limit) and continue.")
 		: `observation budget exhausted for ${scope} before ${tool} ${subject}: ${spent}. ${hint}`;
 	const output =
 		input.format === "json"

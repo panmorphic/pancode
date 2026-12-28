@@ -997,12 +997,27 @@ export const readTool: BuiltinToolSurface = {
 			held = reservation;
 			commitObservationReservation(reservation);
 			if (reservation.exhausted) {
+				// An image has no narrower read, and a model told to page or grep one never came back to it. The signature
+				// bytes are sniffed and none are returned, so the spent pool pays nothing for knowing what was refused.
+				let image = false;
+				try {
+					handle = packed ?? (await open(filePath, "r"));
+					image = detectSupportedImageMimeType(await readExact(handle, 0, Math.min(entry.size, 16))) !== null;
+				} catch {
+					// An unreadable target keeps the text notice; the refusal itself must still reach the model.
+				}
 				const exhausted = observationBudgetExhausted({
 					tool: ToolNames.Read,
 					unit: "lines",
 					reservation,
 					subject: `reading ${pathArg}`,
-					hint: "Use offset/limit in a follow-up turn or grep/find for a narrower section.",
+					...(image
+						? {
+								hint:
+									"The image was not delivered and nothing in it has been seen. Read it again by itself in a later tool batch or a follow-up turn, once the budget has refilled.",
+								refillHint: "The image was not delivered and nothing in it has been seen, so read it again by itself there.",
+							}
+						: { hint: "Use offset/limit in a follow-up turn or grep/find for a narrower section." }),
 				});
 				return { ...exhausted, details: { ...(exhausted.details ?? {}), file } };
 			}
