@@ -33,12 +33,12 @@ import { loadOperatorProfile, renderOperatorProfile } from "../domains/context/o
 import { loadProjectPancodeMd } from "../domains/context/pancode-md.js";
 import { FULL_PROJECT_CONTEXT_MAX_CHARS, selectProjectPreload } from "../domains/context/preload.js";
 import { loadProjectRules } from "../domains/context/project-rules.js";
-import { listExtensionEntries } from "../domains/extensions/listing.js";
 import { extensionSnapshotFor } from "../domains/extensions/snapshot-access.js";
 import { defaultScopedResourceRoots } from "../domains/hub/common-loader.js";
 import { memoryStorePath, readMemoryStoreSnapshot } from "../domains/memory/store.js";
 import { loadUserHooks, userHookIssueText } from "../domains/middleware/hooks.js";
 import { readHookSources } from "../domains/middleware/hooks-io.js";
+import { listExtensionEntries } from "../domains/plugins/index.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
 import { HOOK_RUN_WINDOW_DAYS, workspaceHookRuns } from "../domains/telemetry/hook-runs.js";

@@ -27,7 +27,7 @@ import {
 	programsRoot,
 	resolvePinnedEntryBinary,
 } from "../../../lib/programs/index.js";
-import { listExtensionEntries } from "../listing.js";
+import { listExtensionEntries } from "../../plugins/index.js";
 
 /** A call's arguments, environment and output stay small: this is a control channel, not a shell. */
 export const BINARY_RUN_LIMITS = Object.freeze({

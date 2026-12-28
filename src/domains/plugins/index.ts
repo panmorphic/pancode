@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export { bundledPluginCatalog } from "./catalog.js";
+export { evaluatePancodeCompatibility, isSemanticVersion, satisfiesSemVerRange } from "./compatibility.js";
 export {
 	PLUGIN_EXTENSION_KEY,
 	PLUGIN_SCHEMA,
@@ -9,6 +10,13 @@ export {
 	readPluginManifest,
 } from "./discovery.js";
 export { passDerived, withPluginDiscoveryPass } from "./discovery-pass.js";
+export {
+	discoverExtensionPackages,
+	findExtensionManifestPath,
+	isExtensionId,
+	loadManifestFromRoot,
+	parseExtensionManifest,
+} from "./extension-discovery.js";
 export {
 	clipAtWord,
 	HUB_DOMAIN_LABELS,
@@ -33,7 +41,30 @@ export {
 	isHubDomain,
 	isHubKind,
 } from "./hub-types.js";
-export { pluginContentDigest } from "./integrity.js";
+export {
+	auditPluginInstallRecords,
+	type DroppedInstallRecord,
+	type InstallRecordReport,
+	installStateKey,
+	readPluginInstallState,
+	reportInvalidInstallRecordsAsRows,
+} from "./install-store.js";
+export { pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
+export {
+	type ExtensionSessionOverlay,
+	type InstalledExtensionRecord,
+	listExtensionEntries,
+	listExtensionRecords,
+	listInstalledExtensions,
+	listInstalledPackages,
+	listInstalledPlugins,
+	newlyBrokenDependents,
+	type PackageHoldKind,
+	type PluginDependentBreak,
+	packageNamespace,
+	projectPackageHolds,
+	readPackageManifest,
+} from "./listing.js";
 export { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 export {
 	committedPluginResourceRoots,
@@ -44,28 +75,17 @@ export {
 	reloadPluginResources,
 } from "./resources.js";
 export { readServedPlugins } from "./served-plugins.js";
+export { validateSkin } from "./skin-schema.js";
 export { type OfferedStarter, offeredStarters } from "./starters.js";
 export {
 	assignExtensionModel,
-	auditPluginInstallRecords,
 	disablePlugin,
 	enablePlugin,
 	installExtension,
-	installHubPack,
 	installPlugin,
-	installStateKey,
-	listInstalledPackages,
-	listInstalledPlugins,
-	newlyBrokenDependents,
 	observePluginCopy,
-	type PackageHoldKind,
-	type PluginDependentBreak,
 	PluginWriterRefusal,
-	packageNamespace,
-	projectPackageHolds,
-	readPackageManifest,
 	readPluginInstallRecord,
-	readPluginInstallState,
 	recordPluginEgressPresetsAdded,
 	removePlugin,
 	repairPluginInstallRecords,

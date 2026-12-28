@@ -47,7 +47,6 @@ export interface ProjectSurfaceSnapshot {
 	scripts?: ProjectSurfaceFile[];
 }
 
-type PackageTrustSurface = "plugins";
 type PackageIdentityApproval = { identities: string[] };
 type RevokedSurfaceApproval = { revoked: true };
 /** A digest approves exact bytes; an identity set approves enabled package identities; a revocation blocks inheritance. */
@@ -59,36 +58,22 @@ interface WorkspaceTrustRecord {
 }
 
 interface PackageIdentities {
-	/** Every installed record's identity, enabled or disabled, sorted and unique. */
 	all: string[];
 	enabled: string[];
-	/** Each install-state id's identity, or null when its record pins no content. */
 	byId: Map<string, string | null>;
-	/** Each install-state id's recorded content digest, absent when its record has none. */
 	digestById: Map<string, string>;
-	/** False when a record carries no content digest, so its identity pins no content. */
 	pinned: boolean;
 }
 
 const SHA256 = /^[a-f0-9]{64}$/;
-
-/** The repository-root handbook files a `handbook` approval pins. */
 const HANDBOOK_TRUST_FILES: ReadonlyArray<string> = ["PANCODE.override.md", "PANCODE.md", "PANCODE-DEV.md"];
 
-function isPackageSurface(surface: ProjectTrustSurface): surface is PackageTrustSurface {
-	return surface === "plugins";
-}
-
 /**
- * installedAt and the disabled list stay out of a package identity, so a
- * reinstall of identical content or a disable never asks for consent again.
- * trust stays in, so a project flipping a plugin from foreign to trusted does.
- * envelopeDigest stays in, so a recorded capability envelope change does too.
- * kind and the record key (`<name>` vs `extension:<id>`) stay in, so an approval
- * given for plugins alone never covers an extension.
- * Returns null for install state that cannot be parsed.
+ * installedAt and disabled stay out so identical reinstalls/disables keep consent;
+ * kind, id (`<name>` vs `extension:<id>`), trust and envelopeDigest stay in so a
+ * plugins-only approval never covers an extension.
  */
-function packageIdentities(surface: PackageTrustSurface, text: string | null): PackageIdentities | null {
+function packageIdentities(text: string | null): PackageIdentities | null {
 	if (text === null) return { all: [], enabled: [], byId: new Map(), digestById: new Map(), pinned: true };
 	let raw: unknown;
 	try {
@@ -115,7 +100,7 @@ function packageIdentities(surface: PackageTrustSurface, text: string | null): P
 			return null;
 		const identity = sha256Hex(
 			canonicalJson({
-				surface,
+				surface: "plugins",
 				id,
 				contentDigest: entry.contentDigest ?? null,
 				envelopeDigest: entry.envelopeDigest ?? null,
@@ -151,10 +136,8 @@ export function workspaceTrustDirectory(): string {
 	return join(resolvePancodeDirs().config, "workspace-trust");
 }
 
-/** The `.pancode/` entries each surface reads, so one lookup decides whose surface this is. */
 function surfaceEntries(surface: ProjectTrustSurface): string[] {
-	if (isPackageSurface(surface)) return [join(surface, "state.json")];
-	// The handbook lives at the repository root, outside `.pancode/`.
+	if (surface === "plugins") return [join("plugins", "state.json")];
 	if (surface === "handbook") return [];
 	return surface === "safety" ? ["safety.yaml"] : [`${surface}.yaml`, `${surface}.local.yaml`];
 }
@@ -203,7 +186,7 @@ function readRecord(root: string): WorkspaceTrustRecord | null {
 				continue;
 			}
 			if (
-				!isPackageSurface(surface) ||
+				surface !== "plugins" ||
 				!isRecord(approval) ||
 				!Array.isArray(approval.identities) ||
 				!approval.identities.every((identity) => typeof identity === "string" && SHA256.test(identity))
@@ -251,10 +234,11 @@ export function hasApprovedSafetyPolicyPath(workspaceRoot: string, policyPath: s
  */
 export function projectSurfaceTrust(
 	workspaceRoot: string,
-	surface: Exclude<ProjectTrustSurface, PackageTrustSurface>,
+	surface: Exclude<ProjectTrustSurface, "plugins">,
 	contentHash: string,
 ): WorkspaceTrustVerdict {
-	if (isPackageSurface(surface)) throw new Error(`project ${surface} trust needs captureProjectSurface, not a digest`);
+	if (surface === ("plugins" as string))
+		throw new Error("project plugins trust needs captureProjectSurface, not a digest");
 	if (!PROJECT_TRUST_SURFACES.includes(surface) || !SHA256.test(contentHash)) return "untrusted";
 	try {
 		const root = surfaceRoot(workspaceRoot, surface);
@@ -292,15 +276,14 @@ export function recordProjectSurfaceTrust(
  */
 export function recordProjectPackageTrust(snapshot: ProjectSurfaceSnapshot): void {
 	assertOperatorTrustWriter();
-	const surface = snapshot.surface;
-	if (!isPackageSurface(surface)) throw new Error(`project ${surface} is not a package surface`);
+	if (snapshot.surface !== "plugins") throw new Error(`project ${snapshot.surface} is not a package surface`);
 	if (snapshot.contentHash === null || !SHA256.test(snapshot.contentHash))
 		throw new Error("trust requires a full SHA-256 digest");
-	const packages = packageIdentities(surface, snapshot.files[0]?.text ?? null);
-	if (packages === null) throw new Error(`project ${surface} install state cannot be parsed; trust was not recorded`);
+	const packages = packageIdentities(snapshot.files[0]?.text ?? null);
+	if (packages === null) throw new Error("project plugins install state cannot be parsed; trust was not recorded");
 	writeSurfaceApproval(
 		snapshot.workspaceRoot,
-		surface,
+		"plugins",
 		packages.pinned ? { identities: packages.all } : snapshot.contentHash,
 	);
 }
@@ -508,15 +491,15 @@ function settingsRelativeDigest(snapshot: ProjectSurfaceSnapshot): string | null
  */
 function inheritedOriginApproval(snapshot: ProjectSurfaceSnapshot): SurfaceApproval | undefined {
 	if (snapshot.contentHash === null) return undefined;
-	if (isPackageSurface(snapshot.surface)) {
+	if (snapshot.surface === "plugins") {
 		const file = snapshot.files[0];
 		if (file?.hash === undefined || file.hash === null) return undefined;
 		const origin = taskWorktreeOrigin(snapshot.workspaceRoot);
 		if (origin === null) return undefined;
-		const { snapshot: approved, approval } = captureOwnProjectSurfaceWithApproval(origin, snapshot.surface);
+		const { snapshot: approved, approval } = captureOwnProjectSurfaceWithApproval(origin, "plugins");
 		if (approved.verdict !== "trusted" || approval === undefined || isRevokedApproval(approval)) return undefined;
 		if (approved.files[0]?.hash === file.hash) return approval;
-		const packages = packageIdentities(snapshot.surface, file.text);
+		const packages = packageIdentities(file.text);
 		return packages !== null && identitiesApproved(packages, approval) ? approval : undefined;
 	}
 	if (snapshot.surface !== "settings") return undefined;
@@ -538,8 +521,8 @@ function ownSurfaceVerdict(
 	approval: SurfaceApproval | undefined,
 ): WorkspaceTrustVerdict {
 	if (contentHash === null || approval === undefined || isRevokedApproval(approval)) return "untrusted";
-	if (isPackageSurface(surface)) {
-		const packages = packageIdentities(surface, files[0]?.text ?? null);
+	if (surface === "plugins") {
+		const packages = packageIdentities(files[0]?.text ?? null);
 		if (packages === null) return "untrusted";
 		if (typeof approval === "string") return approval === contentHash ? "trusted" : "changed";
 		return identitiesApproved(packages, approval) ? "trusted" : "changed";
@@ -620,42 +603,29 @@ function captureOwnProjectSurface(workspaceRoot: string, surface: ProjectTrustSu
 	return captureOwnProjectSurfaceWithApproval(workspaceRoot, surface).snapshot;
 }
 
-/** Whether the operator approved this workspace's project-scoped plugins and extensions. */
-export function projectPackagesTrusted(workspaceRoot: string, surface: PackageTrustSurface = "plugins"): boolean {
+export function projectPackagesTrusted(workspaceRoot: string, surface: "plugins" = "plugins"): boolean {
 	try {
 		return captureProjectSurface(workspaceRoot, surface).verdict === "trusted";
 	} catch {
-		// Authority that cannot be read is never consent.
 		return false;
 	}
 }
 
 interface ProjectPackageTrust {
 	verdict: WorkspaceTrustVerdict;
-	/** Install-state ids whose own record is approved. Empty unless the surface is trusted. */
 	approvedIds: ReadonlySet<string>;
 }
 
-/**
- * Per-record consent for a package surface. The surface verdict checks only
- * enabled identities, so a trusted surface can still hold a disabled record
- * nobody approved. Loaders block every record outside approvedIds, so such a
- * record neither loads nor shadows a user copy of the same id.
- */
-export function projectPackageTrust(workspaceRoot: string, surface: PackageTrustSurface): ProjectPackageTrust {
+export function projectPackageTrust(workspaceRoot: string, surface: "plugins" = "plugins"): ProjectPackageTrust {
 	try {
 		const { snapshot, approval } = captureWithApproval(workspaceRoot, surface);
-		const packages = packageIdentities(surface, snapshot.files[0]?.text ?? null);
+		const packages = packageIdentities(snapshot.files[0]?.text ?? null);
 		if (packages === null || approval === undefined || isRevokedApproval(approval))
 			return { verdict: snapshot.verdict === "trusted" ? "changed" : snapshot.verdict, approvedIds: new Set() };
-		// A matching byte digest approved every record the operator reviewed in those bytes.
 		if (typeof approval === "string") {
 			if (snapshot.verdict !== "trusted") return { verdict: snapshot.verdict, approvedIds: new Set() };
 			return { verdict: "trusted", approvedIds: new Set(packages.byId.keys()) };
 		}
-		// Per-package identity approval: an approved package stays trusted only while its current
-		// identity hash equals an approved one; an unrelated install marks the surface "changed"
-		// without revoking unchanged already-approved packages, and a modified hash stays blocked.
 		if (!packages.pinned)
 			return { verdict: snapshot.verdict === "trusted" ? "changed" : snapshot.verdict, approvedIds: new Set() };
 		const approved = new Set(approval.identities);
@@ -663,28 +633,19 @@ export function projectPackageTrust(workspaceRoot: string, surface: PackageTrust
 		for (const [id, identity] of packages.byId) if (identity !== null && approved.has(identity)) approvedIds.add(id);
 		return { verdict: snapshot.verdict, approvedIds };
 	} catch {
-		// Authority that cannot be read is never consent.
 		return { verdict: "untrusted", approvedIds: new Set() };
 	}
 }
 
-/** What an operator install may approve, captured before the install runs. */
 export interface ProjectInstallBaseline {
-	surface: PackageTrustSurface;
-	/** This workspace's own approval before the install, so a revoke in the window is seen. */
+	surface: "plugins";
 	approval: SurfaceApproval | null;
-	/** Identities approved, or enabled under an approved surface, before the install. */
 	approved: string[];
 }
 
-/**
- * Call before an operator install. The surface may be approved after the
- * install only when it had no install state or its state was trusted, so an
- * install never launders packages nobody approved. Returns null otherwise.
- */
 export function captureProjectInstallBaseline(
 	workspaceRoot: string,
-	surface: PackageTrustSurface,
+	surface: "plugins" = "plugins",
 ): ProjectInstallBaseline | null {
 	try {
 		const { snapshot, approval: effective } = captureWithApproval(workspaceRoot, surface);
@@ -692,16 +653,13 @@ export function captureProjectInstallBaseline(
 		const text = snapshot.files[0]?.text ?? null;
 		if (text === null) return snapshot.files[0]?.error === undefined ? { surface, approval, approved: [] } : null;
 		if (snapshot.verdict !== "trusted") return null;
-		const packages = packageIdentities(surface, text);
+		const packages = packageIdentities(text);
 		if (packages === null) return null;
-		// A trusted surface approves its enabled identities. A matching byte digest
-		// also approved the disabled ones, which the operator reviewed with them.
 		const approved = new Set(packages.enabled);
 		if (isIdentityApproval(effective)) for (const identity of effective.identities) approved.add(identity);
 		else if (typeof effective === "string") for (const identity of packages.all) approved.add(identity);
 		return { surface, approval, approved: [...approved] };
 	} catch {
-		// Authority that cannot be read is never consent.
 		return null;
 	}
 }
@@ -741,7 +699,7 @@ export function approveOperatorProjectInstall(
 		return withStateFileLockSync(recordPath(root), () => {
 			if (configRootRemoved()) return false;
 			const snapshot = captureOwnProjectSurface(root, baseline.surface);
-			const packages = packageIdentities(baseline.surface, snapshot.files[0]?.text ?? null);
+			const packages = packageIdentities(snapshot.files[0]?.text ?? null);
 			if (packages === null) return false;
 			const record: WorkspaceTrustRecord = readRecord(root) ?? { workspaceRoot: root, surfaces: {} };
 			const before = approvedAtCommit(record.surfaces[baseline.surface], baseline);
@@ -784,10 +742,10 @@ export interface ProjectPackageEntry {
  * parsed, which approval refuses too.
  */
 export function projectPackageEntries(snapshot: ProjectSurfaceSnapshot): ProjectPackageEntry[] | null {
-	if (!isPackageSurface(snapshot.surface)) return null;
+	if (snapshot.surface !== "plugins") return null;
 	const text = snapshot.files[0]?.text ?? null;
 	if (text === null) return [];
-	if (packageIdentities(snapshot.surface, text) === null) return null;
+	if (packageIdentities(text) === null) return null;
 	const raw = JSON.parse(text) as { installed: Record<string, Record<string, unknown>>; disabled: string[] };
 	return Object.entries(raw.installed)
 		.map(([id, entry]) => ({

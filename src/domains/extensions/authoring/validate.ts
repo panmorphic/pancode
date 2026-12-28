@@ -11,8 +11,10 @@ import {
 } from "@pancode/sdk/pack";
 import { sha256Hex } from "../../../core/hash.js";
 import type { UnixSocketMode } from "../../../core/sandbox/types.js";
-import { loadManifestFromRoot } from "../discovery.js";
-import { extensionContentDigestWithCapture } from "../integrity.js";
+import {
+	pluginContentDigestWithCapture as extensionContentDigestWithCapture,
+	loadManifestFromRoot,
+} from "../../plugins/index.js";
 import { ExtensionRuntimeProcessV2 } from "../runtime-process-v2.js";
 import type { LoadableExtension } from "../types.js";
 

@@ -4,7 +4,7 @@ import type { ExtensionTestHost, ExtensionTestOptions, ExtensionTestServices } f
 import { createExtensionTestHost as createSdkTestHost } from "@pancode/sdk/testing";
 import type { ToolName } from "../../../core/tool-names.js";
 import { isBuiltinToolName } from "../../../core/tool-names.js";
-import { loadManifestFromRoot } from "../discovery.js";
+import { loadManifestFromRoot } from "../../plugins/index.js";
 import { ExtensionRequestTimeout } from "../runtime-process-v2.js";
 import { createRuntimeRegistration } from "../runtime-registration.mjs";
 

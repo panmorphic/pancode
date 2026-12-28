@@ -11,11 +11,13 @@ import { runCommandVector } from "../core/safe-exec.js";
 import { mainSandboxWriteHint } from "../core/sandbox/main-session.js";
 import { shellQuote } from "../core/shell-quote.js";
 import type { DynamicToolName } from "../core/tool-names.js";
-import { parseExtensionManifest } from "../domains/extensions/discovery.js";
-import { extensionContentDigestWithCapture } from "../domains/extensions/integrity.js";
-import { listExtensionEntries } from "../domains/extensions/listing.js";
 import type { LoadableExtension } from "../domains/extensions/types.js";
 import { isLoadableExtension } from "../domains/extensions/types.js";
+import {
+	pluginContentDigestWithCapture as extensionContentDigestWithCapture,
+	listExtensionEntries,
+	parseExtensionManifest,
+} from "../domains/plugins/index.js";
 import { UNSANDBOXED_REASON_ARG, UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { resolvePython3Command } from "../lib/programs/resolve.js";
 import type { ToolRegistry } from "./registry/contract.js";

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { extensionToolName } from "@pancode/sdk/pack";
 import type { DynamicToolName } from "../../core/tool-names.js";
-import { listExtensionEntries } from "./listing.js";
+import { listExtensionEntries } from "../plugins/index.js";
 import { isLoadableExtension } from "./types.js";
 
 /** Available names for dispatch planning; registry construction re-verifies captured declarations. */

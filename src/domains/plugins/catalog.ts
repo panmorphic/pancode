@@ -12,7 +12,7 @@ import { parsePackagedYaml } from "../../core/packaged-yaml.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { runStagingCommandSync } from "../../core/safe-exec.js";
-import { isSemanticVersion } from "../extensions/compatibility.js";
+import { isSemanticVersion } from "./compatibility.js";
 import {
 	HUB_DOMAINS,
 	HUB_INDEX_MAX_BYTES,

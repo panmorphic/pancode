@@ -25,6 +25,7 @@ import { recordPackActivity } from "../../core/pack-activity.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { layeredConfineList, layeredSandboxMode } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { validateSkin } from "../plugins/index.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
 import { extensionIdentity } from "./activity.js";
 import {
@@ -42,7 +43,6 @@ import { type ExtensionGlobWatch, watchExtensionGlobs } from "./runtime-watch.js
 import { type PackBinaryCaller, packLaunch, runPackBinary } from "./services/binary-runs.js";
 import type { ExtensionKeyClaims } from "./services/keys.js";
 import { pruneOrphanedExtensionSessionState } from "./session-state.js";
-import { validateSkin } from "./skin-schema.js";
 import { type ActiveExtensionWorkspace, ExtensionSurfaceModel } from "./surface-model.js";
 import {
 	type ExtensionLoadScope,

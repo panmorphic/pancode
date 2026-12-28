@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { DroppedInstallRecord, InstallRecordReport } from "../domains/extensions/index.js";
 import { delistedHubCopyNotice, discoverHub, type HubEntryKind, type HubRequirementRef } from "../domains/hub/index.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import {
 	auditPluginInstallRecords,
+	type DroppedInstallRecord,
+	type InstallRecordReport,
 	type PluginInstallRecord,
 	type PluginScope,
 	readPluginInstallState,

@@ -21,7 +21,6 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
 import type { BudgetInspection } from "../../src/domains/context/budget/inspection.js";
 import { batchOutgrowsRoom } from "../../src/domains/context/fold/pressure.js";
-import { listInstalledExtensions } from "../../src/domains/extensions/index.js";
 import {
 	createExtensionRuntimeHookBridge,
 	type ExtensionRuntimeHookExecutor,
@@ -39,7 +38,7 @@ import {
 	COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE,
 } from "../../src/domains/memory/compaction-prompts.js";
 import type { MiddlewareContract, MiddlewareHookInput } from "../../src/domains/middleware/index.js";
-import { installExtension, readServedPlugins } from "../../src/domains/plugins/index.js";
+import { installExtension, listInstalledExtensions, readServedPlugins } from "../../src/domains/plugins/index.js";
 import {
 	EMPTY_CAPABILITIES,
 	type ProvidersContract,

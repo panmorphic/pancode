@@ -6,17 +6,18 @@ import { isDirectoryReadOnly } from "../core/agent-scratch-dirs.js";
 import { type LoadResult, loadDomains } from "../core/domain-loader.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
-import {
-	discoverExtensionPackages,
-	type ExtensionDiagnostic,
-	type ExtensionScope,
-	listExtensionEntries,
-	listInstalledExtensions,
-} from "../domains/extensions/index.js";
+import type { ExtensionDiagnostic, ExtensionScope } from "../domains/extensions/index.js";
 import { extensionInvocation } from "../domains/extensions/operator-commands.js";
 import { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import { bundledPackBehindNotice } from "../domains/hub/index.js";
-import { assignExtensionModel, readPluginInstallRecord, readServedPlugins } from "../domains/plugins/index.js";
+import {
+	assignExtensionModel,
+	discoverExtensionPackages,
+	listExtensionEntries,
+	listInstalledExtensions,
+	readPluginInstallRecord,
+	readServedPlugins,
+} from "../domains/plugins/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
 import { printError, printOk } from "./argv.js";

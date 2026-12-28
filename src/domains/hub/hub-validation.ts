@@ -10,10 +10,9 @@ import { parsePlaybook, resolvePlaybookReferences } from "../agents/playbook.js"
 import { recipeIdFromPath } from "../agents/recipe.js";
 import { parseAgentRecipeSchema } from "../agents/recipe-schema.js";
 import { assertAgentSpecPolicy, normalizeAgentSpec } from "../agents/spec.js";
-import { loadManifestFromRoot } from "../extensions/index.js";
 import { loadPluginMcpFile } from "../mcp/config.js";
 import { pluginResourcePath } from "../plugins/discovery.js";
-import { isHubComponentKind, readPackageManifest as readHubManifest } from "../plugins/index.js";
+import { isHubComponentKind, loadManifestFromRoot, readPackageManifest as readHubManifest } from "../plugins/index.js";
 import type { PluginCandidate, PluginManifest } from "../plugins/types.js";
 import { loadPromptTemplates, type PromptTemplateRoot } from "./prompts/loader.js";
 import { skillAuthoringDiagnostics } from "./skills/authoring-check.js";

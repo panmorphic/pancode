@@ -9,7 +9,7 @@ import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { evaluatePancodeCompatibility, isSemanticVersion } from "../extensions/compatibility.js";
+import { evaluatePancodeCompatibility, isSemanticVersion } from "./compatibility.js";
 import { type HubRequirementRef, isHubComponentKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
 import { pluginContentDigestWithCapture } from "./integrity.js";
 import type {

@@ -19,7 +19,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type HubDomain, type HubLineageKind, hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { loadManifestFromRoot, reviewExtensionEnvelope } from "../extensions/index.js";
+import { reviewExtensionEnvelope } from "../extensions/index.js";
 import {
 	bundledHubIndexPath,
 	bundledPluginCatalog,
@@ -37,12 +37,14 @@ import {
 	packageBaseDir as hubPackBaseDir,
 	installPlugin,
 	listInstalledPackages as listInstalledPlugins,
+	loadManifestFromRoot,
 	type PluginExpectedState,
 	type PluginInstallRecord,
 	type PluginMutationResult,
 	type PluginScope,
 	pluginContentDigest,
 	readPluginInstallRecord,
+	readPluginInstallState,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
 import {
@@ -53,7 +55,6 @@ import {
 	installedCopiesNamed,
 	listOperatorCopies,
 	type OperatorHubCopy,
-	readHubInstallLedgers,
 } from "./hub-inventory.js";
 import { remoteIndexRows } from "./hub-trust.js";
 import { type HubPackValidationResult, validateHubPack } from "./hub-validation.js";
@@ -251,19 +252,25 @@ export function discoverHub(
 	if (options.includeInstalled !== false) {
 		const cwd = options.cwd ?? process.cwd();
 		const installed = listInstalledPlugins(cwd, { all: true });
-		const ledgers = installed.length > 0 ? readHubInstallLedgers(cwd) : undefined;
-		for (const message of ledgers?.corrupt ?? []) if (!diagnostics.includes(message)) diagnostics.push(message);
+		if (installed.length > 0) {
+			for (const s of ["user", "project"] as const) {
+				const r = readPluginInstallState(s, cwd);
+				if (r.status === "corrupt") {
+					const m = `${s} plugin install state unreadable: ${r.message}`;
+					if (!diagnostics.includes(m)) diagnostics.push(m);
+				}
+			}
+		}
 		for (const plugin of installed) {
 			const kind = plugin.kind ?? "plugin";
 			const ref = `${kind}:${plugin.id}`;
 			if (byRef.has(ref)) continue;
-			const record = ledgers?.record(plugin.scope, kind, plugin.id);
 			byRef.set(ref, {
 				kind,
 				name: plugin.id,
 				version: plugin.version,
 				description: plugin.description,
-				sourceUrl: record?.source ?? plugin.rootPath,
+				sourceUrl: plugin.record?.source ?? plugin.rootPath,
 				origin: "installed",
 				...(plugin.plugin ? { plugin: plugin.plugin } : {}),
 			});

@@ -156,7 +156,6 @@ const adapters = new Set([
 	"src/domains/hub/hub-inventory.ts",
 	"src/domains/hub/hub-actions.ts",
 	"src/domains/plugins/index.ts",
-	"src/domains/extensions/index.ts",
 	"src/domains/dispatch/types.ts",
 	"src/core/settings-layers.ts",
 	// The keyboard projection the GUI's shortcuts read from the operator's user layer.

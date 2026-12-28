@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readLayeredSettings } from "../../core/settings-layers.js";
-import { listInstalledPlugins } from "./state.js";
+import { listInstalledPlugins } from "./listing.js";
 
 /** One first prompt on screen, with the pack that wrote it. */
 export interface OfferedStarter {

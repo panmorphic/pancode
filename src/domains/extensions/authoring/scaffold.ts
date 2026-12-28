@@ -5,8 +5,8 @@ import { join, resolve } from "node:path";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { resolvePackageRoot } from "../../../core/package-root.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
+import { parseExtensionManifest } from "../../plugins/index.js";
 import { devExtensionsDir } from "../dev-scope.js";
-import { parseExtensionManifest } from "../discovery.js";
 
 const TEMPLATES = ["status", "hook", "panel", "tool", "workspace"] as const;
 

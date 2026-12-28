@@ -17,8 +17,6 @@ import { listPlaybooks, playbookPromptVariables } from "../agents/playbook.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { type AgentRecipeDiagnostic, discoverAgentRecipes } from "../agents/registry.js";
 import type { AgentAudience } from "../agents/spec.js";
-import { isSemanticVersion, satisfiesSemVerRange } from "../extensions/compatibility.js";
-import { type InstalledExtension, listInstalledExtensions } from "../extensions/index.js";
 import { bundledHubIndexPath, bundledPluginCatalog, parsePluginGithubSource } from "../plugins/catalog.js";
 import type {
 	HubComponentKind,
@@ -38,12 +36,14 @@ import {
 	installStateKey,
 	isHubComponentKind,
 	isHubKind,
+	isSemanticVersion,
 	listInstalledPackages as listInstalledPlugins,
 	packageBaseDir,
 	readPluginInstallRecord,
 	readPluginInstallState,
 	readPluginManifest,
 	readServedPlugins,
+	satisfiesSemVerRange,
 	withPluginDiscoveryPass,
 } from "../plugins/index.js";
 import type { ForeignPackFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/types.js";
@@ -1134,14 +1134,14 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 	// scoped copy for precedence; only the projection is capped here.
 	const installed =
 		include.copies || include.packages || include.resources ? listInstalledPlugins(cwd, { all: true }) : [];
-	const ledgers = installed.length > 0 ? readHubInstallLedgers(cwd) : undefined;
 	const copyRows = new Bounded<HubCopy>(HUB_INVENTORY_LIMITS.copies);
 	const catalogInstalled = new Set<string>();
+	const recordByCopy = new Map<string, PluginInstallRecord>();
 	for (const plugin of installed) {
-		const record = ledgers?.record(plugin.scope, plugin.kind ?? "plugin", plugin.id);
-		const copy = projectHubCopyBase(plugin, record);
+		const copy = projectHubCopyBase(plugin, plugin.record);
 		if (!copyRows.push(copy)) break;
-		if (record?.origin.kind === "catalog") catalogInstalled.add(`${copy.ref}@${copy.scope}`);
+		if (plugin.record) recordByCopy.set(`${copy.ref}@${copy.scope}`, plugin.record);
+		if (plugin.record?.origin.kind === "catalog") catalogInstalled.add(`${copy.ref}@${copy.scope}`);
 	}
 	if (copyRows.truncated) note("installed copies truncated; later copies have no owner rows");
 	const copies = copyRows.items;
@@ -1199,8 +1199,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 			const catalogRefs = new Set(catalogEntries.map((entry) => `${entry.kind}:${entry.name}`));
 			for (const copy of copies) {
 				if (!catalogInstalled.has(`${copy.ref}@${copy.scope}`) || catalogRefs.has(copy.ref)) continue;
-				const record = ledgers?.record(copy.scope, copy.kind, copy.name);
-				const delisted = delistedHubCopyNotice(copy, record, catalogEntries);
+				const delisted = delistedHubCopyNotice(copy, recordByCopy.get(`${copy.ref}@${copy.scope}`), catalogEntries);
 				if (delisted && !copy.diagnostics.includes(delisted)) copy.diagnostics.push(delisted);
 			}
 		}
@@ -1378,7 +1377,7 @@ export function inspectHubCopy(
 			ref,
 		)[0];
 	if (!plugin) throw new Error(`pack not installed: ${ref}`);
-	let record = options.record;
+	let record = options.record ?? plugin.record;
 	if (!options.pack && record === undefined) {
 		try {
 			record = readPluginInstallRecord(plugin.id, { cwd, scope: plugin.scope, kind: plugin.kind });
@@ -1449,16 +1448,10 @@ export function inspectHubCopy(
 	};
 }
 
-/** The source id the loaders and the inventory carry for a copy's own resources. */
 function hubCopySourceId(copy: { kind?: HubEntryKind | undefined; scope: PluginScope; name: string }): string {
 	return `${hubNamespace(copy.kind)}:${copy.scope}:${copy.name}`;
 }
 
-/**
- * The installed copies a ref names, project scope first. `kind:name` is exact.
- * A bare name that both a plugin-format package and an extension carry is
- * refused with both refs, as install refuses an ambiguous catalog name.
- */
 export function installedCopiesNamed<T extends Pick<InstalledPlugin, "id" | "kind" | "scope">>(
 	copies: ReadonlyArray<T>,
 	ref: string,
@@ -1472,27 +1465,6 @@ export function installedCopiesNamed<T extends Pick<InstalledPlugin, "id" | "kin
 	return named.sort((a, b) => Number(b.scope === "project") - Number(a.scope === "project"));
 }
 
-/** One validated ledger read per requested scope, shared across list, inspect, inventory and drift. */
-export function readHubInstallLedgers(cwd: string, options: { scope?: PluginScope } = {}) {
-	const states: Partial<Record<PluginScope, ReturnType<typeof readPluginInstallState>>> = {};
-	const corrupt: string[] = [];
-	const invalid: string[] = [];
-	for (const s of options.scope ? [options.scope] : (["user", "project"] as const)) {
-		const read = readPluginInstallState(s, cwd);
-		states[s] = read;
-		if (read.status === "corrupt") corrupt.push(`${s} plugin install state unreadable: ${read.message}`);
-		else for (const bad of read.invalid) invalid.push(`${s} plugin install record ${bad.pack} is invalid: ${bad.reason}`);
-	}
-	return {
-		states,
-		corrupt,
-		invalid,
-		record: (scope: PluginScope, kind: HubEntryKind, id: string) =>
-			states[scope]?.state.installed[installStateKey(id, kind)],
-	};
-}
-
-/** Complete unbounded operator view of one installed copy, built in one discovery pass. */
 export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {
 	description: string;
 	trust: "trusted" | "foreign" | "untrusted";
@@ -1507,7 +1479,6 @@ export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {
 	record?: PluginInstallRecord;
 }
 
-/** Enumerate every installed copy for operator commands in one discovery pass, with no row cap. */
 export function listOperatorCopies(options: {
 	cwd: string;
 	kind?: HubEntryKind;
@@ -1516,14 +1487,11 @@ export function listOperatorCopies(options: {
 	catalogByRef?: ReadonlyMap<string, HubPackEntry>;
 }): OperatorHubCopy[] {
 	return withPluginDiscoveryPass(() => {
-		const packs = listInstalledPlugins(options.cwd, { all: true, ...(options.kind ? { kind: options.kind } : {}) });
-		const extByKey = new Map<string, InstalledExtension>();
-		if (!options.kind || options.kind === "extension") {
-			for (const ext of listInstalledExtensions(readServedPlugins, options.cwd, { all: true }))
-				extByKey.set(`${ext.scope}:${ext.id}`, ext);
-		}
-		const ledgers =
-			packs.length > 0 ? readHubInstallLedgers(options.cwd, options.scope ? { scope: options.scope } : {}) : undefined;
+		const packs = listInstalledPlugins(
+			options.cwd,
+			{ all: true, ...(options.kind ? { kind: options.kind } : {}) },
+			readServedPlugins,
+		);
 		const catalogEntries = options.catalogByRef ? [...options.catalogByRef.values()] : undefined;
 		const copies: OperatorHubCopy[] = [];
 		for (const pack of packs) {
@@ -1531,14 +1499,12 @@ export function listOperatorCopies(options: {
 			if ((options.kind && kind !== options.kind) || (options.scope && pack.scope !== options.scope)) continue;
 			if (!options.all && !options.scope && !pack.effective && !pack.trustBlocked && pack.valid && pack.compatible)
 				continue;
-			const ext = kind === "extension" ? extByKey.get(`${pack.scope}:${pack.id}`) : undefined;
-			const record = ledgers?.record(pack.scope, kind, pack.id);
+			const { extension: ext, record } = pack;
 			const base = projectHubCopyBase(
 				pack,
 				record,
 				pack.diagnostics.map((d) => (d.path ? `${d.message}: ${d.path}` : d.message)),
 			);
-			const trustBlocked = pack.trustBlocked === true;
 			const tools = ext
 				? [...new Set([...(ext.capabilities?.tools ?? []), ...(ext.runtimeV2?.tools ?? [])].map((t) => t.name))]
 				: [];
@@ -1551,7 +1517,7 @@ export function listOperatorCopies(options: {
 					? delistedHubCopyNotice(base, record, catalogEntries)
 					: undefined;
 			if (delisted && !base.diagnostics.includes(delisted)) base.diagnostics.push(delisted);
-			const remedy = trustBlocked
+			const remedy = pack.trustBlocked
 				? inactiveCopyRemedy({ ref: base.ref, scope: base.scope, state: "untrusted" })
 				: base.state === "loadable" || base.state === "shadowed"
 					? undefined
@@ -1559,11 +1525,11 @@ export function listOperatorCopies(options: {
 			copies.push({
 				...base,
 				description: pack.description,
-				trust: trustBlocked ? "untrusted" : base.trust,
-				...(trustBlocked ? { trustBlocked: true } : {}),
+				trust: pack.trustBlocked ? "untrusted" : base.trust,
+				...(pack.trustBlocked ? { trustBlocked: true } : {}),
 				...(record?.publisher ? { publisher: record.publisher } : {}),
 				...(ext?.plugin ? { plugin: ext.plugin } : {}),
-				...(tools.length > 0 ? { tools } : {}),
+				...(tools.length ? { tools } : {}),
 				...(ext?.pluginPrompts ? { pluginPrompts: ext.pluginPrompts } : {}),
 				...(ext?.pluginSource ? { pluginSource: ext.pluginSource } : {}),
 				...(update ? { update } : {}),
@@ -1576,10 +1542,8 @@ export function listOperatorCopies(options: {
 	});
 }
 
-/** One directory enumeration and one validated ledger read per scope for drift checks. */
 export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
-	const ledgers = readHubInstallLedgers(cwd, scope ? { scope } : {});
-	const diagnostics = [...ledgers.corrupt, ...ledgers.invalid];
+	const diagnostics: string[] = [];
 	const targets: Array<{
 		id: string;
 		kind: HubEntryKind;
@@ -1588,21 +1552,18 @@ export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
 		record?: PluginInstallRecord;
 	}> = [];
 	for (const s of scope ? [scope] : (["user", "project"] as const)) {
-		const read = ledgers.states[s];
-		// A managed-path refusal (or unreadable state before any bytes were read) stands before any traversal.
-		if (read?.status === "corrupt" && read.bytes === undefined) continue;
-		const keys = Object.keys(read?.state.installed ?? {});
+		const read = readPluginInstallState(s, cwd);
+		if (read.status === "corrupt") {
+			diagnostics.push(`${s} plugin install state unreadable: ${read.message}`);
+			if (read.bytes === undefined) continue;
+		} else
+			for (const bad of read.invalid) diagnostics.push(`${s} plugin install record ${bad.pack} is invalid: ${bad.reason}`);
+		const keys = Object.keys(read.state.installed);
 		for (const ns of ["plugin", "extension"] as const) {
 			const base = packageBaseDir(ns, s, cwd);
 			const ids = new Set(
-				keys.flatMap((key) =>
-					ns === "extension"
-						? key.startsWith("extension:")
-							? [key.slice("extension:".length)]
-							: []
-						: key.startsWith("extension:")
-							? []
-							: [key],
+				keys.flatMap((k) =>
+					ns === "extension" ? (k.startsWith("extension:") ? [k.slice(10)] : []) : k.startsWith("extension:") ? [] : [k],
 				),
 			);
 			if (existsSync(base)) {
@@ -1614,7 +1575,7 @@ export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
 				}
 			}
 			for (const id of ids) {
-				const record = ledgers.record(s, ns, id);
+				const record = read.state.installed[installStateKey(id, ns)];
 				const root = path.join(base, id);
 				const kind =
 					ns === "extension"

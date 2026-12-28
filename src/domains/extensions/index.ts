@@ -17,21 +17,10 @@ export {
 	RUNTIME_V2_LIMITS,
 } from "@pancode/sdk/pack";
 export type { ExtensionsContract } from "./contract.js";
-export { discoverExtensionPackages, isExtensionId, loadManifestFromRoot } from "./discovery.js";
 export { reviewExtensionEnvelope } from "./envelope-review.js";
 export type { McpToolOwnerLookup } from "./hook-tool-match.js";
 export { extensionHookToolMatcher } from "./hook-tool-match.js";
-export {
-	type DroppedInstallRecord,
-	type InstallRecordReport,
-	reportInvalidInstallRecordsAsRows,
-} from "./install-store.js";
-export {
-	extensionBaseDir,
-	installedExtensionClaims,
-	listExtensionEntries,
-	listInstalledExtensions,
-} from "./listing.js";
+export { installedExtensionClaims } from "./operator-commands.js";
 export { createExtensionRuntimeHookBridge, type ExtensionRuntimeHookBridge } from "./runtime-hook-bridge.js";
 export type { PackBinaryFailure } from "./services/binaries.js";
 export { EXTENSION_SNAPSHOT_DIAGNOSTIC_MESSAGE_CAP } from "./snapshot.js";

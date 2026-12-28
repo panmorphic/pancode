@@ -141,6 +141,10 @@ export interface InstalledPlugin {
 	trust?: PackTrust;
 	/** Where the install record says the package came from. */
 	origin?: PluginOrigin;
+	/** The validated install record from `plugins/state.json`, when present. */
+	record?: PluginInstallRecord;
+	/** Extension copy only: the full extension listing entry. */
+	extension?: import("../extensions/types.js").InstalledExtension;
 	name: string;
 	version: string;
 	description: string;
@@ -202,15 +206,6 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	publisher?: string;
 	/** The packs whose `requires` brought this one into the same install. */
 	requiredBy?: HubRequirementRef[];
-}
-
-/** One kind-aware publication seam for the hub and interop adapters. */
-export interface HubPackInstallInput extends Omit<PluginInstallOptions, "expectedKind"> {
-	kind: HubEntryKind;
-	sourcePath: string;
-	scope: PluginScope;
-	origin: PluginOrigin;
-	trust: PackTrust;
 }
 
 export interface PluginMutationResult {

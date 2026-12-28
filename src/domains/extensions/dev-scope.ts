@@ -11,12 +11,16 @@ import { recordPackActivity } from "../../core/pack-activity.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
+import {
+	type ExtensionSessionOverlay,
+	evaluatePancodeCompatibility,
+	pluginContentDigestWithCapture as extensionContentDigestWithCapture,
+	findExtensionManifestPath,
+	type InstalledExtensionRecord,
+	listExtensionEntries,
+	loadManifestFromRoot,
+} from "../plugins/index.js";
 import { extensionIdentity } from "./activity.js";
-import { evaluatePancodeCompatibility } from "./compatibility.js";
-import { findExtensionManifestPath, loadManifestFromRoot } from "./discovery.js";
-import { extensionContentDigestWithCapture } from "./integrity.js";
-import type { ExtensionSessionOverlay, InstalledExtensionRecord } from "./listing.js";
-import { listExtensionEntries } from "./listing.js";
 import type { InstalledExtension } from "./types.js";
 
 /** Where PanCode looks for packages under development, relative to the workspace. */

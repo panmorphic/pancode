@@ -43,9 +43,11 @@ import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { isBuiltinToolName } from "../../core/tool-names.js";
+import {
+	pluginContentDigestWithCapture as extensionContentDigestWithCapture,
+	parseExtensionManifest,
+} from "../plugins/index.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
-import { parseExtensionManifest } from "./discovery.js";
-import { extensionContentDigestWithCapture } from "./integrity.js";
 import {
 	type ExtensionSandboxReport,
 	planExtensionLaunch,

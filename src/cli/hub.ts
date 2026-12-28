@@ -17,7 +17,6 @@ import {
 } from "../core/views/hub-words.js";
 import { projectPackageTrust } from "../core/workspace-trust.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
-import { loadManifestFromRoot } from "../domains/extensions/index.js";
 import {
 	catalogMatchesCopy,
 	confirmHubRemote,
@@ -75,6 +74,7 @@ import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../dom
 import {
 	installStateKey,
 	listInstalledPackages as listInstalledPlugins,
+	loadManifestFromRoot,
 	type PluginScope,
 } from "../domains/plugins/index.js";
 import { formatColumns, printError, printOk } from "./argv.js";

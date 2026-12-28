@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
+import { type ExtensionSessionOverlay, listExtensionRecords, listInstalledExtensions } from "../plugins/index.js";
 import type { ExtensionsContract } from "./contract.js";
-import { type ExtensionSessionOverlay, listInstalledExtensionRecords, listInstalledExtensions } from "./listing.js";
 import {
 	type BuildExtensionSnapshotInput,
 	buildExtensionSnapshot,
@@ -49,8 +49,7 @@ export function createExtensionsBundle(
 			generation,
 			...(options.now !== undefined ? { now: options.now } : {}),
 			listRecords:
-				options.listRecords ??
-				((root, listOptions) => listInstalledExtensionRecords(servedPlugins, root, listOptions, overlay)),
+				options.listRecords ?? ((root, listOptions) => listExtensionRecords(root, listOptions, overlay, servedPlugins)),
 		});
 	/**
 	 * The single prepared-but-unpublished candidate. Holding it here is what

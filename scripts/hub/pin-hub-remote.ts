@@ -15,7 +15,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
-import { loadManifestFromRoot } from "../../src/domains/extensions/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "../../src/domains/hub/hub-digests.js";
 import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
 import { skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
@@ -39,6 +38,7 @@ import {
 	type HubTier,
 	isHubComponentKind,
 } from "../../src/domains/plugins/hub-types.js";
+import { loadManifestFromRoot } from "../../src/domains/plugins/index.js";
 
 export type RegistryRow = Record<string, unknown> & { kind: string; name: string };
 

@@ -119,8 +119,8 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 	loaded = await loadDomains([
 		createConfigDomainModule(undefined, options.callRoutes !== undefined ? { callRoutes: options.callRoutes } : {}),
 		SafetyDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
 		HubDomainModule,
 		ProvidersDomainModule,

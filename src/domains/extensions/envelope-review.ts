@@ -9,7 +9,7 @@
 
 import type { ExtensionCapabilityEnvelope } from "@pancode/sdk/pack";
 import { capabilityEnvelope, envelopeDigest, envelopeGrowth, hookPowers } from "@pancode/sdk/pack";
-import { loadManifestFromRoot } from "./discovery.js";
+import { loadManifestFromRoot } from "../plugins/index.js";
 import { extensionInvocation } from "./operator-commands.js";
 
 /** The honest limit of the process permission flags, said wherever consent is asked. */

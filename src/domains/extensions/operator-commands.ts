@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { listExtensionEntries } from "../plugins/index.js";
 import type { ExtensionLoadScope } from "./types.js";
 
 export interface ExtensionCommandRow {
@@ -56,5 +57,26 @@ export function resolveExtensionCommands(
 		prompts.has(row.invocation.toLowerCase()) && row.replaces !== "prompt"
 			? { ...row, available: false, reason: "invocation belongs to an existing prompt template" }
 			: row,
+	);
+}
+
+/**
+ * Whether an enabled extension declares `/token` as its own command or as a
+ * `replaces: prompt` takeover of its plugin's prompt, read from manifests
+ * alone, so `pancode run` can send the line to the extension runtime rather
+ * than refuse it or hand it to the model before any runtime starts (WTF-P F04).
+ */
+export function installedExtensionClaims(token: string, cwd = process.cwd()): boolean {
+	return listExtensionEntries(cwd).some(
+		(entry) =>
+			entry.loadable &&
+			entry.runtimeV2?.commands.some(
+				(command) =>
+					token === extensionInvocation(entry.id, command.name) ||
+					("replaces" in command &&
+						command.replaces === "prompt" &&
+						entry.plugin !== undefined &&
+						token === `${entry.plugin}:${command.name}`),
+			) === true,
 	);
 }

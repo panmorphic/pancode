@@ -21,7 +21,7 @@ import { normalizedSkillHash } from "../hub/skills/content-hash.js";
 import { loadSkills } from "../hub/skills/loader.js";
 import { mcpOriginOf } from "../mcp/index.js";
 import {
-	installHubPack,
+	installPlugin,
 	listInstalledPlugins,
 	observePluginCopy,
 	PLUGIN_EXTENSION_KEY,
@@ -880,7 +880,7 @@ export function recheckAndPublishPackage(
 		origin: PluginOrigin;
 		lifecycle?: { operation: "import"; source: string };
 	},
-): ReturnType<typeof installHubPack> {
+): ReturnType<typeof installPlugin> {
 	if (!reviewed.files || !reviewed.id || !reviewed.digest) throw new Error("Missing reviewed package.");
 	if (reviewFingerprint(sourcePath) !== reviewed.reviewFingerprint)
 		throw new Error("Source changed after review; inspect a new plan.");
@@ -902,11 +902,10 @@ export function recheckAndPublishPackage(
 		const candidate = readPluginManifest(staging);
 		if (!candidate.valid || !candidate.contentDigest)
 			throw new Error(candidate.diagnostics.map((d) => d.message).join("; "));
-		return installHubPack({
+		return installPlugin(staging, {
 			...input,
 			...(reviewed.replacement ? { force: true, expect: { copies: [reviewed.replacement.copy] } } : {}),
-			sourcePath: staging,
-			kind: candidate.manifest?.pancode.kind ?? "plugin",
+			expectedKind: candidate.manifest?.pancode.kind ?? "plugin",
 			expectedId: reviewed.id,
 			expectedDigest: candidate.contentDigest,
 		});

@@ -8,7 +8,7 @@ import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { PLUGIN_RESOURCE_KINDS, pluginResourcePath } from "./discovery.js";
 import { outsidePluginDiscoveryPass, passPluginSnapshot } from "./discovery-pass.js";
-import { listInstalledPlugins } from "./state.js";
+import { listInstalledPlugins } from "./listing.js";
 import type { InstalledPlugin, PluginResourceKind, PluginResourceRoot, PluginSnapshot } from "./types.js";
 
 const snapshots = new Map<string, PluginSnapshot>();
