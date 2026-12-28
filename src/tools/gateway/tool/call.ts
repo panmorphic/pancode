@@ -9,6 +9,7 @@ import { isRecord } from "../../../core/type-guards.js";
 import { classify } from "../../../domains/safety/action-classifier.js";
 import { validateEngineToolArguments } from "../../../engine/ai.js";
 import { settleCallFactForVerdict } from "../../agent-tools.js";
+import { usesOffSchemaFields } from "../../dispatch-schema.js";
 import { prepareToolArgs } from "../../registry/call-prep.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../registry/contract.js";
 import { nestedBlockedResult, nestedExecutedResult, resolvedResultSizing } from "../../registry/nested-calls.js";
@@ -307,7 +308,9 @@ export async function runGatewayCall(
 	const lined = changed !== null && !allowDirect ? withModelLine(executed, changed) : executed;
 	// The forward is a normalization (fleet design 4.7): the result says so once, so the next call goes direct.
 	const forwarded =
-		!allowDirect && spec.name === ToolNames.Dispatch ? withModelLine(lined, GATEWAY_DISPATCH_FORWARD_NOTICE) : lined;
+		!allowDirect && spec.name === ToolNames.Dispatch && !usesOffSchemaFields(rawArgs)
+			? withModelLine(lined, GATEWAY_DISPATCH_FORWARD_NOTICE)
+			: lined;
 	carryDispositionProjection(verdict.result, forwarded);
 	// Carry the child's resolved sizing only for a single `op=call` of a trusted opted-in capability
 	// (Bash, built MCP specs, or a collected background shell), never for chain aggregates or other tools (#66).
