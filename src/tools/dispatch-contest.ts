@@ -10,6 +10,7 @@
  * contest's own entries beside them (`readContest`).
  */
 import { randomInt } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join, parse } from "node:path";
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
@@ -27,7 +28,8 @@ import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import { findResumablePlans, type ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
-import { deleteDispatchPlan, listFleetRuns } from "../domains/dispatch/state.js";
+import { readGateDecisionArtifacts } from "../domains/dispatch/gate-decisions.js";
+import { deleteDispatchPlan } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import {
 	cleanupCompeteGroup,
@@ -231,7 +233,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 }
 
 /**
- * Go on with a contest that stopped early or whose process died: the interrupted round runs again from its start.
+ * Go on with a contest that stopped early or whose process died. Only a dead owner's unfinished plan can be continued.
  * `limits` replaces the deadline and the cost cap it ran under, and `hint` what the operator told a climb's coders.
  */
 export async function resumeContest(
@@ -259,28 +261,8 @@ export async function resumeContest(
 			...(hint !== undefined ? { hint } : {}),
 		});
 		input.changed();
-		await runRounds(input, { ...contest, settings }, resolved, unit, hint !== undefined);
+		await runRounds(input, { ...contest, settings }, resolved, unit);
 	});
-}
-
-/** Clear what an owner that died left of its last round, and move the branch it may not have moved after a result. */
-async function settleInterrupted(contest: ContestView, warn: ContestRun["warn"], keepWorktrees = false): Promise<void> {
-	const { id, settings, rounds } = contest;
-	const last = contest.collectives.at(-1);
-	if (last !== undefined && last.close === undefined) {
-		// Closed first, so a leftover that cannot be removed fails this resume and not the ones after it.
-		await closeCollective(id, last.id, true);
-		if (!keepWorktrees) {
-			const group = competeGroupOf(last);
-			const ownership = loadCompeteGroup(settings.root, group);
-			// Boot recovery may already have settled the judge's answer; the round runs again either way.
-			if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(ownership);
-			else await settleRecoveredCompeteDecision(settings.root, group, null);
-		}
-	}
-	const results = rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
-	for (const { round, kept, vote } of settings.form === "climb" ? results.slice(-1) : results)
-		moveBranch(contest, round, vote?.commit ?? kept?.commit, warn);
 }
 
 /**
@@ -336,11 +318,10 @@ function shuffled<T>(items: ReadonlyArray<T>): T[] {
 
 /** Run what is left of `contest`, then record how it ended. */
 async function runRounds(
-	run: ContestRun,
+	run: ContestRun & { hint?: string },
 	contest: ContestView,
 	{ base, select, holdout }: Pick<ReturnType<typeof resolveContest>, "base" | "select" | "holdout">,
 	unit?: ContestUnit,
-	restartRound = false,
 ): Promise<void> {
 	const { deps, signal, warn, changed } = run;
 	const { id, settings } = contest;
@@ -353,9 +334,10 @@ async function runRounds(
 	const copied = pathsPresentInCommit(root, start, heldOutPaths);
 	const ownPaths = heldOutPaths.filter((path) => !scorePaths.includes(path) && (!copied.ok || copied.paths.has(path)));
 	const secrets = holdout === undefined ? [] : [holdout.check, ...ownPaths.map((path) => parse(path).name)];
-	const groups = new Set(contest.collectives.map(competeGroupOf));
+	// Each attempt opens a collective, even when it continues the same group.
+	const groups = contest.collectives.map(competeGroupOf);
 	// Every attempt of every round counts, a retried or canceled one and the judge's included.
-	const own = (run: Readonly<RunEnvelope>): boolean => run.gate !== undefined && groups.has(run.gate.group);
+	const own = (run: Readonly<RunEnvelope>): boolean => run.gate !== undefined && groups.includes(run.gate.group);
 	// The run ledger keeps only so many runs, so what the contest recorded stands beside what they still add up to.
 	const spent = (): number =>
 		Math.max(
@@ -365,6 +347,7 @@ async function runRounds(
 	const capReached = (): boolean => costCapUsd !== undefined && spent() >= costCapUsd;
 	const interrupted = (): ContestStop["reason"] | null =>
 		signal?.aborted === true ? "canceled" : deadlineAt !== undefined && Date.now() >= deadlineAt ? "deadline" : null;
+	const stopReason = () => interrupted() ?? (capReached() ? "cost-cap" : null);
 	const compare = async (commit: string, rule = select): Promise<PairedGain> => {
 		if (rule === undefined) throw new Error("a climb needs a score");
 		const bounds = [
@@ -387,17 +370,15 @@ async function runRounds(
 		return pairedGain(rule.direction, from.values, to.values);
 	};
 
-	const note = async (entry: ContestEntry): Promise<void> => {
-		const ledger = await hostLedger(id, undefined, root);
-		await append(ledger, entry, ledger.collectiveViews().at(-1)?.id ?? "c1");
-	};
+	const note = async (entry: ContestEntry): Promise<void> =>
+		append(await hostLedger(id, undefined, root), entry, `c${Math.max(1, groups.length)}`);
 
 	// A climb goes on from its last winner; an arena leaves this at the start, where every round of it begins.
-	let result =
-		(climb ? contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit : undefined) ?? start;
+	const results = contest.rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
+	let result = (climb ? results.at(-1)?.kept?.commit : undefined) ?? start;
 	const playRound = async (round: number, prior?: ResumableDispatchPlan): Promise<boolean> => {
 		const group = prior?.record.dispatch.compete?.group ?? newGateGroupId("compete");
-		groups.add(group);
+		groups.push(group);
 		const admission = new AbortController();
 		const closeAdmission = (): void => {
 			if (capReached()) admission.abort(new AdmissionCanceledError("the contest reached its cost cap"));
@@ -410,7 +391,7 @@ async function runRounds(
 			compete: {
 				candidates: settings.routes.length,
 				// Numbered after the shuffle, so candidate 1 is A and no number says who built it.
-				candidateRoutes: shuffled(settings.routes).map((route) => ({ route })),
+				...(prior ? {} : { candidateRoutes: shuffled(settings.routes).map((route) => ({ route })) }),
 				...(select !== undefined && settings.pick === "score" ? { select } : {}),
 				...(settings.judge !== undefined ? { judge: { route: settings.judge } } : {}),
 			},
@@ -419,7 +400,7 @@ async function runRounds(
 			// A contest started outside a session's turn has no owner but this process.
 			gateTelemetry: telemetryContext() ?? processTelemetryContext(),
 			...(deadlineAt !== undefined ? { deadlineAt, timeoutMs: Math.max(0, deadlineAt - Date.now()) } : {}),
-			...(prior ? { resume: prior } : {}),
+			resume: prior,
 			contest: {
 				id,
 				group,
@@ -465,22 +446,43 @@ async function runRounds(
 	let stop: Omit<ContestStop, "spentUsd">;
 	try {
 		stop = { reason: "finished" };
+		let prior: ResumableDispatchPlan | undefined;
 		const last = contest.collectives.at(-1);
-		// A session older than the owner's death still lists its runs as running, and their spend as unknown.
-		if (last?.close === undefined) await deps.dispatch.settleDeadRuns?.(own);
-		const openGroup = last && last.close === undefined ? competeGroupOf(last) : undefined;
-		let prior =
-			!restartRound && openGroup && loadCompeteGroup(root, openGroup)?.state === "active"
-				? (await findResumablePlans(null, root, id)).find(
-						(p) => p.record.dispatch.compete?.group === openGroup && p.record.dispatch.baseCommit === result,
-					)
-				: undefined;
-		for (const r of listFleetRuns())
-			if (r.dispatch?.compete?.contest === id && r.id !== prior?.record.id) deleteDispatchPlan(r.id);
-		await settleInterrupted(contest, warn, prior !== undefined);
+		if (last && !last.close) {
+			await deps.dispatch.settleDeadRuns?.(own);
+			const group = competeGroupOf(last);
+			const claim = loadCompeteGroup(root, group);
+			if (
+				run.hint === undefined &&
+				!stopReason() &&
+				claim?.state === "active" &&
+				claim.baseline === result &&
+				!readGateDecisionArtifacts(group).length
+			) {
+				prior = (await findResumablePlans(null, root, id)).find(
+					({ record: { id: planId, dispatch } }) =>
+						planId === last.policy.root &&
+						dispatch.compete?.group === group &&
+						dispatch.baseCommit === result &&
+						settings.routes.every((_, i) => {
+							const seat = dispatch.requests[`candidate-${i + 1}`];
+							const tree = seat?.candidateWorktree;
+							return tree?.root === root && tree.path === seat?.cwd && existsSync(join(tree.path, ".git"));
+						}),
+				);
+			}
+			await closeCollective(id, last.id, true);
+			if (!prior) {
+				if (last.policy.root) deleteDispatchPlan(last.policy.root);
+				if (claim?.state === "winner-preserved") await cleanupCompeteGroup(claim);
+				else await settleRecoveredCompeteDecision(root, group, null);
+			}
+		}
+		for (const { round, kept, vote } of climb ? results.slice(-1) : results)
+			moveBranch(contest, round, vote?.commit ?? kept?.commit, warn);
 		await sweepStaleMeasureCheckouts(root);
 		let next = contest.rounds.length + 1;
-		if (climb && next === 1) {
+		if (climb && next === 1 && !prior) {
 			// A number that moves on its own would reward noise in every round.
 			const still = await compare(start);
 			if (gainMoves(still, settings.minGain)) {
@@ -492,7 +494,7 @@ async function runRounds(
 			}
 		}
 		for (; next <= settings.rounds; next += 1) {
-			const reason = interrupted() ?? (capReached() ? "cost-cap" : null);
+			const reason = stopReason();
 			if (reason !== null || !(await playRound(next, prior))) {
 				stop = { reason: reason ?? interrupted() ?? "failed" };
 				break;

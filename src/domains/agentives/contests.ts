@@ -151,7 +151,7 @@ export interface ContestView {
 	id: string;
 	/** As opened, with the owner and limits of the last resume. */
 	settings: ContestSettings;
-	/** Finished rounds in order; an interrupted one is absent and is repeated by a resume. */
+	/** Finished rounds in order; an interrupted one is absent until it finishes. */
 	rounds: ContestRoundView[];
 	/** Every round that opened, in order, an interrupted one's included. */
 	collectives: CollectiveView[];

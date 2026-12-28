@@ -224,6 +224,10 @@ export interface ResumableDispatchPlan {
 	summary: string;
 }
 
+function ownsPlan(plan: DispatchPlanState, sessionId: string | null, contest?: string): boolean {
+	return plan.compete?.contest === contest && (contest !== undefined || plan.sessionId === sessionId);
+}
+
 export function openDispatchPlan(
 	plan: ExecutionPlan,
 	cwd: string,
@@ -238,8 +242,8 @@ export function openDispatchPlan(
 		if (
 			!prior ||
 			prior.fleet !== plan.rootTask ||
-			(prior.dispatch?.compete?.contest ?? prior.dispatch?.sessionId) !==
-				(dispatch.compete?.contest ?? dispatch.sessionId) ||
+			!prior.dispatch ||
+			!ownsPlan(prior.dispatch, dispatch.sessionId, dispatch.compete?.contest) ||
 			liveFleetRoot(resumedFrom) ||
 			prior.steps.some(({ stepId, result }) => resume?.replayed?.get(stepId)?.runDigest !== result.runDigest)
 		)
@@ -292,11 +296,8 @@ export async function findResumablePlans(sessionId: string | null, cwd: string, 
 	const out: ResumableDispatchPlan[] = [];
 	for (const record of all) {
 		const d = record.dispatch;
-		const wrongOwner =
-			contest !== undefined
-				? d.compete?.contest !== contest
-				: d.compete?.contest !== undefined || d.sessionId !== sessionId;
-		if (wrongOwner || superseded.has(record.id) || record.endedAt !== null || liveFleetRoot(record.id)) continue;
+		if (!ownsPlan(d, sessionId, contest)) continue;
+		if (superseded.has(record.id) || record.endedAt !== null || liveFleetRoot(record.id)) continue;
 		await sealGoneFleetRootJournal(record.id);
 		const plan = compileExecutionPlan({
 			topology: d.mode,
