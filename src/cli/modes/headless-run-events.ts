@@ -515,11 +515,13 @@ export function recordToolEnd(
 	const reported = (event.result as { details?: { paths?: unknown } } | undefined)?.details?.paths;
 	if ((terminating || isArtifact) && Array.isArray(reported))
 		for (const target of reported) stats.reportPaths.add(String(target));
-	if (tool === ToolNames.Dispatch) {
+	if (capability === ToolNames.Dispatch) {
 		for (const target of currentPlacementChangedPaths(event.result)) stats.delegatedChangedPaths.add(target);
 		if (state === "ran") {
 			stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
 			stats.failedDispatch = null;
+			// A delegation that ran answers an earlier refused one.
+			stats.unresolvedBlocks.delete("dispatch");
 		} else if (failed)
 			stats.failedDispatch = { reason: dispatchFailureReason(event), started: dispatchStartedRuns(event) };
 	}
