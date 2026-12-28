@@ -323,15 +323,14 @@ export async function collectBackgroundShell(
 	}
 	const waitedMs = Math.round(performance.now() - startedAt);
 	if (shell.state === "running") {
-		const deadlineNote = backgroundShellDeadlineNote(shell);
-		const limitSentence = deadlineNote === null ? "" : ` ${deadlineNote}`;
+		const limitSentence = backgroundShellDeadlineNote(shell);
 		if (signal?.aborted === true) {
 			return { kind: "error", message: "monitor: collect aborted" };
 		}
 		if (mailYielded && operatorMail?.hasPendingSteer() === true) {
 			return {
 				kind: "ok",
-				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
+				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).${limitSentence}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
 				details: {
 					mode: "collect-shell",
 					batchId,

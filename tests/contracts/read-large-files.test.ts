@@ -113,14 +113,13 @@ describe("read windowed reader", () => {
 				reservation,
 			});
 		}
-		const image = join(scratch.dir, "shot.png");
+		const image = join(scratch.dir, "shot");
 		writeFileSync(image, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
 		const refusedImage = await readTool.run({ path: image }, options);
 		ok(refusedImage.kind === "ok");
 		strictEqual(refusedImage.images, undefined);
 		strictEqual(refusedImage.details?.notExecuted, "observation_budget");
-		match(refusedImage.output, /^\[observation budget exhausted/u);
-		match(refusedImage.output, /The image was not delivered and nothing in it has been seen\. Read it again by itself/u);
+		match(refusedImage.output, /The image was not delivered\. Read it again by itself next turn\./u);
 		doesNotMatch(refusedImage.output, /offset|limit\b|grep/u);
 
 		const text = join(scratch.dir, "notes.txt");

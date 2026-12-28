@@ -31,6 +31,12 @@ interface BackgroundControl {
 
 type BackgroundShellState = "running" | "finished" | "collected";
 
+export interface BackgroundShellLimit {
+	by: "timeout" | "run-deadline";
+	ms: number;
+	endsAt: number;
+}
+
 export interface BackgroundShell {
 	/** `sh-<n>`, unique for the life of the process. */
 	id: string;
@@ -39,12 +45,8 @@ export interface BackgroundShell {
 	cwd?: string;
 	/** Epoch milliseconds, for elapsed time in the deck. */
 	startedAt: number;
-	/**
-	 * The epoch time the command is stopped, and its own time limit when that limit is what stops it and not a run
-	 * deadline; a wait on the shell never moves either.
-	 */
-	timeoutMs?: number;
-	deadlineAt?: number;
+	/** The limit the executor armed for the command and the monotonic time it fires; no wait on the shell moves it. */
+	limit?: BackgroundShellLimit;
 	state: BackgroundShellState;
 	/**
 	 * What the operator's own `!` line left running. It never starts or steers a turn; the agent may read or stop a
@@ -91,8 +93,7 @@ export interface BackgroundWork {
 		cwd?: string;
 		operator?: "shared" | "private";
 		maxOutputBytes?: number;
-		/** How long the command has left as the call leaves the turn, and its own time limit when that is what binds. */
-		timeLimit?: { timeoutMs?: number; remainingMs: number };
+		limit?: BackgroundShellLimit;
 		readLiveOutput?: () => BackgroundShellLiveOutput;
 		abort: (why: string) => void;
 	}): BackgroundShell;
@@ -212,17 +213,13 @@ export function formatElapsedSeconds(ms: number): string {
 	return `${Math.round(ms / 100) / 10}s`;
 }
 
-/**
- * What is left before a running shell is stopped. A model that waited on a backgrounded command took the wait for
- * extra time and lost the command at its limit, so every text that says the command still runs states this. Under a
- * run deadline no larger timeout helps, so that case states the time and no advice.
- */
-export function backgroundShellDeadlineNote(shell: BackgroundShell): string | null {
-	if (shell.state !== "running" || shell.deadlineAt === undefined) return null;
-	const remain = `About ${formatElapsedSeconds(Math.max(0, shell.deadlineAt - Date.now()))} remain`;
-	return shell.timeoutMs === undefined
-		? `${remain} before the run's deadline stops it.`
-		: `${remain} of its ${formatElapsedSeconds(shell.timeoutMs)} time limit, and waiting in monitor does not extend that limit. If it needs longer, stop it and rerun with a larger timeout_ms.`;
+/** A space-led sentence saying what is left before a running shell is stopped, or nothing when no limit is known. */
+export function backgroundShellDeadlineNote(shell: BackgroundShell): string {
+	if (shell.state !== "running" || shell.limit === undefined) return "";
+	const left = formatElapsedSeconds(Math.max(0, shell.limit.endsAt - performance.now()));
+	return shell.limit.by === "timeout"
+		? ` About ${left} left of its ${formatElapsedSeconds(shell.limit.ms)} time limit; waiting does not extend it.`
+		: ` The run's deadline stops it in about ${left}.`;
 }
 
 /** One-line collected header naming shell id, outcome and short command label. */
@@ -333,8 +330,7 @@ export function createBackgroundWork(): BackgroundWork {
 				...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
 				...(input.operator !== undefined ? { operator: input.operator } : {}),
 				startedAt: Date.now(),
-				...(input.timeLimit?.timeoutMs !== undefined ? { timeoutMs: input.timeLimit.timeoutMs } : {}),
-				...(input.timeLimit !== undefined ? { deadlineAt: Date.now() + input.timeLimit.remainingMs } : {}),
+				...(input.limit !== undefined ? { limit: input.limit } : {}),
 				state: "running",
 			};
 			shellLaunchCaps.set(shell, resolvedLaunchCap(input.maxOutputBytes));

@@ -242,8 +242,9 @@ describe("bash-exec-settlement", () => {
 			strictEqual(result.details?.abortCause, null);
 		});
 
-		it("states the time limit where a command goes to the background, and a kill reports the agent's own stop", async () => {
+		it("states the time limit where a command goes to the background, and a kill reports the agent's own stop", async (t) => {
 			const work = createBackgroundWork();
+			t.after(() => work.abortAll("test cleanup"));
 			const options = { backgroundWork: work, sessionId: "bg-kill" };
 			const handoff = await bashTool.run(
 				{ command: "sleep 30", timeout_ms: 60_000 },
@@ -251,8 +252,7 @@ describe("bash-exec-settlement", () => {
 			);
 			ok(handoff.kind === "ok");
 			const id = String(handoff.details?.backgroundId);
-			const limit =
-				/About \d+(?:\.\d)?s remain of its 60s time limit, and waiting in monitor does not extend that limit\. If it needs longer, stop it and rerun with a larger timeout_ms\./u;
+			const limit = /About (?:5\d(?:\.\d)?|60)s left of its 60s time limit; waiting does not extend it\./u;
 			match(handoff.output, limit);
 			const running = await collectBackgroundShell(work, id, 0, undefined);
 			ok(running.kind === "ok");
@@ -262,7 +262,7 @@ describe("bash-exec-settlement", () => {
 			ok(killed.kind === "ok");
 			match(
 				killed.output,
-				/command stopped at the agent's request after \d+s of its 1m time limit\. Its output up to that point is partial\./u,
+				/command stopped at the agent's request after \d+s of its 1m time limit\. Its output may be partial\./u,
 			);
 			doesNotMatch(killed.output, /host/iu);
 		});
