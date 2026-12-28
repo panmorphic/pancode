@@ -62,7 +62,7 @@ export interface TurnEndOutstanding {
 
 export interface TurnEndReview {
 	readonly id: string;
-	readonly status: "passed" | "failed" | "timed_out" | "cancelled" | "blocked" | "unparsable" | "error";
+	readonly status: "passed" | "failed" | "timed_out" | "cancelled" | "blocked" | "unparsable" | "error" | "unavailable";
 	readonly model?: string;
 	readonly sameModel?: boolean;
 }
