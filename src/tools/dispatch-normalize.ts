@@ -26,15 +26,12 @@ import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, requestRunRole } from "../domains/dispatch/execution-role.js";
 import {
-	declaredIntentPathProvenance,
 	declaredScopeReplacementDiagnostic,
-	offloadedBriefingSource,
 	relativizeWorkspaceAbsoluteTokens,
 	resolveDispatchPathScope,
 } from "../domains/dispatch/path-scope.js";
-import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
-import { dispatchTaskArgs, takeDispatchRepairs } from "./dispatch-arguments.js";
+import { dispatchPathRepairs, dispatchTaskArgs } from "./dispatch-arguments.js";
 import type { DispatchMode } from "./dispatch-types.js";
 
 const NOTICE_PREFIX = "[dispatch normalize]";
@@ -139,47 +136,21 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 		dispatchTaskArgs(args, (positions[index] ?? index + 1) - 1);
 
 	for (const [index, request] of requests.entries()) {
-		const { paths, briefing } = takeDispatchRepairs(request);
+		if (request.externalReadRoot !== undefined) continue;
+		const repairs = dispatchPathRepairs.get(request) ?? [];
 		const cwd = request.cwd ?? process.cwd();
-		const task =
-			request.externalReadRoot === undefined ? relativizeWorkspaceAbsoluteTokens(request.task, cwd) : undefined;
-		const inline =
-			request.intent === undefined && request.briefing !== undefined && !briefing
-				? relativizeWorkspaceAbsoluteTokens(request.briefing, cwd)
-				: undefined;
-		const reads = paths.filter((entry) => entry.field === "intent.read_roots");
-		const rewrites = [
-			...paths.filter((entry) => entry.field !== "intent.read_roots"),
-			...(task?.rewrites ?? []),
-			...(inline?.rewrites ?? briefing?.rewrites ?? []),
-		];
-		if (!reads.length && !rewrites.length && !briefing) continue;
-		// Keep relative reads through the repository and enclosing-intent checks, then drop redundant absolute grants.
-		let intent = request.intent;
-		if (intent && reads.length) {
-			const dropped = new Set(reads.map((entry) => entry.to));
-			const readRoots = intent.readRoots.filter((path) => !dropped.has(path));
-			intent = { ...intent, readRoots, pathProvenance: declaredIntentPathProvenance({ ...intent, readRoots }) };
-		}
-		requests[index] = {
-			...request,
-			task: task?.text ?? request.task,
-			...(inline ? { briefing: inline.text } : {}),
-			...(intent ? { intent } : {}),
-		};
-		const parts: string[] = [];
-		if (rewrites.length) {
-			const named = [...new Set(rewrites.map(({ from, to }) => `${from} -> ${to}`))];
-			parts.push(`read absolute workspace paths as workspace-relative (${named.join(", ")})`);
-		}
-		if (reads.length)
-			parts.push(
-				`dropped workspace read root${reads.length === 1 ? "" : "s"} (${reads.map(({ from }) => from).join(", ")})`,
-			);
-		if (briefing)
-			parts.push(
-				`wrote oversized briefing (${briefing.originalBytes} bytes > ${DISPATCH_BRIEFING_MAX_BYTES}) to ${briefing.filePath} for the worker to read`,
-			);
+		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd);
+		const briefing =
+			request.intent || request.briefing === undefined
+				? undefined
+				: relativizeWorkspaceAbsoluteTokens(request.briefing, cwd);
+		const rewrites = [...task.rewrites, ...(briefing?.rewrites ?? [])];
+		if (!repairs.length && !rewrites.length) continue;
+		requests[index] = { ...request, task: task.text, ...(briefing !== undefined ? { briefing: briefing.text } : {}) };
+		const named = [...new Map(rewrites.map((entry) => [entry.from, entry])).values()]
+			.map((entry) => `${entry.from} -> ${entry.to}`)
+			.join(", ");
+		const parts = named ? [`read absolute workspace paths as workspace-relative (${named})`, ...repairs] : repairs;
 		notices.push(`${NOTICE_PREFIX} ${label(index)}: ${parts.join("; ")}.`);
 	}
 
@@ -243,9 +214,7 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	for (const [index, request] of requests.entries()) {
 		const spec = specs.find((entry) => entry.id === request.agentId);
 		if (spec === undefined) continue;
-		const mentioned = mentionedMcpTools(
-			`${request.task}\n${offloadedBriefingSource(request.briefing) ?? request.briefing ?? ""}`,
-		);
+		const mentioned = mentionedMcpTools(`${request.task}\n${request.briefing ?? ""}`);
 		if (mentioned.length === 0) continue;
 		const denied = new Set(request.denyTools ?? []);
 		const admitted = new Set<string>(spec.tools);

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
 	normalizePathBoundaryEntry,
 	PathBoundaryError,
@@ -11,14 +11,10 @@ import {
 	writeRootsCover,
 } from "../../core/path-boundary.js";
 import { canonicalizeExistingPath, canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
+import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
+import { isSecretPath } from "../../core/sandbox/secret-files.js";
 import { defaultPancodePrivateDirs, resolvePancodeDirs } from "../../core/xdg.js";
-import {
-	HOME_AGENT_SECRET_RELATIVE_PATHS,
-	HOME_SECRET_RELATIVE_PATHS,
-	WORKSPACE_SECRET_PATHS,
-	workerSecretPaths,
-} from "../../lib/secrets/secret-paths.js";
+import { HOME_AGENT_SECRET_RELATIVE_PATHS, workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import { maskCodeMembers } from "./code-members.js";
 import type { DispatchRequest } from "./contract.js";
 import type { WithheldCapability } from "./envelope.js";
@@ -191,34 +187,14 @@ type InferredPathToken =
 	| { kind: "anchored"; token: string; resolved: string }
 	| { kind: "dropped"; token: string };
 
-/**
- * Host-owned mapping from an exact offloaded briefing reference string back to its
- * original briefing text. Only active host offloads are registered here, so scope
- * inference judges the real briefing while never exempting caller-authored paths.
- */
-const offloadedBriefingSources = new Map<string, string>();
-
-export function registerOffloadedBriefingSource(replacement: string, sourceText: string): void {
-	offloadedBriefingSources.set(replacement, sourceText);
-}
-
-export function offloadedBriefingSource(briefing: string | undefined): string | undefined {
-	return briefing === undefined ? undefined : offloadedBriefingSources.get(briefing);
-}
-
-export function unregisterOffloadedBriefingSource(replacement: string): void {
-	offloadedBriefingSources.delete(replacement);
-}
-
 function inferredPaths(
 	req: Pick<DispatchRequest, "task" | "briefing">,
 	root: string,
 ): { paths: string[]; droppedTokens: string[] } {
 	const paths = new Set<string>();
 	const droppedTokens = new Set<string>();
-	const briefing = offloadedBriefingSource(req.briefing) ?? req.briefing ?? "";
 	const text = withoutMemberCalls(
-		`${req.task}\n${briefing}`
+		`${req.task}\n${req.briefing ?? ""}`
 			.replace(/^```json[^\n]*\n[\s\S]*?^```[ \t]*$/gmu, "")
 			.replace(SCHEME_URI_RE, "")
 			.replace(HOME_PATH_RE, ""),
@@ -531,161 +507,31 @@ function withoutNonWorkspaceTokens(text: string): string {
 /** The words an absolute token naming the run's own working directory becomes. */
 const WORKING_DIRECTORY_PHRASE = "the working directory";
 
-const CREDENTIAL_PATHS = [...HOME_SECRET_RELATIVE_PATHS, ...HOME_AGENT_SECRET_RELATIVE_PATHS];
-const OUTSIDE_CREDENTIAL_NAMES = new Set(HOME_SECRET_RELATIVE_PATHS.map((entry) => entry.split("/")[0] ?? entry));
-const WORKSPACE_CREDENTIAL_NAMES = new Set([
-	...CREDENTIAL_PATHS.filter((entry) => !entry.includes("/")),
-	".docker",
-	".ipython",
-	...WORKSPACE_SECRET_PATHS.filter((entry) => entry.endsWith("/")).map((entry) => entry.slice(0, -1)),
-]);
-
-/** Multi-segment credential paths that never enter a repaired path, even inside a workspace. */
-const WORKSPACE_CREDENTIAL_SUBPATHS = [...CREDENTIAL_PATHS.filter((entry) => entry.includes("/")), ".git/config"];
-
-/** Single-segment secret file name patterns from WORKSPACE_SECRET_PATHS. */
-const WORKSPACE_SECRET_SEGMENT_RES: ReadonlyArray<RegExp> = WORKSPACE_SECRET_PATHS.filter(
-	(entry) => !entry.endsWith("/"),
-).map((pattern) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/gu, "\\$&").replaceAll("*", "[^/]*")}$`, "u"));
-
-const WORKSPACE_CREDENTIAL_SCAN_DEPTH = 4;
-const WORKSPACE_CREDENTIAL_SCAN_ENTRIES = 20_000;
-
-function matchesSubpath(rel: string, subpath: string): boolean {
-	return rel === subpath || rel.startsWith(`${subpath}/`) || rel.endsWith(`/${subpath}`) || rel.includes(`/${subpath}/`);
-}
-
-function workspaceCredential(rel: string): boolean {
-	return (
-		rel
-			.split("/")
-			.some(
-				(part) =>
-					WORKSPACE_CREDENTIAL_NAMES.has(part) || WORKSPACE_SECRET_SEGMENT_RES.some((pattern) => pattern.test(part)),
-			) || WORKSPACE_CREDENTIAL_SUBPATHS.some((subpath) => matchesSubpath(rel, subpath))
-	);
-}
-
-function directoryHoldsCredential(root: string, workspace: string | undefined): boolean {
-	let budget = WORKSPACE_CREDENTIAL_SCAN_ENTRIES;
-	const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-	for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-		let entries: Dirent[];
-		try {
-			entries = readdirSync(next.dir, { withFileTypes: true });
-		} catch {
-			return true;
-		}
-		budget -= entries.length;
-		if (budget < 0) return true;
-		for (const entry of entries) {
-			const child = join(next.dir, entry.name);
-			if (
-				workspace === undefined
-					? OUTSIDE_CREDENTIAL_NAMES.has(entry.name)
-					: workspaceCredential(relative(workspace, child).split(sep).join("/"))
-			)
-				return true;
-			if (
-				entry.isDirectory() &&
-				next.depth + 1 < WORKSPACE_CREDENTIAL_SCAN_DEPTH &&
-				entry.name !== "node_modules" &&
-				entry.name !== ".git"
-			) {
-				queue.push({ dir: child, depth: next.depth + 1 });
-			}
-		}
-	}
-	return false;
-}
-
-/** Outside grants retain their directory policy; workspace repairs also check protected components below the session root. */
-export function sensitivePathReason(canonicalTarget: string, canonicalWorkspace?: string, scan = true): string | null {
+/** Check the physical target, including credential names copied into a checkout. */
+export function protectedDispatchPath(physical: string, workspace?: string): string | null {
 	const home = canonicalizeExistingPath(process.env.HOME ?? homedir());
-	const isRoot = canonicalTarget === canonicalWorkspace;
-	const overlaps = (dir: string): boolean => {
+	const overlaps = (dir: string) => {
 		const target = canonicalizeExistingPath(dir);
-		return (
-			isSameOrDescendant(canonicalTarget, target) || (scan && !isRoot && isSameOrDescendant(target, canonicalTarget))
-		);
+		return isSameOrDescendant(physical, target) || (physical !== workspace && isSameOrDescendant(target, physical));
 	};
 	const { config, state } = resolvePancodeDirs();
 	if (
 		[config, state, ...defaultPancodePrivateDirs("config", home), ...defaultPancodePrivateDirs("state", home)].some(
 			overlaps,
 		)
-	) {
+	)
 		return "overlaps PanCode config or state";
-	}
 	if (workerSecretPaths(home).some(overlaps)) return "is or contains a credential store";
-	if (isRoot) return null;
-	if (
-		canonicalWorkspace !== undefined &&
-		workspaceCredential(relative(canonicalWorkspace, canonicalTarget).split(sep).join("/"))
-	) {
-		return "is or contains a credential store";
-	}
-	if (
-		scan &&
-		statSync(canonicalTarget, { throwIfNoEntry: false })?.isDirectory() &&
-		directoryHoldsCredential(canonicalTarget, canonicalWorkspace)
-	) {
-		return "is or contains a credential store";
+	if (workspace && physical !== workspace) {
+		const rel = relative(workspace, physical).split(sep).join("/");
+		if (
+			isSecretPath(rel, physical, false) ||
+			rel.split("/").includes(".git") ||
+			HOME_AGENT_SECRET_RELATIVE_PATHS.some((entry) => `/${rel}/`.includes(`/${entry}/`))
+		)
+			return "is or contains a credential store";
 	}
 	return null;
-}
-
-type WorkspaceAbsolutePathKind =
-	| { kind: "root"; canonical: string }
-	| { kind: "inside"; canonical: string; relative: string }
-	| { kind: "outside"; canonical: string | null }
-	| { kind: "symlink-out"; canonical: string }
-	| { kind: "parent-traversal" }
-	| { kind: "sensitive"; reason: string };
-
-/**
- * Classify an absolute path against a workspace root by its canonical target after symlinks
- * (judging non-existent paths by their nearest existing parent, never by string prefixes).
- * Protected components are always checked relative to `workspaceRoot` (the session workspace),
- * never relative to a nested `baseRoot` (`cwd`).
- */
-export function classifyWorkspaceAbsolutePath(
-	rawPath: string,
-	baseRoot: string,
-	workspaceRoot: string = baseRoot,
-): WorkspaceAbsolutePathKind {
-	if (rawPath.split(/[\\/]/u).includes("..")) return { kind: "parent-traversal" };
-	const resolvedBase = resolve(baseRoot);
-	const canonicalBase = canonicalizePath(resolvedBase);
-	const canonicalWorkspace = canonicalizePath(resolve(workspaceRoot));
-	if (canonicalBase === null || canonicalWorkspace === null || !isAbsolute(rawPath))
-		return { kind: "outside", canonical: null };
-	const canonicalTarget = canonicalizeRawPath(rawPath, canonicalBase);
-	if (canonicalTarget === null) return { kind: "outside", canonical: null };
-	const insideBase = isSameOrDescendant(canonicalTarget, canonicalBase);
-	const insideWorkspace = isSameOrDescendant(canonicalTarget, canonicalWorkspace);
-	if (!insideBase || !insideWorkspace) {
-		const lexical = resolve(rawPath);
-		if (
-			isSameOrDescendant(lexical, resolvedBase) ||
-			isSameOrDescendant(lexical, canonicalBase) ||
-			(!insideWorkspace && isSameOrDescendant(lexical, canonicalWorkspace))
-		) {
-			return { kind: "symlink-out", canonical: canonicalTarget };
-		}
-		return { kind: "outside", canonical: canonicalTarget };
-	}
-	const sensitive = sensitivePathReason(canonicalTarget, canonicalWorkspace);
-	if (sensitive !== null) return { kind: "sensitive", reason: sensitive };
-	if (canonicalTarget === canonicalBase) return { kind: "root", canonical: canonicalTarget };
-	const rel = relative(canonicalBase, canonicalTarget).split(sep).join("/");
-	if (rel !== rel.trim() || /[\p{Cc}\p{Cf}]/u.test(rel))
-		return { kind: "sensitive", reason: "cannot be normalized without changing its target" };
-	return {
-		kind: "inside",
-		canonical: canonicalTarget,
-		relative: rawPath.endsWith("/") ? `${rel}/` : rel,
-	};
 }
 
 /**
@@ -705,8 +551,9 @@ export function relativizeWorkspaceAbsoluteTokens(
 	text: string,
 	root: string,
 ): { text: string; rewrites: Array<{ from: string; to: string }> } {
-	const base = resolve(root);
+	const base = canonicalizePath(root);
 	const rewrites: Array<{ from: string; to: string }> = [];
+	if (!base) return { text, rewrites };
 	const rewritten = text.replace(
 		POSIX_ABSOLUTE_TOKEN_RE,
 		(match: string, raw: string, slash: string, offset: number) => {
@@ -716,19 +563,16 @@ export function relativizeWorkspaceAbsoluteTokens(
 			if (quoted && text[offset + match.length] !== opener) return match;
 			const token = quoted ? raw : raw.replace(TRAILING_SENTENCE_DOTS_RE, "");
 			const trailing = raw.slice(token.length);
-			const classified = classifyWorkspaceAbsolutePath(token, base);
-			let to: string | null = null;
-			if (classified.kind === "root") to = WORKING_DIRECTORY_PHRASE;
-			else if (classified.kind === "inside") to = classified.relative;
-			else if (classified.kind === "outside" && classified.canonical !== null) {
+			if (token.split("/").includes("..")) return match;
+			let target = canonicalizeRawPath(token, base);
+			if (target && relativePathEscapes(relative(base, target)) && relativePathEscapes(relative(root, token))) {
 				const anchored = token.slice(1);
-				const walks = anchored.split("/").some((segment) => segment === ".." || segment === ".");
-				if (!walks && !existsSync(token) && existsSync(resolve(base, anchored))) {
-					const anchoredClass = classifyWorkspaceAbsolutePath(resolve(base, anchored), base);
-					if (anchoredClass.kind === "inside") to = anchoredClass.relative;
-				}
+				if (!anchored.split("/").includes(".") && !existsSync(token) && existsSync(resolve(base, anchored)))
+					target = canonicalizeRawPath(anchored, base);
 			}
-			if (to === null) return match;
+			if (!target || !isSameOrDescendant(target, base) || protectedDispatchPath(target, base)) return match;
+			const to = relative(base, target) || WORKING_DIRECTORY_PHRASE;
+			if (to !== to.trim() || /[\p{Cc}\p{Cf}]/u.test(to)) return match;
 			rewrites.push({ from: token, to });
 			return `${prefix}${to}${trailing}${to === WORKING_DIRECTORY_PHRASE ? "" : slash}`;
 		},
@@ -822,8 +666,7 @@ function inferredPathScope(req: DispatchRequest, cwd: string): DispatchPathScope
 	for (const candidate of taskScope.paths) addProvenance(workingEntries, candidate.path, candidate.evidence);
 	recordParentTokens(taskScope.parentTokens);
 	if (req.briefing !== undefined) {
-		const briefingText = offloadedBriefingSource(req.briefing) ?? req.briefing;
-		const briefingScope = strictInferredPaths(briefingText, "briefing", cwd);
+		const briefingScope = strictInferredPaths(req.briefing, "briefing", cwd);
 		for (const candidate of briefingScope.paths) addProvenance(workingEntries, candidate.path, candidate.evidence);
 		recordParentTokens(briefingScope.parentTokens);
 	}

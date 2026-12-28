@@ -1,24 +1,51 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { realpathSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { normalizePathBoundaryEntry, PATH_BOUNDARY_MAX_ENTRIES } from "../../core/path-boundary.js";
+import { PATH_BOUNDARY_MAX_ENTRIES } from "../../core/path-boundary.js";
 import { canonicalizeExistingPath, canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { repositoryIdentity, repositoryRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
-import { normalizeIntentExpectedOutputs } from "./intent.js";
-import { classifyWorkspaceAbsolutePath, OUTSIDE_READ_FORMS, sensitivePathReason } from "./path-scope.js";
-
-export interface WorkspacePathRepair {
-	readonly field: "intent.read_roots" | "intent.write_roots" | "intent.relevant_paths" | "intent.expected_outputs";
-	readonly from: string;
-	/** Workspace-relative form, or null when a read root inside the workspace was dropped. */
-	readonly to: string | null;
-}
+import { HOME_SECRET_RELATIVE_PATHS } from "../../lib/secrets/secret-paths.js";
+import { OUTSIDE_READ_FORMS, protectedDispatchPath } from "./path-scope.js";
 
 const SYSTEM_TREES = ["/proc", "/sys", "/dev", "/run", "/etc"];
+/** Names of credential stores a directory tree may hold anywhere (`.ssh`, `.gnupg`, `.aws`, ...). */
+const CREDENTIAL_NAMES = new Set(HOME_SECRET_RELATIVE_PATHS.map((entry) => entry.split("/")[0] ?? entry));
+const CREDENTIAL_SCAN_DEPTH = 4;
+const CREDENTIAL_SCAN_ENTRIES = 20_000;
+
+/**
+ * Whether `root` holds a credential store within a few levels. A tree too large
+ * to scan counts as holding one, so the grant fails closed.
+ */
+function holdsCredentialStore(root: string): boolean {
+	let budget = CREDENTIAL_SCAN_ENTRIES;
+	const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+	for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+		let entries: Dirent[];
+		try {
+			entries = readdirSync(next.dir, { withFileTypes: true });
+		} catch {
+			return true;
+		}
+		budget -= entries.length;
+		if (budget < 0) return true;
+		for (const entry of entries) {
+			if (CREDENTIAL_NAMES.has(entry.name)) return true;
+			if (
+				entry.isDirectory() &&
+				next.depth + 1 < CREDENTIAL_SCAN_DEPTH &&
+				entry.name !== "node_modules" &&
+				entry.name !== ".git"
+			)
+				queue.push({ dir: path.join(next.dir, entry.name), depth: next.depth + 1 });
+		}
+	}
+	return false;
+}
 
 /** Why a granted read root would expose the host or the operator's secrets, or null when it is fine. */
 function sensitiveReadRoot(physical: string, workspace: string): string | null {
@@ -32,7 +59,9 @@ function sensitiveReadRoot(physical: string, workspace: string): string | null {
 	const home = canonicalizeExistingPath(process.env.HOME ?? homedir());
 	if (physical === home) return "names the home directory";
 	if (isSameOrDescendant(workspace, physical)) return "contains the workspace";
-	return sensitivePathReason(physical);
+	return (
+		protectedDispatchPath(physical) ?? (holdsCredentialStore(physical) ? "is or contains a credential store" : null)
+	);
 }
 
 function refuse(reason: string, message: string) {
@@ -54,139 +83,68 @@ function outsideDirectory(target: string, label: string, workspace: string): str
 	return sensitive === null ? physical : refuse("external_read_root_invalid", `${label} ${target} ${sensitive}.`);
 }
 
-const DECLARED_PATH_FIELDS = ["read_roots", "write_roots", "relevant_paths", "expected_outputs"] as const;
-
-/**
- * Verify that a relativized intent boundary survives intent normalization unchanged in meaning
- * and resolves back to the exact canonical target the caller requested. Rejects whitespace-padded
- * names like `" ."` (which trimming turns into unbounded `"."`) or `" other"` (which shifts to `"other"`).
- */
-function verifiedRepairedIntentPath(
-	canonicalCwd: string,
-	canonicalTarget: string,
-	candidate: string,
-	isExpectedOutput: boolean,
-): string | null {
-	try {
-		const entries = isExpectedOutput
-			? normalizeIntentExpectedOutputs([candidate])
-			: [normalizePathBoundaryEntry(candidate)];
-		const normalized = Array.isArray(entries) ? entries[0] : undefined;
-		return normalized !== undefined && canonicalizeRawPath(normalized, canonicalCwd) === canonicalTarget
-			? normalized
-			: null;
-	} catch {
-		return null;
-	}
-}
-
-/**
- * Only an in-workspace run may repair an absolute boundary. Genuine outside reads
- * still leave the typed intent for the existing per-root approval path.
- */
+/** Only external reads need approval. Other absolute paths must name the same target relative to cwd. */
 function grantedReadRoots(
 	raw: unknown,
 	cwd: string,
 	workspace: string,
-	external = false,
-):
-	| { ok: true; cwd: string; intent: unknown; extraReadRoots?: string[]; repairs?: WorkspacePathRepair[] }
-	| ReturnType<typeof refuse> {
+	repairs?: string[],
+): { ok: true; cwd: string; intent: unknown; extraReadRoots?: string[] } | ReturnType<typeof refuse> {
 	if (!isRecord(raw)) return { ok: true, cwd, intent: raw };
-	const repairs: WorkspacePathRepair[] = [];
-	const updated: Record<string, unknown> = { ...raw };
+	const intent = { ...raw };
 	const roots = new Set<string>();
 	for (const field of DECLARED_PATH_FIELDS) {
-		const list = raw[field];
-		if (!Array.isArray(list)) continue;
-		const label = `intent.${field}` as const;
-		const read = field === "read_roots";
-		if (list.length > PATH_BOUNDARY_MAX_ENTRIES)
-			return refuse("intent_path_over_cap", `${label} exceeds the ${PATH_BOUNDARY_MAX_ENTRIES}-entry cap`);
+		const entries = raw[field];
+		if (!Array.isArray(entries)) continue;
+		if (entries.length > PATH_BOUNDARY_MAX_ENTRIES)
+			return refuse("intent_path_over_cap", `intent.${field} exceeds the ${PATH_BOUNDARY_MAX_ENTRIES}-entry cap`);
 		const next: unknown[] = [];
-		for (const entry of list) {
+		for (const entry of entries) {
 			if (typeof entry !== "string" || !path.isAbsolute(entry.trim())) {
 				next.push(entry);
 				continue;
 			}
-			if (entry !== entry.trim() || Buffer.byteLength(entry, "utf8") > 512 || /[\\\p{Cc}\p{Cf}]/u.test(entry)) {
-				return refuse("intent_path_malformed", `${label} requires a POSIX path within the 512-byte cap.`);
-			}
-			if (!external) {
-				const classified = classifyWorkspaceAbsolutePath(entry, cwd, workspace);
-				if (classified.kind === "root" && field !== "expected_outputs") {
-					if (!read) next.push(".");
-					repairs.push({ field: label, from: entry, to: read ? null : "." });
-					continue;
-				}
-				if (classified.kind === "inside") {
-					const verified = verifiedRepairedIntentPath(
-						cwd,
-						classified.canonical,
-						classified.relative,
-						field === "expected_outputs",
-					);
-					if (verified === null) {
-						return refuse(
-							"intent_path_malformed",
-							`${label} entry ${entry} cannot be normalized without changing its target.`,
-						);
-					}
-					next.push(verified);
-					repairs.push({ field: label, from: entry, to: verified });
-					continue;
-				}
-				if (classified.kind === "sensitive") {
-					return refuse(
-						read ? "external_read_root_invalid" : "intent_path_protected",
-						`${label} entry ${entry} ${classified.reason}.`,
-					);
-				}
+			if (
+				entry !== entry.trim() ||
+				Buffer.byteLength(entry) > 512 ||
+				/[\\\p{Cc}\p{Cf}]/u.test(entry) ||
+				entry.split("/").includes("..")
+			)
+				return refuse("intent_path_malformed", `Invalid absolute intent.${field} path.`);
+			const target = canonicalizeRawPath(entry, cwd);
+			if (!target) return refuse("intent_path_malformed", `Cannot resolve intent.${field} path.`);
+			if (repairs && isSameOrDescendant(target, workspace)) {
+				const reason = protectedDispatchPath(target, workspace);
 				if (
-					read &&
-					(classified.kind === "outside" || classified.kind === "symlink-out") &&
-					classified.canonical !== null &&
-					isSameOrDescendant(classified.canonical, workspace)
-				) {
-					// A nested cwd cannot spell a sibling as a relative boundary. Dropping it must still respect repository ownership.
-					const target = classified.canonical;
-					const sensitive = sensitivePathReason(target, workspace);
-					if (sensitive) return refuse("external_read_root_invalid", `${label} entry ${entry} ${sensitive}.`);
-					const span = repositorySpanRefusal({ cwd, intent: { read_roots: [path.relative(cwd, target)] } });
+					reason ||
+					(target !== workspace &&
+						statSync(target, { throwIfNoEntry: false })?.isDirectory() &&
+						holdsCredentialStore(target))
+				)
+					return refuse("intent_path_protected", `intent.${field} ${entry} ${reason ?? "contains a credential store"}.`);
+				const local = path.relative(cwd, target).split(path.sep).join("/");
+				if (field === "read_roots") {
+					const span = repositorySpanRefusal({ cwd, intent: { read_roots: [local] } });
 					if (span) return span;
-					repairs.push({ field: label, from: entry, to: null });
+					repairs.push(`dropped workspace read root ${entry}`);
 					continue;
 				}
-				if (read && classified.kind === "symlink-out") {
-					return refuse(
-						"external_read_root_invalid",
-						`${label} entry ${entry} resolves outside the workspace through a symbolic link.`,
-					);
-				}
-				if (read && classified.kind === "parent-traversal") {
-					return refuse("intent_path_escapes_root", `${label} entry ${entry} must not contain '..' segments.`);
-				}
+				// A dot write root removes the boundary. Never manufacture it, even via a symlink.
+				if (!local || !isSameOrDescendant(target, cwd) || local !== local.trim() || /[\\\p{Cc}\p{Cf}]/u.test(local))
+					return refuse("intent_path_absolute", `intent.${field} must name a path below the task cwd.`);
+				next.push(local + (entry.endsWith("/") ? "/" : ""));
+				repairs.push(`${field}: ${entry} -> ${local}`);
+			} else if (field === "read_roots" && !isSameOrDescendant(entry, workspace)) {
+				const root = outsideDirectory(entry, "intent.read_roots entry", workspace);
+				if (typeof root !== "string") return root;
+				roots.add(root);
+			} else {
+				return refuse("intent_path_absolute", `intent.${field} must stay inside the workspace. ${OUTSIDE_READ_FORMS}`);
 			}
-			if (!read) {
-				next.push(entry);
-				continue;
-			}
-			const root = outsideDirectory(entry, `${label} entry`, external ? cwd : workspace);
-			if (typeof root !== "string") return root;
-			if (external && isSameOrDescendant(workspace, root))
-				return refuse("external_read_root_invalid", `${label} entry ${entry} contains the workspace.`);
-			roots.add(root);
 		}
-		updated[field] = next;
+		intent[field] = next;
 	}
-
-	return {
-		ok: true,
-		cwd,
-		intent: repairs.length || roots.size ? updated : raw,
-		...(roots.size > 0 ? { extraReadRoots: [...roots] } : {}),
-		...(repairs.length > 0 ? { repairs } : {}),
-	};
+	return { ok: true, cwd, intent, ...(roots.size ? { extraReadRoots: [...roots] } : {}) };
 }
 
 /** Only an explicit outside cwd moves a read-only Scout. A read root adds context without moving any worker. */
@@ -197,34 +155,21 @@ export function scoutReadWorkspace(input: {
 	cwd?: string;
 	intent: unknown;
 	worktree: boolean;
+	repairs?: string[];
 }):
-	| {
-			ok: true;
-			cwd: string;
-			intent: unknown;
-			externalReadRoot?: string;
-			extraReadRoots?: string[];
-			repairs?: WorkspacePathRepair[];
-	  }
+	| { ok: true; cwd: string; intent: unknown; externalReadRoot?: string; extraReadRoots?: string[] }
 	| { ok: false; reason: string; message: string } {
 	const raw = input.intent;
 	const requested = path.resolve(input.workspaceRoot, input.cwd ?? ".");
 	const workspace = canonicalizePath(input.workspaceRoot);
-	if (workspace === null) return refuse("intent_path_malformed", "Cannot resolve the session workspace.");
-	const canonicalRequested = canonicalizeRawPath(input.cwd ?? ".", workspace);
-	if (canonicalRequested === null) return refuse("intent_path_malformed", "Cannot resolve the task cwd.");
-	if (isSameOrDescendant(canonicalRequested, workspace)) {
-		const cwdSensitive = sensitivePathReason(canonicalRequested, workspace, false);
-		if (cwdSensitive !== null) {
-			return refuse("intent_path_protected", `cwd ${input.cwd ?? requested} ${cwdSensitive}.`);
-		}
-		return grantedReadRoots(raw, canonicalRequested, workspace);
+	const cwd = workspace && canonicalizeRawPath(input.cwd ?? ".", workspace);
+	if (!workspace || !cwd) return refuse("intent_path_malformed", "Cannot resolve dispatch workspace or cwd.");
+	if (isSameOrDescendant(cwd, workspace)) {
+		const reason = protectedDispatchPath(cwd, workspace);
+		if (reason) return refuse("intent_path_protected", `cwd ${cwd} ${reason}.`);
+		return grantedReadRoots(raw, cwd, workspace, input.repairs ?? []);
 	}
-	if (
-		!input.readOnlyScout ||
-		isSameOrDescendant(requested, path.resolve(input.workspaceRoot)) ||
-		isSameOrDescendant(requested, workspace)
-	)
+	if (!input.readOnlyScout || isSameOrDescendant(requested, path.resolve(input.workspaceRoot)))
 		return refuse(
 			"intent_path_absolute",
 			`${OUTSIDE_READ_FORMS} Write roots and outputs must remain repository-relative.`,
@@ -242,12 +187,13 @@ export function scoutReadWorkspace(input: {
 			"An external Scout cannot declare writes, outputs, verification, or a task worktree.",
 		);
 	}
-	const root = outsideDirectory(canonicalRequested, "A Scout's outside cwd", workspace);
+	const root = outsideDirectory(cwd, "A Scout's outside cwd", workspace);
 	if (typeof root !== "string") return root;
-	// Outside Scout cwd is outside the session workspace: never treat outside paths as workspace paths to repair/drop.
-	const granted = grantedReadRoots(raw, root, workspace, true);
+	const granted = grantedReadRoots(raw, root, root);
 	return granted.ok ? { ...granted, externalReadRoot: root } : granted;
 }
+
+const DECLARED_PATH_FIELDS = ["read_roots", "write_roots", "relevant_paths", "expected_outputs"] as const;
 
 /**
  * A task works in one repository: the one owning its cwd and every

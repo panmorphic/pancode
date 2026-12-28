@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-/** Model-argument parsing; every returned DispatchRequest has a concrete agent id. */
+/** Pure model-argument parsing; every returned DispatchRequest has a concrete agent id. */
 
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
@@ -23,34 +23,15 @@ import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/ha
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
-import {
-	offloadedBriefingSource,
-	relativizeWorkspaceAbsoluteTokens,
-	sensitivePathReason,
-} from "../domains/dispatch/path-scope.js";
+import { protectedDispatchPath } from "../domains/dispatch/path-scope.js";
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
-import {
-	repositorySpanRefusal,
-	scoutReadWorkspace,
-	type WorkspacePathRepair,
-} from "../domains/dispatch/scout-workspace.js";
+import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import type { DispatchCouncilSettings } from "./dispatch-types.js";
 import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
 
-interface DispatchRepairs {
-	paths: ReadonlyArray<WorkspacePathRepair>;
-	briefing?: { originalBytes: number; filePath: string; rewrites: Array<{ from: string; to: string }> };
-}
-
-/** Repair details belong to the caller's notice, never to the worker request. */
-const parsedRepairs = new WeakMap<DispatchRequest, DispatchRepairs>();
-
-export function takeDispatchRepairs(request: DispatchRequest): DispatchRepairs {
-	const repairs = parsedRepairs.get(request);
-	parsedRepairs.delete(request);
-	return repairs ?? { paths: [] };
-}
+/** Caller-only notices follow the parsed task through partial admission, not into the worker spec. */
+export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();
 
 /**
  * The agent a council seats when the caller names none. Council admission pins
@@ -234,14 +215,6 @@ interface DispatchArgumentParserOptions {
 	 * the merge gate enforces it even when the coordinator left it out.
 	 */
 	operatorNamedChecks?: (cwd: string | undefined) => ReadonlyArray<string>;
-	/**
-	 * Offload an oversized briefing (> DISPATCH_BRIEFING_MAX_BYTES) to a run-scoped
-	 * readable file under PanCode's state scratch directory and return the short reference text.
-	 */
-	offloadBriefing?: (
-		briefing: string,
-		bytes: number,
-	) => { ok: true; briefing: string; filePath: string } | { ok: false; message: string };
 }
 
 export interface DispatchRejectedTask {
@@ -397,13 +370,14 @@ function dispatchRequestFromArgs(
 			return { ok: false, message: error instanceof Error ? error.message : String(error) };
 		}
 	}
-	if (args.briefing !== undefined && typeof args.briefing !== "string") {
-		return { ok: false, message: "briefing must be a string" };
+	if ("briefing" in args && args.briefing !== undefined) {
+		if (typeof args.briefing !== "string") return { ok: false, message: "briefing must be a string" };
+		const briefing = args.briefing.trim();
+		if (Buffer.byteLength(briefing, "utf8") > DISPATCH_BRIEFING_MAX_BYTES) {
+			return { ok: false, message: `briefing must be ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes or fewer` };
+		}
+		if (briefing.length > 0) request.briefing = briefing;
 	}
-	const briefing = args.briefing?.trim();
-	if (offloadedBriefingSource(briefing) !== undefined)
-		return { ok: false, message: "briefing must not reuse another run's offload" };
-	const briefingBytes = Buffer.byteLength(briefing ?? "", "utf8");
 	const routeArg = parseDispatchRouteArg(args.route);
 	if (!routeArg.ok) return routeArg;
 	if (routeArg.value !== undefined) request.route = routeArg.value;
@@ -476,15 +450,16 @@ function dispatchRequestFromArgs(
 		return { ok: false, message: "gate_and_intent_verification_conflict: gate cannot combine with intent.verification" };
 	}
 	const noWrites = forbidsFileWrites(task);
-	if (noWrites && (declaresWrites(args) || request.worktree === true || request.storeTags !== undefined)) {
+	if (noWrites && (declaresWrites(args) || request.worktree || request.storeTags)) {
 		return {
 			ok: false,
-			reason: "task_forbids_writes",
-			message: `task_forbids_writes: the task forbids writing any file, but this call declares writes for ${agentId}. Drop write_roots, expected_outputs, and worktree or dispatch a read-only agent (scout, oracle, researcher).`,
+			message: "task_forbids_writes: the task forbids writing any file but declares writes. Dispatch a read-only agent.",
 		};
 	}
+	const repairs: string[] = [];
 	const workspace = scoutReadWorkspace({
 		agentId,
+		repairs,
 		workspaceRoot: options.workspaceRoot ?? process.cwd(),
 		readOnlyScout: options.isReadOnlyScout?.(agentId) === true,
 		...(cwd ? { cwd } : {}),
@@ -546,6 +521,15 @@ function dispatchRequestFromArgs(
 		const resolved = options.resolveIntent(rawIntent, cwd, workspace.externalReadRoot);
 		if (!resolved.ok) return resolved;
 		request.intent = resolved.intent;
+		// A repaired field must not admit an escaping relative path in a different field.
+		if (repairs.length) {
+			const { readRoots, writeRoots, relevantPaths, expectedOutputs } = resolved.intent;
+			for (const path of [...readRoots, ...writeRoots, ...relevantPaths, ...expectedOutputs]) {
+				const target = canonicalizeRawPath(path, cwd);
+				if (!target || !isSameOrDescendant(target, cwd) || protectedDispatchPath(target, cwd))
+					return { ok: false, message: `intent_path_protected: cannot repair a call containing '${path}'.` };
+			}
+		}
 		if (resolved.resolvedVerification.length > 0) request.resolvedVerification = resolved.resolvedVerification;
 	}
 	const resultSummary = resultSummaryArg(args, resultSummaryScope);
@@ -583,37 +567,8 @@ function dispatchRequestFromArgs(
 	) {
 		request.readOnly = true;
 	}
-	const repairs: DispatchRepairs = { paths: workspace.repairs ?? [] };
-	const oversized = briefingBytes > DISPATCH_BRIEFING_MAX_BYTES;
-	// A repair to one field must not admit an unsafe relative boundary in another.
-	if ((repairs.paths.length > 0 || oversized) && request.intent && !workspace.externalReadRoot) {
-		const root = canonicalizeRawPath(options.workspaceRoot ?? process.cwd(), process.cwd());
-		const { writeRoots, expectedOutputs, readRoots, relevantPaths } = request.intent;
-		for (const path of new Set([...writeRoots, ...expectedOutputs, ...readRoots, ...relevantPaths])) {
-			const target = canonicalizeRawPath(path, cwd);
-			if (!root || !target || !isSameOrDescendant(target, cwd) || sensitivePathReason(target, root, false)) {
-				return {
-					ok: false,
-					message: `intent_path_protected: cannot repair a call with protected or escaping path '${path}'.`,
-				};
-			}
-		}
-	}
-	if (briefing && oversized) {
-		if (!options.offloadBriefing) {
-			return { ok: false, message: `briefing must be ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes or fewer` };
-		}
-		const source =
-			request.intent === undefined ? relativizeWorkspaceAbsoluteTokens(briefing, cwd) : { text: briefing, rewrites: [] };
-		const offloaded = options.offloadBriefing(source.text, briefingBytes);
-		if (!offloaded.ok) return offloaded;
-		request.briefing = offloaded.briefing;
-		repairs.briefing = { originalBytes: briefingBytes, filePath: offloaded.filePath, rewrites: source.rewrites };
-	} else if (briefing) {
-		request.briefing = briefing;
-	}
 	const finalized = withRunRole(request, options.resolveFacts);
-	if (repairs.paths.length || repairs.briefing) parsedRepairs.set(finalized, repairs);
+	if (repairs.length) dispatchPathRepairs.set(finalized, repairs);
 	return { ok: true, request: finalized };
 }
 
@@ -771,11 +726,11 @@ function withinSharedIntent(
 	if (!sharedWorkspace.ok) return sharedWorkspace;
 	const ceiling = options.resolveIntent(sharedWorkspace.intent, request.cwd, request.externalReadRoot);
 	if (!ceiling.ok) return ceiling;
-	// A workspace root normalizes to an empty (unbounded) list, leaving no entry for the per-path check below.
+	// An unbounded member has no entries for the per-path ceiling check to compare.
 	if (
-		ceiling.intent.writeRoots.length > 0 &&
+		ceiling.intent.writeRoots.length &&
 		request.intent?.writeRoots.length === 0 &&
-		(memberWriteRoots.length > 0 || request.worktree || request.storeTags || request.intent.verification.length > 0)
+		(memberWriteRoots.length || request.worktree || request.storeTags || request.intent.verification.length)
 	) {
 		return { ok: false, message: "intent_scope_widening: the whole workspace exceeds the enclosing write_roots." };
 	}
