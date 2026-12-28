@@ -4,12 +4,11 @@
 import type { CallFactProducer } from "../../core/call-fact.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
-import type { DoubtReviewer } from "../../core/turn-end.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { ClassifierCall } from "../../domains/safety/index.js";
 import type { SchedulingContract } from "../../domains/scheduling/contract.js";
-import type { HostInsertSource, SessionEntry } from "../../domains/session/entries.js";
+import type { HostInsertSource } from "../../domains/session/entries.js";
 import type { RetrySettings } from "../../domains/session/retry.js";
 import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import type { TelemetrySessionLease, TelemetrySessionOrigin } from "../../domains/telemetry/session-journals.js";
@@ -73,8 +72,6 @@ export interface TurnRuntimeDeps {
 	headless?: boolean | undefined;
 	/** The outputs the session's operator prompts named that do not exist now (M-4); finish(done) is refused once over them. */
 	missingOutputs?: (() => string[]) | undefined;
-	readSessionEntries?: (() => ReadonlyArray<SessionEntry>) | undefined;
-	reviewSelfWrittenChecks?: DoubtReviewer | undefined;
 	createAgent: typeof createEngineAgent;
 	/** Every main-turn request as sent, for the hosted cache keepalive (#423). */
 	noteMainRequest?: (

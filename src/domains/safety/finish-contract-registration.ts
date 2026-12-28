@@ -45,7 +45,6 @@ import {
 } from "./finish-contract.js";
 import { DEFAULT_RECENT_ENTRY_LIMIT, recentEntries } from "./finish-entries.js";
 import { mutationPathsForTool } from "./finish-mutations.js";
-import { createRunGitHelpers } from "./observed-checks.js";
 import type { Rigor } from "./rigor.js";
 
 export const FINISH_CONTRACT_REGISTRATION_ID = "assessor.finish-contract";
@@ -170,7 +169,6 @@ export function createFinishContractRegistration(
 			else if (seen.abs !== abs) seen.ambiguous = true;
 		}
 	};
-	const runGitHelpers = createRunGitHelpers();
 	const unchangedPaths = (): Set<string> =>
 		new Set(
 			[...before.entries()]
@@ -234,7 +232,6 @@ export function createFinishContractRegistration(
 			const contractInput: FinishContractInput = {
 				sessionEntries: entries,
 				workspaceRoot: process.cwd(),
-				readGitHelpers: () => options.readRunGitHelpers?.(process.cwd()) ?? runGitHelpers(entries, process.cwd()),
 				sessionVerifiers: options.readSessionVerifiers?.() ?? [],
 				unchangedPaths: unchangedPaths(),
 				rigor,

@@ -101,7 +101,7 @@
 			"name": "extension-authoring",
 			"source": "./hub/packs/skills/meta/extension-authoring",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
-			"version": "0.1.17",
+			"version": "0.1.18",
 			"category": "developer-tools",
 			"license": "LicenseRef-Panmorphic-1.0"
 		},
@@ -305,7 +305,7 @@
 			"name": "team-lead",
 			"source": "./hub/packs/skills/workflow/team-lead",
 			"description": "Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review.",
-			"version": "0.1.4",
+			"version": "0.1.5",
 			"category": "planning-and-teamwork",
 			"license": "LicenseRef-Panmorphic-1.0"
 		},

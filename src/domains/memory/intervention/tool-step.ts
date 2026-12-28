@@ -23,15 +23,6 @@ export interface PendingToolStep {
 	callDescription: string;
 }
 
-/** Action classes whose successful call can change what a rerun of a failed check sees. */
-export const WORKSPACE_CHANGING_CLASSES: ReadonlySet<string> = new Set([
-	"write",
-	"system_modify",
-	"git_destructive",
-	"destructive",
-	"dispatch",
-]);
-
 export function prepareToolStep(input: MiddlewareHookInput): PendingToolStep | null {
 	const toolName = input.toolName?.trim();
 	if (!toolName) return null;

@@ -1470,6 +1470,7 @@ describe("stale-file edit guard", () => {
 				toolCallId: id,
 				toolName: name,
 				result: { content: [{ type: "text", text: "body" }], details },
+				fact: { v: 1, delivery: "ran", outcome: isError ? "failed" : "passed", revision: 0, changes: { kind: "none" } },
 				isError,
 			}),
 		];

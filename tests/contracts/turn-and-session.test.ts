@@ -72,6 +72,7 @@ import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import { sessionStartFacts } from "../../src/domains/prompts/extension.js";
 import { ContextOverflowError } from "../../src/domains/providers/errors.js";
 import type { ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import {
 	createRunEffectsRecorder,
 	recordToolExecutionEffects,
@@ -748,9 +749,18 @@ describe("turn-outcome-settlement", () => {
 			});
 			workerEvent(usageMsg(newCallId(), false));
 			workerEvent(usageMsg(answeredCarried, true));
+			const producer = createCallFactProducer({ cwd: scratch.dir });
 			const workerCall = (toolCallId: string, toolName: string, args: Record<string, unknown>) => {
+				const token = producer.start(toolName, args);
 				workerEvent({ type: "tool_execution_start", toolCallId, toolName, args });
-				workerEvent({ type: "tool_execution_end", toolCallId, toolName, isError: false, result: { content: [] } });
+				const fact = producer.settle(token, {
+					toolCallId,
+					tool: toolName,
+					args,
+					verdictOutcome: "ok",
+					result: { kind: "ok" },
+				});
+				workerEvent({ type: "tool_execution_end", toolCallId, toolName, isError: false, result: { content: [] }, fact });
 			};
 			workerCall("w-out", "write", { path: join(dirname(scratch.dir), "x4-worker-outside.txt"), content: "x" });
 			workerCall("w-edit", "edit", { path: join(scratch.dir, "alpha", "notes.md"), oldText: "notes", newText: "n" });
@@ -2650,6 +2660,7 @@ describe("session-integrity", () => {
 				payload: {
 					toolName: "read",
 					toolCallId: call,
+					fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 					result: {
 						content: [{ type: "text", text: "body".repeat(1000) }],
 						details: ref === null ? {} : { recall: { ref } },

@@ -13,29 +13,25 @@ export const CODE_NAV_DEFAULT_RELATED_LIMIT = 40;
 export const codeNavToolSurface: ToolSurface = {
 	name: ToolNames.CodeNav,
 	description:
-		"Navigate a codemap: symbol (definitions), path, entries (entry candidates), outline (symbols), deps (imports), dependents (importers). related=true on symbol or an exact-path outline bundles definitions, owning file, imports, importers and test importers; use it before a change. project: orientation, Git, operator tasks (recorded status is not verification). wiki: pages, or a query's summary and path. PanCode product docs: pancode_docs.",
+		"Codemap lookup: symbol (defs), path, entries, outline (file symbols), deps (imports), dependents (importers), project (Git + tasks; recorded status is not verification), wiki (pages/summary). Follow with read; fall back to grep if the index misses.",
 	parameters: Type.Object({
 		source: Type.Optional(
 			StringEnum(["workspace", "pancode"], {
-				description: "Code map source (default workspace).",
+				description: "Codemap (default workspace).",
 				default: "workspace",
 			}),
 		),
-		mode: StringEnum(["symbol", "path", "entries", "outline", "deps", "dependents", "wiki", "project"], {
-			description: "Lookup mode.",
-		}),
-		query: Type.Optional(
-			Type.String({ description: "Symbol name, indexed path/pattern/substring, or wiki page id/title." }),
-		),
+		mode: StringEnum(["symbol", "path", "entries", "outline", "deps", "dependents", "wiki", "project"]),
+		query: Type.Optional(Type.String({ description: "Symbol, path/glob, or wiki page." })),
 		limit: Type.Optional(
 			Type.Number({
-				description: `Max results (default ${CODE_NAV_DEFAULT_LIMIT}, entries ${CODE_NAV_DEFAULT_ENTRY_LIMIT}, related ${CODE_NAV_DEFAULT_RELATED_LIMIT} per bundle, max ${CODE_NAV_MAX_LIMIT}).`,
+				description: `Max results (default ${CODE_NAV_DEFAULT_LIMIT}, max ${CODE_NAV_MAX_LIMIT}).`,
 			}),
 		),
 		related: Type.Optional(
 			Type.Boolean({
 				description:
-					"symbol/outline only (others refuse): adds the owning file's import neighborhood. Importers are import edges, not call sites or test coverage.",
+					"symbol/outline only (others refuse): adds import neighborhood (import edges, not call sites or coverage).",
 			}),
 		),
 	}),

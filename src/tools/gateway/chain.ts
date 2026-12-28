@@ -439,7 +439,8 @@ export async function runGatewayChain(
 			steps: rows.map(({ id, capability, kind, truncated }) => ({ id, capability, kind, truncated })),
 			pending,
 			chainResults: [...results].flatMap(([id, result]): Array<Record<string, unknown>> => {
-				const step = steps.find((candidate) => candidate.id === id);
+				const stepIndex = steps.findIndex((candidate) => candidate.id === id);
+				const step = stepIndex >= 0 ? steps[stepIndex] : undefined;
 				if (!step) return [];
 				const bindingError = bindingErrors.get(step.id);
 				if (bindingError !== undefined) {
@@ -450,6 +451,7 @@ export async function runGatewayChain(
 					return [
 						{
 							id: step.id,
+							stepIndex,
 							capability: step.capability,
 							isError: true,
 							bindingError,
@@ -467,6 +469,7 @@ export async function runGatewayChain(
 				return [
 					{
 						id: step.id,
+						stepIndex,
 						capability: step.capability,
 						args,
 						isError: result.kind === "error",

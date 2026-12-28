@@ -380,12 +380,8 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			// FX-40: the handed-over message starts its sender's turn, so a continuation or job run it lands in is attended
 			// from here when the operator sent it; a peer's message keeps its own origin.
 			const template = state.currentTurnOrigin?.template;
-			const isMailedTask =
-				!operatorAuthored &&
-				origin?.startsWith("mail from ") === true &&
-				/^\[PanCode mail [0-9a-f-]{36}\] task from /u.test(text);
 			state.currentTurnOrigin = {
-				origin: origin === undefined || operatorAuthored ? "operator" : isMailedTask ? "job" : "peer",
+				origin: origin === undefined || operatorAuthored ? "operator" : "peer",
 				...(template !== undefined ? { template } : {}),
 			};
 			state.finishOutputRefused = false;

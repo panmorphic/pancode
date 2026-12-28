@@ -3,6 +3,7 @@
 
 import path from "node:path";
 import {
+	type CallFact,
 	type CallFactStartToken,
 	delegatedCallFactOf,
 	markPreExecutionSettlement,
@@ -18,7 +19,7 @@ import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
 import { workerOwnSecretRoots } from "../../core/sandbox/worker-process.js";
-import { type ToolName, ToolNames } from "../../core/tool-names.js";
+import { isBuiltinToolName, type ToolName, ToolNames } from "../../core/tool-names.js";
 import { followNamedLinks } from "../../core/unread-links.js";
 import type { MiddlewareEffect, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
@@ -36,9 +37,19 @@ import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judg
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { type ApprovalNoteInput, approvalGiver, approvalNote, withApprovalNote } from "../approval-note.js";
-import { carryBackgroundShellRecords, collectedShellRecord } from "../background-work.js";
+import {
+	carryBackgroundShellRecords,
+	collectedShellRecord,
+	killedShellRecord,
+	runningShellRecord,
+} from "../background-work.js";
 import { type Edit, projectEditedFileContent } from "../edit-diff.js";
-import { mixedMediaObservationCeiling, settleObservationCharge, shrinkPendingObservationHold } from "../observation.js";
+import {
+	mixedMediaObservationCeiling,
+	OBSERVATION_BUDGET_NOT_EXECUTED,
+	settleObservationCharge,
+	shrinkPendingObservationHold,
+} from "../observation.js";
 import { resolveToCwd, runScriptCwd } from "../path-utils.js";
 import type { ToolResultDigest } from "../result-disposition.js";
 import {
@@ -243,6 +254,41 @@ function invalidProjectMcpWriteVerdict(
 	});
 }
 
+export function settleBodyFact(
+	tool: ToolName,
+	factStart: CallFactStartToken | undefined,
+	fallbackArgs: Record<string, unknown> | undefined,
+	result: ToolResult,
+	options: Partial<ToolInvokeOptions> | undefined,
+	mixedMediaWithheld: boolean,
+): CallFact | undefined {
+	const producer = options?.callFacts;
+	if (producer === undefined) return undefined;
+	const collected = collectedShellRecord(result);
+	const running = runningShellRecord(result);
+	const killed = killedShellRecord(result);
+	const preExecution = preExecutionSettlementOf(result);
+	const omittedImages = omittedImagesOf(result);
+	const builtin = isBuiltinToolName(tool);
+	return producer.settle(factStart, {
+		...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
+		tool,
+		args: factStart?.args ?? fallbackArgs,
+		verdictOutcome: result.kind === "error" ? "error" : "ok",
+		result: builtin ? result : { kind: result.kind },
+		...(builtin && result.kind === "ok" && result.details?.notExecuted === OBSERVATION_BUDGET_NOT_EXECUTED
+			? { notExecuted: OBSERVATION_BUDGET_NOT_EXECUTED }
+			: {}),
+		...(options?.supportsImages !== undefined ? { supportsImages: options.supportsImages } : {}),
+		...(running ? { runningShell: running } : {}),
+		...(collected ? { collectedShell: { ...collected.shell, storedResult: collected.storedResult } } : {}),
+		...(killed ? { killedShells: killed.map((e) => ({ ...e.shell, id: e.id, storedResult: e.result })) } : {}),
+		...(omittedImages ? { omittedImages } : {}),
+		...(mixedMediaWithheld ? { mixedMediaWithheld: true } : {}),
+		...(preExecution ? { preExecution } : {}),
+	});
+}
+
 /**
  * Running an admitted call: the tool body with its hooks, rewrite, snapshot and result shaping, the body-start
  * notice, the escape scope offer on ask_user, and the admit-park-or-run step every call goes through.
@@ -309,8 +355,9 @@ export function createRegistryRun(reg: RegistryScope) {
 		const afterEffects = (
 			result: ToolResult,
 			digest: ToolResultDigest,
+			fact?: CallFact,
 		): ReadonlyArray<MiddlewareEffect> | Promise<ReadonlyArray<MiddlewareEffect>> => {
-			const syncAfter = reg.runToolHook("after_tool", spec, call, decision, options, result, digest);
+			const syncAfter = reg.runToolHook("after_tool", spec, call, decision, options, result, digest, fact);
 			if (!deps.middleware?.hasAwaitedHook?.("after_tool", spec.name)) return syncAfter;
 			const awaited = reg.runAwaitedToolHook(
 				"after_tool",
@@ -435,6 +482,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			if (snapshot.note !== null) beforeEffects = [...beforeEffects, snapshot.note];
 			let bodyResult: ToolResult | undefined;
 			let factStart: CallFactStartToken | undefined;
+			let settledFact: CallFact | undefined;
 			const withStart = (verdict: RegistryVerdict): RegistryVerdict => {
 				if (factStart) callFactStarts.set(verdict, factStart);
 				return verdict;
@@ -548,7 +596,6 @@ export function createRegistryRun(reg: RegistryScope) {
 				const collectedShell = collectedShellRecord(result);
 				const mixedMedia = mixedMediaObservationCeiling(result);
 				const sourceTruncated = isSourceTruncatedResult(result);
-				const delegatedFact = delegatedCallFactOf(result);
 				const preExec = preExecutionSettlementOf(result);
 				const omittedBeforeShape = omittedImagesOf(result);
 				if (nestedBlocked !== null) execution = recordedExecution(nestedBlocked);
@@ -577,6 +624,10 @@ export function createRegistryRun(reg: RegistryScope) {
 				// exactly as it would label a result.
 				if (nestedBlocked !== null) return nestedBlocked;
 				const labeled = withFlowRestrictions(result, sourceRestrictions);
+				// Only shaping knows which images reached the model. Never grant early credit for those results.
+				settledFact = delegatedCallFactOf(result);
+				if (deps.middleware && !settledFact && !(result.kind === "ok" && result.images?.length))
+					settledFact = settleBodyFact(spec.name, factStart, call.args, result, options, mixedMedia?.withheld === true);
 				// Use one resolved sizing view for both digest and final shaping (#66).
 				const sizing = resolveResultSizing(spec, options, {
 					...(collectedShell !== undefined ? { collectedShell } : {}),
@@ -584,7 +635,11 @@ export function createRegistryRun(reg: RegistryScope) {
 					...(mixedMedia !== undefined ? { mixedMediaMaxBytes: mixedMedia.maxBytes } : {}),
 					...(sourceTruncated ? { sourceTruncated: true as const } : {}),
 				});
-				const after = afterEffects(labeled, toolResultDigestFor(spec, labeled, resultDisposition, options, sizing));
+				const after = afterEffects(
+					labeled,
+					toolResultDigestFor(spec, labeled, resultDisposition, options, sizing),
+					settledFact,
+				);
 				// Fit approval notes inside the byte bound for scoped results and record trusted sizing on the
 				// final returned object so gateway single-call delegation never loses WeakMap identity (#66).
 				const shapingSizing =
@@ -607,7 +662,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				const finalResult = sizing.strictFit ? recordResolvedResultSizing(noted, sizing) : noted;
 				// Carry trusted host fact records onto the final returned result object without touching serialized fields.
 				carryBackgroundShellRecords(result, finalResult);
-				if (delegatedFact !== undefined) recordDelegatedCallFact(finalResult, delegatedFact);
+				if (settledFact !== undefined) recordDelegatedCallFact(finalResult, settledFact);
 				if (preExec !== undefined) markPreExecutionSettlement(finalResult, preExec);
 				if (mixedMedia?.withheld === true) recordMixedMediaWithheld(finalResult);
 				const omittedImages = omittedImagesOf(shaped) ?? omittedBeforeShape;
@@ -630,8 +685,14 @@ export function createRegistryRun(reg: RegistryScope) {
 				const errorWithheld = withheld(ruleRestrictions, "error");
 				if (errorWithheld !== null) return withStart(errorWithheld);
 				const result: ToolResult = withFlowRestrictions({ kind: "error", message }, ruleRestrictions);
+				const errorFact =
+					settledFact ?? (factStart && settleBodyFact(spec.name, factStart, call.args, result, options, false));
 				const errorSizing = resolveResultSizing(spec, options);
-				const after = afterEffects(result, toolResultDigestFor(spec, result, resultDisposition, options, errorSizing));
+				const after = afterEffects(
+					result,
+					toolResultDigestFor(spec, result, resultDisposition, options, errorSizing),
+					errorFact,
+				);
 				const errorShapingSizing =
 					errorSizing.strictFit && approvalNoteInput !== undefined
 						? { ...errorSizing, approvalNote: approvalNote(approvalNoteInput) }
@@ -648,6 +709,7 @@ export function createRegistryRun(reg: RegistryScope) {
 						? withApprovalNote(shapedError, approvalNoteInput)
 						: shapedError;
 				const finalError = errorSizing.strictFit ? recordResolvedResultSizing(notedError, errorSizing) : notedError;
+				if (errorFact !== undefined) recordDelegatedCallFact(finalError, errorFact);
 				return withStart({
 					kind: "ok",
 					result: finalError,

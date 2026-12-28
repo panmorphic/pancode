@@ -182,59 +182,53 @@ interface AskUserToolDeps {
 const askUserParameters: TSchema = Type.Object({
 	action: Type.Optional(
 		StringEnum(["ask", "complete"], {
-			description: "ask presents a round of questions; complete records the decisions, once, before final prose.",
+			description: "ask presents questions; complete records interview decisions once before final prose.",
 		}),
 	),
 	mode: Type.Optional(
 		StringEnum(["round", "single_question"], {
-			description:
-				"round (default) accepts 1 to 4 tightly related interview questions; single_question accepts exactly one and can ask a standalone question after an interview has completed.",
+			description: "round (default, 1-4 questions) or single_question (1 standalone question, even post-interview).",
 		}),
 	),
 	questions: Type.Optional(
 		Type.Array(
 			Type.Object({
-				question: Type.String({ description: "Question for the operator." }),
-				header: Type.Optional(Type.String({ description: "Short header." })),
+				question: Type.String(),
+				header: Type.Optional(Type.String()),
 				options: Type.Optional(
 					Type.Array(
 						Type.Object({
-							label: Type.String({ description: "Choice label." }),
-							description: Type.Optional(Type.String({ description: "Short explanation." })),
+							label: Type.String(),
+							description: Type.Optional(Type.String()),
 						}),
-						{ description: "Suggested choices, recommended first. The UI adds an implicit Other choice." },
+						{ description: "2-4 outcomes, recommended first (UI adds Other)." },
 					),
 				),
-				multi_select: Type.Optional(Type.Boolean({ description: "Allow multiple selections." })),
+				multi_select: Type.Optional(Type.Boolean()),
 				operator_only: Type.Optional(
-					Type.Boolean({
-						description:
-							"Operator's own choice (research question, hypothesis, hazard check): asked alone, never answered for them.",
-					}),
+					Type.Boolean({ description: "Research/hypothesis/hazard choice: ask alone; never answer for them." }),
 				),
 			}),
 			{
-				description:
-					"For action=ask: an array of 1 to 4 objects, each requiring { question: string, header?: string, options?: [{ label, description? }] }; exactly 1, still in the array, when mode=single_question.",
+				description: "action=ask: always an array, even for single_question.",
 			},
 		),
 	),
-	max_rounds: Type.Optional(Type.Integer({ description: "Round limit for this turn (default 6, max 24)." })),
+	max_rounds: Type.Optional(Type.Integer({ description: "Turn round limit (default 6, max 24)." })),
 	decisions: Type.Optional(
 		Type.Array(
 			Type.Object({
-				key: Type.String({ description: "Stable snake_case key." }),
-				value: Type.String({ description: "Decision value." }),
-				label: Type.Optional(Type.String({ description: "Human-readable label." })),
+				key: Type.String({ description: "snake_case key." }),
+				value: Type.String(),
+				label: Type.Optional(Type.String()),
 			}),
-			{ description: `For action=complete: compact decisions, at most ${MAX_DECISIONS}.` },
+			{ description: `action=complete: up to ${MAX_DECISIONS} decisions.` },
 		),
 	),
-	summary: Type.Optional(Type.String({ description: "Short closeout summary for action=complete." })),
+	summary: Type.Optional(Type.String({ description: "action=complete summary." })),
 	exposure: Type.Optional(
 		StringEnum(["local", "outward"], {
-			description:
-				"local (default) stays inside the workspace; outward publishes or sends something the operator cannot take back (issue, PR, comment, push, release) and parks for the operator in default mode.",
+			description: "local (default) or outward for irreversible sends (publish/push/issue/PR/comment).",
 		}),
 	),
 });
@@ -1235,7 +1229,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): BuiltinToolSurfac
 	return {
 		name: ToolNames.AskUser,
 		description:
-			'Ask the operator what only they can answer: a decision the request leaves open, approval of a plan, a yes or no, or whether to go further. Facts a tool can check and answers already given are not questions; greetings, thanks, and questions you can answer get a plain reply. Give each question its context and 2-4 options, each described by what choosing it leads to, recommended first; offer only options this session can carry out, never one that grants project or MCP trust or needs the operator to run a slash command (an open ask_user card holds the prompt, so the operator cannot type /trust, /mcp trust, /reload or /settings until you end the turn; when the next step is an operator slash command, end your turn naming it instead); a yes or no becomes options such as "Yes, proceed", "Yes, but change ..." and "No, instead ...", and multi_select suits choices that combine. action=ask presents questions; action=complete closes an interview that asked questions, recording the operator\'s decisions, before final prose. If the operator cancels, the turn ends: a dismissal is never approval to proceed on a guess.',
+			"Ask about operator-only decisions, ambiguous or outside-workspace targets, plan approval or requested interviews; never checkable facts or settled questions. Do not reconfirm explicit, permitted, reversible work. When waiting for input, end with this call, not a prose question. Give context and executable options; never offer trust or a slash command (an open card blocks the prompt; end the turn naming the command instead). Cancellation ends the turn; never proceed on a guess.",
 		parameters: askUserParameters,
 		prepareArguments: prepareAskUserArguments,
 		async run(args, options): Promise<ToolResult> {

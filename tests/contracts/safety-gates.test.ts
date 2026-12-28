@@ -31,6 +31,7 @@ import {
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { type ClassifierCall, classify } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import {
 	extractCommandDeleteTargets,
 	extractCommandWriteTargets,
@@ -1347,10 +1348,18 @@ describe("safety gate boundary", () => {
 
 	it("retains literal Git path operands and actual redirects in observed run effects", () => {
 		const recorder = createRunEffectsRecorder(scratch);
-		recorder.start("quoted-git-paths", ToolNames.Bash, {
-			command: "git rm '|' kept.txt > output.log && git rm '>&' second.txt",
+		const producer = createCallFactProducer({ cwd: scratch });
+		const args = { command: "git rm '|' kept.txt > output.log && git rm '>&' second.txt" };
+		const token = producer.start(ToolNames.Bash, args);
+		recorder.start("quoted-git-paths", ToolNames.Bash, args);
+		const fact = producer.settle(token, {
+			toolCallId: "quoted-git-paths",
+			tool: ToolNames.Bash,
+			args,
+			verdictOutcome: "ok",
+			result: { kind: "ok" },
 		});
-		recorder.finish("quoted-git-paths", false);
+		recorder.finish("quoted-git-paths", false, undefined, fact);
 		const effects = recorder.snapshot();
 		deepStrictEqual(
 			[...effects.mutatedPaths].sort(),

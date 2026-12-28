@@ -91,15 +91,10 @@ export function profilePins(
 		const suffixes = profile.pinLastReadOfEdited;
 		for (const [path, observations] of index.byPath) {
 			if (!suffixes.some((suffix) => path.endsWith(suffix))) continue;
-			if (
-				!observations.some(
-					(observation) => (observation.op === "edit" || observation.op === "write") && !observation.isError,
-				)
-			)
-				continue;
+			if (!observations.some((observation) => observation.mutated)) continue;
 			for (let i = observations.length - 1; i >= 0; i -= 1) {
 				const observation = observations[i];
-				if (observation?.op === "read" && !observation.isError) {
+				if (observation?.op === "read" && observation.passed) {
 					pins.add(observation.ref.entry);
 					break;
 				}

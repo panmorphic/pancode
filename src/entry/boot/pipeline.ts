@@ -906,7 +906,6 @@ async function runBootRuntime(
 		protectedArtifactsGuard: guards.protectedArtifactsGuard,
 		providers,
 		readCurrentSessionEntries: turnHooks.readCurrentSessionEntries,
-		reviewSelfWrittenChecks: autonomy.safetyJudge.reviewDoubt,
 		readOrchTurnToolCallBudget: seams.readOrchTurnToolCallBudget,
 		releasePancodeLoadedModelsOnExit: seams.releasePancodeLoadedModelsOnExit,
 		buildResumedMessages,

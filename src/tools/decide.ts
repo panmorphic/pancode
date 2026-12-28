@@ -69,43 +69,35 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 	return {
 		name: ToolNames.Decide,
 		description:
-			"Record a design choice; when arguments are known, include decide and next authorized read/work in one gateway op=chain, " +
-			"with work's after naming the decide step id, without a separate decide-only response. " +
-			"Include rejected alternatives and rationale between viable options. Bookkeeping is not a reason to end a model response. " +
-			"Set the implementation step's after to the decide step id so it runs only after successful recording. " +
-			"The successful returned decision is authoritative; no extra confirmation call is needed. " +
-			"A decision grants no operator authorization and does not prove implementation or checks succeeded; observe their results before claiming completion. " +
-			"If recording fails, resolve the failure before implementing that choice. " +
-			"Verify implementation against the active choice before commit; decision trailers do not prove adherence. " +
-			"If policy changes, a call with the same key revises your earlier agent choice. " +
-			"An operator message or steer that states a new choice already decides it: pass operator_words quoting it and the same key to revise an operator choice, with no ask_user round; ask only when no operator message states it. " +
-			"Pass open=true when you took a choice the operator has not confirmed (refused with operator_words); only a later operator ruling on the same key ends open. " +
-			"Record the revision before commit.",
+			'Record a decision, e.g. {"key":"cache-key","value":"Full path","alternatives":["Basename"],"rationale":"Avoid collisions","open":true}. ' +
+			"When args are known, batch with the next authorized work in gateway op=chain (work's after=[decideId]). " +
+			"Success needs no confirmation and proves neither permission nor implementation. Revise before commit with the same key. " +
+			"Only an operator ruling closes an open choice. To revise the operator's choice, quote their ruling in operator_words; ask only if missing.",
 		parameters: Type.Object({
 			key: Type.String({
-				description: `Stable kebab-case name for the decision, e.g. "cache-key-shape" (at most ${DECIDE_CAPS.keyBytes} bytes).`,
+				description: `kebab-case id, e.g. "cache-key-shape" (<=${DECIDE_CAPS.keyBytes}B).`,
 			}),
-			value: Type.String({ description: `The option you chose (at most ${DECIDE_CAPS.valueBytes} bytes).` }),
+			value: Type.String({ description: `Chosen option (<=${DECIDE_CAPS.valueBytes}B).` }),
 			alternatives: Type.Array(Type.String(), {
-				description: `Options you considered and rejected, 1 to ${DECIDE_CAPS.alternatives} entries of at most ${DECIDE_CAPS.alternativeBytes} bytes each.`,
+				description: `1-${DECIDE_CAPS.alternatives} rejected options (<=${DECIDE_CAPS.alternativeBytes}B each).`,
 			}),
 			rationale: Type.String({
-				description: `Why the chosen option won over the alternatives (at most ${DECIDE_CAPS.rationaleBytes} bytes).`,
+				description: `Why value won (<=${DECIDE_CAPS.rationaleBytes}B).`,
 			}),
 			label: Type.Optional(
 				Type.String({
-					description: `Short human-readable title for the decision (at most ${DECIDE_CAPS.labelBytes} bytes).`,
+					description: `Short title (<=${DECIDE_CAPS.labelBytes}B).`,
 				}),
 			),
 			operator_words: Type.Optional(
 				Type.String({
-					description: `The operator's sentence stating this choice, copied verbatim from their message or steer in this session; records the decision as theirs (at most ${DECIDE_CAPS.operatorWordsBytes} bytes).`,
+					description: `Verbatim quote stating the choice from this session's operator message or steer (<=${DECIDE_CAPS.operatorWordsBytes}B).`,
 				}),
 			),
 			open: Type.Optional(
 				Type.Boolean({
 					description:
-						"Mark this choice open (taken without operator confirmation); refused with operator_words, and ended only by a later operator ruling on the same key.",
+						'Required for your own decisions: set true, even if told "you decide". Omit with operator_words (even false is refused).',
 				}),
 			),
 		}),

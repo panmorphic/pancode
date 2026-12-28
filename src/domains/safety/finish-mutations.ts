@@ -3,92 +3,61 @@
 import { relative, resolve } from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { effectiveToolCall } from "../../core/tool-surface.js";
 import {
 	extractCommandDeleteTargets,
 	extractCommandWriteTargets,
 	heredocDataWriteTargets,
 } from "./command-path-walks.js";
 import { isWithinWorkspace } from "./declared-checks.js";
-import type { MutationCandidate } from "./finish-contract.js";
-import {
-	asRecord,
-	capabilityEntries,
-	ranToNonzeroExitResultId,
-	stringFromFirst,
-	successfulToolResultId,
-	turnIdOf,
-} from "./finish-entries.js";
+import { type FileCall, runCheckFacts } from "./observed-checks.js";
 import { toolMutationPaths } from "./protected-artifacts.js";
 
 /**
- * Paths the turn actually mutated, drawn only from successful (non-error)
- * receipts inside the window:
+ * Paths the turn actually mutated, drawn only from settled CallFact receipts
+ * inside the window (and operator `!` bashExecution rows settled via the
+ * CallFact producer):
  *   - write / edit / artifact, via `toolMutationPaths`.
  *   - bash whose command carries a workspace write or delete target, via
  *     `extractCommandWriteTargets` / `extractCommandDeleteTargets`.
- * Read-only git and pure read/grep/find/ls/exec/web_fetch receipts contribute
- * nothing, so the contract can never fire on a retrieval or execution-only
- * turn. Grounded in the same mutation notion the action classifier records, so
- * the audit ledger and this gate stay consistent about what counts as a change.
+ * A row without a Fact counts as unknown, never as a mutation.
  */
 export function mutatingReceipts(
 	recent: ReadonlyArray<unknown>,
 	/** Where shell targets land: relative ones resolve against `cwd`, which defaults to the workspace root. */
 	place?: { workspaceRoot: string; cwd?: string },
 ): { paths: string[]; written: Set<string> } {
-	const mutationCalls = new Map<string, MutationCandidate>();
-	const paths: string[] = [];
-	const seen = new Set<string>();
+	return fileMutations(runCheckFacts(recent, place?.workspaceRoot ?? process.cwd(), []).fileCalls, place);
+}
+
+export function fileMutations(calls: readonly FileCall[], place?: { workspaceRoot: string; cwd?: string }) {
+	const paths = new Set<string>();
 	const written = new Set<string>();
 	const shellPaths = new Set<string>();
 	const toolPaths = new Set<string>();
-
-	for (const entry of capabilityEntries(recent)) {
-		// A user-run `!` bash execution is self-contained: it carries its own
-		// success signal, so any mutation targets count without a paired result.
-		const bashMutation = bashExecutionMutationPaths(entry);
-		if (bashMutation !== null) {
-			for (const path of bashMutation.paths) {
-				pushPath(paths, seen, path);
-				shellPaths.add(path);
-			}
-			for (const path of bashMutation.writes) written.add(path);
-			continue;
+	for (const { tool, args, fact } of calls) {
+		const shell = tool === ToolNames.Bash && typeof args?.command === "string" ? args.command : null;
+		// A heredoc written before a failing suite run is already on disk (SF-5).
+		const writes =
+			fact.outcome === "passed"
+				? shell === null
+					? toolMutationPaths(tool, args)
+					: extractCommandWriteTargets(shell)
+				: shell && fact.outcome === "failed"
+					? heredocDataWriteTargets(shell)
+					: [];
+		const deletes = shell && fact.outcome === "passed" ? extractCommandDeleteTargets(shell) : [];
+		for (const path of [...writes, ...deletes]) {
+			if (!path) continue;
+			paths.add(path);
+			(shell === null ? toolPaths : shellPaths).add(path);
 		}
-
-		const call = mutatingToolCall(entry);
-		if (call !== null) {
-			mutationCalls.set(call.toolCallId, call);
-			continue;
-		}
-
-		const resultId = successfulToolResultId(entry);
-		if (resultId !== null) {
-			const candidate = mutationCalls.get(resultId);
-			if (candidate !== undefined) {
-				for (const path of candidate.paths) {
-					pushPath(paths, seen, path);
-					(candidate.shell ? shellPaths : toolPaths).add(path);
-				}
-				for (const path of candidate.writes) written.add(path);
-			}
-			continue;
-		}
-		// A here-document written ahead of a failing suite run is still on disk (SF-5).
-		const failedId = ranToNonzeroExitResultId(entry);
-		const failed = failedId === null ? undefined : mutationCalls.get(failedId);
-		for (const path of failed?.settledWrites ?? []) {
-			pushPath(paths, seen, path);
-			shellPaths.add(path);
-			written.add(path);
-		}
+		for (const path of writes) written.add(path);
 	}
 
-	if (shellPaths.size === 0) return { paths, written };
+	if (shellPaths.size === 0) return { paths: [...paths], written };
 	const kept = workspaceShellTargets([...shellPaths], place);
 	const changes = (path: string): boolean => toolPaths.has(path) || !shellPaths.has(path) || kept.has(path);
-	return { paths: paths.filter(changes), written: new Set([...written].filter(changes)) };
+	return { paths: [...paths].filter(changes), written: new Set([...written].filter(changes)) };
 }
 
 /** A shell target with `~`, `$TMPDIR` and `$HOME` expanded, or null while it still names a variable or substitution. */
@@ -155,52 +124,4 @@ export function mutationPathsForTool(toolName: string, args: Record<string, unkn
 		return [...extractCommandWriteTargets(command), ...extractCommandDeleteTargets(command)];
 	}
 	return toolMutationPaths(toolName, args);
-}
-
-export function mutatingToolCall(entry: unknown): MutationCandidate | null {
-	const record = asRecord(entry);
-	if (record?.kind !== "message" || record.role !== "tool_call") return null;
-	const payload = asRecord(record.payload);
-	if (payload === null) return null;
-	const recordedTool = stringFromFirst(payload, ["name", "toolName", "tool"]);
-	if (recordedTool === null) return null;
-	// An artifact written through the gateway mutates the same path a direct
-	// artifact call would, so the call unwraps to the capability first.
-	const { toolName, args } = effectiveToolCall(
-		recordedTool,
-		asRecord(payload.args ?? payload.arguments ?? payload.input) ?? undefined,
-	);
-	const paths = mutationPathsForTool(toolName, args);
-	if (paths.length === 0) return null;
-	const toolCallId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]) ?? turnIdOf(entry);
-	if (toolCallId === null) return null;
-	const command = toolName === ToolNames.Bash && typeof args?.command === "string" ? args.command : null;
-	return {
-		toolCallId,
-		paths,
-		writes: command === null ? paths : extractCommandWriteTargets(command),
-		settledWrites: command === null ? [] : heredocDataWriteTargets(command),
-		shell: command !== null,
-	};
-}
-
-/**
- * Mutation targets of a settled `!` bash execution entry. Returns null when the
- * entry is not a successful bash execution so the caller falls through to the
- * tool_call/tool_result pairing path; returns `[]` for a successful command
- * with no write/delete target (a read-only `!` command is not a mutation).
- */
-export function bashExecutionMutationPaths(entry: unknown): { paths: string[]; writes: string[] } | null {
-	const record = asRecord(entry);
-	if (record?.kind !== "bashExecution") return null;
-	if (typeof record.command !== "string") return null;
-	if (record.cancelled === true || record.exitCode !== 0) return null;
-	const writes = extractCommandWriteTargets(record.command);
-	return { paths: [...writes, ...extractCommandDeleteTargets(record.command)], writes };
-}
-
-function pushPath(paths: string[], seen: Set<string>, path: string): void {
-	if (path.length === 0 || seen.has(path)) return;
-	seen.add(path);
-	paths.push(path);
 }

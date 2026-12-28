@@ -17,7 +17,6 @@ import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { type getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../../core/termination.js";
-import type { DoubtReviewer } from "../../core/turn-end.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import type { ContextContract } from "../../domains/context/contract.js";
@@ -146,7 +145,6 @@ interface BootChatInput {
 	protectedArtifactsGuard: ProtectedArtifactsRegistration;
 	providers: ProvidersContract;
 	readCurrentSessionEntries: () => ReadonlyArray<SessionEntry>;
-	reviewSelfWrittenChecks?: DoubtReviewer;
 	readOrchTurnToolCallBudget: typeof readOrchTurnToolCallBudget;
 	releasePancodeLoadedModelsOnExit: typeof releasePancodeLoadedModelsOnExit;
 	buildResumedMessages: ReturnType<typeof prepareBootReplay>;
@@ -283,7 +281,7 @@ export function prepareBootReplay(
  * Stage P12: the chat loop over everything wired before it, its settlement and shutdown, the resumed transcript
  * replay, and the run helpers the surfaces share (context init, run IO capture, the session extension host).
  */
-export function startBootChat({ cells, ...input }: BootChatInput) {
+export function startBootChat(input: BootChatInput) {
 	const {
 		acpInterviews,
 		acpMode,
@@ -346,6 +344,7 @@ export function startBootChat({ cells, ...input }: BootChatInput) {
 		turnOutcomeCollector,
 		visionSidecar,
 	} = input;
+	const { cells } = input;
 	let backgroundLifecycle: ReturnType<typeof wireBackgroundShellLifecycle> | undefined;
 	// No boundary from here to `lease.adopt`. The chat loop starts a connection probe
 	// and a prewarm timer whose notices, like the lease diagnostics taken below,
@@ -356,7 +355,6 @@ export function startBootChat({ cells, ...input }: BootChatInput) {
 		turnControl,
 		turnOutcomeCollector,
 		hostCompletionFacts: () => cells.declaredCompletionFacts,
-		...(input.reviewSelfWrittenChecks ? { reviewSelfWrittenChecks: input.reviewSelfWrittenChecks } : {}),
 		teamRoutes: input.teamRoutes,
 		...(dispatch ? { outcomeDispatch: dispatch } : {}),
 		jobOperations: jobHost.operations,
@@ -561,7 +559,7 @@ export function startBootChat({ cells, ...input }: BootChatInput) {
 		readEntries: readCurrentSessionEntries,
 	});
 	memoryGuardian.wake("ready");
-	const wikiRuntime = wireBootWikiRuntime({ ...input, cells }, chat);
+	const wikiRuntime = wireBootWikiRuntime(input, chat);
 
 	// Stop preparation and tool admission synchronously at the shutdown edge;
 	// settlement still owns terminal events and accepted session appends.

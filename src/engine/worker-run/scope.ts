@@ -11,7 +11,6 @@
  * computes once are getters over the run's own bindings.
  */
 
-import type { CallFact } from "../../core/call-fact.js";
 import type { trackCallFetch } from "../../core/call-failure.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { StructuredHelperResult } from "../../domains/agents/result-contract-types.js";
@@ -116,7 +115,6 @@ export interface WorkerRunScope {
 	readonly cachePreservingFork: WorkerContextParentPrefix | null;
 	readonly model: ReturnType<typeof prepareNativeWorker>["model"];
 	readonly runEffects: RunEffectsRecorder;
-	readonly settledFacts: readonly CallFact[];
 	readonly middlewareToolChoice: MiddlewareToolChoiceControl;
 	readonly terminalHandoffActive: (api: string) => boolean;
 	readonly workerResponseFormat: Record<string, unknown> | undefined;

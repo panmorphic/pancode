@@ -9,13 +9,10 @@
  */
 
 import { Type } from "typebox";
-import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { EXPLORATION_TOOL_NAMES } from "../../core/read-only-calls.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { formatDoubtReturnMessage, standingDoubtFacts, summarizeTurnCalls } from "../../core/turn-end.js";
-import { isRecord } from "../../core/type-guards.js";
-import { validateStructuredHelperResult } from "../../domains/agents/result-contract.js";
+import { validateResultContract, validateStructuredHelperResult } from "../../domains/agents/result-contract.js";
 import { nonBooleanBaselineReason } from "../../domains/agents/result-contract-builder-report.js";
 import { nodeResultContractFilesystem } from "../../domains/agents/result-contract-filesystem.js";
 import { gateCitationViolation } from "../../domains/agents/result-contract-gate.js";
@@ -69,8 +66,20 @@ export function createWorkerResult(scope: WorkerRunScope) {
 	const admittedToolNames = new Set<string>(activeWorkerTools);
 	const permittedToolsLabel = activeWorkerTools.length > 0 ? activeWorkerTools.join(", ") : "none";
 	let lockedSynthesisReprompts = 0;
+
+	let zeroToolRepairQueued = false;
+	/** A gate verdict that cited none of its evidence packet gets one repair naming the ids (M10); a second passes through. */
+	let citationRepairQueued = false;
+	// M-31: whether the last terminal handoff arrived while work tools were still open, captured before the handoff
+	// locks them, and whether a repair reopened the read tools so the run can gather the evidence its result lacked.
 	let handoffFromOpenWork = false;
 	const readToolsAdmitted = activeWorkerTools.filter((tool) => EXPLORATION_TOOL_NAMES.has(tool));
+	/**
+	 * A rejected result the run can still ground by reading: work tools were open when it arrived, the envelope admits
+	 * a read-class tool, and either nothing has executed yet or the refusal names missing evidence. Withdrawing the
+	 * tools there leaves the model nothing to answer with but an empty result (M-31). A mutation report keeps its own
+	 * revision path, and a refusal about the result's form after evidence exists keeps the final-only repair.
+	 */
 	const evidenceRepairFor = (reason: string, workOpen: boolean): boolean =>
 		workOpen &&
 		!mutationResult &&
@@ -79,6 +88,10 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		(scope.toolExecutionsStarted === 0 || resultContractEvidenceShortfall(reason));
 	const evidenceRepairInstruction = (reason: string, resubmit: string): string =>
 		`${reason} No evidence backs this result yet. First read the inputs the assignment names with the admitted read tools (${readToolsAdmitted.join(", ")}); only read-class calls run during this repair. Then ${resubmit}, citing only lines you read.`;
+	/**
+	 * An explorer report that arrives before any tool ran, while the run could still read, is refused here so the
+	 * read-first repair runs; past the repair cap the run fails as the dispatch obligation would have failed it (M-31).
+	 */
 	const unobservedReportReason = (): string | null =>
 		input.resultContract !== undefined &&
 		readToolsAdmitted.length > 0 &&
@@ -241,21 +254,13 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			: undefined;
 	};
 
-	const repairHelperResult = (reason: string, opts?: { keepOpen?: boolean; steer?: boolean }): void => {
+	const repairHelperResult = (reason: string): void => {
 		const workOpen = handoffFromOpenWork || (!phase.toolsLocked && !phase.resultForced);
 		handoffFromOpenWork = false;
-		if (
-			!input.resultContract ||
-			scope.acceptedHelperResult !== null ||
-			phase.sealedBy !== null ||
-			phase.lastRound !== null
-		)
-			return;
-		const readFirst = !opts?.keepOpen && evidenceRepairFor(reason, workOpen);
-		if (!opts?.keepOpen) {
-			phase.forceResult("result");
-			phase.lockTools("result");
-		}
+		if (!input.resultContract || scope.acceptedHelperResult !== null || phase.sealedBy !== null) return;
+		if (phase.lastRound !== null) return;
+		phase.forceResult("result");
+		phase.lockTools("result");
 		if (scope.resultContractRepairsStarted >= RESULT_CONTRACT_REPAIR_LIMIT) {
 			phase.sealOver(`result contract failed after ${RESULT_CONTRACT_REPAIR_LIMIT} bounded repair rounds: ${reason}`);
 			emit({
@@ -264,14 +269,18 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			});
 			return;
 		}
+		// #425: rejected sibling handoffs share one repair request; queuing it is not running it.
 		if (scope.resultContractRepairsQueued > scope.resultContractRepairsStarted) return;
 		scope.resultContractRepairsQueued += 1;
+		// M-31: a result rejected for missing evidence, or before anything ran, is repaired by reading. The round keeps
+		// the work phase's declarations and request shape, so the cached prefix survives; admission narrows it to reads.
+		const readFirst = evidenceRepairFor(reason, workOpen);
 		if (readFirst) {
 			scope.evidenceRepairActive = true;
 			phase.releaseResult();
 			phase.unlockTools();
 		}
-		const toolsAvailable = !phase.toolsLocked;
+		const revisionToolsAvailable = !phase.toolsLocked;
 		const instruction = readFirst
 			? evidenceRepairInstruction(
 					reason,
@@ -279,36 +288,39 @@ export function createWorkerResult(scope: WorkerRunScope) {
 						? `submit the result again with ${INTERNAL_HELPER_RESULT_TOOL}`
 						: "emit the required JSON result again",
 				)
-			: scope.helperForcedChoiceAvailable && !toolsAvailable
+			: scope.helperForcedChoiceAvailable && !revisionToolsAvailable
 				? `${reason} Work tools remain disabled. Repair the result by calling ${INTERNAL_HELPER_RESULT_TOOL} exactly once, alone, with the complete result object. Do not emit prose.`
 				: reason;
-		const anchors = observedReadAnchors(contractCwd, scope.observedReadRanges);
 		const repairInput = {
 			contract: input.resultContract,
 			reason: instruction,
 			attempt: scope.resultContractRepairsQueued,
-			anchors,
-			toolsAvailable,
+			anchors: observedReadAnchors(contractCwd, scope.observedReadRanges),
+			toolsAvailable: revisionToolsAvailable,
 		};
-		const msgs =
-			(!toolsAvailable && opts?.keepOpen === false) || model.api === "copilot-sdk"
+		// Copilot SDK sessions reject a synthetic assistant tool call in fresh history (pool.ts),
+		// so deliver repairs as a user message there while keeping the paired exchange on native routes.
+		const repairMessages =
+			model.api === "copilot-sdk"
 				? [resultContractRepairUserMessage(repairInput)]
 				: resultContractRepairMessages(repairInput, { provider: model.provider, api: model.api, model: model.id });
-		for (const msg of msgs) {
-			const out =
-				scope.helperForcedChoiceAvailable && !mutationResult && !toolsAvailable && msg.role === "toolResult"
+		for (const message of repairMessages) {
+			const repairMessage =
+				scope.helperForcedChoiceAvailable && !mutationResult && !revisionToolsAvailable && message.role === "toolResult"
 					? {
-							...msg,
+							...message,
 							content: [
 								{
 									type: "text" as const,
-									text: `${instruction}\nRequired arguments schema: ${JSON.stringify(helperSchema)}\nObserved read ranges: ${anchors.join(", ") || "none"}`,
+									text: `${instruction}\nRequired arguments schema: ${JSON.stringify(helperSchema)}\nObserved read ranges: ${observedReadAnchors(contractCwd, scope.observedReadRanges).join(", ") || "none"}`,
 								},
 							],
 						}
-					: msg;
-			if (readFirst && opts?.steer !== false) scope.agent.steer(out as unknown as AgentMessage);
-			else scope.agent.followUp(out as unknown as AgentMessage);
+					: message;
+			// A reopened round continues on the rejected handoff's tool result, so its instruction rides the steering
+			// queue, which lands before that request; a follow-up would wait for the run to stop (M-31).
+			if (readFirst) scope.agent.steer(repairMessage as unknown as AgentMessage);
+			else scope.agent.followUp(repairMessage as unknown as AgentMessage);
 		}
 	};
 
@@ -329,6 +341,17 @@ export function createWorkerResult(scope: WorkerRunScope) {
 	};
 
 	const onMessageEnd = (event: AgentEvent): void => {
+		// Synthesis-locked run: the round ships no tool surface, so a model that
+		// calls a tool anyway lands its chat template's tool-call syntax in the
+		// reply as plain text. Sanitize the finished message in place before it
+		// hits stdout; pi stores this same object in agent state, so the NDJSON
+		// event, the dispatch consumer's answer reconstruction, and any later
+		// provider round all see the same text.
+		// A markup-only locked reply re-prompted this round; the result-contract
+		// check below stands aside so the round costs the one re-prompt, not one
+		// of the contract's bounded repair slots (on a local model both were queued for
+		// the same message and the run then ran out of repairs on a later
+		// grounding violation).
 		let repromptedThisMessage = false;
 		if (
 			phase.sealedBy === null &&
@@ -338,6 +361,12 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			event.type === "message_end"
 		) {
 			const stripped = sanitizeLockedSynthesisMessage(event.message);
+			// A model that calls a tool anyway hands its markup back as text and
+			// the sanitizer leaves only the fallback notice: the training habit
+			// survives the strip (Qwen3.8 did it in 1 of 5 stripped runs). One
+			// re-prompt, delivered as a tool exchange like the result-contract
+			// repair, asks for the required result format; a second markup-only reply
+			// keeps the notice.
 			if (stripped && lockedSynthesisReprompts < 1 && isLockedSynthesisFallbackOnly(event.message)) {
 				lockedSynthesisReprompts += 1;
 				repromptedThisMessage = true;
@@ -354,6 +383,13 @@ export function createWorkerResult(scope: WorkerRunScope) {
 				}
 			}
 		}
+		// Bounded terminal-contract repair, on whichever message ends the run.
+		// A worker that finishes inside its budget never trips the synthesis
+		// lock, so gating this on the lock would skip repair on exactly the
+		// well-behaved runs it exists to save. The orchestrator validates the
+		// same contract against the sealed receipt; this is the only point at
+		// which the model can still act on the validator's reason.
+		// The report after the refusal limit gets no repair round; dispatch judges it as it stands.
 		const contract = phase.lastRound === null ? input.resultContract : undefined;
 		if (
 			helperSchema !== null &&
@@ -363,20 +399,25 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			event.type === "message_end" &&
 			isTerminalAssistantMessage(event.message)
 		) {
-			const text = assistantMessageText(event.message) ?? "";
-			const parsed = scope.helperToolAvailable
-				? (() => {
-						try {
-							return { ok: true as const, value: JSON.parse(text) };
-						} catch {
-							return { ok: false as const };
-						}
-					})()
-				: parseJsonObjectPayload(text);
-			const reason = parsed.ok
-				? acceptHelperResult(parsed.value)
-				: "The internal result must be a JSON object conforming to the declared contract.";
-			if (parsed.ok && reason !== null) reportRejectedHelperResult(parsed.value, reason);
+			const text = assistantMessageText(event.message);
+			let submitted: unknown;
+			let reason: string | null;
+			let refused = false;
+			try {
+				submitted = JSON.parse(text ?? "");
+				reason = acceptHelperResult(submitted);
+				refused = reason !== null;
+			} catch {
+				const parsed = !scope.helperToolAvailable ? parseJsonObjectPayload(text ?? "") : null;
+				if (parsed?.ok) {
+					submitted = parsed.value;
+					reason = acceptHelperResult(submitted);
+					refused = reason !== null;
+				} else {
+					reason = "The internal result must be a JSON object conforming to the declared contract.";
+				}
+			}
+			if (refused && reason !== null) reportRejectedHelperResult(submitted, reason);
 			if (reason !== null) repairHelperResult(reason);
 		}
 		if (
@@ -387,74 +428,118 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			event.type === "message_end" &&
 			isTerminalAssistantMessage(event.message)
 		) {
-			const canReturn =
-				scope.resultContractRepairsStarted < RESULT_CONTRACT_REPAIR_LIMIT &&
-				scope.resultContractRepairsQueued < RESULT_CONTRACT_REPAIR_LIMIT;
-			const repeatNoWork = !canReturn && scope.toolExecutionsStarted === 0 && contract.kind === "mutation-report";
+			// A file-scoped coder sometimes ends its first reply with no tool call and a
+			// report that it has no edit tool or cannot find the file (p8/S1, p9/C3),
+			// then does the same work when asked again. The orchestrator fails every
+			// zero-call edit run as obligation_unmet, so one repair round costs nothing
+			// the run had left. A second empty reply passes through to that outcome.
 			const zeroToolViolation =
-				canReturn &&
 				scope.toolExecutionsStarted === 0 &&
+				!zeroToolRepairQueued &&
 				contract.kind === "mutation-report" &&
 				input.readOnly !== true &&
 				!phase.toolsLocked &&
 				activeWorkerTools.some((tool) => tool === ToolNames.Edit || tool === ToolNames.Write)
-					? `no tool was called, so none of the assignment was done. Admitted tools: ${activeWorkerTools.join(", ")}. Inspect the workspace and do the assignment, or report any refusal as a limitation.`
+					? `no tool was called, so none of the assignment was done. The admitted tools are ${activeWorkerTools.join(", ")}, and they include ${activeWorkerTools.filter((tool) => tool === ToolNames.Edit || tool === ToolNames.Write).join(" and ")}. Inspect the workspace and do the assignment with them. If a tool refuses a call, report that refusal as the limitation.`
 					: null;
-			const contractViolation = repeatNoWork
-				? null
-				: (zeroToolViolation ??
-					terminalContractViolation(
-						contract,
-						event.message,
-						contractCwd,
-						groundingRanges(scope.observedReadRanges, scope.observedGrepLines),
-						runEffects.snapshot(),
-					) ??
-					(mutationResult ? null : unobservedReportReason()));
-			let builderDoubt: string | null = null;
-			if (
-				contractViolation === null &&
-				canReturn &&
-				mutationResult &&
-				!phase.toolsLocked &&
-				scope.toolExecutionsStarted > 0
-			) {
-				const parsed = parseJsonObjectPayload(assistantMessageText(event.message) ?? "");
-				const comp =
-					parsed.ok && isRecord(parsed.value) && isRecord(parsed.value.completion) ? parsed.value.completion : null;
-				if (comp?.state === "done") {
-					const doubts = standingDoubtFacts({
-						claim: "done",
-						facts: summarizeTurnCalls(scope.settledFacts).facts,
-						authoredChecks: turnAuthoredChecks(scope.settledFacts, contractCwd),
-					});
-					if (doubts.length > 0) builderDoubt = formatDoubtReturnMessage(doubts);
-				}
-			}
+			// A second no-work reply belongs to obligation_unmet, even when its
+			// report is malformed. The p8/S1 recovery must not spend shape repairs.
+			const contractViolation =
+				zeroToolRepairQueued && scope.toolExecutionsStarted === 0
+					? null
+					: (zeroToolViolation ??
+						terminalContractViolation(
+							contract,
+							event.message,
+							contractCwd,
+							groundingRanges(scope.observedReadRanges, scope.observedGrepLines),
+							runEffects.snapshot(),
+						) ??
+						(mutationResult ? null : unobservedReportReason()));
+			// A well-formed gate verdict that cites none of its packet is asked once, with the ids that exist (M10). The
+			// grader still seals a second uncited verdict exhausted, so this round never stands in for that rule.
 			const citationViolation =
-				contractViolation === null && builderDoubt === null && canReturn
+				contractViolation === null &&
+				!citationRepairQueued &&
+				!(zeroToolRepairQueued && scope.toolExecutionsStarted === 0) &&
+				scope.resultContractRepairsQueued < RESULT_CONTRACT_REPAIR_LIMIT
 					? gateCitationViolation(contract, assistantMessageText(event.message))
 					: null;
-			const violation = contractViolation ?? builderDoubt ?? citationViolation;
-			if (helperSchema !== null && repeatNoWork) {
+			if (citationViolation !== null) citationRepairQueued = true;
+			const violation = contractViolation ?? citationViolation;
+			const formatFailure =
+				mutationResult &&
+				violation !== null &&
+				zeroToolViolation === null &&
+				validateResultContract({
+					contract,
+					output: assistantMessageText(event.message),
+					cwd: contractCwd,
+					networkAllowed: true,
+					filesystem: nodeResultContractFilesystem(),
+				}).conformance === "fail";
+			if (helperSchema !== null && zeroToolRepairQueued && scope.toolExecutionsStarted === 0) {
+				// An unsealed helper would otherwise hide the parent's no-work classification behind a generic failed exit.
+				// Without a helper the worker exits clean and the parent's grader seals obligation_unmet from the empty tool activity.
 				phase.sealOver("obligation change-or-declared unmet: worker executed no tools, so it did none of its assignment");
-				emit({ type: "pancode_run_outcome", payload: { outcomeCode: "obligation_unmet", detail: phase.sealedBy ?? "" } });
+				emit({
+					type: "pancode_run_outcome",
+					payload: { outcomeCode: "obligation_unmet", detail: phase.sealedBy ?? "" },
+				});
 			} else if (violation === null && helperSchema !== null) {
 				const parsed = parseJsonObjectPayload(assistantMessageText(event.message) ?? "");
 				if (parsed.ok) {
 					const reason = acceptHelperResult(parsed.value);
 					if (reason !== null) reportRejectedHelperResult(parsed.value, reason);
-					if (reason !== null && !repeatNoWork) repairHelperResult(reason);
+					if (reason !== null && !(zeroToolRepairQueued && scope.toolExecutionsStarted === 0)) repairHelperResult(reason);
 				}
+			} else if (violation !== null && formatFailure) {
+				repairHelperResult(violation);
 			} else if (violation !== null) {
-				const shapeError = mutationResult && contractViolation !== null && zeroToolViolation === null;
-				const keepOpen =
-					zeroToolViolation !== null ||
-					builderDoubt !== null ||
-					(!phase.toolsLocked &&
-						!shapeError &&
-						!(scope.contractResponseFormat && finishedReplyWithoutJsonResult(event.message)));
-				repairHelperResult(violation, { keepOpen, steer: false });
+				if (zeroToolViolation !== null || scope.resultContractRepairsStarted < RESULT_CONTRACT_REPAIR_LIMIT) {
+					if (zeroToolViolation !== null) zeroToolRepairQueued = true;
+					else scope.resultContractRepairsQueued += 1;
+					// M-31: missing evidence is repaired by reading, so it never takes the final-only route below.
+					const readFirst = zeroToolViolation === null && evidenceRepairFor(violation, !phase.toolsLocked);
+					if (readFirst) scope.evidenceRepairActive = true;
+					// A finished answer in prose needs no more work, only its form. Where
+					// the runtime can bind that form, the repair round goes final-only so
+					// the schema can ride it; tools there would keep it unconstrained.
+					const constrainedRepair =
+						!readFirst &&
+						scope.contractResponseFormat !== undefined &&
+						zeroToolViolation === null &&
+						finishedReplyWithoutJsonResult(event.message);
+					if (constrainedRepair) phase.lockTools("result");
+					const revisionToolsAvailable = readFirst || !phase.toolsLocked;
+					if (!revisionToolsAvailable) phase.lockTools("result");
+					// A repair with tools retains the paired tool exchange. Final-only
+					// repair starts a fresh user turn to break local tool-call fixation. Templates
+					// that key history rendering off the last `user` message re-render
+					// every earlier assistant turn when one is appended mid-run, which
+					// invalidates the whole prompt cache: Nemotron reprocessed 11,352
+					// tokens for this directive as `user` against 407 for the same
+					// bytes as a tool result (#55). The synthetic assistant call gives
+					// the result a real tool_call_id for strict endpoints (#62).
+					const repairInput = {
+						contract,
+						reason: readFirst ? evidenceRepairInstruction(violation, "emit the required result again") : violation,
+						attempt: zeroToolViolation !== null ? 1 : scope.resultContractRepairsQueued,
+						anchors: observedReadAnchors(contractCwd, scope.observedReadRanges),
+						toolsAvailable: revisionToolsAvailable,
+					};
+					const repair =
+						revisionToolsAvailable && model.api !== "copilot-sdk"
+							? resultContractRepairMessages(repairInput, { provider: model.provider, api: model.api, model: model.id })
+							: [resultContractRepairUserMessage(repairInput)];
+					for (const message of repair) scope.agent.followUp(message as unknown as AgentMessage);
+				} else if (phase.sealedBy === null) {
+					phase.seal(`result contract failed after ${RESULT_CONTRACT_REPAIR_LIMIT} bounded repair rounds: ${violation}`);
+					emit({
+						type: "pancode_run_outcome",
+						payload: { outcomeCode: "result_contract_exhausted", detail: phase.sealedBy ?? "" },
+					});
+				}
 			}
 		}
 	};
