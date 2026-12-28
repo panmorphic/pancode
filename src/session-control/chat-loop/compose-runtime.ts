@@ -112,6 +112,7 @@ export function createChatLoopTurnRuntime(
 		middleware,
 		retrySettings,
 		sessionId: () => deps.session?.current()?.id,
+		sessionCwd: () => deps.session?.current()?.cwd,
 		sessionOrigin: () => deps.session?.current() ?? null,
 		onModelRequestSent: (call) => {
 			if (call !== null) messagePath.requestSent(call);

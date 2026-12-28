@@ -8,7 +8,9 @@
  * engine events with timing, observability, persistence, and honesty facts.
  */
 
+import { nextRevisionFromCallFacts } from "../core/call-fact.js";
 import type { CallSettled } from "../core/telemetry/schemas.js";
+import { createCallFactProducer } from "../domains/safety/call-fact-producer.js";
 import { createCacheBaselineTracker } from "../domains/telemetry/cache-physics.js";
 import { cleanupEngineSessionResources } from "../engine/ai.js";
 import type { ToolTelemetry } from "../tools/agent-tools.js";
@@ -45,6 +47,12 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 	const protocolRetryCalls = new Set<string>();
 	/** Each started call's label until it settles; a call that ran without error joins `turnCallsDone`. */
 	const startedCallLabels = new Map<string, string>();
+	/** Each started call's arguments until it settles, for engine-level pre-execution CallFact settlement. */
+	const startedCallArgs = new Map<string, unknown>();
+	const callFacts = createCallFactProducer({
+		cwd: () => deps.sessionCwd?.() ?? process.cwd(),
+		scratchRoots: () => deps.getSettings().safety.scratchRoots,
+	});
 	const toolTelemetry: ToolTelemetry = {
 		onFinish(event, overhead) {
 			if (event.toolCallId === undefined) return;
@@ -64,6 +72,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 				...(event.autoApproved === undefined ? {} : { autoApproved: event.autoApproved }),
 				...(event.denial === undefined ? {} : { denial: event.denial }),
 				...(event.unresolved === true ? { unresolved: true as const } : {}),
+				...(event.fact !== undefined ? { fact: event.fact } : {}),
 			});
 		},
 	};
@@ -92,6 +101,8 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		cutOffToolCalls,
 		protocolRetryCalls,
 		startedCallLabels,
+		startedCallArgs,
+		callFacts,
 		turnCalls,
 		bareFinishRefusals,
 		steeredTurns,
@@ -162,6 +173,11 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		cancelRunWatchdog: () => rt.clearCurrentWatchdog(),
 		cleanupSessionResources,
 		toolTelemetry,
+		callFacts,
+		resetCallFacts(entries) {
+			startedCallArgs.clear();
+			callFacts.reset(nextRevisionFromCallFacts(entries));
+		},
 		takeSettledCalls(userTurnId) {
 			const calls = turnCalls.get(userTurnId) ?? [];
 			turnCalls.delete(userTurnId);

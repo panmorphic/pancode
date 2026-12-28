@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { citeCallFact, delegatedCallFactOf, recordDelegatedCallFact } from "../../../core/call-fact.js";
 import { withToolTelemetryContext } from "../../../core/telemetry/context.js";
 import { telemetryHub } from "../../../core/telemetry/hub.js";
 import { isBuiltinToolName, isMcpToolName, type ToolName, ToolNames } from "../../../core/tool-names.js";
@@ -7,6 +8,7 @@ import { surfaceSpecPlacement } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { classify } from "../../../domains/safety/action-classifier.js";
 import { validateEngineToolArguments } from "../../../engine/ai.js";
+import { settleCallFactForVerdict } from "../../agent-tools.js";
 import { prepareToolArgs } from "../../registry/call-prep.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../registry/contract.js";
 import { nestedBlockedResult, nestedExecutedResult, resolvedResultSizing } from "../../registry/nested-calls.js";
@@ -80,7 +82,7 @@ function readOnlyRefusesGateway(ctx: GatewayToolContext, name: string, args: Rec
  */
 async function invokeGatewayInner(
 	ctx: GatewayToolContext,
-	name: string,
+	name: ToolName,
 	args: Record<string, unknown>,
 	options: ToolInvokeOptions,
 ): ReturnType<ToolRegistry["invoke"]> {
@@ -96,6 +98,8 @@ async function invokeGatewayInner(
 	};
 	const settle = (verdict: Awaited<ReturnType<ToolRegistry["invoke"]>> | null): void => {
 		if (verdict?.kind === "not_visible") return;
+		const fact = settleCallFactForVerdict(inner.callFacts, name, args, verdict, inner);
+		if (verdict !== null && fact !== undefined) recordDelegatedCallFact(verdict, fact);
 		const durationMs = Math.max(0, Math.round(performance.now() - started - parkedMs));
 		withToolTelemetryContext(inner, () =>
 			telemetryHub().emit("tool.settled", {
@@ -116,6 +120,7 @@ async function invokeGatewayInner(
 							...(verdict === null ? {} : { resultBytes: Buffer.byteLength(toolResultContextText(verdict.result)) }),
 						}),
 				inner: true,
+				...(fact !== undefined ? { fact: citeCallFact(fact) } : {}),
 			}),
 		);
 	};
@@ -136,9 +141,21 @@ export async function runGatewayCall(
 	options: ToolInvokeOptions | undefined,
 	allowDirect = false,
 ): Promise<ToolResult> {
+	const refusedResult = (result: ToolResult, capName: string, capArgs?: Record<string, unknown>): ToolResult => {
+		const fact = options?.callFacts?.settlePreExecution(
+			options.toolCallId,
+			capName.length > 0 ? capName : ToolNames.Gateway,
+			capArgs,
+			"refused",
+		);
+		return fact !== undefined ? recordDelegatedCallFact(result, fact) : result;
+	};
 	const name = typeof args.capability === "string" ? args.capability.trim() : "";
 	if (name.length === 0) {
-		return { kind: "error", message: `gateway: op="call" requires capability; ${envelopeHint(args)}` };
+		return refusedResult(
+			{ kind: "error", message: `gateway: op="call" requires capability; ${envelopeHint(args)}` },
+			ToolNames.Gateway,
+		);
 	}
 	const allowed = allowedSet(options);
 	// A restricted run gets one refusal for every name off its surface, so it
@@ -160,23 +177,31 @@ export async function runGatewayCall(
 			);
 			const reasonCode = refusal?.decision.policy?.reasonCode;
 			if (refusal != null && (reasonCode === "dispatch:read_only" || reasonCode === "task:read_only"))
-				return nestedBlockedResult(refusal);
+				return refusedResult(nestedBlockedResult(refusal), name, innerArgs);
 		}
-		return ctx.outsideSurface(name, allowed, options);
+		return refusedResult(ctx.outsideSurface(name, allowed, options), name, innerArgs);
 	}
 	if (allowed === null && ctx.unknownCapability(name))
-		return {
-			kind: "error",
-			message: ctx.unknownCapabilityMessage(name, options),
-			details: { refusal: { kind: "unknown_capability" } },
-		};
+		return refusedResult(
+			{
+				kind: "error",
+				message: ctx.unknownCapabilityMessage(name, options),
+				details: { refusal: { kind: "unknown_capability" } },
+			},
+			name,
+			isRecord(args.args) ? args.args : undefined,
+		);
 	// dispatch is the direct tool models most often reach through the gateway;
 	// the call forwards to it instead of costing a round on a refusal.
 	const resolved = await resolveGatewayCapability(ctx, name, options, allowDirect || name === ToolNames.Dispatch);
 	if (resolved.spec === null) {
 		// A recorded tool the upgraded server dropped fails here, before any run (K9).
 		const changed = isMcpToolName(name) ? (ctx.deps.mcp?.takeCatalogChange(name) ?? null) : null;
-		return { kind: "error", message: changed === null ? resolved.message : `${changed}\n${resolved.message}` };
+		return refusedResult(
+			{ kind: "error", message: changed === null ? resolved.message : `${changed}\n${resolved.message}` },
+			name,
+			isRecord(args.args) ? args.args : undefined,
+		);
 	}
 	const spec = resolved.spec;
 	try {
@@ -185,7 +210,7 @@ export async function runGatewayCall(
 		// Outcome recording never costs the call it observes.
 	}
 	if (args.args !== undefined && !isRecord(args.args)) {
-		return { kind: "error", message: `gateway: args for ${spec.name} must be a JSON object` };
+		return refusedResult({ kind: "error", message: `gateway: args for ${spec.name} must be a JSON object` }, spec.name);
 	}
 	const rawArgs: Record<string, unknown> = isRecord(args.args) ? args.args : {};
 	// The direct path runs the capability's normalizer ahead of schema
@@ -211,20 +236,28 @@ export async function runGatewayCall(
 			misplacedFieldHint(spec.parameters, preparedArgs),
 			nulledNestedFieldHint(errorMessage, preparedArgs),
 		]);
-		return {
-			kind: "error",
-			message:
-				(changed !== null ? `${changed}\n` : "") +
-				`gateway: ${spec.name} arguments rejected: ${rejection}. Use gateway(op="describe", capability="${spec.name}") for the schema.` +
-				(examples.length > 0 ? ` Example to adapt, not retry verbatim: ${JSON.stringify(examples[0])}` : ""),
-		};
+		return refusedResult(
+			{
+				kind: "error",
+				message:
+					(changed !== null ? `${changed}\n` : "") +
+					`gateway: ${spec.name} arguments rejected: ${rejection}. Use gateway(op="describe", capability="${spec.name}") for the schema.` +
+					(examples.length > 0 ? ` Example to adapt, not retry verbatim: ${JSON.stringify(examples[0])}` : ""),
+			},
+			spec.name,
+			preparedArgs,
+		);
 	}
 	// The nested call keeps the outer options (signal, ids, skill policy,
 	// progress, park accounting) minus any one-shot approval, which was
 	// granted to the gateway call and must not travel to the capability.
 	const { approval: _approval, ...outer } = options ?? {};
 	const verdict = await invokeGatewayInner(ctx, spec.name, validated, { ...outer, nested: !allowDirect });
-	if (verdict.kind === "not_visible") return { kind: "error", message: `gateway: ${verdict.reason}` };
+	if (verdict.kind === "not_visible")
+		return refusedResult({ kind: "error", message: `gateway: ${verdict.reason}` }, spec.name, validated);
+	const innerFact = delegatedCallFactOf(verdict);
+	const withInnerFact = (result: ToolResult): ToolResult =>
+		innerFact !== undefined ? recordDelegatedCallFact(result, innerFact) : result;
 	const admission = allowDirect
 		? {
 				outcome: verdict.kind === "blocked" ? "blocked" : verdict.result.kind === "ok" ? "ok" : "error",
@@ -249,7 +282,10 @@ export async function runGatewayCall(
 		: undefined;
 	if (verdict.kind === "blocked") {
 		const result = nestedBlockedResult(verdict);
-		return { ...result, details: { ...result.details, ...(admission ? { chainAdmission: admission } : {}) } };
+		return withInnerFact({
+			...result,
+			details: { ...result.details, ...(admission ? { chainAdmission: admission } : {}) },
+		});
 	}
 	// A successful call still answers the stale catalog the model read. A chain
 	// step keeps its result as later steps bind it; the chain says the line once.
@@ -278,5 +314,5 @@ export async function runGatewayCall(
 		recordedSizing?.strictFit && (isScopedResultBudgetSpec(spec) || recordedSizing.collectedShell !== undefined)
 			? recordedSizing
 			: undefined;
-	return nestedExecutedResult(forwarded, verdict, childSizing);
+	return withInnerFact(nestedExecutedResult(forwarded, verdict, childSizing));
 }

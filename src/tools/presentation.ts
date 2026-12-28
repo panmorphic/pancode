@@ -556,6 +556,12 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.Terminal),
 		consumes: ["action", "kind", "name", "command"],
 	},
+	[ToolNames.Arrange]: {
+		class: "execute",
+		verbs: CLASS_VERBS.execute,
+		object: shared(ToolNames.Arrange),
+		consumes: ["action", "name"],
+	},
 	[ToolNames.SelfCompact]: {
 		class: "knowledge",
 		verbs: ["compacting", "compacted"],

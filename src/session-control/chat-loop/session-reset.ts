@@ -124,6 +124,7 @@ export function createChatLoopSessionReset(
 			if (deps.protectedArtifacts) {
 				reloadProtectedArtifactsForSession(deps.protectedArtifacts, deps.readSessionEntries);
 			}
+			turnRuntime.resetCallFacts(deps.readSessionEntries?.() ?? []);
 			// A resume replays a history the backend has never seen; a fresh session
 			// replays nothing but still compiles a prompt and a tool surface. Both
 			// leave a prefix the next turn will pay for unless it is sent now.
