@@ -7,7 +7,7 @@ import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
 import { isMcpResourceCapability, isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { classify, STEER_CANCEL_REASON } from "./action-classifier.js";
+import { classify } from "./action-classifier.js";
 import { isPureCheckCommand } from "./check-command-shape.js";
 import { shellCommandVerdict } from "./shell-command-verdict.js";
 
@@ -51,7 +51,6 @@ export function isMutatingToolCall(
 	if (name === ToolNames.Verify || declaredReadOnly?.(name) === true) return false;
 	if (builtinActionPolicy(name, args)?.mutates === false) return false;
 	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
-	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
 	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.
 	if (classified.actionClass === "unknown") {
 		if (isMcpToolName(name)) return !isMcpResourceCapability(name.slice(name.lastIndexOf("__") + 2));

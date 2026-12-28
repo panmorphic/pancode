@@ -20,7 +20,6 @@ import { resolveVerifyCall } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import { isTaskGateCall } from "../../tools/verify/task-gates.js";
 import type { ActionClass, ClassifierCall } from "./action-classifier.js";
-import { STEER_CANCEL_REASON } from "./action-classifier.js";
 import { autonomyCallInputs } from "./autonomy-inputs.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
@@ -332,11 +331,8 @@ function withCwd(call: ClassifierCall, cwd: string | undefined): ClassifierCall 
 /**
  * What a read-only run admits: a read, a shell command or verify check that
  * runs where it can change no user file, a dispatch, whose workers inherit
- * the run's read-only constraint, or a steer cancel, which stops a worker and
- * writes nothing (the steer tool refuses a run this session did not dispatch).
- * For the main session the shell's place is
- * the read-only sandbox its admission chose; for a worker, the OS sandbox its
- * spawn confines writes with, which every verify check's command runs under.
+ * the run's read-only constraint, or a cancel control action (`monitor` /
+ * `graph`), which stops work and writes nothing.
  */
 function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerConfined: boolean): boolean {
 	// Only listing surfaces is read-only; opening a peer Panos or mutating tabs escapes a read-only run.
@@ -346,11 +342,7 @@ function readOnlyEffect(call: ClassifierCall, decision: SafetyDecision, workerCo
 	if (actionClass === "read") return true;
 	if (actionClass === "git_destructive") return false;
 	if (call.tool === ToolNames.Dispatch && actionClass === "dispatch") return true;
-	if (
-		actionClass === "dispatch" &&
-		(builtinActionPolicy(call.tool, call.args)?.readOnlyAdmitted === true ||
-			(call.tool === ToolNames.Steer && decision.classification.reasons.includes(STEER_CANCEL_REASON)))
-	) {
+	if (actionClass === "dispatch" && builtinActionPolicy(call.tool, call.args)?.readOnlyAdmitted === true) {
 		return true;
 	}
 	if (decision.policy?.shellSandbox?.readOnly === true) return true;

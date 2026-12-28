@@ -112,6 +112,7 @@ import type {
 import type { RetryForecast, RetryStatusEvent } from "./turn-recovery.js";
 import type { AssistantDeltaEvent } from "./turn-runtime/types.js";
 import { type AgentRuntime, type ChatLoopRunSnapshot, createTurnState, type TurnPhase } from "./turn-state.js";
+import type { WakeQueue } from "./wake-queue.js";
 
 export type { PendingOperatorMessage, QueuedChatMessage } from "./turn-queues.js";
 export type { MovedRoute, RetryStatusPayload, RetryStatusPhase } from "./turn-recovery.js";
@@ -507,6 +508,8 @@ export interface ChatLoop {
 	/** `/remember` and the capture chip's actions: change scope, undo. */
 	operatorMemory?: OperatorMemoryCommands;
 	submitMachineTurn?(request: MachineTurnRequest): Promise<MachineTurnResult>;
+	/** Unified wake queue shared by background work, peer mail, and scheduled jobs. */
+	wakeQueue?: WakeQueue;
 	/** Bound attended hosts project this ordinary turn through their existing lifecycle (#411). */
 	bindMachineTurnProjection?(host: MachineTurnProjectionHost): () => void;
 	machineTurnAvailable?(): boolean;
@@ -1069,6 +1072,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		recovery,
 		routeMoveWait,
 		semanticTitle,
+		wakeQueue,
 		turnRuntime,
 	} = composition;
 
@@ -1100,6 +1104,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	// Once a run leaves the stream, however it ended, its last request is no prefix anything will extend.
 	phaseListeners.add((next, prev) => {
 		if (prev.kind === "streaming" && next.kind !== "streaming") keepalive.cancel();
+		if (next.kind === "idle" && prev.kind !== "idle") wakeQueue.poke();
 	});
 
 	const steering = createChatLoopSteering(afterMachine, state);
@@ -1108,6 +1113,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 
 	const api: ChatLoop = {
 		operatorMemory,
+		wakeQueue,
 		steer: (text, display, origin, options) =>
 			queuedForTriage(
 				queues.steer(

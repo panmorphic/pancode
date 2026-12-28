@@ -4,6 +4,8 @@ import { join } from "node:path";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
+import { deriveTurnEndLabel, type TurnEnd } from "../core/turn-end.js";
+import { isRecord } from "../core/type-guards.js";
 import {
 	isPartialWorkOutcomeCode,
 	PARTIAL_WORK_LABEL,
@@ -17,6 +19,7 @@ import {
 	foldLedger,
 	type GraphProposalView,
 	heldLedger,
+	type MailTaskView,
 	pendingGraphProposals,
 	readLedgerSource,
 } from "../domains/agentives/index.js";
@@ -42,6 +45,8 @@ import {
 	backgroundShellDeadlineNote,
 	backgroundShellLabel,
 	backgroundShellLiveOutput,
+	backgroundShellOutcome,
+	formatElapsedSeconds,
 	markCollectedShellResult,
 	markRunningShellResult,
 	renderBackgroundShellResult,
@@ -54,7 +59,7 @@ import {
 } from "./dispatch-output.js";
 import type { MonitorToolDeps } from "./monitor.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
-import { OPERATOR_MAIL_YIELD_TEXT } from "./registry/contract.js";
+import { cacheWaitSliceMs, OPERATOR_MAIL_YIELD_TEXT } from "./registry/contract.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResult } from "./tool-spec.js";
 import {
@@ -164,9 +169,13 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 		if (helperLines !== null) return [...helperLines, ...notices];
 	}
 	const run = row.run;
+	const recordRef =
+		row.evidence.run !== null
+			? ` record=run:${row.runId}${row.evidence.run.digest ? ` digest=${row.evidence.run.digest.slice(0, 12)}` : ""}`
+			: "";
 	const lines = run
 		? [
-				`- ${run.id} agent=${run.agentId} state=${isPartialWorkOutcomeCode(run.outcomeCode) ? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})` : runRecordWord(run)} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+				`- ${run.id} agent=${run.agentId} state=${isPartialWorkOutcomeCode(run.outcomeCode) ? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})` : runRecordWord(run)} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${recordRef}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 			]
 		: [`- ${row.runId} agent=${row.agentId} state=missing (ledger row pruned; its run journal may still exist)`];
 	if (row.assignmentId !== null) {
@@ -229,7 +238,7 @@ function resolveCollectRow(deps: MonitorToolDeps, originalRunId: string, agentId
 	};
 }
 
-const COLLECTIVE_BATCH_ID = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(c[1-9][0-9]*)$/;
+export const COLLECTIVE_BATCH_ID = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(c[1-9][0-9]*)$/;
 
 function collectiveRefForBatch(batchId: string, board: LedgerBoardRef | null): LedgerBoardRef | null {
 	if (board !== null) return board;
@@ -238,7 +247,7 @@ function collectiveRefForBatch(batchId: string, board: LedgerBoardRef | null): L
 	return { ledger: match[1], collective: match[2] };
 }
 
-function readCollectiveView(ref: LedgerBoardRef | null): CollectiveView | null {
+export function readCollectiveView(ref: LedgerBoardRef | null): CollectiveView | null {
 	if (ref === null) return null;
 	const live = heldLedger(ref.ledger)?.collective(ref.collective);
 	if (live !== undefined) return live;
@@ -251,7 +260,7 @@ function readCollectiveView(ref: LedgerBoardRef | null): CollectiveView | null {
 	}
 }
 
-function pendingProposalLines(collectiveId: string, proposals: ReadonlyArray<GraphProposalView>): string[] {
+export function pendingProposalLines(collectiveId: string, proposals: ReadonlyArray<GraphProposalView>): string[] {
 	if (proposals.length === 0) return [];
 	return [
 		`pending graph proposals in collective ${collectiveId} (decide before the collective can close):`,
@@ -259,8 +268,55 @@ function pendingProposalLines(collectiveId: string, proposals: ReadonlyArray<Gra
 			(proposal) =>
 				`- proposal ${proposal.id} from ${proposal.author}: ${proposal.tasks.map((task) => `${task.key}="${task.title}"`).join(", ")}`,
 		),
-		`Decide each with steer(action="admit_proposal"|"refuse_proposal", collective="${collectiveId}", proposal_id="<id>") or dispatch(collective="${collectiveId}", admit_proposal="<id>", ...).`,
+		`Decide each with gateway(op="call", capability="graph", args={action:"admit_proposal"|"refuse_proposal", target:"${collectiveId}", proposal_id:"<id>"}) or dispatch(collective="${collectiveId}", admit_proposal="<id>", ...).`,
 	];
+}
+
+/** One-line canonical reference to a settled TurnEnd record, shared by peer receipts and monitor collection. */
+export function formatTurnEndRef(end: TurnEnd): string {
+	const parts = [
+		`turn_end=${end.id}`,
+		`label=${deriveTurnEndLabel(end)}`,
+		`terminal=${end.terminal.kind}${end.terminal.cause ? `(${end.terminal.cause})` : ""}`,
+		`verdict=${end.assessment.verdict}`,
+		end.reply.kind === "ref" ? `reply=${end.reply.turnId}` : `reply=none(${end.reply.reason})`,
+	];
+	if (end.effects.kind === "paths" && end.effects.paths?.length) {
+		const shown = end.effects.paths.slice(0, 8);
+		parts.push(
+			`changed=${JSON.stringify(shown)}${end.effects.paths.length > 8 ? `(+${end.effects.paths.length - 8} more)` : ""}`,
+		);
+	} else if (end.effects.kind === "unknown") parts.push("changed=unknown");
+	if (end.assessment.facts.length > 0) parts.push(`facts=${end.assessment.facts.join(",")}`);
+	return parts.join(" ");
+}
+
+/** Read a local peer session's latest settled TurnEnd record, or null when unavailable. */
+export async function readPeerTurnEnd(peerSessionId: string): Promise<TurnEnd | null> {
+	try {
+		const { readSessionEntriesForId } = await import("../domains/session/index.js");
+		const loaded = await readSessionEntriesForId(pancodeStateDir(), peerSessionId);
+		if (loaded.missing) return null;
+		for (let i = loaded.entries.length - 1; i >= 0; i -= 1) {
+			const entry = loaded.entries[i];
+			if (entry?.kind !== "custom" || entry.customType !== "turnOutcome" || !isRecord(entry.data)) continue;
+			const turnEnd = entry.data.turnEnd;
+			if (isRecord(turnEnd) && typeof turnEnd.id === "string") return turnEnd as unknown as TurnEnd;
+		}
+		return null;
+	} catch {
+		// Unreadable or remote peer ledger: fall back to the receipt's own fields.
+		return null;
+	}
+}
+
+/** Canonical collected line(s) for a peer task receipt, referencing TurnEnd without paraphrasing it. */
+export function formatPeerTaskReceipt(task: MailTaskView, turnEnd: TurnEnd | null): string[] {
+	const hasTurnEndInNote = task.note?.includes("turn_end=") === true;
+	const ref = !hasTurnEndInNote && turnEnd !== null ? ` ${formatTurnEndRef(turnEnd)}` : "";
+	const lines = [`- task ${task.taskId} target=${task.assignee} state=${task.state}${ref}`];
+	if (task.note !== undefined && task.note.trim().length > 0) lines.push(`  receipt: ${task.note}`);
+	return lines;
 }
 
 /** Shell ids live in memory only (#58), so a resumed conversation can name one that ended with the last PanCode. */
@@ -271,11 +327,189 @@ function unknownBackgroundShell(batchId: string): ToolResult {
 	};
 }
 
-/**
- * Wait for a background `bash` command (`sh-<n>`) up to `timeoutMs` and return its stored result (#58).
- * Collecting an already-collected shell returns the stored result again; a still-running shell after the wait
- * returns a pending snapshot (`complete: false`) without stopping the command.
- */
+function findOwnedShell(
+	backgroundWork: BackgroundWork | undefined,
+	id: string,
+	sessionId: string | undefined,
+): BackgroundShell | null {
+	if (backgroundWork === undefined) return null;
+	const visible = sessionId === undefined ? backgroundWork.list() : backgroundWork.list(sessionId);
+	return visible.find((shell) => shell.id === id && shell.operator !== "private") ?? null;
+}
+
+/** Non-blocking status (or peek) for one background shell owned by this session. */
+export function backgroundShellStatus(
+	backgroundWork: BackgroundWork | undefined,
+	id: string,
+	sessionId: string | undefined,
+	mode: "status" | "peek" = "status",
+): ToolResult {
+	const shell = findOwnedShell(backgroundWork, id, sessionId);
+	if (shell === null) return unknownBackgroundShell(id);
+	const elapsed = formatElapsedSeconds(Math.max(0, Date.now() - shell.startedAt));
+	if (shell.state === "running") {
+		const live = backgroundShellLiveOutput(shell);
+		const lines = [
+			`${shell.id} running (${backgroundShellLabel(shell.command)}) elapsed=${elapsed}${backgroundShellDeadlineNote(shell)}`,
+		];
+		if (live?.omittedByPolicy === true)
+			lines.push(`captured ${live.outputBytes} bytes; stdout/stderr omitted by metadata-only policy.`);
+		else if (live !== null && live.output.trim().length > 0) lines.push(`tail of output:\n${live.output.trimEnd()}`);
+		return markRunningShellResult(
+			{
+				kind: "ok",
+				output: lines.join("\n"),
+				details: { mode, target: id, state: "running", complete: false, command: shell.command },
+			},
+			shell,
+		);
+	}
+	const outcome = `${backgroundShellOutcome(shell)} (${backgroundShellLabel(shell.command)}) elapsed=${elapsed}`;
+	const body =
+		mode === "peek" && shell.result !== undefined
+			? `\n${shell.result.modelContext ?? (shell.result.kind === "ok" ? shell.result.output : shell.result.message)}`
+			: "";
+	return {
+		kind: "ok",
+		output: `${outcome}${body}`,
+		details: {
+			mode,
+			target: id,
+			state: shell.state,
+			complete: true,
+			command: shell.command,
+			...(shell.result?.details?.exitCode !== undefined ? { exitCode: shell.result.details.exitCode } : {}),
+		},
+	};
+}
+
+/** Stop a running background shell owned by this session and return its settled output. */
+export async function cancelBackgroundShell(
+	backgroundWork: BackgroundWork | undefined,
+	id: string,
+	sessionId: string | undefined,
+	signal: AbortSignal | undefined,
+): Promise<ToolResult> {
+	const shell = findOwnedShell(backgroundWork, id, sessionId);
+	if (shell === null || backgroundWork === undefined) return unknownBackgroundShell(id);
+	if (shell.state !== "running") {
+		return {
+			kind: "error",
+			message: `monitor: background command '${id}' already finished (${backgroundShellOutcome(shell)}); nothing to cancel`,
+		};
+	}
+	backgroundWork.stop(id, "canceled through monitor by the owning session");
+	const settled = await backgroundWork.wait(id, 10_000, signal);
+	const result = settled !== null && settled.state !== "running" ? backgroundWork.collect(id) : null;
+	if (settled === null || result === null) {
+		return {
+			kind: "ok",
+			output: `cancellation signalled for ${id}; collect with monitor(action="collect", target=${JSON.stringify(id)}) once it exits.`,
+			details: { action: "cancel", target: id, complete: false },
+		};
+	}
+	return markCollectedShellResult(
+		{
+			kind: "ok",
+			output: renderBackgroundShellResult(settled, result),
+			details: {
+				action: "cancel",
+				mode: "collect-shell",
+				batchId: id,
+				target: id,
+				complete: true,
+				shellCollected: true,
+				shellAborted: true,
+				command: settled.command,
+			},
+		},
+		settled,
+		result,
+	);
+}
+
+export type WaitStop =
+	| { kind: "settled"; waitedMs: number }
+	| { kind: "aborted"; waitedMs: number }
+	| { kind: "mail"; waitedMs: number }
+	| { kind: "timeout"; waitedMs: number; slicedMs?: number };
+
+export function effectiveWaitTimeout(
+	raw: unknown,
+	fallback: number,
+	cacheTtlMs: number | undefined,
+): { timeoutMs: number; waitSliceMs: number | undefined } {
+	const requested =
+		typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 600_000) : fallback;
+	const slice = cacheWaitSliceMs(cacheTtlMs);
+	return slice !== undefined && requested > slice
+		? { timeoutMs: slice, waitSliceMs: slice }
+		: { timeoutMs: requested, waitSliceMs: undefined };
+}
+
+/** Shared bounded wait loop across runs, batches, shells, jobs, peers, and fleet roots. */
+export async function waitUntil(input: {
+	done: () => boolean | Promise<boolean>;
+	timeoutMs: number;
+	waitSliceMs?: number;
+	signal?: AbortSignal;
+	operatorMail?: OperatorMailChannel;
+	subscribe?: (wake: () => void) => () => void;
+	pollMs?: number;
+}): Promise<WaitStop> {
+	const startedAt = performance.now();
+	const elapsed = () => Math.round(performance.now() - startedAt);
+	let rev = 0;
+	let wake: (() => void) | null = null;
+	let mailWoken = input.operatorMail?.hasPendingSteer() === true;
+	const bump = (): void => {
+		rev += 1;
+		wake?.();
+	};
+	const unsubs: Array<() => void> = [];
+	try {
+		if (input.subscribe) unsubs.push(input.subscribe(bump));
+		if (input.operatorMail)
+			unsubs.push(
+				input.operatorMail.subscribe(() => {
+					mailWoken = true;
+					bump();
+				}),
+			);
+		for (;;) {
+			const seen = rev;
+			if (await input.done()) return { kind: "settled", waitedMs: elapsed() };
+			if (input.signal?.aborted) return { kind: "aborted", waitedMs: elapsed() };
+			if (mailWoken && (input.operatorMail?.hasPendingSteer() ?? true)) return { kind: "mail", waitedMs: elapsed() };
+			const ms = elapsed();
+			if (ms >= input.timeoutMs) {
+				return {
+					kind: "timeout",
+					waitedMs: ms,
+					...(input.waitSliceMs !== undefined ? { slicedMs: input.waitSliceMs } : {}),
+				};
+			}
+			const step = Math.min(input.pollMs ?? input.timeoutMs - ms, input.timeoutMs - ms);
+			if (seen === rev && !input.signal?.aborted) {
+				await new Promise<void>((resolve) => {
+					const finish = (): void => {
+						clearTimeout(timer);
+						input.signal?.removeEventListener("abort", finish);
+						wake = null;
+						resolve();
+					};
+					const timer = setTimeout(finish, step);
+					wake = finish;
+					input.signal?.addEventListener("abort", finish, { once: true });
+					if (seen !== rev || input.signal?.aborted) finish();
+				});
+			}
+		}
+	} finally {
+		for (const u of unsubs) u();
+	}
+}
+
 export async function collectBackgroundShell(
 	backgroundWork: BackgroundWork | undefined,
 	batchId: string,
@@ -283,83 +517,52 @@ export async function collectBackgroundShell(
 	signal: AbortSignal | undefined,
 	operatorMail?: OperatorMailChannel,
 	waitSliceMs?: number,
+	sessionId?: string,
 ): Promise<ToolResult> {
-	if (backgroundWork === undefined) {
-		return unknownBackgroundShell(batchId);
-	}
-	const startedAt = performance.now();
-	let mailYielded = false;
-	let waitSignal = signal;
-	let unsubscribeMail: (() => void) | undefined;
-	let forwardAbort: (() => void) | undefined;
-	if (operatorMail !== undefined) {
-		const waitController = new AbortController();
-		waitSignal = waitController.signal;
-		if (signal !== undefined) {
-			if (signal.aborted) {
-				waitController.abort();
-			} else {
-				forwardAbort = () => waitController.abort();
-				signal.addEventListener("abort", forwardAbort, { once: true });
-			}
-		}
-		const wakeForMail = (): void => {
-			mailYielded = true;
-			waitController.abort();
-		};
-		unsubscribeMail = operatorMail.subscribe(wakeForMail);
-		if (operatorMail.hasPendingSteer()) wakeForMail();
-	}
-	let shell: BackgroundShell | null;
-	try {
-		shell = await backgroundWork.wait(batchId, timeoutMs, waitSignal);
-	} finally {
-		unsubscribeMail?.();
-		if (signal !== undefined && forwardAbort !== undefined) {
-			signal.removeEventListener("abort", forwardAbort);
-		}
-	}
-	if (shell === null) {
-		return unknownBackgroundShell(batchId);
-	}
-	const waitedMs = Math.round(performance.now() - startedAt);
+	let shell = findOwnedShell(backgroundWork, batchId, sessionId);
+	if (shell === null || backgroundWork === undefined) return unknownBackgroundShell(batchId);
+	const stop = await waitUntil({
+		done: () => {
+			shell = findOwnedShell(backgroundWork, batchId, sessionId);
+			return shell === null || shell.state !== "running";
+		},
+		timeoutMs,
+		...(waitSliceMs !== undefined ? { waitSliceMs } : {}),
+		...(signal !== undefined ? { signal } : {}),
+		...(operatorMail !== undefined ? { operatorMail } : {}),
+		subscribe: (wake) =>
+			backgroundWork.subscribe((changed, kind) => {
+				if (changed.id === batchId && kind !== "started") wake();
+			}),
+	});
+	if (shell === null) return unknownBackgroundShell(batchId);
+	const waitedMs = stop.waitedMs;
 	if (shell.state === "running") {
 		const limitSentence = backgroundShellDeadlineNote(shell);
-		if (signal?.aborted === true) {
-			return { kind: "error", message: "monitor: collect aborted" };
-		}
-		if (mailYielded && operatorMail?.hasPendingSteer() === true) {
+		if (stop.kind === "aborted") return { kind: "error", message: "monitor: collect aborted" };
+		if (stop.kind === "mail") {
 			return markRunningShellResult(
 				{
 					kind: "ok",
 					output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).${limitSentence}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
-					details: {
-						mode: "collect-shell",
-						batchId,
-						complete: false,
-						timedOut: false,
-						operatorMailPending: true,
-						waitedMs,
-					},
+					details: { mode: "collect-shell", batchId, complete: false, timedOut: false, operatorMailPending: true, waitedMs },
 				},
 				shell,
 			);
 		}
 		if (waitSliceMs !== undefined) {
 			const live = backgroundShellLiveOutput(shell);
-			const totalElapsedMs = Math.max(waitedMs, Date.now() - shell.startedAt);
-			const elapsedSeconds = `${Math.round(totalElapsedMs / 100) / 10}s`;
-			const sliceSeconds = `${Math.round(waitSliceMs / 100) / 10}s`;
+			const elapsedMs = Math.max(waitedMs, Date.now() - shell.startedAt);
 			const lines = [
-				`${batchId} is still running (${backgroundShellLabel(shell.command)}) after ${elapsedSeconds} (${waitedMs}ms waited this slice).`,
-				`Waiting yielded at the ${sliceSeconds} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running normally.${limitSentence}`,
-				`Continue waiting or collect its exit code and output with monitor(mode="collect", batch_id=${JSON.stringify(batchId)}).`,
+				`${batchId} is still running (${backgroundShellLabel(shell.command)}) after ${formatElapsedSeconds(elapsedMs)} (${waitedMs}ms waited this slice).`,
+				`Waiting yielded at the ${formatElapsedSeconds(waitSliceMs)} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running normally.${limitSentence}`,
+				`Continue waiting or collect its exit code and output with monitor(action="collect", target=${JSON.stringify(batchId)}).`,
+				...(live?.omittedByPolicy === true
+					? [`captured ${live.outputBytes} bytes; stdout/stderr omitted by metadata-only policy.`]
+					: live !== null && live.output.trim().length > 0
+						? [`tail of output:\n${live.output.trimEnd()}`]
+						: []),
 			];
-			if (live?.omittedByPolicy === true) {
-				lines.push(`captured ${live.outputBytes} bytes; stdout/stderr omitted by metadata-only policy.`);
-			} else if (live !== null && live.output.trim().length > 0) {
-				lines.push(`tail of output:\n${live.output.trimEnd()}`);
-			}
 			return markRunningShellResult(
 				{
 					kind: "ok",
@@ -370,7 +573,7 @@ export async function collectBackgroundShell(
 						complete: false,
 						timedOut: true,
 						waitedMs,
-						elapsedMs: totalElapsedMs,
+						elapsedMs,
 						state: "running",
 						waitSliced: true,
 						waitSliceMs,
@@ -384,23 +587,13 @@ export async function collectBackgroundShell(
 			{
 				kind: "ok",
 				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.${limitSentence}`,
-				details: {
-					mode: "collect-shell",
-					batchId,
-					complete: false,
-					timedOut: true,
-					waitedMs,
-				},
+				details: { mode: "collect-shell", batchId, complete: false, timedOut: true, waitedMs },
 			},
 			shell,
 		);
 	}
 	const result = backgroundWork.collect(batchId);
-	if (result === null) {
-		return unknownBackgroundShell(batchId);
-	}
-	// Bind this completed shell return to its trusted in-process record so registry shaping applies
-	// the shell projection policy rather than monitor's worker-batch cap (#66).
+	if (result === null) return unknownBackgroundShell(batchId);
 	return markCollectedShellResult(
 		{
 			kind: "ok",

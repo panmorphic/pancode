@@ -19,7 +19,7 @@ export function grantRequestLines(view: WorkerGrantView): string[] {
 					? "with the operator at your request; you may still deny"
 					: "you may decide"
 			: "operator authority: only the operator can approve; you may deny";
-	const decide = `Decide with steer(run_id="${view.runId}", action="approve" or "deny", request_id="${view.requestId}")`;
+	const decide = `Decide with monitor(action="approve" or "deny", target="${view.runId}", request_id="${view.requestId}")`;
 	const effect =
 		view.tool === WRITE_ROOTS_GRANT_TOOL
 			? "approving continues this assignment as a new attempt with the wider write roots, and denying settles it as not done"

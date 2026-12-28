@@ -605,7 +605,7 @@ export async function runDetached(input: DispatchPlanLaunchInput): Promise<ToolR
 
 /** What a detached start tells the model to do next: keep working, because the settle notice finds it at a tool boundary. */
 const detachedNextStep = (batchId: string): string =>
-	`Runs continue in the background, and PanCode names the batch at your next tool call once it finishes: keep working, do not poll. monitor(mode="collect", batch_id="${batchId}") returns the results and waits if you have nothing else to do; steer(action="guide" or "cancel", run_id=<id>) redirects a run.`;
+	`Runs continue in the background, and PanCode names the batch at your next tool call once it finishes: keep working, do not poll. monitor(action="collect", target="${batchId}") returns the results and waits if you have nothing else to do; monitor(action="guide" or "cancel", target=<id>) redirects a run.`;
 
 /**
  * Runs started with write roots no OS sandbox enforces have no bash or verify.
@@ -690,7 +690,7 @@ export async function backgroundedDispatchResult(
 	if (!detached) {
 		return {
 			kind: "error",
-			message: `dispatch: the operator moved this call to the background, but detached batch records are unavailable in this context; ${liveIds.join(", ")} keep running and can only be reached with monitor(mode="wait", run_id=<id>)`,
+			message: `dispatch: the operator moved this call to the background, but detached batch records are unavailable in this context; ${liveIds.join(", ")} keep running and can only be reached with monitor(action="wait", target=<id>)`,
 			details: { mode: "detached", assignmentIds: liveIds },
 		};
 	}
@@ -734,7 +734,7 @@ export async function backgroundedDispatchResult(
 					];
 	if (converted.settled.length > 0) {
 		lines.push(
-			`${converted.settled.length} earlier ${mode} step(s) had already finished: ${converted.settled.map((run) => run.receipt.runId).join(", ")}. Read them with monitor(mode="record", run_id=<id>).`,
+			`${converted.settled.length} earlier ${mode} step(s) had already finished: ${converted.settled.map((run) => run.receipt.runId).join(", ")}. Read them with monitor(action="record", target=<id>).`,
 		);
 	}
 	lines.push("", detachedNextStep(converted.batchId));

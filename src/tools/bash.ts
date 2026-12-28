@@ -588,7 +588,7 @@ function backgroundedBashResult(shell: BackgroundShell, command: string): ToolRe
 	return markRunningShellResult(
 		{
 			kind: "ok",
-			output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output; bash command "kill ${id}" stops it.${backgroundShellDeadlineNote(shell)}`,
+			output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(action="collect", target="${id}") returns its exit code and output; monitor(action="cancel", target="${id}") stops it.${backgroundShellDeadlineNote(shell)}`,
 			details: { backgroundId: id, outcome: "backgrounded", unresolved: true },
 		},
 		shell,
@@ -621,7 +621,7 @@ async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOpt
 	);
 	const ended = settled.map(({ id, shell, result }) =>
 		shell === null || result === null
-			? `${id} was told to stop and has not ended yet; monitor(mode="collect", batch_id="${id}") waits for it`
+			? `${id} was told to stop and has not ended yet; monitor(action="collect", target="${id}") waits for it`
 			: renderBackgroundShellResult(shell, result),
 	);
 	return markKilledShellResult({ kind: "ok", output: ended.join("\n\n") }, settled);
@@ -638,7 +638,7 @@ function waitSlicedBashResult(
 	const lines = [
 		`bash: running in the background as ${id} (${backgroundShellLabel(command)}) after ${formatElapsedSeconds(elapsedMs)}.`,
 		`Waiting yielded at the ${formatElapsedSeconds(waitSliceMs)} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running.${backgroundShellDeadlineNote(shell)}`,
-		`Continue waiting or collect its exit code and output with monitor(mode="collect", batch_id=${JSON.stringify(id)}).`,
+		`Continue waiting or collect its exit code and output with monitor(action="collect", target=${JSON.stringify(id)}).`,
 	];
 	if (live.omittedByPolicy === true) {
 		lines.push(`captured ${live.outputBytes} bytes; stdout/stderr omitted by metadata-only policy.`);
@@ -912,7 +912,7 @@ export const bashTool: BuiltinToolSurface = {
 		background: Type.Optional(
 			Type.Boolean({
 				description:
-					'Needs session collector. Returns id, not extra time; monitor(mode="collect", batch_id="<id>"). Recollect, never resubmit.',
+					'Needs session collector. Returns id, not extra time; monitor(action="collect", target="<id>"). Recollect, never resubmit.',
 			}),
 		),
 		output_policy: Type.Optional(

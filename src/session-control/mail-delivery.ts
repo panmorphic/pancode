@@ -43,8 +43,10 @@ import type { TeamRouting } from "../core/session-routing.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
+import { formatTurnEndRef } from "../tools/monitor-collect.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
 import { type TurnPhase, turnIsOver } from "./turn-state.js";
+import { formatWakeMessage } from "./wake-queue.js";
 
 /** How often the seam looks for a session change, and retries mail a busy or blocked loop could not take. */
 const RECONCILE_MS = 1000;
@@ -505,7 +507,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (host === null || deps.sessionId() !== host.sessionId) return;
 		const failure = runFailureNote(event);
 		const outcome = failure === null ? "done" : "failed";
-		const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
+		const turnEnd = deps.api().lastTurnEnd?.() ?? null;
+		const note = (turnEnd !== null ? formatTurnEndRef(turnEnd) : (failure ?? "turn ended")).slice(0, 2000);
 		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 		const stillQueued = new Set(
 			deps
@@ -651,7 +654,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		}
 		if (deps.headless || turnInFlight) return;
 		const api = deps.api();
-		if (api.submitMachineTurn === undefined || api.machineTurnAvailable?.() !== true) return;
+		const submit = api.submitMachineTurn;
+		if (api.wakeQueue === undefined && (submit === undefined || api.machineTurnAvailable?.() !== true)) return;
+		if (api.wakeQueue !== undefined && api.machineTurnAvailable?.() === false) return;
 		const batch = pending;
 		pending = [];
 		const tasks = batch.flatMap((delivery) => (delivery.task === undefined ? [] : [delivery.task]));
@@ -661,30 +666,45 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		turnStop = controller;
 		turnInFlight = true;
 		for (const task of tasks) inTurn.add(task);
-		// A refused turn stays refused while YOLO is paused or the projection is deferred; the 1 s reconcile retries it
-		// instead of an immediate re-pump that would spin.
 		let refused = false;
 		let expiredBeforeStart = false;
-		void api
-			.submitMachineTurn({
-				jobId: "mail",
-				executionId: randomUUID(),
-				text: batch.map((delivery) => delivery.text).join("\n\n"),
-				// The rendered mail quotes the sender's session name, which the titler would take for this session's.
-				titleText: batch.flatMap((delivery) => delivery.subject ?? []).join("\n"),
-				origin,
-				sessionId: owner,
-				signal: controller.signal,
-				isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
-				onStarting: () => {
-					if (tasks.some((task) => !current.taskOpen(task))) {
-						expiredBeforeStart = true;
-						return false;
-					}
-					for (const task of tasks) current.claimed(task);
-					return true;
-				},
-			})
+		const wakeItem = {
+			kind: "mail" as const,
+			label: origin,
+			result: batch.map((delivery) => delivery.text).join("\n\n"),
+			displayLine: batch.map((delivery) => delivery.label ?? delivery.origin).join(" · "),
+			origin,
+			titleText: batch.flatMap((delivery) => delivery.subject ?? []).join("\n"),
+			jobId: "mail",
+			executionId: randomUUID(),
+			sessionId: owner,
+			signal: controller.signal,
+			isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
+			onStarting: () => {
+				if (tasks.some((task) => !current.taskOpen(task))) {
+					expiredBeforeStart = true;
+					return false;
+				}
+				for (const task of tasks) current.claimed(task);
+				return true;
+			},
+		};
+		const wakePromise = api.wakeQueue
+			? api.wakeQueue.enqueue(wakeItem)
+			: submit
+				? submit({
+						jobId: wakeItem.jobId,
+						executionId: wakeItem.executionId,
+						text: formatWakeMessage([wakeItem], []),
+						titleText: wakeItem.titleText,
+						origin: wakeItem.origin,
+						sessionId: wakeItem.sessionId,
+						signal: wakeItem.signal,
+						isAdmissionCurrent: wakeItem.isAdmissionCurrent,
+						onStarting: wakeItem.onStarting,
+					})
+				: Promise.resolve({ status: "refused" as const, turnId: null });
+		void wakePromise
 			.then(
 				(result) => {
 					if (result.status === "refused") {
@@ -693,10 +713,13 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						return;
 					}
 					const outcome = result.status === "succeeded" ? "done" : "failed";
+					const end = deps.api().lastTurnEnd?.() ?? null;
 					const note =
-						result.status === "succeeded"
-							? "the turn that carried it ended without a status report"
-							: `the turn that carried it ${result.status}${result.reason === undefined ? "" : `: ${result.reason}`}`;
+						end !== null
+							? formatTurnEndRef(end)
+							: result.status === "succeeded"
+								? "turn ended"
+								: `turn ${result.status}${result.reason === undefined ? "" : `: ${result.reason}`}`;
 					for (const task of tasks) settle(current, task, outcome, note.slice(0, 2000));
 				},
 				() => {

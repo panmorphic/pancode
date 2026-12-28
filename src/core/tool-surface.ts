@@ -53,7 +53,6 @@ export const COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.Gateway,
 	ToolNames.Dispatch,
 	ToolNames.Monitor,
-	ToolNames.Steer,
 	ToolNames.Tasks,
 	ToolNames.Verify,
 	ToolNames.AskUser,

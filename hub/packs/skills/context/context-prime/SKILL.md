@@ -47,7 +47,7 @@ Work top to bottom and stop as soon as you can say where things stand.
    - `tasks` with `ops=[{op:"list"}]` and `scope="thread"`: this session's goal.
    - `code_nav` with `mode="project"`: orientation, git and operator tasks
      (recorded status is not verification).
-   - `monitor` with `mode="list"`: dispatched runs, including detached work
+   - `monitor` with `action="list"`: dispatched runs, including detached work
      nobody collected.
    - `gateway(op="call", capability="agents", args={action:"status"})`: tasks
      this session assigned or holds, with their latest receipts.

@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
+import { GRAPH_ACTION_POLICY } from "../core/builtin-tools.js";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
 import type { ToolSurface } from "./lazy-tool.js";
 
-export const steerToolSurface = {
-	name: ToolNames.Steer,
+const GRAPH_ACTIONS = Object.keys(GRAPH_ACTION_POLICY);
+
+export const graphToolSurface = {
+	name: ToolNames.Graph,
 	description:
-		"Guide or cancel a running worker (run_id), answer a worker permission request (approve/deny + request_id), or edit an open collective graph (revise, cancel, admit_proposal, refuse_proposal).",
+		"Edit an open collective plan graph behind the gateway: revise, rewire, or cancel tasks, or admit/refuse member graph proposals.",
 	parameters: Type.Object({
-		run_id: Type.Optional(Type.String({ description: "Worker run id." })),
-		action: StringEnum(["guide", "cancel", "approve", "deny", "revise", "admit_proposal", "refuse_proposal"]),
-		message: Type.Optional(Type.String({ description: "guide: message; revise: new task prompt." })),
-		request_id: Type.Optional(Type.String({ description: "approve/deny: permission request id." })),
-		collective: Type.Optional(Type.String({ description: "Open collective id (graph edits)." })),
-		task: Type.Optional(Type.String({ description: "Collective task/step id (revise/cancel)." })),
-		base: Type.Optional(Type.Integer({ minimum: 1, description: "Expected task revision (revise/cancel)." })),
+		action: StringEnum(GRAPH_ACTIONS),
+		target: Type.Optional(Type.String({ description: "Open collective id (e.g. c1, ledger/c1) or member run id." })),
+		task: Type.Optional(Type.String({ description: "Task/step id (revise/rewire/cancel)." })),
+		base: Type.Optional(Type.Integer({ minimum: 1, description: "Expected task revision (revise/rewire/cancel)." })),
+		message: Type.Optional(Type.String({ description: "revise: new task prompt." })),
 		writes: Type.Optional(Type.Array(Type.String(), { description: "revise: write roots (cannot widen)." })),
-		depends_on: Type.Optional(Type.Array(Type.String(), { description: "revise: new dependency ids." })),
+		depends_on: Type.Optional(Type.Array(Type.String(), { description: "revise/rewire: new dependency ids." })),
 		on_running: Type.Optional(
 			StringEnum(["refuse", "restart"], { description: "revise running task: refuse (default) or restart." }),
 		),

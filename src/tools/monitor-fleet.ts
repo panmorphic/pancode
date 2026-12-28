@@ -15,6 +15,7 @@ import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
 import { readFleetRun } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
+import { waitUntil } from "./monitor-collect.js";
 import { OPERATOR_MAIL_YIELD_TEXT, type OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 import { fitsUtf8Bytes, truncateUtf8 } from "./truncate-utf8.js";
@@ -109,7 +110,7 @@ function stepAnswerLines(document: Readonly<Record<string, unknown>>): string[] 
 	for (const { stepId, runId } of fleetEndStepRuns(document)) {
 		const answer = sealedStepAnswer(runId);
 		if (answer === null) continue;
-		const rest = `monitor(mode="answer", run_id="${runId}")`;
+		const rest = `monitor(action="answer", target="${runId}")`;
 		const limit = Math.min(STEP_ANSWER_MAX_BYTES, budget);
 		if (limit <= 0) {
 			lines.push(`${stepId} answer: ${rest}`);
@@ -143,84 +144,45 @@ async function waitForSeal(
 	operatorMail?: OperatorMailChannel,
 	waitSliceMs?: number,
 ): Promise<ToolResult> {
-	const startedAt = performance.now();
 	let current = view;
-	let mailWoken = false;
-	let wakeSleep: (() => void) | null = null;
-	const onMail = (): void => {
-		mailWoken = true;
-		wakeSleep?.();
-	};
-	const unsubscribeMail = operatorMail?.subscribe(onMail);
-	if (operatorMail?.hasPendingSteer() === true) mailWoken = true;
-	const mailPending = (): boolean => mailWoken && (operatorMail?.hasPendingSteer() ?? true);
-	try {
-		while (current.state === "running") {
-			if (signal?.aborted) return { kind: "error", message: `monitor: ${mode} aborted` };
-			const elapsed = Math.round(performance.now() - startedAt);
-			if (mailPending()) {
-				return {
-					kind: "ok",
-					output: [...runningLines(current), OPERATOR_MAIL_YIELD_TEXT].join("\n"),
-					details: {
-						...viewDetails(current),
-						mode,
-						complete: false,
-						timedOut: false,
-						operatorMailPending: true,
-						waitedMs: elapsed,
-					},
-				};
-			}
-			if (elapsed >= timeoutMs) {
-				if (waitSliceMs !== undefined) {
-					return {
-						kind: "ok",
-						output: [
-							...runningLines(current),
-							`${mode} waited ${elapsed}ms and yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm: fleet root ${rootId} keeps running normally. Continue waiting with monitor(mode=${JSON.stringify(mode)}, run_id=${JSON.stringify(rootId)}).`,
-						].join("\n"),
-						details: {
-							...viewDetails(current),
-							mode,
-							timedOut: true,
-							complete: false,
-							waitedMs: elapsed,
-							waitSliced: true,
-							waitSliceMs,
-						},
-					};
-				}
-				return {
-					kind: "ok",
-					output: [
-						...runningLines(current),
-						`${mode} waited ${elapsed}ms: fleet root ${rootId} keeps running normally. Wait again or collect later.`,
-					].join("\n"),
-					details: { ...viewDetails(current), mode, timedOut: true, complete: false, waitedMs: elapsed },
-				};
-			}
-			const aborted = await new Promise<boolean>((resolve) => {
-				const finish = (wasAborted: boolean): void => {
-					clearTimeout(timer);
-					signal?.removeEventListener("abort", onAbort);
-					wakeSleep = null;
-					resolve(wasAborted);
-				};
-				const onAbort = (): void => finish(true);
-				const timer = setTimeout(() => finish(false), Math.min(POLL_MS, timeoutMs - elapsed));
-				wakeSleep = () => finish(false);
-				signal?.addEventListener("abort", onAbort, { once: true });
-				if (signal?.aborted) finish(true);
-				else if (mailPending()) finish(false);
-			});
-			if (aborted) return { kind: "error", message: `monitor: ${mode} aborted` };
+	const stop = await waitUntil({
+		done: () => {
 			current = readView(rootId) ?? current;
-		}
-	} finally {
-		unsubscribeMail?.();
+			return current.state !== "running";
+		},
+		timeoutMs,
+		...(waitSliceMs !== undefined ? { waitSliceMs } : {}),
+		...(signal !== undefined ? { signal } : {}),
+		...(operatorMail !== undefined ? { operatorMail } : {}),
+		pollMs: POLL_MS,
+	});
+	const waitedMs = stop.waitedMs;
+	if (stop.kind === "aborted") return { kind: "error", message: `monitor: ${mode} aborted` };
+	if (stop.kind === "mail") {
+		return {
+			kind: "ok",
+			output: [...runningLines(current), OPERATOR_MAIL_YIELD_TEXT].join("\n"),
+			details: { ...viewDetails(current), mode, complete: false, timedOut: false, operatorMailPending: true, waitedMs },
+		};
 	}
-	const waitedMs = Math.round(performance.now() - startedAt);
+	if (stop.kind === "timeout") {
+		const note =
+			waitSliceMs !== undefined
+				? `${mode} waited ${waitedMs}ms and yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm: fleet root ${rootId} keeps running normally. Continue waiting with monitor(action=${JSON.stringify(mode)}, target=${JSON.stringify(rootId)}).`
+				: `${mode} waited ${waitedMs}ms: fleet root ${rootId} keeps running normally. Wait again or collect later.`;
+		return {
+			kind: "ok",
+			output: [...runningLines(current), note].join("\n"),
+			details: {
+				...viewDetails(current),
+				mode,
+				timedOut: true,
+				complete: false,
+				waitedMs,
+				...(waitSliceMs !== undefined ? { waitSliced: true, waitSliceMs } : {}),
+			},
+		};
+	}
 	if (current.state === "result_not_saved") {
 		return {
 			kind: "error",
@@ -230,16 +192,11 @@ async function waitForSeal(
 	}
 	const answers = current.document !== null ? stepAnswerLines(current.document) : [];
 	let output = [`${mode} complete after ${waitedMs}ms:`, ...viewLines(current), ...answers].join("\n");
-	// Step answers are bounded, but step lists and failure causes are not. Fit collect at its source, like a batch.
 	if (mode === "collect" && !fitsUtf8Bytes(output, BATCH_RESULT_BYTES)) {
-		const pointer = `\n[fleet result cut; monitor(mode="record", run_id=${JSON.stringify(rootId)}) has the fleet record]`;
+		const pointer = `\n[fleet result cut; monitor(action="record", target=${JSON.stringify(rootId)}) has the fleet record]`;
 		output = truncateUtf8(output, BATCH_RESULT_BYTES - Buffer.byteLength(pointer), pointer);
 	}
-	return {
-		kind: "ok",
-		output,
-		details: { ...viewDetails(current), mode, timedOut: false, complete: true, waitedMs },
-	};
+	return { kind: "ok", output, details: { ...viewDetails(current), mode, timedOut: false, complete: true, waitedMs } };
 }
 
 /** Answer monitor for one fleet root id, or refuse it by name when it is unknown here or another project's. */

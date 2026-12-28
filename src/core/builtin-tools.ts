@@ -44,7 +44,7 @@ const DISPATCH_CANCEL: BuiltinActionPolicy = {
 };
 
 /** Per-action policy for `monitor`: reads run in parallel; control actions are dispatch-class and run alone. */
-const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
+export const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
 	list: READ_PARALLEL,
 	status: READ_PARALLEL,
 	peek: READ_PARALLEL,
@@ -57,6 +57,15 @@ const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
 	cancel: DISPATCH_CANCEL,
 	approve: DISPATCH_ALONE,
 	deny: DISPATCH_ALONE,
+};
+
+/** Per-action policy for `graph`: live collective plan edits behind the gateway, same class as old `steer`. */
+export const GRAPH_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
+	revise: DISPATCH_ALONE,
+	rewire: DISPATCH_ALONE,
+	cancel: DISPATCH_CANCEL,
+	admit_proposal: DISPATCH_ALONE,
+	refuse_proposal: DISPATCH_ALONE,
 };
 
 const row = (
@@ -123,7 +132,7 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	[ToolNames.Job]: row("orchestrate", "dispatch", "sequential", "gateway", "orchestrator"),
 	// Per-action policy: observation actions are read/parallel; guide/cancel/approve/deny are dispatch/sequential.
 	[ToolNames.Monitor]: row("orchestrate", "read", "parallel", "direct", "dispatch", MONITOR_ACTION_POLICY),
-	[ToolNames.Steer]: row("orchestrate", "dispatch", "sequential", "direct", "dispatch"),
+	[ToolNames.Graph]: row("orchestrate", "dispatch", "sequential", "gateway", "dispatch", GRAPH_ACTION_POLICY),
 	// Mutates only PanCode-owned session-ledger and project-local .pancode runtime state, never source-workspace files,
 	// so it stays read class and ungated; sequential so two board mutations in one batch never interleave.
 	[ToolNames.Tasks]: row("orchestrate", "read", "sequential", "direct", "every"),

@@ -30,6 +30,7 @@
  */
 
 import { countNoun } from "../core/views/count-words.js";
+import { mailHost } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { fleetRootResultNotSavedMessage } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
@@ -40,9 +41,13 @@ import {
 } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.js";
+import { jobIsComplete } from "../domains/scheduling/index.js";
+import { TASK_TERMINAL_STATES } from "../lib/mailbox/envelope.js";
 import { BACKGROUND_SHELL_PREFIX, type BackgroundWork } from "../tools/background-work.js";
 import { grantRequestLines, requestsAwaitingMain } from "../tools/grant-request-text.js";
+import type { JobOperations } from "../tools/job-types.js";
 import type { ChatLoop } from "./chat-loop.js";
+import { createWakeQueue, type WakeItem } from "./wake-queue.js";
 
 /**
  * How often watched batches are looked at again. A run's terminal event can
@@ -99,19 +104,15 @@ export interface DetachedBatchWakeDeps {
 	openBatches(): ReadonlyArray<DetachedBatchNudgeView>;
 	/** Requests from workers in this session's open batches that the main agent must answer. */
 	pendingDecisions(): ReadonlyArray<DetachedBatchDecision>;
+	/** Extra still-running handle descriptions (active jobs, open peer tasks) included in the wake message. */
+	stillRunningExtra?(): ReadonlyArray<string>;
 	chat: Pick<ChatLoop, "submit" | "turnPhase" | "queuedMessages" | "getSessionId"> &
-		Partial<Pick<ChatLoop, "personActivity">>;
+		Partial<Pick<ChatLoop, "personActivity" | "wakeQueue" | "submitMachineTurn" | "machineTurnAvailable">>;
 	/** True while the operator has nothing in progress on this surface, such as a draft or an open dialog. */
 	operatorIdle(): boolean;
-	/**
-	 * Paint the wake turn's line for the person once it is admitted, as the composer does for typed text. Absent on a
-	 * surface that draws the turn from the chat's own events.
-	 */
 	showTurn?(text: string, origin: string): void;
-	/** Called once a wake turn warning about an unsaved fleet root is admitted, so turn-end nudges do not repeat it. */
 	onUnsavedNotified?(rootId: string): void;
 	pollMs?: number;
-	/** Monotonic. */
 	now?: () => number;
 	setInterval?: (callback: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
@@ -149,39 +150,51 @@ export function detachedBatchDecisions(
 	return decisions;
 }
 
-function buildDetachedBatchWakeMessage(
+function runningWorkLines(running: ReadonlyArray<DetachedBatchNudgeView>, extra: ReadonlyArray<string>): string[] {
+	return [
+		...running.map((view) =>
+			view.id.startsWith(BACKGROUND_SHELL_PREFIX)
+				? `${view.id}: running`
+				: `batch ${view.id}: ${view.terminal}/${view.total} run(s) finished`,
+		),
+		...extra,
+	];
+}
+
+function workWakeItem(
 	ready: ReadonlyArray<DetachedBatchNudgeView>,
-	running: ReadonlyArray<DetachedBatchNudgeView>,
-	decisions: ReadonlyArray<DetachedBatchDecision> = [],
-	unsaved: ReadonlyArray<DetachedBatchNudgeView> = [],
-): string {
-	const parts = ["[PanCode] Background work changed while this session was idle."];
+	decisions: ReadonlyArray<DetachedBatchDecision>,
+	unsaved: ReadonlyArray<DetachedBatchNudgeView>,
+	displayLine: string,
+	callbacks: Pick<WakeItem, "sessionId" | "isAdmissionCurrent" | "onQueued" | "onAdmitted">,
+): WakeItem {
+	const labels: string[] = [
+		...ready.map((view) =>
+			view.id.startsWith(BACKGROUND_SHELL_PREFIX)
+				? `${view.id}: finished`
+				: `batch ${view.id}: ${view.terminal}/${view.total} run(s) finished`,
+		),
+		...unsaved.map((view) => `fleet ${view.id}: result not saved (${view.resultNotSaved})`),
+		...decisions.map((decision) => `decision ${decision.id} (batch ${decision.batchId})`),
+	];
+	const results: string[] = [];
 	if (ready.length > 0)
-		parts.push(
-			`${ready.length} background item(s) settled:\n` +
-				ready
-					.map((view) =>
-						view.id.startsWith(BACKGROUND_SHELL_PREFIX)
-							? `  - ${view.id}: finished`
-							: `  - batch ${view.id}: ${view.terminal}/${view.total} run(s) finished`,
-					)
-					.join("\n") +
-				`\nTheir results are collected into this turn. Any item that is not, collect with monitor mode="collect" batch_id=<id>. Act on the results and continue the work they were started for.`,
-		);
+		results.push("Results are collected into this turn ([Collected] above). Act on them without polling status.");
 	if (unsaved.length > 0)
-		parts.push(
-			`Warning: ${unsaved.length} fleet root(s) finished with result not saved:\n` +
-				unsaved.map((view) => `  - ${fleetRootResultNotSavedMessage(view.id, view.resultNotSaved)}`).join("\n") +
-				`\nDo not wait for them as running; inspect with monitor mode="collect" or report the persistence failure.`,
-		);
+		results.push(...unsaved.map((view) => `Warning: ${fleetRootResultNotSavedMessage(view.id, view.resultNotSaved)}`));
 	if (decisions.length > 0)
-		parts.push(
-			`${decisions.length} worker request(s) are waiting for your decision; the worker stays blocked until you answer:\n` +
-				decisions.map((decision) => `batch ${decision.batchId}: ${decision.lines.join("\n")}`).join("\n"),
+		results.push(
+			`${decisions.length} worker request(s) waiting for your decision:\n${decisions.map((decision) => `batch ${decision.batchId}: ${decision.lines.join("\n")}`).join("\n")}`,
 		);
-	const others = running.length - new Set(decisions.map((decision) => decision.batchId)).size;
-	if (others > 0) parts.push(`${others} other background item(s) are still running; leave those for later.`);
-	return parts.join("\n");
+	return {
+		kind: "work",
+		label: labels.join("; "),
+		result: results.join("\n"),
+		displayLine,
+		origin: DETACHED_BATCH_WAKE_ORIGIN,
+		announcedWork: ready.map((view) => view.id),
+		...callbacks,
+	};
 }
 
 /** What the person reads in place of the message: what ended or asks, in one line. */
@@ -222,12 +235,27 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 	const now = deps.now ?? (() => performance.now());
 	const startTimer = deps.setInterval ?? ((callback, ms) => setInterval(callback, ms).unref());
 	const stopTimer = deps.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>));
-	// Batches seen open and not yet finished: the only ones whose settling may wake this session.
+	const ownQueue = deps.chat.wakeQueue === undefined;
+	const queue = deps.chat.wakeQueue ?? createWakeQueue({ chat: () => deps.chat, coalesceMs: 0 });
 	const watching = new Set<string>();
 	const decisionWakes = new Map<string, DecisionWake>();
 	let timer: unknown = null;
 	let waking = false;
 	let disposed = false;
+
+	const currentStillRunning = (): string[] => {
+		try {
+			const running = deps.openBatches().filter((view) => view.resultNotSaved === undefined && !finished(view));
+			return runningWorkLines(running, deps.stillRunningExtra?.() ?? []);
+		} catch {
+			return [];
+		}
+	};
+	const unbindQueue = queue.bind({
+		operatorIdle: deps.operatorIdle,
+		stillRunning: currentStillRunning,
+		...(deps.showTurn ? { showTurn: deps.showTurn } : {}),
+	});
 
 	const sessionIdle = (): boolean => {
 		const { kind } = deps.chat.turnPhase();
@@ -252,40 +280,6 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		for (const id of ids) decisionWakes.set(id, nextWake(id, event));
 	};
 
-	const wake = (
-		text: string,
-		line: string,
-		readyIds: ReadonlyArray<string>,
-		unsavedIds: ReadonlyArray<string>,
-		decisionIds: ReadonlyArray<string>,
-	): void => {
-		const origin = DETACHED_BATCH_WAKE_ORIGIN;
-		const sessionId = deps.chat.getSessionId();
-		const { stops } = personActivity();
-		waking = true;
-		// A settled batch the session declines to hear about is not raised again: it stays open
-		// and the next turn, whoever starts it, collects it before its model call.
-		void deps.chat
-			.submit(text, {
-				display: { text: line, note: origin },
-				origin,
-				announcedWork: readyIds,
-				isAdmissionCurrent: () => !disposed && deps.chat.getSessionId() === sessionId,
-				onQueued: () => moveDecisions(decisionIds, "admitted"),
-				onAdmitted: () => {
-					moveDecisions(decisionIds, "admitted");
-					for (const id of unsavedIds) deps.onUnsavedNotified?.(id);
-					deps.showTurn?.(line, origin);
-				},
-			})
-			.catch(() => {})
-			.finally(() => {
-				waking = false;
-				moveDecisions(decisionIds, personActivity().stops > stops ? "stopped" : "refused");
-				syncTimer();
-			});
-	};
-
 	function check(): void {
 		if (disposed) return;
 		let views: ReadonlyArray<DetachedBatchNudgeView>;
@@ -297,7 +291,6 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 			return;
 		}
 		const open = new Set(views.map((view) => view.id));
-		// A collected batch leaves the open list, whoever collected it; an answered request leaves the pending list.
 		for (const id of [...watching]) if (!open.has(id)) watching.delete(id);
 		const pending = new Set(decisions.map((decision) => decision.id));
 		for (const id of [...decisionWakes.keys()]) if (!pending.has(id)) decisionWakes.delete(id);
@@ -310,18 +303,30 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 			for (const view of ready) watching.delete(view.id);
 			for (const view of unsaved) watching.delete(view.id);
 			moveDecisions(freshIds, "look");
-			wake(
-				buildDetachedBatchWakeMessage(
-					ready,
-					views.filter((view) => view.resultNotSaved === undefined && !finished(view)),
-					fresh,
-					unsaved,
-				),
-				detachedBatchWakeLine(ready, fresh, unsaved),
-				ready.map((view) => view.id),
-				unsaved.map((view) => view.id),
-				freshIds,
-			);
+			const unsavedIds = unsaved.map((view) => view.id);
+			const sessionId = deps.chat.getSessionId();
+			const { stops } = personActivity();
+			waking = true;
+			void queue
+				.enqueue(
+					workWakeItem(ready, fresh, unsaved, detachedBatchWakeLine(ready, fresh, unsaved), {
+						...(sessionId !== null ? { sessionId } : {}),
+						isAdmissionCurrent: () => !disposed && deps.chat.getSessionId() === sessionId,
+						onQueued: () => moveDecisions(freshIds, "admitted"),
+						onAdmitted: () => {
+							moveDecisions(freshIds, "admitted");
+							for (const id of unsavedIds) deps.onUnsavedNotified?.(id);
+						},
+					}),
+				)
+				.catch(() => {})
+				.finally(() => {
+					waking = false;
+					moveDecisions(freshIds, personActivity().stops > stops ? "stopped" : "refused");
+					syncTimer();
+				});
+		} else {
+			queue.poke();
 		}
 		syncTimer();
 	}
@@ -332,6 +337,8 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 			disposed = true;
 			watching.clear();
 			decisionWakes.clear();
+			unbindQueue();
+			if (ownQueue) queue.dispose();
 			syncTimer();
 		},
 	};
@@ -342,6 +349,7 @@ export interface BackgroundWorkSources {
 	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner" | "getRun" | "assignments">;
 	fleetRuns?: Pick<FleetRunLauncher, "uncollected" | "markCollected"> | null;
 	backgroundWork?: Pick<BackgroundWork, "views" | "subscribe">;
+	jobs?: Pick<JobOperations, "list">;
 }
 
 /** All of a session's background work nothing has collected yet: detached batches, fleet roots and background commands. */
@@ -357,6 +365,22 @@ export function openBackgroundWork({
 	];
 }
 
+function extraStillRunning(sources: BackgroundWorkSources, sessionId: string | null): string[] {
+	const lines: string[] = [];
+	for (const job of sources.jobs?.list() ?? []) {
+		if (!jobIsComplete(job)) {
+			lines.push(
+				`job ${job.id}: ${job.state}${job.nextDueAt !== null ? ` (next ${new Date(job.nextDueAt).toISOString()})` : ""}`,
+			);
+		}
+	}
+	const host = sessionId !== null ? mailHost(sessionId) : undefined;
+	for (const task of host?.tasks().assigned ?? []) {
+		if (!TASK_TERMINAL_STATES.has(task.state)) lines.push(`task:${task.taskId} on ${task.assignee}: ${task.state}`);
+	}
+	return lines;
+}
+
 /** The wake over all of a session's background work. */
 export function createBackgroundWorkWake(
 	sources: BackgroundWorkSources,
@@ -367,6 +391,7 @@ export function createBackgroundWorkWake(
 		...surface,
 		openBatches: () => openBackgroundWork(sources),
 		pendingDecisions: () => detachedBatchDecisions(dispatch),
+		stillRunningExtra: () => extraStillRunning(sources, surface.chat.getSessionId()),
 		...(fleetRuns ? { onUnsavedNotified: fleetRuns.markCollected } : {}),
 	});
 	// Poke only on finish so a shell that settled inside its own turn stays with the turn-end nudge (#58).

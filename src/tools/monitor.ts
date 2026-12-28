@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { MONITOR_ACTION_POLICY } from "../core/builtin-tools.js";
 import {
 	cloneRunToolBudgetEnvelope,
 	formatBudgetPolicy,
@@ -17,16 +18,32 @@ import {
 	runRecordWord,
 } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { collectiveGrants, heldLedger, pendingGrants } from "../domains/agentives/index.js";
-import type { DispatchContract } from "../domains/dispatch/contract.js";
-import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
+import {
+	collectiveGrants,
+	heldLedger,
+	type MailHost,
+	type MailTaskView,
+	mailHost,
+	pendingGrants,
+	pendingGraphProposals,
+} from "../domains/agentives/index.js";
+import type { AbortReason, DispatchContract } from "../domains/dispatch/contract.js";
+import { isFleetRootId, readFleetRootRecord } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import { shownAnswerBytes } from "../domains/dispatch/handback.js";
-import { type DispatchOwnership, dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
+import { editableCollective } from "../domains/dispatch/live-collectives.js";
+import {
+	type DispatchOwnership,
+	dispatchOwnerOf,
+	dispatchOwnership,
+	owningSessionPhrase,
+} from "../domains/dispatch/ownership.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-projection.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
+import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import { addressedWorker, TASK_TERMINAL_STATES } from "../lib/mailbox/envelope.js";
 import type { BackgroundWork } from "./background-work.js";
 import { BACKGROUND_SHELL_PREFIX, backgroundShellDeadlineNote, backgroundShellLabel } from "./background-work.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -38,130 +55,57 @@ import {
 	requestsAwaitingMain,
 } from "./grant-request-text.js";
 import type { JobOperations } from "./job-types.js";
-import { collectBackgroundShell, collectRuns, durableRunEvidence } from "./monitor-collect.js";
+import {
+	backgroundShellStatus,
+	COLLECTIVE_BATCH_ID,
+	cancelBackgroundShell,
+	collectBackgroundShell,
+	collectRuns,
+	durableRunEvidence,
+	effectiveWaitTimeout,
+	formatPeerTaskReceipt,
+	formatTurnEndRef,
+	pendingProposalLines,
+	readCollectiveView,
+	readPeerTurnEnd,
+	waitUntil,
+} from "./monitor-collect.js";
 import { monitorFleetRoot } from "./monitor-fleet.js";
 import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
-import {
-	cacheWaitSliceMs,
-	OPERATOR_MAIL_YIELD_TEXT,
-	type OperatorMailChannel,
-	type ToolInvokeOptions,
-} from "./registry/contract.js";
+import { OPERATOR_MAIL_YIELD_TEXT, type OperatorMailChannel, type ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 import type { FinishedRun } from "./worker-evidence.js";
 
-/**
- * The monitor tool: read-only visibility into known synchronous and detached
- * dispatched runs. The interactive operator/TUI can inspect an active sync
- * run through the dispatch contract; parent-model mid-run observation requires
- * detach because a sequential synchronous dispatch call auto-waits. mode=list
- * enumerates this session's runs, status reports one run's state and progress counters, peek
- * returns the bounded tail of a run's recent events buffered in this process,
- * tools answers what a run executed (its tool calls with outcomes, plus the
- * per-tool totals it settled),
- * record returns the run's settled record and seal verdict, wait observes one run for a bounded
- * time until it is terminal or the timeout fires (it never cancels anything;
- * steer action=cancel stops a run), collect is the batch barrier: a pending
- * snapshot while runs are in flight, full results once every run is terminal.
- * Built strictly on the dispatch domain's ledger, live snapshot, durable
- * batch records, and sealed run records, so wait and collect work
- * across session resume.
- *
- * Those stores are machine-wide, so every mode checks the row against this
- * session first (ownership.ts): list and collect see only what this session
- * dispatched, and the single-run modes read runs of this session or this
- * project. A run another project dispatched is refused by name rather than
- * reported unknown, so the model stops asking about it.
- */
-
 const LIST_LIMIT = 20;
 const PEEK_MAX_BYTES = 8 * 1024;
 const RECORD_MAX_BYTES = 14 * 1024;
-/** The answer leads a record and the JSON takes what is left, so the whole stays under the 16 KiB summary bound. */
 const WAIT_DEFAULT_TIMEOUT_MS = 60_000;
-const WAIT_MAX_TIMEOUT_MS = 10 * 60_000;
-/**
- * Collect blocks while its runs are in flight. A non-blocking collect answered
- * "collect again later" instantly, so a coordinator polling it tripped the
- * identical-call loop guard on the third call and lost its tools for the turn
- * (D3). It waits as long as a blocking dispatch would: workers ran 234 s at the
- * median and 460 s at p90 overnight, so a 30 s default sent a model back to
- * collect eight times for a median run, one model round each.
- */
-const COLLECT_DEFAULT_TIMEOUT_MS = WAIT_MAX_TIMEOUT_MS;
+const COLLECT_DEFAULT_TIMEOUT_MS = 10 * 60_000;
+const MONITOR_CANCEL: AbortReason = { cause: "steer", detail: "canceled through monitor by the dispatching session" };
 
 export interface MonitorToolDeps {
 	dispatch: DispatchContract;
 	runEvents?: Pick<DispatchRunEventRegistry, "eventTail">;
 	jobs?: JobOperations;
-	/** The session's fleet launcher, told when a model-started root's result is collected. */
 	fleetRuns?: Pick<FleetRunLauncher, "markCollected">;
-	/** Background `bash` commands owned by this session (#58). */
 	backgroundWork?: BackgroundWork;
+	getAutonomy?: () => AutonomyLevel;
+	getOperatorAutonomy?: () => AutonomyLevel;
 }
 
-/** A revision fence retains changes that land while a durable snapshot is being read. */
-function observeDispatchChanges(
-	dispatch: DispatchContract,
-	operatorMail?: OperatorMailChannel,
-	batchId?: string,
-): {
-	revision(): number;
-	mailPending(): boolean;
-	wait(revision: number, timeoutMs: number, signal: AbortSignal | undefined): Promise<void>;
-	dispose(): void;
-} {
-	let revision = 0;
-	let wake: (() => void) | null = null;
-	let mailWoken = false;
-	const changed = (): void => {
-		revision += 1;
-		wake?.();
-	};
-	const onMail = (): void => {
-		mailWoken = true;
-		changed();
-	};
-	const unsubscribes: Array<() => void> = [];
-	try {
-		if (dispatch.subscribeChanges) unsubscribes.push(dispatch.subscribeChanges(changed));
-		if (dispatch.grants) unsubscribes.push(dispatch.grants.onPending(changed));
-		// A skipped tail has no run event. Serialized batches also use ledger/collective ids, but have no peer board.
+function subscribeDispatch(dispatch: DispatchContract, batchId?: string): (wake: () => void) => () => void {
+	return (wake) => {
+		const unsubs: Array<() => void> = [];
+		if (dispatch.subscribeChanges) unsubs.push(dispatch.subscribeChanges(wake));
+		if (dispatch.grants) unsubs.push(dispatch.grants.onPending(wake));
 		const ledgerId = batchId && dispatch.collectives?.get(batchId)?.ledgerId;
 		const ledger = ledgerId && heldLedger(ledgerId);
-		if (ledger) unsubscribes.push(ledger.onAppend(changed));
-		if (operatorMail) {
-			unsubscribes.push(operatorMail.subscribe(onMail));
-			if (operatorMail.hasPendingSteer()) mailWoken = true;
-		}
-	} catch (error) {
-		for (const unsubscribe of unsubscribes) unsubscribe();
-		throw error;
-	}
-	return {
-		revision: () => revision,
-		mailPending: () => mailWoken && (operatorMail?.hasPendingSteer() ?? true),
-		wait(observed, timeoutMs, signal) {
-			if (observed !== revision || signal?.aborted) return Promise.resolve();
-			return new Promise<void>((resolve) => {
-				const finish = (): void => {
-					clearTimeout(timer);
-					signal?.removeEventListener("abort", finish);
-					wake = null;
-					resolve();
-				};
-				const timer = setTimeout(finish, timeoutMs);
-				wake = finish;
-				signal?.addEventListener("abort", finish, { once: true });
-				if (observed !== revision || signal?.aborted) finish();
-			});
-		},
-		dispose() {
-			for (const unsubscribe of unsubscribes.splice(0)) unsubscribe();
-			wake?.();
-		},
+		if (ledger) unsubs.push(ledger.onAppend(wake));
+		return () => {
+			for (const u of unsubs) u();
+		};
 	};
 }
 
@@ -210,7 +154,7 @@ function listRuns(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined)
 	for (const run of shown) lines.push(runLine(run));
 	lines.push(
 		"",
-		'Use monitor(run_id=<id>) for state, mode="peek" for recent output, mode="record" for the settled run record.',
+		'Use monitor(target=<id>) for state, action="peek" for recent output, action="record" for the settled run record.',
 	);
 	return {
 		kind: "ok",
@@ -282,7 +226,11 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 	if (pendingPermissions.length > 0) {
 		lines.push("pending permission requests:", ...pendingPermissions.flatMap((view) => grantRequestLines(view)));
 	}
-	const trust = runRecordEnded(run) ? summarizeTrustStatus(durableRunEvidence(run).trustStatus) : null;
+	const evidence = runRecordEnded(run) ? durableRunEvidence(run) : null;
+	const trust = evidence !== null ? summarizeTrustStatus(evidence.trustStatus) : null;
+	if (evidence?.run !== null && evidence?.run !== undefined) {
+		lines.push(`record=run:${run.id}${evidence.run.digest ? ` digest=${evidence.run.digest.slice(0, 12)}` : ""}`);
+	}
 	if (trust)
 		lines.push(
 			`quality: ${trustStateWord("validationGrounding", trust.axes.validationGrounding)}`,
@@ -561,7 +509,7 @@ function runAnswer(
 	const parts = [`answer bytes ${start}-${end} of ${total}`];
 	if (chunk.length > 0) parts.push(chunk);
 	if (answer.truncated) parts.push(`[stored truncated; the run's full text was ${answer.bytes} bytes]`);
-	if (hasMore) parts.push(`more remains: monitor(mode="answer", run_id=${JSON.stringify(runId)}, offset=${end})`);
+	if (hasMore) parts.push(`more remains: monitor(action="answer", target=${JSON.stringify(runId)}, offset=${end})`);
 	return {
 		kind: "ok",
 		output: parts.join("\n"),
@@ -597,7 +545,7 @@ function runRecord(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 			: `answer (${answer.state}, ${answer.bytes} bytes${answer.truncated ? ", stored truncated" : ""}):\n${truncateUtf8(
 					answer.text,
 					answerBytes,
-					`\n[answer cut at ${answerBytes} bytes, this run's answer budget; the rest is in monitor(mode="answer", run_id=${JSON.stringify(runId)})]`,
+					`\n[answer cut at ${answerBytes} bytes, this run's answer budget; the rest is in monitor(action="answer", target=${JSON.stringify(runId)})]`,
 				)}\n\nrun record:\n`;
 	const shown = {
 		seal: record.seal,
@@ -633,13 +581,6 @@ function runRecord(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 	};
 }
 
-/**
- * Observe one run until it is terminal, the timeout fires, or the tool call
- * is aborted. Purely a bounded observation: the run is never cancelled or
- * otherwise affected (steer action=cancel stops a run). Elapsed time uses the
- * monotonic clock: a wall-clock step (NTP sync, VM resume) must not shrink or
- * inflate the timeout window.
- */
 async function runWait(
 	deps: MonitorToolDeps,
 	runId: string,
@@ -649,123 +590,88 @@ async function runWait(
 	operatorMail?: OperatorMailChannel,
 	waitSliceMs?: number,
 ): Promise<ToolResult> {
-	const changes = observeDispatchChanges(deps.dispatch, operatorMail);
-	try {
-		const startedAt = performance.now();
-		let revision = changes.revision();
-		let run = deps.dispatch.getRun(runId);
-		if (!run) return { kind: "error", message: `monitor: unknown run '${runId}'` };
-		const unseen = unseenRunError(ownership, runId, run);
-		if (unseen !== null) return unseen;
-		let assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
-		const rootRunId = assignment?.assignmentId ?? runId;
-		while (assignment?.status === "running" || (assignment === null && !runRecordEnded(run))) {
-			if (signal?.aborted) return { kind: "error", message: "monitor: wait aborted" };
-			const elapsed = Math.round(performance.now() - startedAt);
-			// Waiting on a run whose worker waits on this caller would only run the
-			// request out, so the wait stops and says what to answer (Phase D).
-			const awaiting = requestsAwaitingMain(deps.dispatch, [runId, rootRunId, run.id]);
-			if (awaiting.length > 0) {
-				return {
-					kind: "ok",
-					output: [
-						`wait stopped after ${elapsed}ms: run ${runId} is waiting for your permission decision and keeps running.`,
-						...awaiting.flatMap((view) => grantRequestLines(view)),
-					].join("\n"),
-					details: {
-						mode: "wait",
-						runId,
-						timedOut: false,
-						permissionPending: true,
-						state: assignment?.status ?? runRecordWord(run),
-						waitedMs: elapsed,
-						pendingPermissions: awaiting.map((view) => ({ ...view })),
-					},
-				};
-			}
-			if (changes.mailPending()) {
-				return {
-					kind: "ok",
-					output: OPERATOR_MAIL_YIELD_TEXT,
-					details: {
-						mode: "wait",
-						runId,
-						complete: false,
-						timedOut: false,
-						operatorMailPending: true,
-						state: assignment?.status ?? runRecordWord(run),
-						waitedMs: elapsed,
-					},
-				};
-			}
-			if (elapsed >= timeoutMs) {
-				const state = assignment?.status ?? runRecordWord(run);
-				if (waitSliceMs !== undefined) {
-					const kindLabel = assignment ? "assignment" : "run";
-					return {
-						kind: "ok",
-						output: `${kindLabel} ${runId} is still ${state} after ${elapsed}ms. Waiting yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm; it keeps running normally. Continue waiting with monitor(mode="wait", run_id=${JSON.stringify(runId)}). Only steer(action="cancel") if the result is no longer needed: canceling discards its work.`,
-						details: {
-							mode: "wait",
-							runId,
-							timedOut: true,
-							state,
-							waitedMs: elapsed,
-							waitSliced: true,
-							waitSliceMs,
-						},
-					};
-				}
-				return {
-					kind: "ok",
-					output: `wait timed out after ${timeoutMs}ms: ${assignment ? "assignment" : "run"} ${runId} is still ${state} and keeps running normally. Wait again or collect later. Only steer(action="cancel") if the result is no longer needed: canceling discards its work.`,
-					details: {
-						mode: "wait",
-						runId,
-						timedOut: true,
-						state,
-						waitedMs: elapsed,
-					},
-				};
-			}
-			await changes.wait(revision, timeoutMs - elapsed, signal);
-			if (signal?.aborted) return { kind: "error", message: "monitor: wait aborted" };
-			revision = changes.revision();
+	let run = deps.dispatch.getRun(runId);
+	if (!run) return { kind: "error", message: `monitor: unknown run '${runId}'` };
+	const unseen = unseenRunError(ownership, runId, run);
+	if (unseen !== null) return unseen;
+	let assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
+	const rootRunId = assignment?.assignmentId ?? runId;
+	let awaiting: ReturnType<typeof requestsAwaitingMain> = [];
+	const stop = await waitUntil({
+		done: () => {
 			assignment = deps.dispatch.assignments?.getStored(rootRunId) ?? null;
-			const resolvedRunId = assignment?.terminalRunId ?? runId;
-			run = deps.dispatch.getRun(resolvedRunId) ?? run;
-			if (!run) return { kind: "error", message: `monitor: run '${runId}' disappeared from the ledger while waiting` };
-		}
-		const status = runStatus(deps, runId, ownership);
-		if (status.kind !== "ok") return status;
-		const waitedMs = Math.round(performance.now() - startedAt);
+			run = deps.dispatch.getRun(assignment?.terminalRunId ?? runId) ?? run;
+			if (!run || !(assignment?.status === "running" || (assignment === null && !runRecordEnded(run)))) return true;
+			awaiting = requestsAwaitingMain(deps.dispatch, [runId, rootRunId, run.id]);
+			return awaiting.length > 0;
+		},
+		timeoutMs,
+		...(waitSliceMs !== undefined ? { waitSliceMs } : {}),
+		...(signal !== undefined ? { signal } : {}),
+		...(operatorMail !== undefined ? { operatorMail } : {}),
+		subscribe: subscribeDispatch(deps.dispatch),
+	});
+	if (!run) return { kind: "error", message: `monitor: run '${runId}' disappeared from the ledger while waiting` };
+	const state = assignment?.status ?? runRecordWord(run);
+	if (awaiting.length > 0) {
 		return {
 			kind: "ok",
-			output: `wait complete after ${waitedMs}ms:\n${status.output}`,
-			details: { ...status.details, mode: "wait", timedOut: false, waitedMs },
+			output: [
+				`wait stopped after ${stop.waitedMs}ms: run ${runId} is waiting for your permission decision and keeps running.`,
+				...awaiting.flatMap((view) => grantRequestLines(view)),
+			].join("\n"),
+			details: {
+				mode: "wait",
+				runId,
+				timedOut: false,
+				permissionPending: true,
+				state,
+				waitedMs: stop.waitedMs,
+				pendingPermissions: awaiting.map((view) => ({ ...view })),
+			},
 		};
-	} finally {
-		changes.dispose();
 	}
-}
-
-function boundedTimeout(raw: unknown, fallback: number): number {
-	return typeof raw === "number" && Number.isFinite(raw) && raw > 0
-		? Math.min(Math.floor(raw), WAIT_MAX_TIMEOUT_MS)
-		: fallback;
-}
-
-function effectiveWaitTimeout(
-	raw: unknown,
-	fallback: number,
-	cacheTtlMs: number | undefined,
-): { timeoutMs: number; waitSliceMs: number | undefined } {
-	const requested = boundedTimeout(raw, fallback);
-	const slice = cacheWaitSliceMs(cacheTtlMs);
-	if (slice !== undefined && requested > slice) {
-		return { timeoutMs: slice, waitSliceMs: slice };
+	if (stop.kind === "aborted") return { kind: "error", message: "monitor: wait aborted" };
+	if (stop.kind === "mail")
+		return {
+			kind: "ok",
+			output: OPERATOR_MAIL_YIELD_TEXT,
+			details: {
+				mode: "wait",
+				runId,
+				complete: false,
+				timedOut: false,
+				operatorMailPending: true,
+				state,
+				waitedMs: stop.waitedMs,
+			},
+		};
+	if (stop.kind === "timeout") {
+		const label = assignment ? "assignment" : "run";
+		const output =
+			waitSliceMs !== undefined
+				? `${label} ${runId} is still ${state} after ${stop.waitedMs}ms. Waiting yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm; it keeps running normally. Continue waiting with monitor(action="wait", target=${JSON.stringify(runId)}). Only monitor(action="cancel", target=${JSON.stringify(runId)}) if the result is no longer needed: canceling discards its work.`
+				: `wait timed out after ${timeoutMs}ms: ${label} ${runId} is still ${state} and keeps running normally. Wait again or collect later. Only monitor(action="cancel", target=${JSON.stringify(runId)}) if the result is no longer needed: canceling discards its work.`;
+		return {
+			kind: "ok",
+			output,
+			details: {
+				mode: "wait",
+				runId,
+				timedOut: true,
+				state,
+				waitedMs: stop.waitedMs,
+				...(waitSliceMs !== undefined ? { waitSliced: true, waitSliceMs } : {}),
+			},
+		};
 	}
-	return { timeoutMs: requested, waitSliceMs: undefined };
+	const status = runStatus(deps, runId, ownership);
+	if (status.kind !== "ok") return status;
+	return {
+		kind: "ok",
+		output: `wait complete after ${stop.waitedMs}ms:\n${status.output}`,
+		details: { ...status.details, mode: "wait", timedOut: false, waitedMs: stop.waitedMs },
+	};
 }
 
 async function runCollect(
@@ -778,246 +684,735 @@ async function runCollect(
 	operatorMail?: OperatorMailChannel,
 	waitSliceMs?: number,
 ): Promise<ToolResult> {
-	const changes = observeDispatchChanges(deps.dispatch, operatorMail, batchId);
-	try {
-		const startedAt = performance.now();
-		const collectOnce = () => collectRuns(deps, batchId, runIds, ownership);
-		let revision = changes.revision();
-		let result = await collectOnce();
-		while (result.kind === "ok" && result.details?.complete === false) {
-			if (signal?.aborted) return { kind: "error", message: "monitor: collect aborted" };
-			const elapsed = Math.round(performance.now() - startedAt);
-			const pendingRunIds = Array.isArray(result.details?.pendingRunIds)
-				? result.details.pendingRunIds.filter((entry): entry is string => typeof entry === "string")
-				: [];
-			const board = batchId.length > 0 ? (deps.dispatch.detached?.get(batchId)?.board ?? null) : null;
-			const awaiting =
-				board !== null
-					? collectiveRequestsAwaitingMain(
-							deps.dispatch,
-							pendingGrants({ grants: collectiveGrants(board.ledger, board.collective) }).map((grant) => grant.request),
-						)
-					: requestsAwaitingMain(deps.dispatch, pendingRunIds);
-			if (awaiting.length > 0) {
-				return {
-					...result,
-					output: [
-						result.output,
-						"",
-						"A worker in this batch is waiting for your permission decision; collect stopped so you can answer it:",
-						...awaiting.flatMap((view) => grantRequestLines(view)),
-					].join("\n"),
-					details: {
-						...result.details,
-						timedOut: false,
-						permissionPending: true,
-						waitedMs: elapsed,
-						pendingPermissions: awaiting.map((view) => ({ ...view })),
-					},
-				};
-			}
-			const pendingProposals = Array.isArray(result.details?.pendingProposals) ? result.details.pendingProposals : [];
-			const pendingTaskIds = Array.isArray(result.details?.pendingTaskIds) ? result.details.pendingTaskIds : [];
-			if (pendingRunIds.length === 0 && pendingTaskIds.length === 0 && pendingProposals.length > 0) {
-				return {
-					...result,
-					details: {
-						...result.details,
-						timedOut: false,
-						proposalPending: true,
-						waitedMs: elapsed,
-					},
-				};
-			}
-			if (changes.mailPending()) {
-				return {
-					...result,
-					output: `${result.output}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
-					details: {
-						...result.details,
-						complete: false,
-						timedOut: false,
-						operatorMailPending: true,
-						waitedMs: elapsed,
-					},
-				};
-			}
-			if (elapsed >= timeoutMs) {
-				if (waitSliceMs !== undefined) {
-					const handle =
-						batchId.length > 0
-							? `monitor(mode="collect", batch_id=${JSON.stringify(batchId)})`
-							: `monitor(mode="collect", run_ids=${JSON.stringify(runIds)})`;
-					return {
-						...result,
-						output: `${result.output}\n\ncollect waited ${elapsed}ms and yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm; the runs keep running normally. Continue waiting with ${handle}.`,
-						details: { ...result.details, timedOut: true, waitedMs: elapsed, waitSliced: true, waitSliceMs },
-					};
-				}
-				return {
-					...result,
-					output: `${result.output}\n\ncollect waited ${elapsed}ms; the runs keep running normally.`,
-					details: { ...result.details, timedOut: true, waitedMs: elapsed },
-				};
-			}
-			await changes.wait(revision, timeoutMs - elapsed, signal);
-			if (signal?.aborted) return { kind: "error", message: "monitor: collect aborted" };
-			revision = changes.revision();
-			result = await collectOnce();
-		}
-		if (result.kind !== "ok") return result;
+	let result = await collectRuns(deps, batchId, runIds, ownership);
+	let awaiting: ReturnType<typeof requestsAwaitingMain> = [];
+	let proposalPending = false;
+	const checkPending = (): boolean => {
+		if (result.kind !== "ok" || result.details?.complete !== false) return true;
+		const pendingRunIds = Array.isArray(result.details.pendingRunIds)
+			? result.details.pendingRunIds.filter((entry): entry is string => typeof entry === "string")
+			: [];
+		const board = batchId.length > 0 ? (deps.dispatch.detached?.get(batchId)?.board ?? null) : null;
+		awaiting =
+			board !== null
+				? collectiveRequestsAwaitingMain(
+						deps.dispatch,
+						pendingGrants({ grants: collectiveGrants(board.ledger, board.collective) }).map((grant) => grant.request),
+					)
+				: requestsAwaitingMain(deps.dispatch, pendingRunIds);
+		if (awaiting.length > 0) return true;
+		const pendingProposals = Array.isArray(result.details.pendingProposals) ? result.details.pendingProposals : [];
+		const pendingTaskIds = Array.isArray(result.details.pendingTaskIds) ? result.details.pendingTaskIds : [];
+		proposalPending = pendingRunIds.length === 0 && pendingTaskIds.length === 0 && pendingProposals.length > 0;
+		return proposalPending;
+	};
+	let first = true;
+	const stop = await waitUntil({
+		done: async () => {
+			if (!first) result = await collectRuns(deps, batchId, runIds, ownership);
+			first = false;
+			return checkPending();
+		},
+		timeoutMs,
+		...(waitSliceMs !== undefined ? { waitSliceMs } : {}),
+		...(signal !== undefined ? { signal } : {}),
+		...(operatorMail !== undefined ? { operatorMail } : {}),
+		subscribe: subscribeDispatch(deps.dispatch, batchId),
+	});
+	if (result.kind !== "ok") return result;
+	if (awaiting.length > 0) {
 		return {
 			...result,
-			details: { ...result.details, timedOut: false, waitedMs: Math.round(performance.now() - startedAt) },
+			output: [
+				result.output,
+				"",
+				"A worker in this batch is waiting for your permission decision; collect stopped so you can answer it:",
+				...awaiting.flatMap((view) => grantRequestLines(view)),
+			].join("\n"),
+			details: {
+				...result.details,
+				timedOut: false,
+				permissionPending: true,
+				waitedMs: stop.waitedMs,
+				pendingPermissions: awaiting.map((view) => ({ ...view })),
+			},
 		};
-	} finally {
-		changes.dispose();
 	}
+	if (proposalPending)
+		return { ...result, details: { ...result.details, timedOut: false, proposalPending: true, waitedMs: stop.waitedMs } };
+	if (stop.kind === "aborted") return { kind: "error", message: "monitor: collect aborted" };
+	if (stop.kind === "mail")
+		return {
+			...result,
+			output: `${result.output}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
+			details: { ...result.details, complete: false, timedOut: false, operatorMailPending: true, waitedMs: stop.waitedMs },
+		};
+	if (stop.kind === "timeout") {
+		const handle =
+			batchId.length > 0
+				? `monitor(action="collect", target=${JSON.stringify(batchId)})`
+				: `monitor(action="collect", target=${JSON.stringify(runIds.length === 1 ? runIds[0] : runIds)})`;
+		const tail =
+			waitSliceMs !== undefined
+				? `collect waited ${stop.waitedMs}ms and yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm; the runs keep running normally. Continue waiting with ${handle}.`
+				: `collect waited ${stop.waitedMs}ms; the runs keep running normally.`;
+		return {
+			...result,
+			output: `${result.output}\n\n${tail}`,
+			details: {
+				...result.details,
+				timedOut: true,
+				waitedMs: stop.waitedMs,
+				...(waitSliceMs !== undefined ? { waitSliced: true, waitSliceMs } : {}),
+			},
+		};
+	}
+	return { ...result, details: { ...result.details, timedOut: false, waitedMs: stop.waitedMs } };
+}
+
+/** The refusal for a run or assignment this session did not dispatch, or null when it did. */
+function foreignRunError(
+	deps: MonitorToolDeps,
+	runId: string,
+	options: ToolInvokeOptions | undefined,
+): ToolResult | null {
+	const run = deps.dispatch.getRun(runId);
+	const assignment = deps.dispatch.assignments?.getStored(run?.lineage?.rootRunId ?? runId) ?? null;
+	const owned = run ?? (assignment === null ? null : deps.dispatch.getRun(assignment.assignmentId));
+	if (owned === null) return null;
+	const ownership = ownershipFor(deps, options);
+	if (ownership.ownsRun(owned)) return null;
+	return {
+		kind: "error",
+		message: `monitor: run '${runId}' belongs to ${owningSessionPhrase(ownership, owned.sessionId)}; only the session that dispatched it can guide or cancel it`,
+	};
+}
+
+function guideRun(deps: MonitorToolDeps, runId: string, message: string): ToolResult {
+	if (message.length === 0) return { kind: "error", message: "monitor: action=guide requires a non-empty message" };
+	try {
+		deps.dispatch.steer(runId, message);
+	} catch (err) {
+		return {
+			kind: "error",
+			message: err instanceof Error ? err.message : String(err),
+			details: { action: "guide", runId, refusal: { kind: "run_not_active" } },
+		};
+	}
+	return {
+		kind: "ok",
+		output: `guidance queued for run ${runId} (${message.length} chars); the worker sees it as a user message at its next turn boundary.`,
+		details: { action: "guide", runId, chars: message.length },
+	};
+}
+
+function cancelRun(deps: MonitorToolDeps, runId: string): ToolResult {
+	const run = deps.dispatch.getRun(runId);
+	const assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
+	if (!run && !assignment) return { kind: "error", message: `monitor: unknown run or assignment '${runId}'` };
+	const assignmentId = assignment?.status === "running" ? assignment.assignmentId : undefined;
+	if (assignmentId === undefined && (!run || runRecordEnded(run))) {
+		return {
+			kind: "error",
+			message: `monitor: run or assignment '${runId}' already finished (state=${assignment?.status ?? (run ? runRecordWord(run) : "unknown")}); nothing to cancel`,
+		};
+	}
+	if (deps.dispatch.abort(assignmentId ?? runId, MONITOR_CANCEL) === "too_late")
+		return { kind: "error", message: `monitor: too late to cancel '${runId}'; landing or sealing has started` };
+	if (assignmentId !== undefined) {
+		return {
+			kind: "ok",
+			output: `cancellation signalled for assignment ${assignmentId}; its current attempt will finalize and no future attempt will start.`,
+			details: { action: "cancel", runId: assignmentId, assignmentId },
+		};
+	}
+	return {
+		kind: "ok",
+		output: `cancellation signalled for run ${runId}; the run finalizes with outcome=canceled and its run record notes the cancellation.`,
+		details: { action: "cancel", runId },
+	};
+}
+
+async function decideGrant(
+	deps: MonitorToolDeps,
+	runId: string,
+	action: "approve" | "deny",
+	requestId: string,
+	options: ToolInvokeOptions | undefined,
+): Promise<ToolResult> {
+	const grants = deps.dispatch.grants;
+	if (grants === undefined)
+		return { kind: "error", message: "monitor: worker permission requests are not available in this context" };
+	if (requestId.length === 0)
+		return {
+			kind: "error",
+			message: `monitor: action=${action} requires request_id from the dispatch or monitor output`,
+		};
+	const outcome = await grants.decideAsMain({
+		requestId,
+		runId,
+		decision: action,
+		sessionId: options?.sessionId ?? null,
+		autonomy: deps.getAutonomy?.() ?? "default",
+		...(deps.getOperatorAutonomy ? { operatorAutonomy: deps.getOperatorAutonomy() } : {}),
+		...(options?.turnConstraints !== undefined ? { turnConstraints: options.turnConstraints } : {}),
+		...(options?.signal !== undefined ? { signal: options.signal } : {}),
+	});
+	if (!outcome.ok) {
+		return {
+			kind: "error",
+			message: `monitor: ${outcome.message}`,
+			details: { action, runId, requestId, ...(outcome.view !== undefined ? { request: { ...outcome.view } } : {}) },
+		};
+	}
+	return {
+		kind: "ok",
+		output: `${outcome.message}. Follow the run with monitor(action="wait", target="${runId}").`,
+		details: {
+			action,
+			runId,
+			requestId,
+			decision: outcome.decision,
+			decidedBy: outcome.decidedBy,
+			request: { ...outcome.view },
+		},
+	};
+}
+
+function peerSessionIdOf(address: string): string | null {
+	if (!address.startsWith("session:") || address.includes("@")) return null;
+	return address.slice("session:".length);
+}
+
+function matchingAssignedTasks(host: MailHost, address: string): MailTaskView[] {
+	const resolved = address === "creator" ? (host.creator() ?? address) : address;
+	return host.tasks().assigned.filter((task) => task.assignee === resolved || task.assignee === address);
+}
+
+async function handlePeerTarget(
+	action: string,
+	target: { kind: "peer"; address: string } | { kind: "peer-task"; taskId: string },
+	args: Record<string, unknown>,
+	options: ToolInvokeOptions | undefined,
+): Promise<ToolResult> {
+	const sessionId = options?.sessionId;
+	const host = sessionId === undefined ? undefined : mailHost(sessionId);
+	const label = target.kind === "peer" ? target.address : `task:${target.taskId}`;
+	if (host === undefined) {
+		return { kind: "error", message: "monitor: agent mail is not running for this session yet" };
+	}
+	if (action === "cancel") {
+		return {
+			kind: "error",
+			message: `monitor: peer target '${label}' is an independent session and cannot be canceled directly; guide it to stop with monitor(action="guide", target=${JSON.stringify(label)}, message="stop") or let its task deadline expire.`,
+		};
+	}
+	if (action === "guide") {
+		const message = typeof args.message === "string" ? args.message.trim() : "";
+		if (message.length === 0) return { kind: "error", message: "monitor: action=guide requires a non-empty message" };
+		let to = target.kind === "peer" ? target.address : "";
+		if (target.kind === "peer-task") {
+			const task = host.tasks().assigned.find((entry) => entry.taskId === target.taskId);
+			if (task === undefined) return { kind: "error", message: `monitor: unknown assigned task '${target.taskId}'` };
+			to = task.assignee;
+		}
+		const sent = await host.send({ to, text: message, urgent: true });
+		if (sent.status === "refused") {
+			return { kind: "error", message: `monitor: guide to ${to} refused: ${sent.reason}` };
+		}
+		return {
+			kind: "ok",
+			output: `guidance sent urgently to ${sent.to} (mail ${sent.id}, status=${sent.status}).`,
+			details: { action: "guide", target: sent.to, status: sent.status, mailId: sent.id },
+		};
+	}
+	if (action !== "status" && action !== "wait" && action !== "collect") {
+		return {
+			kind: "error",
+			message: `monitor: action=${action} applies to worker runs, not peer sessions (use status, collect, wait, or guide).`,
+		};
+	}
+	if (target.kind === "peer" && target.address.includes("@") && action === "status") {
+		const remote = await host.watchRemote(target.address, 0, undefined, options?.signal);
+		if (!remote.ok) return { kind: "error", message: `monitor: status for ${target.address} failed: ${remote.reason}` };
+		const lines = [
+			`peer ${target.address} state=${remote.view.state}${remote.view.surface ? ` surface=${remote.view.surface}` : ""}`,
+			...remote.view.tasks.map((task) => `- task ${task.taskId} state=${task.state}: ${task.note}`),
+		];
+		return {
+			kind: "ok",
+			output: lines.join("\n"),
+			details: { mode: "status", target: target.address, remote: remote.view },
+		};
+	}
+	const findTasks = (): MailTaskView[] =>
+		target.kind === "peer-task"
+			? host.tasks().assigned.filter((entry) => entry.taskId === target.taskId)
+			: matchingAssignedTasks(host, target.address);
+	const waiting = action === "wait" || action === "collect";
+	const fallback = action === "collect" ? COLLECT_DEFAULT_TIMEOUT_MS : WAIT_DEFAULT_TIMEOUT_MS;
+	const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs);
+	let tasks = findTasks();
+	if (waiting && tasks.length > 0) {
+		const stop = await waitUntil({
+			done: () => {
+				tasks = findTasks();
+				return tasks.every((task) => TASK_TERMINAL_STATES.has(task.state));
+			},
+			timeoutMs,
+			...(waitSliceMs !== undefined ? { waitSliceMs } : {}),
+			...(options?.signal !== undefined ? { signal: options.signal } : {}),
+			...(options?.operatorMail !== undefined ? { operatorMail: options.operatorMail } : {}),
+			pollMs: 250,
+		});
+		if (stop.kind === "aborted") return { kind: "error", message: `monitor: ${action} aborted` };
+		if (stop.kind === "mail")
+			return {
+				kind: "ok",
+				output: `peer tasks still running for ${label}:\n${tasks.map((t) => `- task ${t.taskId} state=${t.state}`).join("\n")}\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
+				details: { mode: action, target: label, complete: false, operatorMailPending: true, waitedMs: stop.waitedMs },
+			};
+		if (stop.kind === "timeout") {
+			const note =
+				waitSliceMs !== undefined
+					? `yielded at the ${waitSliceMs}ms cache-TTL wait slice; continue with monitor(action=${JSON.stringify(action)}, target=${JSON.stringify(label)}).`
+					: `timed out after ${timeoutMs}ms; peer task(s) keep running.`;
+			return {
+				kind: "ok",
+				output: `${action} pending for ${label}: ${note}\n${tasks.map((t) => `- task ${t.taskId} state=${t.state}`).join("\n")}`,
+				details: {
+					mode: action,
+					target: label,
+					complete: false,
+					timedOut: true,
+					waitedMs: stop.waitedMs,
+					...(waitSliceMs !== undefined ? { waitSliced: true, waitSliceMs } : {}),
+				},
+			};
+		}
+	}
+	if (tasks.length > 0) {
+		const turnEnds = new Map<string, Awaited<ReturnType<typeof readPeerTurnEnd>>>();
+		for (const task of tasks) {
+			const sid = peerSessionIdOf(task.assignee);
+			if (sid !== null && !turnEnds.has(task.assignee)) turnEnds.set(task.assignee, await readPeerTurnEnd(sid));
+		}
+		const complete = tasks.every((task) => TASK_TERMINAL_STATES.has(task.state));
+		const lines = [
+			`peer ${action}${waiting && complete ? " complete" : ""} for ${label}:`,
+			...tasks.flatMap((task) => formatPeerTaskReceipt(task, turnEnds.get(task.assignee) ?? null)),
+		];
+		return {
+			kind: "ok",
+			output: lines.join("\n"),
+			details: {
+				mode: action,
+				target: label,
+				complete,
+				tasks: tasks.map((task) => ({
+					taskId: task.taskId,
+					assignee: task.assignee,
+					state: task.state,
+					...(task.note !== undefined ? { note: task.note } : {}),
+					...(turnEnds.get(task.assignee)?.id ? { turnEndId: turnEnds.get(task.assignee)?.id } : {}),
+				})),
+			},
+		};
+	}
+	if (target.kind === "peer-task") {
+		return { kind: "error", message: `monitor: unknown assigned task '${target.taskId}'` };
+	}
+	const resolved = target.address === "creator" ? (host.creator() ?? target.address) : target.address;
+	const listing = host.list().find((entry) => entry.address === resolved || entry.name === target.address);
+	if (action === "status") {
+		if (listing === undefined) return { kind: "error", message: `monitor: unknown peer session '${target.address}'` };
+		const sid = peerSessionIdOf(listing.address);
+		const end = sid !== null ? await readPeerTurnEnd(sid) : null;
+		const lines = [
+			`peer ${listing.address}${listing.name ? ` (${listing.name})` : ""} relation=${listing.relation} state=${listing.state ?? "unknown"}${listing.surface ? ` surface=${listing.surface}` : ""}`,
+			...(end !== null ? [formatTurnEndRef(end)] : []),
+		];
+		return {
+			kind: "ok",
+			output: lines.join("\n"),
+			details: { mode: "status", target: listing.address, state: listing.state, ...(end ? { turnEndId: end.id } : {}) },
+		};
+	}
+	const mails = host.inbox().filter((mail) => mail.origin.includes(resolved.slice(0, 16)));
+	if (mails.length > 0) {
+		return {
+			kind: "ok",
+			output: mails.map((mail) => mail.text).join("\n\n"),
+			details: { mode: action, target: resolved, complete: true, mails: mails.length },
+		};
+	}
+	return { kind: "error", message: `monitor: no assigned task or waiting mail for '${target.address}'` };
+}
+
+async function handlePlanTarget(
+	deps: MonitorToolDeps,
+	action: string,
+	batchId: string,
+	args: Record<string, unknown>,
+	options: ToolInvokeOptions | undefined,
+	ownership: DispatchOwnership,
+): Promise<ToolResult> {
+	if (action === "guide") {
+		return {
+			kind: "error",
+			message: `monitor: plan '${batchId}' has multiple runs; guide one worker with monitor(action="guide", target="<run_id>", message=...) or edit an open collective with gateway(op="call", capability="graph", ...).`,
+		};
+	}
+	if (action === "collect" || action === "wait") {
+		const fallback = action === "collect" ? COLLECT_DEFAULT_TIMEOUT_MS : WAIT_DEFAULT_TIMEOUT_MS;
+		const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs);
+		return runCollect(deps, batchId, [], timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);
+	}
+	if (action === "cancel") {
+		const record = deps.dispatch.detached?.get(batchId) ?? null;
+		const liveCol = deps.dispatch.collectives?.get(batchId) ?? null;
+		if (record !== null && !ownership.ownsBatch(record)) {
+			return {
+				kind: "error",
+				message: `monitor: plan '${batchId}' belongs to another session; only the session that dispatched it can cancel it`,
+			};
+		}
+		if (record === null && liveCol !== null) {
+			const check = editableCollective(
+				deps.dispatch.collectives,
+				{ collective: batchId },
+				options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
+			);
+			if (!check.ok) return { kind: "error", message: `monitor: ${check.reason}` };
+		}
+		const runIds = record
+			? record.runs.map((entry) => entry.assignmentId)
+			: liveCol
+				? deps.dispatch
+						.listRuns(undefined, (run) => !runRecordEnded(run) && ownership.ownsRun(run))
+						.filter(
+							(run) =>
+								run.ledgerLocator?.ledger === liveCol.ledgerId && run.ledgerLocator?.collective === liveCol.collectiveId,
+						)
+						.map((run) => run.id)
+				: [];
+		if (record === null && liveCol === null) return { kind: "error", message: `monitor: unknown plan '${batchId}'` };
+		const canceledIds: string[] = [];
+		for (const id of runIds) {
+			const res = cancelRun(deps, id);
+			if (res.kind === "ok") canceledIds.push(id);
+		}
+		if (canceledIds.length === 0)
+			return { kind: "error", message: `monitor: plan '${batchId}' has no running workers left to cancel` };
+		return {
+			kind: "ok",
+			output: `cancellation signalled for ${canceledIds.length} run(s) in plan ${batchId}: ${canceledIds.join(", ")}.`,
+			details: { action: "cancel", target: batchId, canceledRunIds: canceledIds },
+		};
+	}
+	if (action === "status") {
+		const record = deps.dispatch.detached?.get(batchId) ?? null;
+		const liveCol = deps.dispatch.collectives?.get(batchId) ?? null;
+		const match = COLLECTIVE_BATCH_ID.exec(batchId);
+		const boardRef =
+			record?.board ??
+			(liveCol ? { ledger: liveCol.ledgerId, collective: liveCol.collectiveId } : null) ??
+			(match?.[1] && match[2] ? { ledger: match[1], collective: match[2] } : null);
+		if (record !== null && !ownership.collectsBatch(record) && !ownership.inherits(record)) {
+			return {
+				kind: "error",
+				message: `monitor: plan '${batchId}' belongs to another session; only its owning session can inspect it`,
+			};
+		}
+		const view = readCollectiveView(boardRef);
+		if (record === null && view === null) return { kind: "error", message: `monitor: unknown plan '${batchId}'` };
+		const lines = [`plan ${batchId}${record?.collectedAt ? " (collected)" : ""}:`];
+		if (record !== null) {
+			for (const entry of record.runs) {
+				const run = deps.dispatch.getRun(entry.assignmentId) ?? deps.dispatch.getRun(entry.runId);
+				const asgn = deps.dispatch.assignments?.getStored(entry.assignmentId);
+				lines.push(
+					`- ${entry.assignmentId} agent=${entry.agentId} state=${asgn?.status ?? (run ? runRecordWord(run) : "missing")}`,
+				);
+			}
+		}
+		if (view !== null) {
+			for (const task of view.tasks) lines.push(`- task ${task.id} rev=${task.rev} state=${task.state}`);
+			const proposals = view.close === undefined ? pendingGraphProposals(view) : [];
+			lines.push(...pendingProposalLines(view.id, proposals));
+		}
+		return { kind: "ok", output: lines.join("\n"), details: { mode: "status", target: batchId } };
+	}
+	return {
+		kind: "error",
+		message: `monitor: action=${action} observes or decides one worker run; call monitor(action="status", target=${JSON.stringify(batchId)}) to see its run ids.`,
+	};
+}
+
+type MonitorTarget =
+	| { kind: "shell"; id: string }
+	| { kind: "job"; id: string }
+	| { kind: "peer"; address: string }
+	| { kind: "peer-task"; taskId: string }
+	| { kind: "fleet"; rootId: string }
+	| { kind: "plan"; batchId: string }
+	| { kind: "run"; runId: string };
+
+function resolveTarget(raw: string, deps: MonitorToolDeps, sessionId: string | undefined): MonitorTarget {
+	if (raw.startsWith("plan:")) {
+		const inner = raw.slice(5).trim();
+		return isFleetRootId(inner) ? { kind: "fleet", rootId: inner } : { kind: "plan", batchId: inner };
+	}
+	if (raw.startsWith(BACKGROUND_SHELL_PREFIX)) return { kind: "shell", id: raw };
+	if (raw.startsWith("job:")) return { kind: "job", id: raw.slice(4).trim() };
+	if (raw.startsWith("job-") || deps.jobs?.status(raw) != null) return { kind: "job", id: raw };
+	if (raw === "creator" || raw.startsWith("session:")) return { kind: "peer", address: raw };
+	if (raw.startsWith("task:")) return { kind: "peer-task", taskId: raw.slice(5).trim() };
+	if (isFleetRootId(raw)) return { kind: "fleet", rootId: raw };
+	if (raw.startsWith("worker:")) {
+		const { runId, seat } = addressedWorker(raw as `worker:${string}`);
+		if (seat !== undefined) {
+			const named = deps.dispatch.getRun(runId);
+			const col = named?.ledgerLocator;
+			if (col) {
+				const member = deps.dispatch
+					.listRuns()
+					.find(
+						(r) =>
+							r.ledgerLocator?.ledger === col.ledger &&
+							r.ledgerLocator?.collective === col.collective &&
+							r.ledgerLocator?.member === seat,
+					);
+				if (member) return { kind: "run", runId: member.id };
+			}
+		}
+		return { kind: "run", runId };
+	}
+	const batch = deps.dispatch.detached?.get(raw) ?? null;
+	const liveCol = deps.dispatch.collectives?.get(raw) ?? null;
+	if (
+		batch !== null ||
+		liveCol !== null ||
+		COLLECTIVE_BATCH_ID.test(raw) ||
+		/^c[1-9]\d*$/.test(raw) ||
+		(raw.startsWith("batch-") && deps.dispatch.getRun(raw) === null && deps.dispatch.assignments?.getStored(raw) === null)
+	) {
+		return { kind: "plan", batchId: batch?.id ?? (liveCol ? `${liveCol.ledgerId}/${liveCol.collectiveId}` : raw) };
+	}
+	if (deps.dispatch.getRun(raw) === null && deps.dispatch.assignments?.getStored(raw) === null && sessionId) {
+		const host = mailHost(sessionId);
+		if (host?.tasks().assigned.some((t) => t.taskId === raw)) return { kind: "peer-task", taskId: raw };
+		if (host?.list().some((e) => e.address === `session:${raw}` || e.name === raw)) return { kind: "peer", address: raw };
+	}
+	return { kind: "run", runId: raw };
+}
+
+function listAll(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined): ToolResult {
+	let listed = listRuns(deps, options);
+	if (listed.kind === "error") return listed;
+	if (deps.jobs) {
+		const jobs = listJobMonitor(deps.jobs);
+		if (jobs.kind === "ok") {
+			listed = {
+				kind: "ok",
+				output: `${listed.output}\n\n${jobs.output}`,
+				details: { ...listed.details, ...jobs.details },
+			};
+		}
+	}
+	const shells = deps.backgroundWork?.list(options?.sessionId) ?? [];
+	if (shells.length > 0) {
+		const shellLines = shells.map(
+			(shell) => `${shell.id} ${shell.state}  ${backgroundShellLabel(shell.command)}${backgroundShellDeadlineNote(shell)}`,
+		);
+		listed = {
+			kind: "ok",
+			output: `${listed.output}\n\nbackground commands:\n${shellLines.join("\n")}`,
+			details: {
+				...listed.details,
+				shellCount: shells.length,
+				shells: shells.map((shell) => ({ id: shell.id, state: shell.state, command: shell.command })),
+			},
+		};
+	}
+	const host = options?.sessionId ? mailHost(options.sessionId) : undefined;
+	if (host !== undefined) {
+		const peers = host.list().filter((entry) => entry.reachable);
+		const assigned = host.tasks().assigned;
+		if (peers.length > 0 || assigned.length > 0) {
+			const peerLines = [
+				...peers.map((p) => `- ${p.address}${p.name ? ` (${p.name})` : ""} ${p.relation} ${p.state ?? "unknown"}`),
+				...assigned.map((t) => `- task:${t.taskId} to ${t.assignee} state=${t.state}`),
+			];
+			listed = {
+				kind: "ok",
+				output: `${listed.output}\n\npeer sessions and tasks:\n${peerLines.join("\n")}`,
+				details: { ...listed.details, peerCount: peers.length, assignedTaskCount: assigned.length },
+			};
+		}
+	}
+	return listed;
 }
 
 export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 	return {
 		...monitorToolSurface,
 		async run(args, options): Promise<ToolResult> {
-			const jobResult = await runJobMonitor(deps.jobs, args, options);
-			if (jobResult !== null) return jobResult;
-			const explicitRunId = typeof args.run_id === "string" ? args.run_id.trim() : "";
-			const rawRunIds = Array.isArray(args.run_ids) ? args.run_ids : null;
-			const singletonRunId = rawRunIds?.length === 1 && typeof rawRunIds[0] === "string" ? rawRunIds[0].trim() : "";
-			const runId = explicitRunId.length > 0 ? explicitRunId : singletonRunId;
-			const mode = typeof args.mode === "string" ? args.mode : runId.length > 0 ? "status" : "list";
-			if (
-				mode !== "status" &&
-				mode !== "peek" &&
-				mode !== "record" &&
-				mode !== "answer" &&
-				mode !== "list" &&
-				mode !== "wait" &&
-				mode !== "collect" &&
-				mode !== "tools"
-			) {
+			const rawTargets = Array.isArray(args.target)
+				? args.target
+						.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+						.map((s) => s.trim())
+				: null;
+			const singleTarget =
+				typeof args.target === "string"
+					? args.target.trim()
+					: rawTargets !== null && rawTargets.length === 1
+						? (rawTargets[0] ?? "")
+						: "";
+			const hasTarget = singleTarget.length > 0 || (rawTargets !== null && rawTargets.length > 0);
+			const action = typeof args.action === "string" ? args.action : hasTarget ? "status" : "list";
+			if (!Object.hasOwn(MONITOR_ACTION_POLICY, action)) {
 				return {
 					kind: "error",
-					message: `monitor: mode must be status, peek, record, answer, list, wait, collect, or tools; got '${mode}'`,
+					message: `monitor: action must be one of ${Object.keys(MONITOR_ACTION_POLICY).join(", ")}; got '${action}'`,
 				};
 			}
-			const batchArg = typeof args.batch_id === "string" ? args.batch_id.trim() : "";
-			if (mode !== "list" && isFleetRootId(runId) && batchArg.length === 0) {
-				const fallback = mode === "collect" ? COLLECT_DEFAULT_TIMEOUT_MS : WAIT_DEFAULT_TIMEOUT_MS;
-				const waitTimeout =
-					mode === "wait" || mode === "collect"
-						? effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs)
-						: { timeoutMs: boundedTimeout(args.timeout_ms, fallback), waitSliceMs: undefined };
-				return monitorFleetRoot({
-					rootId: runId,
-					mode,
-					timeoutMs: waitTimeout.timeoutMs,
-					...(waitTimeout.waitSliceMs !== undefined ? { waitSliceMs: waitTimeout.waitSliceMs } : {}),
-					signal: options?.signal,
-					ownership: ownershipFor(deps, options),
-					...(deps.fleetRuns !== undefined ? { onCollected: deps.fleetRuns.markCollected } : {}),
-					...(options?.operatorMail !== undefined ? { operatorMail: options.operatorMail } : {}),
-				});
-			}
-			if (mode === "list") {
-				let listed = listRuns(deps, options);
-				if (listed.kind === "error") return listed;
-				if (deps.jobs) {
-					const jobs = listJobMonitor(deps.jobs);
-					if (jobs.kind === "ok") {
-						listed = {
-							kind: "ok",
-							output: `${listed.output}\n\n${jobs.output}`,
-							details: { ...listed.details, ...jobs.details },
-						};
-					}
-				}
-				const shells = deps.backgroundWork?.list(options?.sessionId) ?? [];
-				if (shells.length > 0) {
-					const shellLines = shells.map(
-						(shell) =>
-							`${shell.id} ${shell.state}  ${backgroundShellLabel(shell.command)}${backgroundShellDeadlineNote(shell)}`,
-					);
-					listed = {
-						kind: "ok",
-						output: `${listed.output}\n\nbackground commands:\n${shellLines.join("\n")}`,
-						details: {
-							...listed.details,
-							shellCount: shells.length,
-							shells: shells.map((shell) => ({ id: shell.id, state: shell.state, command: shell.command })),
-						},
+			if (action === "list") return listAll(deps, options);
+			const ownership = ownershipFor(deps, options);
+			if (rawTargets !== null && rawTargets.length > 1) {
+				if (action !== "collect") {
+					return {
+						kind: "error",
+						message: `monitor: action=${action} acts on one target; got ${rawTargets.length} targets. Pass one target, or use action="collect" for multiple runs`,
 					};
-				}
-				return listed;
-			}
-			if (mode === "collect") {
-				const batchId = batchArg;
-				const runIds = rawRunIds
-					? rawRunIds.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
-					: [];
-				if (batchId.length === 0 && runIds.length === 0) {
-					return { kind: "error", message: "monitor: mode=collect requires batch_id or a non-empty run_ids array" };
 				}
 				const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(
 					args.timeout_ms,
 					COLLECT_DEFAULT_TIMEOUT_MS,
 					options?.promptCacheTtlMs,
 				);
-				if (batchId.startsWith(BACKGROUND_SHELL_PREFIX)) {
+				return runCollect(deps, "", rawTargets, timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);
+			}
+			if (singleTarget.length === 0) {
+				return {
+					kind: "error",
+					message: `monitor: action=${action} requires target; call monitor(action="list") first to see running targets`,
+				};
+			}
+			const resolved = resolveTarget(singleTarget, deps, options?.sessionId);
+			if (resolved.kind === "shell") {
+				if (action === "status" || action === "peek")
+					return backgroundShellStatus(deps.backgroundWork, resolved.id, options?.sessionId, action);
+				if (action === "collect" || action === "wait") {
+					const fallback = action === "collect" ? COLLECT_DEFAULT_TIMEOUT_MS : WAIT_DEFAULT_TIMEOUT_MS;
+					const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs);
 					return collectBackgroundShell(
 						deps.backgroundWork,
-						batchId,
+						resolved.id,
 						timeoutMs,
 						options?.signal,
 						options?.operatorMail,
 						waitSliceMs,
+						options?.sessionId,
 					);
 				}
-				return runCollect(
-					deps,
-					batchId,
-					runIds,
-					timeoutMs,
-					options?.signal,
-					ownershipFor(deps, options),
-					options?.operatorMail,
-					waitSliceMs,
-				);
-			}
-			if (runId.length === 0) {
-				if (rawRunIds !== null) {
-					const entryLabel = rawRunIds.length === 1 ? "entry" : "entries";
+				if (action === "cancel")
+					return cancelBackgroundShell(deps.backgroundWork, resolved.id, options?.sessionId, options?.signal);
+				if (action === "guide")
 					return {
 						kind: "error",
-						message: `monitor: mode=${mode} observes one run; got run_ids with ${rawRunIds.length} ${entryLabel}. Pass run_id=<one id>, or use mode=collect run_ids=[...] for a batch`,
+						message: `monitor: background shell '${resolved.id}' has no stdin steering channel; cancel it with monitor(action="cancel", target=${JSON.stringify(resolved.id)}) and run a new command.`,
 					};
-				}
 				return {
 					kind: "error",
-					message: `monitor: mode=${mode} observes one run and needs run_id; call monitor(mode="list") first to see the run ids this session knows about`,
+					message: `monitor: action=${action} applies to worker runs, not background shells (use status, peek, collect, or cancel).`,
 				};
 			}
-			if (mode === "wait") {
+			if (resolved.kind === "job") return runJobMonitor(deps.jobs, resolved.id, action, args, options);
+			if (resolved.kind === "peer" || resolved.kind === "peer-task")
+				return handlePeerTarget(action, resolved, args, options);
+			if (resolved.kind === "fleet") {
+				if (action === "guide")
+					return {
+						kind: "error",
+						message: `monitor: playbook root '${resolved.rootId}' has multiple step runs; inspect step run ids with action="status" and guide one run.`,
+					};
+				if (action === "approve" || action === "deny")
+					return {
+						kind: "error",
+						message: `monitor: answer permission requests on the specific worker run id from monitor(action="status", target=${JSON.stringify(resolved.rootId)}).`,
+					};
+				if (action === "cancel") {
+					const rootRec = readFleetRootRecord(resolved.rootId);
+					if (rootRec === null) return { kind: "error", message: `monitor: unknown fleet root '${resolved.rootId}'` };
+					if (!ownership.inProject(rootRec.cwd))
+						return {
+							kind: "error",
+							message: `monitor: fleet root '${resolved.rootId}' belongs to another project; only sessions in that project can cancel it`,
+						};
+					const active = deps.dispatch
+						.listRuns(undefined, (run) => !runRecordEnded(run) && ownership.ownsRun(run))
+						.filter((run) => run.lineage?.rootRunId === resolved.rootId || run.id === resolved.rootId);
+					if (active.length === 0)
+						return {
+							kind: "error",
+							message: `monitor: playbook root '${resolved.rootId}' has no active worker runs owned by this session to cancel.`,
+						};
+					for (const run of active) deps.dispatch.abort(run.id, MONITOR_CANCEL);
+					return {
+						kind: "ok",
+						output: `cancellation signalled for ${active.length} active step run(s) of ${resolved.rootId}: ${active.map((r) => r.id).join(", ")}.`,
+						details: { action: "cancel", target: resolved.rootId, canceledRunIds: active.map((r) => r.id) },
+					};
+				}
+				const fallback = action === "collect" ? COLLECT_DEFAULT_TIMEOUT_MS : WAIT_DEFAULT_TIMEOUT_MS;
+				const waitTimeout =
+					action === "wait" || action === "collect"
+						? effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs)
+						: { timeoutMs: fallback, waitSliceMs: undefined };
+				return monitorFleetRoot({
+					rootId: resolved.rootId,
+					mode: action as "status" | "peek" | "record" | "answer" | "wait" | "collect" | "tools",
+					timeoutMs: waitTimeout.timeoutMs,
+					...(waitTimeout.waitSliceMs !== undefined ? { waitSliceMs: waitTimeout.waitSliceMs } : {}),
+					signal: options?.signal,
+					ownership,
+					...(deps.fleetRuns !== undefined ? { onCollected: deps.fleetRuns.markCollected } : {}),
+					...(options?.operatorMail !== undefined ? { operatorMail: options.operatorMail } : {}),
+				});
+			}
+			if (resolved.kind === "plan") return handlePlanTarget(deps, action, resolved.batchId, args, options, ownership);
+			// Worker run target
+			const runId = resolved.runId;
+			if (action === "approve" || action === "deny")
+				return decideGrant(deps, runId, action, typeof args.request_id === "string" ? args.request_id.trim() : "", options);
+			if (action === "guide" || action === "cancel") {
+				const foreign = foreignRunError(deps, runId, options);
+				if (foreign !== null) return foreign;
+				return action === "guide"
+					? guideRun(deps, runId, typeof args.message === "string" ? args.message.trim() : "")
+					: cancelRun(deps, runId);
+			}
+			if (action === "collect") {
+				const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(
+					args.timeout_ms,
+					COLLECT_DEFAULT_TIMEOUT_MS,
+					options?.promptCacheTtlMs,
+				);
+				return runCollect(deps, "", [runId], timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);
+			}
+			if (action === "wait") {
 				const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(
 					args.timeout_ms,
 					WAIT_DEFAULT_TIMEOUT_MS,
 					options?.promptCacheTtlMs,
 				);
-				return runWait(
-					deps,
-					runId,
-					timeoutMs,
-					options?.signal,
-					ownershipFor(deps, options),
-					options?.operatorMail,
-					waitSliceMs,
-				);
+				return runWait(deps, runId, timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);
 			}
-			const ownership = ownershipFor(deps, options);
-			if (mode === "status") return runStatus(deps, runId, ownership);
-			if (mode === "peek") return runPeek(deps, runId, ownership);
-			if (mode === "tools") return runTools(deps, runId, ownership);
-			if (mode === "answer") return runAnswer(deps, runId, ownership, args.offset);
+			if (action === "status") return runStatus(deps, runId, ownership);
+			if (action === "peek") return runPeek(deps, runId, ownership);
+			if (action === "tools") return runTools(deps, runId, ownership);
+			if (action === "answer") return runAnswer(deps, runId, ownership, args.offset);
 			return runRecord(deps, runId, ownership);
 		},
 	};

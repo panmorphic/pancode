@@ -18,7 +18,7 @@
 
 import os from "node:os";
 import path from "node:path";
-import { BUILTIN_TOOLS } from "../core/builtin-tools.js";
+import { BUILTIN_TOOLS, builtinActionPolicy } from "../core/builtin-tools.js";
 import { normalizeGatewayArguments } from "../core/gateway-envelope.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { type BuiltinToolName, ToolNames } from "../core/tool-names.js";
@@ -396,10 +396,15 @@ const MONITOR_VERBS: Readonly<Record<string, readonly [string, string]>> = {
 	status: ["checking", "checked"],
 	peek: ["peeking at", "peeked at"],
 	record: ["reading the run record of", "read the run record of"],
+	answer: ["reading the answer of", "read the answer of"],
 	tools: ["listing the tools of", "listed the tools of"],
 	list: ["listing", "listed"],
 	wait: ["waiting on", "waited on"],
 	collect: ["collecting", "collected"],
+	guide: ["guiding", "guided"],
+	cancel: ["canceling", "canceled"],
+	approve: ["approving", "approved"],
+	deny: ["denying", "denied"],
 };
 
 const sendsRequest = (args: ToolRowArgs): boolean =>
@@ -684,10 +689,10 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.Monitor]: {
 		class: "delegate",
 		verbs: ["checking", "checked"],
-		verbsFor: (args) => MONITOR_VERBS[argText(args, "mode") ?? ""] ?? null,
-		acts: () => false,
+		verbsFor: (args) => MONITOR_VERBS[argText(args, "action") ?? ""] ?? null,
+		acts: (args) => builtinActionPolicy(ToolNames.Monitor, args)?.actionClass !== "read",
 		object: shared(ToolNames.Monitor),
-		consumes: ["run_id", "mode", "batch_id", "run_ids"],
+		consumes: ["target", "action"],
 	},
 	[ToolNames.Agents]: {
 		class: "delegate",
@@ -704,12 +709,19 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.Agents),
 		consumes: ["action", "to"],
 	},
-	[ToolNames.Steer]: {
+	[ToolNames.Graph]: {
 		class: "delegate",
-		verbs: ["steering", "steered"],
-		verbsFor: (args) => (args.action === "cancel" ? ["canceling", "canceled"] : null),
-		object: shared(ToolNames.Steer),
-		consumes: ["run_id", "action"],
+		verbs: ["editing", "edited"],
+		verbsFor: (args) =>
+			args.action === "cancel"
+				? ["canceling", "canceled"]
+				: args.action === "admit_proposal"
+					? ["admitting", "admitted"]
+					: args.action === "refuse_proposal"
+						? ["refusing", "refused"]
+						: null,
+		object: shared(ToolNames.Graph),
+		consumes: ["target", "action"],
 	},
 	[ToolNames.Tasks]: {
 		class: "delegate",

@@ -619,7 +619,7 @@ export function fitBatchResult(
 function cutRunPointer(block: RunBlock): string {
 	return block.answered
 		? `the whole answer is in ${fullAnswerPointer(block.runId)}`
-		: `it sealed no answer; what it recorded is in monitor(mode="record", run_id=${JSON.stringify(block.runId)})`;
+		: `it sealed no answer; what it recorded is in monitor(action="record", target=${JSON.stringify(block.runId)})`;
 }
 
 /**
@@ -696,10 +696,10 @@ function fitMinimalRuns(head: string, blocks: ReadonlyArray<RunBlock>, stubs: Re
 	}
 	const closing = (omitted: ReadonlyArray<RunBlock>) => {
 		const ids = omitted.map((block) => block.runId);
-		const named = `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap; monitor(mode="collect", run_ids=${JSON.stringify(ids)}) returns them]`;
+		const named = `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap; monitor(action="collect", target=${JSON.stringify(ids)}) returns them]`;
 		return bytes(named) <= budget / 2
 			? named
-			: `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap, from ${ids[0] ?? "?"} on the runs= line; monitor(mode="collect", run_ids=[...]) returns them]`;
+			: `[${ids.length} of ${blocks.length} runs omitted by this result's ${budget}-byte cap, from ${ids[0] ?? "?"} on the runs= line; monitor(action="collect", target=[...]) returns them]`;
 	};
 	for (let shown = blocks.length - 1; shown >= 0; shown -= 1) {
 		const last = closing(blocks.slice(shown));

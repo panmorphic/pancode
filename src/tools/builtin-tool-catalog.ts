@@ -484,23 +484,23 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			},
 		],
 		uiLabel: "Job",
-		resultSizePolicy: summaryPolicy("Use monitor(job_id=...) for current state and bounded occurrence evidence."),
+		resultSizePolicy: summaryPolicy("Use monitor(target=...) for current state and bounded occurrence evidence."),
 	},
 	[ToolNames.Monitor]: {
-		objective: "Inspect dispatched runs and conversation-owned jobs.",
+		objective: "Inspect, collect, guide, cancel, or approve/deny runs, shells, jobs, peer sessions, and plans.",
 		examples: [
-			{ goal: "List existing worker runs and results without starting a worker", args: { mode: "list" }, startup: true },
+			{ goal: "List running work and results without starting a worker", args: { action: "list" }, startup: true },
 		],
 		uiLabel: "Monitor",
-		resultSizePolicy: batchResultPolicy("Use monitor(mode=record) for full details."),
+		resultSizePolicy: batchResultPolicy('Use monitor(action="record", target=...) for full details.'),
 	},
-	[ToolNames.Steer]: {
-		objective: "Guide or cancel a running dispatched worker.",
-		uiLabel: "Steer",
+	[ToolNames.Graph]: {
+		objective: "Revise, rewire, cancel tasks, or decide graph proposals in an open collective plan.",
+		uiLabel: "Graph",
 		resultSizePolicy: {
 			kind: "exact",
 			maxBytes: 4_096,
-			followUpHint: "Use monitor(mode=status) to confirm the run state after steering.",
+			followUpHint: 'Use monitor(action="status", target=...) to confirm collective state after editing.',
 		},
 	},
 	[ToolNames.Terminal]: {

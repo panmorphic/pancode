@@ -475,7 +475,7 @@ export function renderToolPreview(
 	// its wait keeps its row, since a state is never tier-gated.
 	if (
 		row.toolName === ToolNames.Monitor &&
-		row.args.mode === "collect" &&
+		row.args.action === "collect" &&
 		policy.runSubRows === 0 &&
 		(finished === undefined || status === "ok")
 	)
@@ -679,7 +679,7 @@ export function renderToolPreview(
 		// The action row already names this run. A short monitor summary can
 		// start with the same id; keep the remainder here and the raw result in
 		// inspection, where it is useful as an exact model-facing record.
-		const runId = row.toolName === "monitor" ? row.args.run_id : undefined;
+		const runId = row.toolName === "monitor" && typeof row.args.target === "string" ? row.args.target : undefined;
 		if (typeof runId === "string" && text.startsWith(`${runId} ${UNICODE_GLYPH.sep} `))
 			text = text.slice(runId.length + 3);
 		if (text.trim().length > 0 && !(command && finished !== undefined && printedNothing(finished))) {
