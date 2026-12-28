@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { formatAuthoredCheckNotice, turnAuthoredChecks } from "../../core/call-fact.js";
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { unclassifiedAfterLastCheck } from "../../domains/dispatch/run-findings.js";
 import { validationCommandOf } from "../../domains/safety/check-classifier.js";
 import { capabilityEntries } from "../../domains/safety/finish-entries.js";
@@ -27,7 +27,6 @@ interface HeadlessObserved {
 	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	checks: Array<{ name: string; passed: boolean }>;
-	/** One-line notice when every standing passing check was self-written, worker-written, or of unknown authorship. */
 	authoredCheck?: string;
 	noChecksDeclared?: boolean;
 	unvalidated?: boolean;
@@ -100,8 +99,7 @@ export function observeHeadlessRun(input: {
 		unclassifiedAfterLastCheck: [...new Set(input.effects.unclassifiedFailed ?? [])],
 	});
 	const unclassified = (unclassifiedAfterLastCheck(input.effects)?.count ?? 0) - failedCount;
-	const authoredCheck =
-		input.toolCalls > 0 ? formatAuthoredCheckNotice(turnAuthoredChecks(own, input.workspaceRoot)) : null;
+	const authoredCheck = input.toolCalls > 0 ? turnAuthoredChecks(own, input.workspaceRoot ?? process.cwd()).doubt : null;
 	return {
 		toolCalls: input.toolCalls,
 		refused: input.refused,

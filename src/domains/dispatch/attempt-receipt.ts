@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { formatAuthoredCheckNotice, turnAuthoredChecks } from "../../core/call-fact.js";
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { runtimeSpeaksResponseSchemaDialect } from "../../core/response-schema.js";
 import { workerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
@@ -16,7 +16,6 @@ import { defaultRoutingIntent } from "./routing-intent.js";
 import {
 	createRunResultQuality,
 	deriveRunVerification,
-	filterIndependentVerifyFacts,
 	typedValidationFactsFromObservedEffects,
 	typedValidationFactsFromVerifyCalls,
 	unclassifiedAfterLastCheck,
@@ -124,15 +123,11 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const safetyMetadata = safety.policy?.metadata() ?? null;
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
 		const finalToolStats = snapshotToolStats(toolStats);
-		const authoredChecks = turnAuthoredChecks(attempt.finishContractEntries, envelope.cwd);
-		const authoredCheckNotice = formatAuthoredCheckNotice(authoredChecks);
+		const checks = turnAuthoredChecks(attempt.finishContractEntries, envelope.cwd);
 		const typedValidations = [
-			...filterIndependentVerifyFacts(
-				typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
-				authoredChecks,
-			),
-			...typedValidationFactsFromObservedEffects(effectsSnapshot, authoredChecks),
-		];
+			...typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
+			...typedValidationFactsFromObservedEffects(effectsSnapshot),
+		].filter((fact) => !fact.passed || !checks.passingChecks || checks.independent);
 		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
 		const observedReads =
 			(lifecycle.readOnly || req.council !== undefined) && effectsSnapshot.readPaths.size > 0
@@ -175,7 +170,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			operatorProfileApplied: lifecycle.operatorProfileApplied,
 			...(validationGrounding !== null ? { validationGrounding } : {}),
 			...(unclassified !== null ? { unclassifiedAfterLastCheck: unclassified } : {}),
-			...(authoredCheckNotice !== null ? { authoredCheckNotice } : {}),
+			...(checks.doubt ? { authoredCheckNotice: checks.doubt } : {}),
 			...(lifecycle.capabilityMismatch !== null
 				? {
 						capabilityMismatch: {
@@ -215,7 +210,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			toolActivity,
 			verification: deriveRunVerification(
 				{ toolStats: finalToolStats, typedValidations },
-				{ capabilityClass: lifecycle.capabilityClass, checkFreshness },
+				{ capabilityClass: lifecycle.capabilityClass, checkFreshness, checks },
 			),
 			routingIntent: req.routingIntent ?? defaultRoutingIntent(),
 			effectiveFailover: rt.retry.failoverModeFor(req),

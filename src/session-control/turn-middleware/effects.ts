@@ -128,14 +128,6 @@ export function createEffectAppliers(
 				message === FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE ||
 				message === FINISH_CONTRACT_EVIDENCE_SCOPE_ADVISORY_MESSAGE)
 		) {
-			// When the turn's only passing checks are self-written, `finish.authored-check` carries the one doubt line.
-			if (
-				message === FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE &&
-				state.turnSeal?.doubt !== null &&
-				state.turnSeal !== null
-			) {
-				return false;
-			}
 			// CLB-3: unknown coverage is operator status, never a recovery request
 			// or permission to execute another check. A red after the last change is never "checks passed" (bt-44).
 			const failed = message === FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE;

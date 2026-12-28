@@ -50,8 +50,6 @@ export interface TurnMiddlewareDeps {
 	middleware?: MiddlewareContract | undefined;
 	toolRegistry?: ToolRegistry | undefined;
 	session?: SessionContract | undefined;
-	readSessionEntries?: (() => ReadonlyArray<unknown>) | undefined;
-	sessionCwd?: (() => string) | undefined;
 	/** Writes the deferred reminder tail durably before it joins the live history. */
 	hostInserts?: HostInserts | undefined;
 	middlewareToolChoice: MiddlewareToolChoiceControl;

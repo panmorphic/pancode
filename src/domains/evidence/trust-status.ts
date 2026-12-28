@@ -4,8 +4,6 @@ import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
 import {
-	AUTHORED_SCRIPT_PREFIX,
-	isConsistencyCheck,
 	OBSERVED_COMMAND_PREFIX,
 	TRUST_ABSENCE_REASONS,
 	TRUST_ARTIFACT_KINDS,
@@ -14,7 +12,6 @@ import {
 	TRUST_STATUS_SOURCE_KINDS,
 	TRUST_STATUS_STATES,
 	type TrustStatusAxis,
-	WORKER_SCRIPT_PREFIX,
 } from "../../core/telemetry/trust-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { parseWorkerContextProvenance } from "../../lib/worker-wire/context-seed.js";
@@ -500,7 +497,7 @@ export function settledQualityFails(quality: RunTrustFacts["quality"]): boolean 
 
 export function settledQualityValidates(quality: RunTrustFacts["quality"]): boolean {
 	if (quality === null) return false;
-	if (quality.typedValidations.some((fact) => fact.passed && !isConsistencyCheck(fact.sourceId))) return true;
+	if (quality.typedValidations.some((fact) => fact.passed)) return true;
 	return quality.resultContract?.quality === "pass";
 }
 
@@ -560,40 +557,28 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 	if (settledQualityFails(facts.quality))
 		return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
 	const grounding = facts.validationGrounding;
+	// An unobserved tool lane's claims are unknown, never ungrounded (DESIGN 4.8 V1); a failing one already lowered it.
+	if (grounding?.basis === "unobserved-lane" && grounding.ungrounded.length > 0)
+		return attributed("unknown", source, { kind: "validator", id: "unobserved-tool-lane" }, artifacts);
 	if (
 		grounding?.basis === "no-command-executed" &&
 		(grounding.ungrounded.length > 0 || grounding.claimed > grounding.grounded)
 	)
 		return attributed("ungrounded", source, { kind: "validator", id: "command-grounding" }, artifacts);
-	const nonIndependent =
-		facts.quality?.typedValidations.filter((fact) => fact.passed && isConsistencyCheck(fact.sourceId)) ?? [];
-	const hasIndependentVerify =
-		facts.quality?.typedValidations.some((fact) => fact.passed && fact.sourceId === "tool:verify") === true;
-	if (nonIndependent.length > 0 && !hasIndependentVerify) {
-		const selfFacts = nonIndependent.filter((fact) => fact.sourceId.startsWith(AUTHORED_SCRIPT_PREFIX));
-		const workerFacts = nonIndependent.filter((fact) => fact.sourceId.startsWith(WORKER_SCRIPT_PREFIX));
-		const authorityId =
-			selfFacts.length > 0
-				? "self-authored-check"
-				: workerFacts.length > 0
-					? "worker-authored-check"
-					: "unknown-authorship-check";
+	const verification = facts.verification;
+	if (verification.state === "unknown" && verification.basis === "host-observed-command") {
+		const detail = verification.detail;
 		return attributed(
 			"unknown",
 			source,
-			{ kind: "validator", id: authorityId },
-			uniqueBoundedReferences([
-				runRecordReference(facts),
-				...nonIndependent.map((fact) => sha256Reference("validation_result", fact.sourceId, fact.validatorDigest)),
-			]),
+			{ kind: "validator", id: "check-authorship" },
+			isTrustStatusIdentifier(detail)
+				? [runRecordReference(facts), { kind: "validation_result", id: detail }]
+				: [runRecordReference(facts)],
 		);
 	}
-	// An unobserved tool lane's claims are unknown, never ungrounded (DESIGN 4.8 V1); a failing one already lowered it.
-	if (grounding?.basis === "unobserved-lane" && grounding.ungrounded.length > 0)
-		return attributed("unknown", source, { kind: "validator", id: "unobserved-tool-lane" }, artifacts);
 	if (settledQualityValidates(facts.quality))
 		return attributed("validated", source, { kind: "validator", id: "result-quality" }, artifacts);
-	const verification = facts.verification;
 	if (verification.state === "verified")
 		return attributed("validated", source, { kind: "validator", id: verification.basis }, artifacts);
 	if (verification.state === "unverified") return absentTrustStatus("not_observed");

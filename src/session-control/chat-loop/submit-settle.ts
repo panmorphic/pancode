@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
@@ -245,7 +246,9 @@ export async function settleSubmittedTurn(
 			const collected = outcomeCollector.take(userTurnId, activeUserTurnIdAtSettle);
 			const messagesAtSettle = [...agentRuntime.agent.state.messages];
 			const finalMessage = [...messagesAtSettle].reverse().find((message) => message.role === "assistant");
-			const finalEntry = deps.readSessionEntries?.().find((entry) => entry.turnId === lastTurnIdAtSettle);
+			const entries = deps.readSessionEntries?.() ?? deps.session.readEntries();
+			const seal = turnAuthoredChecks(entries, deps.session.current()?.cwd ?? process.cwd(), userTurnId);
+			const finalEntry = entries.find((entry) => entry.turnId === lastTurnIdAtSettle);
 			const finalPayload =
 				finalEntry?.kind === "message" && finalEntry.role === "assistant"
 					? (finalEntry.payload as { text?: unknown; stopReason?: unknown })
@@ -261,7 +264,7 @@ export async function settleSubmittedTurn(
 			const noAnswer = ending?.kind === "no_answer" ? ending.cause : undefined;
 			const record = reduceTurnOutcome({
 				...collected,
-				...(state.turnSeal !== null ? { seal: state.turnSeal } : {}),
+				seal,
 				turnId: userTurnId,
 				turnIndex,
 				continuation,

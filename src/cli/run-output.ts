@@ -39,7 +39,10 @@ function executedCodeFailures(receipt: RunResult): string[] {
 
 /** What the sealed result leaves unverified: its report's own limits, then each host check no toolchain could run (#102). */
 function sealedResultLimitations(receipt: RunResult): string[] {
-	return [...reportLimitations(receipt), ...unavailableHostChecks(receipt.hostVerification?.checks)];
+	const notes = [...reportLimitations(receipt), ...unavailableHostChecks(receipt.hostVerification?.checks)];
+	if (receipt.authoredCheckNotice && !notes.includes(receipt.authoredCheckNotice))
+		notes.push(receipt.authoredCheckNotice);
+	return notes;
 }
 
 /** DF-6: project only contract fields from the sealed result, never infer limits from narration. */
@@ -242,14 +245,7 @@ export function agentRunCompletion(receipt: RunResult): RunCompletionV2 {
 			why: RECORDED_LIMITATION_WHY[item.reason] ?? "other",
 		})),
 	];
-	const authoredUnverified =
-		receipt.authoredCheckNotice === undefined ? [] : [limitationLine(redactUrlCredentials(receipt.authoredCheckNotice))];
-	const unverified = [
-		...new Set([
-			...sealedResultLimitations(receipt).map((item) => limitationLine(redactUrlCredentials(item))),
-			...authoredUnverified,
-		]),
-	];
+	const unverified = sealedResultLimitations(receipt).map((item) => limitationLine(redactUrlCredentials(item)));
 	if (receipt.output?.state !== "final")
 		return { declared: false, claimed: null, assessed: "unknown", state: "unknown", limitations, unverified };
 	const facts: NonNullable<RunCompletionV2["facts"]> = [];

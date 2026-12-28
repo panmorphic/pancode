@@ -107,8 +107,6 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		middleware: deps.middleware,
 		toolRegistry: deps.toolRegistry,
 		session: deps.session,
-		readSessionEntries: deps.readSessionEntries,
-		sessionCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		middlewareToolChoice,
 		emitNotice: (text, level, source) => emitNotice(text, level, undefined, undefined, source),
 		emitFooterNotice,

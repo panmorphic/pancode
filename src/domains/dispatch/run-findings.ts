@@ -8,13 +8,7 @@
 import type { TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
-import {
-	AUTHORED_SCRIPT_PREFIX,
-	isConsistencyCheck,
-	OBSERVED_COMMAND_PREFIX,
-	UNKNOWN_AUTHORSHIP_PREFIX,
-	WORKER_SCRIPT_PREFIX,
-} from "../../core/telemetry/trust-vocabulary.js";
+import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
@@ -253,80 +247,24 @@ export function createRunResultQuality(input: CreateRunResultQualityInput): RunR
  */
 const VALIDATION_TOOLS: ReadonlySet<string> = new Set(["verify"]);
 
-function authoredTypedValidationFacts(authored: TurnAuthoredCheckSummary): RunResultTypedValidationFact[] {
-	const out: RunResultTypedValidationFact[] = [];
-	const clean = (value: string): string => sanitizeCallTargetText(value).trim();
-	if (authored.files.length > 0) {
-		const id = `${AUTHORED_SCRIPT_PREFIX}${authored.files.map(clean).join(", ")}`.slice(0, 512);
-		out.push({
-			sourceId: id,
-			validatorDigest: sha256Hex(canonicalJsonStrict({ authored: authored.files })),
-			passed: true,
-		});
-	}
-	for (const worker of authored.byWorkers) {
-		const label = `${clean(worker.agentId)} (${clean(worker.runId)}) script ${worker.paths.map(clean).join(", ")}`;
-		const id = `${WORKER_SCRIPT_PREFIX}${label}`.slice(0, 512);
-		out.push({
-			sourceId: id,
-			validatorDigest: sha256Hex(
-				canonicalJsonStrict({ worker: worker.agentId, runId: worker.runId, paths: worker.paths }),
-			),
-			passed: true,
-		});
-	}
-	if (out.length === 0 && authored.hasUnknownAuthorship) {
-		out.push({
-			sourceId: `${UNKNOWN_AUTHORSHIP_PREFIX}check`,
-			validatorDigest: sha256Hex(canonicalJsonStrict({ authorshipUnknown: true })),
-			passed: true,
-		});
-	}
-	return out;
-}
-
 /**
  * Observed checks as typed facts, judged against the final tree: only clean checks and failures observed since the
- * run's last workspace mutation count, so a pass or a red from before a later edit seals no fact (bt-27b). When every
- * standing passing check is self-written, worker-written or of unknown authorship, emit consistency facts instead of
- * independent `command:` passes so trust axes report consistency rather than independent validation.
+ * run's last workspace mutation count, so a pass or a red from before a later edit seals no fact (bt-27b). The run
+ * effects still keep earlier checks as execution evidence in `verificationCommands`, which no verdict reads as a pass.
  */
 export function typedValidationFactsFromObservedEffects(
 	effects: Pick<RunEffects, "validationCommands" | "validationOutcomes" | "baselineFailures">,
-	authored?: TurnAuthoredCheckSummary,
 ): RunResultTypedValidationFact[] {
-	const onlyNonIndependentPasses =
-		authored !== undefined && authored.passingChecks > 0 && authored.independentPassingChecks === 0;
-	const failures = [...effects.validationOutcomes].filter(
-		([name, passed]) => !passed && !effects.baselineFailures?.has(name),
-	);
 	const observations: Array<[string, boolean]> = [
-		...(onlyNonIndependentPasses
-			? []
-			: [...effects.validationCommands].map((command): [string, boolean] => [command, true])),
-		...failures,
+		...[...effects.validationCommands].map((command): [string, boolean] => [command, true]),
+		...[...effects.validationOutcomes].filter(([name, passed]) => !passed && !effects.baselineFailures?.has(name)),
 	];
-	const observedFacts: RunResultTypedValidationFact[] = observations.map(([command, passed]) => ({
+	return observations.map(([command, passed]) => ({
 		// Trust references are bounded identifiers; the digest still commits to the entire command and outcome.
 		sourceId: `${OBSERVED_COMMAND_PREFIX}${JSON.stringify(command).slice(1, -1)}`.slice(0, 512),
 		validatorDigest: sha256Hex(canonicalJsonStrict({ command, passed })),
 		passed,
 	}));
-	if (onlyNonIndependentPasses && authored !== undefined) {
-		return [...observedFacts, ...authoredTypedValidationFacts(authored)];
-	}
-	return observedFacts;
-}
-
-/** Drop passing `tool:verify` facts when every standing passing check was self-written/worker-written/unknown. */
-export function filterIndependentVerifyFacts(
-	facts: ReadonlyArray<RunResultTypedValidationFact>,
-	authored: TurnAuthoredCheckSummary | undefined,
-): RunResultTypedValidationFact[] {
-	if (authored === undefined || authored.passingChecks === 0 || authored.independentPassingChecks > 0) {
-		return [...facts];
-	}
-	return facts.filter((fact) => !fact.passed || fact.sourceId !== "tool:verify");
 }
 
 const UNCLASSIFIED_SHOWN = 5;
@@ -412,31 +350,23 @@ function typedFactsBasis(facts: ReadonlyArray<RunResultTypedValidationFact>): Ru
  */
 export function deriveRunVerification(
 	draft: Pick<RunResultDraft, "toolStats"> & { typedValidations?: ReadonlyArray<RunResultTypedValidationFact> },
-	context: { capabilityClass?: string | null; acpDelegation?: boolean; checkFreshness?: CheckFreshness } = {},
+	context: {
+		capabilityClass?: string | null;
+		acpDelegation?: boolean;
+		checkFreshness?: CheckFreshness;
+		checks?: TurnAuthoredCheckSummary | undefined;
+	} = {},
 ): RunResultVerification {
 	if (context.capabilityClass === "read-only") {
 		return { state: "not_applicable", basis: "read-only-agent" };
 	}
 	const failed = draft.typedValidations?.filter((fact) => !fact.passed) ?? [];
 	if (failed.length > 0) return { state: "unverified", basis: typedFactsBasis(failed) };
+	const checks = context.checks;
+	if (checks?.passingChecks && !checks.independent)
+		return { state: "unknown", basis: "host-observed-command", ...(checks.doubt ? { detail: checks.doubt } : {}) };
 	const passed = draft.typedValidations?.filter((fact) => fact.passed) ?? [];
-	const independentPassed = passed.filter((fact) => !isConsistencyCheck(fact.sourceId));
-	if (independentPassed.length > 0) return { state: "verified", basis: typedFactsBasis(independentPassed) };
-	if (passed.length > 0) {
-		const selfFiles = passed
-			.filter((fact) => fact.sourceId.startsWith(AUTHORED_SCRIPT_PREFIX))
-			.map((fact) => fact.sourceId.slice(AUTHORED_SCRIPT_PREFIX.length));
-		const workerParts = passed
-			.filter((fact) => fact.sourceId.startsWith(WORKER_SCRIPT_PREFIX))
-			.map((fact) => fact.sourceId.slice(WORKER_SCRIPT_PREFIX.length));
-		const detail =
-			selfFiles.length > 0
-				? [`checked by its own script ${selfFiles.join(", ")}`, ...workerParts.map((part) => `worker ${part}`)].join("; ")
-				: workerParts.length > 0
-					? `checked by ${workerParts.map((part) => `worker ${part}`).join("; ")}`
-					: "checked by script of unknown authorship";
-		return { state: "unknown", basis: "host-observed-command", detail: detail.slice(0, 4096) };
-	}
+	if (passed.length > 0) return { state: "verified", basis: typedFactsBasis(passed) };
 	if (hasPassingValidation(draft.toolStats, draft.typedValidations, context.checkFreshness)) {
 		return { state: "verified", basis: "validation-tool" };
 	}

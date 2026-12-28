@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	AUTHORED_SCRIPT_PREFIX,
-	OBSERVED_COMMAND_PREFIX,
-	type TRUST_STATUS_STATES,
-	WORKER_SCRIPT_PREFIX,
-} from "../../core/telemetry/trust-vocabulary.js";
+import { OBSERVED_COMMAND_PREFIX, type TRUST_STATUS_STATES } from "../../core/telemetry/trust-vocabulary.js";
 import {
 	adaptRunTrustStatus,
 	type CanonicalTrustStatus,
@@ -159,28 +154,8 @@ export function validationClause(
 	const word = trustStateWord("validationGrounding", entry.state);
 	if (entry.state === "unknown" && entry.authority.id === "host-verification-baseline-failed")
 		return "check also failed on task base; change validation unknown";
-	if (entry.state === "unknown" && entry.authority.id === "self-authored-check") {
-		const selfPaths = entry.artifacts
-			.filter((artifact) => artifact.kind === "validation_result" && artifact.id.startsWith(AUTHORED_SCRIPT_PREFIX))
-			.map((artifact) => artifact.id.slice(AUTHORED_SCRIPT_PREFIX.length));
-		const workerParts = entry.artifacts
-			.filter((artifact) => artifact.kind === "validation_result" && artifact.id.startsWith(WORKER_SCRIPT_PREFIX))
-			.map((artifact) => artifact.id.slice(WORKER_SCRIPT_PREFIX.length));
-		const parts = [
-			selfPaths.length > 0 ? `checked by its own script ${selfPaths.join(", ")}` : "checked by its own script",
-			...workerParts.map((part) => `worker ${part}`),
-		];
-		return parts.join("; ");
-	}
-	if (entry.state === "unknown" && entry.authority.id === "worker-authored-check") {
-		const workerParts = entry.artifacts
-			.filter((artifact) => artifact.kind === "validation_result" && artifact.id.startsWith(WORKER_SCRIPT_PREFIX))
-			.map((artifact) => `worker ${artifact.id.slice(WORKER_SCRIPT_PREFIX.length)}`);
-		return workerParts.length > 0 ? `checked by ${workerParts.join("; ")}` : "checked by worker script";
-	}
-	if (entry.state === "unknown" && entry.authority.id === "unknown-authorship-check") {
-		return "checked by script of unknown authorship";
-	}
+	if (entry.state === "unknown" && entry.authority.id === "check-authorship")
+		return entry.artifacts.find((artifact) => artifact.kind === "validation_result")?.id ?? "check authorship unknown";
 	const unexecuted = entry.state === "unknown" ? unexecutedHostChecksClause(entry.authority.id) : undefined;
 	if (unexecuted !== undefined) return unexecuted;
 	if (entry.state === "absent") return word;

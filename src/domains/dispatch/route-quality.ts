@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isConsistencyCheck } from "../../core/telemetry/trust-vocabulary.js";
 import { gateRouteCorrelation } from "./execution-role.js";
 import { type GateDecisionArtifact, verifyGateDecisionArtifact } from "./gate-decisions.js";
 
@@ -42,7 +41,7 @@ export interface RouteQualityRun {
 	route: { connectionId: string; wireModelId: string; runtimeId: string };
 	host: { id: string } | null;
 	quality: {
-		typedValidations: ReadonlyArray<{ passed: boolean; sourceId?: string }>;
+		typedValidations: ReadonlyArray<{ passed: boolean }>;
 		resultContract: { quality: "pass" | "fail" | "unmeasured" } | null;
 	} | null;
 }
@@ -124,7 +123,6 @@ export function reduceRouteQuality(input: ReduceRouteQualityInput): RouteQuality
 	const sourceDigests = new Set<string>([subject.digest]);
 
 	for (const fact of subject.quality?.typedValidations ?? []) {
-		if (fact.passed && fact.sourceId !== undefined && isConsistencyCheck(fact.sourceId)) continue;
 		checks.push({
 			kind: "typed-validation",
 			sourceDigest: subject.digest,

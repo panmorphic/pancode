@@ -6,20 +6,6 @@ import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import { isRecord } from "../../core/type-guards.js";
 
-/**
- * The host's seal of one evaluated turn, stored in `turnOutcome` so a reader can distinguish
- * "evaluated and nothing stood" (present with `doubt: null` and empty `facts`) from "never evaluated" (absent).
- */
-export interface TurnOutcomeSeal {
-	readonly declared: boolean;
-	readonly claimed: "done" | "partly_done" | "not_done" | null;
-	readonly assessed: "done" | "partly_done" | "not_done" | "unknown";
-	readonly facts: ReadonlyArray<string>;
-	readonly unverified: ReadonlyArray<string>;
-	readonly authoredChecks: TurnAuthoredCheckSummary;
-	readonly doubt: string | null;
-}
-
 /** Budget admission can fail before a provider call exists (#430). */
 export interface TurnFailureRecord extends Omit<CallFailureRecord, "stage"> {
 	stage: CallFailureRecord["stage"] | "budget";
@@ -34,6 +20,8 @@ export interface TurnTokens {
 }
 
 export interface TurnOutcomeRecord {
+	/** Absent before evaluation; a null doubt means nothing stood. */
+	readonly seal?: TurnAuthoredCheckSummary;
 	readonly version: 1;
 	readonly turnId: string; // the user turn id that started the turn
 	readonly turnIndex: number; // operator turns before this one in the session
@@ -74,8 +62,6 @@ export interface TurnOutcomeRecord {
 		readonly mutatedPaths: number;
 		readonly evidenceKinds: ReadonlyArray<string>;
 	};
-	/** Present once the turn was evaluated and sealed; absent when never evaluated. */
-	readonly seal?: TurnOutcomeSeal;
 	readonly operator: {
 		readonly canceled: boolean;
 		/** Present with `canceled` when the cancel was a dismissed ask_user interview rather than an aborted stream. */
@@ -92,6 +78,7 @@ export interface TurnOutcomeRecord {
 }
 
 export interface TurnOutcomeInput {
+	readonly seal?: TurnAuthoredCheckSummary;
 	readonly turnId: string;
 	readonly turnIndex: number;
 	readonly continuation: boolean;
@@ -105,7 +92,6 @@ export interface TurnOutcomeInput {
 	readonly taskEstablished: boolean;
 	readonly previousClarificationStreak: number;
 	readonly completion: TurnOutcomeRecord["completion"];
-	readonly seal?: TurnOutcomeSeal;
 	readonly canceled: boolean;
 	/**
 	 * The operator dismissed an ask_user interview, which ends the turn on their
@@ -205,23 +191,7 @@ export function reduceTurnOutcome(input: TurnOutcomeInput): TurnOutcomeRecord {
 			}),
 		},
 		completion: { ...input.completion, evidenceKinds: [...input.completion.evidenceKinds] },
-		...(input.seal !== undefined
-			? {
-					seal: {
-						...input.seal,
-						facts: [...input.seal.facts],
-						unverified: [...input.seal.unverified],
-						authoredChecks: {
-							...input.seal.authoredChecks,
-							files: [...input.seal.authoredChecks.files],
-							byWorkers: input.seal.authoredChecks.byWorkers.map((worker) => ({
-								...worker,
-								paths: [...worker.paths],
-							})),
-						},
-					},
-				}
-			: {}),
+		...(input.seal ? { seal: input.seal } : {}),
 		operator: { canceled: input.canceled || interviewDismissed, ...(interviewDismissed ? { interviewDismissed } : {}) },
 		tokens: {
 			coordinator: { ...input.tokens.coordinator },
