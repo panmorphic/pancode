@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { lastTurnReply } from "../../core/answer-segments.js";
+import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { runCapStopCode } from "../../core/turn-constraints.js";
+import { newTurnEndId, type TurnEnd, type TurnEndTerminal } from "../../core/turn-end.js";
 import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
+import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
+import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import type { ChatSubmitOptions, StepPipelineEnd } from "../chat-loop.js";
 import { lastToolCallOf } from "../continuation-tool-call.js";
 import type { SubmitEvidence } from "../run-evidence.js";
 import { type StepRun, stepTurnOutcome } from "../step-start.js";
+import { turnCallFacts } from "../turn-middleware/turn-end.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
 import { type AgentRuntime, clearActiveInterrupt, takeInterruptedCall } from "../turn-state.js";
 import { noOutcomeUsage } from "../worker-receipts.js";
@@ -22,6 +30,7 @@ import {
 	terminalFailureFromAssistantMessage,
 } from "./messages.js";
 import type { ChatLoopScope } from "./scope.js";
+import { turnOutstanding } from "./state-machine.js";
 import { lastAssistantText } from "./steering.js";
 import { isRedirectReason, type SubmitTurn } from "./submit-turn.js";
 
@@ -243,48 +252,125 @@ export async function settleSubmittedTurn(
 		try {
 			const continuation = options.requestContinuation === true;
 			const collected = outcomeCollector.take(userTurnId, activeUserTurnIdAtSettle);
-			const messagesAtSettle = [...agentRuntime.agent.state.messages];
-			const finalMessage = [...messagesAtSettle].reverse().find((message) => message.role === "assistant");
-			const finalEntry = deps.readSessionEntries?.().find((entry) => entry.turnId === lastTurnIdAtSettle);
+			const submitMessages = evidence.messages();
+			const finalMessage = findLastEntry(submitMessages, (message) => message.role === "assistant");
+			const entriesAtSettle = deps.readSessionEntries?.() ?? deps.session.readEntries();
+			const seal = turnAuthoredChecks(
+				activePath(entriesAtSettle, lastTurnIdAtSettle ?? undefined),
+				deps.session.current()?.cwd ?? process.cwd(),
+				userTurnId,
+			);
+			const finalEntry = entriesAtSettle.find((entry) => entry.turnId === lastTurnIdAtSettle);
 			const finalPayload =
 				finalEntry?.kind === "message" && finalEntry.role === "assistant"
 					? (finalEntry.payload as { text?: unknown; stopReason?: unknown })
 					: undefined;
-			const finalAssistantText =
-				typeof finalPayload?.text === "string" ? finalPayload.text : finalMessage ? extractText(finalMessage) : "";
+			const acceptedReply = lastTurnReply(submitMessages);
+			const replyId = persistence.rowIdOf(acceptedReply?.message);
+			const finalAssistantText = acceptedReply?.text ?? (finalMessage ? extractText(finalMessage) : "");
 			const workerRunIds = [...collected.dispatches.flatMap((item) => item.runIds), ...collected.harness.runIds];
-			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
-			if (!sameSession()) return true;
+			const coordinatorTokensAtSettle = persistence.turnUsage(userTurnId) ?? noOutcomeUsage();
+			const taskEstablishedAtSettle = deps.getTaskEstablished?.() ?? false;
 			const failure = terminalFailureFromAssistantMessage(finalMessage)?.failure ?? failureAtSettle;
 			// The reading every surface fails the run on, so turnOutcome (replayed by ACP) and turn.settled share one fact.
-			const ending = canceled ? null : classifyTurnEnding(messagesAtSettle);
+			const ending = canceled ? null : classifyTurnEnding(submitMessages);
 			const noAnswer = ending?.kind === "no_answer" ? ending.cause : undefined;
+			const stopReason =
+				typeof finalPayload?.stopReason === "string"
+					? finalPayload.stopReason
+					: typeof finalMessage?.stopReason === "string"
+						? finalMessage.stopReason
+						: canceled
+							? "aborted"
+							: "error";
+			const terminal = (): TurnEndTerminal => {
+				if (canceled || interviewDismissed)
+					return { kind: "cancelled", cause: canceled ? "operator_cancel" : "interview_dismissed" };
+				if (jobClockStopped) return { kind: "deadline", cause: "job_clock" };
+				if (autonomyStopped) return { kind: "limit", cause: "autonomy_stop" };
+				if (guardStoppedAtSettle || synthesisLockAtSettle) return { kind: "limit", cause: "loop_guard" };
+				if (toolBudgetLockAtSettle) return { kind: "limit", cause: "tool_budget" };
+				if (stopReason === "length") return { kind: "limit", cause: "output_limit" };
+				const cap = terminalFailureAtSettle && runCapStopCode(terminalFailureAtSettle.errorMessage);
+				if (cap) return { kind: "limit", cause: cap };
+				if (failure?.stage === "budget" || failure?.errorClass === "oversized_tool_result")
+					return { kind: "limit", cause: failure.errorClass };
+				if (failure?.errorClass === "timeout" || failure?.errorClass === "deadline")
+					return { kind: "deadline", cause: failure.errorClass };
+				if (continuationStopAtSettle) {
+					const cause = continuationStopAtSettle.reason;
+					return { kind: cause.includes("budget") ? "limit" : "error", cause };
+				}
+				if (stopReason === "aborted") return { kind: "cancelled", cause: "aborted" };
+				if (failure || terminalFailureAtSettle) return { kind: "error", cause: failure?.errorClass ?? "provider_error" };
+				if (!finalMessage && !finalPayload) return { kind: "crash", cause: "no_terminal_message" };
+				if (stopReason === "error") return { kind: "error", cause: "provider_error" };
+				return { kind: "completed" };
+			};
+			const end = terminal();
+			const observed = turnCallFacts(entriesAtSettle, userTurnId, lastTurnIdAtSettle);
+			const missing = loop.missingOutputs();
+			const settledSealed = sealCompletion(
+				state.turnCompletion,
+				[
+					...(state.turnSealedCompletion?.facts ?? []),
+					...observed.facts,
+					...(loop.headlessObservation?.stopped() ? ["observation_budget" as const] : []),
+					...(deps.hostCompletionFacts?.() ?? []),
+				],
+				missing,
+			);
+			const external = agentRuntime.runtimeResolution.runtime.externalAgentLoop !== undefined;
+			const attached = agentRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish);
+			const unattended = unattendedTurn({
+				headless: deps.headless === true,
+				origin: state.currentTurnOrigin?.origin,
+				promptOrigin: state.promptOrigin,
+			});
+			const reason = external ? "unavailable" : attached ? "not_given" : unattended ? "fixed_surface" : "watched";
+			const question = end.kind === "completed" ? acceptedReply?.text.trimEnd().split(/\r?\n/u).at(-1)?.trim() : null;
+			const questions = question?.endsWith("?") ? [question] : [];
+			const turnEnd: TurnEnd = {
+				id: newTurnEndId(),
+				terminal: end,
+				reply:
+					replyId && !noAnswer
+						? { kind: "ref", turnId: replyId }
+						: { kind: "none", reason: noAnswer ?? end.cause ?? "empty" },
+				effects: observed.effects,
+				claim: state.turnCompletion ? { kind: "declared", ...state.turnCompletion } : { kind: "none", reason },
+				assessment: {
+					status: "settled",
+					facts: settledSealed.facts,
+					verdict: settledSealed.assessed,
+					...(missing.length ? { missingOutputs: missing } : {}),
+				},
+				outstanding: turnOutstanding(deps, lastTurnIdAtSettle, userTurnId, submittedAt, workerRunIds, questions),
+			};
+			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
+			if (!sameSession()) return true;
 			const record = reduceTurnOutcome({
 				...collected,
+				seal,
 				turnId: userTurnId,
 				turnIndex,
 				continuation,
 				finalAssistantText,
-				taskEstablished: deps.getTaskEstablished?.() ?? false,
+				taskEstablished: taskEstablishedAtSettle,
 				canceled,
 				interviewDismissed,
 				...(failure ? { failure: { ...failure, retryAttempts } } : {}),
 				...(noAnswer !== undefined ? { noAnswer } : {}),
 				tokens: {
-					coordinator: persistence.turnUsage(userTurnId) ?? noOutcomeUsage(),
+					coordinator: coordinatorTokensAtSettle,
 					workers: workerReceipts.usage(workerRunIds),
 				},
-				stopReason:
-					typeof finalPayload?.stopReason === "string"
-						? finalPayload.stopReason
-						: typeof finalMessage?.stopReason === "string"
-							? finalMessage.stopReason
-							: canceled
-								? "aborted"
-								: "error",
+				stopReason,
 				durationMs: Math.max(0, performance.now() - submittedAt),
+				turnEnd,
 			});
 			await writeTurnOutcome(record, {
+				parentTurnId: lastTurnIdAtSettle,
 				stopReason: record.stopReason,
 				retries: retryAttempts,
 				// The post-tool guard stops between calls, so no call carries its cause; the ledger reply does (CLI-3).
@@ -304,10 +390,13 @@ export async function settleSubmittedTurn(
 				runIds: workerRunIds,
 				missing: missingReceipts,
 			});
-			// A continuation extends the operator turn it followed, so the gap the
-			// next operator message reports runs from the end of the whole chain.
-		} catch {
-			// Measurement must not change turn settlement when a ledger or receipt is unavailable.
+			if (ownsLiveState()) state.turnSealedCompletion = settledSealed;
+		} catch (error) {
+			emitNotice(
+				`[PanCode] turn end could not be stored: ${error instanceof Error ? error.message : String(error)}`,
+				"warning",
+				"turn-end.write-failed",
+			);
 		}
 	}
 	if (!sameSession()) return true;

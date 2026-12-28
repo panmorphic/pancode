@@ -8,6 +8,7 @@ import {
 	turnAnswer,
 } from "../../core/answer-segments.js";
 import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
+import { type CallFact, callFactRowState, isCallFact } from "../../core/call-fact.js";
 import { stampLocal } from "../../core/format-time.js";
 import {
 	openRouterUpstreamSummary,
@@ -20,10 +21,14 @@ import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
-import { isRecord } from "../../core/type-guards.js";
-import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
-import { resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
-import type { SafetyBlockedAttempt, ToolCallStat } from "../../domains/dispatch/types.js";
+import {
+	settledTaskLimits,
+	settledVerifyCall,
+	taskLimitOps,
+	verifyCallStart,
+} from "../../domains/dispatch/run-findings.js";
+import { recordToolFinish, resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
+import type { SafetyBlockedAttempt } from "../../domains/dispatch/types.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
 import { CITATION_CHECK_PREFIX } from "../../domains/safety/citation-grounding.js";
 import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
@@ -44,6 +49,7 @@ import {
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
+import { gatewayChainPlan } from "../../tools/gateway-display.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
 	currentPlacementChangedPaths,
@@ -180,16 +186,27 @@ export function turnEndAfterCitationCheck(frame: RunJsonMainFrame, checked: stri
 	return { ...frame, message: { ...frame.message, content: merged } };
 }
 
+function eventCallFact(event: ChatLoopEvent): CallFact | undefined {
+	const raw = (event as { fact?: unknown }).fact;
+	return isCallFact(raw) ? raw : undefined;
+}
+
 export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgentResult): HeadlessMainAgentResult {
 	if (event.type === "tool_execution_end") {
-		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
-		const terminate = result?.terminate === true && !event.isError;
+		const result = event.result as { terminate?: boolean; details?: unknown } | undefined;
+		const ran = callFactRowState(eventCallFact(event)) === "ran";
+		const terminate = result?.terminate === true && ran;
 		const completion = terminate ? completionOfToolResult(event.toolName, event.result) : null;
-		return {
+		const next = {
 			...current,
 			...(completion !== null ? { completion } : {}),
 			sawTerminatingToolResult: terminate,
 		};
+		// A refused `finish` call (for instance when a sibling `tasks` call failed) stamped its assistant message
+		// `pancodeFinishRefused`; recompute the turn answer so its rejected reply never leaks into stdout or run_end.
+		return !ran && effectiveToolCall(event.toolName, undefined, result?.details).toolName === ToolNames.Finish
+			? withAnswerEntries(next, next.answerEntries)
+			: next;
 	}
 	if (event.type === "notice") {
 		if (event.surface !== "transcript") return current;
@@ -280,27 +297,12 @@ function withAnswerEntries(
 	return { ...current, answerEntries, text: answer.text, narration: answer.narration };
 }
 
-function blankToolStat(tool: string): ToolCallStat {
-	return { tool, count: 0, ok: 0, errors: 0, blocked: 0, totalDurationMs: 0 };
-}
-
-function durationMsFromEvent(event: ChatLoopEvent): number | undefined {
-	const value = (event as { durationMs?: unknown }).durationMs;
-	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 /** Fold one tool event into the run's effects; a headless finish carries its registry outcome on the end event. */
 export function recordRunEffect(recorder: RunEffectsRecorder, event: ChatLoopEvent): void {
 	const outcome = (event as { outcome?: unknown }).outcome;
 	if (event.type === "tool_execution_end" && (outcome === "ok" || outcome === "error" || outcome === "blocked"))
 		recorder.checkOutcome(event.toolCallId, outcome, (event as { unresolved?: unknown }).unresolved === true);
 	recordToolExecutionEffects(recorder, event);
-}
-
-/** The typed reason a `limitation` result recorded in its details, or undefined when it carries none. */
-function recordedLimitationReason(result: unknown): unknown {
-	const details = (result as { details?: { limitation?: { reason?: unknown } } } | null | undefined)?.details;
-	return details?.limitation?.reason;
 }
 
 /**
@@ -325,10 +327,13 @@ export function recordToolEnd(
 ): void {
 	if (event.type === "tool_execution_start") {
 		const call = effectiveToolCall(event.toolName, event.args);
+		const plan = gatewayChainPlan(event.toolName, event.args);
 		stats.pendingCalls.set(event.toolCallId, {
 			tool: call.toolName,
 			reads: callRepeatsAsRead(event.toolName, event.args, () => undefined),
 			mayChange: isMutatingToolCall(event.toolName, event.args, declaredReadOnly),
+			...(plan.length > 0 ? { planStepIds: plan.map((step) => step.id) } : {}),
+			...(call.toolName === ToolNames.Tasks ? { limits: taskLimitOps(call.args) } : {}),
 		});
 		if (call.toolName === ToolNames.Verify) stats.pendingVerifyCalls.set(event.toolCallId, verifyCallStart(call.args));
 		return;
@@ -342,11 +347,12 @@ export function recordToolEnd(
 		stats.pendingVerifyCalls.delete(event.toolCallId);
 		return;
 	}
-	// Fold completed child operations into accounting only. The provider and
-	// session history retain the real aggregate call/result pair.
+	const eventFact = eventCallFact(event);
 	const children = gatewayChainReceipts(event.toolName, event.result);
+	const planStepIds = pending?.planStepIds ?? [];
 	for (const child of children) {
 		const toolCallId = `${event.toolCallId}:${child.id}`;
+		const childFact = eventFact?.steps?.[planStepIds.indexOf(child.id)];
 		recordToolEnd(
 			stats,
 			{ type: "tool_execution_start", toolCallId, toolName: child.capability, args: child.args },
@@ -359,49 +365,38 @@ export function recordToolEnd(
 			isError: child.admission.outcome !== "ok",
 			result: { ...child.result, terminate: child.admission.terminate === true },
 			...child.admission,
+			...(childFact !== undefined ? { fact: childFact } : {}),
 		} as ChatLoopEvent);
 	}
-	// Registry settlement is authoritative; an event without an outcome exposes only isError.
-	const outcome = (event as { outcome?: unknown }).outcome;
-	// A chain's settled steps were just counted as the calls they are. Counting
-	// the wrapper too made an N-step chain N + 1 calls and one failed step two
-	// errors (bt-14); a chain none of whose steps settled still counts once.
+	const state = callFactRowState(eventFact);
+	const admissionBlocked = (event as { outcome?: unknown }).outcome === "blocked";
+	const blocked = state === "refused" || (state === "withheld" && admissionBlocked);
+	// A collection or kill reports the command's outcome, not a failure of the wrapper.
+	const failed =
+		eventFact?.of === undefined &&
+		(state === "failed" || state === "timed_out" || state === "stopped" || state === "held");
+	const outcome = state === undefined ? undefined : blocked ? "blocked" : failed ? "error" : "ok";
+	// A withheld image was read. Only a budget notice replaced the call itself (C-17).
+	const notExecuted = state === "withheld" ? resultNotExecuted(event.result) : undefined;
 	if (children.length === 0) {
-		const stat = stats.toolStats.get(tool) ?? blankToolStat(tool);
-		const okBefore = stat.ok;
-		stat.count += 1;
-		const durationMs = durationMsFromEvent(event);
-		if (durationMs !== undefined) stat.totalDurationMs += durationMs;
-		// A notice the spent observation pool returned in place of the call is withheld, not ok (C-17).
-		const rawDetails = (event.result as { details?: unknown } | null | undefined)?.details;
-		const withheld =
-			resultNotExecuted(event.result) === "observation_budget" || (isRecord(rawDetails) && rawDetails.unresolved === true);
-		const failed = outcome === "error" || (outcome === undefined && event.isError);
-		// PanCode's own gates refuse a `finish`; any other tool's error, an extension's included, is a failed call.
-		if (outcome === "blocked" || (failed && tool === ToolNames.Finish)) stat.blocked += 1;
-		else if (failed) stat.errors += 1;
-		else if (withheld) stat.withheld = (stat.withheld ?? 0) + 1;
-		else stat.ok += 1;
-		stats.toolStats.set(tool, stat);
-		if (tool === ToolNames.Limitation && stat.ok > okBefore && recordedLimitationReason(event.result) !== "no-runner")
-			stats.incompleteLimitations += 1;
+		const { durationMs } = event as { durationMs?: number };
+		recordToolFinish(stats.toolStats, {
+			tool,
+			...(durationMs !== undefined ? { durationMs } : {}),
+			...(outcome !== undefined ? { outcome: failed && tool === ToolNames.Finish ? "blocked" : outcome } : {}),
+			notExecuted,
+			unresolved: state === "still_running",
+		});
+		if (tool === ToolNames.Tasks && state === "ran" && (event as { unresolved?: unknown }).unresolved !== true) {
+			for (const limit of settledTaskLimits(pending?.limits ?? [], event.result)) {
+				if (limit.reason !== "no-runner") stats.incompleteLimitations += 1;
+			}
+		}
 	}
 	if (tool === ToolNames.Verify) {
+		const verifyOutcome = eventFact?.delivery !== "ran" ? (blocked ? "blocked" : "unresolved") : (outcome ?? null);
 		stats.verifyCalls.push(
-			settledVerifyCall(
-				stats.pendingVerifyCalls.get(event.toolCallId),
-				// A check name that resolved to nothing ran nothing, as in a worker's receipt, so it seals no failed validation.
-				outcome === "error" && (event as { unresolved?: unknown }).unresolved === true
-					? "unresolved"
-					: outcome === "ok" || outcome === "error" || outcome === "blocked"
-						? outcome
-						: outcome === undefined
-							? event.isError
-								? "error"
-								: "ok"
-							: null,
-				event.toolCallId,
-			),
+			settledVerifyCall(stats.pendingVerifyCalls.get(event.toolCallId), verifyOutcome, event.toolCallId),
 		);
 		stats.pendingVerifyCalls.delete(event.toolCallId);
 	}
@@ -446,7 +441,7 @@ export function recordToolEnd(
 		if (typeof detail.policySource === "string") attempt.policySource = detail.policySource;
 		recordBlockedAttempt({ blockedAttempts: stats.judgeAllowedAttempts, blockedAttemptsTruncated: 0 }, attempt);
 	}
-	if (outcome === "blocked" || decision === "blocked") {
+	if (admissionBlocked || decision === "blocked") {
 		const attempt: SafetyBlockedAttempt = { tool };
 		if (typeof actionClass === "string") attempt.actionClass = actionClass;
 		if (typeof detail.ruleId === "string") attempt.ruleId = detail.ruleId;
@@ -484,7 +479,7 @@ export function recordToolEnd(
 	// or write is still an unmet attempt, an earlier unresolved read stays
 	// unresolved, and the call is counted as blocked everywhere else here.
 	const withheldDuplicateRead =
-		outcome === "blocked" &&
+		admissionBlocked &&
 		detail.redundantRepeat === true &&
 		detail.reasonCode === "guard_block" &&
 		detail.deniedPark !== true &&
@@ -495,9 +490,12 @@ export function recordToolEnd(
 	// part of the task. The refusal stays in the run's blocked attempts.
 	const readOnlyCeiling = detail.reasonCode === "task:read_only" || detail.denial?.code === "task:read_only";
 	const effectiveAction = pending?.reads === true ? "read" : action;
-	if (outcome === "blocked" || decision === "blocked") {
+	if (blocked || decision === "blocked") {
 		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(effectiveAction);
-	} else if (outcome === "ok" || (outcome === undefined && !event.isError)) {
+	} else if (
+		state === "ran" ||
+		(state === "withheld" && tool === ToolNames.Read && notExecuted !== "observation_budget")
+	) {
 		// An artifact writes a report/plan/review rather than a workspace change.
 		if (!terminating && !isArtifact && pending?.mayChange === true && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
@@ -526,12 +524,12 @@ export function recordToolEnd(
 	const reported = (event.result as { details?: { paths?: unknown } } | undefined)?.details?.paths;
 	if ((terminating || isArtifact) && Array.isArray(reported))
 		for (const target of reported) stats.reportPaths.add(String(target));
-	if (outcome === "ok" && tool === ToolNames.Dispatch)
-		stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
 	if (tool === ToolNames.Dispatch) {
 		for (const target of currentPlacementChangedPaths(event.result)) stats.delegatedChangedPaths.add(target);
-		if (outcome === "ok" || (outcome === undefined && !event.isError)) stats.failedDispatch = null;
-		else if (outcome === "error" || outcome === undefined)
+		if (state === "ran") {
+			stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
+			stats.failedDispatch = null;
+		} else if (failed)
 			stats.failedDispatch = { reason: dispatchFailureReason(event), started: dispatchStartedRuns(event) };
 	}
 	if (tool === ToolNames.Context) {

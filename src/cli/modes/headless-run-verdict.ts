@@ -502,15 +502,17 @@ export function resolveHeadlessTerminalVerdict(params: {
 		terminal = failed(failureMessage, "missing_output");
 		appendStderr(failureMessage);
 	}
-	// SPEC C19, ruling 7: `done` and an undeclared run keep 0. Failed here, the closing line, the run record and the
-	// envelope all say so.
+	// An absent claim stays unknown, but it cannot erase a check the host saw fail.
 	const { assessed } = sealedCompletion;
+	const undeclaredFailure = !sealedCompletion.declared && sealedCompletion.facts.includes("failed_check");
 	if (
 		terminal.exitCode === 0 &&
 		options.exitCodeVerdict === true &&
-		(assessed === "partly_done" || assessed === "not_done")
+		(assessed === "partly_done" || assessed === "not_done" || undeclaredFailure)
 	) {
-		const failureMessage = `pancode run: --exit-code: completion is ${assessed}`;
+		const failureMessage = undeclaredFailure
+			? "pancode run: --exit-code: a check failed and completion was not declared"
+			: `pancode run: --exit-code: completion is ${assessed}`;
 		terminal = failed(failureMessage, "incomplete");
 		appendStderr(failureMessage);
 	}

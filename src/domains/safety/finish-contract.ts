@@ -305,7 +305,7 @@ function assessMutation(
 		const missing = [...new Set(required.filter((c) => !passes.has(c) && !limited.has(c.check)).map((c) => c.check))];
 		if (missing.length)
 			return engageRes(
-				`[PanCode] High-rigor finish gate: operator acceptance still requires passing validation for: ${missing.join(", ")}. Run each named check or include its exact id in limitation.paths.`,
+				`[PanCode] High-rigor finish gate: operator acceptance still requires passing validation for: ${missing.join(", ")}. Run each named check or include its exact id in a tasks op="limit" paths list.`,
 				allEvidence,
 				quality.length ? { quality } : {},
 			);

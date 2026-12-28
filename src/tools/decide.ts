@@ -79,6 +79,7 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 			"Verify implementation against the active choice before commit; decision trailers do not prove adherence. " +
 			"If policy changes, a call with the same key revises your earlier agent choice. " +
 			"An operator message or steer that states a new choice already decides it: pass operator_words quoting it and the same key to revise an operator choice, with no ask_user round; ask only when no operator message states it. " +
+			"Pass open=true when you took a choice the operator has not confirmed (refused with operator_words); only a later operator ruling on the same key ends open. " +
 			"Record the revision before commit.",
 		parameters: Type.Object({
 			key: Type.String({
@@ -99,6 +100,12 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 			operator_words: Type.Optional(
 				Type.String({
 					description: `The operator's sentence stating this choice, copied verbatim from their message or steer in this session; records the decision as theirs (at most ${DECIDE_CAPS.operatorWordsBytes} bytes).`,
+				}),
+			),
+			open: Type.Optional(
+				Type.Boolean({
+					description:
+						"Mark this choice open (taken without operator confirmation); refused with operator_words, and ended only by a later operator ruling on the same key.",
 				}),
 			),
 		}),
@@ -127,6 +134,16 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 				if (bounded instanceof Error) return { kind: "error", message: bounded.message };
 				operatorWords = bounded;
 			}
+			if (args.open !== undefined && typeof args.open !== "boolean") {
+				return { kind: "error", message: "decide: open must be a boolean" };
+			}
+			const open = args.open === true;
+			if (args.open !== undefined && operatorWords !== undefined) {
+				return {
+					kind: "error",
+					message: "decide: open cannot be combined with operator_words; an operator ruling is already confirmed",
+				};
+			}
 			if (deps.decisionBoard === undefined) {
 				return { kind: "error", message: "decide: no session decision board is available in this context" };
 			}
@@ -139,20 +156,23 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 					rationale,
 					...(label !== undefined ? { label } : {}),
 					...(operatorWords !== undefined ? { operatorWords } : {}),
+					...(open ? { open: true } : {}),
 				});
 			} catch (error) {
 				return { kind: "error", message: error instanceof Error ? error.message : String(error) };
 			}
 			const ref = decisionRef(outcome.entry.interviewId, key);
+			const isOpen = outcome.entry.decisions[0]?.open === true;
 			const supersededNote =
 				outcome.superseded === null
 					? ""
 					: ` (supersedes ${decisionRef(outcome.superseded.interviewId, outcome.superseded.key)})`;
 			const keyNote = key === given ? "" : ` (key read as "${key}" from "${given}")`;
 			const sourceNote = operatorWords !== undefined ? " as the operator's, from their message" : "";
+			const openNote = isOpen ? " (open — unconfirmed by operator)" : "";
 			return {
 				kind: "ok",
-				output: `decision recorded${sourceNote}: ${key} = ${value} [${ref}]${supersededNote}${keyNote}\n`,
+				output: `decision recorded${sourceNote}${openNote}: ${key} = ${value} [${ref}]${supersededNote}${keyNote}\n`,
 				details: {
 					decision: {
 						ref,
@@ -162,6 +182,7 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 						rationale,
 						...(label !== undefined ? { label } : {}),
 						...(operatorWords !== undefined ? { source: "operator-message", quote: operatorWords } : {}),
+						...(isOpen ? { open: true } : {}),
 						...(outcome.superseded !== null
 							? { superseded: decisionRef(outcome.superseded.interviewId, outcome.superseded.key) }
 							: {}),

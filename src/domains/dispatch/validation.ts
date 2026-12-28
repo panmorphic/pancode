@@ -40,7 +40,7 @@ import type {
 import { DISPATCH_PLAN_TOPOLOGIES } from "./types.js";
 
 /** Maximum UTF-8 size of caller-supplied parent-to-worker briefing data. */
-export const DISPATCH_BRIEFING_MAX_BYTES = 12_000;
+export const DISPATCH_BRIEFING_MAX_BYTES = 32_000;
 /** Larger bounded handoff for trusted internal fan-in workflows such as detailed wiki synthesis. */
 export const INTERNAL_DISPATCH_BRIEFING_MAX_BYTES = 64 * 1024;
 

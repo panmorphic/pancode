@@ -21,7 +21,7 @@ import { shellStatusMasked } from "./check-command-shape.js";
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
-import { asRecord, pairChainStepFacts } from "./finish-entries.js";
+import { asRecord } from "./finish-entries.js";
 import { mutationPathsForTool } from "./finish-mutations.js";
 import { statSync } from "./judged-files.js";
 import { createFactFold } from "./observed-checks.js";
@@ -468,17 +468,14 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			const fact = explicitFact ?? call.fact;
 			if (!isCallFact(fact)) return recordOpaque(id, call.tool, call.args);
 			if (call.tool === ToolNames.Gateway && fact.steps?.length) {
-				const children = gatewayChainReceipts(ToolNames.Gateway, result);
-				if (children.length) {
-					const stepFacts = pairChainStepFacts(fact, asRecord(asRecord(result)?.details), call.args);
-					for (const child of children) {
-						const childId = `${id}:${child.id}`;
-						this.start(childId, child.capability, child.args);
-						this.finish(childId, child.admission.outcome !== "ok", child.result, stepFacts.get(child.id));
-					}
-					return;
+				for (const child of gatewayChainReceipts(call.tool, result, fact)) {
+					const childId = `${id}:${child.id}`;
+					this.start(childId, child.capability, child.args);
+					this.finish(childId, child.admission.outcome !== "ok", child.result, child.fact);
 				}
+				return;
 			}
+			if (call.tool === ToolNames.Verify && isVerifyListing(call.args ?? {})) return;
 			const out = fold.step({ id, ...call, fact, result });
 			if (!out) return;
 			const { mutated, checkSettled, launchMutationCount, effectiveTool, effectiveArgs, effectiveCommand, verifyCommand } =
@@ -491,7 +488,8 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				return;
 			}
 			recordOpaque(id, effectiveTool, effectiveArgs);
-			const checkedAfterOwnMutation = mutated && fact.outcome === "passed" && (!fact.check || checkSettled);
+			const checkedAfterOwnMutation =
+				mutated && fact.outcome === "passed" && (!fact.check || fact.check.observedOnly || checkSettled);
 			const checkedRev = launchMutationCount + (checkedAfterOwnMutation ? 1 : 0);
 			if (checkedRev === rev) {
 				toolsRanAt.set(effectiveTool, rev);

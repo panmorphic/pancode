@@ -152,7 +152,7 @@ import {
 	type TurnQueuesState,
 } from "../../src/session-control/turn-state.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
-import { FINISH_REPLY_REQUEST, finishTool, type SealedCompletion } from "../../src/tools/finish.js";
+import { finishTool, type SealedCompletion } from "../../src/tools/finish.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
 import { loopSafety } from "../harness/loop-guard.js";
@@ -1342,6 +1342,7 @@ describe("continuation-last-tool-call", () => {
 				middlewareToolChoice: toolChoice,
 				toolRegistry,
 				...(headless ? { headless: true } : {}),
+				...(mode === "rounds" ? { hostCompletionFacts: () => ["unvalidated_mutation"] as const } : {}),
 				telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 				getAutonomy: () => "yolo",
 				promptSubmit: async (input) => {
@@ -1405,7 +1406,7 @@ describe("continuation-last-tool-call", () => {
 						await emit({ type: "turn_start" });
 						if (prompts === 2 && mode === "continued") {
 							await push(userMsg(typeof input === "string" ? input : ""));
-							await gate({ type: "toolCall", id: "call-c", name: "finish", arguments: { state: "done" } });
+							await gate({ type: "toolCall", id: "call-c", name: "finish", arguments: { state: "done", reply: "" } });
 						}
 						if (prompts === 1) {
 							await push({
@@ -1440,7 +1441,7 @@ describe("continuation-last-tool-call", () => {
 									stopReason: "toolUse",
 									timestamp: Date.now(),
 								} as unknown as AgentMessage);
-								await gate({ type: "toolCall", id: "call-n", name: "finish", arguments: { state: "done" } });
+								await gate({ type: "toolCall", id: "call-n", name: "finish", arguments: { state: "done", reply: "" } });
 							}
 							if (mode === "continued") await push(textMsg("The CI run is still red."));
 						}
@@ -1476,14 +1477,25 @@ describe("continuation-last-tool-call", () => {
 						}
 						if (prompts === 2 && mode === "bare") {
 							await push(userMsg(typeof input === "string" ? input : ""));
-							const finish = { type: "toolCall" as const, id: "call-b", name: "finish", arguments: { state: "done" } };
+							const finish = {
+								type: "toolCall" as const,
+								id: "call-b",
+								name: "finish",
+								arguments: { state: "done", reply: "" },
+							};
 							await gate({ ...finish, id: "call-r" });
 							await push(userMsg("what changed?"));
 							await gate({ ...finish, id: "call-g" });
 							await gate(finish);
-							const reply = textMsg("Nothing changed: CI is green.");
-							await push(reply);
-							decisions.push(await agent.finishTurn?.({ message: reply, toolResults: [] }));
+							const closed = {
+								type: "toolCall" as const,
+								id: "call-ok",
+								name: "finish",
+								arguments: { state: "done", reply: "Nothing changed: CI is green." },
+							};
+							await gate(closed);
+							const closingMessage = state.messages.at(-2) as AgentMessage;
+							decisions.push(await agent.finishTurn?.({ message: closingMessage, toolResults: [] }));
 							await emit({ type: "agent_end", messages: state.messages });
 							return;
 						}
@@ -1639,13 +1651,13 @@ describe("continuation-last-tool-call", () => {
 		ok(terminal >= 0 && followUp > terminal, `terminal row ${terminal}, follow-up row ${followUp}`);
 	});
 
-	test("a bare finish records its declaration and asks for the reply, counted on turn.settled; the reply ends the turn declared (#316)", async (t) => {
+	test("a bare finish is refused for missing reply, counted on turn.settled; a reply argument ends the turn declared", async (t) => {
 		const scratch = await isolatePancodeEnv("pancode-continuation-bare-");
 		t.after(() => scratch.restore());
 		const { submitted, decisions, gates, sealed, entries, turns } = await stoppedTurn(scratch.dir, "bare");
 		strictEqual(submitted[1]?.origin.origin, "continuation");
-		const asked = `completion declared: done\n${FINISH_REPLY_REQUEST}\n`;
-		deepStrictEqual(gates, [asked, asked, asked]);
+		const refused = "finish: reply must contain your final answer for the reader.";
+		deepStrictEqual(gates, [refused, refused, refused, "completion declared: done\n"]);
 		deepStrictEqual(
 			turns.map((turn) => turn.bareFinishRefusals ?? 0),
 			[0, 3],
@@ -1675,11 +1687,11 @@ describe("continuation-last-tool-call", () => {
 			try {
 				const journals = newJournals();
 				let requests = 0;
-				const finish = (index: number) => ({
+				const finish = (index: number, reply = "") => ({
 					type: "toolCall" as const,
 					id: `fin-${index}`,
 					name: "finish",
-					arguments: { state: "partly_done", unverified: [`reworded summary ${index}`] },
+					arguments: { state: "partly_done", reply, unverified: [`reworded summary ${index}`] },
 				});
 				faux.setResponses(
 					Array.from({ length: 20 }, () => () => fauxAssistantMessage(finish(++requests), { stopReason: "toolUse" })),
@@ -1789,8 +1801,10 @@ describe("continuation-last-tool-call", () => {
 					const reply = { type: "text" as const, text: "The checks are still outstanding." };
 					for (const [responses, claimed] of [
 						[[fauxAssistantMessage(reply)], null],
-						[[fauxAssistantMessage([reply, finish(21)], { stopReason: "toolUse" })], "partly_done"],
-						[[fauxAssistantMessage(finish(22), { stopReason: "toolUse" }), fauxAssistantMessage(reply)], "partly_done"],
+						[
+							[fauxAssistantMessage([finish(21, "The checks are still outstanding.")], { stopReason: "toolUse" })],
+							"partly_done",
+						],
 					] as const) {
 						requests = 0;
 						faux.setResponses(
@@ -1821,11 +1835,11 @@ describe("continuation-last-tool-call", () => {
 	test("a headless turn has replied only when its answer has a reply, read through the turn runtime (CLI-P49)", async (t) => {
 		const scratch = await isolatePancodeEnv("pancode-continuation-headless-reply-");
 		t.after(() => scratch.restore());
-		const asked = [`completion declared: done\n${FINISH_REPLY_REQUEST}\n`];
-		deepStrictEqual((await stoppedTurn(scratch.dir, "narrated")).gates, asked);
+		const refused = ["finish: reply must contain your final answer for the reader."];
+		deepStrictEqual((await stoppedTurn(scratch.dir, "narrated")).gates, refused);
 		const continued = await stoppedTurn(scratch.dir, "continued");
 		strictEqual(continued.submitted[1]?.origin.origin, "continuation");
-		deepStrictEqual(continued.gates, asked);
+		deepStrictEqual(continued.gates, refused);
 	});
 
 	test("yolo continuations of one operator prompt share its finish round and nudges (FX-41)", async (t) => {
@@ -2646,6 +2660,7 @@ describe("session-integrity", () => {
 				payload: {
 					toolName: "read",
 					toolCallId: call,
+					fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 					result: {
 						content: [{ type: "text", text: "body".repeat(1000) }],
 						details: ref === null ? {} : { recall: { ref } },

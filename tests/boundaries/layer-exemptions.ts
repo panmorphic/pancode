@@ -51,7 +51,7 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/memory -> src/domains/prompts", 3],
 		["src/domains/memory -> src/domains/providers", 6],
 		["src/domains/memory -> src/domains/quota", 3],
-		["src/domains/memory -> src/domains/safety", 3],
+		["src/domains/memory -> src/domains/safety", 2],
 		["src/domains/memory -> src/domains/scheduling", 1],
 		["src/domains/memory -> src/domains/session", 9],
 		["src/domains/memory -> src/domains/telemetry", 2],

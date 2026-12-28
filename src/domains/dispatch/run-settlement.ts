@@ -190,9 +190,11 @@ function unwrittenExpectedOutputsLine(run: RunResultDraft): string | null {
 }
 
 function noticesOf(run: RunResultDraft): Pick<RunSettled, "notices"> {
-	const notices = [operatorUnavailableLine(run), unwrittenExpectedOutputsLine(run)].flatMap(
-		(line) => diagnostic(line) ?? [],
-	);
+	const notices = [
+		operatorUnavailableLine(run),
+		unwrittenExpectedOutputsLine(run),
+		run.authoredCheckNotice ?? null,
+	].flatMap((line) => diagnostic(line) ?? []);
 	return notices.length > 0 ? { notices } : {};
 }
 

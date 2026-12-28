@@ -24,7 +24,7 @@ import {
 	turnIdOf,
 	validationCheckId,
 } from "./finish-entries.js";
-import { limitationEvidenceFromArgs } from "./finish-limitations.js";
+import { limitationEvidence } from "./finish-limitations.js";
 import { dispatchRunRecordEvidence } from "./finish-validation-evidence.js";
 import { checkIdentity, observedValidationCommand } from "./protected-artifacts.js";
 import { runScriptCommand } from "./run-script-command.js";
@@ -161,7 +161,7 @@ function addNotRunAliases(
 }
 
 function resolveCheck(
-	fact: CallFact,
+	check: CallFact["check"],
 	tool: string,
 	args: Record<string, unknown> | undefined,
 	base: string,
@@ -169,9 +169,8 @@ function resolveCheck(
 	command: string | null,
 	verifyCommand: string | null,
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
-	onCurrentTree: boolean,
+	canSettle: boolean,
 ) {
-	const check = fact.check;
 	const cmd = command ?? verifyCommand;
 	const runs = cmd
 		? declaredCheckRuns(cmd, base, declared)
@@ -190,7 +189,7 @@ function resolveCheck(
 	return {
 		identity: check?.identity ?? checkIdentity(name),
 		name,
-		settled: (check?.settled ?? true) && (fact.outcome === "failed" || onCurrentTree),
+		settled: (check?.settled ?? true) && canSettle,
 		declared: runs,
 		checkId: grounding ? validationCheckId(grounding) : undefined,
 		outsideCwd,
@@ -243,6 +242,8 @@ export function createFactFold(options: FactFoldOptions) {
 	const step = (input: FactFoldStep) => {
 		const { fact } = input;
 		if (fact.steps?.length || (fact.of && collected.has(fact.of))) return null;
+		// Authorship may annotate an ordinary script. It is not a classifier check.
+		const check = fact.check?.observedOnly ? undefined : fact.check;
 		const at = input.at ?? "";
 		const revEnd = fact.revisionAfter ?? fact.revision;
 		const running = fact.delivery === "running";
@@ -275,7 +276,7 @@ export function createFactFold(options: FactFoldOptions) {
 		if (running) {
 			if (fact.of === undefined) {
 				launched.set(input.id, { tool: input.tool, args: input.args, mutationCount: launchMutationCount });
-				if (fact.check) checkingCalls.set(input.id, null);
+				if (check) checkingCalls.set(input.id, null);
 			}
 			if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, fact.revision);
 			return out(false, false);
@@ -299,7 +300,7 @@ export function createFactFold(options: FactFoldOptions) {
 		const checkInfo =
 			fact.delivery === "ran"
 				? resolveCheck(
-						fact,
+						check,
 						effectiveTool,
 						effectiveArgs,
 						base,
@@ -307,7 +308,7 @@ export function createFactFold(options: FactFoldOptions) {
 						effectiveCommand,
 						verifyCommand,
 						declared,
-						onCurrentTree,
+						fact.outcome === "failed" || onCurrentTree,
 					)
 				: null;
 		if (checkInfo?.readerPromoted && fact.changes.kind === "unknown" && !changePaths?.length) mutated = false;
@@ -342,10 +343,10 @@ export function createFactFold(options: FactFoldOptions) {
 		}
 
 		if (fact.delivery !== "ran") {
-			if (fact.check) {
+			if (check) {
 				checkingCalls.set(fact.of ?? input.id, "blocked");
 				if (fact.delivery === "not_started" && onCurrentTree)
-					addNotRunAliases(effectiveTool, effectiveArgs, fact.check.name, verifyCommand, notRunAliases, notRunChecks);
+					addNotRunAliases(effectiveTool, effectiveArgs, check.name, verifyCommand, notRunAliases, notRunChecks);
 			}
 			return out(mutated, false);
 		}
@@ -422,8 +423,9 @@ export function createFactFold(options: FactFoldOptions) {
 				});
 		}
 
-		if (effectiveTool === ToolNames.Limitation && fact.outcome === "passed")
-			pushEvidence(limitations, seenLimitations, limitationEvidenceFromArgs(effectiveArgs, input.turnId));
+		if (effectiveTool === ToolNames.Tasks && fact.outcome === "passed")
+			for (const item of limitationEvidence(effectiveArgs, input.result, input.turnId))
+				pushEvidence(limitations, seenLimitations, item);
 
 		if (effectiveTool === ToolNames.Dispatch && fact.outcome === "passed") {
 			const dispatchEvidence = dispatchRunRecordEvidence(input.result, effectiveArgs, input.turnId ?? null);

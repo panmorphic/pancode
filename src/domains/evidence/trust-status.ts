@@ -565,9 +565,20 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 		(grounding.ungrounded.length > 0 || grounding.claimed > grounding.grounded)
 	)
 		return attributed("ungrounded", source, { kind: "validator", id: "command-grounding" }, artifacts);
+	const verification = facts.verification;
+	if (verification.state === "unknown" && verification.basis === "host-observed-command") {
+		const detail = verification.detail;
+		return attributed(
+			"unknown",
+			source,
+			{ kind: "validator", id: "check-authorship" },
+			isTrustStatusIdentifier(detail)
+				? [runRecordReference(facts), { kind: "validation_result", id: detail }]
+				: [runRecordReference(facts)],
+		);
+	}
 	if (settledQualityValidates(facts.quality))
 		return attributed("validated", source, { kind: "validator", id: "result-quality" }, artifacts);
-	const verification = facts.verification;
 	if (verification.state === "verified")
 		return attributed("validated", source, { kind: "validator", id: verification.basis }, artifacts);
 	if (verification.state === "unverified") return absentTrustStatus("not_observed");

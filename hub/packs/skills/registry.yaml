@@ -31,12 +31,12 @@ skills:
   # ── context ──
   - name: context-handoff
     path: context/context-handoff
-    version: 0.6.2
-    sha256: 7c7e2736a4664435eaac4d9ad6a82a6b7331d8c5b38a879f3976a227cb4beefc
+    version: 0.6.3
+    sha256: db565da06d635fc3c3c6472d3056a354478181356021a79532d15dfe11c4dc70
   - name: context-prime
     path: context/context-prime
-    version: 0.5.2
-    sha256: cc6f829df754987fe7e23d9ea65201371ca9754f73491f7de4ab9befe27ce478
+    version: 0.5.3
+    sha256: c5dd0ac69d22e2794e098ea5ac06b502540b12513bb21de0c11bce3ae6f912e5
   - name: socratic-tutor
     path: context/socratic-tutor
     version: 0.1.2
@@ -102,8 +102,8 @@ skills:
     sha256: 5dd11b942b0ca9bc1dd820bdf7599b1302a94b50c6ea35bb4d91752550926453
   - name: backlog
     path: planning/backlog
-    version: 0.5.2
-    sha256: 5699463d32e412911505576750885e2ceac2997c975cea13eaa728a91309f531
+    version: 0.5.3
+    sha256: ea7d782409ce3d060ed4737cf356607a20289b1946663648c9aaadf35b9ce2c1
   - name: map-codebase
     path: planning/map-codebase
     version: 0.2.6
@@ -123,12 +123,12 @@ skills:
     sha256: 30a7d14c04421d6f31d9e5589b49a242b8b673f87ca754884e0b9ef5a3625b7e
   - name: deep-research
     path: research/deep-research
-    version: 0.1.4
-    sha256: 0b6b1a30e18b0bca0fadee02c6dffe98fe2eda087b16fd58aa10083f44eb0ba4
+    version: 0.1.5
+    sha256: ed953a888bca802bfd1d9717f0f0951c370d8819d03c9d5800f2a3686de66f58
   - name: report-writing
     path: research/report-writing
-    version: 0.1.3
-    sha256: 5998ecabc876021644381ffb3d2575a487face63a892a9726f727d37ff4fdbda
+    version: 0.1.4
+    sha256: 8132b33cbe9ae2e0f3f1bcb361c26da87628b2ae2ad8583367ac095d500f0753
   # ── workflow ──
   - name: design-council
     path: workflow/design-council
@@ -144,8 +144,8 @@ skills:
     sha256: 85a87e5d997c47a4daa64efed0b54255970a2775c7e000b6dfd14398c1c8b549
   - name: sprint-plan
     path: workflow/sprint-plan
-    version: 0.5.2
-    sha256: b2916104569a4eef70763f51435aff6e544d17f1671d4efe3b162fd5c5301c6f
+    version: 0.5.3
+    sha256: abebbe640b43c716d963f276d91509a202389ac1ccb7954f3e6a6a59a3c481e6
   - name: team-lead
     path: workflow/team-lead
     version: 0.1.4

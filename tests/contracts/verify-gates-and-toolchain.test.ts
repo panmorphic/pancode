@@ -604,6 +604,7 @@ describe("task gates", () => {
 							args: { check: "build" },
 							result,
 							isError: true,
+							fact: { v: 1, delivery: "ran", outcome: "timed_out", revision: 0, changes: { kind: "none" } },
 							durationMs: 1_000,
 						},
 						120,

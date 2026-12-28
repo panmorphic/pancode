@@ -59,8 +59,8 @@ export const FINISH_CONTRACT_REGISTRATION_ID = "assessor.finish-contract";
 const HIGH_RIGOR_REVALIDATION_MESSAGE =
 	`[PanCode] High-rigor finish gate: this completion claim has no validation evidence. ` +
 	`Before claiming done, run a verification command (the ${VERIFICATION_SCRIPT_FAMILY_HINT} family, ` +
-	`e.g. "npm run test", "npm run lint", "npm run build") or call the limitation tool with the scope ` +
-	`and reason of what could not be verified. Do not end the turn until you have validated or recorded the limitation.`;
+	`e.g. "npm run test", "npm run lint", "npm run build") or record a limitation with tasks (op="limit", scope, ` +
+	`reason) for what could not be verified. Do not end the turn until you have validated or recorded the limitation.`;
 
 /** Contained yolo's nudge: an operator who waived checks gets an unverified change, not an incomplete task. */
 export const CONTAINED_YOLO_CHECK_WAIVER =
@@ -293,7 +293,7 @@ export function createFinishContractRegistration(
 					available,
 				);
 				const canRecordLimitation =
-					available("limitation") &&
+					available(ToolNames.Tasks) &&
 					(assessment.quality
 						?.filter((finding) => finding.state !== "passed" && finding.state !== "limited")
 						.every((finding) => finding.allowLimitation) ??
@@ -314,12 +314,12 @@ export function createFinishContractRegistration(
 				// the directive its own visible system-reminder line.
 				const reserved = options.reserveVerificationNudge?.() === true;
 				const directive = assessment.quality?.length
-					? `${assessment.message}${canRecordLimitation ? " Alternatively, record a limitation with each outstanding check's exact ID in limitation.paths; these checks remain unverified." : ""}`
+					? `${assessment.message}${canRecordLimitation ? ' Alternatively, record a limitation with tasks (op="limit") naming each outstanding check\'s exact ID in paths; these checks remain unverified.' : ""}`
 					: verificationTools.length > 0 && canRecordLimitation
 						? activeAcceptance?.verification.length || assessment.policyUnassessable
 							? assessment.message
 							: `${HIGH_RIGOR_REVALIDATION_MESSAGE}${assessment.retiredBy ? FINISH_CONTRACT_RETIRED_SUFFIX : ""}`
-						: `[PanCode] High-rigor finish gate: validation evidence is missing. ${verificationTools.length > 0 ? `Use an authorized check through ${verificationTools.join(" or ")}; if the operator excluded validation, report the blocker without running it.` : "Record the unavailable validation with limitation."} Do not claim checks passed without evidence.`;
+						: `[PanCode] High-rigor finish gate: validation evidence is missing. ${verificationTools.length > 0 ? `Use an authorized check through ${verificationTools.join(" or ")}; if the operator excluded validation, report the blocker without running it.` : 'Record the unavailable validation with tasks (op="limit").'} Do not claim checks passed without evidence.`;
 				const message = reserved ? `${directive}${CONTAINED_YOLO_CHECK_WAIVER}` : directive;
 				return [
 					{

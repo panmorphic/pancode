@@ -132,8 +132,12 @@ export function createContinuation(scope: AgentBuildScope) {
 	// only for a final message this hook never saw: an engine that does not
 	// call finishTurn, or its thrown-failure path.
 	const finishTurn: AgentHook<"finishTurn"> = async (turn) => {
+		const pinnedFinishReturn = state.pinnedFinishInFlight;
+		state.pinnedFinishInFlight = false;
 		const final =
-			!hasStructuredToolCall(turn.message) || (turn.batchTerminated ?? scope.pendingTerminalToolResult !== null);
+			!hasStructuredToolCall(turn.message) ||
+			(turn.batchTerminated ?? scope.pendingTerminalToolResult !== null) ||
+			pinnedFinishReturn;
 		const abortedOrErrored = turn.message.stopReason === "error" || turn.message.stopReason === "aborted";
 		const stopAtBoundary = (turnFinished: boolean) =>
 			scope.currentRun() && deps.stopAtToolBoundary?.({ turnFinished }) === true;
@@ -148,11 +152,14 @@ export function createContinuation(scope: AgentBuildScope) {
 		}
 		// A declared turn still settles before a queued message carries the run on: its terminal row, turn_end and seal
 		// belong to it, and the returns after turn_end below hand the queue over (FX-38).
-		if (!final || (scope.localRuntime.agent.hasQueuedMessages?.() === true && state.turnCompletion === null))
+		if (
+			!final ||
+			(scope.localRuntime.agent.hasQueuedMessages?.() === true && state.turnCompletion === null && !pinnedFinishReturn)
+		)
 			return undefined;
 		// `finish` is turn-terminal (fleet design 4.3, FX-38): a required tool still pending after a declared completion
-		// asks for nothing more.
-		if (state.turnCompletion !== null) scope.requiredToolReminder = null;
+		// or after the one pinned doubt return asks for nothing more.
+		if (state.turnCompletion !== null || pinnedFinishReturn) scope.requiredToolReminder = null;
 		if (scope.requiredToolReminder !== null && scope.currentRun() && state.activeInterruptReason === null) {
 			if (stopAtBoundary(false)) return { action: "end" };
 			return { action: "continue" };
@@ -162,7 +169,10 @@ export function createContinuation(scope: AgentBuildScope) {
 		// already told it tools are off, and an interview the operator dismissed is theirs to follow up.
 		const priorMessages = scope.localRuntime.agent.state.messages.filter((message) => message !== turn.message);
 		const reprompt =
-			state.turnCompletion === null && turn.message.stopReason === "stop" && !endedOnCancelledInterview(priorMessages)
+			state.turnCompletion === null &&
+			!pinnedFinishReturn &&
+			turn.message.stopReason === "stop" &&
+			!endedOnCancelledInterview(priorMessages)
 				? noAnswerReprompt(classifyTurnEnding([...priorMessages, turn.message]), state.turnCallsDone)
 				: null;
 		const repromptBudget: ToolMarkupRepromptBudget | null =
@@ -185,8 +195,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		context.flushReconciledSnapshot();
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;
-		// Fleet design 4.3: an unattended turn that did work and ended undeclared gets one round pinned to finish. A
-		// zero-tool turn the stalled-turn nudge flags counts as work there, the nudge yielding to it (memory design MD14).
+		// An unwatched turn that did work and ended undeclared gets one round pinned to finish only when host facts raise a doubt.
 		const finishRoundFor = (calledWork: boolean): boolean =>
 			finishRoundDue({
 				headless: deps.headless === true,
@@ -199,6 +208,7 @@ export function createContinuation(scope: AgentBuildScope) {
 				toolsLocked: state.synthesisToolLock || state.toolBudgetLock,
 				endedOnTerminalTool: terminal !== null,
 				finishAttached: scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish),
+				facts: state.turnSealedCompletion?.facts ?? [],
 			});
 		let stalledYield = false;
 		try {
@@ -214,12 +224,15 @@ export function createContinuation(scope: AgentBuildScope) {
 		}
 		if (!scope.currentRun() || state.activeInterruptReason !== null) return undefined;
 		if (abortedOrErrored) return undefined;
+		// After the one return for a doubt, the turn ends in any case (even if a sibling tasks call failed).
+		if (pinnedFinishReturn) return { action: "end" };
 		// `finish` is turn-terminal (fleet design 4.3): a declared turn takes no further round, whatever asked.
 		if (state.turnCompletion !== null) return undefined;
 		if (!state.continuation.requested) {
 			if (!finishRoundFor(state.turnCalledWork || stalledYield)) return undefined;
 			if (stopAtBoundary(false)) return { action: "end" };
 			state.finishRoundSpent = true;
+			state.pinnedFinishInFlight = true;
 			middlewareToolChoice.apply([{ kind: "require_tool", toolName: ToolNames.Finish }]);
 			scope.requiredToolReminder = FINISH_DECLARATION_REMINDER;
 			return { action: "continue" };

@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative, resolve as resolvePath } from "node:path";
-import { CALL_FACT_VERSION, type CallFact } from "../../core/call-fact.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { contractDeclaresTaskGates, extractTaskGates } from "../../tools/verify/task-gates.js";
@@ -166,7 +165,6 @@ export async function gradeAttemptResult(
 		toolTelemetryCoverageOf,
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
-		verifyCalls,
 		workerDone,
 	} = attempt;
 
@@ -274,7 +272,7 @@ export async function gradeAttemptResult(
 	// came before the deadline, so the run is graded on it like any other; one stopped without it stays timed_out.
 	const reportedInTime = outcome === "succeeded" && trustedOutcomeCodes.delete("worker_run_timeout");
 	const resolvedOutcomeCode = resolveTrustedOutcomeCodes(trustedOutcomeCodes);
-	// Carry out admitted `limitation(reason: "remove")` requests on the host
+	// Carry out admitted `limit` ops with reason "remove" on the host
 	// before measuring mutated paths, running host checks, or committing the
 	// task worktree. Doing this here keeps exact-file sandboxes tight while
 	// letting deletion-only runs settle as real changes.
@@ -296,30 +294,19 @@ export async function gradeAttemptResult(
 				request: removeRequest,
 			});
 			if (hostRemovals.applied.length > 0) {
-				let hostRev = 0;
-				const removalFact = (target: string): CallFact => {
-					const rev = hostRev++;
-					return {
-						v: CALL_FACT_VERSION,
-						delivery: "ran",
-						outcome: "passed",
-						revision: rev,
-						revisionAfter: rev + 1,
-						changes: { kind: "paths", paths: [target] },
-					};
+				const recordRemoval = (id: string, path: string) => {
+					const args = { path };
+					runEffects.start(id, ToolNames.Edit, args);
+					const fact = attempt.workerFacts.host.settle(undefined, { tool: ToolNames.Edit, args, verdictOutcome: "ok" });
+					runEffects.finish(id, false, undefined, fact);
 				};
 				for (let index = 0; index < hostRemovals.applied.length; index += 1) {
 					const removed = hostRemovals.applied[index];
 					if (removed === undefined) continue;
 					const lifecycleTarget = resolvePath(lifecycle.cwd, removed.relativePath);
 					const callId = `host-remove:${envelope.id}:${index}`;
-					runEffects.start(callId, ToolNames.Edit, { path: lifecycleTarget });
-					runEffects.finish(callId, false, undefined, removalFact(lifecycleTarget));
-					if (removed.absolutePath !== lifecycleTarget) {
-						const worktreeCallId = `host-remove:${envelope.id}:${index}:worktree`;
-						runEffects.start(worktreeCallId, ToolNames.Edit, { path: removed.absolutePath });
-						runEffects.finish(worktreeCallId, false, undefined, removalFact(removed.absolutePath));
-					}
+					recordRemoval(callId, lifecycleTarget);
+					if (removed.absolutePath !== lifecycleTarget) recordRemoval(`${callId}:worktree`, removed.absolutePath);
 				}
 				observedRunEffects = runEffects.snapshot();
 				if (authoredPaths !== null) authoredPaths = observedRunEffects.mutatedPaths;
@@ -482,7 +469,7 @@ export async function gradeAttemptResult(
 		verifyRuns: freshness.verifyRuns,
 		...(freshness.staleVerifyRuns !== undefined ? { staleVerifyRuns: freshness.staleVerifyRuns } : {}),
 		...(freshness.staleVerificationCommands !== undefined ? { staleCommands: freshness.staleVerificationCommands } : {}),
-		executedCheckingCalls: countCheckingCalls(toolStats, verifyCalls.calls),
+		executedCheckingCalls: countCheckingCalls(attempt.workerFacts.calls),
 		toolLaneObserved: gradeContract.toolLaneObserved,
 		// The worker derived the same gates from the same task text.
 		...(contractDeclaresTaskGates(appliedResultContract?.kind) ? { taskGates: extractTaskGates(req.task).gates } : {}),
@@ -495,22 +482,17 @@ export async function gradeAttemptResult(
 	// assessment of a run that changed nothing carries no evidence, and an empty list is not "none recorded".
 	// A "remove" request carried out in full by the host is no longer an open limitation; refused paths stay recorded.
 	const openLimitationCalls = recordedLimitationsFromEntries(finishContractEntries, hostRemovals);
-	const nonRemoveLimitationCount = (toolStats.get(ToolNames.Limitation)?.ok ?? 0) - (hostRemovals?.callCount ?? 0);
-	const recordedLimitations =
-		openLimitationCalls.length > 0
-			? openLimitationCalls.map((item) =>
-					item.reason === REMOVE_LIMITATION_REASON
-						? item.scope
-						: `limitation recorded: ${item.scope} (reason=${item.reason})`,
-				)
-			: nonRemoveLimitationCount > 0
-				? ["a limitation was recorded"]
-				: [];
-	// The typed reason beside each entry, so grading never parses the text above; an untyped fallback reads "unknown".
-	const recordedLimitationReasons =
-		openLimitationCalls.length > 0
-			? openLimitationCalls.map((item) => item.reason)
-			: recordedLimitations.map(() => "unknown");
+	const recordedLimitations = openLimitationCalls.map((item) =>
+		item.reason === REMOVE_LIMITATION_REASON ? item.scope : `limitation recorded: ${item.scope} (reason=${item.reason})`,
+	);
+	// The typed reason beside each entry, so grading never parses the text above.
+	const recordedLimitationReasons = openLimitationCalls.map((item) => item.reason);
+	// Workers can only record limits with tasks. A missing call transcript must
+	// not silently turn a recorded limitation into an unrestricted success.
+	if (!hostRemovals && recordedLimitations.length === 0 && (toolStats.get(ToolNames.Tasks)?.ok ?? 0) > 0) {
+		recordedLimitations.push("a limitation was recorded");
+		recordedLimitationReasons.push("unknown");
+	}
 	const report = builderReportFinish(appliedResultContract, finalText);
 	const rawCompletion = report?.completion ?? null;
 	const completion =
@@ -555,7 +537,7 @@ export async function gradeAttemptResult(
 			...(attempt.escalationDeniedBy !== undefined ? { deniedBy: attempt.escalationDeniedBy } : {}),
 			timedOut: escalationCounts.timedOut,
 		},
-		recordedLimitations: recordedLimitations.length > 0 ? recordedLimitations : [],
+		recordedLimitations,
 		recordedLimitationReasons,
 		writeRootRequest,
 		completion,

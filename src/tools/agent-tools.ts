@@ -27,8 +27,6 @@ import {
 	citeCallFact,
 	delegatedCallFactOf,
 	isMixedMediaWithheld,
-	omittedImagesOf,
-	preExecutionSettlementOf,
 } from "../core/call-fact.js";
 import { normalizeGatewayArguments } from "../core/gateway-envelope.js";
 import { runtimeModelField } from "../core/model-tier.js";
@@ -40,7 +38,7 @@ import { telemetryHub } from "../core/telemetry/hub.js";
 import { DECLARED_CHECK_KINDS } from "../core/telemetry/session-vocabulary.js";
 import type { ToolSettled } from "../core/telemetry/tool-schemas.js";
 import type { ToolName } from "../core/tool-names.js";
-import { isBuiltinToolName, isMcpToolName, ToolNames } from "../core/tool-names.js";
+import { isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { surfaceSpecPlacement, withGatewayForCapabilities } from "../core/tool-surface.js";
 import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
 import { errorText, isRecord } from "../core/type-guards.js";
@@ -59,13 +57,13 @@ import {
 	sanitizeCallTargetText,
 } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
-import { collectedShellRecord, killedShellRecord, runningShellRecord } from "./background-work.js";
 import { hideEchoedSecrets } from "./diff-engine/keyed-secrets.js";
 import { OBSERVATION_BUDGET_NOT_EXECUTED } from "./observation.js";
 import { applyToolProfile, type ToolProfileName } from "./profiles.js";
 import { prepareToolArgs } from "./registry/call-prep.js";
 import type { RegistryVerdict, ToolInvokeOptions, ToolRegistry } from "./registry/contract.js";
 import { callFactStarts } from "./registry/nested-calls.js";
+import { settleBodyFact } from "./registry/run.js";
 import {
 	isDispositionedToolResultError,
 	isRefusalToolResultError,
@@ -275,6 +273,13 @@ interface RunValidatedToolCallInput {
 	returnDispositionedErrors?: boolean;
 }
 
+export function createToolCallFacts(
+	cwd: string | (() => string) = () => process.cwd(),
+	scratchRoots: readonly string[] = [],
+) {
+	return createCallFactProducer({ cwd, scratchRoots });
+}
+
 /**
  * Settle one CallFact for a registry verdict, shared by outer agent tools and gateway inner capabilities so
  * `classifyCall` and `settleCheckCall` run once per settled call and delegated gateway results reuse their inner fact.
@@ -322,56 +327,7 @@ export function settleCallFactForVerdict(
 	const { result } = verdict;
 	if (!verdict.executionStarted && result.kind === "error")
 		return producer.settlePreExecution(options?.toolCallId, tool, args, "not_started");
-	const collected = collectedShellRecord(result);
-	const running = runningShellRecord(result);
-	const killed = killedShellRecord(result);
-	const omittedImages = omittedImagesOf(result);
-	const preExecution = preExecutionSettlementOf(result);
-	const mixedMediaWithheld = isMixedMediaWithheld(result);
-	const builtin = isBuiltinToolName(tool);
-	return producer.settle(token, {
-		...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
-		tool,
-		args,
-		verdictOutcome: result.kind === "error" ? "error" : "ok",
-		result: builtin ? result : { kind: result.kind },
-		...(builtin && result.kind === "ok" && result.details?.notExecuted === OBSERVATION_BUDGET_NOT_EXECUTED
-			? { notExecuted: OBSERVATION_BUDGET_NOT_EXECUTED }
-			: {}),
-		...(options?.supportsImages !== undefined ? { supportsImages: options.supportsImages } : {}),
-		...(running !== undefined
-			? {
-					runningShell: {
-						id: running.id,
-						command: running.command,
-						...(running.cwd !== undefined ? { cwd: running.cwd } : {}),
-					},
-				}
-			: {}),
-		...(collected !== undefined
-			? {
-					collectedShell: {
-						id: collected.shell.id,
-						command: collected.shell.command,
-						...(collected.shell.cwd !== undefined ? { cwd: collected.shell.cwd } : {}),
-						storedResult: collected.storedResult,
-					},
-				}
-			: {}),
-		...(killed !== undefined
-			? {
-					killedShells: killed.map((entry) => ({
-						id: entry.id,
-						...(entry.shell?.command !== undefined ? { command: entry.shell.command } : {}),
-						...(entry.shell?.cwd !== undefined ? { cwd: entry.shell.cwd } : {}),
-						storedResult: entry.result,
-					})),
-				}
-			: {}),
-		...(omittedImages !== undefined ? { omittedImages } : {}),
-		...(mixedMediaWithheld ? { mixedMediaWithheld: true } : {}),
-		...(preExecution !== undefined ? { preExecution } : {}),
-	});
+	return settleBodyFact(tool, token, args, result, { ...options, callFacts: producer }, isMixedMediaWithheld(result));
 }
 
 async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<WorkerAgentToolResult> {
@@ -900,7 +856,7 @@ export function resolveAgentTools(input: ResolveAgentToolsInput): AgentTool[] {
 		if (direct) specs.push(spec);
 	}
 	specs.sort((a, b) => a.name.localeCompare(b.name));
-	const defaultCallFacts = input.callFacts ?? createCallFactProducer({ cwd: () => process.cwd() });
+	const defaultCallFacts = input.callFacts ?? createToolCallFacts();
 	// Bind the same immutable ceiling to execution as to schema selection.
 	// Hiding a schema alone does not protect a retained tool handle or nested call.
 	const invokeOptions = (toolCallId?: string) => {

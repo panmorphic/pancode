@@ -114,6 +114,11 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	 * its schema, and only one in PanTerm binds it, so anywhere else each action reports unavailable.
 	 */
 	terminal?: TerminalHost;
+	/**
+	 * True when a human or client watches this session (terminal, web page, ACP). A watched session does not attach
+	 * `finish` and keeps its fixed tool set for the life of the session.
+	 */
+	watched?: boolean;
 }
 
 export interface ToolBootstrapHandle {
@@ -179,8 +184,8 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 	// the tool previews the diff and hands the operator the steps (no apply).
 	if (!askUser)
 		registry.register(configurePancodeBuiltin(deps, false, () => deps.session?.current()?.cwd ?? process.cwd()));
-	// The main agent's completion declaration is always attached, so the session schema set never varies (#423).
-	registry.register(builtin(finishTool, { path: "src/tools/finish.ts", scope: "core" }));
+	// Only unwatched sessions attach `finish`; watched sessions (terminal, web page, ACP) keep a fixed tool set without it (#423).
+	if (deps.watched !== true) registry.register(builtin(finishTool, { path: "src/tools/finish.ts", scope: "core" }));
 	registry.register(builtin(selfCompactTool, { path: "src/tools/self-compact.ts", scope: "core" }));
 	if (deps.memoryRecall)
 		registry.register(

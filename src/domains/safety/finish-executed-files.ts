@@ -40,7 +40,7 @@ export function changedFilesRunAfterEdit(
 		if (fact.changes.kind !== "none") markEdit(fact.changes.paths ?? [], index);
 		if (fact.outcome !== "passed") continue;
 		markEdit(mutationPathsForTool(tool, args), index);
-		if (fact.check && !fact.check.settled) continue;
+		if (fact.check && !fact.check.observedOnly && !fact.check.settled) continue;
 		if (tool === ToolNames.Bash && typeof args?.command === "string") {
 			markRun(executedFiles(args.command, args.cwd, root), index, args.command);
 		} else if (tool === ToolNames.RunScript && typeof args?.script === "string" && args.script.trim()) {

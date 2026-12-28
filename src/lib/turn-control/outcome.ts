@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import type { CallFailureRecord } from "../../core/call-failure.js";
 import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
+import type { TurnEnd } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 
 /** Budget admission can fail before a provider call exists (#430). */
@@ -19,6 +21,8 @@ export interface TurnTokens {
 }
 
 export interface TurnOutcomeRecord {
+	/** Absent before evaluation; a null doubt means nothing stood. */
+	readonly seal?: TurnAuthoredCheckSummary;
 	readonly version: 1;
 	readonly turnId: string; // the user turn id that started the turn
 	readonly turnIndex: number; // operator turns before this one in the session
@@ -72,9 +76,12 @@ export interface TurnOutcomeRecord {
 	readonly noAnswer?: TurnNoAnswerCause;
 	readonly stopReason: string;
 	readonly durationMs: number;
+	/** The settled TurnEnd record for this turn, persisted on turnOutcome so it survives a restart. */
+	readonly turnEnd?: TurnEnd;
 }
 
 export interface TurnOutcomeInput {
+	readonly seal?: TurnAuthoredCheckSummary;
 	readonly turnId: string;
 	readonly turnIndex: number;
 	readonly continuation: boolean;
@@ -100,6 +107,7 @@ export interface TurnOutcomeInput {
 	readonly noAnswer?: TurnNoAnswerCause;
 	readonly stopReason: string;
 	readonly durationMs: number;
+	readonly turnEnd?: TurnEnd;
 }
 
 export function dispatchKeysFromArgs(
@@ -187,6 +195,7 @@ export function reduceTurnOutcome(input: TurnOutcomeInput): TurnOutcomeRecord {
 			}),
 		},
 		completion: { ...input.completion, evidenceKinds: [...input.completion.evidenceKinds] },
+		...(input.seal ? { seal: input.seal } : {}),
 		operator: { canceled: input.canceled || interviewDismissed, ...(interviewDismissed ? { interviewDismissed } : {}) },
 		tokens: {
 			coordinator: { ...input.tokens.coordinator },
@@ -196,5 +205,6 @@ export function reduceTurnOutcome(input: TurnOutcomeInput): TurnOutcomeRecord {
 		...(input.noAnswer !== undefined ? { noAnswer: input.noAnswer } : {}),
 		stopReason: input.stopReason,
 		durationMs: input.durationMs,
+		...(input.turnEnd !== undefined ? { turnEnd: input.turnEnd } : {}),
 	};
 }

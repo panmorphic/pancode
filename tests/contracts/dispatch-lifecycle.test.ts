@@ -98,7 +98,7 @@ import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
-import { runWriterLimitedBatch } from "../../src/tools/dispatch-modes.js";
+import { runForegroundPlan } from "../../src/tools/dispatch-modes.js";
 import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import { loadVerifiedScoutSource } from "../../src/tools/dispatch-scout-admission.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
@@ -1592,11 +1592,16 @@ describe("dispatch write-root requests", () => {
 					send: () => true,
 					events: (async function* () {
 						if (asking) {
-							yield { type: "tool_execution_start", toolCallId: "c1", toolName: "limitation", args: ASK };
+							yield {
+								type: "tool_execution_start",
+								toolCallId: "c1",
+								toolName: "tasks",
+								args: { ops: [{ op: "limit", ...ASK }] },
+							};
 							yield {
 								type: "tool_execution_end",
 								toolCallId: "c1",
-								toolName: "limitation",
+								toolName: "tasks",
 								isError: false,
 								result: { content: [{ type: "text", text: "limitation recorded" }] },
 							};
@@ -2281,7 +2286,7 @@ describe("detail ledger resume", () => {
 	});
 });
 
-describe("runWriterLimitedBatch (DSP-3)", () => {
+describe("writer-limited foreground plan (DSP-3)", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
@@ -2352,7 +2357,7 @@ describe("runWriterLimitedBatch (DSP-3)", () => {
 			{ agentId: "coder", executionRole: "builder", task: "run-writer" },
 		];
 		try {
-			const batchPromise = runWriterLimitedBatch(deps, requests, undefined, undefined, "sess-dsp3");
+			const batchPromise = runForegroundPlan({ deps, requests, mode: "parallel", writers: 1, sessionId: "sess-dsp3" });
 			await Promise.all([writerRunning, slowReaderRunning]);
 			await new Promise<void>((resolve) => setImmediate(resolve));
 			strictEqual(unhandled.length, 0, "reader rejection while writer runs must not be unhandled");

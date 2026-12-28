@@ -46,7 +46,6 @@ import {
 	carriedUserContext,
 	conversationMessages,
 	cutUserContext,
-	extractFileOps,
 	extractOperatorNotes,
 	findLatestCompactionIndex,
 	formatOperatorNotes,
@@ -502,7 +501,6 @@ function buildCutSlices({
 		...priorCompactionContextEntries(input.entries, prevCompactionIndex),
 		...input.entries.slice(boundaryStart, cut.firstKeptEntryIndex),
 	];
-	const fileOps = extractFileOps(compactedEntries);
 	const firstKept = input.entries[cut.firstKeptEntryIndex] ?? null;
 	// The newest complete exchange can begin immediately after the checkpoint.
 	// Its earlier retained suffix is still live context, even though it sits
@@ -532,7 +530,6 @@ function buildCutSlices({
 		rawPre,
 		rawTurnPrefix,
 		compactedEntries,
-		fileOps,
 		firstKept,
 		priorSuffix,
 		summarizePriorSuffix,
@@ -570,7 +567,7 @@ function buildCutPresentation({
 	);
 	// PanCode's own blocks follow the model's text; they are built before the calls so the checkpoint's room counts them.
 	const hidden = recallableRefs(input.entries, workingSet, { keptFrom: slices.cut.firstKeptEntryIndex });
-	const trailer = `${formatOperatorNotes(operatorNotes)}${formatExactFacts(slices.fileOps, slices.compactedEntries, input.cwd, hidden)}`;
+	const trailer = `${formatOperatorNotes(operatorNotes)}${formatExactFacts(slices.compactedEntries, input.cwd, hidden)}`;
 	// A cumulative checkpoint told nothing of its room outgrew a small window's history space a little more each cycle,
 	// while the retained suffix could shrink no further than the newest tool batch, so each cut landed closer to the
 	// trigger (bt-18). The request names what the target leaves once the kept suffix and PanCode's blocks are counted.

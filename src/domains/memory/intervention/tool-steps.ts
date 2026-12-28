@@ -5,9 +5,8 @@ import { ToolNames } from "../../../core/tool-names.js";
 import { gatewayChainReceipts } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
-import { isRefusalToolResultError } from "../../../tools/result-disposition.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../middleware/types.js";
-import { successfulShellReceipt } from "../command-evidence.js";
+import { callFactFailed, callFactPassed } from "../command-evidence.js";
 import { recordObservedRead, repositoryRelativePath } from "../lesson-evidence.js";
 import { shortText } from "../util.js";
 import { noteReadEvidence } from "./deliveries.js";
@@ -41,7 +40,6 @@ import {
 	prepareToolStep,
 	resultDigest,
 	verificationGap,
-	WORKSPACE_CHANGING_CLASSES,
 } from "./tool-step.js";
 
 const READ_EXCERPT_CHARS = 240;
@@ -66,7 +64,11 @@ export function observeAfterTool(
 	const key = pendingKey(input, fallback.operationFingerprint);
 	const prepared = scope.pending.get(key) ?? fallback;
 	scope.pending.delete(key);
-	const outcome = input.metadata?.resultKind === "error" ? "error" : "ok";
+	const fact = input.fact;
+	noteCheckOrChange(scope, fact);
+	observeChainSteps(scope, prepared.toolName, input);
+	const passed = callFactPassed(fact);
+	const failed = callFactFailed(fact);
 	scope.toolStep += 1;
 	scope.toolsSinceMemoryStep += 1;
 	const live = interventionSettings(scope);
@@ -81,7 +83,11 @@ export function observeAfterTool(
 		contextAtRisk(scope)
 	)
 		scope.pendingTriggers.add("interval");
-	if (outcome === "error") {
+	const mutated = fact !== undefined && fact.changes.kind !== "none";
+	if (mutated) scope.lastWorkspaceChangeStep = scope.toolStep;
+	if (!passed && !failed) return NO_EFFECTS;
+	const outcome = failed ? "error" : "ok";
+	if (failed) {
 		for (const watch of scope.deliveries) {
 			if (watch.fingerprints.has(prepared.operationFingerprint)) watch.recurrences += 1;
 		}
@@ -99,26 +105,14 @@ export function observeAfterTool(
 		resultDigest: digest.text,
 		resultDigestProvenance: digest.provenance,
 	};
-	// The registry passes whatever arguments the model sent, so a `command`
-	// field on a read or a write proves nothing ran. Only the shell tool's own
-	// success receipt does: its name, an ok result, and a zero exit it reported.
+	// Only a settled Fact for the shell tool vouches that the command ran and passed.
 	const command =
 		prepared.toolName === ToolNames.Bash && typeof input.toolArgs?.command === "string" ? input.toolArgs.command : null;
-	if (command !== null && successfulShellReceipt(input.metadata?.resultKind === "ok", input.toolResultDetails))
-		rememberSucceededCommand(scope, command, input.toolArgs?.cwd);
-	if (prepared.toolName === ToolNames.Verify)
-		noteVerifyRun(scope, input.metadata?.resultKind === "ok", input.toolResultDetails);
-	const resultKind = input.metadata?.resultKind;
-	noteCheckOrChange(scope, input.toolName ?? "", input.toolArgs, input.toolResultDetails, {
-		ok: resultKind === "ok",
-		ran:
-			resultKind === "ok" ||
-			(resultKind === "error" && !isRefusalToolResultError({ kind: resultKind, details: input.toolResultDetails })),
-		actionClass: typeof input.metadata?.actionClass === "string" ? input.metadata.actionClass : undefined,
-	});
+	if (command !== null && passed) rememberSucceededCommand(scope, command, input.toolArgs?.cwd);
+	if (prepared.toolName === ToolNames.Verify) noteVerifyRun(scope, fact, input.toolResultDetails);
 	const root = workspaceRoot(scope);
 	const readPath =
-		prepared.toolName === ToolNames.Read && outcome === "ok" && typeof input.toolArgs?.path === "string"
+		prepared.toolName === ToolNames.Read && passed && typeof input.toolArgs?.path === "string"
 			? repositoryRelativePath(input.toolArgs.path, [root])
 			: null;
 	// A successful read keeps a bounded excerpt of what it returned: the only text that read can later vouch for when
@@ -129,35 +123,25 @@ export function observeAfterTool(
 		noteReadEvidence(scope, readPath, readExcerpt, root);
 		recordShownRead(scope, readPath, input.toolResultDetails);
 	}
-	observeChainSteps(scope, prepared.toolName, input);
 	scope.trajectory.push(step);
 	if (scope.trajectory.length > live.windowSteps) scope.trajectory.splice(0, scope.trajectory.length - live.windowSteps);
-	if (outcome === "ok" && WORKSPACE_CHANGING_CLASSES.has(String(input.metadata?.actionClass))) {
-		scope.lastWorkspaceChangeStep = scope.toolStep;
-	}
-	if (input.metadata?.resultKind === "ok") {
-		// Only an explicit receipt for this exact operation closes its failure
+	if (passed) {
+		// Only an explicit passing Fact for this exact operation closes its failure
 		// episode and retires its procedural bank entry so post-compaction
-		// restoration does not re-inject a resolved failure (276). Trajectory
-		// keeps history; this does not verify the surrounding task or
-		// reinterpret tool exit classifications.
+		// restoration does not re-inject a resolved failure (276).
 		const resolved = scope.failures.get(step.operationFingerprint);
 		if (resolved !== undefined) scope.deps.bank.deleteEntry(resolved.entryId);
 		scope.failures.delete(step.operationFingerprint);
 		scope.annotatedThisTurn.delete(step.operationFingerprint);
 		if (scope.lastInjectedOperationFingerprint === step.operationFingerprint)
 			scope.lastInjectedOperationFingerprint = null;
-	}
-	if (outcome !== "error") {
 		if (prepared.toolName === ToolNames.Verify && verificationGap(input.toolResultDetails)) {
 			const answered = surfaceForVerificationGap(scope);
 			if (answered.length > 0) return answered;
 		}
 		const touched = surfaceForSubject(scope, prepared.toolName, input.toolArgs);
 		if (touched.length > 0) return touched;
-		return WORKSPACE_CHANGING_CLASSES.has(String(input.metadata?.actionClass)) && !documentationChange(input.toolArgs)
-			? surfaceDurableLessons(scope, input.toolArgs)
-			: NO_EFFECTS;
+		return mutated && !documentationChange(input.toolArgs) ? surfaceDurableLessons(scope, input.toolArgs) : NO_EFFECTS;
 	}
 	rememberFailure(scope, step);
 	if (command !== null) noteFailedForFix(scope, command, input.toolArgs?.cwd);
@@ -166,28 +150,22 @@ export function observeAfterTool(
 }
 
 /**
- * A gateway chain ran real steps under one outer call. Its settled, admitted
- * children (the canonical receipts every other ledger reader expands) add
- * their own evidence: a shell child's exact command when it reported success
- * with exit 0, a read child's excerpt as shown. The outer call keeps its
- * single trajectory step, failure episode and reminder semantics; a failed or
- * blocked child proves nothing.
+ * A gateway chain ran real steps under one outer call. Its settled children add
+ * their own evidence from each child's Fact: a shell child's exact command when
+ * it ran and passed, a verify child's check, a read child's excerpt as shown.
  */
 function observeChainSteps(scope: InterventionScope, toolName: string, input: MiddlewareHookInput): void {
-	const children = gatewayChainReceipts(toolName, { details: input.toolResultDetails });
+	const children = gatewayChainReceipts(toolName, { details: input.toolResultDetails }, input.fact);
 	for (const child of children) {
 		const details = isRecord(child.result.details) ? child.result.details : {};
-		const settled = child.admission.outcome === "ok" && child.admission.decision === "allowed" && details.kind === "ok";
+		const childPassed = callFactPassed(child.fact);
 		if (child.capability === ToolNames.Bash && typeof child.args.command === "string") {
-			// The same receipt rule a direct shell call meets.
-			if (successfulShellReceipt(settled, details)) rememberSucceededCommand(scope, child.args.command, child.args.cwd);
+			if (childPassed) rememberSucceededCommand(scope, child.args.command, child.args.cwd);
 			continue;
 		}
-		// The same verify rule a direct call meets: the run's own judgement decides, never the chain's wrapper.
-		if (child.capability === ToolNames.Verify)
-			noteVerifyRun(scope, child.admission.outcome === "ok" && child.admission.decision === "allowed", details);
+		if (child.capability === ToolNames.Verify) noteVerifyRun(scope, child.fact, details);
 		const path =
-			settled && child.capability === ToolNames.Read && typeof child.args.path === "string"
+			childPassed && child.capability === ToolNames.Read && typeof child.args.path === "string"
 				? repositoryRelativePath(child.args.path, [workspaceRoot(scope)])
 				: null;
 		if (path === null) continue;

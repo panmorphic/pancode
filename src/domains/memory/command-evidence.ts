@@ -21,6 +21,7 @@
  */
 
 import { isAbsolute, resolve } from "node:path";
+import type { CallFact } from "../../core/call-fact.js";
 import { readWrapper, wrappedCommand } from "../../core/command-token.js";
 import { commandName } from "../../core/command-words.js";
 import { sha256Hex } from "../../core/hash.js";
@@ -466,29 +467,17 @@ export function verifyReceiptCommand(details: unknown, workspaceRoot: string | u
 		: null;
 }
 
-/**
- * A verify result that passed: it settled ok, ran to a clean finish, and its judgement says pass (a command check's
- * clean exit, a judged check's verdict); a result with no judgement passes on exit 0. Failed, unavailable, aborted,
- * timed-out and capped runs never pass.
- */
-export function verifyRunPassed(settledOk: boolean, details: unknown): boolean {
-	if (!settledOk || !isRecord(details)) return false;
-	if (details.aborted === true || details.timedOut === true || details.outputCapped === true) return false;
-	const judgement = isRecord(details.judgement) ? details.judgement : null;
-	if (judgement === null) return details.exitCode === 0;
-	if (judgement.execution !== "succeeded") return false;
-	return judgement.validation === "passed" || (judgement.validation === "exit-code" && details.exitCode === 0);
+/** An unattributable shell status cannot ground a command lesson. */
+export function callFactPassed(fact: CallFact | undefined): boolean {
+	return (
+		fact?.delivery === "ran" &&
+		fact.outcome === "passed" &&
+		(!fact.check || fact.check.settled || fact.check.observedOnly === true)
+	);
 }
 
-/**
- * The shell tool's own success receipt: an ok result that reported success and
- * exit 0. Direct calls and settled gateway chain children are judged by this
- * one rule; the caller supplies whether the call itself settled ok.
- */
-export function successfulShellReceipt(settledOk: boolean, details: unknown): boolean {
-	if (!settledOk || details === null || typeof details !== "object" || Array.isArray(details)) return false;
-	const receipt = details as Record<string, unknown>;
+export function callFactFailed(fact: CallFact | undefined): boolean {
 	return (
-		(receipt.kind === undefined || receipt.kind === "ok") && receipt.outcome === "success" && receipt.exitCode === 0
+		fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped")
 	);
 }
