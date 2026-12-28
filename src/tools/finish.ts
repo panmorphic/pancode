@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { closingFinishCall } from "../core/answer-segments.js";
+import type { TurnAuthoredCheckSummary } from "../core/call-fact.js";
 import {
 	COMPLETION_LIMITATION_REASONS,
 	COMPLETION_STATES,
@@ -11,7 +12,7 @@ import {
 } from "../core/completion.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
-import { type CompletionFact, factsRaiseDoubt } from "../core/turn-end.js";
+import { COMPLETION_FACT_NOTES, type CompletionFact, factsRaiseDoubt } from "../core/turn-end.js";
 import { isRecord } from "../core/type-guards.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -32,27 +33,39 @@ export interface SealedCompletion {
 	limitations: CompletionDeclaration["limitations"];
 	unverified: string[];
 	remaining?: string[];
+	doubts?: string[];
 }
 
 export function sealCompletion(
 	declaration: CompletionDeclaration | null,
 	facts: ReadonlyArray<CompletionFact>,
 	missingOutputs: ReadonlyArray<string> = [],
+	checks?: TurnAuthoredCheckSummary,
 ): SealedCompletion {
 	const unique = [
 		...new Set<CompletionFact>([...facts, ...(missingOutputs.length > 0 ? ["missing_output" as const] : [])]),
 	];
 	const missing = [...new Set(missingOutputs)].map((path) => `missing output: ${path}`);
+	const doubts: string[] = [];
+	if (checks && (!declaration || declaration.state === "done")) {
+		for (const fact of unique) {
+			if (fact === "no_checks_declared" || (fact === "unvalidated_mutation" && checks.allPassingSelfWritten)) continue;
+			if (fact === "missing_output" && missing.length) doubts.push(...missing);
+			else doubts.push(COMPLETION_FACT_NOTES[fact]);
+		}
+		if (checks.allPassingSelfWritten && checks.doubt) doubts.push(checks.doubt);
+	}
+	const base = { facts: unique, ...(doubts.length ? { doubts } : {}) };
 	if (declaration === null)
-		return { declared: false, claimed: null, assessed: "unknown", facts: unique, limitations: [], unverified: missing };
+		return { declared: false, claimed: null, assessed: "unknown", limitations: [], unverified: missing, ...base };
 	return {
 		declared: true,
 		claimed: declaration.state,
 		assessed: declaration.state === "done" && factsRaiseDoubt(unique) ? "partly_done" : declaration.state,
-		facts: unique,
 		limitations: declaration.limitations,
 		unverified: [...declaration.unverified, ...missing.filter((line) => !declaration.unverified.includes(line))],
 		...(declaration.remaining !== undefined ? { remaining: declaration.remaining } : {}),
+		...base,
 	};
 }
 
@@ -127,10 +140,6 @@ function declarationText(completion: CompletionDeclaration): string {
 	return `completion declared: ${completion.state}${suffix}\n`;
 }
 
-/** The host's note on the one round an unattended turn spends to declare when facts raise a doubt. */
-export const FINISH_DECLARATION_REMINDER =
-	'<system-reminder>Nobody is watching this turn, host facts raised a doubt, and it ended without a completion declaration. Call finish now with state (done, partly_done or not_done), its limitations, anything left unverified, and reply ("" if your previous reply already stands).</system-reminder>';
-
 /**
  * Whether a turn that just ended gets the one round pinned to `finish`: only an unattended turn that did work, already
  * wrote a reply, ended without declaring, and whose host Facts raised a doubt, once per operator prompt, while tools
@@ -148,6 +157,7 @@ export function finishRoundDue(turn: {
 	endedOnTerminalTool: boolean;
 	finishAttached: boolean;
 	facts: ReadonlyArray<CompletionFact>;
+	allPassingSelfWritten?: boolean;
 }): boolean {
 	return (
 		unattendedTurn(turn) &&
@@ -158,7 +168,7 @@ export function finishRoundDue(turn: {
 		!turn.toolsLocked &&
 		!turn.endedOnTerminalTool &&
 		turn.finishAttached &&
-		factsRaiseDoubt(turn.facts)
+		(turn.allPassingSelfWritten === true || factsRaiseDoubt(turn.facts))
 	);
 }
 

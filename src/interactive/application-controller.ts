@@ -29,6 +29,7 @@ export const CLOSED_ACTION_ORDER = [
 	"pancode.message.interrupt",
 	"pancode.message.dequeue",
 	"pancode.queue.open",
+	"pancode.doubt.return",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
 /**
@@ -60,6 +61,7 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.header.focus",
 	"pancode.decisions.open",
 	"pancode.dispatch.background",
+	"pancode.turn.record",
 	"pancode.model.select",
 	"pancode.hub.toggle",
 	...PANEL_ACTION_ORDER,

@@ -550,6 +550,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		options.readEntries !== undefined
 			? observeHeadlessRun({
 					entries: options.readEntries(),
+					prompt: options.prompt,
 					start: entriesBefore,
 					effects: runStats.runEffects.snapshot(),
 					toolCalls: countToolStats(runStats.toolStats),
@@ -562,6 +563,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			: null;
 	const resolvedVerdict = resolveHeadlessTerminalVerdict({
 		chat,
+		namedFailures: observed?.namedFailures,
 		mode,
 		options,
 		result,

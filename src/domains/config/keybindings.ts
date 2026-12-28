@@ -32,6 +32,8 @@ export interface PancodeAppKeybindings {
 	"pancode.session.tree": true;
 	"pancode.decisions.open": true;
 	"pancode.dispatch.background": true;
+	"pancode.doubt.return": true;
+	"pancode.turn.record": true;
 	"pancode.model.select": true;
 	"pancode.hub.toggle": true;
 	"pancode.model.cycleForward": true;
@@ -309,6 +311,24 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "send",
 		repeat: false,
 		leader: "b",
+	},
+	"pancode.doubt.return": {
+		defaultKeys: "alt+v",
+		label: "Send back",
+		description: "Send Panos back with the last turn's standing doubt facts",
+		scope: "composer",
+		kind: "send",
+		repeat: false,
+		leader: "v",
+	},
+	"pancode.turn.record": {
+		defaultKeys: "alt+h",
+		label: "Turn record",
+		description: "Show the full TurnEnd record, facts, and checks of the last turn",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "h",
 	},
 	"pancode.notifications.dismiss": {
 		defaultKeys: [],
