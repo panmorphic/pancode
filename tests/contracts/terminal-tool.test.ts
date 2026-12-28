@@ -644,7 +644,7 @@ describe("terminal tool contract", () => {
 	it("a command opens hidden and comes back, but a Panos is never hidden", async () => {
 		const work = makeWorkspace();
 		const fake = createFakePanterm(work, { places: true });
-		const { host, invoke } = makeHarness(fake, work);
+		const { host, registry } = makeHarness(fake, work);
 		const opened = await host.open({
 			kind: "command",
 			name: "tests",
@@ -666,7 +666,10 @@ describe("terminal tool contract", () => {
 		const refused = { kind: "panos", name: "child", where: "tab", cwd: work } as const;
 		strictEqual((await host.open({ ...refused, hidden: true })).ok, false);
 		ok((await host.open(refused)).ok);
-		const hide = await invoke({ action: "hide", name: "child" });
+		const hide = await registry.invoke(
+			{ tool: "gateway", args: { op: "call", capability: "arrange", args: { action: "hide", name: "child" } } },
+			{ sessionId: "S1" },
+		);
 		ok(hide.kind === "ok" && hide.result.kind === "error");
 		match(hide.result.message, /may need input/u);
 	});

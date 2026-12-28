@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
+import { recordOmittedImages } from "../../core/call-fact.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { DISPLAY_IMAGES_MAX_CHARS, MAX_DISPLAY_IMAGES, type ToolResultImage } from "../../core/tool-result-images.js";
@@ -223,11 +224,14 @@ async function browserResultWithShots(
 	if (paths.length === 0) return { kind: "ok", output, details };
 	if (!acceptsImageInput({ vision: options?.supportsImages })) {
 		const displayImages = await displayCopies(paths);
-		return {
-			kind: "ok",
-			output: `${output}\n(this route takes no image input: ask the vision tool about a screenshot path)`,
-			details: displayImages.length > 0 ? { ...details, displayImages } : details,
-		};
+		return recordOmittedImages(
+			{
+				kind: "ok",
+				output: `${output}\n(this route takes no image input: ask the vision tool about a screenshot path)`,
+				details: displayImages.length > 0 ? { ...details, displayImages } : details,
+			},
+			{ omitted: paths.length, total: paths.length },
+		);
 	}
 	const reservation = reserveObservation(readMaxBytes(), options);
 	commitObservationReservation(reservation);
@@ -243,18 +247,21 @@ async function browserResultWithShots(
 			images.push(encoded);
 			budget -= byteLength(encoded.data);
 		}
-		return finalizeObservation({
-			tool: ToolNames.Browser,
-			unit: "results",
-			output: imageOmissionNotice(paths.length - images.length) + output,
-			images,
-			shownCount: 1,
-			totalCount: 1,
-			truncated: false,
-			details,
-			reservation,
-			...(options ? { options } : {}),
-		});
+		return recordOmittedImages(
+			finalizeObservation({
+				tool: ToolNames.Browser,
+				unit: "results",
+				output: imageOmissionNotice(paths.length - images.length) + output,
+				images,
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				details,
+				reservation,
+				...(options ? { options } : {}),
+			}),
+			{ omitted: paths.length - images.length, total: paths.length },
+		);
 	} finally {
 		releaseObservation(reservation);
 	}

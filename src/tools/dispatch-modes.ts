@@ -25,6 +25,14 @@ import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/co
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
+import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "../domains/dispatch/worktree/task-land.js";
+import {
+	gitHeadCommit,
+	taskWorktreeRemote,
+	withWorktreeLandingOutcome,
+} from "../domains/dispatch/worktree/task-worktree.js";
+import { WORKTREE_COMMIT_REFUSED } from "../domains/dispatch/worktree/task-worktree-reasons.js";
+import { git } from "../domains/dispatch/worktree/worktree-git.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import {
@@ -56,10 +64,6 @@ import {
 	envelopeLimitsFor,
 } from "./dispatch-types.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
-import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
-import { gitHeadCommit, taskWorktreeRemote, withWorktreeLandingOutcome } from "./task-worktree.js";
-import { WORKTREE_COMMIT_REFUSED } from "./task-worktree-reasons.js";
-import { git } from "./worktree-git.js";
 
 export class PipelineHaltError extends Error {
 	constructor(

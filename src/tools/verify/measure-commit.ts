@@ -38,12 +38,12 @@ import { TEST_FILE_NAME } from "../../core/test-paths.js";
 import type { ResolvedVerificationCheck } from "../../domains/dispatch/contract.js";
 import { runHostVerification } from "../../domains/dispatch/host-verification.js";
 import type { RunHostVerification } from "../../domains/dispatch/types.js";
-import { candidateVerification } from "../compete-worktrees.js";
+import { candidateVerification } from "../../domains/dispatch/worktree/compete-worktrees.js";
+import { shareWorktreeDependencies } from "../../domains/dispatch/worktree/task-worktree-dependencies.js";
+import { protectedPathsChangedBetween } from "../../domains/dispatch/worktree/worktree-branch-diff.js";
+import { git, gitAsync, isCanonicalWorktreePathInside } from "../../domains/dispatch/worktree/worktree-git.js";
+import { diskWorktreeParent } from "../../domains/dispatch/worktree/worktree-root.js";
 import { toPosixPath } from "../path-utils.js";
-import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
-import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
-import { git, gitAsync, isCanonicalWorktreePathInside } from "../worktree-git.js";
-import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
 

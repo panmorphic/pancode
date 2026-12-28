@@ -25,6 +25,7 @@ import { hostCheckBaseNote, hostCheckNotRunNote } from "../domains/dispatch/host
 import { landCardClause } from "../domains/dispatch/merge-gate.js";
 import { settleFinishedRun } from "../domains/dispatch/run-settlement.js";
 import type { RunResult, RunResultDraft } from "../domains/dispatch/types.js";
+import { git } from "../domains/dispatch/worktree/worktree-git.js";
 import { type FailingVerdict, formatTrustAxes, formatTrustSummary } from "../domains/evidence/trust-projection.js";
 import {
 	adaptRunTrustStatus,
@@ -37,7 +38,6 @@ import { toolBaseActionClass } from "../domains/safety/action-classifier.js";
 import { telemetryObjectRef } from "../domains/telemetry/objects.js";
 import { readRunRecord } from "../domains/telemetry/run-record.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
-import { git } from "./worktree-git.js";
 
 /**
  * A finished run as worker evidence reads it: the facts its run.settled records, the result object it delivered and

@@ -31,13 +31,13 @@ import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/c
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { loadCompeteGroup } from "../../tools/compete-worktrees.js";
 import { parseGateCites, parseReviewVerdict, parseVerifierResult } from "../agents/result-contract-gate.js";
 import type { ResultContract, VerifierCheck, VerifierResult } from "../agents/result-contract-types.js";
 import { publishGateDecision } from "../telemetry/index.js";
 import type { GateRouteCorrelation } from "./execution-role.js";
 import type { GateVerdictFacts } from "./grading.js";
 import type { RunGateSubjectRef, RunGateSubjectScore } from "./types.js";
+import { loadCompeteGroup } from "./worktree/compete-worktrees.js";
 
 export type GateDecisionOutcome =
 	| "pass"

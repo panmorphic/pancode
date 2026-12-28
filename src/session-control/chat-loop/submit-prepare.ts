@@ -512,6 +512,7 @@ export async function prepareSubmittedTurn(
 		currentToolInvokeOptions,
 		turnRuntime.toolTelemetry,
 		state.sessionToolLimits,
+		turnRuntime.callFacts,
 	);
 	const toolSignature = toolSignatureFromState(agentRuntime.agent.state.tools);
 	const askUserPolicy = createAskUserToolPolicy(

@@ -9,6 +9,7 @@ export {
 } from "./autonomy-window.js";
 export { extractCommandPathWalks } from "./command-path-walks.js";
 export type { SafetyContract, SafetyDecision } from "./contract.js";
+export { BUILD_OUTPUT_PATHS } from "./default-path-policy.js";
 export { executedFiles } from "./finish-executed-files.js";
 export type { GitEffects } from "./git-policy.js";
 export { classifyBashGit } from "./git-policy.js";
@@ -22,6 +23,7 @@ export {
 } from "./information-flow.js";
 export { type CompiledPathPolicy, evaluatePathPolicy } from "./path-policy.js";
 export { resolveVerifyJudgment } from "./policy/decisions.js";
+export { isSecretBearingPath } from "./read-fetch-taint.js";
 export { parseRigorOverride, resolveRigor } from "./rigor.js";
 export {
 	capabilityClassExcludes,

@@ -12,23 +12,27 @@ import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileAsync, gitSpawn } from "../../core/internal-git-run.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
+import { LEDGER_ENTRY_MAX_BYTES } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
 import { createSubmissionDiffDigester, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
 import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
+import { AgentLedgerError } from "./store.js";
 import type { WorkerLedgerPage } from "./view.js";
 import { workerPage } from "./view.js";
 import { heldLedger, hostLedger, readCollective, releaseHostLedger } from "./writer-registry.js";
 
 const GRAPH_EDIT_MAX_TASKS = 64;
+/** Headroom for the outer LedgerEntry + `graph.revise` envelope around `add` items. */
+const GRAPH_EDIT_ADD_MAX_BYTES = LEDGER_ENTRY_MAX_BYTES - 512;
 
 interface PeerTask {
 	title: string;
 	/** The task's brief text; the ledger keeps its digest, the run record keeps the text. */
 	brief: string;
 	writes?: ReadonlyArray<string>;
-	/** Indexes of earlier tasks in the same open that this one takes its input from. */
+	/** Indexes of tasks in the same open that this one takes its input from. */
 	dependsOn?: ReadonlyArray<number>;
 }
 
@@ -68,15 +72,81 @@ interface OpenCollectiveInput extends OpenPeerCollectiveInput {
 	policy: CollectivePolicy;
 }
 
+/** Validate before opening the collective: a later graph edit cannot roll back an earlier one. */
+function resolveTaskGraph(tasks: ReadonlyArray<PeerTask>): { dependsOn: number[][]; topoOrder: number[] } {
+	const count = tasks.length;
+	const dependsOn = Array.from(tasks, (task, index) => {
+		if (task === undefined) throw new AgentLedgerError("refused", `missing task ${index}`);
+		return [...new Set(task.dependsOn)];
+	});
+	const dependents: number[][] = Array.from({ length: count }, () => []);
+	const inDegree = dependsOn.map((deps) => deps.length);
+	const topoOrder: number[] = [];
+	for (const [index, deps] of dependsOn.entries()) {
+		if (deps.length === 0) topoOrder.push(index);
+		for (const at of deps) {
+			if (!Number.isInteger(at) || at < 0 || at >= count) {
+				throw new AgentLedgerError("refused", `task ${index} depends on missing task ${String(at)}`);
+			}
+			(dependents[at] as number[]).push(index);
+		}
+	}
+	for (let head = 0; head < topoOrder.length; head += 1) {
+		const upstream = topoOrder[head] as number;
+		for (const next of dependents[upstream] ?? []) {
+			const remaining = (inDegree[next] ?? 0) - 1;
+			inDegree[next] = remaining;
+			if (remaining === 0) topoOrder.push(next);
+		}
+	}
+	if (topoOrder.length !== count) throw new AgentLedgerError("refused", "collective tasks form a dependency cycle");
+	return { dependsOn, topoOrder };
+}
+
+interface IndexedGraphAdd {
+	index: number;
+	entry: { task: string; def: LedgerTaskDef };
+	bytes: number;
+}
+
+function chunkGraphAdd(items: ReadonlyArray<IndexedGraphAdd>): IndexedGraphAdd[][] {
+	const chunks: IndexedGraphAdd[][] = [];
+	let chunk: IndexedGraphAdd[] = [];
+	let bytes = 0;
+	for (const item of items) {
+		if (chunk.length > 0 && (chunk.length >= GRAPH_EDIT_MAX_TASKS || bytes + item.bytes > GRAPH_EDIT_ADD_MAX_BYTES)) {
+			chunks.push(chunk);
+			chunk = [];
+			bytes = 0;
+		}
+		bytes += item.bytes + 1;
+		chunk.push(item);
+	}
+	if (chunk.length > 0) chunks.push(chunk);
+	return chunks;
+}
+
+function chunksHaveForwardCrossEdge(
+	chunks: ReadonlyArray<ReadonlyArray<IndexedGraphAdd>>,
+	dependsOn: ReadonlyArray<ReadonlyArray<number>>,
+): boolean {
+	// In declaration order, each edit can refer to its own tasks and the entire prefix before it.
+	let end = 0;
+	for (const chunk of chunks) {
+		end += chunk.length;
+		if (chunk.some(({ index }) => dependsOn[index]?.some((dep) => dep >= end))) return true;
+	}
+	return false;
+}
+
 /**
  * Open one peers collective: everyone reads everything, a failed member does not stop the rest, and the collective
- * settles when every task has. Its tasks are added with no edges, because peers run at the same time.
+ * settles when every task has.
  */
 export function openPeerCollective(input: OpenPeerCollectiveInput): Promise<PeerCollective> {
 	const workers = Math.max(1, input.tasks.length);
 	return openCollective({
 		...input,
-		tasks: input.tasks.map(({ dependsOn: _, ...task }) => task),
 		policy: { form: "peers", audience: "all", carry: "none", failure: "continue", settle: { kind: "all" }, workers },
 	});
 }
@@ -86,6 +156,7 @@ export function openPeerCollective(input: OpenPeerCollectiveInput): Promise<Peer
  * read the board, so a serialized or competing form's facts stay with the host and the operator (spec 13 F1).
  */
 export async function openCollective(input: OpenCollectiveInput): Promise<PeerCollective> {
+	const { dependsOn, topoOrder } = resolveTaskGraph(input.tasks);
 	const ledger = await hostLedger(input.ledger);
 	const collective = ledger.nextCollectiveId();
 	const { workers: requested, ...policy } = input.policy;
@@ -108,21 +179,26 @@ export async function openCollective(input: OpenCollectiveInput): Promise<PeerCo
 		},
 	});
 	const ids = ledger.nextTaskIds(input.tasks.length);
-	const add = input.tasks.map((task, index) => {
+	const items: IndexedGraphAdd[] = input.tasks.map((task, index) => {
 		const def: LedgerTaskDef = {
 			title: oneLine(task.title, 200),
-			dependsOn: (task.dependsOn ?? []).flatMap((at) => (at < index && ids[at] !== undefined ? [ids[at]] : [])),
+			dependsOn: (dependsOn[index] ?? []).map((at) => ids[at] as string),
 			writes: (task.writes ?? []).slice(0, 8).map((path) => oneLine(path, 200)),
 			brief: sha256Hex(task.brief),
 		};
-		return { task: ids[index] as string, def };
+		const entry = { task: ids[index] as string, def };
+		return { index, entry, bytes: Buffer.byteLength(canonicalJson(entry)) };
 	});
-	for (let start = 0; start < add.length; start += GRAPH_EDIT_MAX_TASKS) {
+	const declaredChunks = chunkGraphAdd(items);
+	const chunks = chunksHaveForwardCrossEdge(declaredChunks, dependsOn)
+		? chunkGraphAdd(topoOrder.map((index) => items[index] as IndexedGraphAdd))
+		: declaredChunks;
+	for (const chunk of chunks) {
 		ledger.record({
 			collective,
 			body: {
 				kind: "graph.revise",
-				add: add.slice(start, start + GRAPH_EDIT_MAX_TASKS),
+				add: chunk.map((item) => item.entry),
 				revise: [],
 				cancel: [],
 				rewire: [],

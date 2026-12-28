@@ -9,7 +9,7 @@ import {
 } from "../domains/dispatch/evidence-packet.js";
 import { removedTestCases } from "../domains/dispatch/merge-gate.js";
 import type { RunResult } from "../domains/dispatch/types.js";
-import type { CandidateWorktree } from "./compete-worktrees.js";
+import type { CandidateWorktree } from "../domains/dispatch/worktree/compete-worktrees.js";
 
 interface CandidateRunEvidence {
 	receipt: Pick<RunResult, "runId" | "output" | "exitCode" | "outcome"> &

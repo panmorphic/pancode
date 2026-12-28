@@ -22,11 +22,11 @@ import { join } from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
-import { pruneCompeteCheckpointRefs, recoverCleanupReadyCompeteGroups } from "../../tools/compete-worktrees.js";
-import { gitCheckoutRootAsync } from "../../tools/task-worktree.js";
-import { inspectCommand, pruneMergedTaskWorktrees, recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
-import { allowedWorktreeParents, diskWorktreeParent, type WorktreeRootSetting } from "../../tools/worktree-root.js";
 import { readGateDecisionArtifacts, readPendingGateDecisions } from "./gate-decisions.js";
+import { pruneCompeteCheckpointRefs, recoverCleanupReadyCompeteGroups } from "./worktree/compete-worktrees.js";
+import { gitCheckoutRootAsync } from "./worktree/task-worktree.js";
+import { inspectCommand, pruneMergedTaskWorktrees, recoverTaskWorktrees } from "./worktree/task-worktree-claims.js";
+import { allowedWorktreeParents, diskWorktreeParent, type WorktreeRootSetting } from "./worktree/worktree-root.js";
 
 export interface WorktreeBootRecovery {
 	/** Runs the recovery the first time; every call returns the same settlement. */

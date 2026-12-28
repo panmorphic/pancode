@@ -38,7 +38,6 @@ import {
 	type WorkUnreturnedEntry,
 } from "../../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../../lib/worker-wire/spec-contract.js";
-import type { TaskWorktree } from "../../tools/task-worktree.js";
 import { type ReconstructedStage, reconstructContiguousCursors } from "./delivery-stage.js";
 import {
 	type DeliveryFaultHook,
@@ -49,6 +48,7 @@ import {
 	resolveHomeDeliveryIo,
 	writeAtomicHomeFileSync,
 } from "./delivery-state.js";
+import type { TaskWorktree } from "./worktree/task-worktree.js";
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;

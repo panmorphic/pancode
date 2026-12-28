@@ -140,6 +140,15 @@ export interface CollectedShellRecord {
 const shellLaunchCaps = new WeakMap<BackgroundShell, number>();
 const shellLiveOutputs = new WeakMap<BackgroundShell, () => BackgroundShellLiveOutput>();
 const collectedShellRecords = new WeakMap<ToolResult, CollectedShellRecord>();
+const runningShellRecords = new WeakMap<ToolResult, BackgroundShell>();
+const killedShellRecords = new WeakMap<ToolResult, ReadonlyArray<KilledShellRecord>>();
+
+/** Trusted in-process record for one shell id targeted by `bash` `kill sh-N`. */
+export interface KilledShellRecord {
+	readonly id: string;
+	readonly shell: BackgroundShell | null;
+	readonly result: ToolResult | null;
+}
 
 function resolvedLaunchCap(value: number | undefined): number {
 	if (typeof value === "number" && Number.isFinite(value)) {
@@ -253,6 +262,39 @@ export function markCollectedShellResult(
 /** Read the trusted collected-shell record for a direct `monitor` return, before the registry clones it (#66). */
 export function collectedShellRecord(result: ToolResult): CollectedShellRecord | undefined {
 	return collectedShellRecords.get(result);
+}
+
+/** Bind a still-running background shell launch or poll result to its trusted in-process shell record. */
+export function markRunningShellResult(result: ToolResult, shell: BackgroundShell): ToolResult {
+	runningShellRecords.set(result, shell);
+	return result;
+}
+
+/** Read the trusted running-shell record attached by `bash` or `monitor`. */
+export function runningShellRecord(result: ToolResult): BackgroundShell | undefined {
+	return runningShellRecords.get(result);
+}
+
+/** Bind a `bash` `kill sh-N` result to the trusted in-process records of the shells it stopped. */
+export function markKilledShellResult(result: ToolResult, killed: ReadonlyArray<KilledShellRecord>): ToolResult {
+	killedShellRecords.set(result, killed);
+	return result;
+}
+
+/** Read the trusted killed-shell records attached by `bash` `killBackground`. */
+export function killedShellRecord(result: ToolResult): ReadonlyArray<KilledShellRecord> | undefined {
+	return killedShellRecords.get(result);
+}
+
+/** Carry trusted background-shell records across registry result wrapping/cloning. */
+export function carryBackgroundShellRecords(source: ToolResult, target: ToolResult): void {
+	if (source === target) return;
+	const collected = collectedShellRecords.get(source);
+	if (collected !== undefined) collectedShellRecords.set(target, collected);
+	const running = runningShellRecords.get(source);
+	if (running !== undefined) runningShellRecords.set(target, running);
+	const killed = killedShellRecords.get(source);
+	if (killed !== undefined) killedShellRecords.set(target, killed);
 }
 
 /** Read a fresh masked live-output snapshot for a running background shell, or null once settled or unavailable. */

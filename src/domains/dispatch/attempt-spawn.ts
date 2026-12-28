@@ -6,7 +6,6 @@ import type { SkillActivation } from "../../core/skill-activation.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { WORKER_PERMISSION_HOLD_VERSION, type WorkerPermissionHoldFrame } from "../../lib/worker-wire/protocol.js";
-import { overlayTaskWorktree } from "../../tools/task-worktree-overlay.js";
 import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import { INTERNAL_HELPER_RESULT_KINDS, validateStructuredHelperResult } from "../agents/result-contract.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
@@ -44,6 +43,7 @@ import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker, SshDeliverySpawnContext } from "./worker-spawn.js";
 import { buildWorkReturnPolicy } from "./worker-spec.js";
+import { overlayTaskWorktree } from "./worktree/task-worktree-overlay.js";
 
 /**
  * Mirrors `CACHE_PRESERVING_FORK_APIS` in `src/engine/worker-run/spec.ts` so dispatch stagger and

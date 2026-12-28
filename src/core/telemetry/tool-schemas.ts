@@ -4,6 +4,7 @@
 
 import type { Static } from "typebox";
 import { Type } from "typebox";
+import { CALL_FACT_CHANGE_KINDS, CALL_FACT_DELIVERIES, CALL_FACT_OUTCOMES, CALL_FACT_VERSION } from "../call-fact.js";
 import {
 	EGRESS_DECISIONS,
 	EGRESS_MODES,
@@ -62,6 +63,20 @@ export const TOOL_FILE_KINDS = [
 	"other",
 ] as const;
 export type ToolFileKind = (typeof TOOL_FILE_KINDS)[number];
+/** Content-free citation of the settled call's CallFact; paths and command strings stay out of the journal. */
+const CallFactCitationSchema = Type.Object(
+	{
+		v: Type.Literal(CALL_FACT_VERSION),
+		delivery: vocabulary(CALL_FACT_DELIVERIES),
+		outcome: vocabulary(CALL_FACT_OUTCOMES),
+		of: Type.Optional(ExistingId),
+		revision: count,
+		changes: vocabulary(CALL_FACT_CHANGE_KINDS),
+		changedCount: Type.Optional(count),
+		checkSettled: Type.Optional(Type.Boolean()),
+	},
+	closed,
+);
 /**
  * One tool call as the model's tool wrapper settled it; ctx names the session or run, turn, tool call and the model
  * call that asked for it. tool.decided keeps the safety decision itself (#434).
@@ -97,6 +112,8 @@ export const ToolSettledSchema = Type.Object(
 		capabilities: Type.Optional(Type.Array(ExistingId, { minItems: 1, maxItems: 32 })),
 		/** A capability a gateway call or chain step ran under the model's call; see {@link countsAsToolCall} (C-9). */
 		inner: Type.Optional(Type.Literal(true)),
+		/** Content-free citation of the host-authored CallFact produced when this call settled. */
+		fact: Type.Optional(CallFactCitationSchema),
 	},
 	closed,
 );

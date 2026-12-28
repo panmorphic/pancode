@@ -10,8 +10,16 @@ import { performance } from "node:perf_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
+import {
+	type CallFact,
+	citeCallFact,
+	type PreExecutionSettlement,
+	preExecutionSettlementOf,
+} from "../../core/call-fact.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
+import { observedToolCallOrigin, telemetryContext, withToolTelemetryContext } from "../../core/telemetry/context.js";
+import { telemetryHub } from "../../core/telemetry/hub.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -67,6 +75,50 @@ function isCollectedBatchResult(toolName: string, result: unknown): boolean {
 		details.complete === true &&
 		details.collected === true
 	);
+}
+
+function settlePreExecutionToolCall(
+	scope: AgentBuildScope,
+	event: Extract<AgentEvent, { type: "tool_execution_end" }>,
+	startedArgs: unknown,
+	notRun: boolean,
+	admission: SettledToolOutcome | undefined,
+): CallFact {
+	const delivery: PreExecutionSettlement = notRun
+		? "not_started"
+		: (preExecutionSettlementOf(event.result) ?? (admission?.outcome === "blocked" ? "refused" : "not_started"));
+	const fact = scope.rt.callFacts.settlePreExecution(
+		event.toolCallId,
+		event.toolName,
+		isRecord(startedArgs) ? startedArgs : undefined,
+		delivery,
+	);
+	const sessionId = scope.rt.deps.sessionId?.();
+	const turnId = scope.runTurnId ?? scope.rt.state.activeUserTurnId ?? undefined;
+	const ctx = withToolTelemetryContext(
+		{
+			...(sessionId !== undefined ? { sessionId } : {}),
+			...(turnId !== undefined ? { turnId } : {}),
+			toolCallId: event.toolCallId,
+			...observedToolCallOrigin(scope.localRuntime.agent.state.messages, event.toolCallId),
+		},
+		telemetryContext,
+	);
+	if (ctx !== undefined) {
+		telemetryHub().emit(
+			"tool.settled",
+			{
+				tool: event.toolName,
+				...(delivery === "refused"
+					? { outcome: "blocked" as const, blocked: "refused" as const }
+					: { outcome: "error" as const }),
+				durationMs: 0,
+				fact: citeCallFact(fact),
+			},
+			ctx,
+		);
+	}
+	return fact;
 }
 
 function enrichToolExecutionEnd(
@@ -223,6 +275,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 		const eventClock = performance.now();
 		scope.lastActivityAt = eventClock;
 		let enrichedEvent = event;
+		let fact: CallFact | undefined;
 		if (event.type === "message_end" && event.message.role === "assistant") {
 			scope.requiredToolReminder = middlewareToolChoice.completeRound(event.message);
 			const cutOff = outputLimitCutOffToolCallIds(event.message);
@@ -245,6 +298,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			state.turnToolNames.push(effective.toolName);
 			if (effective.toolName !== ToolNames.Finish) state.turnCalledWork = true;
 			scope.rt.startedCallLabels.set(event.toolCallId, toolCallLabel(effective.toolName, effective.args));
+			scope.rt.startedCallArgs.set(event.toolCallId, event.args);
 		} else if (event.type === "tool_execution_end") {
 			scope.toolsInFlight = Math.max(0, scope.toolsInFlight - 1);
 			const startedAt = deps.toolStartTimes.get(event.toolCallId);
@@ -260,6 +314,9 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			const protocolRetry = scope.rt.protocolRetryCalls.delete(event.toolCallId);
 			const callLabel = scope.rt.startedCallLabels.get(event.toolCallId);
 			scope.rt.startedCallLabels.delete(event.toolCallId);
+			const startedArgs = scope.rt.startedCallArgs.get(event.toolCallId);
+			scope.rt.startedCallArgs.delete(event.toolCallId);
+			fact = admission?.fact ?? settlePreExecutionToolCall(scope, event, startedArgs, notRun, admission);
 			if (callLabel !== undefined && !notRun && !event.isError) state.turnCallsDone.push(callLabel);
 			if (
 				(!event.isError && isCollectedBatchResult(event.toolName, event.result)) ||
@@ -455,7 +512,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 		try {
 			// Recorded first, so the transcript keeps the ledger's tree of the result. A failed write still shows the call.
 			if (enrichedEvent.type === "tool_execution_end")
-				publicEvent = { ...enrichedEvent, ...persistence.appendToolResultTurn(enrichedEvent) };
+				publicEvent = { ...enrichedEvent, ...persistence.appendToolResultTurn(enrichedEvent, fact) };
 		} finally {
 			if (publicEvent) deps.emit(publicEvent);
 		}
