@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
-import { planTaskLand } from "../tools/task-land.js";
+import { planTaskLand } from "../domains/dispatch/worktree/task-land.js";
 
 type ReviewSubject = { worktree: string; task: string } | { refusal: string };
 

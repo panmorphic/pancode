@@ -20,16 +20,16 @@ import { afterEach, beforeEach, test } from "node:test";
 import { InternalGitRefusedError, installInternalGitPolicy, internalGitArgv } from "../../src/core/internal-git.js";
 import { gitExecFileSync } from "../../src/core/internal-git-run.js";
 import { createGitHooksFingerprinter } from "../../src/core/sandbox/git-hooks-fingerprint.js";
-import { createGitHookDriftGuard } from "../../src/domains/safety/hook-drift.js";
-import { createInternalGitPolicy, type InternalGitDriftRecord } from "../../src/domains/safety/internal-git-policy.js";
-import { probeGit } from "../../src/domains/session/workspace/git-probe.js";
 import {
 	applyTaskWorktree,
 	cleanupTaskWorktree,
 	createTaskWorktree,
 	snapshotTaskWorktree,
-} from "../../src/tools/task-worktree.js";
-import { git as worktreeGit } from "../../src/tools/worktree-git.js";
+} from "../../src/domains/dispatch/worktree/task-worktree.js";
+import { git as worktreeGit } from "../../src/domains/dispatch/worktree/worktree-git.js";
+import { createGitHookDriftGuard } from "../../src/domains/safety/hook-drift.js";
+import { createInternalGitPolicy, type InternalGitDriftRecord } from "../../src/domains/safety/internal-git-policy.js";
+import { probeGit } from "../../src/domains/session/workspace/git-probe.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let env: IsolatedPancodeEnv;

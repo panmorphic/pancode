@@ -21,6 +21,15 @@
 
 import { performance } from "node:perf_hooks";
 import type { TSchema } from "typebox";
+import {
+	type CallFact,
+	type CallFactProducer,
+	citeCallFact,
+	delegatedCallFactOf,
+	isMixedMediaWithheld,
+	omittedImagesOf,
+	preExecutionSettlementOf,
+} from "../core/call-fact.js";
 import { normalizeGatewayArguments } from "../core/gateway-envelope.js";
 import { runtimeModelField } from "../core/model-tier.js";
 import { type SkillActivation, skillActivationFromToolDetails } from "../core/skill-activation.js";
@@ -31,12 +40,13 @@ import { telemetryHub } from "../core/telemetry/hub.js";
 import { DECLARED_CHECK_KINDS } from "../core/telemetry/session-vocabulary.js";
 import type { ToolSettled } from "../core/telemetry/tool-schemas.js";
 import type { ToolName } from "../core/tool-names.js";
-import { isMcpToolName, ToolNames } from "../core/tool-names.js";
+import { isBuiltinToolName, isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { surfaceSpecPlacement, withGatewayForCapabilities } from "../core/tool-surface.js";
 import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
 import { errorText, isRecord } from "../core/type-guards.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
 import type { ResolvedRuntimeConnection } from "../domains/providers/index.js";
+import { createCallFactProducer } from "../domains/safety/call-fact-producer.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { denialLines, type ToolDenial } from "../domains/safety/denial.js";
 import { YOLO_ADMITTED_REASON_PREFIX } from "../domains/safety/policy-floor-scripts.js";
@@ -49,11 +59,13 @@ import {
 	sanitizeCallTargetText,
 } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
+import { collectedShellRecord, killedShellRecord, runningShellRecord } from "./background-work.js";
 import { hideEchoedSecrets } from "./diff-engine/keyed-secrets.js";
 import { OBSERVATION_BUDGET_NOT_EXECUTED } from "./observation.js";
 import { applyToolProfile, type ToolProfileName } from "./profiles.js";
 import { prepareToolArgs } from "./registry/call-prep.js";
-import type { ToolInvokeOptions, ToolRegistry } from "./registry/contract.js";
+import type { RegistryVerdict, ToolInvokeOptions, ToolRegistry } from "./registry/contract.js";
+import { callFactStarts } from "./registry/nested-calls.js";
 import {
 	isDispositionedToolResultError,
 	isRefusalToolResultError,
@@ -207,6 +219,8 @@ export interface ToolFinishEvent {
 	/** Who refused a blocked call and what would allow it; see `src/domains/safety/denial.ts`. */
 	denial?: ToolDenial;
 	skillActivation?: SkillActivation;
+	/** Host-authored CallFact produced once when this call settled. */
+	fact?: CallFact;
 }
 
 interface ResolveAgentToolsInput {
@@ -218,6 +232,7 @@ interface ResolveAgentToolsInput {
 	toolProfile?: ToolProfileName;
 	agentId?: string;
 	telemetry?: ToolTelemetry;
+	callFacts?: CallFactProducer;
 	invokeOptions?: (toolCallId?: string) => Partial<ToolInvokeOptions>;
 	includeInteractiveTools?: boolean;
 	/**
@@ -258,6 +273,105 @@ interface RunValidatedToolCallInput {
 	invokeOptions?: Partial<ToolInvokeOptions>;
 	/** Agent loops can preserve canonical failure envelopes and classify them after execution. */
 	returnDispositionedErrors?: boolean;
+}
+
+/**
+ * Settle one CallFact for a registry verdict, shared by outer agent tools and gateway inner capabilities so
+ * `classifyCall` and `settleCheckCall` run once per settled call and delegated gateway results reuse their inner fact.
+ */
+export function settleCallFactForVerdict(
+	producer: CallFactProducer | undefined,
+	tool: ToolName,
+	args: Record<string, unknown> | undefined,
+	verdict: RegistryVerdict | null,
+	options: Partial<ToolInvokeOptions> | undefined,
+): CallFact | undefined {
+	if (producer === undefined) return undefined;
+	const token = verdict === null ? undefined : callFactStarts.get(verdict);
+	if (token) args = token.args;
+	if (verdict !== null) {
+		const delegated =
+			delegatedCallFactOf(verdict) ?? (verdict.kind === "ok" ? delegatedCallFactOf(verdict.result) : undefined);
+		if (delegated !== undefined) return delegated;
+	}
+	if (verdict === null) {
+		return producer.settle(undefined, {
+			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
+			tool,
+			args,
+			verdictOutcome: "error",
+		});
+	}
+	if (verdict.kind !== "ok") {
+		const blocked =
+			verdict.kind === "blocked"
+				? verdict.deniedPark === true
+					? ("denied-park" as const)
+					: verdict.redundantRepeat === true
+						? ("redundant-repeat" as const)
+						: ("refused" as const)
+				: ("refused" as const);
+		return producer.settle(token, {
+			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
+			tool,
+			args,
+			verdictOutcome: "blocked",
+			blocked,
+		});
+	}
+	const { result } = verdict;
+	if (!verdict.executionStarted && result.kind === "error")
+		return producer.settlePreExecution(options?.toolCallId, tool, args, "not_started");
+	const collected = collectedShellRecord(result);
+	const running = runningShellRecord(result);
+	const killed = killedShellRecord(result);
+	const omittedImages = omittedImagesOf(result);
+	const preExecution = preExecutionSettlementOf(result);
+	const mixedMediaWithheld = isMixedMediaWithheld(result);
+	const builtin = isBuiltinToolName(tool);
+	return producer.settle(token, {
+		...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
+		tool,
+		args,
+		verdictOutcome: result.kind === "error" ? "error" : "ok",
+		result: builtin ? result : { kind: result.kind },
+		...(builtin && result.kind === "ok" && result.details?.notExecuted === OBSERVATION_BUDGET_NOT_EXECUTED
+			? { notExecuted: OBSERVATION_BUDGET_NOT_EXECUTED }
+			: {}),
+		...(options?.supportsImages !== undefined ? { supportsImages: options.supportsImages } : {}),
+		...(running !== undefined
+			? {
+					runningShell: {
+						id: running.id,
+						command: running.command,
+						...(running.cwd !== undefined ? { cwd: running.cwd } : {}),
+					},
+				}
+			: {}),
+		...(collected !== undefined
+			? {
+					collectedShell: {
+						id: collected.shell.id,
+						command: collected.shell.command,
+						...(collected.shell.cwd !== undefined ? { cwd: collected.shell.cwd } : {}),
+						storedResult: collected.storedResult,
+					},
+				}
+			: {}),
+		...(killed !== undefined
+			? {
+					killedShells: killed.map((entry) => ({
+						id: entry.id,
+						...(entry.shell?.command !== undefined ? { command: entry.shell.command } : {}),
+						...(entry.shell?.cwd !== undefined ? { cwd: entry.shell.cwd } : {}),
+						storedResult: entry.result,
+					})),
+				}
+			: {}),
+		...(omittedImages !== undefined ? { omittedImages } : {}),
+		...(mixedMediaWithheld ? { mixedMediaWithheld: true } : {}),
+		...(preExecution !== undefined ? { preExecution } : {}),
+	});
 }
 
 async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<WorkerAgentToolResult> {
@@ -335,23 +449,20 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 		);
 	};
 	const hasInvokeOpts = Object.keys(invokeOpts).length > 0;
-	let verdictPromise: ReturnType<typeof registry.invoke>;
+	let verdict: RegistryVerdict;
 	try {
-		verdictPromise = registry.invoke({ tool: spec.name, args }, hasInvokeOpts ? invokeOpts : undefined);
+		verdict = await registry.invoke({ tool: spec.name, args }, hasInvokeOpts ? invokeOpts : undefined);
 	} catch (err) {
-		finish("error", { ...withCallId, reason: errorText(err) });
+		const fact = settleCallFactForVerdict(invokeOpts.callFacts, spec.name, args, null, invokeOpts);
+		finish("error", { ...withCallId, reason: errorText(err), ...(fact !== undefined ? { fact } : {}) });
 		throw err;
 	}
-	let verdict: Awaited<typeof verdictPromise>;
-	try {
-		verdict = await verdictPromise;
-	} catch (err) {
-		finish("error", { ...withCallId, reason: errorText(err) });
-		throw err;
-	}
+	const fact = settleCallFactForVerdict(invokeOpts.callFacts, spec.name, args, verdict, invokeOpts);
+	const withFact = fact !== undefined ? { fact } : {};
 	if (verdict.kind !== "ok") {
 		finish("blocked", {
 			...withCallId,
+			...withFact,
 			reason: verdict.reason,
 			...(verdict.kind === "blocked" ? { decision: verdict.decision } : {}),
 			...(verdict.kind === "blocked" && verdict.deniedPark === true ? { deniedPark: true } : {}),
@@ -377,6 +488,7 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 	const resultFacts = toolCallFacts(spec.name, args, verdict.result);
 	const withResultFacts = {
 		...withCallId,
+		...withFact,
 		...(resultFacts ? { callFacts: resultFacts } : {}),
 		...(verdict.executionStarted === true ? { executionStarted: true as const } : {}),
 		...(verdict.executionDecisions !== undefined ? { executionDecisions: verdict.executionDecisions } : {}),
@@ -532,6 +644,7 @@ function recordToolSettled(
 					}
 				: {}),
 			...facets,
+			...(extra?.fact !== undefined ? { fact: citeCallFact(extra.fact) } : {}),
 		},
 		ctx,
 	);
@@ -556,6 +669,7 @@ function emitFinish(
 		toolCallId?: string;
 		executionStarted?: true;
 		executionDecisions?: ReadonlyArray<SafetyDecision>;
+		fact?: CallFact;
 	},
 	overhead?: { parkedMs?: number; hookMs?: number },
 ): void {
@@ -567,6 +681,7 @@ function emitFinish(
 		outcome,
 	};
 	if (extra?.toolCallId !== undefined) event.toolCallId = extra.toolCallId;
+	if (extra?.fact !== undefined) event.fact = extra.fact;
 	// A refusal limit names every refused command, so a blocked call keeps more of its reason (fleet finding 6).
 	if (extra?.reason !== undefined)
 		event.reason = sanitizeCallTargetText(redactSecretString(hideEchoedSecrets(extra.reason))).slice(
@@ -672,7 +787,13 @@ function toAgentTool(
 		const options = callOptions(toolCallId);
 		const block = registry.refusedCallBlock(spec.name, fault, options);
 		if (block === null) return fault;
-		const extra = { toolCallId, reason: block.reason, decision: block.decision };
+		const fact = options.callFacts?.settlePreExecution(toolCallId, spec.name, undefined, "refused");
+		const extra = {
+			toolCallId,
+			reason: block.reason,
+			decision: block.decision,
+			...(fact !== undefined ? { fact } : {}),
+		};
 		telemetry?.onStart?.({ tool: spec.name, toolCallId, posture: "operating", startedAt: Date.now() });
 		emitFinish(telemetry, spec.name, 0, "blocked", extra);
 		const context = withToolTelemetryContext(options, telemetryContext);
@@ -779,13 +900,18 @@ export function resolveAgentTools(input: ResolveAgentToolsInput): AgentTool[] {
 		if (direct) specs.push(spec);
 	}
 	specs.sort((a, b) => a.name.localeCompare(b.name));
+	const defaultCallFacts = input.callFacts ?? createCallFactProducer({ cwd: () => process.cwd() });
 	// Bind the same immutable ceiling to execution as to schema selection.
 	// Hiding a schema alone does not protect a retained tool handle or nested call.
-	const invokeOptions = (toolCallId?: string) => ({
-		...input.invokeOptions?.(toolCallId),
-		...(input.turnConstraints ? { turnConstraints: input.turnConstraints } : {}),
-		...(ceiling ? { allowedTools: ceiling } : {}),
-	});
+	const invokeOptions = (toolCallId?: string) => {
+		const caller = input.invokeOptions?.(toolCallId);
+		return {
+			...caller,
+			callFacts: caller?.callFacts ?? defaultCallFacts,
+			...(input.turnConstraints ? { turnConstraints: input.turnConstraints } : {}),
+			...(ceiling ? { allowedTools: ceiling } : {}),
+		};
+	};
 	return specs.map((spec) => toAgentTool(spec, input.registry, input.telemetry, invokeOptions));
 }
 
@@ -854,10 +980,12 @@ export function resolveSessionTools(
 	invokeOptions?: (toolCallId?: string) => Partial<ToolInvokeOptions>,
 	telemetry?: ToolTelemetry,
 	schemaCeiling?: TurnConstraints,
+	callFacts?: CallFactProducer,
 ): AgentTool[] {
 	if (!toolRegistry || runtime.runtimeResolution.capabilityDecisions.tools !== true) return [];
 	const input: ResolveAgentToolsInput = { registry: toolRegistry };
 	if (schemaCeiling) input.schemaCeiling = schemaCeiling;
+	if (callFacts) input.callFacts = callFacts;
 	input.invokeOptions = (toolCallId?: string) => {
 		const contextWindow = runtime.runtimeResolution.contextWindowDetails?.effectiveContextWindow;
 		return {

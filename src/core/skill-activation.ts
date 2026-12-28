@@ -290,6 +290,7 @@ const SKILL_COORDINATION_TOOLS = [
 	"agents",
 	"decide",
 	"terminal",
+	"arrange",
 	"steer",
 	"ledger",
 ];

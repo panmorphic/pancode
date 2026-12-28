@@ -525,15 +525,23 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		},
 	},
 	[ToolNames.Terminal]: {
-		objective: "Open, list, focus, retitle, resize, close and type into PanCode window tabs and panes by name.",
+		objective: "List, open, close, focus, title, and send keys to window tabs and panes by name.",
 		uiLabel: "Terminal",
 		resultSizePolicy: {
 			kind: "exact",
 			maxBytes: 8_192,
 			followUpHint: 'Call terminal with action="list" to re-read the surfaces.',
 		},
-		promptHint:
-			'To open PanCode or Panos in a folder, call terminal(action="open", kind="panos", cwd=<folder>) and pass task only when one was given; it arrives as mail, never as typed keys. Use terminal, never bash, for PanCode window tabs and panes.',
+	},
+	[ToolNames.Arrange]: {
+		objective:
+			"Rearrange window tabs and panes by name (move, resize, hide, show, reorder, group, fold, pin, color, mark, stack, zoom, swap, layout, next-waiting).",
+		uiLabel: "Arrange",
+		resultSizePolicy: {
+			kind: "exact",
+			maxBytes: 8_192,
+			followUpHint: 'Call terminal with action="list" to re-read the surfaces.',
+		},
 	},
 	[ToolNames.Finish]: {
 		objective:

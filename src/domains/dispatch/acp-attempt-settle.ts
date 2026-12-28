@@ -6,9 +6,6 @@ import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { spendSumsOf } from "../../core/telemetry/pricing.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
-import { applyTaskWorktree, settleTaskWorktree, withWorktreeLandingOutcome } from "../../tools/task-worktree.js";
-import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
-import { WORKTREE_COMMIT_REFUSED } from "../../tools/task-worktree-reasons.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
 import { moveActiveRun, stopEvidence } from "./active-run-state.js";
@@ -69,6 +66,9 @@ import type {
 	RunSteeringProvenance,
 } from "./types.js";
 import type { SpawnedWorkerResult } from "./worker-spawn.js";
+import { applyTaskWorktree, settleTaskWorktree, withWorktreeLandingOutcome } from "./worktree/task-worktree.js";
+import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
+import { WORKTREE_COMMIT_REFUSED } from "./worktree/task-worktree-reasons.js";
 
 function boundDiagnosticBytes(input: string, maxBytes: number): string {
 	const trimmed = input.trim();

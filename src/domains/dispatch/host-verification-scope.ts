@@ -6,8 +6,8 @@ import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { jsPackageManagerOf } from "../../core/js-toolchain.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { CMD_LINE_MAX, win32Program } from "../../core/self-update.js";
-import { taskWorktreeManifestsChanged } from "../../tools/task-worktree-dependencies.js";
 import type { DispatchRequest } from "./contract.js";
+import { taskWorktreeManifestsChanged } from "./worktree/task-worktree-dependencies.js";
 
 export type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>[number];
 

@@ -39,6 +39,7 @@ export const ToolNames = {
 	Tasks: "tasks",
 	Ledger: "ledger",
 	Terminal: "terminal",
+	Arrange: "arrange",
 	Agents: "agents",
 	Finish: "finish",
 	Decide: "decide",

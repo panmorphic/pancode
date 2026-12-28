@@ -6,12 +6,12 @@ import { gitExecFileSync } from "../core/internal-git-run.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
 import { buildSafeToolEnv } from "../core/safe-exec.js";
 import { readTaskWorktreeGitLayout, taskWorktreeGitWritablePaths } from "../core/sandbox/worktree-git.js";
+import type { TaskWorktree } from "../domains/dispatch/worktree/task-worktree.js";
+import { taskWorktreeManifestsChanged } from "../domains/dispatch/worktree/task-worktree-dependencies.js";
+import { attestTaskWorktreeCwd } from "../domains/dispatch/worktree/task-worktree-ownership.js";
 import type { AdmissionGitContext } from "../domains/safety/admission.js";
 import { classifyGitArgv, literalGitPathError } from "../domains/safety/git-policy.js";
 import type { WorkerGitAllowance } from "../domains/safety/worker-permit.js";
-import type { TaskWorktree } from "./task-worktree.js";
-import { taskWorktreeManifestsChanged } from "./task-worktree-dependencies.js";
-import { attestTaskWorktreeCwd } from "./task-worktree-ownership.js";
 
 /**
  * The fixed Git surface of the typed git tool (Phase C). Every typed op runs

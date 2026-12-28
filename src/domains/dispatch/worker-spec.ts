@@ -48,7 +48,6 @@ import {
 	type WorkerScopedRule,
 	workerSpecToolNames,
 } from "../../lib/worker-wire/spec-contract.js";
-import { shareWorktreeDependencies } from "../../tools/task-worktree-dependencies.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { INTERNAL_HELPER_RESULT_KINDS } from "../agents/result-contract.js";
 import { isHoareResultContract, type ResultContract } from "../agents/result-contract-types.js";
@@ -85,6 +84,7 @@ import {
 } from "./runtime-enforceability.js";
 import { workerApprovalBackstopMs } from "./worker-approval-window.js";
 import type { WorkerSpec } from "./worker-spawn.js";
+import { shareWorktreeDependencies } from "./worktree/task-worktree-dependencies.js";
 
 interface DispatchWorkerSpecInput {
 	req: DispatchRequest;

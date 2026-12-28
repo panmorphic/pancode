@@ -7,10 +7,10 @@ import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { DERIVED_CACHE } from "../../core/workspace-files.js";
-import { snapshotTree } from "../../tools/task-land.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
 import type { RunHostVerificationCheck } from "./types.js";
+import { snapshotTree } from "./worktree/task-land.js";
 import { captureWorkspaceSnapshot, checkOutputPaths } from "./write-boundary.js";
 
 // Earlier passes could name the checkout from before the slot wait (#18).

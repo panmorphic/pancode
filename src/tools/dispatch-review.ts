@@ -24,6 +24,7 @@ import {
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../domains/dispatch/intent-requirements.js";
 import type { RunGateProvenance, RunResult } from "../domains/dispatch/types.js";
+import { builderChangeDiff } from "../domains/dispatch/worktree/worktree-branch-diff.js";
 import { createDispatchAbortGuard, newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import {
 	consumeGateSensitiveDispatchEvents,
@@ -46,7 +47,6 @@ import { withResolvedPlanTaskPin } from "./dispatch-plan.js";
 import type { DispatchResultForm, DispatchReviewSettings, DispatchToolDeps } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import { runResultPath } from "./worker-evidence.js";
-import { builderChangeDiff } from "./worktree-branch-diff.js";
 
 type ReviewGateSettings = DispatchReviewSettings;
 

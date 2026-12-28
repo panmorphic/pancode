@@ -46,8 +46,6 @@ import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "..
 import { recordRunLanding } from "../domains/dispatch/run-directory-records.js";
 import type { RunGateSubjectRef, RunGateSubjectScore, RunResult } from "../domains/dispatch/types.js";
 import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
-import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
 import {
 	type CandidateWorktree,
 	type CompeteGroupOwnership,
@@ -66,7 +64,16 @@ import {
 	registerCompeteGroupRun,
 	removeCandidateWorktree,
 	settleCompeteGroupRun,
-} from "./compete-worktrees.js";
+} from "../domains/dispatch/worktree/compete-worktrees.js";
+import {
+	leftUncommittedReport,
+	protectedPathsChangedByWorktreeBranch,
+	worktreeBranchDiff,
+	worktreeBranchDiffStat,
+} from "../domains/dispatch/worktree/worktree-branch-diff.js";
+import { git, gitErrorOutput, gitFailureReason } from "../domains/dispatch/worktree/worktree-git.js";
+import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
 import type { ContestUnit } from "./contest-unit.js";
 import { COMPETE_MAX_CANDIDATES } from "./dispatch-admission/settings.js";
 import { isAdmissionCancellation, newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
@@ -98,13 +105,6 @@ import {
 } from "./verify/measure-commit.js";
 import { formatGain, gainImproves, median, PAIRED_TRIALS, type PairedGain, pairedGain } from "./verify/paired-grade.js";
 import { runResultPath } from "./worker-evidence.js";
-import {
-	leftUncommittedReport,
-	protectedPathsChangedByWorktreeBranch,
-	worktreeBranchDiff,
-	worktreeBranchDiffStat,
-} from "./worktree-branch-diff.js";
-import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
 
 /**
  * Candidates may run on different routes, so the judge is correlated on a

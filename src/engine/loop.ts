@@ -27,6 +27,7 @@ import {
 	normalizeContext,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
+import { markPreExecutionSettlement } from "../core/call-fact.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { isMutatingToolCall } from "../domains/safety/mutating-call.js";
 import { pancodeClientIdentity } from "./client-identity.js";
@@ -681,8 +682,11 @@ async function failTruncatedToolCalls(
 		});
 		const finalized: FinalizedToolCall = {
 			toolCall,
-			result: errorResult(
-				`Tool call "${toolCall.name}" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.`,
+			result: markPreExecutionSettlement(
+				errorResult(
+					`Tool call "${toolCall.name}" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.`,
+				),
+				"not_started",
 			),
 			isError: true,
 		};
@@ -785,7 +789,7 @@ async function executeInParallel(
 		}
 		calls.push(async () => {
 			const done = signal.aborted
-				? { toolCall, result: errorResult("Operation aborted"), isError: true }
+				? { toolCall, result: markPreExecutionSettlement(errorResult("Operation aborted"), "not_started"), isError: true }
 				: await executePrepared(preparation, signal, toolUpdates(toolCall, emit));
 			await emitToolEnd(done, emit);
 			return done;
@@ -812,9 +816,19 @@ async function prepareToolCall(
 	signal: AbortSignal,
 ): Promise<ToolCallPreparation> {
 	// An aborted run skips preparation and the hooks, but the call still gets a result.
-	if (signal.aborted) return { kind: "immediate", result: errorResult("Operation aborted"), isError: true };
+	if (signal.aborted)
+		return {
+			kind: "immediate",
+			result: markPreExecutionSettlement(errorResult("Operation aborted"), "not_started"),
+			isError: true,
+		};
 	const tool = context.tools?.find((candidate) => candidate.name === toolCall.name);
-	if (!tool) return { kind: "immediate", result: errorResult(`Tool ${toolCall.name} not found`), isError: true };
+	if (!tool)
+		return {
+			kind: "immediate",
+			result: markPreExecutionSettlement(errorResult(`Tool ${toolCall.name} not found`), "refused"),
+			isError: true,
+		};
 	let args: ReturnType<typeof validateToolArguments>;
 	let prepared = toolCall.arguments;
 	try {
@@ -822,14 +836,23 @@ async function prepareToolCall(
 		args = validateToolArguments(tool, prepared === toolCall.arguments ? toolCall : { ...toolCall, arguments: prepared });
 	} catch (error) {
 		const fault = explainStringArgument(error instanceof Error ? error.message : String(error), prepared);
-		return { kind: "immediate", result: errorResult(tool.refuse?.(toolCall.id, fault) ?? fault), isError: true };
+		return {
+			kind: "immediate",
+			result: markPreExecutionSettlement(errorResult(tool.refuse?.(toolCall.id, fault) ?? fault), "refused"),
+			isError: true,
+		};
 	}
 	try {
 		if (config.beforeToolCall) {
 			const verdict = await config.beforeToolCall({ assistantMessage: message, toolCall, args, context }, signal);
-			if (signal.aborted) return { kind: "immediate", result: errorResult("Operation aborted"), isError: true };
+			if (signal.aborted)
+				return {
+					kind: "immediate",
+					result: markPreExecutionSettlement(errorResult("Operation aborted"), "not_started"),
+					isError: true,
+				};
 			if (verdict?.block) {
-				const result = errorResult(verdict.reason || "Tool execution was blocked");
+				const result = markPreExecutionSettlement(errorResult(verdict.reason || "Tool execution was blocked"), "refused");
 				if (verdict.terminate === true) result.terminate = true;
 				return { kind: "immediate", result, isError: true, blockedByHook: true };
 			}
@@ -838,7 +861,10 @@ async function prepareToolCall(
 	} catch (error) {
 		return {
 			kind: "immediate",
-			result: errorResult(error instanceof Error ? error.message : String(error)),
+			result: markPreExecutionSettlement(
+				errorResult(error instanceof Error ? error.message : String(error)),
+				"not_started",
+			),
 			isError: true,
 		};
 	}

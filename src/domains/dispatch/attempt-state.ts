@@ -3,9 +3,6 @@
 
 import type { detectRunIdentity } from "../../core/run-identity.js";
 import type { WorkerHookResultFrame } from "../../lib/worker-wire/protocol.js";
-import type { CheckoutRootLookup } from "../../tools/task-worktree.js";
-import type { TaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js";
-import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import type { DirectiveRecorder } from "../agentives/index.js";
 import type { FlowRestrictionSet } from "../safety/information-flow.js";
 import type { TelemetrySessionLease } from "../telemetry/session-journals.js";
@@ -47,6 +44,9 @@ import type {
 	RunResultDraft,
 } from "./types.js";
 import type { PrelaunchedWorker, SpawnedWorker, WorkerSpec } from "./worker-spawn.js";
+import type { CheckoutRootLookup } from "./worktree/task-worktree.js";
+import type { TaskWorktreeOverlay } from "./worktree/task-worktree-overlay.js";
+import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
 
 /**
  * One native dispatch attempt, built phase by phase in admitDispatchAttempt

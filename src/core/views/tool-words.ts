@@ -220,6 +220,7 @@ export const TOOL_SUBJECTS = {
 			argText(args, "command"),
 			args.action === "send" && typeof args.text === "string" ? JSON.stringify(args.text) : null,
 		),
+	arrange: (args) => joinDefined("arrange", argText(args, "action"), argText(args, "name")),
 	agents: (args) => {
 		const action = argText(args, "action");
 		if (action === "list") return "agents";
