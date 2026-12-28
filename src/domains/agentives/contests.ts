@@ -8,10 +8,8 @@
  */
 import { sha256Hex } from "../../core/hash.js";
 import { ownerState } from "../../core/process-identity.js";
-import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
-import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
+import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
-import { closeCollective, openPeerCollective, type PeerCollective } from "./host.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
 import { ledgerDir, ledgerFilesVersion } from "./segment.js";
 import { heldLedger, hostLedger, listHostLedgerIds, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
@@ -43,14 +41,6 @@ function clampText(value: string, max: number, fallback: string): string {
 	const trimmed = value.trim();
 	if (trimmed.length === 0) return fallback;
 	return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`;
-}
-
-function clampPaths(paths: readonly string[] | undefined): string[] {
-	if (!paths || paths.length === 0) return [];
-	return paths
-		.filter((entry) => entry.trim().length > 0)
-		.slice(0, 8)
-		.map((entry) => clampText(entry, 200, "."));
 }
 
 /** Map a session or group identifier to a safe agent ledger id (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`). */
@@ -189,80 +179,6 @@ interface AttemptEndInput {
 	settlement?: string;
 }
 
-interface ContestBoardOptions {
-	ledgerId: string;
-	root?: string | undefined;
-	/** Optional `collective.open.root` linking the contest collective and its per-slot team collectives. */
-	collectiveRoot?: string | undefined;
-	origin: string;
-	confirm: "operator" | "policy";
-	/** Absent means the judge selects; `"score"` records scored settlement on the collective policy. */
-	select?: "score" | undefined;
-	isolation: ContestIsolation;
-	candidateCount: number;
-	/** Members per candidate team when `team > 1`; opens one peers collective per slot. */
-	teamSize?: number | undefined;
-	/** Optional collective envelope limits enforced across candidate seats. */
-	limits?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs"> | undefined;
-	writes?: readonly string[] | undefined;
-	title: string;
-	brief: string;
-	plan?: string | undefined;
-}
-
-interface ContestVerdictScore {
-	check: string;
-	metric: string;
-	value: number;
-	receipt: string;
-	slot: number;
-	member?: number;
-}
-
-export interface ContestBoard {
-	readonly ledger: AgentLedger;
-	readonly ledgerId: string;
-	readonly collective: string;
-	readonly task: string;
-	readonly isolation: ContestIsolation;
-	seatForSlot(slot: number): string;
-	/** The peers collective for 1-based `slot` when `teamSize > 1`; undefined for single-worker compete. */
-	teamForSlot(slot: number): PeerCollective | undefined;
-	hasMemberRun(slot: number, runId: string): boolean;
-	assignCandidate(slot: number, member?: number): string | null;
-	joinCandidate(slot: number, attempt: string, join: MemberJoinInput): string | null;
-	endCandidate(slot: number, attempt: string, end: AttemptEndInput): string | null;
-	recordVerdict(input: {
-		outcome: "winner" | "no-winner" | "exhausted";
-		winnerSlot?: number;
-		winnerMember?: number;
-		cycle?: number;
-		decision: string;
-		packet: string;
-		scores?: ReadonlyArray<ContestVerdictScore>;
-	}): string | null;
-	recordDecision(verdictEntryId: string, act: "confirm" | "apply", author?: LedgerAuthor): string | null;
-	renderBoard(isolationOverride?: ContestIsolation): string | null;
-	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
-}
-
-function singleTaskDef(options: Pick<ContestBoardOptions, "title" | "writes" | "brief">, fallbackTitle: string) {
-	return {
-		title: clampText(options.title, 200, fallbackTitle),
-		dependsOn: [],
-		writes: clampPaths(options.writes),
-		brief: toDigest(undefined, options.brief),
-	};
-}
-
-function verdictDetails(input: Pick<BodyOf<"verdict">, "outcome" | "decision" | "packet">, cycle: number) {
-	return {
-		cycle: Math.max(1, cycle),
-		decision: clampText(input.decision, 200, input.outcome),
-		packet: toDigest(input.packet, input.decision),
-	};
-}
-
 /** The `member.join` a board records for one of its seats. */
 function memberJoinBody(
 	member: string,
@@ -371,146 +287,6 @@ async function openBoard(
 				record({ body: { kind: "collective.close", outcome, manifest: toDigest(undefined, manifestSeed) } });
 			}
 			await releaseHostLedger(ledgerId, root).catch(() => {});
-		},
-	};
-}
-
-/** Open a `competitors` / `slot` collective for `dispatch(compete)`. Returns null if the store cannot open. */
-export async function openContestBoard(options: ContestBoardOptions): Promise<ContestBoard | null> {
-	const teamSize = Math.max(1, Math.floor(options.teamSize ?? 1));
-	const workers = Math.max(1, options.candidateCount * teamSize);
-	const collectiveRoot =
-		teamSize > 1 && options.collectiveRoot ? clampText(options.collectiveRoot, 128, "compete") : undefined;
-	const board = await openBoard(
-		options,
-		1,
-		{
-			kind: "collective.open",
-			form: "competitors",
-			audience: "slot",
-			carry: "none",
-			failure: "continue",
-			settle: {
-				kind: "winner",
-				confirm: options.confirm,
-				...(options.select === "score" ? { select: "score" as const } : {}),
-			},
-			limits: { workers, writers: workers, ...(options.limits ?? {}) },
-			origin: clampText(options.origin, 200, "compete"),
-			...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
-			...(collectiveRoot !== undefined ? { root: collectiveRoot } : {}),
-			isolation: options.isolation,
-		},
-		([task]) => [{ task: task ?? "t1", def: singleTaskDef(options, "contest") }],
-	);
-	if (board === null) return null;
-	const { ledger, ledgerId, collective, record } = board;
-	const task = board.tasks[0] ?? "t1";
-	const teamCollectives = new Map<number, PeerCollective>();
-	if (teamSize > 1) {
-		const writes = options.writes !== undefined ? [...options.writes] : undefined;
-		const candidateCount = Math.max(1, options.candidateCount);
-		const teamLimits =
-			options.limits === undefined
-				? undefined
-				: {
-						...(options.limits.deadlineAt !== undefined ? { deadlineAt: options.limits.deadlineAt } : {}),
-						...(options.limits.tokens !== undefined ? { tokens: Math.floor(options.limits.tokens / candidateCount) } : {}),
-						...(options.limits.runs !== undefined ? { runs: Math.floor(options.limits.runs / candidateCount) } : {}),
-					};
-		for (let slot = 1; slot <= options.candidateCount; slot += 1) {
-			const peer = await openPeerCollective({
-				ledger: ledgerId,
-				origin: `${options.origin}:slot-${slot}`,
-				...(collectiveRoot !== undefined ? { root: collectiveRoot } : {}),
-				...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
-				isolation: options.isolation,
-				...(teamLimits !== undefined ? { envelope: teamLimits } : {}),
-				tasks: Array.from({ length: teamSize }, (_, memberIndex) => ({
-					title: `${options.title} (slot ${slot} member ${memberIndex + 1})`,
-					brief: options.brief,
-					...(writes !== undefined ? { writes } : {}),
-				})),
-			});
-			teamCollectives.set(slot, peer);
-		}
-	}
-	const seatForSlot = (slot: number): string => `m${Math.max(1, Math.floor(slot))}`;
-	const join = { agent: "candidate", role: "candidate", peerData: false };
-
-	return {
-		ledger,
-		ledgerId,
-		collective,
-		task,
-		isolation: options.isolation,
-		seatForSlot,
-		teamForSlot(slot) {
-			return teamCollectives.get(slot);
-		},
-		hasMemberRun(slot, runId) {
-			const member = seatForSlot(slot);
-			const view = ledger.collective(collective);
-			return view?.attempts.some((attempt) => attempt.member === member && attempt.run === runId) ?? false;
-		},
-		assignCandidate(slot, member) {
-			const attempt = member !== undefined ? `a${slot}m${member}` : `a${slot}`;
-			return board.assign(task, { member: seatForSlot(slot), attempt, slot });
-		},
-		joinCandidate(slot, attempt, input) {
-			return record({ task, body: memberJoinBody(seatForSlot(slot), attempt, input, join) });
-		},
-		endCandidate(slot, attempt, end) {
-			return record({ task, body: attemptEndBody(seatForSlot(slot), attempt, end) });
-		},
-		recordVerdict(input) {
-			const scores =
-				input.scores !== undefined && input.scores.length > 0
-					? input.scores.slice(0, LEDGER_VERDICT_MAX_SCORES).map((entry) => ({
-							member: seatForSlot(entry.slot),
-							...(entry.member !== undefined ? { teamMember: entry.member } : {}),
-							check: clampText(entry.check, 256, "check"),
-							metric: clampText(entry.metric, 200, "metric"),
-							value: entry.value,
-							receipt: toDigest(
-								entry.receipt,
-								`${entry.slot}:${entry.member ?? 0}:${entry.check}:${entry.metric}:${entry.value}`,
-							),
-						}))
-					: undefined;
-			return record({
-				task,
-				body: {
-					kind: "verdict",
-					outcome: input.outcome,
-					...(input.outcome === "winner" && input.winnerSlot !== undefined ? { winner: seatForSlot(input.winnerSlot) } : {}),
-					...(input.outcome === "winner" && input.winnerMember !== undefined ? { winnerMember: input.winnerMember } : {}),
-					...verdictDetails(input, input.cycle ?? 1),
-					...(scores !== undefined ? { scores } : {}),
-				},
-			});
-		},
-		recordDecision(verdictEntryId, act, author) {
-			return record({ refs: [verdictEntryId], ...(author ? { author } : {}), body: { kind: "decision", act } });
-		},
-		renderBoard: board.renderBoard,
-		async close(outcome, manifestSeed) {
-			const errors: unknown[] = [];
-			for (const team of teamCollectives.values()) {
-				try {
-					await closeCollective(team.ledger, team.collective, outcome === "canceled");
-				} catch (err) {
-					errors.push(err);
-				}
-			}
-			await board.close(outcome, manifestSeed);
-			if (errors.length === 1) throw errors[0];
-			if (errors.length > 1) {
-				throw new AggregateError(
-					errors,
-					`failed to close ${errors.length} team collectives: ${errors.map((e) => (e instanceof Error ? e.message : String(e))).join("; ")}`,
-				);
-			}
 		},
 	};
 }

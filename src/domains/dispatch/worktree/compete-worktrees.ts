@@ -48,6 +48,7 @@ import {
 	sessionOwnerState,
 } from "../../../core/process-identity.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
+import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
 import { errorText } from "../../../core/type-guards.js";
 import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../../tools/dispatch-admission/settings.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../contract.js";
@@ -57,7 +58,7 @@ import { removeWorktreeFolder } from "./task-worktree-claims.js";
 import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";
 import { git, isCanonicalWorktreePathInside } from "./worktree-git.js";
-import { mergeWorktreeBranch } from "./worktree-merge.js";
+import { landingReceipt, mergeWorktreeBranch } from "./worktree-merge.js";
 
 export interface CandidateWorktree {
 	index: number;
@@ -77,6 +78,7 @@ export interface CompeteGroupOwnership {
 	directory: string;
 	token: string;
 	state: CompeteGroupState;
+	baseline?: string;
 	winnerIndex?: number;
 	winnerMember?: number;
 }
@@ -101,6 +103,7 @@ interface CompeteGroupManifest {
 	state: CompeteGroupState;
 	createdAt: string;
 	updatedAt: string;
+	baseline?: string;
 	winnerIndex?: number;
 	winnerMember?: number;
 	owner: SessionOwner;
@@ -269,6 +272,9 @@ function manifestFromUnknown(value: unknown): CompeteGroupManifest | null {
 	) {
 		return null;
 	}
+	if (manifest.baseline !== undefined && (typeof manifest.baseline !== "string" || manifest.baseline.length === 0)) {
+		return null;
+	}
 	if (
 		manifest.winnerIndex !== undefined &&
 		(typeof manifest.winnerIndex !== "number" || !Number.isInteger(manifest.winnerIndex) || manifest.winnerIndex < 1)
@@ -305,6 +311,7 @@ function ownershipFromManifest(manifest: CompeteGroupManifest): CompeteGroupOwne
 		directory: groupDirectory(manifest.root, manifest.group),
 		token: manifest.token,
 		state: manifest.state,
+		...(manifest.baseline !== undefined ? { baseline: manifest.baseline } : {}),
 		...(manifest.winnerIndex !== undefined ? { winnerIndex: manifest.winnerIndex } : {}),
 		...(manifest.winnerMember !== undefined ? { winnerMember: manifest.winnerMember } : {}),
 	};
@@ -374,7 +381,7 @@ function competeBranchMatches(branch: string, group: string, index: number, memb
 }
 
 /** Claim the group before creating a branch or candidate worktree. */
-export function claimCompeteGroup(root: string, group: string): CompeteGroupOwnership {
+export function claimCompeteGroup(root: string, group: string, baseline?: string): CompeteGroupOwnership {
 	const canonical = canonicalRoot(root);
 	const directory = groupDirectory(canonical, group);
 	const parent = competeParent(canonical);
@@ -396,6 +403,7 @@ export function claimCompeteGroup(root: string, group: string): CompeteGroupOwne
 		state: "active",
 		createdAt: now,
 		updatedAt: now,
+		...(baseline !== undefined ? { baseline } : {}),
 		owner: sessionOwner(),
 		runs: [],
 	};
@@ -415,6 +423,35 @@ export function claimCompeteGroup(root: string, group: string): CompeteGroupOwne
 		throw err;
 	}
 	return ownershipFromManifest(manifest);
+}
+
+/** Take over an interrupted dead owner's active group after terminating its leased workers, or return a preserved one. */
+export async function reclaimCompeteGroup(root: string, group: string): Promise<CompeteGroupOwnership | null> {
+	validateGroup(group);
+	const manifest = readManifest(root, group);
+	if (manifest === null) return null;
+	const ownership = ownershipFromManifest(manifest);
+	if (manifest.state === "winner-preserved") return ownership;
+	if (manifest.state === "cleanup-ready") {
+		await cleanupCompeteGroup(ownership);
+		return null;
+	}
+	if (sessionOwnerState(manifest.owner) !== "gone") {
+		throw new Error(`compete group ${group} still has a live coordinator; refusing takeover`);
+	}
+	const unterminated: CompeteRunLease[] = [];
+	for (const run of manifest.runs) if (!(await terminateRunLeaseAsync(manifest.owner, run))) unterminated.push(run);
+	if (unterminated.length > 0) {
+		throw new Error(`could not safely terminate ${unterminated.length} leased compete worker(s) for ${group}`);
+	}
+	const next: CompeteGroupManifest = {
+		...manifest,
+		owner: sessionOwner(),
+		runs: [],
+		updatedAt: new Date().toISOString(),
+	};
+	replaceManifest(ownership, next);
+	return ownershipFromManifest(next);
 }
 
 /** Load an exact durable claim, or null when ownership cannot be proven. */
@@ -486,20 +523,55 @@ export function markCompeteGroupWinnerPreserved(
 
 /**
  * Create one worktree for `index` (and optional team `member`) from an explicit
- * baseline commit. The baseline is a parameter rather than HEAD so every
- * candidate in a compete transaction starts from the same approved state.
+ * baseline commit. `reuse` reattaches a replayed candidate's surviving worktree
+ * or restores it from its archive ref; `reset` resets an existing worktree back
+ * to `baseline` for recovery or a live-edit restart.
  */
 export function createCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	index: number,
 	baseline: string,
 	member?: number,
+	options?: { reuse?: boolean; reset?: boolean },
 ): CandidateWorktree {
 	assertOwnership(ownership);
+	const tag = competeCandidateTag(index, member);
 	const branch = competeBranch(ownership.group, index, member);
 	const path = join(ownership.directory, candidateDirName(index, member));
 	if (!isCanonicalWorktreePathInside(ownership.directory, path)) {
-		throw new Error(`candidate ${competeCandidateTag(index, member)} path escapes compete group ${ownership.group}`);
+		throw new Error(`candidate ${tag} path escapes compete group ${ownership.group}`);
+	}
+	const hasPath = registeredWorktreePaths(ownership.root).some((entry) => resolve(entry) === resolve(path));
+	const hasBranch = exactGroupBranches(ownership.root, ownership.group).includes(branch);
+	const dropPartial = (): void => {
+		if (hasPath) {
+			removeWorktreeFolder(ownership.root, path);
+			git(ownership.root, ["worktree", "prune"]);
+		}
+		if (hasBranch) git(ownership.root, ["branch", "-D", branch]);
+	};
+	if (options?.reuse) {
+		if (hasPath && hasBranch) {
+			return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
+		}
+		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
+		let archived: string;
+		try {
+			archived = git(ownership.root, ["rev-parse", "--verify", `${ref}^{commit}`]);
+		} catch {
+			throw new Error(`compete recovery: candidate ${tag} has no preserved worktree or archive ref ${ref}`);
+		}
+		dropPartial();
+		git(ownership.root, ["worktree", "add", "-b", branch, path, archived]);
+		return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
+	}
+	if (options?.reset) {
+		if (hasPath && hasBranch) {
+			git(path, ["reset", "--hard", baseline]);
+			git(path, ["clean", "-fdx"]);
+			return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
+		}
+		dropPartial();
 	}
 	git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
 	return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
@@ -708,6 +780,42 @@ export function mergeWinnerBranch(
 	agentId?: string,
 ): ReturnType<typeof mergeWorktreeBranch> {
 	return mergeWorktreeBranch(root, branch, COMPETE_COMMIT_IDENTITY, undefined, agentId);
+}
+
+/**
+ * Check whether `branch` is already an ancestor of `HEAD` (e.g. a kill landed between merge and its record),
+ * reconstructing its landing receipt without merging a second time.
+ */
+export function alreadyMergedLanding(
+	root: string,
+	branch: string,
+	baseline?: string,
+): { merged: true; landing?: LandingReceipt } | null {
+	let target: string;
+	try {
+		target = git(root, ["rev-parse", "--verify", "--end-of-options", `${branch}^{commit}`]);
+		git(root, ["merge-base", "--is-ancestor", target, "HEAD"]);
+	} catch {
+		return null;
+	}
+	const mergeLine = git(root, [
+		"rev-list",
+		"--parents",
+		"--merges",
+		"--ancestry-path",
+		"--reverse",
+		"-n",
+		"1",
+		`${target}..HEAD`,
+	]);
+	const [after, before] = mergeLine ? mergeLine.split(" ") : [];
+	const landing =
+		after && before
+			? landingReceipt(root, target, before, after)
+			: baseline && target === baseline
+				? landingReceipt(root, target, "HEAD", "HEAD")
+				: landingReceipt(root, target, baseline ?? `${target}^`, target);
+	return { merged: true, ...(landing !== undefined ? { landing } : {}) };
 }
 
 /**

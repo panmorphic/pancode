@@ -25,9 +25,16 @@ import {
 	mergeDispatchPreparation,
 	type RegisteredDispatchToolDeps,
 } from "./dispatch-call.js";
-import { competeErrorMessage, competeResult, runApplyWinner, runCompete } from "./dispatch-compete.js";
+import {
+	competeErrorMessage,
+	competeResult,
+	runApplyWinner,
+	runCompete,
+	runCompeteDetached,
+} from "./dispatch-compete.js";
 import { councilResult, runCouncil } from "./dispatch-council.js";
 import {
+	type BackgroundSwitch,
 	backgroundedDispatchResult,
 	createBackgroundSwitch,
 	DispatchBackgroundedError,
@@ -65,7 +72,7 @@ import {
 	type DispatchToolDeps,
 	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
-import type { ToolInvokeOptions } from "./registry/contract.js";
+import type { OperatorMailChannel, ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
 /**
@@ -353,6 +360,11 @@ async function runCompeteMode(input: {
 	signal: AbortSignal | undefined;
 	gateTelemetry: TelemetryContext | undefined;
 	sessionId: string | null | undefined;
+	reservationOwnerId: string | undefined;
+	background: BackgroundSwitch;
+	onUpdate: ((result: ToolResult) => void) | undefined;
+	operatorMail: OperatorMailChannel | undefined;
+	approvedExternal: ReadonlyArray<ApprovedExternalReadRoot>;
 	maxOutputBytes: number;
 	resultForm: DispatchResultForm;
 }): Promise<ToolResult> {
@@ -385,21 +397,32 @@ async function runCompeteMode(input: {
 			resolvedTasks: resolvedPlan.tasks,
 		};
 	}
+	const call = {
+		deps,
+		base: requests[0],
+		compete,
+		autonomy,
+		timeoutMs,
+		signal,
+		gateTelemetry,
+		sessionId,
+		reservationOwnerId: input.reservationOwnerId,
+		background: input.background,
+		onUpdate: input.onUpdate,
+		operatorMail: input.operatorMail,
+		envelope: snapshot.envelope,
+		deadlineAt,
+	};
 	try {
-		const outcome = await runCompete({
-			deps,
-			base: requests[0],
-			compete,
-			autonomy,
-			timeoutMs,
-			signal,
-			gateTelemetry,
-			sessionId,
-			envelope: snapshot.envelope,
-			deadlineAt,
-		});
+		if (snapshot.detach) {
+			return withApprovalHeaderLines(await runCompeteDetached(call), dispatchApprovalLines([], input.approvedExternal));
+		}
+		const outcome = await runCompete(call);
 		return competeResult(deps, outcome, autonomy, input.maxOutputBytes, input.resultForm);
 	} catch (err) {
+		if (err instanceof DispatchBackgroundedError) {
+			return await backgroundedDispatchResult(deps, err, "compete", sessionId ?? null);
+		}
 		return { kind: "error", message: dispatchErrorMessage(err) };
 	}
 }
@@ -604,13 +627,11 @@ export async function runDispatchTool(
 	const backgroundRefusal =
 		resolvedPlan?.topology === "fleet"
 			? "a dependency plan drives its stages from this turn"
-			: mode === "compete"
-				? "compete holds its judge gate in this turn"
-				: mode === "council"
-					? "council holds its rounds and synthesis in this turn"
-					: deps.dispatch.detached === undefined
-						? "detached batch records are unavailable in this context"
-						: null;
+			: mode === "council"
+				? "council holds its rounds and synthesis in this turn"
+				: deps.dispatch.detached === undefined
+					? "detached batch records are unavailable in this context"
+					: null;
 	// Phase D: a worker ask routed to the main agent needs a caller that can
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
@@ -631,7 +652,7 @@ export async function runDispatchTool(
 	}));
 	// Refuse a detach the runner cannot honour before any outside-root approval is asked.
 	if (snapshot.detach && resolvedPlan?.topology !== "fleet") {
-		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline") {
+		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline" && mode !== "compete") {
 			return { kind: "error", message: `dispatch: detach does not support '${mode}' mode` };
 		}
 	}
@@ -738,6 +759,11 @@ export async function runDispatchTool(
 				signal: options?.signal,
 				gateTelemetry,
 				sessionId,
+				reservationOwnerId,
+				background,
+				onUpdate: options?.onUpdate,
+				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,
+				approvedExternal,
 				maxOutputBytes,
 				resultForm,
 			});

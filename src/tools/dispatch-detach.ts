@@ -6,6 +6,7 @@ import { heldLedger, pendingGraphProposals } from "../domains/agentives/index.js
 import { dispatchJobRecipe } from "../domains/agents/dispatch-jobs.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type {
+	DispatchAdmissionObserver,
 	DispatchPlanTaskResolution,
 	DispatchPrefixGroup,
 	DispatchPreparationOptions,
@@ -70,8 +71,11 @@ type StepRuns = ReadonlyMap<string, CompletedRun>;
 export interface DispatchPlanLaunchInput {
 	deps: RegisteredDispatchToolDeps;
 	requests: ReadonlyArray<DispatchRequest>;
-	mode: "parallel" | "sequential" | "pipeline" | "review";
+	mode: "parallel" | "sequential" | "pipeline" | "review" | "compete";
 	sessionId: string | null | undefined;
+	ledgerId?: string | undefined;
+	ledgerSettle?: ExecutionSchedulerAdapter["ledgerSettle"];
+	ledgerRoot?: string | undefined;
 	origin?: string | undefined;
 	loops?: ReadonlyArray<ExecutionPlanLoop> | undefined;
 	writers?: 1 | undefined;
@@ -83,11 +87,20 @@ export interface DispatchPlanLaunchInput {
 	onUpdate?: ((result: ToolResult) => void) | undefined;
 	resume?: Pick<ExecutionSchedulerAdapter, "replayed" | "resumedFrom"> | undefined;
 	hooks?: {
+		stepSeat?: ExecutionSchedulerAdapter["stepSeat"];
+		shouldRunStep?: ExecutionSchedulerAdapter["shouldRunStep"];
+		onCollectiveOpened?: ExecutionSchedulerAdapter["onCollectiveOpened"];
+		onLedgerUnavailable?: (reason: string) => void;
+		onAdmitted?: (step: ExecutionPlanAgentStep, admission: Parameters<DispatchAdmissionObserver["onAdmitted"]>[0]) => void;
+		onAdmissionError?: (step: ExecutionPlanAgentStep, error: unknown) => boolean;
+		onRunSettled?: (step: ExecutionPlanAgentStep, runId: string) => void;
+		prepareOptions?: (step: ExecutionPlanAgentStep, request: DispatchRequest) => DispatchPreparationOptions | undefined;
 		prepareStep?: (
 			step: ExecutionPlanAgentStep,
 			request: DispatchRequest,
 			handoffs: ReadonlyArray<ExecutionHandoff>,
 			completed: StepRuns,
+			restarted?: boolean,
 		) => DispatchRequest;
 		stageOutput?: (request: DispatchRequest, summary: EventSummary) => PendingGateDecisionHandle | undefined;
 		decideLoop?: (
@@ -96,6 +109,7 @@ export interface DispatchPlanLaunchInput {
 			seat: PlanSeatInfo,
 		) => Promise<ExecutionLoopDecision>;
 		onStepSettled?: (step: ExecutionPlanStep, run: CompletedRun, seat: PlanSeatInfo) => Promise<void>;
+		beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"];
 	};
 }
 
@@ -185,10 +199,17 @@ export function launchDispatchPlan(
 	const resolutions = new Map<string, DispatchPlanTaskResolution>();
 	const steps: ExecutionPlanAgentStep[] = [];
 	const parallel = mode === "parallel";
+	const compete = mode === "compete";
 	const batch = parallel && (requests.length > 1 || input.envelope !== undefined || input.select !== undefined);
 	const origin =
 		input.origin ??
 		(parallel ? `dispatch ${writers ? "writer-limited" : detached ? "detached" : "parallel"} batch` : `dispatch ${mode}`);
+	const candidateIds = compete
+		? requests
+				.map((req, i) => ({ req, id: req.reservation?.memberId ?? `task-${i + 1}` }))
+				.filter(({ req }) => req.gate?.role !== "judge")
+				.map(({ id }) => id)
+		: [];
 	for (const [index, request] of requests.entries()) {
 		const id = request.reservation?.memberId ?? `task-${index + 1}`;
 		const capability = specs.get(request.agentId)?.capabilityClass;
@@ -219,7 +240,13 @@ export function launchDispatchPlan(
 			agentId: request.agentId,
 			task: request.task,
 			executionRole: request.executionRole ?? (writer ? "builder" : "explorer"),
-			dependencies: !parallel && previous ? [previous.id] : [],
+			dependencies: compete
+				? request.gate?.role === "judge"
+					? candidateIds
+					: []
+				: !parallel && previous
+					? [previous.id]
+					: [],
 			scope: writer ? "workspace" : "readonly",
 			expectedResultContract:
 				specs.get(request.agentId)?.resultContract?.kind ?? (writer ? "code-report" : "scout-report"),
@@ -230,15 +257,16 @@ export function launchDispatchPlan(
 			...(resolution?.endpoint ? { endpoint: { key: resolution.endpoint.key, limit: resolution.endpoint.limit } } : {}),
 		});
 	}
+	const width = compete ? Math.max(1, candidateIds.length) : steps.length;
 	const plan = compileExecutionPlan({
 		topology: mode,
 		rootTask: origin,
 		steps,
 		...(input.loops ? { loops: input.loops } : {}),
-		maxWorkers: parallel ? Math.max(1, Math.min(steps.length, dispatch.maxWorkers?.() ?? steps.length)) : 1,
+		maxWorkers: parallel || compete ? Math.max(1, Math.min(width, dispatch.maxWorkers?.() ?? width)) : 1,
 		...(writers ? { writers } : {}),
 		...((mode === "sequential" || mode === "pipeline") && steps.length > 1 ? { edgePolicy: mode } : {}),
-		onFailure: parallel ? "continue" : "stop",
+		onFailure: parallel || compete ? "continue" : "stop",
 	});
 	const live = new Map<string, DetachedBatchRun>();
 	const completed = new Map<string, CompletedRun>();
@@ -280,17 +308,22 @@ export function launchDispatchPlan(
 		}
 	};
 	const { decideLoop: decideHook, onStepSettled: settledHook, stageOutput: stageHook } = hooks ?? {};
+	const closeHook = beforeCollectiveClose ?? hooks?.beforeCollectiveClose;
 	const adapter: ExecutionSchedulerAdapter = {
 		...input.resume,
 		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
 		ownerSessionId: sessionId ?? dispatch.owner?.().sessionId ?? null,
-		ledgerId: sessionLedgerId(dispatch, sessionId),
+		ledgerId: input.ledgerId ?? sessionLedgerId(dispatch, sessionId),
 		ledgerOrigin: origin,
 		forcePeerBoard: batch,
+		...(input.ledgerSettle ? { ledgerSettle: input.ledgerSettle } : {}),
+		...(input.ledgerRoot ? { ledgerRoot: input.ledgerRoot } : {}),
+		...(hooks?.stepSeat ? { stepSeat: hooks.stepSeat } : {}),
+		...(hooks?.shouldRunStep ? { shouldRunStep: hooks.shouldRunStep } : {}),
 		sharedVerification,
 		...(envelope ? { ledgerEnvelope: envelope } : {}),
 		ledgerIsolation: deps.getSandboxIsolation?.() ?? "unenforced",
-		...(beforeCollectiveClose ? { beforeCollectiveClose } : {}),
+		...(closeHook ? { beforeCollectiveClose: closeHook } : {}),
 		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
 		onStepSettled(step) {
 			const run = completed.get(step.id);
@@ -302,10 +335,12 @@ export function launchDispatchPlan(
 		},
 		onCollectiveOpened(handle) {
 			collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
+			hooks?.onCollectiveOpened?.(handle);
 		},
 		onLedgerUnavailable(reason) {
 			unavailable = reason;
 			input.onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
+			hooks?.onLedgerUnavailable?.(reason);
 		},
 		awaitPendingDecisions: (handle) => (background ? awaitCollectiveDecisions(handle, guard.signal) : Promise.resolve()),
 		onEditAddStep(step, request) {
@@ -324,7 +359,7 @@ export function launchDispatchPlan(
 			if (!request) throw new Error(`dispatch plan step '${step.id}' has no request`);
 			const resolution = resolutions.get(step.id) ?? dispatch.preview?.(request);
 			if (resolution) resolutions.set(step.id, resolution);
-			return { step, costUpperBoundUsd: resolution?.costUpperBoundUsd ?? 0, hostId: resolution?.host.id ?? "local" };
+			return { step, costUpperBoundUsd: resolution?.costUpperBoundUsd ?? 0, hostId: resolution?.host?.id ?? "local" };
 		},
 		reserve(reserved, admissions) {
 			// Admission already reserved the original call. A live addition or restart needs its own members.
@@ -351,13 +386,14 @@ export function launchDispatchPlan(
 			const seatTask = (place.seat ?? place.ledger)?.task;
 			if (hooks && seatTask && collective) seats.set(step.id, { ...collective, task: seatTask });
 			const { reservation: _old, runIdHint, ...rawBase } = byStep.get(step.id) as DispatchRequest;
-			const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed) : rawBase;
+			const restarted = launched.has(step.id);
+			const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed, restarted) : rawBase;
 			const request: DispatchRequest = {
 				...base,
-				...place,
+				...(base.ledger ? {} : place),
 				...(base.worktree ? upstream?.chainBase : {}),
 				...(!hooks?.prepareStep && handoffs.length ? { predecessorHandoffs: handoffs } : {}),
-				...(!launched.has(step.id) && runIdHint ? { runIdHint } : {}),
+				...(!restarted && runIdHint ? { runIdHint } : {}),
 				...(owners.has(reservation.ownerId) ? { reservation } : {}),
 			};
 			launched.add(step.id);
@@ -376,8 +412,11 @@ export function launchDispatchPlan(
 			const landBase =
 				upstream?.chainBase?.taskWorktreeLandBase ??
 				(plan.edgePolicy && base.worktree ? gitHeadCommit(base.cwd ?? process.cwd()) : undefined);
+			const extraPrep = hooks?.prepareOptions?.(step, request);
+			const baseSignal = signal ? AbortSignal.any([guard.signal, signal]) : guard.signal;
 			const preparation: DispatchPreparationOptions = {
-				signal: signal ? AbortSignal.any([guard.signal, signal]) : guard.signal,
+				...extraPrep,
+				signal: extraPrep?.signal ? AbortSignal.any([baseSignal, extraPrep.signal]) : baseSignal,
 				...(background ? { detached: true } : {}),
 				...(batch ? { batched: true } : {}),
 				...(prefixGroups ? { prefixGroups } : {}),
@@ -389,7 +428,10 @@ export function launchDispatchPlan(
 					checked ??= checkedLaunch(deps, preparation);
 					({ runId, completion } = await checked(request));
 				} else {
-					const handle = await dispatch.dispatch(request, undefined, preparation);
+					const observer = hooks?.onAdmitted
+						? { onAdmitted: (admission: Parameters<DispatchAdmissionObserver["onAdmitted"]>[0]) => hooks.onAdmitted?.(step, admission) }
+						: undefined;
+					const handle = await dispatch.dispatch(request, observer, preparation);
 					if (stageHook) {
 						runId = handle.runId;
 						completion = runGateSensitive(deps, handle, request.agentId, (summary) => stageHook(request, summary));
@@ -398,7 +440,8 @@ export function launchDispatchPlan(
 					}
 				}
 			} catch (error) {
-				if ((!background && !signal?.aborted) || !isAdmissionCancellation(error)) throw error;
+				const handled = hooks?.onAdmissionError?.(step, error) === true;
+				if (!handled && ((!background && !signal?.aborted) || !isAdmissionCancellation(error))) throw error;
 				markInitial(step.id, undefined, error);
 				const assignmentId = `canceled-${step.id}`;
 				return {
@@ -454,7 +497,10 @@ export function launchDispatchPlan(
 							...(partial ? { partialWork: receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work" } : {}),
 						};
 					})
-					.finally(() => live.delete(runId)),
+					.finally(() => {
+						live.delete(runId);
+						hooks?.onRunSettled?.(step, runId);
+					}),
 			};
 		},
 		cancel(id, reason) {
