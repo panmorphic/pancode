@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isCallFact } from "../../core/call-fact.js";
+import { callFactFailed, callFactPassed, isCallFact } from "../../core/call-fact.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
-import { callFactFailed, callFactPassed } from "./command-evidence.js";
 import type { ObservationSource, ObservationSourceUnit } from "./contract.js";
 import { observationDigest } from "./observations.js";
 import { memoryTerms } from "./relevance.js";

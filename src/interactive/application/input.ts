@@ -25,6 +25,7 @@ import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recove
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import type { TurnOutcomeRecord } from "../../lib/turn-control/index.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
+import { resumeDispatchPlan } from "../../tools/dispatch-detach.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dockTop } from "../dock.js";
@@ -36,6 +37,7 @@ import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime, type InteractiveInputRuntimeDeps } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
+import { APPLICATION_DOUBLE_TAP_MS } from "../interrupt-window.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
@@ -962,6 +964,17 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
+	let workerStop: { at: number; stop: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+	const clearStop = (stopped = false): false => {
+		if (!workerStop) return false;
+		clearTimeout(workerStop.timer);
+		workerStop = null;
+		scope.workerStopArmed = false;
+		if (stopped) notify("info", "Workers stopped.", "escape-workers");
+		footer.refresh();
+		tui.requestRender();
+		return false;
+	};
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	const openTurnRecord = (): void => {
 		const end = deps.chat.lastTurnEnd?.();
@@ -1121,6 +1134,37 @@ export function createAppInput(scope: ApplicationScope) {
 		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
 		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
+		handleEscape: (pressed) => {
+			if (!pressed) return clearStop();
+			if (workerStop && Date.now() - workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
+				const { stop } = workerStop;
+				clearStop(true);
+				stop();
+				if (deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
+				return true;
+			}
+			const stop = deps.backgroundWork?.backgroundDispatch?.();
+			if (!stop) return false;
+			scope.workerStopArmed = `Workers still running ${GLYPH.sep} Esc again stops them`;
+			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
+			workerStop = { at: Date.now(), stop, timer };
+			footer.refresh();
+			tui.requestRender();
+			setTimeout(() => detachedBatchWake.poke(), 150).unref();
+			return true;
+		},
+		continueInterruptedPlan() {
+			const item = scope.resumablePlans?.shift();
+			if (!item || item.record.dispatch.sessionId !== (deps.session?.current()?.id ?? deps.chat.getSessionId()))
+				return false;
+			notify("info", `Continuing ${item.record.fleet} (${item.replayed.size} kept).`, "dispatch:resume");
+			footer.refresh();
+			tui.requestRender();
+			void resumeDispatchPlan(deps.dispatch, item, { bus: deps.bus, onStarted: detachedBatchWake.poke })
+				.then(detachedBatchWake.poke)
+				.catch((e) => notify("error", `Continue failed: ${e instanceof Error ? e.message : String(e)}`, "dispatch:resume"));
+			return true;
+		},
 		editor,
 		editorSubmit,
 		requestRender: () => tui.requestRender(),

@@ -180,6 +180,8 @@ export interface InteractiveInputRuntimeDeps {
 	onLeaderStateChange?: (pending: boolean) => void;
 	/** Armed/disarmed transitions of the Ctrl+C double tap, for the same indicator row. */
 	onShutdownArmedChange?: (armed: boolean, detail?: import("./application-controller.js").ShutdownArmDetail) => void;
+	handleEscape?: (pressed: boolean) => boolean;
+	continueInterruptedPlan?: () => boolean;
 	dispatchBoard: {
 		selectedRow?(): { readonly runId: string } | null;
 		selectedHiddenTab?(): { readonly tab: { readonly id: string }; readonly armed: boolean } | null;
@@ -846,6 +848,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				quickHelp.open();
 				return true;
 			}
+			if (matchesKey(data, "enter") && !isKeyRepeat(data) && !deps.isStreaming() && deps.continueInterruptedPlan?.())
+				return true;
 			// The arrows reach the chrome by where it sits: Agents below the composer, Tasks to the right. Only a first
 			// press counts, so Down held while walking history back to an empty draft stops there instead of opening Agents.
 			const panel = matchesKey(data, "down") ? "agents" : matchesKey(data, "right") ? "tasks" : undefined;
@@ -952,6 +956,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		cancelActiveEditorBash: deps.cancelActiveEditorBash,
 		isStreaming: deps.isStreaming,
 		cancelActiveRun: deps.cancelActiveRun,
+		...(deps.handleEscape ? { handleEscape: deps.handleEscape } : {}),
 		getEditorText: () => deps.editor.getText(),
 		clearDraft,
 		requestRender: deps.requestRender,

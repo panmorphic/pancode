@@ -294,22 +294,14 @@ export function settleCallFactForVerdict(
 	if (producer === undefined) return undefined;
 	const token = verdict === null ? undefined : callFactStarts.get(verdict);
 	if (token) args = token.args;
-	if (verdict !== null) {
-		const delegated =
-			delegatedCallFactOf(verdict) ?? (verdict.kind === "ok" ? delegatedCallFactOf(verdict.result) : undefined);
-		if (delegated !== undefined) return delegated;
-	}
-	if (verdict === null) {
-		return producer.settle(undefined, {
-			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
-			tool,
-			args,
-			verdictOutcome: "error",
-		});
-	}
-	if (verdict.kind !== "ok") {
+	const delegated =
+		verdict === null
+			? undefined
+			: (delegatedCallFactOf(verdict) ?? (verdict.kind === "ok" ? delegatedCallFactOf(verdict.result) : undefined));
+	if (delegated !== undefined) return delegated;
+	if (verdict === null || verdict.kind !== "ok") {
 		const blocked =
-			verdict.kind === "blocked"
+			verdict?.kind === "blocked"
 				? verdict.deniedPark === true
 					? ("denied-park" as const)
 					: verdict.redundantRepeat === true
@@ -320,8 +312,8 @@ export function settleCallFactForVerdict(
 			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
 			tool,
 			args,
-			verdictOutcome: "blocked",
-			blocked,
+			verdictOutcome: verdict === null ? "error" : "blocked",
+			...(verdict === null ? {} : { blocked }),
 		});
 	}
 	const { result } = verdict;

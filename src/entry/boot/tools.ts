@@ -262,6 +262,7 @@ export function registerBootTools(input: BootToolsInput) {
 		untilStoppedDefault: () => getCurrentSettings().chat.loopsUntilStopped,
 		createSession: createRoutedSession,
 		mcpEvents: () => toolBootstrap.mcpCapabilities ?? null,
+		dispatch,
 		notice: (text) => {
 			(cells.deferredWatchdogNoticeSink ?? ((msg: string) => bootStderr(`${msg}\n`)))(text);
 		},

@@ -77,6 +77,7 @@ interface JobRuntimeDeps {
 	): { kind: "allow" } | { kind: "needs_judge"; reason: string } | { kind: "deny"; reason: string };
 	/** True only while running a registry invocation that the safety judge allowed. */
 	isRegistryJudged?(): boolean;
+	resumeInterruptedPlans?(context: JobExecutionContext, constraints?: TurnConstraints): Promise<string>;
 	notice(text: string): void;
 }
 
@@ -259,10 +260,12 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 				? { outcome: "deferred", summary: admission.reason }
 				: { outcome: "failed", summary: admission.reason, errorClass: "permission" };
 		const constraints = jobTurnConstraints(context.job.spec.constraints, deps.constraints());
+		const recovery = await deps.resumeInterruptedPlans?.(context, constraints);
+		if (context.signal.aborted) return { outcome: "deferred", summary: "Cancelled while resuming interrupted plans." };
 		const result = await chat.submitMachineTurn({
 			jobId: context.job.id,
 			executionId: context.executionId,
-			text: prompt,
+			text: prompt + (recovery ?? ""),
 			origin: `job ${context.job.id} ${context.executionId}`,
 			// Only an operator-created loop's stored task is the operator's text; an agent-created job or any delivery is not.
 			...(phase === "run" && context.job.spec.originTurnId === null ? { operatorAuthored: true } : {}),

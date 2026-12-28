@@ -55,7 +55,6 @@ export interface UserTasksStore {
 	unblock(id: string): UserTask;
 	done(id: string): UserTask;
 	drop(id: string): UserTask;
-	recordPicked(id: string, sessionId: string, boardTaskId: string): UserTask;
 	/**
 	 * Stage reconciliation and all batch transitions against one fresh locked
 	 * inbox in memory before committing the board or saving `.pancode/user-tasks.json`.
@@ -280,9 +279,14 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 	type StatusPatch = {
 		handedSessionId?: string;
 		clearHandedSessionId?: true;
-		boardTaskId?: string;
 		clearBoardTaskId?: true;
 		blockedReason?: string;
+	};
+
+	const find = (file: UserTasksFile, id: string, role = "operator task"): number => {
+		const index = file.tasks.findIndex((task) => task.id === id);
+		if (index < 0) throw new UserTasksStoreError("not_found", `${role} ${id} was not found`);
+		return index;
 	};
 
 	const mutate = (
@@ -290,28 +294,22 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		allowed: ReadonlyArray<UserTaskStatus>,
 		status: UserTaskStatus,
 		patch?: StatusPatch,
-		ownerSessionId?: string,
 	): UserTask =>
 		locked(() => {
 			const file = load();
-			const index = file.tasks.findIndex((task) => task.id === id);
-			const current = file.tasks[index];
-			if (!current) throw new UserTasksStoreError("not_found", `operator task ${id} was not found`);
+			const index = find(file, id);
+			const current = file.tasks[index] as UserTask;
 			if (!allowed.includes(current.status)) {
 				throw new UserTasksStoreError(
 					"invalid_state",
 					`operator task ${id} is ${current.status}; it cannot move to ${status}`,
 				);
 			}
-			// Checked on the freshly loaded file, so a re-hand that lands between the
-			// caller's own read and this write still wins over the stale session.
-			if (ownerSessionId !== undefined) refuseAddressedElsewhere(current, ownerSessionId);
 			const updated: UserTask = {
 				...current,
 				status,
 				updatedAt: now(),
 				...(patch?.handedSessionId !== undefined ? { handedSessionId: patch.handedSessionId } : {}),
-				...(patch?.boardTaskId !== undefined ? { boardTaskId: patch.boardTaskId } : {}),
 				...(patch?.blockedReason !== undefined ? { blockedReason: patch.blockedReason } : {}),
 			};
 			if (patch?.clearHandedSessionId) delete updated.handedSessionId;
@@ -321,101 +319,6 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			save(file);
 			return copyTask(updated);
 		}, notFound(id));
-
-	const find = (file: UserTasksFile, id: string, role = "operator task"): number => {
-		const index = file.tasks.findIndex((task) => task.id === id);
-		if (index < 0) throw new UserTasksStoreError("not_found", `${role} ${id} was not found`);
-		return index;
-	};
-
-	function unblockUnlocked(id: string): UserTask {
-		const file = load();
-		const index = find(file, id);
-		const current = file.tasks[index] as UserTask;
-		if (current.status !== "blocked") {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status}; only blocked tasks can be unblocked`,
-			);
-		}
-		const status: UserTaskStatus =
-			current.handedSessionId !== undefined && current.boardTaskId !== undefined
-				? "picked"
-				: current.handedSessionId !== undefined
-					? "handed"
-					: "open";
-		const updated: UserTask = { ...current, status, updatedAt: now() };
-		delete updated.blockedReason;
-		file.tasks[index] = updated;
-		save(file);
-		return copyTask(updated);
-	}
-
-	function addUnlocked(
-		normalizedTitle: string,
-		normalizedNote: string | undefined,
-		normalizedAcceptance: UserTaskAcceptance | undefined,
-	): UserTask {
-		const file = load();
-		const timestamp = now();
-		const task: UserTask = {
-			id: `u${file.nextId}`,
-			title: normalizedTitle,
-			...(normalizedNote ? { note: normalizedNote } : {}),
-			...(normalizedAcceptance ? { acceptance: normalizedAcceptance } : {}),
-			status: "open",
-			createdAt: timestamp,
-			updatedAt: timestamp,
-		};
-		file.nextId += 1;
-		file.tasks.push(task);
-		save(file);
-		return copyTask(task);
-	}
-
-	function editUnlocked(id: string, patch: UserTaskEdit): UserTask {
-		const file = load();
-		const index = find(file, id);
-		const current = file.tasks[index] as UserTask;
-		if (!OPEN_STATUSES.includes(current.status)) {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status}; only open, handed, picked or blocked tasks can be edited`,
-			);
-		}
-		const updated = applyEdit(current, patch);
-		if (
-			updated.title === current.title &&
-			updated.note === current.note &&
-			JSON.stringify(updated.acceptance) === JSON.stringify(current.acceptance)
-		) {
-			throw new UserTasksStoreError("validation", `edit changes nothing on operator task ${id}`);
-		}
-		updated.updatedAt = now();
-		file.tasks[index] = updated;
-		save(file);
-		return copyTask(updated);
-	}
-
-	function reorderUnlocked(id: string, placement: UserTaskPlacement): ReadonlyArray<UserTask> {
-		const file = load();
-		const index = find(file, id);
-		const anchor = "before" in placement ? placement.before : "after" in placement ? placement.after : undefined;
-		if (anchor === id) throw new UserTasksStoreError("validation", `cannot move operator task ${id} relative to itself`);
-		if (anchor !== undefined) find(file, anchor, "anchor operator task");
-		const before = file.tasks.map((task) => task.id).join("\0");
-		const [moved] = file.tasks.splice(index, 1) as [UserTask];
-		const target =
-			anchor === undefined
-				? "position" in placement && placement.position === "top"
-					? 0
-					: file.tasks.length
-				: find(file, anchor, "anchor operator task") + ("after" in placement ? 1 : 0);
-		file.tasks.splice(target, 0, moved);
-		// Order is display only: no task's updatedAt moves, and a no-op placement writes nothing.
-		if (file.tasks.map((task) => task.id).join("\0") !== before) save(file);
-		return file.tasks.map(copyTask);
-	}
 
 	/**
 	 * Repair `file` in place from this session's board links; true when a task
@@ -480,7 +383,23 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			const normalizedTitle = title.trim();
 			if (normalizedTitle.length === 0) throw new UserTasksStoreError("validation", "operator task title cannot be empty");
 			const normalizedNote = note?.trim();
-			return locked(() => addUnlocked(normalizedTitle, normalizedNote, normalizedAcceptance), "creates");
+			return locked(() => {
+				const file = load();
+				const timestamp = now();
+				const task: UserTask = {
+					id: `u${file.nextId}`,
+					title: normalizedTitle,
+					...(normalizedNote ? { note: normalizedNote } : {}),
+					...(normalizedAcceptance ? { acceptance: normalizedAcceptance } : {}),
+					status: "open",
+					createdAt: timestamp,
+					updatedAt: timestamp,
+				};
+				file.nextId += 1;
+				file.tasks.push(task);
+				save(file);
+				return copyTask(task);
+			}, "creates");
 		},
 		hand(id: string, sessionId?: string): UserTask {
 			// A picked task can be handed on: the hand drops the old board link, and the session that picked it is then
@@ -491,10 +410,50 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			});
 		},
 		edit(id: string, patch: UserTaskEdit): UserTask {
-			return locked(() => editUnlocked(id, patch), notFound(id));
+			return locked(() => {
+				const file = load();
+				const index = find(file, id);
+				const current = file.tasks[index] as UserTask;
+				if (!OPEN_STATUSES.includes(current.status)) {
+					throw new UserTasksStoreError(
+						"invalid_state",
+						`operator task ${id} is ${current.status}; only open, handed, picked or blocked tasks can be edited`,
+					);
+				}
+				const updated = applyEdit(current, patch);
+				if (
+					updated.title === current.title &&
+					updated.note === current.note &&
+					JSON.stringify(updated.acceptance) === JSON.stringify(current.acceptance)
+				)
+					throw new UserTasksStoreError("validation", `edit changes nothing on operator task ${id}`);
+				updated.updatedAt = now();
+				file.tasks[index] = updated;
+				save(file);
+				return copyTask(updated);
+			}, notFound(id));
 		},
 		reorder(id: string, placement: UserTaskPlacement): ReadonlyArray<UserTask> {
-			return locked(() => reorderUnlocked(id, placement), notFound(id));
+			return locked(() => {
+				const file = load();
+				const index = find(file, id);
+				const anchor = "before" in placement ? placement.before : "after" in placement ? placement.after : undefined;
+				if (anchor === id)
+					throw new UserTasksStoreError("validation", `cannot move operator task ${id} relative to itself`);
+				if (anchor !== undefined) find(file, anchor, "anchor operator task");
+				const before = file.tasks.map((task) => task.id).join("\0");
+				const [moved] = file.tasks.splice(index, 1) as [UserTask];
+				const target =
+					anchor === undefined
+						? "position" in placement && placement.position === "top"
+							? 0
+							: file.tasks.length
+						: find(file, anchor, "anchor operator task") + ("after" in placement ? 1 : 0);
+				file.tasks.splice(target, 0, moved);
+				// Order is display only: no task's updatedAt moves, and a no-op placement writes nothing.
+				if (file.tasks.map((task) => task.id).join("\0") !== before) save(file);
+				return file.tasks.map(copyTask);
+			}, notFound(id));
 		},
 		block(id: string, reason: string): UserTask {
 			const normalized = reason.trim();
@@ -502,16 +461,34 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			return mutate(id, OPEN_STATUSES, "blocked", { blockedReason: normalized });
 		},
 		unblock(id: string): UserTask {
-			return locked(() => unblockUnlocked(id), notFound(id));
+			return locked(() => {
+				const file = load();
+				const index = find(file, id);
+				const current = file.tasks[index] as UserTask;
+				if (current.status !== "blocked") {
+					throw new UserTasksStoreError(
+						"invalid_state",
+						`operator task ${id} is ${current.status}; only blocked tasks can be unblocked`,
+					);
+				}
+				const status: UserTaskStatus =
+					current.handedSessionId !== undefined && current.boardTaskId !== undefined
+						? "picked"
+						: current.handedSessionId !== undefined
+							? "handed"
+							: "open";
+				const updated: UserTask = { ...current, status, updatedAt: now() };
+				delete updated.blockedReason;
+				file.tasks[index] = updated;
+				save(file);
+				return copyTask(updated);
+			}, notFound(id));
 		},
 		done(id: string): UserTask {
 			return mutate(id, OPEN_STATUSES, "done");
 		},
 		drop(id: string): UserTask {
 			return mutate(id, OPEN_STATUSES, "dropped");
-		},
-		recordPicked(id, sessionId, boardTaskId) {
-			return mutate(id, PICKABLE_STATUSES, "picked", { handedSessionId: sessionId, boardTaskId }, sessionId);
 		},
 		runBatch<R>(
 			links: ReadonlyArray<UserTaskBoardLink>,
@@ -570,48 +547,25 @@ function applyBatchTransitions(
 ):
 	| { ok: true; changed: boolean; alreadyDoneIds: string[] }
 	| { ok: false; failedTransitionIndex: number; error: UserTasksStoreError } {
+	const fail = (index: number, code: UserTasksStoreErrorCode, message: string, task?: UserTask) => ({
+		ok: false as const,
+		failedTransitionIndex: index,
+		error: new UserTasksStoreError(code, message, task ? { task } : undefined),
+	});
 	let changed = false;
 	const alreadyDoneIds = new Set<string>();
 	const completed = new Set<string>();
 	for (let index = 0; index < transitions.length; index += 1) {
 		const step = transitions[index] as UserTaskBatchTransition;
 		const taskIndex = file.tasks.findIndex((candidate) => candidate.id === step.id);
-		if (taskIndex < 0) {
-			return {
-				ok: false,
-				failedTransitionIndex: index,
-				error: new UserTasksStoreError("not_found", `operator task ${step.id} was not found`),
-			};
-		}
+		if (taskIndex < 0) return fail(index, "not_found", `operator task ${step.id} was not found`);
 		const current = file.tasks[taskIndex] as UserTask;
-		if (sessionId !== null && addressedElsewhere(current, sessionId)) {
-			return {
-				ok: false,
-				failedTransitionIndex: index,
-				error: new UserTasksStoreError("invalid_state", `operator task ${step.id} belongs to another session`, {
-					task: current,
-				}),
-			};
-		}
+		if (sessionId !== null && addressedElsewhere(current, sessionId))
+			return fail(index, "invalid_state", `operator task ${step.id} belongs to another session`, current);
 		if (step.kind === "pick") {
-			if (!sessionId) {
-				return {
-					ok: false,
-					failedTransitionIndex: index,
-					error: new UserTasksStoreError("invalid_state", "pick requires an active session", { task: current }),
-				};
-			}
-			if (current.status !== "open" && current.status !== "handed") {
-				return {
-					ok: false,
-					failedTransitionIndex: index,
-					error: new UserTasksStoreError(
-						"invalid_state",
-						`operator task ${step.id} is ${current.status}; it cannot be picked`,
-						{ task: current },
-					),
-				};
-			}
+			if (!sessionId) return fail(index, "invalid_state", "pick requires an active session", current);
+			if (current.status !== "open" && current.status !== "handed")
+				return fail(index, "invalid_state", `operator task ${step.id} is ${current.status}; it cannot be picked`, current);
 			file.tasks[taskIndex] = {
 				...current,
 				status: "picked",
@@ -621,28 +575,13 @@ function applyBatchTransitions(
 			};
 			changed = true;
 		} else if (step.kind === "done") {
-			if (current.status === "dropped") {
-				return {
-					ok: false,
-					failedTransitionIndex: index,
-					error: new UserTasksStoreError("invalid_state", `operator task ${step.id} is dropped; it cannot move to done`, {
-						task: current,
-					}),
-				};
-			}
+			if (current.status === "dropped")
+				return fail(index, "invalid_state", `operator task ${step.id} is dropped; it cannot move to done`, current);
 			if (current.status === "done" && !completed.has(step.id)) {
 				alreadyDoneIds.add(step.id);
 				continue;
 			}
-			if (!sessionId) {
-				return {
-					ok: false,
-					failedTransitionIndex: index,
-					error: new UserTasksStoreError("invalid_state", "durable completion requires an active session", {
-						task: current,
-					}),
-				};
-			}
+			if (!sessionId) return fail(index, "invalid_state", "durable completion requires an active session", current);
 			completed.add(step.id);
 			const evidence = step.evidence.trim();
 			const updated: UserTask = {
@@ -658,17 +597,13 @@ function applyBatchTransitions(
 			changed = true;
 		} else {
 			const normalizedReason = step.reason.trim();
-			if (current.status === "done" || current.status === "dropped") {
-				return {
-					ok: false,
-					failedTransitionIndex: index,
-					error: new UserTasksStoreError(
-						"invalid_state",
-						`operator task ${step.id} is ${current.status}; it cannot move to blocked`,
-						{ task: current },
-					),
-				};
-			}
+			if (current.status === "done" || current.status === "dropped")
+				return fail(
+					index,
+					"invalid_state",
+					`operator task ${step.id} is ${current.status}; it cannot move to blocked`,
+					current,
+				);
 			if (normalizedReason.length === 0 || !sessionId) continue;
 			file.tasks[taskIndex] = {
 				...current,
@@ -691,17 +626,6 @@ function addressedElsewhere(task: UserTask, sessionId: string): boolean {
 		task.handedSessionId !== undefined &&
 		task.handedSessionId !== sessionId
 	);
-}
-
-/** Refuse a change by `sessionId` to a task addressed to another session. */
-function refuseAddressedElsewhere(task: UserTask, sessionId: string, options?: { task: UserTask }): void {
-	if (addressedElsewhere(task, sessionId)) {
-		throw new UserTasksStoreError(
-			"invalid_state",
-			`operator task ${task.id} is ${task.status} for session ${task.handedSessionId}, not ${sessionId}`,
-			options,
-		);
-	}
 }
 
 function applyEdit(current: UserTask, patch: UserTaskEdit): UserTask {

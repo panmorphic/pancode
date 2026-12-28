@@ -247,7 +247,6 @@ export function assessDispatchFinishContract(
 	},
 ): DispatchFinishContractSnapshot | null {
 	if (input.assistantText.trim().length === 0) return null;
-	const { gitHelpers } = input;
 	const rigor = resolveRigor({ cwd: input.cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
 	const sessionEntries = entriesWithHostRemovals(
 		input.entries,
@@ -262,7 +261,6 @@ export function assessDispatchFinishContract(
 		...(taskTurnId !== undefined ? { windowStartTurnId: taskTurnId } : {}),
 		workspaceRoot: input.cwd,
 		rigor,
-		...(gitHelpers === undefined ? {} : { readGitHelpers: () => gitHelpers }),
 	});
 	// Host-applied deletions are mutations of the run even though `limitation`
 	// itself is a read-class tool that `mutatingReceipts` does not count.

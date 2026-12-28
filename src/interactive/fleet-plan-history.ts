@@ -5,6 +5,7 @@ import { renderPricingSum } from "../core/telemetry/render.js";
 import { yieldToInput } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { readFleetEventJournal } from "../domains/dispatch/fleet-event-journal.js";
+import { liveFleetRoot } from "../domains/dispatch/fleet-root-record.js";
 import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { FleetRunRecord, RunRegistry } from "../domains/dispatch/state.js";
@@ -87,7 +88,8 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 		const planned = plannedStepOf(entry);
 		if (planned === null) return [];
 		const result = results.get(planned.id);
-		const detail = result === undefined ? undefined : recordedDetail(result);
+		const broken = result === undefined && record.dispatch?.started[planned.id] !== undefined;
+		const detail = result === undefined ? (broken ? "broken off" : undefined) : recordedDetail(result);
 		// The route the step's run recorded, so an earlier plan reads the model each step called.
 		const run =
 			planned.kind === "agent" && typeof result?.terminalRunId === "string"
@@ -98,7 +100,7 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 				stepId: planned.id,
 				kind: planned.kind,
 				label: planned.label,
-				state: result === undefined ? "pending" : result.succeeded ? "passed" : "failed",
+				state: result === undefined ? (broken ? "failed" : "pending") : result.succeeded ? "passed" : "failed",
 				...(detail !== undefined ? { detail } : {}),
 				...(run !== null ? { route: { connectionId: run.connectionId, model: run.wireModelId } } : {}),
 			},
@@ -161,7 +163,7 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 		succeededStepCount,
 		...(loopIds.length > 0 ? { loops: { resolved: resolvedLoops, total: loopIds.length } } : {}),
 		costText: recordedCost(record, steps, readLedger),
-		...(!ended ? { failure: "no end recorded" } : {}),
+		...(!ended ? { failure: record.dispatch ? "interrupted" : "no end recorded" } : {}),
 		earlier: true,
 	};
 }
@@ -172,6 +174,7 @@ export function readDurableFleetPlans(cwd: string, worktreeRoot?: string): Fleet
 	const plans: FleetPlanRunView[] = [];
 	for (const record of listFleetRuns()) {
 		if (plans.length >= DURABLE_PLAN_LIMIT) break;
+		if (record.dispatch && liveFleetRoot(record.id)) continue;
 		// Old roots recorded no cwd, so nothing places them in this project.
 		if (record.cwd === undefined || !ownership.inProject(record.cwd)) continue;
 		try {

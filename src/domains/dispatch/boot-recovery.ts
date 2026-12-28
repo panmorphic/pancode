@@ -150,7 +150,7 @@ async function recoverTaskClaims(
 }
 
 /** The configured task worktree root, or the default when settings cannot be read. */
-function configuredWorktreeRoot(cwd: string): WorktreeRootSetting {
+export function configuredWorktreeRoot(cwd: string): WorktreeRootSetting {
 	try {
 		return effectiveSettings(undefined, cwd).fleet.worktrees.root;
 	} catch {

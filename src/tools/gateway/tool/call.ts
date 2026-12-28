@@ -99,7 +99,7 @@ async function invokeGatewayInner(
 	const settle = (verdict: Awaited<ReturnType<ToolRegistry["invoke"]>> | null): void => {
 		if (verdict?.kind === "not_visible") return;
 		const fact = settleCallFactForVerdict(inner.callFacts, name, args, verdict, inner);
-		if (verdict !== null && fact !== undefined) recordDelegatedCallFact(verdict, fact);
+		if (verdict !== null) recordDelegatedCallFact(verdict, fact);
 		const durationMs = Math.max(0, Math.round(performance.now() - started - parkedMs));
 		withToolTelemetryContext(inner, () =>
 			telemetryHub().emit("tool.settled", {
@@ -141,15 +141,16 @@ export async function runGatewayCall(
 	options: ToolInvokeOptions | undefined,
 	allowDirect = false,
 ): Promise<ToolResult> {
-	const refusedResult = (result: ToolResult, capName: string, capArgs?: Record<string, unknown>): ToolResult => {
-		const fact = options?.callFacts?.settlePreExecution(
-			options.toolCallId,
-			capName.length > 0 ? capName : ToolNames.Gateway,
-			capArgs,
-			"refused",
+	const refusedResult = (result: ToolResult, capName: string, capArgs?: Record<string, unknown>): ToolResult =>
+		recordDelegatedCallFact(
+			result,
+			options?.callFacts?.settlePreExecution(
+				options.toolCallId,
+				capName.length > 0 ? capName : ToolNames.Gateway,
+				capArgs,
+				"refused",
+			),
 		);
-		return fact !== undefined ? recordDelegatedCallFact(result, fact) : result;
-	};
 	const name = typeof args.capability === "string" ? args.capability.trim() : "";
 	if (name.length === 0) {
 		return refusedResult(
@@ -256,8 +257,6 @@ export async function runGatewayCall(
 	if (verdict.kind === "not_visible")
 		return refusedResult({ kind: "error", message: `gateway: ${verdict.reason}` }, spec.name, validated);
 	const innerFact = delegatedCallFactOf(verdict);
-	const withInnerFact = (result: ToolResult): ToolResult =>
-		innerFact !== undefined ? recordDelegatedCallFact(result, innerFact) : result;
 	const admission = allowDirect
 		? {
 				outcome: verdict.kind === "blocked" ? "blocked" : verdict.result.kind === "ok" ? "ok" : "error",
@@ -282,10 +281,13 @@ export async function runGatewayCall(
 		: undefined;
 	if (verdict.kind === "blocked") {
 		const result = nestedBlockedResult(verdict);
-		return withInnerFact({
-			...result,
-			details: { ...result.details, ...(admission ? { chainAdmission: admission } : {}) },
-		});
+		return recordDelegatedCallFact(
+			{
+				...result,
+				details: { ...result.details, ...(admission ? { chainAdmission: admission } : {}) },
+			},
+			innerFact,
+		);
 	}
 	// A successful call still answers the stale catalog the model read. A chain
 	// step keeps its result as later steps bind it; the chain says the line once.
@@ -314,5 +316,5 @@ export async function runGatewayCall(
 		recordedSizing?.strictFit && (isScopedResultBudgetSpec(spec) || recordedSizing.collectedShell !== undefined)
 			? recordedSizing
 			: undefined;
-	return withInnerFact(nestedExecutedResult(forwarded, verdict, childSizing));
+	return recordDelegatedCallFact(nestedExecutedResult(forwarded, verdict, childSizing), innerFact);
 }

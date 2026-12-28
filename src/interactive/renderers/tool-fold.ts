@@ -31,7 +31,7 @@ import {
 } from "./tool-call-model.js";
 import { boardCountFact, isTruncatedResult, ledgerTail, offloadPathOf, skillLoadFacts } from "./tool-facts.js";
 import { changeStat, resultDiffDoc } from "./tool-result-text.js";
-import { classMark, objectDisplay, resolveRow, rowObject } from "./tool-subline.js";
+import { classMark, objectDisplay, resolveRow, rowObject, stripLeadingFactSep } from "./tool-subline.js";
 
 /**
  * Whether rendered action rows include a nested body (arguments, output, a
@@ -59,6 +59,10 @@ export function isTaskFold(family: ToolFoldFamily): family is `tasks:${string}` 
 	return family.startsWith("tasks:");
 }
 
+function singleTaskOp(args: Record<string, unknown>): Record<string, unknown> | null {
+	return Array.isArray(args.ops) && args.ops.length === 1 && isRecord(args.ops[0]) ? args.ops[0] : null;
+}
+
 /**
  * The fold a settled call joins in Compact, by class. Observations and
  * searches fold together, knowledge lookups fold, changes fold; commands,
@@ -74,9 +78,7 @@ export function toolFoldFamily(wire: ToolExecutionFinished): ToolFoldFamily | nu
 	const row = resolveRow(call);
 	// Board housekeeping on one task: seven `dropped task tN` rows with their notes took 21 rows between two answers.
 	if (row.toolName === ToolNames.Tasks) {
-		const ops = Array.isArray(row.args.ops) ? row.args.ops : [];
-		const first =
-			ops.length === 1 && ops[0] !== null && typeof ops[0] === "object" ? (ops[0] as Record<string, unknown>) : null;
+		const first = singleTaskOp(row.args);
 		const op = first === null ? null : argText(first, "op");
 		return op !== null && first !== null && argText(first, "id") !== null ? `tasks:${op}` : null;
 	}
@@ -113,9 +115,7 @@ function renderTaskRun(calls: readonly ToolExecutionFinished[], width: number): 
 	const verb = (first.spec.verbsFor?.(first.args, null) ?? first.spec.verbs)[1];
 	const ids = rows
 		.flatMap((row) => {
-			const ops = Array.isArray(row.args.ops) ? row.args.ops : [];
-			const item =
-				ops.length === 1 && ops[0] !== null && typeof ops[0] === "object" ? (ops[0] as Record<string, unknown>) : null;
+			const item = singleTaskOp(row.args);
 			return item === null ? [] : (argText(item, "id") ?? []);
 		})
 		.join(", ");
@@ -158,15 +158,6 @@ function railRow(words: string, rail: string, width: number): string {
 	const right = releaseSpaces(rail);
 	const row = fitMetricRow(left, right, width) ?? packWithStatus(left, right, width);
 	return theme.base("toolSummary", row);
-}
-
-/** A call's ledger facts without the separator `ledgerTail` leads them with: the rail's gutter sets them apart. */
-function railFacts(facts: string): string {
-	const separator = ` ${GLYPH.sep} `;
-	const at = facts.indexOf(separator);
-	return at >= 0 && visibleWidth(facts.slice(0, at)) === 0
-		? `${facts.slice(0, at)}${facts.slice(at + separator.length)}`
-		: facts;
 }
 
 /** Narrow child-content threshold below which a whole path outranks optional ledger facts (76-col pane minus rail). */
@@ -235,7 +226,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const wordsFor = (object: string, scopeText: string): string =>
 		releaseSpaces(`${verbWords}${object.length > 0 ? ` ${object}` : ""}${scopeText}`);
 	const ok = green(STATUS_OK_GLYPH);
-	const facts = railFacts(ledgerTail(call, row, false).facts);
+	const facts = stripLeadingFactSep(ledgerTail(call, row, false).facts);
 	const fullRail = releaseSpaces(`${facts}${facts.length > 0 ? " " : ""}${ok}`);
 	const wholeObject = rowObject(row, call, undefined, Number.MAX_SAFE_INTEGER);
 	const wholeWords = wordsFor(wholeObject, fullScopeText);

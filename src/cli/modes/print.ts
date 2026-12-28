@@ -14,7 +14,12 @@ import { newRunId } from "../../domains/dispatch/state.js";
 import type { ToolCallStat } from "../../domains/dispatch/types.js";
 import { readToolRounds } from "../../domains/dispatch/types.js";
 import { standingDispatchRuns } from "../../domains/safety/observed-checks.js";
-import { createRunEffectsRecorder, notRunCheckIds, type RunEffectsRecorder } from "../../domains/safety/run-effects.js";
+import {
+	createRunEffectsRecorder,
+	notRunCheckIds,
+	type RunEffectsRecorder,
+	recordToolExecutionEffects,
+} from "../../domains/safety/run-effects.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { redactFinalUrlCredentials, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import {
@@ -52,7 +57,6 @@ import { createHeadlessJsonStream } from "./headless-json-stream.js";
 import { formatHeadlessObservedLine, observeHeadlessRun } from "./headless-observed.js";
 import {
 	printedAnswer,
-	recordRunEffect,
 	recordToolEnd,
 	resultFromEvent,
 	retryStatusLine,
@@ -96,17 +100,6 @@ function headlessRunEffects(options: HeadlessMainAgentOptions): RunEffectsRecord
 	});
 	options.onRunGitHelpers?.(process.cwd(), runEffects.gitHelpers);
 	return runEffects;
-}
-
-/** The dispatch runs whose checks stand at the end of the run, read with the run's own git helper answer. */
-function headlessDispatchRuns(
-	options: HeadlessMainAgentOptions,
-	entriesBefore: number,
-	runEffects: RunEffectsRecorder,
-): string[] {
-	if (options.readEntries === undefined) return [];
-	const entries = options.readEntries();
-	return standingDispatchRuns(entries, entriesBefore, process.cwd(), options.scratchRoots ?? [], runEffects.gitHelpers);
 }
 
 /** How every line this run writes to stderr starts. */
@@ -235,7 +228,9 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 				const usage = summary.total ?? calls ?? runUsageFromCalls(runStats.calls);
 				process.stderr.write(runTextSummaryLine(chat.getSessionId(), terminal.outcome, usage, summary.workers));
 			}
-			const dispatchRuns = headlessDispatchRuns(options, entriesBefore, runStats.runEffects);
+			const dispatchRuns = options.readEntries
+				? standingDispatchRuns(options.readEntries(), entriesBefore, process.cwd(), options.scratchRoots ?? [])
+				: [];
 			await recordHeadlessMainAgentRun({
 				runId,
 				chat,
@@ -372,7 +367,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		}
 		if (event.type === "notice" && unreportedUsage === null && isUnreportedUsageNotice(event.text))
 			unreportedUsage = event.text;
-		recordRunEffect(runStats.runEffects, event);
+		recordToolExecutionEffects(runStats.runEffects, event);
 		const asksBefore = runStats.decisions.permissionRequested;
 		recordToolEnd(runStats, event, options.declaredReadOnly);
 		// `--on-permission fail`: the first refused ask stops the turn once that call settles (SPEC 6.4).
@@ -564,7 +559,6 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 					writes: writtenPaths(runStats),
 					workspaceRoot: process.cwd(),
 					scratchRoots: options.scratchRoots ?? [],
-					gitHelpers: runStats.runEffects.gitHelpers,
 				})
 			: null;
 	const resolvedVerdict = resolveHeadlessTerminalVerdict({

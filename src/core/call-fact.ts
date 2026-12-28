@@ -14,7 +14,7 @@ import { isRecord } from "./type-guards.js";
 export const CALL_FACT_VERSION = 1 as const;
 
 export const CALL_FACT_DELIVERIES = ["ran", "running", "refused", "held", "withheld", "not_started"] as const;
-export type CallFactDelivery = (typeof CALL_FACT_DELIVERIES)[number];
+type CallFactDelivery = (typeof CALL_FACT_DELIVERIES)[number];
 
 export const CALL_FACT_OUTCOMES = ["passed", "failed", "timed_out", "stopped", "capped", "none"] as const;
 export type CallFactOutcome = (typeof CALL_FACT_OUTCOMES)[number];
@@ -31,8 +31,22 @@ export function callFactRowState(fact: CallFact | undefined) {
 
 export type CallFactRowState = NonNullable<ReturnType<typeof callFactRowState>>;
 
+/** A call that ran, passed, and (if a classifier check) settled or was observed-only. */
+export function callFactPassed(fact: CallFact | undefined): boolean {
+	return (
+		fact?.delivery === "ran" &&
+		fact.outcome === "passed" &&
+		(!fact.check || fact.check.settled || fact.check.observedOnly === true)
+	);
+}
+
+export function callFactFailed(fact: CallFact | undefined): boolean {
+	return (
+		fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped")
+	);
+}
+
 export const CALL_FACT_CHANGE_KINDS = ["none", "paths", "unknown"] as const;
-export type CallFactChangeKind = (typeof CALL_FACT_CHANGE_KINDS)[number];
 
 export type CallFactChanges =
 	| { readonly kind: "none" }
@@ -73,25 +87,17 @@ export interface CallFact {
 }
 
 /** Content-free citation carried by `tool.settled`: paths and command strings never enter the journal. */
-export interface CallFactCitation {
-	readonly v: typeof CALL_FACT_VERSION;
-	readonly delivery: CallFactDelivery;
-	readonly outcome: CallFactOutcome;
-	readonly of?: string;
-	readonly revision: number;
-	readonly changes: CallFactChangeKind;
+interface CallFactCitation extends Pick<CallFact, "v" | "delivery" | "outcome" | "of" | "revision"> {
+	readonly changes: CallFactChanges["kind"];
 	readonly changedCount?: number;
 	readonly checkSettled?: boolean;
 }
 
 /** Project a CallFact to its content-free `tool.settled` citation. */
 export function citeCallFact(fact: CallFact): CallFactCitation {
+	const paths = fact.changes.kind === "none" ? undefined : fact.changes.paths;
 	const changedCount =
-		fact.changes.kind === "paths"
-			? fact.changes.paths.length
-			: fact.changes.kind === "unknown" && fact.changes.paths !== undefined && fact.changes.paths.length > 0
-				? fact.changes.paths.length
-				: undefined;
+		paths !== undefined && (fact.changes.kind === "paths" || paths.length > 0) ? paths.length : undefined;
 	return {
 		v: fact.v,
 		delivery: fact.delivery,
@@ -117,32 +123,31 @@ function isOneOf<T extends string>(value: unknown, values: readonly T[]): value 
 }
 
 export function isCallFact(value: unknown): value is CallFact {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-	const rec = value as Record<string, unknown>;
-	if (rec.v !== CALL_FACT_VERSION) return false;
-	if (!isOneOf(rec.delivery, CALL_FACT_DELIVERIES)) return false;
-	if (!isOneOf(rec.outcome, CALL_FACT_OUTCOMES)) return false;
-	if (rec.of !== undefined && (typeof rec.of !== "string" || rec.of.length === 0)) return false;
-	if (typeof rec.revision !== "number" || !Number.isInteger(rec.revision) || rec.revision < 0) return false;
+	if (!isRecord(value)) return false;
+	if (value.v !== CALL_FACT_VERSION) return false;
+	if (!isOneOf(value.delivery, CALL_FACT_DELIVERIES)) return false;
+	if (!isOneOf(value.outcome, CALL_FACT_OUTCOMES)) return false;
+	if (value.of !== undefined && (typeof value.of !== "string" || value.of.length === 0)) return false;
+	if (typeof value.revision !== "number" || !Number.isInteger(value.revision) || value.revision < 0) return false;
 	if (
-		rec.revisionAfter !== undefined &&
-		(typeof rec.revisionAfter !== "number" ||
-			!Number.isSafeInteger(rec.revisionAfter) ||
-			rec.revisionAfter < rec.revision)
+		value.revisionAfter !== undefined &&
+		(typeof value.revisionAfter !== "number" ||
+			!Number.isSafeInteger(value.revisionAfter) ||
+			value.revisionAfter < value.revision)
 	)
 		return false;
-	if (typeof rec.changes !== "object" || rec.changes === null || Array.isArray(rec.changes)) return false;
-	const changes = rec.changes as Record<string, unknown>;
+	if (!isRecord(value.changes)) return false;
+	const { changes } = value;
 	if (!isOneOf(changes.kind, CALL_FACT_CHANGE_KINDS)) return false;
 	if (changes.kind === "none" && changes.paths !== undefined) return false;
 	if (changes.kind === "paths" && !isStringArray(changes.paths)) return false;
 	if (changes.kind === "unknown" && changes.paths !== undefined && !isStringArray(changes.paths)) return false;
-	if (rec.created !== undefined && !isStringArray(rec.created)) return false;
-	if (rec.workerWrites !== undefined && !isWorkerMap(rec.workerWrites)) return false;
-	if (rec.changedScripts !== undefined && !isStringArray(rec.changedScripts)) return false;
-	if (rec.check !== undefined) {
-		if (typeof rec.check !== "object" || rec.check === null || Array.isArray(rec.check)) return false;
-		const check = rec.check as Record<string, unknown>;
+	if (value.created !== undefined && !isStringArray(value.created)) return false;
+	if (value.workerWrites !== undefined && !isWorkerMap(value.workerWrites)) return false;
+	if (value.changedScripts !== undefined && !isStringArray(value.changedScripts)) return false;
+	if (value.check !== undefined) {
+		if (!isRecord(value.check)) return false;
+		const { check } = value;
 		if (
 			typeof check.identity !== "string" ||
 			typeof check.name !== "string" ||
@@ -155,7 +160,7 @@ export function isCallFact(value: unknown): value is CallFact {
 		)
 			return false;
 	}
-	if (rec.steps !== undefined && (!Array.isArray(rec.steps) || !rec.steps.every(isCallFact))) return false;
+	if (value.steps !== undefined && (!Array.isArray(value.steps) || !value.steps.every(isCallFact))) return false;
 	return true;
 }
 
@@ -226,22 +231,24 @@ const delegatedCallFacts = new WeakMap<object, CallFact>();
 const omittedImageRecords = new WeakMap<object, { readonly omitted: number; readonly total: number }>();
 const mixedMediaWithheldResults = new WeakSet<object>();
 
+const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+
 export function markPreExecutionSettlement<T extends object>(target: T, delivery: PreExecutionSettlement): T {
 	preExecutionSettlements.set(target, delivery);
 	return target;
 }
 
 export function preExecutionSettlementOf(target: unknown): PreExecutionSettlement | undefined {
-	return typeof target === "object" && target !== null ? preExecutionSettlements.get(target) : undefined;
+	return isObject(target) ? preExecutionSettlements.get(target) : undefined;
 }
 
-export function recordDelegatedCallFact<T extends object>(target: T, fact: CallFact): T {
-	delegatedCallFacts.set(target, fact);
+export function recordDelegatedCallFact<T extends object>(target: T, fact: CallFact | undefined): T {
+	if (fact !== undefined) delegatedCallFacts.set(target, fact);
 	return target;
 }
 
 export function delegatedCallFactOf(target: unknown): CallFact | undefined {
-	return typeof target === "object" && target !== null ? delegatedCallFacts.get(target) : undefined;
+	return isObject(target) ? delegatedCallFacts.get(target) : undefined;
 }
 
 export function recordOmittedImages<T extends object>(
@@ -253,7 +260,7 @@ export function recordOmittedImages<T extends object>(
 }
 
 export function omittedImagesOf(target: unknown): { readonly omitted: number; readonly total: number } | undefined {
-	return typeof target === "object" && target !== null ? omittedImageRecords.get(target) : undefined;
+	return isObject(target) ? omittedImageRecords.get(target) : undefined;
 }
 
 export function recordMixedMediaWithheld<T extends object>(target: T): T {
@@ -262,7 +269,7 @@ export function recordMixedMediaWithheld<T extends object>(target: T): T {
 }
 
 export function isMixedMediaWithheld(target: unknown): boolean {
-	return typeof target === "object" && target !== null && mixedMediaWithheldResults.has(target);
+	return isObject(target) && mixedMediaWithheldResults.has(target);
 }
 
 /** Erased shape of a settled host ToolResult read by the CallFact producer. */
@@ -273,17 +280,14 @@ export interface CallFactToolResultView {
 }
 
 /** Trusted running-shell handoff or poll record. */
-export interface RunningShellFactInput {
+interface RunningShellFactInput {
 	readonly id: string;
 	readonly command: string;
 	readonly cwd?: string;
 }
 
 /** Trusted completed-shell collection record. */
-export interface CollectedShellFactInput {
-	readonly id: string;
-	readonly command: string;
-	readonly cwd?: string;
+interface CollectedShellFactInput extends RunningShellFactInput {
 	readonly storedResult: CallFactToolResultView;
 }
 

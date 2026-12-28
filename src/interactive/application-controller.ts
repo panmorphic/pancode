@@ -151,6 +151,7 @@ export interface ApplicationControllerDeps {
 	hasStoppableCommand?: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
+	handleEscape?: (pressed: boolean) => boolean;
 	getEditorText: () => string;
 	/** Empty the composer; false when there was no draft. */
 	clearDraft: () => boolean;
@@ -362,6 +363,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	};
 
 	const handleCtrlC = (): void => {
+		deps.handleEscape?.(false);
 		// An open action menu is what this press closes; a running turn keeps running.
 		if (deps.leaderKeys.isPending()) {
 			deps.leaderKeys.reset();
@@ -480,6 +482,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		// Any other key means the operator went on working, so a later Ctrl+C
 		// must not quit on the strength of the earlier one.
 		disarmExit();
+		if (!isEscapeKey(data)) deps.handleEscape?.(false);
 		// A live microphone stops from any surface, including while Ctrl+G leader is armed; starting stays composer-only.
 		if (
 			deps.isDictationActive?.() === true &&
@@ -558,6 +561,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			return { consume: true };
 		}
 		if (isEscapeKey(data) && deps.cancelActiveEditorBash()) return { consume: true };
+		if (isEscapeKey(data) && deps.handleEscape?.(true)) return { consume: true };
 		if (isEscapeKey(data) && deps.isStreaming()) {
 			deps.cancelActiveRun();
 			return { consume: true };

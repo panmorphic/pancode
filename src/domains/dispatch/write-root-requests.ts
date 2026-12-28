@@ -52,20 +52,6 @@ interface WriteRootRequest {
 
 type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false; reason: string };
 
-function recordedToolName(payload: Record<string, unknown>): string | null {
-	for (const key of ["name", "toolName", "tool"] as const) {
-		const value = payload[key];
-		if (typeof value === "string" && value.length > 0) return value;
-	}
-	return null;
-}
-
-/**
- * Every succeeded `tasks` `op="limit"` entry in a run's tool-call feed, in call and op order. Only a `tasks` call whose
- * result was not an error counts, the same rule the finish contract applies to limitation receipts. Expands
- * `gateway(op="chain")` children, unwraps `gateway(op="call")` envelopes, and reads every `limit` op inside a multi-op
- * `tasks` call.
- */
 export function succeededLimitationArgs(
 	entries: ReadonlyArray<unknown>,
 	accept?: (args: Record<string, unknown>) => boolean,
@@ -78,13 +64,14 @@ export function succeededLimitationArgs(
 		const toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : null;
 		if (toolCallId === null) continue;
 		if (entry.role === "tool_call") {
-			const recorded = recordedToolName(payload);
-			if (recorded === null) continue;
+			const recorded = [payload.name, payload.toolName, payload.tool].find(
+				(value): value is string => typeof value === "string" && value.length > 0,
+			);
+			if (recorded === undefined) continue;
 			const call = effectiveToolCall(recorded, payload.args ?? payload.arguments ?? payload.input);
 			if (call.toolName !== ToolNames.Tasks) continue;
 			const limits = taskLimitOps(call.args);
-			if (limits.length === 0) continue;
-			calls.set(toolCallId, limits);
+			if (limits.length > 0) calls.set(toolCallId, limits);
 			continue;
 		}
 		if (entry.role !== "tool_result") continue;
@@ -99,16 +86,15 @@ export function succeededLimitationArgs(
 			payload.outcome === "error"
 		)
 			continue;
-		for (const item of settledTaskLimits(limits, payload.result)) {
+		for (const item of settledTaskLimits(limits, payload.result))
 			if (accept === undefined || accept(item)) succeeded.push(item);
-		}
 	}
 	return succeeded;
 }
 
 export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): WriteRootRequest | null {
-	const scopes: string[] = [];
-	const paths: string[] = [];
+	const scopes = new Set<string>();
+	const paths = new Set<string>();
 	let found = false;
 	for (const args of succeededLimitationArgs(
 		entries,
@@ -116,16 +102,12 @@ export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): Wr
 	)) {
 		found = true;
 		const scope = typeof args.scope === "string" ? args.scope.trim() : "";
-		if (scope.length > 0 && !scopes.includes(scope)) scopes.push(scope);
+		if (scope) scopes.add(scope);
 		if (Array.isArray(args.paths)) {
-			for (const path of args.paths) {
-				if (typeof path !== "string") continue;
-				const trimmed = path.trim();
-				if (trimmed.length > 0 && !paths.includes(trimmed)) paths.push(trimmed);
-			}
+			for (const p of args.paths) if (typeof p === "string" && p.trim()) paths.add(p.trim());
 		}
 	}
-	return found ? { scope: scopes.join("; ") || "unspecified", paths } : null;
+	return found ? { scope: [...scopes].join("; ") || "unspecified", paths: [...paths] } : null;
 }
 
 /**
@@ -145,14 +127,11 @@ export function recordedLimitationsFromEntries(
 	for (const args of succeededLimitationArgs(entries)) {
 		const scope = (typeof args.scope === "string" ? args.scope.trim() : "") || "unspecified";
 		const reason = (typeof args.reason === "string" ? args.reason.trim() : "") || "other";
-		if (removeSettlement !== undefined && removeSettlement !== null && reason === REMOVE_LIMITATION_REASON) continue;
+		if (removeSettlement != null && reason === REMOVE_LIMITATION_REASON) continue;
 		push(scope, reason);
 	}
-	if (removeSettlement !== undefined && removeSettlement !== null) {
-		for (const refusal of removeSettlement.refused) {
-			push(`remove refused for ${refusal.path}: ${refusal.reason}`, REMOVE_LIMITATION_REASON);
-		}
-	}
+	for (const refusal of removeSettlement?.refused ?? [])
+		push(`remove refused for ${refusal.path}: ${refusal.reason}`, REMOVE_LIMITATION_REASON);
 	return recorded;
 }
 
