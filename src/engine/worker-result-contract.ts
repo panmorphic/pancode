@@ -85,17 +85,15 @@ export function finalOnlyContractRepairs(
 	cwd: string,
 ): (text: string) => { repair: string } | { exhausted: string } | null {
 	let attempt = 0;
-	let citationAsked = false;
 	return (text) => {
 		const message = { role: "assistant", content: [{ type: "text", text }] } as unknown as AgentMessage;
-		const shape = terminalContractViolation(contract, message, cwd);
-		const open = !citationAsked && attempt < RESULT_CONTRACT_REPAIR_LIMIT;
-		const reason = shape ?? (open ? gateCitationViolation(contract, text) : null);
+		const reason =
+			terminalContractViolation(contract, message, cwd) ??
+			(attempt < RESULT_CONTRACT_REPAIR_LIMIT ? gateCitationViolation(contract, text) : null);
 		if (reason === null) return null;
 		if (attempt >= RESULT_CONTRACT_REPAIR_LIMIT)
 			return { exhausted: `result contract failed after ${attempt} bounded repair rounds: ${reason}` };
 		attempt += 1;
-		citationAsked ||= shape === null;
 		return { repair: resultContractRepairUserMessage({ contract, reason, attempt, anchors: [] }).content[0].text };
 	};
 }

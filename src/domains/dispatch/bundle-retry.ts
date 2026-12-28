@@ -177,6 +177,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		currentRetryReason: string | null = null,
 		unmetObligation?: Obligation,
 		providerWait?: NativeAttemptState["providerWait"],
+		reportedRepairRounds?: number,
 	): RetryScheduleResult {
 		if (rt.drain.draining) return { scheduled: false };
 		const rootRunId = run.lineage.rootRunId;
@@ -193,6 +194,10 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		if (!RETRYABLE_OUTCOMES.has(outcome)) {
 			retryBackoff.delete(controlRoot);
 			return { scheduled: false };
+		}
+		if ((reportedRepairRounds ?? 0) > 0 && (unmetObligation !== undefined || failureClass === "model-quality")) {
+			retryBackoff.delete(controlRoot);
+			return { scheduled: false, settlementDetail: "automatic retry suppressed: single return round already spent" };
 		}
 		// #231 gives each member its own configured retry budget, even when a
 		// sibling has already opened an assignment under the shared fleet root.
@@ -394,6 +399,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		contextOverflow = false,
 		unmetObligation?: Obligation,
 		providerWait?: NativeAttemptState["providerWait"],
+		reportedRepairRounds?: number,
 	): boolean {
 		const controlAttempt = rt.control.controlAttempts.get(run.runId);
 		if (controlAttempt !== undefined && run.lineage.depth > 0) controlAttempt.receipt = receipt;
@@ -420,6 +426,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			retryReason,
 			unmetObligation,
 			providerWait,
+			reportedRepairRounds,
 		);
 		if (retry.scheduled) return true;
 		rt.runs.settleAssignmentDurably(

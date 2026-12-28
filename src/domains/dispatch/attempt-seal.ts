@@ -457,6 +457,7 @@ export async function sealAttemptReceipt(
 			contextOverflow,
 			settlement.evidence.obligationUnmet,
 			attempt.providerWait,
+			attempt.reportedRepairRounds,
 		);
 		attempt.assignmentCompleted = true;
 		settlement.afterAssignmentCompleted?.(continues, worktreeReceipt);
