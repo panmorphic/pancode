@@ -530,7 +530,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 					},
 				}
 			: {}),
-		budget: input.budget,
+		budget: (input.req.lineage?.attempt ?? 0) > 0 ? { ...input.budget, returnSpent: true } : input.budget,
 		limits,
 		middlewareSnapshot: input.middlewareSnapshot,
 		permit: input.permit,

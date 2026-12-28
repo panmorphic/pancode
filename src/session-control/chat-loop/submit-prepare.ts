@@ -424,7 +424,6 @@ export async function prepareSubmittedTurn(
 	// surface, fire turn_start, and assemble the submitted text.
 	const operatorPrompt = options.requestContinuation !== true && options.yoloContinuation !== true;
 	beginSubmit(state, operatorPrompt ? "prompt" : "continuation");
-	if (options.mailTasks?.length) state.activeMailTask = options.mailTasks[0] ?? null;
 	state.turnSharedWorkerNote = options.workerResult === true;
 	if (operatorPrompt) {
 		// Per operator prompt: a later submit of the same host run (an --output-schema repair) keeps the pool's fact.

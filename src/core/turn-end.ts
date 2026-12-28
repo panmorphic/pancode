@@ -65,19 +65,22 @@ export interface TurnEndReview {
 	readonly status: "passed" | "failed" | "timed_out" | "cancelled" | "blocked" | "unparsable" | "error";
 	readonly model?: string;
 	readonly sameModel?: boolean;
-	readonly reason?: string;
-	readonly findings?: readonly string[];
 }
-export type DoubtReviewer = (input: {
-	cwd: string;
-	request: string;
-	claim: string;
-	facts: readonly string[];
-	changedPaths: readonly string[];
-	author: { connection: string; model: string };
-	inheritedFlow?: unknown;
-	signal?: AbortSignal;
-}) => Promise<TurnEndReview>;
+export interface DoubtReviewer {
+	/** Ephemeral feedback for the next model request, never part of the verdict. */
+	readonly opinions?: ReadonlyMap<string, string>;
+	(input: {
+		runId?: string;
+		cwd: string;
+		request: string;
+		claim: string;
+		facts: readonly string[];
+		changedPaths: readonly string[];
+		author: { connection: string; model: string };
+		inheritedFlow?: unknown;
+		signal?: AbortSignal;
+	}): Promise<TurnEndReview>;
+}
 
 export interface TurnEnd {
 	/** Stable identifier on its branch, so a row written after settlement can refer to it later. */
@@ -91,7 +94,7 @@ export interface TurnEnd {
 	readonly doubts?: readonly string[];
 	readonly doubtReturned?: true;
 	readonly review?: TurnEndReview;
-	readonly mailTask?: string;
+	readonly mailTasks?: readonly string[];
 }
 
 export const TURN_END_LABELS = ["stopped", "asking", "waiting", "delivered", "answered"] as const;

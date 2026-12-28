@@ -42,7 +42,6 @@ export function sealCompletion(
 	missingOutputs: ReadonlyArray<string> = [],
 	checks?: TurnAuthoredCheckSummary,
 	review?: TurnEndReview | null,
-	includeReviewText = false,
 ): SealedCompletion {
 	const unique = [
 		...new Set<CompletionFact>([...facts, ...(missingOutputs.length > 0 ? ["missing_output" as const] : [])]),
@@ -56,10 +55,7 @@ export function sealCompletion(
 			else doubts.push(COMPLETION_FACT_NOTES[fact]);
 		}
 		if (checks.allPassingSelfWritten && review?.status !== "passed" && checks.doubt) doubts.push(checks.doubt);
-		if (review?.status === "failed") {
-			const why = includeReviewText ? review.findings?.join("; ") || review.reason : "";
-			doubts.push(why ? `reviewer flagged: ${why}` : "reviewer flagged defects");
-		}
+		if (review?.status === "failed") doubts.push("reviewer flagged defects");
 	}
 	const base = { facts: unique, ...(doubts.length ? { doubts } : {}) };
 	if (declaration === null)
@@ -67,7 +63,10 @@ export function sealCompletion(
 	return {
 		declared: true,
 		claimed: declaration.state,
-		assessed: declaration.state === "done" && factsRaiseDoubt(unique) ? "partly_done" : declaration.state,
+		assessed:
+			declaration.state === "done" && (factsRaiseDoubt(unique) || (review && review.status !== "passed"))
+				? "partly_done"
+				: declaration.state,
 		limitations: declaration.limitations,
 		unverified: [...declaration.unverified, ...missing.filter((line) => !declaration.unverified.includes(line))],
 		...(declaration.remaining !== undefined ? { remaining: declaration.remaining } : {}),

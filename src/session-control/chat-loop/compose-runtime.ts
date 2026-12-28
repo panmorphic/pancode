@@ -64,7 +64,6 @@ export function createChatLoopTurnRuntime(
 		scheduling: deps.scheduling,
 		headless: deps.headless,
 		missingOutputs,
-		readSessionEntries: () => deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [],
 		reviewSelfWrittenChecks: deps.reviewSelfWrittenChecks,
 		createAgent,
 		noteMainRequest: (runtime, request, stream) => {

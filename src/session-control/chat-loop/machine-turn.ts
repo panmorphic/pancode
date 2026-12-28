@@ -131,7 +131,6 @@ export function createChatLoopMachineTurn(
 				...(request.titleText === undefined ? {} : { titleText: request.titleText }),
 				...(request.display === undefined ? {} : { display: request.display }),
 				...(request.announcedWork === undefined ? {} : { announcedWork: request.announcedWork }),
-				...(request.mailTasks?.length ? { mailTasks: request.mailTasks } : {}),
 				isAdmissionCurrent: current,
 				machineTurn: {
 					preparationToken: token,

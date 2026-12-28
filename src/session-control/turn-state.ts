@@ -438,8 +438,8 @@ export interface ChatTurnState {
 	finishRoundSpent: boolean;
 	/** Self-written-check review record for this prompt, persisted on TurnEnd. */
 	turnReview: TurnEndReview | null;
-	/** Host `assigner\ntaskId` key of the mailed task this turn carries, if any. */
-	activeMailTask: string | null;
+	/** Host `assigner\ntaskId` keys carried by this turn. */
+	activeMailTasks: string[];
 	/**
 	 * An assistant reply segment settled in the current user turn (`replySegment !== null`): `finish.run` accepts a
 	 * declaration once this turn has replied, and `finishRoundDue` pins a declaration round only after it. Reset on
@@ -568,7 +568,7 @@ export type TurnRuntimeState = TurnStateView<
 	| "turnCalledWork"
 	| "finishRoundSpent"
 	| "turnReview"
-	| "activeMailTask"
+	| "activeMailTasks"
 	| "turnReplied"
 >;
 
@@ -610,6 +610,7 @@ export type TurnPersistenceState = TurnStateView<
 	| "activeUserTurnId"
 	| "currentTurnOrigin"
 	| "finishRoundSpent"
+	| "turnReview"
 	| "turnCalledWork"
 	| "turnReplied"
 	| "interruptedAssistantMessage"
@@ -666,7 +667,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "currentTurnOrigin"
 	| "finishRoundSpent"
 	| "turnReview"
-	| "activeMailTask"
+	| "activeMailTasks"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
 	| "lastMainRequest"
@@ -762,7 +763,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "currentTurnOrigin"
 	| "finishRoundSpent"
 	| "turnReview"
-	| "activeMailTask"
+	| "activeMailTasks"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
 	| "lastHistoricalImageNoticeKey"
@@ -902,7 +903,7 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "finishRoundSpent"
 	| "turnCompletion"
 	| "turnReview"
-	| "activeMailTask"
+	| "activeMailTasks"
 	| "turnSealedCompletion"
 >;
 
@@ -977,7 +978,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		turnCalledWork: false,
 		finishRoundSpent: false,
 		turnReview: null,
-		activeMailTask: null,
+		activeMailTasks: [],
 		turnReplied: false,
 		currentPendingSkillPolicy: undefined,
 		currentTurnConstraints: undefined,
@@ -1062,7 +1063,7 @@ export function beginSubmit(
 		| "turnCompletion"
 		| "turnReplied"
 		| "turnReview"
-		| "activeMailTask"
+		| "activeMailTasks"
 		| "turnSealedCompletion"
 	>,
 	kind: "prompt" | "continuation",
@@ -1074,7 +1075,7 @@ export function beginSubmit(
 	state.turnCalledWork = false;
 	state.finishRoundSpent = false;
 	state.turnReview = null;
-	state.activeMailTask = null;
+	state.activeMailTasks = [];
 	state.turnReplied = false;
 }
 

@@ -195,7 +195,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			retryBackoff.delete(controlRoot);
 			return { scheduled: false };
 		}
-		if ((reportedRepairRounds ?? 0) > 0 && (unmetObligation !== undefined || failureClass === "model-quality")) {
+		if ((reportedRepairRounds ?? 0) > 0) {
 			retryBackoff.delete(controlRoot);
 			return { scheduled: false, settlementDetail: "automatic retry suppressed: single return round already spent" };
 		}
@@ -206,7 +206,9 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			rt.control.controlAttempts.get(controlRoot)?.maxRetries ??
 			assignmentPolicyFor(run.req).maxRetries;
 		const maxRetries =
-			unmetObligation !== undefined ? Math.min(configuredRetries, OBLIGATION_RETRY_LIMIT) : configuredRetries;
+			unmetObligation !== undefined || failureClass === "model-quality"
+				? Math.min(configuredRetries, OBLIGATION_RETRY_LIMIT)
+				: configuredRetries;
 		const baseDecision = decideRetry(failureClass, memberRetryAttempt(run), maxRetries);
 		let plannedRoutes: PlannedRetryRoute[] = [];
 		/** An obligation retry may move past a refused route to the next other model. */

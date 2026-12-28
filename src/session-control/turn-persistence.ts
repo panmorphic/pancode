@@ -387,6 +387,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (state.currentTurnOrigin.origin === "operator") {
 				state.finishRoundSpent = false;
 				state.turnCalledWork = false;
+				state.turnReview = null;
 			}
 			state.turnReplied = false;
 			state.turnCompletion = null;

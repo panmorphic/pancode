@@ -13,10 +13,10 @@ import { turnAuthoredChecks } from "../../core/call-fact.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { EXPLORATION_TOOL_NAMES } from "../../core/read-only-calls.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { COMPLETION_FACT_NOTES, formatDoubtReturnMessage, summarizeTurnCalls } from "../../core/turn-end.js";
+import { formatDoubtReturnMessage, summarizeTurnCalls } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 import { validateStructuredHelperResult } from "../../domains/agents/result-contract.js";
-import { nonBooleanBaselineReason } from "../../domains/agents/result-contract-builder-report.js";
+import { builderReportFinish, nonBooleanBaselineReason } from "../../domains/agents/result-contract-builder-report.js";
 import { nodeResultContractFilesystem } from "../../domains/agents/result-contract-filesystem.js";
 import { gateCitationViolation } from "../../domains/agents/result-contract-gate.js";
 import {
@@ -31,6 +31,7 @@ import {
 	unobservedExplorerReportReason,
 } from "../../domains/agents/result-contract-scout.js";
 import type { resolveAgentTools } from "../../tools/agent-tools.js";
+import { sealCompletion } from "../../tools/finish.js";
 import type { EngineAgentOptions } from "../agent.js";
 import { callRepeatsAsRead } from "../loop-guard.js";
 import {
@@ -70,20 +71,15 @@ export function createWorkerResult(scope: WorkerRunScope) {
 	const permittedToolsLabel = activeWorkerTools.length > 0 ? activeWorkerTools.join(", ") : "none";
 	let lockedSynthesisReprompts = 0;
 	let handoffFromOpenWork = false;
-	let doubtReturnPending = false;
 	const canReturn = (): boolean =>
-		scope.resultContractRepairsStarted < RESULT_CONTRACT_REPAIR_LIMIT &&
-		scope.resultContractRepairsQueued < RESULT_CONTRACT_REPAIR_LIMIT;
-	const builderDoubtFor = (completion: unknown, workOpen: boolean): string | null => {
-		if (!mutationResult || !workOpen || !canReturn() || scope.toolExecutionsStarted === 0) return null;
+		!input.budget.returnSpent && scope.resultContractRepairsQueued < RESULT_CONTRACT_REPAIR_LIMIT;
+	const builderDoubtFor = (completion: unknown): string | null => {
+		if (!canReturn() || scope.toolExecutionsStarted === 0) return null;
 		if (!isRecord(completion) || completion.state !== "done") return null;
 		const { facts } = summarizeTurnCalls(scope.settledFacts);
 		const checks = turnAuthoredChecks(scope.settledFacts, contractCwd);
-		const doubts = facts
-			.filter((f) => f !== "no_checks_declared" && !(f === "unvalidated_mutation" && checks.allPassingSelfWritten))
-			.map((f) => COMPLETION_FACT_NOTES[f]);
-		if (checks.allPassingSelfWritten && checks.doubt) doubts.push(checks.doubt);
-		return doubts.length > 0 ? formatDoubtReturnMessage(doubts) : null;
+		const { doubts } = sealCompletion(null, facts, [], checks);
+		return doubts ? formatDoubtReturnMessage(doubts) : null;
 	};
 	const readToolsAdmitted = activeWorkerTools.filter((tool) => EXPLORATION_TOOL_NAMES.has(tool));
 	/**
@@ -108,7 +104,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 
 	// A tool route hands execute a schema-coerced copy; the arguments the model sent, by call id, keep a baseline honest.
 	const submittedHelperArguments = new Map<string, unknown>();
-	const acceptHelperResult = (data: unknown, submitted: unknown = data, workOpen = false): string | null => {
+	const acceptHelperResult = (data: unknown, submitted: unknown = data): string | null => {
 		if (!input.resultContract) return "missing helper result contract";
 		const coerced = mutationResult ? nonBooleanBaselineReason(submitted) : null;
 		if (coerced !== null) return coerced;
@@ -124,11 +120,8 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (checked.structured === null) return checked.validation.reason ?? "invalid helper result";
 		const unobserved = unobservedReportReason();
 		if (unobserved !== null) return unobserved;
-		const doubt = builderDoubtFor(isRecord(checked.structured) ? checked.structured.completion : null, workOpen);
-		if (doubt !== null) {
-			doubtReturnPending = true;
-			return doubt;
-		}
+		const doubt = mutationResult ? builderDoubtFor(checked.structured.data.completion) : null;
+		if (doubt !== null) return doubt;
 		scope.acceptedHelperResult = checked.structured;
 		emit({ type: "pancode_helper_result", payload: checked.structured });
 		return null;
@@ -173,7 +166,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 					phase.lockTools("result");
 					const submitted = submittedHelperArguments.has(id) ? submittedHelperArguments.get(id) : args;
 					submittedHelperArguments.delete(id);
-					scope.helperTurnFailure = acceptHelperResult(args, submitted, handoffFromOpenWork);
+					scope.helperTurnFailure = acceptHelperResult(args, submitted);
 					if (scope.helperTurnFailure !== null) {
 						return { content: [{ type: "text", text: scope.helperTurnFailure }], details: { kind: "error" }, isError: true };
 					}
@@ -258,9 +251,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 				if (block.type === "toolCall" && block.name === INTERNAL_HELPER_RESULT_TOOL)
 					reportRejectedHelperResult(block.arguments, reason);
 			}
-			const reopenWork = doubtReturnPending;
-			doubtReturnPending = false;
-			repairHelperResult(reason, { reopenWork });
+			repairHelperResult(reason);
 		}
 		return helperSchema !== null && (scope.acceptedHelperResult !== null || phase.sealedBy !== null)
 			? { action: "end" }
@@ -286,8 +277,10 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			phase.forceResult("result");
 			phase.lockTools("result");
 		}
-		if (scope.resultContractRepairsStarted >= RESULT_CONTRACT_REPAIR_LIMIT) {
-			phase.sealOver(`result contract failed after ${RESULT_CONTRACT_REPAIR_LIMIT} bounded repair rounds: ${reason}`);
+		if (input.budget.returnSpent || scope.resultContractRepairsStarted >= RESULT_CONTRACT_REPAIR_LIMIT) {
+			phase.sealOver(
+				`result contract failed after ${input.budget.returnSpent ? "dispatch retry" : "one bounded repair round"}: ${reason}`,
+			);
 			emit({
 				type: "pancode_run_outcome",
 				payload: { outcomeCode: "result_contract_exhausted", detail: phase.sealedBy ?? "" },
@@ -298,11 +291,8 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (scope.resultContractRepairsQueued > scope.resultContractRepairsStarted) return;
 		scope.resultContractRepairsQueued += 1;
 		// M-31: read-only evidence repair reopens read-class calls only; builder doubt / zero-tool reopens work tools.
-		if (readFirst) {
-			scope.evidenceRepairActive = true;
-			phase.releaseResult();
-			phase.unlockTools();
-		} else if (reopenWork) {
+		if (readFirst || reopenWork) {
+			if (readFirst) scope.evidenceRepairActive = true;
 			phase.releaseResult();
 			phase.unlockTools();
 		}
@@ -432,7 +422,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 				parsed = fallback?.ok ? { ok: true, value: fallback.value } : { ok: false };
 			}
 			const reason = parsed.ok
-				? acceptHelperResult(parsed.value, parsed.value, !phase.toolsLocked)
+				? acceptHelperResult(parsed.value)
 				: "The internal result must be a JSON object conforming to the declared contract.";
 			if (parsed.ok && reason !== null) reportRejectedHelperResult(parsed.value, reason);
 			if (reason !== null) repairHelperResult(reason, { steer: false });
@@ -466,12 +456,10 @@ export function createWorkerResult(scope: WorkerRunScope) {
 						runEffects.snapshot(),
 					) ??
 					(mutationResult ? null : unobservedReportReason()));
-			const parsedReply =
-				contractViolation === null && mutationResult && !phase.toolsLocked
-					? parseJsonObjectPayload(assistantMessageText(event.message) ?? "")
-					: null;
 			const builderDoubt =
-				parsedReply?.ok && isRecord(parsedReply.value) ? builderDoubtFor(parsedReply.value.completion, true) : null;
+				contractViolation === null && canReturn()
+					? builderDoubtFor(builderReportFinish(contract, assistantMessageText(event.message))?.completion)
+					: null;
 			const citationViolation =
 				contractViolation === null && builderDoubt === null && canReturn()
 					? gateCitationViolation(contract, assistantMessageText(event.message))
@@ -486,16 +474,12 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			} else if (violation === null && helperSchema !== null) {
 				const parsed = parseJsonObjectPayload(assistantMessageText(event.message) ?? "");
 				if (parsed.ok) {
-					const reason = acceptHelperResult(parsed.value, parsed.value, !phase.toolsLocked);
+					const reason = acceptHelperResult(parsed.value);
 					if (reason !== null) reportRejectedHelperResult(parsed.value, reason);
-					if (reason !== null && !repeatNoWork) {
-						const reopenWork = doubtReturnPending;
-						doubtReturnPending = false;
-						repairHelperResult(reason, { reopenWork, steer: false });
-					}
+					if (reason !== null) repairHelperResult(reason, { steer: false });
 				}
 			} else if (violation !== null) {
-				const reopenWork = zeroToolViolation !== null || builderDoubt !== null;
+				const reopenWork = !phase.toolsLocked && (zeroToolViolation !== null || builderDoubt !== null);
 				const readFirst = !reopenWork && evidenceRepairFor(violation, !phase.toolsLocked);
 				const constrained =
 					!reopenWork &&

@@ -287,7 +287,6 @@ export function startBootChat(input: BootChatInput) {
 	const {
 		acpInterviews,
 		acpMode,
-		cells,
 		admitModelFlow,
 		askUserBridge,
 		autonomyWindow,
@@ -347,6 +346,7 @@ export function startBootChat(input: BootChatInput) {
 		turnOutcomeCollector,
 		visionSidecar,
 	} = input;
+	const { cells } = input;
 	let backgroundLifecycle: ReturnType<typeof wireBackgroundShellLifecycle> | undefined;
 	// No boundary from here to `lease.adopt`. The chat loop starts a connection probe
 	// and a prewarm timer whose notices, like the lease diagnostics taken below,

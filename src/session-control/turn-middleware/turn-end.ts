@@ -41,7 +41,17 @@ export function turnCallFacts(
 			if (isRecord(row.payload) && isCallFact(row.payload.fact)) calls.push(row.payload.fact);
 		}
 	}
-	return { userTurnId, leaf, calls, seal: turnAuthoredChecks(calls, cwd), ...summarizeTurnCalls(calls) };
+	const row = branch[start];
+	const payload = row?.kind === "message" && isRecord(row.payload) ? row.payload : null;
+	const request = payload?.operatorText ?? payload?.text;
+	return {
+		userTurnId,
+		leaf,
+		calls,
+		request: typeof request === "string" ? request : "",
+		seal: turnAuthoredChecks(calls, cwd),
+		...summarizeTurnCalls(calls),
+	};
 }
 
 /** The turn_end hook: the host's seal of the ended turn, and the effects that carry the turn on or close it. */

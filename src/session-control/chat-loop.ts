@@ -330,8 +330,6 @@ export interface ChatSubmitOptions {
 	pendingSkillRequests?: ReadonlyArray<PendingSkillRequest>;
 	/** Internal middleware resubmit; does not reset the per-user-prompt stalled-turn nudge cap. */
 	requestContinuation?: boolean;
-	/** Host `assigner\ntaskId` keys of mailed tasks carried by this turn. */
-	mailTasks?: ReadonlyArray<string>;
 	/** A yolo continuation of a stopped turn; does not reset the count against its cap (#445). */
 	yoloContinuation?: boolean;
 	/** That continuation's place against `TURN_CONTINUATION_CAP`, for hooks that read the turn's origin. */

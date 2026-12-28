@@ -92,6 +92,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		submit: (text, options) => loop.late.submitTracked(text, options),
 		onEvent: (event) => {
 			if (event.type === "delivered") state.operatorSpokeAt = Date.now();
+			mail.onQueueEvent(event);
 			messagePath.queueEvent(event);
 		},
 	});
@@ -134,7 +135,11 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 	);
 	// Mail other sessions send this one: a fresh turn when idle, the follow-up or steering queue when busy. Only what
 	// this seam steers wakes a waiting tool as the operator's own steer does; its follow-ups never do.
-	const detachMail = createMailDelivery({
+	const mail = createMailDelivery({
+		carryTask(task, spent) {
+			if (!state.activeMailTasks.includes(task)) state.activeMailTasks.push(task);
+			state.finishRoundSpent ||= spent;
+		},
 		teamRoutes: deps.teamRoutes,
 		sessionId: () => deps.session?.current()?.id ?? null,
 		sessionCreatedAt: () => deps.session?.current()?.createdAt ?? null,
@@ -161,7 +166,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 	const detachPeerData = (): void => {
 		wakeQueue.dispose();
 		detachLedgerPeerData();
-		detachMail();
+		mail.dispose();
 	};
 	// A reminder an after_tool rule emits for this session's call rides the next tool-batch boundary (X6).
 	const detachBoundaryReminders = deps.toolRegistry?.onToolBoundaryReminders?.((reminders, input) => {

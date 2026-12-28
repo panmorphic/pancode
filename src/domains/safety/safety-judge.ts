@@ -365,6 +365,7 @@ export interface SafetyJudgeSeat {
 export type SafetyJudgeCompletion = (request: {
 	connectionId: string;
 	model: string | null;
+	prepare?: (connectionId: string, model: string) => Promise<string>;
 	thinkingLevel?: ThinkingLevel;
 	system: string;
 	user: string;
@@ -424,6 +425,7 @@ export type SafetyJudgeOperatorMessage =
  */
 export type SafetyJudgeScriptFlow = (input: {
 	paths: ReadonlyArray<string>;
+	inherited?: unknown;
 	connectionId: string;
 	model: string | null;
 }) => string | null;

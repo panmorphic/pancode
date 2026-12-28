@@ -159,8 +159,6 @@ export interface MailHost extends AgentCommsOps {
 	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
 	/** The turn or run that carried a task ended and the model never reported it. */
 	settled(task: string, outcome: "done" | "failed", note: string): void;
-	/** Release any explicit "done" status held during the turn that just settled. */
-	flushHeldDone?(outcome: "done" | "failed", note: string): void;
 	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
 	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
@@ -192,7 +190,7 @@ interface MailHostOptions {
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
 	turnAuthoredCheckLine?(): string | null;
-	holdTaskDone?(task: string): boolean;
+	holdTaskDone?(task: string, note?: string): void;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -1077,12 +1075,10 @@ interface HeldTaskManagerDeps {
 	getPost(): MailOpsPost | null;
 	interruptTask?: (task: string, notice: string) => Promise<string>;
 	turnAuthoredCheckLine?: () => string | null;
-	holdTaskDone?: (task: string) => boolean;
 }
 
 function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 	const { state, timers, isClosed, serial, record, flushWriter, deliver, getPost, interruptTask } = deps;
-	const heldDone = new Map<string, string | undefined>();
 
 	const move = async (
 		task: HeldTask,
@@ -1197,36 +1193,7 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 		}
 	};
 
-	const holdDone = (task: HeldTask, note?: string): boolean => {
-		const key = taskKey(task.assigner, task.taskId);
-		if (!deps.holdTaskDone?.(key)) return false;
-		heldDone.set(key, note);
-		return true;
-	};
-	const clearHeldDone = (task?: HeldTask): void => {
-		if (task) heldDone.delete(taskKey(task.assigner, task.taskId));
-		else heldDone.clear();
-	};
-	const settleHeld = async (task: string, outcome: "done" | "failed", note: string): Promise<void> => {
-		const heldNote = heldDone.get(task);
-		heldDone.delete(task);
-		const held = state.held.get(task);
-		if (held === undefined || (held.state !== "claimed" && held.state !== "ready")) return;
-		await move(held, outcome, outcome === "done" && heldNote ? `${heldNote}\n${note}` : note);
-		await openGates();
-	};
-	const flushHeld = async (outcome: "done" | "failed", note: string): Promise<void> => {
-		if (heldDone.size === 0) return;
-		for (const [task, heldNote] of [...heldDone]) {
-			heldDone.delete(task);
-			const held = state.held.get(task);
-			if (held === undefined || (held.state !== "claimed" && held.state !== "ready")) continue;
-			await move(held, outcome, outcome === "done" && heldNote ? `${heldNote}\n${note}` : note);
-		}
-		await openGates();
-	};
-
-	return { move, armDeadline, openGates, holdDone, clearHeldDone, settleHeld, flushHeld };
+	return { move, armDeadline, openGates };
 }
 
 function registerMailHostRelayHooks(deps: {
@@ -1502,7 +1469,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		getPost: () => postRef,
 	});
 
-	const { move, armDeadline, openGates, holdDone, clearHeldDone, settleHeld, flushHeld } = createHeldTaskManager({
+	const { move, armDeadline, openGates } = createHeldTaskManager({
 		state,
 		timers,
 		isClosed: () => closed,
@@ -1513,7 +1480,6 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		getPost: () => postRef,
 		...(options.interruptTask !== undefined ? { interruptTask: options.interruptTask } : {}),
 		...(options.turnAuthoredCheckLine !== undefined ? { turnAuthoredCheckLine: options.turnAuthoredCheckLine } : {}),
-		...(options.holdTaskDone !== undefined ? { holdTaskDone: options.holdTaskDone } : {}),
 	});
 
 	const after = async (envelope: Envelope, relayedKind?: "launch" | "peer"): Promise<void> => {
@@ -1613,8 +1579,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		writer,
 		resolveLaunches,
 		move,
-		holdDone,
-		clearHeldDone,
+		holdDone(task, note) {
+			if (!options.holdTaskDone) return false;
+			options.holdTaskDone(taskKey(task.assigner, task.taskId), note);
+			return true;
+		},
 		openGates,
 		forwardSettledDeps,
 		recordAccepted,
@@ -1665,10 +1634,12 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		},
 		inbox: () => options.takeWaiting?.() ?? [],
 		settled(task, outcome, note) {
-			void serial(() => settleHeld(task, outcome, note)).catch(() => undefined);
-		},
-		flushHeldDone(outcome, note) {
-			void serial(() => flushHeld(outcome, note)).catch(() => undefined);
+			void serial(async () => {
+				const held = state.held.get(task);
+				if (held === undefined || (held.state !== "claimed" && held.state !== "ready")) return;
+				await move(held, outcome, note);
+				await openGates();
+			}).catch(() => undefined);
 		},
 		childOf(token, timeoutMs, signal) {
 			for (const [child, claimed] of state.children) if (claimed === token) return Promise.resolve(child);
@@ -1729,7 +1700,6 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				closed = true;
 				for (const timer of timers.values()) clearTimeout(timer);
 				timers.clear();
-				clearHeldDone();
 				receipts.cancel();
 				cancelLaunchWaiters();
 				const shutdownReceipts = await collectShutdownReceipts({

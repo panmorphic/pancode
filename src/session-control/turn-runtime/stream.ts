@@ -20,6 +20,8 @@ import { telemetryCaptures } from "../../core/telemetry/producer.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { effectiveToolCall } from "../../core/tool-surface.js";
+import { isRecord } from "../../core/type-guards.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import { createSafetyPolicyEngine } from "../../domains/safety/policy-engine.js";
@@ -93,6 +95,34 @@ export function finalizeAttempt(
 	return synthesisLock || (choice.kind === "none" && request.options?.toolChoice === "auto")
 		? withLockedSynthesisDirective(request.context)
 		: request.context;
+}
+
+/** Only the priced, provider-bound copy receives opinions. The transcript, replay and receipts keep host facts. */
+export function withReviewOpinions(scope: AgentBuildScope, context: ControlledRequest["context"]) {
+	const opinions = scope.rt.deps.reviewSelfWrittenChecks?.opinions;
+	if (!opinions?.size) return context;
+	const messages = context.messages.slice();
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i];
+		if (!m || m.role === "assistant") break;
+		if (m.role === "user" && scope.reviewReturn && scope.reviewReturn === scope.rt.state.turnReview) {
+			const text = opinions.get(scope.reviewReturn.id);
+			if (text)
+				messages[i] = {
+					...m,
+					content: typeof m.content === "string" ? `${m.content}\n\n${text}` : [...m.content, { type: "text", text }],
+				};
+			break;
+		}
+		if (m.role !== "toolResult" || !isRecord(m.details) || !Array.isArray(m.details.terminalRunIds)) continue;
+		const name = effectiveToolCall(m.toolName, undefined, m.details).toolName;
+		if (name !== ToolNames.Dispatch && name !== ToolNames.Monitor) continue;
+		const notes = m.details.terminalRunIds.flatMap((id) =>
+			typeof id === "string" && opinions.has(id) ? [`${id}: ${opinions.get(id)}`] : [],
+		);
+		if (notes.length) messages[i] = { ...m, content: [...m.content, { type: "text", text: notes.join("\n") }] };
+	}
+	return { ...context, messages };
 }
 
 /** The send takes a few milliseconds and several turns of the event loop; no model answers sooner than this. */
@@ -298,7 +328,8 @@ export function createTranscriptStream(
 				// find this call; the seam's marks agree with the ones taken here because each keeps its first (#434).
 				// Only the provider-bound copy carries the pin; telemetry and the keepalive replay keep the request as built.
 				const pin = scope.pinnedInputTokens;
-				const providerContext = pin === null ? sent : anchorContextAtInputTokens(sent, pin);
+				const live = withReviewOpinions(scope, sent);
+				const providerContext = pin === null ? live : anchorContextAtInputTokens(live, pin);
 				const providerOptions = {
 					...requestOptions,
 					...(pin !== null ? { pancodeInputTokens: pin } : {}),
