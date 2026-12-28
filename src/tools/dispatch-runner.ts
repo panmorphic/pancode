@@ -28,6 +28,7 @@ import {
 import { competeErrorMessage, competeResult, runApplyWinner, runCompete } from "./dispatch-compete.js";
 import { runCouncil } from "./dispatch-council.js";
 import {
+	type BackgroundSwitch,
 	backgroundedDispatchResult,
 	createBackgroundSwitch,
 	DispatchBackgroundedError,
@@ -65,7 +66,7 @@ import {
 	type DispatchToolDeps,
 	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
-import type { ToolInvokeOptions } from "./registry/contract.js";
+import type { OperatorMailChannel, ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
 /**
@@ -350,25 +351,17 @@ async function runCompeteMode(input: {
 	autonomy: ReturnType<NonNullable<DispatchToolDeps["getAutonomy"]>>;
 	timeoutMs: number | undefined;
 	deadlineAt: number | undefined;
-	signal: AbortSignal | undefined;
+	options: ToolInvokeOptions | undefined;
 	gateTelemetry: TelemetryContext | undefined;
 	sessionId: string | null | undefined;
+	reservationOwnerId: string | undefined;
+	background: BackgroundSwitch;
+	operatorMail: OperatorMailChannel | undefined;
+	approvedExternal: ReadonlyArray<ApprovedExternalReadRoot>;
 	maxOutputBytes: number;
 	resultForm: DispatchResultForm;
 }): Promise<ToolResult> {
-	const {
-		deps,
-		requests,
-		review,
-		snapshot,
-		resolvedPlan,
-		autonomy,
-		timeoutMs,
-		deadlineAt,
-		signal,
-		gateTelemetry,
-		sessionId,
-	} = input;
+	const { deps, requests, review, snapshot, resolvedPlan, autonomy, options, sessionId } = input;
 	if (requests.length !== 1 || requests[0] === undefined) return { kind: "error", message: COMPETE_SINGLE_TASK_MESSAGE };
 	if (review !== undefined) return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
 	if (snapshot.compete === undefined)
@@ -385,21 +378,35 @@ async function runCompeteMode(input: {
 			resolvedTasks: resolvedPlan.tasks,
 		};
 	}
+	const call = {
+		deps,
+		base: requests[0],
+		compete,
+		autonomy,
+		timeoutMs: input.timeoutMs,
+		deadlineAt: input.deadlineAt,
+		signal: options?.signal,
+		gateTelemetry: input.gateTelemetry,
+		sessionId,
+		turnId: options?.turnId,
+		turnConstraints: options?.turnConstraints,
+		hostRun: options?.hostRun,
+		reservationOwnerId: input.reservationOwnerId,
+		background: input.background,
+		onUpdate: options?.onUpdate,
+		operatorMail: input.operatorMail,
+		envelope: snapshot.envelope,
+	};
 	try {
-		const outcome = await runCompete({
-			deps,
-			base: requests[0],
-			compete,
-			autonomy,
-			timeoutMs,
-			signal,
-			gateTelemetry,
-			sessionId,
-			envelope: snapshot.envelope,
-			deadlineAt,
-		});
-		return competeResult(deps, outcome, autonomy, input.maxOutputBytes, input.resultForm);
+		if (snapshot.detach)
+			return withApprovalHeaderLines(
+				await runCompete({ ...call, detach: true }),
+				dispatchApprovalLines([], input.approvedExternal),
+			);
+		return competeResult(deps, await runCompete(call), autonomy, input.maxOutputBytes, input.resultForm);
 	} catch (err) {
+		if (err instanceof DispatchBackgroundedError)
+			return await backgroundedDispatchResult(deps, err, "compete", sessionId ?? null);
 		return { kind: "error", message: dispatchErrorMessage(err) };
 	}
 }
@@ -604,11 +611,9 @@ export async function runDispatchTool(
 	const backgroundRefusal =
 		resolvedPlan?.topology === "fleet"
 			? "a dependency plan drives its stages from this turn"
-			: mode === "compete"
-				? "compete holds its judge gate in this turn"
-				: deps.dispatch.detached === undefined
-					? "detached batch records are unavailable in this context"
-					: null;
+			: deps.dispatch.detached === undefined
+				? "detached batch records are unavailable in this context"
+				: null;
 	// Phase D: a worker ask routed to the main agent needs a caller that can
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
@@ -627,12 +632,6 @@ export async function runDispatchTool(
 				}
 			: {}),
 	}));
-	// Refuse a detach the runner cannot honour before any outside-root approval is asked.
-	if (snapshot.detach && resolvedPlan?.topology !== "fleet") {
-		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline" && mode !== "council") {
-			return { kind: "error", message: `dispatch: detach does not support '${mode}' mode` };
-		}
-	}
 	const background = createBackgroundSwitch();
 	const { permitted, rejectedExternal, approvedExternal } = await approveExternalReadRoots(
 		requests,
@@ -734,9 +733,13 @@ export async function runDispatchTool(
 				autonomy,
 				timeoutMs: effectiveTimeoutMs,
 				deadlineAt,
-				signal: options?.signal,
+				options,
 				gateTelemetry,
 				sessionId,
+				reservationOwnerId,
+				background,
+				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,
+				approvedExternal,
 				maxOutputBytes,
 				resultForm,
 			});

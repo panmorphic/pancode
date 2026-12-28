@@ -531,7 +531,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		detach: Type.Optional(
 			Type.Boolean({
 				description:
-					"Return run ids immediately and collect with monitor before final synthesis. Parallel mode only; not with review or timeout_ms.",
+					"Return run ids immediately and collect with monitor before final synthesis. Not with envelope or dependency plans.",
 			}),
 		),
 		review: Type.Optional(

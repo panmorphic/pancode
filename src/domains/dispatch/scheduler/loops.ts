@@ -21,7 +21,9 @@ export async function replayPrefix(run: SchedulerRun): Promise<void> {
 		if (result === undefined) continue;
 		if (
 			!result.integrityValid ||
-			(!result.succeeded && step.loop?.role !== "check" && !(plan.topology === "council" && plan.onFailure === "continue"))
+			(!result.succeeded &&
+				step.loop?.role !== "check" &&
+				!((plan.topology === "council" || plan.topology === "compete") && plan.onFailure === "continue"))
 		) {
 			throw new Error(`execution plan: replayed step '${step.id}' is not a completed successful step`);
 		}
