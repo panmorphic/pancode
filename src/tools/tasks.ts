@@ -302,45 +302,37 @@ type LinkedBatchStep = {
 
 function formatInboxTransitionError(step: LinkedBatchStep, sessionId: string | null, error: unknown): ToolResult {
 	const { opIndex, transition } = step;
+	const fail = (reason: string) => opFailure(opIndex, transition.kind, reason);
 	const durable = error instanceof UserTasksStoreError ? error.task : undefined;
+	const handedElsewhere =
+		durable !== undefined &&
+		durable.handedSessionId !== undefined &&
+		sessionId !== null &&
+		durable.handedSessionId !== sessionId;
 	if (transition.kind === "pick") {
-		if (error instanceof UserTasksStoreError && error.code === "not_found") {
-			return opFailure(opIndex, "pick", `operator task ${transition.id} was not found`);
-		}
-		if (durable && durable.status !== "open" && durable.status !== "handed") {
-			return opFailure(opIndex, "pick", `operator task ${transition.id} is ${durable.status}; it cannot be picked`);
-		}
-		if (durable?.handedSessionId !== undefined && sessionId !== null && durable.handedSessionId !== sessionId) {
-			return opFailure(
-				opIndex,
-				"pick",
+		if (error instanceof UserTasksStoreError && error.code === "not_found")
+			return fail(`operator task ${transition.id} was not found`);
+		if (durable && durable.status !== "open" && durable.status !== "handed")
+			return fail(`operator task ${transition.id} is ${durable.status}; it cannot be picked`);
+		if (handedElsewhere)
+			return fail(
 				`operator task ${transition.id} is handed to session ${durable.handedSessionId}; only that session picks it`,
 			);
-		}
-		return opFailure(opIndex, "pick", `could not pick operator task ${transition.id}: ${errorText(error)}`);
+		return fail(`could not pick operator task ${transition.id}: ${errorText(error)}`);
 	}
-	if (durable?.status === "dropped") {
-		return opFailure(
-			opIndex,
-			transition.kind,
+	if (durable?.status === "dropped")
+		return fail(
 			`the operator dropped ${durable.id}; ${transition.boardTaskId} is unchanged. Drop it with op="drop" id="${transition.boardTaskId}" instead`,
 		);
-	}
-	if (transition.kind === "block" && durable?.status === "done") {
-		return opFailure(
-			opIndex,
-			"block",
+	if (transition.kind === "block" && durable?.status === "done")
+		return fail(
 			`operator task ${durable.id} is already done; ${transition.boardTaskId} is unchanged. Close it with op="done" or drop it with op="drop" instead of blocking it`,
 		);
-	}
-	if (durable && durable.handedSessionId !== undefined && sessionId !== null && durable.handedSessionId !== sessionId) {
-		return opFailure(
-			opIndex,
-			transition.kind,
+	if (handedElsewhere)
+		return fail(
 			`the operator reassigned ${durable.id} to session ${durable.handedSessionId}; ${transition.boardTaskId} is unchanged and ${durable.id} stays with that session. Drop it with op="drop" id="${transition.boardTaskId}" instead`,
 		);
-	}
-	return opFailure(opIndex, transition.kind, errorText(error));
+	return fail(errorText(error));
 }
 
 const THREAD_OP_KEYS: ReadonlySet<string> = new Set(["op", "note"]);
@@ -353,30 +345,26 @@ function threadDetails(op: "list" | "done", thread: Thread, state: string): Reco
 	return { scope: "thread", ops: [op], threadId: thread.id, revision: thread.revision, state };
 }
 
-function linksSummary(thread: Thread): string | null {
-	const { plan, local, forge } = thread.links ?? {};
-	const parts = [
-		...(plan ? [`plan root ${plan.rootId} in session ${plan.sessionId}`] : []),
-		...(local ? [`branch ${local.branch} -> ${local.targetRef}`] : []),
-		...(forge ? [`${forge.host}/${forge.owner}/${forge.repo} ${forge.kind} #${forge.number}`] : []),
-	];
-	return parts.length > 0 ? parts.join("; ") : null;
-}
-
 function evidenceReasons(evidence: Evidence | null): string {
 	return evidence && evidence.reasons.length > 0 ? evidence.reasons.join("; ") : "no recorded evidence";
 }
 
-function foldersSummary({ folders }: ThreadRead): string {
-	if (folders.length === 0) return "folders: none attached";
-	const described = folders.map(
-		({ path, problem }, index) =>
-			`${path} (${index === 0 ? "home" : "root"}${problem === null ? "" : `, refused: ${problem}`})`,
-	);
-	return `folders: ${described.join(", ")}`;
-}
-
-function configSummary(thread: Thread): string {
+function renderThreadText({ thread, members, row, evidence, member, folders }: ThreadRead): string {
+	const { plan, local, forge } = thread.links ?? {};
+	const links = [
+		...(plan ? [`plan root ${plan.rootId} in session ${plan.sessionId}`] : []),
+		...(local ? [`branch ${local.branch} -> ${local.targetRef}`] : []),
+		...(forge ? [`${forge.host}/${forge.owner}/${forge.repo} ${forge.kind} #${forge.number}`] : []),
+	];
+	const folderLine =
+		folders.length === 0
+			? "folders: none attached"
+			: `folders: ${folders
+					.map(
+						({ path, problem }, index) =>
+							`${path} (${index === 0 ? "home" : "root"}${problem === null ? "" : `, refused: ${problem}`})`,
+					)
+					.join(", ")}`;
 	const { routes, autonomy } = thread.config ?? {};
 	const set = [
 		...Object.entries(routes ?? {}).map(
@@ -384,22 +372,18 @@ function configSummary(thread: Thread): string {
 		),
 		...(autonomy !== undefined ? [`autonomy ${autonomy}`] : []),
 	];
-	return set.length === 0
-		? "config: none from this goal; settings come from project local, then user settings"
-		: `config: this goal sets ${set.join(", ")}; anything unset comes from project local, then user settings`;
-}
-
-function renderThreadText(read: ThreadRead): string {
-	const { thread, members, row, evidence, member } = read;
-	const links = linksSummary(thread);
-	const lines = [
+	const configLine =
+		set.length === 0
+			? "config: none from this goal; settings come from project local, then user settings"
+			: `config: this goal sets ${set.join(", ")}; anything unset comes from project local, then user settings`;
+	return [
 		`goal ${JSON.stringify(row.title)} revision ${thread.revision}`,
 		...(thread.goal ? [`stated goal: ${thread.goal}`] : []),
 		`disposition: ${thread.disposition}`,
 		`state: ${row.state}${row.reason ? ` (${row.reason})` : ""}`,
-		...(links ? [`links: ${links}`] : []),
-		foldersSummary(read),
-		configSummary(thread),
+		...(links.length > 0 ? [`links: ${links.join("; ")}`] : []),
+		folderLine,
+		configLine,
 		"members:",
 		...members.map(
 			(meta) =>
@@ -408,8 +392,7 @@ function renderThreadText(read: ThreadRead): string {
 		`progress: ${row.activeRuns} active runs, ${row.completedRuns} completed runs` +
 			(row.steps ? `, ${row.steps.done}/${row.steps.total} goal steps` : ""),
 		evidence ? `evidence: plan ${evidence.plan}, git ${evidence.git}; ${evidenceReasons(evidence)}` : "evidence: unknown",
-	];
-	return lines.join("\n");
+	].join("\n");
 }
 
 /** Only the operator's own pick of the settle option confirms; scripted, automatic or timed-out rounds never do. */
@@ -552,7 +535,7 @@ function prepareSingleOp(raw: unknown): unknown {
 	}
 	if (Array.isArray(prepared.tasks)) {
 		prepared.tasks = prepared.tasks.map((task: unknown) =>
-			task !== null && typeof task === "object" && "title" in task && typeof task.title === "string" ? task.title : task,
+			isRecord(task) && typeof task.title === "string" ? task.title : task,
 		);
 	}
 	return prepared;
@@ -563,7 +546,26 @@ function prepareTasksArgs(args: Record<string, unknown>): Record<string, unknown
 	return { ...args, ops: args.ops.map(prepareSingleOp) };
 }
 
-function fullTasksParameters() {
+function tasksParameters(limitOnly: boolean) {
+	const reasonDesc = `${LIMITATION_REASON_TEXT.join("; ")}.`;
+	if (limitOnly) {
+		return Type.Object({
+			ops: Type.Array(
+				Type.Object({
+					op: StringEnum(["limit"] as const, { description: 'Always "limit".' }),
+					scope: Type.String({ description: "What could not be verified, in one sentence." }),
+					reason: StringEnum(LIMITATION_REASONS, { description: reasonDesc }),
+					paths: Type.Optional(
+						Type.Array(Type.String(), {
+							description:
+								"Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
+						}),
+					),
+				}),
+				{ minItems: 1, description: "Limitation operations applied in order, all or nothing." },
+			),
+		});
+	}
 	return Type.Object({
 		ops: Type.Array(
 			Type.Object({
@@ -571,11 +573,7 @@ function fullTasksParameters() {
 				title: Type.Optional(Type.String({ description: "Board title (plan)." })),
 				tasks: Type.Optional(Type.Array(Type.String(), { description: "Task titles (plan, add)." })),
 				initialStatus: Type.Optional(StringEnum(["pending", "blocked"])),
-				id: Type.Optional(
-					Type.String({
-						description: 'Task id ("t2"); add: insert after; pick: operator id "u2".',
-					}),
-				),
+				id: Type.Optional(Type.String({ description: 'Task id ("t2"); add: insert after; pick: operator id "u2".' })),
 				note: Type.Optional(
 					Type.String({
 						description: "done: observed result and failed/unrun checks; block/drop/blocked: reason.",
@@ -584,11 +582,7 @@ function fullTasksParameters() {
 				scope: Type.Optional(
 					Type.String({ description: "limit: describe the missing check in one sentence, not a board name." }),
 				),
-				reason: Type.Optional(
-					StringEnum(LIMITATION_REASONS, {
-						description: `limit: ${LIMITATION_REASON_TEXT.join("; ")}.`,
-					}),
-				),
+				reason: Type.Optional(StringEnum(LIMITATION_REASONS, { description: `limit: ${reasonDesc}` })),
 				paths: Type.Optional(
 					Type.Array(Type.String(), {
 						description: "limit: repo-relative unverified, write-root, or remove paths.",
@@ -601,27 +595,6 @@ function fullTasksParameters() {
 			StringEnum(["board", "thread"], {
 				description: "board (default), or thread for session goal (single list or done op).",
 			}),
-		),
-	});
-}
-
-function limitOnlyTasksParameters() {
-	return Type.Object({
-		ops: Type.Array(
-			Type.Object({
-				op: StringEnum(["limit"] as const, { description: 'Always "limit".' }),
-				scope: Type.String({ description: "What could not be verified, in one sentence." }),
-				reason: StringEnum(LIMITATION_REASONS, {
-					description: `${LIMITATION_REASON_TEXT.join("; ")}.`,
-				}),
-				paths: Type.Optional(
-					Type.Array(Type.String(), {
-						description:
-							"Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
-					}),
-				),
-			}),
-			{ minItems: 1, description: "Limitation operations applied in order, all or nothing." },
 		),
 	});
 }
@@ -656,32 +629,30 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 		const boardNotes: string[] = [];
 		const mutations: Array<{ opIndex: number; mutation: TaskBoardMutation }> = [];
 
+		const refuse = (index: number, opLabel: string, reason: string, refusal?: string) => ({
+			ok: false as const,
+			refused: opFailure(index, opLabel, reason, refusal),
+		});
+
 		const prepareAgainstInbox = (reconciledTasks: ReadonlyArray<UserTask>) => {
 			for (let index = 0; index < rawOps.length; index += 1) {
 				const rawEntry = rawOps[index];
-				if (!isRecord(rawEntry)) {
-					return {
-						ok: false as const,
-						refused: opFailure(index, "unknown", "each entry in ops must be an object with an op field"),
-					};
-				}
+				if (!isRecord(rawEntry)) return refuse(index, "unknown", "each entry in ops must be an object with an op field");
 				const rawOp = typeof rawEntry.op === "string" ? rawEntry.op : "";
 				if (!allowedOps.includes(rawOp)) {
 					const reason = limitOnly
 						? `only op="limit" is permitted in this context (got "${rawOp}")`
 						: `unknown op "${rawOp}"; expected one of ${TASKS_OPS.join(", ")}`;
-					return { ok: false as const, refused: opFailure(index, rawOp || "unknown", reason) };
+					return refuse(index, rawOp || "unknown", reason);
 				}
 				const op = rawOp as TasksOp;
 				const keyErr = unknownOpKeyError(op, rawEntry);
-				if (keyErr) return { ok: false as const, refused: opFailure(index, op, keyErr) };
+				if (keyErr) return refuse(index, op, keyErr);
 				opNames.push(op);
 
 				if (op === "limit") {
 					const checked = validateLimitationOp(rawEntry, sessionKey);
-					if (!checked.ok) {
-						return { ok: false as const, refused: opFailure(index, "limit", checked.message, checked.refusal) };
-					}
+					if (!checked.ok) return refuse(index, "limit", checked.message, checked.refusal);
 					limitations.push(checked.limitation);
 					continue;
 				}
@@ -699,23 +670,13 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 						: rawEntry;
 
 				if (op === "pick") {
-					if (!deps.userTasks) {
-						return { ok: false as const, refused: opFailure(index, "pick", "operator task inbox is unavailable") };
-					}
-					if (!sessionId) {
-						return { ok: false as const, refused: opFailure(index, "pick", "pick requires an active session") };
-					}
+					if (!deps.userTasks) return refuse(index, "pick", "operator task inbox is unavailable");
+					if (!sessionId) return refuse(index, "pick", "pick requires an active session");
 					const id = stringArg(entry, "id");
-					if (!id || !/^u[1-9]\d*$/.test(id)) {
-						return {
-							ok: false as const,
-							refused: opFailure(index, "pick", 'pick requires an operator task id (e.g. id="u3")'),
-						};
-					}
+					if (!id || !/^u[1-9]\d*$/.test(id))
+						return refuse(index, "pick", 'pick requires an operator task id (e.g. id="u3")');
 					const durable = reconciledTasks.find((task) => task.id === id);
-					if (!durable) {
-						return { ok: false as const, refused: opFailure(index, "pick", `operator task ${id} was not found`) };
-					}
+					if (!durable) return refuse(index, "pick", `operator task ${id} was not found`);
 					mutations.push({
 						opIndex: index,
 						mutation: {
@@ -729,7 +690,7 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 				}
 
 				const mutation = mutationFromOp(op, entry);
-				if ("error" in mutation) return { ok: false as const, refused: opFailure(index, op, mutation.error) };
+				if ("error" in mutation) return refuse(index, op, mutation.error);
 				mutations.push({ opIndex: index, mutation });
 			}
 
@@ -737,10 +698,7 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 			const batch = deps.board.prepareBatch(mutations.map((item) => item.mutation));
 			if (!batch.ok) {
 				const culprit = mutations[batch.failedIndex];
-				return {
-					ok: false as const,
-					refused: opFailure(culprit?.opIndex ?? batch.failedIndex, culprit?.mutation.op ?? "unknown", batch.message),
-				};
+				return refuse(culprit?.opIndex ?? batch.failedIndex, culprit?.mutation.op ?? "unknown", batch.message);
 			}
 			const prepared = batch.prepared;
 			if (prepared === null) return { ok: true as const, plan: null };
@@ -748,22 +706,10 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 			if (prepared.autoStartedId) boardNotes.push(`started next pending task ${prepared.autoStartedId}`);
 
 			// Each link was resolved at its own simulation step in prepareBatch, never by looking up reusable tN ids.
-			linkedSteps = prepared.linkedSteps.map((step): LinkedBatchStep => {
-				const opIndex = mutations[step.mutationIndex]?.opIndex ?? step.mutationIndex;
-				if (step.kind === "pick") {
-					return { opIndex, transition: { kind: "pick", id: step.userTaskId, boardTaskId: step.rowId } };
-				}
-				if (step.kind === "done") {
-					return {
-						opIndex,
-						transition: { kind: "done", id: step.userTaskId, boardTaskId: step.rowId, evidence: step.evidence },
-					};
-				}
-				return {
-					opIndex,
-					transition: { kind: "block", id: step.userTaskId, boardTaskId: step.rowId, reason: step.reason },
-				};
-			});
+			linkedSteps = prepared.linkedSteps.map((step) => ({
+				opIndex: mutations[step.mutationIndex]?.opIndex ?? step.mutationIndex,
+				transition: step.transition,
+			}));
 
 			return {
 				ok: true as const,
@@ -848,7 +794,7 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 		return { kind: "ok", output, details: batchDetails(opNames, finalBoard, limitations) };
 	};
 
-	const spec: BuiltinToolSurface = {
+	return {
 		name: ToolNames.Tasks,
 		description: limitOnly
 			? 'Record a needed check or boundary that could not run here with ops=[{op:"limit", scope, reason, paths?}]. ' +
@@ -860,27 +806,20 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 				"For handoff, pick only the intended uN before work (CLI hand does not pick); use its linked tN. Confirm tN completed and uN done on the same session/board link; report IDs and states. " +
 				'Your plan grants no authority. For proposals, plan/add with initialStatus="blocked" and a note naming the pending decision. ' +
 				'scope="thread" reads (ops=[{op:"list"}]) or proposes settling (ops=[{op:"done", note:"..."}]) the session goal (operator confirms).',
-		parameters: limitOnly ? limitOnlyTasksParameters() : fullTasksParameters(),
+		parameters: tasksParameters(limitOnly),
 		prepareArguments: prepareTasksArgs,
-		run: runBoardBatch,
-	};
-
-	return {
-		...spec,
-		run: (args, options) => {
+		async run(args, options) {
 			if (args.scope === "thread") {
-				if (limitOnly) {
-					return Promise.resolve({
+				if (limitOnly)
+					return {
 						kind: "error",
 						message: 'tasks: scope="thread" is not permitted in this context; only op="limit" is allowed',
-					});
-				}
-				return runThreadScope(deps, prepareTasksArgs(args), options);
+					};
+				return runThreadScope(deps, args, options);
 			}
-			if (args.scope !== undefined && args.scope !== "board") {
-				return Promise.resolve({ kind: "error", message: 'tasks: scope must be "board" or "thread"' });
-			}
-			return spec.run(args, options);
+			if (args.scope !== undefined && args.scope !== "board")
+				return { kind: "error", message: 'tasks: scope must be "board" or "thread"' };
+			return runBoardBatch(args, options);
 		},
 	};
 }

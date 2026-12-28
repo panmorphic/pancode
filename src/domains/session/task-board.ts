@@ -2,12 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { TASK_BOARD_COMPLETION_CLAIM_PREFIX } from "../../core/task-board-claims.js";
+import { isRecord } from "../../core/type-guards.js";
 import {
 	isSessionEntry,
+	type TaskLedgerEntry,
 	type TaskLedgerGoal,
 	type TaskLedgerStatus,
 	type TaskLedgerValidationEvidence,
 } from "./entries.js";
+import { findLastEntry } from "./tree/active-path.js";
 
 /**
  * The session task board: the live state behind the `tasks` tool, the footer
@@ -154,22 +157,13 @@ export type TaskBoardMutationResult =
 	| { ok: true; board: TaskBoardSnapshot; notes: ReadonlyArray<string> }
 	| { ok: false; message: string };
 
-export type PreparedBoardLinkedStep =
-	| { readonly mutationIndex: number; readonly kind: "pick"; readonly userTaskId: string; readonly rowId: string }
-	| {
-			readonly mutationIndex: number;
-			readonly kind: "done";
-			readonly userTaskId: string;
-			readonly rowId: string;
-			readonly evidence: string;
-	  }
-	| {
-			readonly mutationIndex: number;
-			readonly kind: "block";
-			readonly userTaskId: string;
-			readonly rowId: string;
-			readonly reason: string;
-	  };
+export interface PreparedBoardLinkedStep {
+	readonly mutationIndex: number;
+	readonly transition:
+		| { readonly kind: "pick"; readonly id: string; readonly boardTaskId: string }
+		| { readonly kind: "done"; readonly id: string; readonly boardTaskId: string; readonly evidence: string }
+		| { readonly kind: "block"; readonly id: string; readonly boardTaskId: string; readonly reason: string };
+}
 
 export interface PreparedTaskBoardBatch {
 	readonly notes: ReadonlyArray<string>;
@@ -349,36 +343,14 @@ function toTaskLedgerEntryFields(board: TaskBoardSnapshot, parentTurnId: string 
 	};
 }
 
-function activeLeafFromEntries(entries: ReadonlyArray<unknown>): string | null {
-	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const entry = entries[index];
-		if (entry && typeof entry === "object" && (entry as { kind?: unknown }).kind === "message") {
-			const turnId = (entry as { turnId?: unknown }).turnId;
-			if (typeof turnId === "string" && turnId.length > 0) return turnId;
-		}
-	}
-	return null;
-}
-
-function isTaskLedgerShaped(value: unknown): value is {
-	kind: "taskLedger";
-	boardId: string;
-	timestamp?: string;
-	goals: TaskLedgerGoal[];
-	subgoals: TaskLedgerGoal[];
-	requiredValidationEvidence: TaskLedgerValidationEvidence[];
-} {
-	return isSessionEntry(value) && value.kind === "taskLedger";
-}
-
 /**
  * Fold a session's entries back into a board. Each taskLedger entry is a full
  * snapshot, so the last one wins; earlier entries are history, not deltas.
  */
 export function foldTaskBoard(entries: ReadonlyArray<unknown>): TaskBoardSnapshot | null {
-	let last: ReturnType<typeof toEntryView> = null;
+	let last: TaskBoardSnapshot | null = null;
 	for (const raw of entries) {
-		if (isTaskLedgerShaped(raw)) last = toEntryView(raw);
+		if (isSessionEntry(raw) && raw.kind === "taskLedger") last = toEntryView(raw);
 	}
 	return last;
 }
@@ -394,7 +366,7 @@ export function foldSessionTaskHistory(entries: ReadonlyArray<unknown>): Session
 	};
 	const boards = new Map<string, MutableHistoryBoard>();
 	for (const [index, raw] of entries.entries()) {
-		if (!isTaskLedgerShaped(raw)) continue;
+		if (!isSessionEntry(raw) || raw.kind !== "taskLedger") continue;
 		const view = toEntryView(raw);
 		if (!view) continue;
 		const boardId = raw.boardId;
@@ -420,16 +392,7 @@ export function foldSessionTaskHistory(entries: ReadonlyArray<unknown>): Session
 		.map(({ lastIndex: _lastIndex, tasks, ...board }) => ({ ...board, tasks: [...tasks.values()] }));
 }
 
-function acceptanceRequirementDescription(check: string): string {
-	return `Operator acceptance requirement: ${check} (declaration only; see verification receipts for execution status)`;
-}
-
-function toEntryView(entry: {
-	boardId: string;
-	goals: TaskLedgerGoal[];
-	subgoals: TaskLedgerGoal[];
-	requiredValidationEvidence: TaskLedgerValidationEvidence[];
-}): TaskBoardSnapshot | null {
+function toEntryView(entry: TaskLedgerEntry): TaskBoardSnapshot | null {
 	const boardGoal = entry.goals[0];
 	if (!boardGoal) return null;
 	return {
@@ -563,7 +526,7 @@ function applyMutation(
 		if (mutation.verification && mutation.verification.length > 0) {
 			picked.requiredValidationEvidence = mutation.verification.map((item, index) => ({
 				id: `${picked.id}.acceptance.${index}`,
-				description: acceptanceRequirementDescription(item.check),
+				description: `Operator acceptance requirement: ${item.check} (declaration only; see verification receipts for execution status)`,
 				command: item.check,
 				status: "required",
 				notes: `timeoutMs=${item.timeoutMs}`,
@@ -780,7 +743,12 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				if (explicit) return { ok: true, leaf: explicit };
 			}
 			if (!deps.readEntries) return { ok: true, leaf: null };
-			return { ok: true, leaf: activeLeafFromEntries(deps.readEntries()) };
+			const last = findLastEntry(
+				deps.readEntries(),
+				(e): e is { kind: "message"; turnId: string } =>
+					isRecord(e) && e.kind === "message" && typeof e.turnId === "string" && e.turnId.length > 0,
+			);
+			return { ok: true, leaf: last?.turnId ?? null };
 		} catch (error) {
 			return {
 				ok: false,
@@ -852,7 +820,10 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				const pickedRow = result.board.tasks.at(-1);
 				if (pickedRow?.userTaskId !== mutation.userTaskId)
 					return { ok: false, failedIndex: index, message: "pickup did not produce a linked row" };
-				linkedSteps.push({ mutationIndex: index, kind: "pick", userTaskId: mutation.userTaskId, rowId: pickedRow.id });
+				linkedSteps.push({
+					mutationIndex: index,
+					transition: { kind: "pick", id: mutation.userTaskId, boardTaskId: pickedRow.id },
+				});
 			} else if (mutation.op === "start") {
 				const prevRow = working?.tasks.find((task) => task.id === mutation.id);
 				if (prevRow?.status !== "active") startedInCall.add(mutation.id);
@@ -861,31 +832,35 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				if (targetAtStep?.userTaskId) {
 					linkedSteps.push({
 						mutationIndex: index,
-						kind: "done",
-						userTaskId: targetAtStep.userTaskId,
-						rowId: targetAtStep.id,
-						evidence: mutation.evidence,
+						transition: {
+							kind: "done",
+							id: targetAtStep.userTaskId,
+							boardTaskId: targetAtStep.id,
+							evidence: mutation.evidence,
+						},
 					});
 				}
 				lastDoneId = mutation.id;
 			} else if (mutation.op === "block" && targetAtStep?.userTaskId) {
 				linkedSteps.push({
 					mutationIndex: index,
-					kind: "block",
-					userTaskId: targetAtStep.userTaskId,
-					rowId: targetAtStep.id,
-					reason: mutation.reason,
+					transition: {
+						kind: "block",
+						id: targetAtStep.userTaskId,
+						boardTaskId: targetAtStep.id,
+						reason: mutation.reason,
+					},
 				});
 			}
 			working = result.board;
 			allNotes.push(...result.notes);
 		}
 
-		if (working === null) return { ok: true, prepared: null };
+		const settled = working as TaskBoardSnapshot;
 		// A close followed by a restart can leave two consecutive snapshots active.
 		// The host's ordinary status-based window cannot see that intervening close.
-		if (preCallBoard && working.boardId === preCallBoard.boardId && startedInCall.size > 0) {
-			for (const row of working.tasks) {
+		if (preCallBoard && settled.boardId === preCallBoard.boardId && startedInCall.size > 0) {
+			for (const row of settled.tasks) {
 				if (row.status !== "active" || !startedInCall.has(row.id)) continue;
 				if (!preCallBoard.tasks.some((prior) => prior.id === row.id && prior.status === "active")) continue;
 				const last = deps.readEntries?.().at(-1);
@@ -893,23 +868,26 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			}
 		}
 		let autoStartedId: string | null = null;
-		const startedAnother = working.tasks.some((task) => task.status === "active" && explicitStarts.has(task.id));
+		const startedAnother = settled.tasks.some((task) => task.status === "active" && explicitStarts.has(task.id));
+		let finalBoard = settled;
 		if (options.autoStartAfterDone !== false && lastDoneId !== null && !startedAnother) {
-			const doneIndex = working.tasks.findIndex((task) => task.id === lastDoneId);
+			const doneIndex = settled.tasks.findIndex((task) => task.id === lastDoneId);
 			const nextPending =
-				(doneIndex >= 0 ? working.tasks.slice(doneIndex + 1).find((task) => task.status === "pending") : undefined) ??
-				working.tasks.find((task) => task.status === "pending");
+				(doneIndex >= 0 ? settled.tasks.slice(doneIndex + 1).find((task) => task.status === "pending") : undefined) ??
+				settled.tasks.find((task) => task.status === "pending");
 			if (nextPending !== undefined) {
-				const started = applyMutation(working, { op: "start", id: nextPending.id }, []);
+				const started = applyMutation(settled, { op: "start", id: nextPending.id }, []);
 				if (!("error" in started)) {
-					working = started.board;
+					finalBoard = started.board;
 					autoStartedId = nextPending.id;
 					allNotes.push(...started.notes);
 				}
 			}
 		}
 
-		const nextBoard = working.boardId ? working : { ...working, boardId: deps.createBoardId?.() ?? randomUUID() };
+		const nextBoard = finalBoard.boardId
+			? finalBoard
+			: { ...finalBoard, boardId: deps.createBoardId?.() ?? randomUUID() };
 		return {
 			ok: true,
 			prepared: {

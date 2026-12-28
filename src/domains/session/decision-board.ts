@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
+import { isRecord } from "../../core/type-guards.js";
 import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import { type DecisionLedgerEntry, type DecisionRecord, type DecisionSource, decisionRef } from "./entries.js";
 import { operatorTypedText } from "./listing-scan.js";
+import { findLastEntry } from "./tree/active-path.js";
 
 export interface DecisionLedgerEntryFields {
 	kind: "decisionLedger";
@@ -64,10 +66,8 @@ function collapse(text: string): string {
 /** Whether `quote` appears verbatim, whitespace collapsed, in a message the operator typed on this path. */
 function operatorSaid(entries: ReadonlyArray<unknown>, quote: string): boolean {
 	for (const entry of entries) {
-		if (!entry || typeof entry !== "object") continue;
-		const row = entry as { kind?: unknown; role?: unknown; payload?: unknown };
-		if (row.kind !== "message" || row.role !== "user") continue;
-		const text = operatorTypedText(row.payload);
+		if (!isRecord(entry) || entry.kind !== "message" || entry.role !== "user") continue;
+		const text = operatorTypedText(entry.payload);
 		if (text !== null && collapse(text).includes(quote)) return true;
 	}
 	return false;
@@ -189,7 +189,7 @@ export function activeDecisionRefs(
 }
 
 function isDecisionLedgerEntry(value: unknown): value is DecisionLedgerEntry {
-	return !!value && typeof value === "object" && (value as { kind?: unknown }).kind === "decisionLedger";
+	return isRecord(value) && value.kind === "decisionLedger";
 }
 
 /** Last full snapshot wins independently for each interview. */
@@ -208,16 +208,12 @@ export function foldDecisionBoard(entries: ReadonlyArray<unknown>): DecisionLedg
 		.map(({ entry }) => entry);
 }
 
-function activeLeafFromEntries(entries: ReadonlyArray<unknown>): string | null {
-	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const entry = entries[index];
-		if (entry && typeof entry === "object" && (entry as { kind?: unknown }).kind === "message") {
-			const turnId = (entry as { turnId?: unknown }).turnId;
-			if (typeof turnId === "string" && turnId.length > 0) return turnId;
-		}
-	}
-	return null;
-}
+const activeLeafOf = (entries: ReadonlyArray<unknown>): string | null =>
+	findLastEntry(
+		entries,
+		(e): e is { kind: "message"; turnId: string } =>
+			isRecord(e) && e.kind === "message" && typeof e.turnId === "string" && e.turnId.length > 0,
+	)?.turnId ?? null;
 
 export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): DecisionBoardStore {
 	let cachedSessionId: string | null | undefined;
@@ -256,7 +252,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 		const revisedAt = (deps.now?.() ?? new Date()).toISOString();
 		const normalizedCorrection = correction?.trim();
 		const entries = deps.readEntries?.() ?? [];
-		const parentTurnId = anchorTurnId ?? deps.getActiveLeafTurnId?.() ?? activeLeafFromEntries(entries);
+		const parentTurnId = anchorTurnId ?? deps.getActiveLeafTurnId?.() ?? activeLeafOf(entries);
 		if (!parentTurnId) throw new Error("decision board: no active branch leaf is available for the revision");
 		const revision: DecisionLedgerEntryFields = {
 			kind: "decisionLedger",
@@ -365,7 +361,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 				}
 			}
 			const now = (deps.now?.() ?? new Date()).toISOString();
-			const parentTurnId = deps.getActiveLeafTurnId?.() ?? activeLeafFromEntries(entries);
+			const parentTurnId = deps.getActiveLeafTurnId?.() ?? activeLeafOf(entries);
 			if (!parentTurnId) throw new Error("decision board: no active branch leaf is available for the decision");
 			if (superseded !== null) {
 				revise(

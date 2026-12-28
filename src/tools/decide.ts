@@ -36,36 +36,24 @@ function kebabKey(key: string): string {
 	return key.toLowerCase().replaceAll("_", "-");
 }
 
-interface DecideToolDeps {
-	decisionBoard?: DecisionBoardStore;
-}
-
-function boundedText(value: unknown, field: string, cap: number): string | Error {
-	if (typeof value !== "string") return new Error(`decide: ${field} must be a string`);
+function boundedText(value: unknown, field: string, cap: number): string {
+	if (typeof value !== "string") throw new Error(`decide: ${field} must be a string`);
 	const trimmed = value.trim();
-	if (trimmed.length === 0) return new Error(`decide: ${field} is required`);
+	if (trimmed.length === 0) throw new Error(`decide: ${field} is required`);
 	const bytes = byteLength(trimmed);
-	if (bytes > cap) return new Error(`decide: ${field} exceeds the ${cap}-byte cap (${bytes} bytes)`);
+	if (bytes > cap) throw new Error(`decide: ${field} exceeds the ${cap}-byte cap (${bytes} bytes)`);
 	return trimmed;
 }
 
-function boundedAlternatives(value: unknown): string[] | Error {
-	if (!Array.isArray(value) || value.length === 0) {
-		return new Error("decide: alternatives must list at least one option you rejected");
-	}
-	if (value.length > DECIDE_CAPS.alternatives) {
-		return new Error(`decide: alternatives exceeds the ${DECIDE_CAPS.alternatives}-entry cap (${value.length} entries)`);
-	}
-	const alternatives: string[] = [];
-	for (const [index, entry] of value.entries()) {
-		const text = boundedText(entry, `alternatives[${index}]`, DECIDE_CAPS.alternativeBytes);
-		if (text instanceof Error) return text;
-		alternatives.push(text);
-	}
-	return alternatives;
+function boundedAlternatives(value: unknown): string[] {
+	if (!Array.isArray(value) || value.length === 0)
+		throw new Error("decide: alternatives must list at least one option you rejected");
+	if (value.length > DECIDE_CAPS.alternatives)
+		throw new Error(`decide: alternatives exceeds the ${DECIDE_CAPS.alternatives}-entry cap (${value.length} entries)`);
+	return value.map((entry, index) => boundedText(entry, `alternatives[${index}]`, DECIDE_CAPS.alternativeBytes));
 }
 
-export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface {
+export function createDecideTool(deps: { decisionBoard?: DecisionBoardStore } = {}): BuiltinToolSurface {
 	return {
 		name: ToolNames.Decide,
 		description:
@@ -102,46 +90,29 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 			),
 		}),
 		async run(args): Promise<ToolResult> {
-			const given = boundedText(args.key, "key", DECIDE_CAPS.keyBytes);
-			if (given instanceof Error) return { kind: "error", message: given.message };
-			const key = kebabKey(given);
-			if (!KEBAB_KEY.test(key)) {
-				return { kind: "error", message: "decide: key must be kebab-case (lowercase letters, digits, single hyphens)" };
-			}
-			const value = boundedText(args.value, "value", DECIDE_CAPS.valueBytes);
-			if (value instanceof Error) return { kind: "error", message: value.message };
-			const alternatives = boundedAlternatives(args.alternatives);
-			if (alternatives instanceof Error) return { kind: "error", message: alternatives.message };
-			const rationale = boundedText(args.rationale, "rationale", DECIDE_CAPS.rationaleBytes);
-			if (rationale instanceof Error) return { kind: "error", message: rationale.message };
-			let label: string | undefined;
-			if (args.label !== undefined && args.label !== null) {
-				const bounded = boundedText(args.label, "label", DECIDE_CAPS.labelBytes);
-				if (bounded instanceof Error) return { kind: "error", message: bounded.message };
-				label = bounded;
-			}
-			let operatorWords: string | undefined;
-			if (args.operator_words !== undefined && args.operator_words !== null) {
-				const bounded = boundedText(args.operator_words, "operator_words", DECIDE_CAPS.operatorWordsBytes);
-				if (bounded instanceof Error) return { kind: "error", message: bounded.message };
-				operatorWords = bounded;
-			}
-			if (args.open !== undefined && typeof args.open !== "boolean") {
-				return { kind: "error", message: "decide: open must be a boolean" };
-			}
-			const open = args.open === true;
-			if (args.open !== undefined && operatorWords !== undefined) {
-				return {
-					kind: "error",
-					message: "decide: open cannot be combined with operator_words; an operator ruling is already confirmed",
-				};
-			}
-			if (deps.decisionBoard === undefined) {
-				return { kind: "error", message: "decide: no session decision board is available in this context" };
-			}
-			let outcome: ReturnType<DecisionBoardStore["recordAgentDecision"]>;
 			try {
-				outcome = deps.decisionBoard.recordAgentDecision({
+				const given = boundedText(args.key, "key", DECIDE_CAPS.keyBytes);
+				const key = kebabKey(given);
+				if (!KEBAB_KEY.test(key))
+					throw new Error("decide: key must be kebab-case (lowercase letters, digits, single hyphens)");
+				const value = boundedText(args.value, "value", DECIDE_CAPS.valueBytes);
+				const alternatives = boundedAlternatives(args.alternatives);
+				const rationale = boundedText(args.rationale, "rationale", DECIDE_CAPS.rationaleBytes);
+				const label =
+					args.label !== undefined && args.label !== null
+						? boundedText(args.label, "label", DECIDE_CAPS.labelBytes)
+						: undefined;
+				const operatorWords =
+					args.operator_words !== undefined && args.operator_words !== null
+						? boundedText(args.operator_words, "operator_words", DECIDE_CAPS.operatorWordsBytes)
+						: undefined;
+				if (args.open !== undefined && typeof args.open !== "boolean") throw new Error("decide: open must be a boolean");
+				const open = args.open === true;
+				if (args.open !== undefined && operatorWords !== undefined)
+					throw new Error("decide: open cannot be combined with operator_words; an operator ruling is already confirmed");
+				if (deps.decisionBoard === undefined)
+					throw new Error("decide: no session decision board is available in this context");
+				const outcome = deps.decisionBoard.recordAgentDecision({
 					key,
 					value,
 					alternatives,
@@ -150,37 +121,37 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 					...(operatorWords !== undefined ? { operatorWords } : {}),
 					...(open ? { open: true } : {}),
 				});
+				const ref = decisionRef(outcome.entry.interviewId, key);
+				const isOpen = outcome.entry.decisions[0]?.open === true;
+				const supersededNote =
+					outcome.superseded === null
+						? ""
+						: ` (supersedes ${decisionRef(outcome.superseded.interviewId, outcome.superseded.key)})`;
+				const keyNote = key === given ? "" : ` (key read as "${key}" from "${given}")`;
+				const sourceNote = operatorWords !== undefined ? " as the operator's, from their message" : "";
+				const openNote = isOpen ? " (open — unconfirmed by operator)" : "";
+				return {
+					kind: "ok",
+					output: `decision recorded${sourceNote}${openNote}: ${key} = ${value} [${ref}]${supersededNote}${keyNote}\n`,
+					details: {
+						decision: {
+							ref,
+							key,
+							value,
+							alternatives,
+							rationale,
+							...(label !== undefined ? { label } : {}),
+							...(operatorWords !== undefined ? { source: "operator-message", quote: operatorWords } : {}),
+							...(isOpen ? { open: true } : {}),
+							...(outcome.superseded !== null
+								? { superseded: decisionRef(outcome.superseded.interviewId, outcome.superseded.key) }
+								: {}),
+						},
+					},
+				};
 			} catch (error) {
 				return { kind: "error", message: error instanceof Error ? error.message : String(error) };
 			}
-			const ref = decisionRef(outcome.entry.interviewId, key);
-			const isOpen = outcome.entry.decisions[0]?.open === true;
-			const supersededNote =
-				outcome.superseded === null
-					? ""
-					: ` (supersedes ${decisionRef(outcome.superseded.interviewId, outcome.superseded.key)})`;
-			const keyNote = key === given ? "" : ` (key read as "${key}" from "${given}")`;
-			const sourceNote = operatorWords !== undefined ? " as the operator's, from their message" : "";
-			const openNote = isOpen ? " (open — unconfirmed by operator)" : "";
-			return {
-				kind: "ok",
-				output: `decision recorded${sourceNote}${openNote}: ${key} = ${value} [${ref}]${supersededNote}${keyNote}\n`,
-				details: {
-					decision: {
-						ref,
-						key,
-						value,
-						alternatives,
-						rationale,
-						...(label !== undefined ? { label } : {}),
-						...(operatorWords !== undefined ? { source: "operator-message", quote: operatorWords } : {}),
-						...(isOpen ? { open: true } : {}),
-						...(outcome.superseded !== null
-							? { superseded: decisionRef(outcome.superseded.interviewId, outcome.superseded.key) }
-							: {}),
-					},
-				},
-			};
 		},
 	};
 }
