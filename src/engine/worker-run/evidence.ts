@@ -7,7 +7,12 @@
  * observations, and the thrash note that tells a stalled run to write or report.
  */
 
-import { citeCallFact, type PreExecutionSettlement, preExecutionSettlementOf } from "../../core/call-fact.js";
+import {
+	type CallFact,
+	citeCallFact,
+	type PreExecutionSettlement,
+	preExecutionSettlementOf,
+} from "../../core/call-fact.js";
 import { observedToolCallOrigin, telemetryContext, withToolTelemetryContext } from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -50,31 +55,24 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 	const thrashOutcome = createThrashOutcome({ context: input.telemetryContext });
 	const runEffects = createRunEffectsRecorder(contractCwd, {
 		scratchRoots: workerSettings.safety.scratchRoots,
-		onWorkspaceChange: (toolCallId) => thrashOutcome.changed(toolCallId),
 	});
 	const callFacts = createCallFactProducer({
 		cwd: contractCwd,
 		scratchRoots: workerSettings.safety.scratchRoots,
 	});
 	const startedCallArgs = new Map<string, unknown>();
-	const settledCallIds = new Set<string>();
-	const noteToolSettled = (toolCallId: string): void => {
-		settledCallIds.add(toolCallId);
+	const settledCallFacts = new Map<string, CallFact>();
+	const noteToolSettled = (toolCallId: string, fact: CallFact): void => {
+		settledCallFacts.set(toolCallId, fact);
 	};
 
-	/**
-	 * The settled children of a chain, folded exactly as the direct calls
-	 * would have been. Only a child its own admission ran to success grounds
-	 * anything; a child refused by a run bound seals that bound. Pending and
-	 * unresolved steps never ran and are never in the receipt list.
-	 */
-	const observeChainChildren = (toolName: string, result: unknown): void => {
-		for (const child of gatewayChainReceipts(toolName, result)) {
-			if (child.admission.outcome === "blocked") {
+	const observeChainChildren = (toolName: string, result: unknown, fact: CallFact | undefined): void => {
+		for (const child of gatewayChainReceipts(toolName, result, fact)) {
+			if (child.fact?.delivery === "refused" || child.fact?.delivery === "held") {
 				if (child.admission.blockReason !== undefined) scope.observeBoundReason(child.admission.blockReason);
 				continue;
 			}
-			if (child.admission.outcome !== "ok") continue;
+			if (child.fact?.delivery !== "ran" || child.fact.outcome !== "passed") continue;
 			const visibleText = chainStepVisibleText(child);
 			if (child.capability === ToolNames.Read) {
 				const request = readCitationRequest(child.args);
@@ -83,9 +81,8 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 				child.capability === ToolNames.Grep ||
 				child.capability === ToolNames.Bash ||
 				child.capability === ToolNames.CodeNav
-			) {
+			)
 				recordObservedGrep(scope.observedGrepLines, child.result.details, visibleText);
-			}
 		}
 	};
 
@@ -129,16 +126,16 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 		if (event.type === "tool_execution_end") {
 			const startedArgs = startedCallArgs.get(event.toolCallId);
 			startedCallArgs.delete(event.toolCallId);
-			const alreadySettled = settledCallIds.delete(event.toolCallId);
-			if (!alreadySettled && !(scope.helperToolAvailable && event.toolName === INTERNAL_HELPER_RESULT_TOOL)) {
+			let fact = settledCallFacts.get(event.toolCallId);
+			settledCallFacts.delete(event.toolCallId);
+			if (fact === undefined && !(scope.helperToolAvailable && event.toolName === INTERNAL_HELPER_RESULT_TOOL)) {
 				const delivery: PreExecutionSettlement = preExecutionSettlementOf(event.result) ?? "not_started";
-				const fact = callFacts.settlePreExecution(
+				fact = callFacts.settlePreExecution(
 					event.toolCallId,
 					event.toolName,
 					isRecord(startedArgs) ? startedArgs : undefined,
 					delivery,
 				);
-				Object.assign(event, { fact });
 				const ctx = withToolTelemetryContext(
 					{
 						...(input.telemetryContext !== undefined
@@ -168,22 +165,27 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 					);
 				}
 			}
+			if (fact !== undefined) {
+				Object.assign(event, { fact });
+				if (fact.delivery === "ran" && fact.changes.kind !== "none") thrashOutcome.changed(event.toolCallId);
+			}
+			const passed = fact !== undefined && fact.delivery === "ran" && fact.outcome === "passed";
 			const request = pendingReadCitations.get(event.toolCallId);
 			pendingReadCitations.delete(event.toolCallId);
 			const grepped = pendingGrepCalls.delete(event.toolCallId);
-			if (event.isError !== true) {
+			if (passed) {
 				if (request !== undefined) recordObservedRead(contractCwd, scope.observedReadRanges, request, event.result);
 				if (grepped) recordObservedGrep(scope.observedGrepLines, (event.result as { details?: unknown } | null)?.details);
 			}
-			observeChainChildren(event.toolName, event.result);
-			// Only a recall that returned an archived observation brings evicted content back.
-			if (pendingRecallCalls.delete(event.toolCallId) && event.isError !== true) evictedRecalls += 1;
+			observeChainChildren(event.toolName, event.result, fact);
+			// Only a recall whose Fact says it ran and passed brings evicted content back.
+			if (pendingRecallCalls.delete(event.toolCallId) && passed) evictedRecalls += 1;
 			// One recall or context host turn per run and one streak turn per run, delivered after this tool batch, never
 			// once the run is answering or bound. A standing streak note holds back the other causes until progress.
 			const thrashCause =
 				evictedRecalls > THRASH_RECALL_LIMIT
 					? ("recall" as const)
-					: scope.contextPressureCrossed && runEffects.snapshot().mutatedPaths.size === 0
+					: scope.contextPressureCrossed && callFacts.revision() === 0
 						? ("context" as const)
 						: null;
 			const cause =

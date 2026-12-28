@@ -165,7 +165,6 @@ export async function gradeAttemptResult(
 		toolTelemetryCoverageOf,
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
-		verifyCalls,
 		workerDone,
 	} = attempt;
 
@@ -310,6 +309,7 @@ export async function gradeAttemptResult(
 						runEffects.finish(worktreeCallId, false);
 					}
 				}
+				attempt.hostRevision.current += 1;
 				observedRunEffects = runEffects.snapshot();
 				if (authoredPaths !== null) authoredPaths = observedRunEffects.mutatedPaths;
 			}
@@ -471,7 +471,7 @@ export async function gradeAttemptResult(
 		verifyRuns: freshness.verifyRuns,
 		...(freshness.staleVerifyRuns !== undefined ? { staleVerifyRuns: freshness.staleVerifyRuns } : {}),
 		...(freshness.staleVerificationCommands !== undefined ? { staleCommands: freshness.staleVerificationCommands } : {}),
-		executedCheckingCalls: countCheckingCalls(toolStats, verifyCalls.calls),
+		executedCheckingCalls: countCheckingCalls(toolStats, [], attempt.observedCallFacts),
 		toolLaneObserved: gradeContract.toolLaneObserved,
 		// The worker derived the same gates from the same task text.
 		...(contractDeclaresTaskGates(appliedResultContract?.kind) ? { taskGates: extractTaskGates(req.task).gates } : {}),

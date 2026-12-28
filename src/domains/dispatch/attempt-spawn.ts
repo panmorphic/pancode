@@ -29,6 +29,7 @@ import {
 	startAfterPrefixHold,
 	waitForPrefixLeader,
 } from "./prefix-stagger.js";
+import type { VerifiedCallFact } from "./run-findings.js";
 import { openRunTelemetry } from "./run-telemetry.js";
 import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
 import type {
@@ -40,7 +41,6 @@ import type {
 } from "./types.js";
 import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
-import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker, SshDeliverySpawnContext } from "./worker-spawn.js";
 import { buildWorkReturnPolicy } from "./worker-spec.js";
 import { overlayTaskWorktree } from "./worktree/task-worktree-overlay.js";
@@ -514,7 +514,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const upstreamResponses: RunResultUpstreamResponse[] = [];
 	const skillActivations: SkillActivation[] = [];
 	const finishContractEntries: unknown[] = [];
-	const verifyCalls: VerifyCallLog = { pending: new Map(), calls: [] };
+	const observedCallFacts: VerifiedCallFact[] = [];
+	const hostRevision = { current: 0 };
 	const pendingCapabilities = new Map<string, string>();
 	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
 	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
@@ -632,7 +633,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		upstreamResponses,
 		skillActivations,
 		finishContractEntries,
-		verifyCalls,
+		observedCallFacts,
+		hostRevision,
 		pendingCapabilities,
 		pendingBashCalls,
 		refusedPackageChecks,

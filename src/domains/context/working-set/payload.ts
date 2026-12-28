@@ -10,18 +10,22 @@
  * whatever the tool returned, usually `{ content: [...], details: {...} }`.
  */
 
+import { type CallFact, isCallFact } from "../../../core/call-fact.js";
 import { effectiveToolCall } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 
-/**
- * The safety rails refused this call. The registry persists its admission
- * reason as `blockReason` for an ordinary tool error too, so only `outcome`
- * decides. Reading the reason alone made every failed test run a permanent
- * refusal that no rerun could supersede.
- */
-export function isRefusedVerdict(record: Record<string, unknown>): boolean {
-	return record.outcome === "blocked";
-}
+export const callFactOf = (payload: unknown): CallFact | undefined =>
+	isRecord(payload) && isCallFact(payload.fact) ? payload.fact : undefined;
+export const isPassedFact = (fact: CallFact | undefined): boolean =>
+	fact?.delivery === "ran" && fact.outcome === "passed";
+export const isFailedFact = (fact: CallFact | undefined): boolean =>
+	fact?.delivery === "ran" && fact.outcome !== "passed" && fact.outcome !== "none";
+export const isRefusedFact = (fact: CallFact | undefined): boolean =>
+	fact?.delivery === "refused" || fact?.delivery === "held";
+export const isMutatedFact = (fact: CallFact | undefined): boolean =>
+	fact?.delivery === "ran" && fact.changes.kind !== "none";
+export const factChangedPaths = (fact: CallFact | undefined): ReadonlyArray<string> =>
+	fact?.delivery === "ran" && fact.changes.kind !== "none" ? (fact.changes.paths ?? []) : [];
 
 interface ToolResultPayload {
 	/** The payload object itself, or a synthetic wrapper when the payload is a bare value. */

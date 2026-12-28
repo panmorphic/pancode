@@ -73,6 +73,7 @@ describe("superseded results on a live session", () => {
 		return row(turnId, parentTurnId, "tool_result", {
 			toolCallId: id,
 			toolName: name,
+			fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 			result: { content: [{ type: "text", text }] },
 		});
 	}

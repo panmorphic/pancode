@@ -13,10 +13,10 @@ import { routeMoveFields, runProvenanceFields } from "./bundle-support.js";
 import { envelopeForPermit } from "./envelope.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import {
+	callFactsPassRetired,
 	createRunResultQuality,
 	deriveRunVerification,
-	typedValidationFactsFromObservedEffects,
-	typedValidationFactsFromVerifyCalls,
+	typedValidationFactsFromCallFacts,
 	unclassifiedAfterLastCheck,
 } from "./run-findings.js";
 import { type FinalizingRun, publishedLineage } from "./run-finish.js";
@@ -62,10 +62,12 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		gatewayFinishes,
 		grantAttempt,
 		guardBlockedAttempts,
+		hostRevision,
 		hostRun,
 		identity,
 		inFlightTools,
 		lifecycle,
+		observedCallFacts,
 		permissionRequestedAttempts,
 		placement,
 		req,
@@ -79,7 +81,6 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		toolStats,
 		toolTelemetryCoverageOf,
 		upstreamResponses,
-		verifyCalls,
 	} = attempt;
 
 	const buildReceiptDraft = (
@@ -104,10 +105,11 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		// A wrapper whose result never arrived still counts once.
 		for (const wrapper of gatewayFinishes.values()) recordToolFinish(toolStats, wrapper);
 		gatewayFinishes.clear();
-		const checkFreshness = runEffects.checkFreshness();
+		const finalRevision = hostRevision.current;
+		const passRetired = callFactsPassRetired(observedCallFacts, finalRevision);
 		const rawToolActivity = summarizeToolActivity(toolStats, (tool) => safety.classify({ tool }).actionClass);
 		const toolActivity =
-			!rawToolActivity.mutatingSucceeded && effectsSnapshot.mutatedPaths.size > 0
+			!rawToolActivity.mutatingSucceeded && (finalRevision > 0 || effectsSnapshot.mutatedPaths.size > 0)
 				? { ...rawToolActivity, mutatingSucceeded: true }
 				: rawToolActivity;
 		// A run that exits 0 with zero successful tool calls keeps its
@@ -122,10 +124,11 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const safetyMetadata = safety.policy?.metadata() ?? null;
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
 		const finalToolStats = snapshotToolStats(toolStats);
-		const typedValidations = [
-			...typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
-			...typedValidationFactsFromObservedEffects(effectsSnapshot),
-		];
+		const typedValidations = typedValidationFactsFromCallFacts(
+			observedCallFacts,
+			finalRevision,
+			effectsSnapshot.baselineFailures,
+		);
 		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
 		const observedReads =
 			(lifecycle.readOnly || req.council !== undefined) && effectsSnapshot.readPaths.size > 0
@@ -207,7 +210,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			toolActivity,
 			verification: deriveRunVerification(
 				{ toolStats: finalToolStats, typedValidations },
-				{ capabilityClass: lifecycle.capabilityClass, checkFreshness },
+				{ capabilityClass: lifecycle.capabilityClass, checkFreshness: { passRetired } },
 			),
 			routingIntent: req.routingIntent ?? defaultRoutingIntent(),
 			effectiveFailover: rt.retry.failoverModeFor(req),

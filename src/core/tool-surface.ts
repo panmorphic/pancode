@@ -17,6 +17,7 @@
  */
 
 import { BUILTIN_TOOLS } from "./builtin-tools.js";
+import { type CallFact, isCallFact } from "./call-fact.js";
 import { normalizeGatewayArguments } from "./gateway-envelope.js";
 import {
 	type BuiltinToolName,
@@ -204,6 +205,10 @@ export interface GatewayChainReceipt {
 	result: Record<string, unknown>;
 	/** The chain cut this step's output; `result.content` holds only the part the model saw. */
 	truncated?: true;
+	/** Plan-order slot in `fact.steps`, when resolved. */
+	stepIndex?: number;
+	/** Step's own CallFact from the aggregate's `fact.steps`, when present. */
+	fact?: CallFact;
 	admission: {
 		outcome: "ok" | "error" | "blocked";
 		decision: "allowed" | "blocked" | "permission_requested";
@@ -217,8 +222,25 @@ export interface GatewayChainReceipt {
 	};
 }
 
+function chainStepSlot(
+	details: Record<string, unknown>,
+	child: Record<string, unknown>,
+	childIndex: number,
+	steps: readonly CallFact[] | undefined,
+): number {
+	if (steps === undefined) return -1;
+	if (typeof child.stepIndex === "number" && Number.isInteger(child.stepIndex)) return child.stepIndex;
+	if (Array.isArray(details.pending) && details.pending.length > 0) return -1;
+	const rows = Array.isArray(details.steps) ? details.steps : [];
+	if (rows.length === steps.length && typeof child.id === "string") {
+		const idx = rows.findIndex((row) => isRecord(row) && row.id === child.id);
+		if (idx >= 0) return idx;
+	}
+	return Array.isArray(details.chainResults) && details.chainResults.length === steps.length ? childIndex : -1;
+}
+
 /** Settled, admitted children of a real gateway aggregate, for receipt accounting. */
-export function gatewayChainReceipts(toolName: string, result: unknown): GatewayChainReceipt[] {
+export function gatewayChainReceipts(toolName: string, result: unknown, fact?: CallFact): GatewayChainReceipt[] {
 	const details = isRecord(result) && isRecord(result.details) ? result.details : undefined;
 	if (
 		toolName !== ToolNames.Gateway ||
@@ -227,12 +249,13 @@ export function gatewayChainReceipts(toolName: string, result: unknown): Gateway
 		!Array.isArray(details.chainResults)
 	)
 		return [];
+	const stepFacts = fact !== undefined && isCallFact(fact) ? fact.steps : undefined;
 	const cut = new Set(
 		(Array.isArray(details.steps) ? details.steps : []).flatMap((row) =>
 			isRecord(row) && row.truncated === true && typeof row.id === "string" ? [row.id] : [],
 		),
 	);
-	return details.chainResults.slice(0, 16).flatMap((child) => {
+	return details.chainResults.slice(0, 16).flatMap((child, childIndex) => {
 		// A step whose `$from` binding failed carries no `args` and no admission:
 		// it never ran, so it is never an admitted operation here.
 		if (
@@ -255,6 +278,8 @@ export function gatewayChainReceipts(toolName: string, result: unknown): Gateway
 			typeof admission.actionClass !== "string"
 		)
 			return [];
+		const slot = chainStepSlot(details, child, childIndex, stepFacts);
+		const childFact = slot >= 0 ? stepFacts?.[slot] : undefined;
 		return [
 			{
 				id: child.id,
@@ -262,6 +287,8 @@ export function gatewayChainReceipts(toolName: string, result: unknown): Gateway
 				args: child.args,
 				result: child.result,
 				...(cut.has(child.id) ? { truncated: true as const } : {}),
+				...(slot >= 0 ? { stepIndex: slot } : {}),
+				...(childFact !== undefined ? { fact: childFact } : {}),
 				admission: {
 					outcome: admission.outcome,
 					decision: admission.decision,
@@ -327,7 +354,8 @@ export function expandChainMessages<T>(entries: ReadonlyArray<T>): ReadonlyArray
 			!Array.isArray(details.chainResults)
 		)
 			return [entry];
-		const children = details.chainResults.slice(0, 16).flatMap((child): T[] => {
+		const stepFacts = isCallFact(payload.fact) ? payload.fact.steps : undefined;
+		const children = details.chainResults.slice(0, 16).flatMap((child, childIndex): T[] => {
 			if (
 				!isRecord(child) ||
 				typeof child.id !== "string" ||
@@ -338,12 +366,20 @@ export function expandChainMessages<T>(entries: ReadonlyArray<T>): ReadonlyArray
 			)
 				return [];
 			const toolCallId = `${String(payload.toolCallId ?? entry.turnId)}:${child.id}`;
+			const slot = chainStepSlot(details, child, childIndex, stepFacts);
+			const childFact = slot >= 0 ? stepFacts?.[slot] : undefined;
 			return [
 				{ ...entry, role: "tool_call", payload: { toolCallId, name: child.capability, args: child.args } } as T,
 				{
 					...entry,
 					role: "tool_result",
-					payload: { toolCallId, toolName: child.capability, result: child.result, isError: child.isError },
+					payload: {
+						toolCallId,
+						toolName: child.capability,
+						result: child.result,
+						isError: child.isError,
+						...(childFact !== undefined ? { fact: childFact } : {}),
+					},
 				} as T,
 			];
 		});

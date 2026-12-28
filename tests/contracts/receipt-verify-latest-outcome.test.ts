@@ -32,11 +32,58 @@ interface VerifyCall {
 
 let callCounter = 0;
 
+function verifyStepFact(call: VerifyCall) {
+	const checkName = typeof call.args.check === "string" ? call.args.check.trim() : "";
+	const isListing = checkName.length === 0;
+	const command = isListing ? null : `npm run ${checkName}`;
+	const check =
+		isListing || command === null
+			? undefined
+			: {
+					identity: verifyCheckIdentity(call.args) ?? command,
+					name: command,
+					settled: call.outcome !== "blocked",
+					declared: [],
+					authored: [],
+				};
+	if (call.outcome === "blocked") {
+		return {
+			v: 1 as const,
+			delivery: "refused" as const,
+			outcome: "none" as const,
+			revision: 0,
+			changes: { kind: "none" as const },
+			...(check !== undefined ? { check: { ...check, settled: false } } : {}),
+		};
+	}
+	return {
+		v: 1 as const,
+		delivery: "ran" as const,
+		outcome: call.outcome === "ok" ? ("passed" as const) : ("failed" as const),
+		revision: 0,
+		changes: { kind: "none" as const },
+		...(check !== undefined ? { check } : {}),
+	};
+}
+
 function verifyCallEvents(call: VerifyCall): unknown[] {
 	callCounter += 1;
 	const toolCallId = `verify-call-${callCounter}`;
 	const id = call.anonymous === true ? {} : { toolCallId };
 	const toolName = call.viaGateway ? "gateway" : "verify";
+	const stepFact = verifyStepFact(call);
+	const fact =
+		call.viaGateway === "chain"
+			? {
+					v: 1 as const,
+					delivery: "ran" as const,
+					outcome: call.outcome === "ok" ? ("passed" as const) : ("failed" as const),
+					revision: 0,
+					changes: { kind: "none" as const },
+					steps: [stepFact],
+				}
+			: stepFact;
+	const withFact = call.anonymous === true ? {} : { fact };
 	const args =
 		call.viaGateway === "call"
 			? { op: "call", capability: "verify", args: call.args }
@@ -50,6 +97,7 @@ function verifyCallEvents(call: VerifyCall): unknown[] {
 					chainResults: [
 						{
 							id: "check",
+							stepIndex: 0,
 							capability: "verify",
 							args: call.args,
 							isError: call.outcome !== "ok",
@@ -73,7 +121,7 @@ function verifyCallEvents(call: VerifyCall): unknown[] {
 		{ type: "pancode_tool_start", payload: { tool: toolName, ...id, posture: "operating", startedAt: Date.now() } },
 		{
 			type: "pancode_tool_finish",
-			payload: { tool: toolName, ...id, posture: "operating", durationMs: 5, outcome: call.outcome },
+			payload: { tool: toolName, ...id, posture: "operating", durationMs: 5, outcome: call.outcome, ...withFact },
 		},
 		{
 			type: "tool_execution_end",
@@ -81,6 +129,7 @@ function verifyCallEvents(call: VerifyCall): unknown[] {
 			toolName,
 			isError: call.outcome !== "ok",
 			result: { content: [{ type: "text", text: call.outcome }], details },
+			...withFact,
 		},
 	];
 }
@@ -233,13 +282,13 @@ describe("typed validation follows each check's latest run (BT-017)", () => {
 		deepStrictEqual(verdicts(neverRan), []);
 	});
 
-	it("a finish that cannot be tied to its check keeps the conservative aggregate", async () => {
+	it("a call without a Fact counts as unknown, never as passed or failed", async () => {
 		const receipt = await sealedReceipt([
 			{ args: { check: "test" }, outcome: "error", anonymous: true },
 			{ args: { check: "test" }, outcome: "ok", anonymous: true },
 		]);
-		deepStrictEqual(verdicts(receipt), [false]);
-		deepStrictEqual(receipt.verification, { state: "unverified", basis: "validation-tool" });
+		deepStrictEqual(verdicts(receipt), []);
+		deepStrictEqual(receipt.verification, { state: "unverified", basis: "no-validation-tool" });
 	});
 
 	// bt-19: `verify {check:""}` only lists the declared checks, so it ran nothing and seals no validation.

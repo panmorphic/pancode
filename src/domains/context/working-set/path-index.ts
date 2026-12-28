@@ -27,13 +27,22 @@
  */
 
 import { basename, isAbsolute, join, normalize, resolve } from "node:path";
+import type { CallFact } from "../../../core/call-fact.js";
 import { canonicalJson } from "../../../core/canonical-json.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
 import { asRecord, isRecord } from "../../../core/type-guards.js";
 import type { MessageEntry, SessionEntry, WorkingSetRef } from "../../session/entries.js";
 import { isTurnStart } from "./horizon.js";
-import { isRefusedVerdict, toolResultText } from "./payload.js";
+import {
+	callFactOf,
+	factChangedPaths,
+	isFailedFact,
+	isMutatedFact,
+	isPassedFact,
+	isRefusedFact,
+	toolResultText,
+} from "./payload.js";
 
 /**
  * The observing verb. PanCode's `git` and `verify` are command runners with an
@@ -92,16 +101,14 @@ export interface PathObservation {
 	 * range as unknown: it covers nothing and only a full read covers it.
 	 */
 	range: PathRange | null;
-	/** Listing ops only: concrete file paths the result surfaced, resolved like `path`. */
 	surfaced: ReadonlyArray<string>;
+	fact: CallFact | undefined;
+	passed: boolean;
+	mutated: boolean;
 	isError: boolean;
-	/** The safety rails refused the call: no observation happened, and it resolves nothing. */
 	isBlocked: boolean;
-	/** Turn starts (user message, bashExecution) strictly before this entry. */
 	turnIndex: number;
-	/** Index in the entries array this index was built from. */
 	entryIndex: number;
-	/** Tool-call arguments as deterministic JSON with sorted keys; empty when the call is unknown. */
 	argsKey: string;
 }
 
@@ -116,8 +123,9 @@ export interface ChainMember {
 	capability: string;
 	/** The member's own observation; null when its capability observes no path. */
 	observation: PathObservation | null;
+	fact: CallFact | undefined;
 	isError: boolean;
-	/** The step's own admission refused it. */
+	/** The step's Fact says it was refused or held. */
 	isBlocked: boolean;
 	/** The member's persisted result, for readers that judge its body alone. */
 	result: unknown;
@@ -360,37 +368,24 @@ function resolveSurfaced(value: string, root: string, cwd: string | null): strin
 	return canonicalize(join(root, value), cwd);
 }
 
-/** A listing result only surfaces paths when the call was a listing in the first place. */
-function shouldParseSurfaced(op: PathOp, args: Record<string, unknown> | null, isError: boolean): boolean {
-	if (isError || !LISTING_OPS.has(op)) return false;
+/** A listing result only surfaces paths when the call ran and passed as a listing in the first place. */
+function shouldParseSurfaced(op: PathOp, args: Record<string, unknown> | null, passed: boolean): boolean {
+	if (!passed || !LISTING_OPS.has(op)) return false;
 	if (op !== "bash") return true;
 	const verb = commandVerb(args);
 	return verb !== null && LISTING_COMMANDS.has(verb);
 }
 
-function resultDetails(obj: Record<string, unknown> | null): Record<string, unknown> | null {
-	const result = obj?.result;
-	return isRecord(result) && isRecord(result.details) ? result.details : null;
-}
-
-/**
- * A chain step carries its own admission verdict in `details.chainAdmission`
- * rather than on the payload, so a refused step reads as refused here exactly
- * as a refused direct call does.
- */
-function chainStepBlocked(obj: Record<string, unknown> | null): boolean {
-	const admission = resultDetails(obj)?.chainAdmission;
-	return isRecord(admission) && isRefusedVerdict(admission);
-}
-
 function chainMember(child: MessageEntry, observation: PathObservation | null): ChainMember {
 	const obj = asRecord(child.payload);
+	const fact = callFactOf(obj);
 	return {
 		toolCallId: stringField(obj, "toolCallId") ?? "",
 		capability: stringField(obj, "toolName") ?? "tool",
 		observation,
-		isError: obj?.isError === true,
-		isBlocked: chainStepBlocked(obj),
+		fact,
+		isError: isFailedFact(fact),
+		isBlocked: isRefusedFact(fact),
 		result: obj?.result,
 	};
 }
@@ -414,15 +409,18 @@ function toolResultObservation(
 	const op = TOOL_OPS.get(toolName);
 	if (op === undefined) return null;
 	const args = call !== undefined && isRecord(call.args) ? call.args : null;
-	const isError = obj?.isError === true || obj?.error === true;
-	const isBlocked = (obj !== null && isRefusedVerdict(obj)) || chainStepBlocked(obj);
+	const fact = callFactOf(obj);
+	const passed = isPassedFact(fact);
+	const mutated = isMutatedFact(fact);
+	const isError = isFailedFact(fact);
+	const isBlocked = isRefusedFact(fact);
 	const path = observedPath(op, args, context.cwd);
 	// A read naming several files (`paths`) has no one path; its files are indexed as surfaced, like a listing's.
 	const named = op === "read" && Array.isArray(args?.paths) ? args.paths : null;
 	const surfaced =
 		named !== null
 			? named.filter((item): item is string => typeof item === "string").map((item) => canonicalize(item, context.cwd))
-			: context.options?.surfaced !== false && shouldParseSurfaced(op, args, isError)
+			: context.options?.surfaced !== false && shouldParseSurfaced(op, args, passed)
 				? surfacedPaths(op, args, toolResultText(obj?.result ?? entry.payload), path, context.cwd)
 				: [];
 	return {
@@ -433,6 +431,9 @@ function toolResultObservation(
 		path,
 		range: op === "read" ? readRange(args) : null,
 		surfaced,
+		fact,
+		passed,
+		mutated,
 		isError,
 		isBlocked,
 		turnIndex: context.turnIndex,
@@ -502,9 +503,14 @@ export function createPathIndexBuilder(options?: PathIndexOptions): PathIndexBui
 				// A compound receipt has multiple facts under one recallable body.
 				// Never identify that entire body with its last child operation.
 				if (entryObservations.length === 1) byRef.set(observation.ref.entry, observation);
-				if (observation.path.length > 0) {
-					const bucket = byPath.get(observation.path);
-					if (bucket === undefined) byPath.set(observation.path, [observation]);
+				for (const target of new Set([
+					...(observation.path ? [observation.path] : []),
+					...factChangedPaths(observation.fact)
+						.map((p) => canonicalize(p, cwd))
+						.filter(Boolean),
+				])) {
+					const bucket = byPath.get(target);
+					if (bucket === undefined) byPath.set(target, [observation]);
 					else bucket.push(observation);
 				}
 			}

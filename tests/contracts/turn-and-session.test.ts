@@ -2636,6 +2636,7 @@ describe("session-integrity", () => {
 				payload: {
 					toolName: "read",
 					toolCallId: call,
+					fact: { v: 1, delivery: "ran", outcome: "passed", revision: 0, changes: { kind: "none" } },
 					result: {
 						content: [{ type: "text", text: "body".repeat(1000) }],
 						details: ref === null ? {} : { recall: { ref } },

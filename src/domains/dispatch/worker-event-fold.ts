@@ -6,7 +6,15 @@
  * pump; none of them holds state of its own.
  */
 
-import type { CallFact } from "../../core/call-fact.js";
+import {
+	CALL_FACT_VERSION,
+	type CallFact,
+	type CallFactChanges,
+	type CallFactCheck,
+	type CallFactDelivery,
+	type CallFactOutcome,
+	isCallFact,
+} from "../../core/call-fact.js";
 import { readCallFailure } from "../../core/call-failure.js";
 import { modelRoutingObservationFromRecord } from "../../core/model-router-routing.js";
 import { differingResponseModelId, responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
@@ -18,11 +26,14 @@ import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface
 import { isRecord } from "../../core/type-guards.js";
 import type { ToolRoundRecord } from "../../engine/types.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
+import { isRefusalToolResultError } from "../../tools/result-disposition.js";
+import { isVerifyListing } from "../../tools/verify/surface.js";
 import { type RunEffectsRecorder, recordToolExecutionEffects } from "../safety/run-effects.js";
 import { callSettlementFromMessage } from "../telemetry/call-facts.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";
 import { type RunCallUsage, type RunUsageFacts, unobservedRunUsageFacts } from "./run-call-usage.js";
-import { settledVerifyCall, type VerifyCallOutcome, type VerifyCallStart, verifyCallStart } from "./run-findings.js";
+import { type VerifiedCallFact, type VerifyCallOutcome, verifyCallStart } from "./run-findings.js";
+import { resultNotExecuted } from "./tool-stats.js";
 import {
 	type RunResultUpstreamResponse,
 	readToolRounds,
@@ -315,74 +326,255 @@ export function recordWorkerRunEffect(
 	if (typeof event.type === "string") recordToolExecutionEffects(recorder, { ...event, type: event.type });
 }
 
-export interface VerifyCallLog {
-	/** What each started `verify` call named, by engine call id, until its finish arrives. */
-	pending: Map<string, VerifyCallStart>;
-	calls: VerifyCallOutcome[];
+const CHECK_CAPABLE_TOOLS: ReadonlySet<string> = new Set([ToolNames.Verify, ToolNames.Bash, ToolNames.RunScript]);
+const FILE_WRITING_TOOLS: ReadonlySet<string> = new Set([ToolNames.Write, ToolNames.Edit, ToolNames.Artifact]);
+
+const withinWireBounds = (f: CallFact, allowSteps: boolean): boolean =>
+	(f.changes.kind === "none" || (f.changes.paths?.length ?? 0) <= 256) &&
+	(!f.check || (f.check.declared.length <= 64 && f.check.authored.length <= 64)) &&
+	(!f.steps || (allowSteps && f.steps.length <= 16 && f.steps.every((s) => withinWireBounds(s, false))));
+
+const parseWireCallFact = (raw: unknown): CallFact | undefined =>
+	isCallFact(raw) && withinWireBounds(raw, true) ? raw : undefined;
+
+function mergeChangesConservative(a: CallFactChanges, b: CallFactChanges): CallFactChanges {
+	const unique = [
+		...new Set([...(a.kind === "none" ? [] : (a.paths ?? [])), ...(b.kind === "none" ? [] : (b.paths ?? []))]),
+	];
+	if (a.kind === "unknown" || b.kind === "unknown")
+		return unique.length > 0 ? { kind: "unknown", paths: unique } : { kind: "unknown" };
+	return unique.length > 0 ? { kind: "paths", paths: unique } : { kind: "none" };
 }
 
-/**
- * Tie each finished `verify` call to the check it ran. The engine start event
- * carries the arguments and the PanCode finish carries the authoritative outcome;
- * the engine's own `isError` cannot tell a blocked call, which never ran the
- * check, from one that ran and failed. The two are joined on the call id.
- * The receipt judges each check by its latest run.
- */
-export function recordWorkerVerifyCall(log: VerifyCallLog, event: Record<string, unknown>): void {
-	if (event.type === "tool_execution_start") {
-		const toolCallId = readStringOrNull(event.toolCallId);
-		const call = effectiveToolCall(String(event.toolName), event.args);
-		if (toolCallId === null || call.toolName !== ToolNames.Verify) return;
-		log.pending.set(toolCallId, verifyCallStart(call.args));
-		return;
-	}
-	if (event.type === "tool_execution_end") {
-		const toolCallId = readStringOrNull(event.toolCallId);
-		for (const child of gatewayChainReceipts(String(event.toolName), event.result)) {
-			if (child.capability === ToolNames.Verify)
-				log.calls.push(
-					settledVerifyCall(
-						verifyCallStart(child.args),
-						child.admission.unresolved === true ? "unresolved" : child.admission.outcome,
-						toolCallId === null ? null : `${toolCallId}:${child.id}`,
-					),
-				);
-		}
-		return;
-	}
-	if (event.type !== "pancode_tool_finish" || !isRecord(event.payload)) return;
-	const toolCallId = readStringOrNull(event.payload.toolCallId);
+function verifyLeafCallFact(
+	claimed: CallFact,
+	host: {
+		toolName: string;
+		args: Record<string, unknown> | undefined;
+		reachedTool: boolean;
+		outputLimitCutOff: boolean;
+		blocked?: "refused" | "withheld";
+		unresolved?: boolean;
+		notExecuted?: string;
+		failed: boolean;
+		result: unknown;
+	},
+	hostRevision: { current: number },
+): CallFact {
+	const delivery: CallFactDelivery =
+		host.outputLimitCutOff || !host.reachedTool
+			? "not_started"
+			: host.blocked === "withheld" || host.notExecuted === "observation_budget"
+				? "withheld"
+				: host.blocked === "refused" || isRefusalToolResultError(host.result)
+					? "refused"
+					: host.unresolved && !(claimed.delivery === "ran" && claimed.outcome === "stopped")
+						? "not_started"
+						: claimed.delivery;
+	const outcome: CallFactOutcome =
+		delivery !== "ran"
+			? "none"
+			: host.failed && (claimed.outcome === "passed" || claimed.outcome === "none")
+				? "failed"
+				: claimed.outcome;
+	let changes: CallFactChanges = delivery === "ran" ? claimed.changes : { kind: "none" };
+	const details = isRecord(host.result) && isRecord(host.result.details) ? host.result.details : undefined;
 	if (
-		event.payload.tool !== ToolNames.Verify &&
-		!(event.payload.tool === ToolNames.Gateway && toolCallId !== null && log.pending.has(toolCallId))
-	)
-		return;
-	const start = toolCallId === null ? undefined : log.pending.get(toolCallId);
-	if (toolCallId !== null) log.pending.delete(toolCallId);
-	const outcome = event.payload.outcome;
-	log.calls.push(
-		settledVerifyCall(
-			start,
-			outcome === "error" && event.payload.unresolved === true
-				? "unresolved"
-				: outcome === "ok" || outcome === "error" || outcome === "blocked"
-					? outcome
-					: null,
-			toolCallId,
-		),
+		delivery === "ran" &&
+		outcome === "passed" &&
+		changes.kind === "none" &&
+		FILE_WRITING_TOOLS.has(host.toolName) &&
+		details?.unchanged !== true
+	) {
+		const target = typeof host.args?.path === "string" && host.args.path.length > 0 ? host.args.path : undefined;
+		changes = target ? { kind: "paths", paths: [target] } : { kind: "unknown" };
+	}
+	const revision = Math.min(claimed.revision, hostRevision.current);
+	if (delivery === "ran" && changes.kind !== "none") hostRevision.current += 1;
+	const revisionAfter = hostRevision.current !== revision ? hostRevision.current : undefined;
+	const checkAllowed =
+		(CHECK_CAPABLE_TOOLS.has(host.toolName) || (host.toolName === ToolNames.Monitor && claimed.of !== undefined)) &&
+		!(host.toolName === ToolNames.Verify && isVerifyListing(host.args));
+	const check: CallFactCheck | undefined =
+		checkAllowed && claimed.check
+			? {
+					...claimed.check,
+					settled:
+						claimed.check.settled &&
+						delivery === "ran" &&
+						(outcome === "passed" || outcome === "failed") &&
+						revision === hostRevision.current,
+				}
+			: undefined;
+	return {
+		v: CALL_FACT_VERSION,
+		delivery,
+		outcome,
+		...(claimed.of !== undefined ? { of: claimed.of } : {}),
+		revision,
+		...(revisionAfter !== undefined ? { revisionAfter } : {}),
+		changes,
+		...(check ? { check } : {}),
+	};
+}
+
+/** Verify a worker's wire CallFact against parent host observations; a worker cannot claim a better Fact than its host observed. */
+export function verifyWorkerCallFact(input: {
+	trusted: boolean;
+	started: { toolName: string; args: Record<string, unknown> | undefined } | undefined;
+	reachedTool: boolean;
+	outputLimitCutOff: boolean;
+	finish?: {
+		outcome?: "ok" | "error" | "blocked";
+		decision?: unknown;
+		unresolved?: boolean;
+		notExecuted?: string;
+		redundantRepeat?: boolean;
+		fact?: unknown;
+	};
+	endIsError: boolean;
+	endResult: unknown;
+	endFact?: unknown;
+	hostRevision: { current: number };
+}): CallFact | undefined {
+	if (!input.trusted || !input.started) return undefined;
+	// Prefer the authoritative pancode_tool_finish Fact when that frame arrived; never let tool_execution_end upgrade it.
+	const claimed = input.finish !== undefined ? parseWireCallFact(input.finish.fact) : parseWireCallFact(input.endFact);
+	if (!claimed) return undefined;
+	const finish = input.finish;
+	const blocked =
+		finish?.outcome === "blocked" || finish?.decision === "blocked"
+			? finish.redundantRepeat || finish.notExecuted === "observation_budget"
+				? ("withheld" as const)
+				: ("refused" as const)
+			: undefined;
+	const notExecuted = finish?.notExecuted ?? resultNotExecuted(input.endResult);
+	const failed =
+		input.endIsError || finish?.outcome === "error" || (isRecord(input.endResult) && input.endResult.isError === true);
+	if (input.started.toolName === ToolNames.Gateway && claimed.steps) {
+		const children = gatewayChainReceipts(ToolNames.Gateway, input.endResult, claimed);
+		if (children.length > 0) {
+			const revision = Math.min(claimed.revision, input.hostRevision.current);
+			const verifiedSteps: CallFact[] = claimed.steps.map((s) => ({
+				v: CALL_FACT_VERSION,
+				delivery: "not_started",
+				outcome: "none",
+				revision: Math.min(s.revision, input.hostRevision.current),
+				changes: { kind: "none" },
+				...(s.check ? { check: { ...s.check, settled: false } } : {}),
+			}));
+			let anyStepFailed = false;
+			for (const child of children) {
+				if (!child.fact || child.stepIndex === undefined || child.stepIndex >= verifiedSteps.length) continue;
+				const childBlocked =
+					child.admission.outcome === "blocked" || child.admission.decision === "blocked" ? ("refused" as const) : undefined;
+				const childNotExec = resultNotExecuted(child.result);
+				const verified = verifyLeafCallFact(
+					child.fact,
+					{
+						toolName: child.capability,
+						args: child.args,
+						reachedTool: input.reachedTool,
+						outputLimitCutOff: input.outputLimitCutOff,
+						...(childBlocked ? { blocked: childBlocked } : {}),
+						...(child.admission.unresolved === true ? { unresolved: true } : {}),
+						...(childNotExec !== undefined ? { notExecuted: childNotExec } : {}),
+						failed: child.admission.outcome === "error",
+						result: child.result,
+					},
+					input.hostRevision,
+				);
+				verifiedSteps[child.stepIndex] = verified;
+				if (verified.delivery === "ran" && verified.outcome !== "passed" && verified.outcome !== "none")
+					anyStepFailed = true;
+			}
+			const delivery: CallFactDelivery =
+				input.outputLimitCutOff || !input.reachedTool ? "not_started" : (blocked ?? claimed.delivery);
+			const outcome: CallFactOutcome =
+				delivery !== "ran"
+					? "none"
+					: (failed || anyStepFailed) && (claimed.outcome === "passed" || claimed.outcome === "none")
+						? "failed"
+						: claimed.outcome;
+			return {
+				v: CALL_FACT_VERSION,
+				delivery,
+				outcome,
+				revision,
+				...(input.hostRevision.current !== revision ? { revisionAfter: input.hostRevision.current } : {}),
+				changes: verifiedSteps.reduce<CallFactChanges>((acc, s) => mergeChangesConservative(acc, s.changes), {
+					kind: "none",
+				}),
+				steps: verifiedSteps,
+			};
+		}
+	}
+	const eff = effectiveToolCall(
+		input.started.toolName,
+		input.started.args,
+		isRecord(input.endResult) ? input.endResult.details : undefined,
+	);
+	return verifyLeafCallFact(
+		claimed,
+		{
+			toolName: eff.toolName,
+			args: eff.args,
+			reachedTool: input.reachedTool,
+			outputLimitCutOff: input.outputLimitCutOff,
+			...(blocked ? { blocked } : {}),
+			...(finish?.unresolved === true ? { unresolved: true } : {}),
+			...(notExecuted !== undefined ? { notExecuted } : {}),
+			failed,
+			result: input.endResult,
+		},
+		input.hostRevision,
 	);
 }
 
+/** Record verified leaf CallFacts (unrolling gateway chain steps) for receipt validation folding. */
+export function recordVerifiedCallFacts(
+	out: VerifiedCallFact[],
+	callId: string,
+	started: { toolName: string; args: Record<string, unknown> | undefined },
+	result: unknown,
+	verifiedFact: CallFact,
+): void {
+	const push = (id: string, tool: string, args: unknown, fact: CallFact) => {
+		const meta = tool === ToolNames.Verify ? verifyCallStart(args) : undefined;
+		out.push({
+			toolCallId: id,
+			tool,
+			fact,
+			...(meta ? { checkIdentity: meta.check, ...(meta.listing ? { listing: true as const } : {}) } : {}),
+		});
+	};
+	const children = gatewayChainReceipts(started.toolName, result, verifiedFact);
+	if (children.length > 0) {
+		for (const child of children) if (child.fact) push(`${callId}:${child.id}`, child.capability, child.args, child.fact);
+		return;
+	}
+	const eff = effectiveToolCall(started.toolName, started.args, isRecord(result) ? result.details : undefined);
+	push(callId, eff.toolName, eff.args, verifiedFact);
+}
+
 /**
- * Successful calls through a channel that could have run a check. It is the
- * denominator that separates "claimed a check and executed nothing" from
- * "executed something the canonical validation detector does not enumerate",
- * and only the first is grounds for taking a sealed quality label away.
+ * Successful calls through a channel that could have run a check, judged from
+ * parent-verified CallFacts when supplied.
  */
 export function countCheckingCalls(
 	stats: Map<string, ToolCallStat>,
 	verifyCalls: ReadonlyArray<VerifyCallOutcome>,
+	observedCallFacts?: ReadonlyArray<VerifiedCallFact>,
 ): number {
+	if (observedCallFacts !== undefined) {
+		let total = 0;
+		for (const { tool, fact, listing } of observedCallFacts) {
+			if (fact.delivery !== "ran" || fact.outcome !== "passed") continue;
+			if (tool === ToolNames.Bash || (tool === ToolNames.Verify && listing !== true && fact.check !== undefined))
+				total += 1;
+		}
+		return total;
+	}
 	let total = 0;
 	for (const stat of stats.values()) {
 		if (stat.tool === ToolNames.Bash || stat.tool === ToolNames.Verify) total += stat.ok;

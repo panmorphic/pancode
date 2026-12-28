@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { Value } from "typebox/value";
+import type { CallFact } from "../../core/call-fact.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type {
@@ -77,6 +78,7 @@ export function createRegistryHooks(reg: RegistryScope) {
 		options: ToolInvokeOptions | undefined,
 		result: ToolResult | undefined,
 		resultDigest: ToolResultDigest | undefined,
+		fact?: CallFact,
 	): MiddlewareHookInput =>
 		buildToolHookInput(
 			hook,
@@ -88,6 +90,7 @@ export function createRegistryHooks(reg: RegistryScope) {
 			resultDigest,
 			deps.flow?.carried() ?? null,
 			tools.get(effectiveToolCall(call.tool, call.args).toolName as ToolName)?.metadata,
+			fact,
 		);
 
 	const runToolHook = (
@@ -98,9 +101,10 @@ export function createRegistryHooks(reg: RegistryScope) {
 		options: ToolInvokeOptions | undefined,
 		result?: ToolResult,
 		resultDigest?: ToolResultDigest,
+		fact?: CallFact,
 	): ReadonlyArray<MiddlewareEffect> => {
 		if (!deps.middleware) return [];
-		const input = hookInput(hook, spec, call, decision, options, result, resultDigest);
+		const input = hookInput(hook, spec, call, decision, options, result, resultDigest, fact);
 		const startedAt = performance.now();
 		const ran = deps.middleware.runHook(input);
 		const effects = noteGuardRule(ran);
@@ -268,9 +272,10 @@ export function createRegistryHooks(reg: RegistryScope) {
 		result?: ToolResult,
 		resultDigest?: ToolResultDigest,
 		durationMs?: number,
+		fact?: CallFact,
 	): Promise<ReadonlyArray<MiddlewareEffect>> => {
 		if (!deps.middleware?.runAwaitedHook) return [];
-		const built = hookInput(hook, spec, call, decision, options, result, resultDigest);
+		const built = hookInput(hook, spec, call, decision, options, result, resultDigest, fact);
 		const input = {
 			...built,
 			...(durationMs === undefined ? {} : { metadata: { ...built.metadata, durationMs } }),

@@ -45,9 +45,9 @@ import {
 	taskRequestsTestRemoval,
 } from "./merge-gate.js";
 import {
+	callFactsPassRetired,
 	deriveRunVerification,
-	typedValidationFactsFromObservedEffects,
-	typedValidationFactsFromVerifyCalls,
+	typedValidationFactsFromCallFacts,
 	verificationWithHostVerdict,
 } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
@@ -283,7 +283,7 @@ export async function confirmWorkerFailures(
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
 	const { context } = rt;
-	const { checkoutBaseline, envelope, lifecycle, req, runEffects, settlement, toolStats, verifyCalls } = attempt;
+	const { checkoutBaseline, envelope, hostRevision, lifecycle, observedCallFacts, req, settlement, toolStats } = attempt;
 	const {
 		appliedResultContract,
 		applyGrade,
@@ -437,16 +437,21 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
+	const finalRevision = hostRevision.current;
 	const assuranceQuality = {
-		typedValidations: [
-			...typedValidationFactsFromVerifyCalls(snapshotToolStats(toolStats), verifyCalls.calls, runEffects.checkFreshness()),
-			...typedValidationFactsFromObservedEffects(observedRunEffects),
-		],
+		typedValidations: typedValidationFactsFromCallFacts(
+			observedCallFacts,
+			finalRevision,
+			observedRunEffects.baselineFailures,
+		),
 		resultContract: sealedResultContractFact,
 	};
 	const assuranceVerification = deriveRunVerification(
 		{ toolStats: snapshotToolStats(toolStats), typedValidations: assuranceQuality.typedValidations },
-		{ capabilityClass: lifecycle.capabilityClass, checkFreshness: runEffects.checkFreshness() },
+		{
+			capabilityClass: lifecycle.capabilityClass,
+			checkFreshness: { passRetired: callFactsPassRetired(observedCallFacts, finalRevision) },
+		},
 	);
 	const assurance = receiptAssurance({
 		quality: assuranceQuality,

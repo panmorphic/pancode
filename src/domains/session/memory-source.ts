@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { isCallFact } from "../../core/call-fact.js";
 import type { ObservationSourceUnit } from "../memory/index.js";
 import type { SessionEntry } from "./entries.js";
 import { payloadObject, projectMessage } from "./message-projection.js";
@@ -68,17 +69,8 @@ export function observationSourceUnits(entries: readonly SessionEntry[]): Observ
 		}
 		if (entry.role === "tool_result") {
 			if (projection.resolves === null || !pending.delete(projection.resolves)) complete = false;
-			const result = object(object(projection.material).result);
-			const details = object(result.details);
-			if (
-				payload.outcome === "ok" &&
-				payload.isError !== true &&
-				result.isError !== true &&
-				(details.kind === undefined || details.kind === "ok") &&
-				(details.outcome === undefined || details.outcome === "success") &&
-				(details.exitCode === undefined || details.exitCode === 0)
-			)
-				successes.push(entry.turnId);
+			const fact = isCallFact(payload.fact) ? payload.fact : undefined;
+			if (fact !== undefined && fact.delivery === "ran" && fact.outcome === "passed") successes.push(entry.turnId);
 			// A tool that bounded its own output (a ranged or capped read, bounded
 			// shell output) still gave the actor exactly this text, and the ledger
 			// holds that text: the unit is complete as the actor saw it. Coverage

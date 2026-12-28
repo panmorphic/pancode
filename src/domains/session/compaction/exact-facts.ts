@@ -14,12 +14,12 @@
  */
 
 import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
+import { isCallFact } from "../../../core/call-fact.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { expandPath } from "../../../tools/path-utils.js";
-import { shellExitSpeaksForCommand } from "../../../tools/shell-exit-scope.js";
 import type { recallableRefs } from "../../context/working-set/recall.js";
 import type { SessionEntry } from "../entries.js";
 import { toolResultText } from "../message-projection.js";
@@ -148,29 +148,54 @@ function subjectOf(toolName: string, args: Record<string, unknown> | undefined):
 	return parts.length > 0 ? `${toolName} ${parts.join(" ")}` : toolName;
 }
 
-/** The exact numbers one tool result returned, or null when it returned none worth carrying. */
+const OUTCOME_LABEL: Readonly<Record<string, string>> = {
+	timed_out: "timed-out",
+	stopped: "stopped",
+	capped: "capped",
+	failed: "failed",
+};
+
+/** Exact facts one settled tool result carries, or null when it has no Fact or nothing worth carrying. */
 function numericResult(payload: Record<string, unknown>, call: CallFacts | undefined): string | null {
-	if (payload.outcome === "blocked") return null;
-	const recorded = typeof payload.toolName === "string" ? payload.toolName : undefined;
-	const toolName = call?.toolName ?? recorded;
-	// A file's line count is measured on disk; a read's own count would go stale.
+	const fact = isCallFact(payload.fact) ? payload.fact : undefined;
+	if (fact === undefined || (fact.delivery !== "ran" && fact.delivery !== "running")) return null;
+	const toolName = call?.toolName ?? (typeof payload.toolName === "string" ? payload.toolName : undefined);
 	if (toolName === undefined || toolName === "read") return null;
-	const result = isRecord(payload.result) ? payload.result : undefined;
-	const details = isRecord(result?.details) ? result.details : undefined;
+	const details = isRecord(payload.result) && isRecord(payload.result.details) ? payload.result.details : undefined;
 	const facts: string[] = [];
-	const command = call?.args?.command ?? call?.args?.cmd;
-	if (typeof details?.exitCode === "number" && (typeof command !== "string" || shellExitSpeaksForCommand(command)))
-		facts.push(`exit=${details.exitCode}`);
-	if (details?.timedOut === true) facts.push("timed-out");
-	const observation = isRecord(details?.observation) ? details.observation : undefined;
-	if (observation && typeof observation.unit === "string" && observation.unit !== "lines") {
-		const total = observation.totalCount;
-		const shown = observation.shownCount;
-		if (typeof total === "number") facts.push(`${total} ${observation.unit}`);
-		else if (typeof shown === "number") facts.push(`${shown}+ ${observation.unit}`);
+	const isCommand =
+		fact.check !== undefined ||
+		fact.of !== undefined ||
+		toolName === "bash" ||
+		toolName === "verify" ||
+		toolName === "run_script";
+	if (fact.delivery === "running") {
+		facts.push("running");
+	} else {
+		const label = OUTCOME_LABEL[fact.outcome] ?? (fact.outcome === "passed" && isCommand ? "passed" : undefined);
+		if (label !== undefined) facts.push(label);
+		const quotedExit =
+			typeof details?.checkExitCode === "number"
+				? details.checkExitCode
+				: typeof details?.exitCode === "number" && (fact.outcome === "passed" || details.exitCode !== 0)
+					? details.exitCode
+					: undefined;
+		if (
+			isCommand &&
+			(fact.outcome === "passed" || fact.outcome === "failed") &&
+			fact.check?.settled !== false &&
+			quotedExit !== undefined
+		)
+			facts.push(`exit=${quotedExit}`);
 	}
-	if (typeof details?.exitCode === "number" || toolName === "verify")
-		facts.push(...testCounts(toolResultText(payload.result) ?? ""));
+	if (fact.check !== undefined) facts.push(`check=${fact.check.name}${fact.check.settled ? "" : " (unsettled)"}`);
+	if (fact.of !== undefined) facts.push(`of=${fact.of}`);
+	const obs = isRecord(details?.observation) ? details.observation : undefined;
+	if (obs && typeof obs.unit === "string" && obs.unit !== "lines") {
+		if (typeof obs.totalCount === "number") facts.push(`${obs.totalCount} ${obs.unit}`);
+		else if (typeof obs.shownCount === "number") facts.push(`${obs.shownCount}+ ${obs.unit}`);
+	}
+	if (fact.delivery === "ran" && isCommand) facts.push(...testCounts(toolResultText(payload.result) ?? ""));
 	if (facts.length === 0) return null;
 	const id = typeof payload.toolCallId === "string" ? ` call=${payload.toolCallId}` : "";
 	return `${subjectOf(toolName, call?.args)}: ${facts.join(", ")}${id}`;
@@ -186,37 +211,59 @@ function priorResults(summary: string): string[] {
 	return out;
 }
 
-/** Numeric results in ledger order, prior checkpoints' carried lines first. */
-function collectResults(entries: ReadonlyArray<SessionEntry>): string[] {
+function displayChangedPath(filePath: string, cwd: string | undefined): string {
+	if (cwd === undefined || !isAbsolute(filePath)) return filePath;
+	const rel = relative(cwd, filePath);
+	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel) ? rel : filePath;
+}
+
+/** Single pass over entries collecting Fact-confirmed modified paths and numeric results in ledger order. */
+function collectResultsAndModified(
+	fileOps: FileOperations,
+	entries: ReadonlyArray<SessionEntry>,
+	cwd: string | undefined,
+): { results: string[]; modified: Set<string> } {
 	const expanded = expandChainMessages(entries);
 	const calls = collectCalls(expanded);
-	const out: string[] = [];
+	const results: string[] = [];
+	const modified = new Set<string>();
+	const factChecked = new Set<string>();
 	for (const entry of expanded) {
 		if (entry.kind === "compactionSummary") {
-			out.push(...priorResults(entry.summary));
+			results.push(...priorResults(entry.summary));
+			recordPriorFileOperations(entry.summary, (op, path) => {
+				if (op !== "read") modified.add(path.trim());
+			});
 			continue;
 		}
 		if (entry.kind !== "message" || entry.role !== "tool_result" || !isRecord(entry.payload)) continue;
-		const id = entry.payload.toolCallId;
-		const line = numericResult(entry.payload, typeof id === "string" ? calls.get(id) : undefined);
-		if (line !== null) out.push(line);
+		const id = typeof entry.payload.toolCallId === "string" ? entry.payload.toolCallId : undefined;
+		const call = id === undefined ? undefined : calls.get(id);
+		const line = numericResult(entry.payload, call);
+		if (line !== null) results.push(line);
+		const fact = isCallFact(entry.payload.fact) ? entry.payload.fact : undefined;
+		if (fact === undefined) continue;
+		if (typeof call?.args?.path === "string") factChecked.add(call.args.path.trim());
+		if (fact.delivery === "ran" && fact.changes.kind !== "none") {
+			for (const target of fact.changes.paths ?? []) modified.add(displayChangedPath(target, cwd));
+		}
 	}
-	const unique = [...new Set(out.reverse())].reverse();
-	return unique.slice(-RESULTS_MAX);
+	for (const path of fileOps.modified) if (!factChecked.has(path)) modified.add(path);
+	return { results: [...new Set(results.reverse())].reverse().slice(-RESULTS_MAX), modified };
 }
 
-/** The whole body of a short hidden result, quoted, or "" when it is longer, blocked or empty. */
+/** The whole body of a short hidden result, quoted, or "" when it has no Fact, did not run, is longer or empty. */
 function literalOf(entry: SessionEntry): string {
-	if (entry.kind !== "message" || !isRecord(entry.payload) || entry.payload.outcome === "blocked") return "";
+	if (entry.kind !== "message" || !isRecord(entry.payload)) return "";
+	const fact = isCallFact(entry.payload.fact) ? entry.payload.fact : undefined;
+	if (fact === undefined || fact.delivery !== "ran") return "";
 	const flat = (toolResultText(entry.payload.result) ?? "").replace(/\s+/gu, " ").trim();
 	return flat.length > 0 && flat.length <= LITERAL_MAX_CHARS ? ` value=${JSON.stringify(flat)}` : "";
 }
 
 /**
- * The `<exact-facts>` block for a checkpoint over `entries`: every file
- * `fileOps` names, modified first, measured against `cwd` when it is known,
- * each with the recall ref of its newest hidden read, the newest other hidden
- * results' refs, and the newest numeric tool results. Empty when there is nothing to state.
+ * The `<exact-facts>` block for a checkpoint over `entries`: every file `fileOps` and Fact changes name,
+ * modified first, measured against `cwd` when known, recall refs, and newest Fact results.
  */
 export function formatExactFacts(
 	fileOps: FileOperations,
@@ -227,8 +274,9 @@ export function formatExactFacts(
 	const reads = new Map(
 		hidden.flatMap((row) => (row.toolName === "read" && row.path ? [[row.path.trim(), row.ref]] : [])),
 	);
-	const modified = [...fileOps.modified].sort();
-	const readOnly = [...fileOps.read].filter((filePath) => !fileOps.modified.has(filePath)).sort();
+	const { results, modified: modifiedSet } = collectResultsAndModified(fileOps, entries, cwd);
+	const modified = [...modifiedSet].sort();
+	const readOnly = [...fileOps.read].filter((filePath) => !modifiedSet.has(filePath)).sort();
 	const files = [
 		...modified.map((filePath) => ["modified", filePath] as const),
 		...readOnly.map((filePath) => ["read", filePath] as const),
@@ -240,7 +288,6 @@ export function formatExactFacts(
 		.filter((row) => row.toolName !== "read" && row.toolName !== "assistant")
 		.slice(-RESULTS_MAX)
 		.map((row) => `${oneLine(`${row.ref} ${row.toolName} ${row.path ?? ""}`, 240)}${literalOf(row.entry)}`);
-	const results = collectResults(entries);
 	if (files.length === 0 && refs.length === 0 && results.length === 0) return "";
 	// No re-read advice here: a live 20k-window run took it as an order and re-read whole
 	// files until each read forced another compaction. The edit guard asks at the edit.

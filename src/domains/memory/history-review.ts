@@ -21,6 +21,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { replySegment } from "../../core/answer-segments.js";
+import { type CallFact, isCallFact } from "../../core/call-fact.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -32,11 +33,10 @@ import type { SessionLedgerStat } from "../session/related-ledgers.js";
 import { sessionLedgersForRoots } from "../session/related-ledgers.js";
 import {
 	atWorkspaceRoot,
+	callFactPassed,
 	commandSegment,
 	commandSegments,
-	successfulShellReceipt,
 	verifyReceiptCommand,
-	verifyRunPassed,
 } from "./command-evidence.js";
 import { recordObservedRead, repositoryRelativePath } from "./lesson-evidence.js";
 import { exercisesWork } from "./notes.js";
@@ -845,42 +845,6 @@ interface RenderedItem {
 const SOURCE_READS_WORTH_REVIEW = 2;
 /** Shortest Read excerpt worth treating as source evidence (matches `LESSON_QUOTE_MIN_CHARS`). */
 const READ_EVIDENCE_MIN_CHARS = 12;
-const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
-	ToolNames.Write,
-	ToolNames.Edit,
-	ToolNames.Dispatch,
-	ToolNames.FleetTransfer,
-	ToolNames.RunScript,
-]);
-const READONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
-	"status",
-	"diff",
-	"log",
-	"show",
-	"branch",
-	"rev-parse",
-	"remote",
-	"describe",
-	"tag",
-]);
-const MUTATING_SHELL_PATTERN =
-	/(?:^|[;&|]\s*)(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|patch|tee|truncate|install)\b|(?:^|[^0-9&])>(?!&|\s*\/dev\/null)|\bsed\s+(?:-[a-zA-Z]*i|--in-place)\b|\bgit\s+(?:checkout|switch|restore|reset|clean|apply|am|cherry-pick|merge|rebase|pull|stash|revert)\b/u;
-
-function mutatesWorkspace(
-	name: string,
-	args: Record<string, unknown>,
-	command: string | null,
-	failed: boolean,
-): boolean {
-	if (failed) return false;
-	if (WORKSPACE_MUTATING_TOOLS.has(name)) return true;
-	if (name === ToolNames.Git) {
-		const sub =
-			typeof args.subcommand === "string" ? args.subcommand : typeof args.action === "string" ? args.action : "";
-		return !READONLY_GIT_SUBCOMMANDS.has(sub.trim());
-	}
-	return command !== null && MUTATING_SHELL_PATTERN.test(command);
-}
 
 function hasGroundableCommand(forms: readonly string[], root: string): boolean {
 	return forms.some((form) => {
@@ -930,10 +894,10 @@ function renderEntry(
 	if (call === undefined) return null;
 	if (seen.has(id)) return { resolves: id, items: [] };
 	const result = record(payload.result);
-	const failed = payload.isError === true || payload.outcome !== "ok";
+	const fact = isCallFact(payload.fact) ? payload.fact : undefined;
 	// A gateway chain ran real steps; each settled, admitted child speaks for
-	// itself with its own id, exactly as the ledger's other readers expand it.
-	const children = gatewayChainReceipts(call.name, result);
+	// itself with its own id and Fact, as the ledger's other readers expand it.
+	const children = gatewayChainReceipts(call.name, result, fact);
 	if (children.length > 0) {
 		return {
 			resolves: id,
@@ -941,11 +905,7 @@ function renderEntry(
 				const childId = `${id}:${child.id}`;
 				if (seen.has(childId)) return [];
 				const childResult = record(child.result);
-				const childFailed =
-					child.admission.outcome !== "ok" ||
-					child.admission.decision !== "allowed" ||
-					record(childResult.details).kind !== "ok";
-				return [renderOutcome(childId, child.capability, child.args, childResult, childFailed, root)];
+				return [renderOutcome(childId, child.capability, child.args, childResult, child.fact, root)];
 			}),
 		};
 	}
@@ -953,7 +913,7 @@ function renderEntry(
 	const effective = effectiveToolCall(call.name, call.args, result.details);
 	return {
 		resolves: id,
-		items: [renderOutcome(id, effective.toolName, effective.args ?? {}, result, failed, root)],
+		items: [renderOutcome(id, effective.toolName, effective.args ?? {}, result, fact, root)],
 	};
 }
 
@@ -962,10 +922,19 @@ function renderOutcome(
 	name: string,
 	args: Record<string, unknown>,
 	result: Record<string, unknown>,
-	failed: boolean,
+	fact: CallFact | undefined,
 	root: string,
 ): RenderedItem {
 	const details = record(result.details);
+	const ran = fact !== undefined && fact.delivery === "ran";
+	const succeeded = callFactPassed(fact);
+	const failed =
+		ran &&
+		(fact.outcome === "failed" ||
+			fact.outcome === "timed_out" ||
+			fact.outcome === "stopped" ||
+			fact.outcome === "capped");
+	const mutated = ran && fact.changes.kind !== "none";
 	const bashCommand = name === ToolNames.Bash && typeof args.command === "string" ? args.command : null;
 	const verifyCommand = name === ToolNames.Verify ? verifyReceiptCommand(details, root) : null;
 	const command = bashCommand ?? verifyCommand;
@@ -978,7 +947,8 @@ function renderOutcome(
 		// A source investigation can teach a repository fact with no command
 		// behind it. A successful read carries a bounded excerpt so a lesson can
 		// quote it; the quote is verified against the checkout before it counts.
-		const path = !failed && name === ToolNames.Read && detail.length > 0 ? repositoryRelativePath(detail, [root]) : null;
+		const path =
+			succeeded && name === ToolNames.Read && detail.length > 0 ? repositoryRelativePath(detail, [root]) : null;
 		// What PanCode's own verification route answered is what makes the recipe a
 		// session found next worth keeping: a bare "verify" line hid that it found nothing.
 		const verdict =
@@ -995,7 +965,7 @@ function renderOutcome(
 			read,
 			// Only genuine Read excerpts long enough to hold a verifiable quote count as source evidence.
 			worthReview: read !== null && read.excerpt.trim().length >= READ_EVIDENCE_MIN_CHARS ? "source" : null,
-			mutatedWorkspace: mutatesWorkspace(name, args, null, failed),
+			mutatedWorkspace: mutated,
 			hadFailure: failed && name === ToolNames.Verify,
 			hadVerify: name === ToolNames.Verify,
 			runs: [],
@@ -1007,11 +977,7 @@ function renderOutcome(
 	// else proves no form: redacted text is not what ran and grounds no lesson.
 	const exact = redacted === command && !/[\r\n]/u.test(command) && command.length <= COMMAND_MAX_CHARS;
 	const shown = exact ? command : shortText(redacted, COMMAND_MAX_CHARS);
-	// Parity with live intervention: verify receipts use `verifyRunPassed`, bash uses `successfulShellReceipt`.
-	const succeeded =
-		verifyCommand !== null ? verifyRunPassed(!failed, details) : successfulShellReceipt(!failed, details);
 	const nonTrivialCommand = !TRIVIAL_COMMAND.test(command.trim());
-	const mutated = mutatesWorkspace(name, args, command, !succeeded);
 	if (succeeded) {
 		// The exact command and each segment it vouches for, as the shell ran
 		// them: exit 0 from a pure `&&` chain run from the root proves every
@@ -1035,8 +1001,22 @@ function renderOutcome(
 			runs: forms.map((form) => ({ command: form, ok: true, diagnostic: "" })),
 		};
 	}
+	if (!failed) {
+		return {
+			line: shown,
+			counted: true,
+			callId: id,
+			succeeded: [],
+			read: null,
+			worthReview: null,
+			nonTrivialCommand,
+			mutatedWorkspace: mutated,
+			hadFailure: false,
+			hadVerify: verifyCommand !== null,
+			runs: [],
+		};
+	}
 	const failure = shortText(redactForMemoryRoute(diagnostic(result)), DIAGNOSTIC_MAX_CHARS);
-	const launched = verifyCommand === null || details.launched !== false;
 	return {
 		line: `FAILED: ${shown} => ${failure}`,
 		counted: true,
@@ -1046,9 +1026,10 @@ function renderOutcome(
 		// A lone failure with no succeeded receipt cannot ground a lesson on its own.
 		worthReview: null,
 		nonTrivialCommand,
-		hadFailure: launched,
+		mutatedWorkspace: mutated,
+		hadFailure: true,
 		hadVerify: verifyCommand !== null,
-		runs: exact && launched ? [{ command, ok: false, diagnostic: failure }] : [],
+		runs: exact ? [{ command, ok: false, diagnostic: failure }] : [],
 	};
 }
 

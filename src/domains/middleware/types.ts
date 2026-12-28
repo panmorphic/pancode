@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CallFact } from "../../core/call-fact.js";
 import type { ModelRunInfo } from "../../core/model-tier.js";
 import {
 	MIDDLEWARE_EFFECT_KINDS,
@@ -229,6 +230,8 @@ export interface MiddlewareHookInput {
 	toolArgs?: Readonly<Record<string, unknown>>;
 	/** Structured result details, supplied by the registry on after_tool. Read-only by contract. */
 	toolResultDetails?: Readonly<Record<string, unknown>>;
+	/** Host-authored CallFact for this settled tool call, supplied by the registry on after_tool. */
+	fact?: Readonly<CallFact>;
 	/** Bounded deterministic diagnostic supplied by the result-disposition layer on after_tool. */
 	toolResultDigest?: Readonly<ToolResultDigest>;
 	/** Supplied by the registry to the awaited phase at tool points only, where extension hooks run. */

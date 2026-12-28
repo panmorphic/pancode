@@ -5,9 +5,11 @@
  * are its assessment's, journaled as evidence.assessed (src/domains/evidence/assessment.ts, #434).
  */
 
+import type { CallFact } from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
@@ -34,18 +36,22 @@ interface CreateRunResultQualityInput {
 	resultContract?: RunResultContractFact | null;
 }
 
+/** One parent-verified CallFact settled during a worker run. */
+export interface VerifiedCallFact {
+	readonly toolCallId: string;
+	readonly tool: string;
+	readonly fact: CallFact;
+	/** Canonical `verify` check identity from the call's arguments, when `tool === "verify"`. */
+	readonly checkIdentity?: string | null;
+	/** True when a `verify` call only listed declared checks. */
+	readonly listing?: true;
+}
+
 /** Whether the tool's latest executed call ran on the run's final tree, so its aggregate can speak for that tree. */
 function toolRanOnFinalTree(freshness: CheckFreshness, tool: string): boolean {
 	return !freshness.mutationObserved || freshness.tools.has(tool);
 }
 
-/**
- * `verify` is PanCode's typed verifier tool. Its sealed aggregate records the
- * tool identity and pass/fail result; observed shell checks enter separately
- * through the run-effects recorder. The aggregate cannot tell which call ran
- * when, so it seals nothing unless the latest executed call ran on the final
- * tree: then an all-pass aggregate includes a pass of that tree (bt-27c).
- */
 function typedValidationFactsFromToolStats(
 	toolStats: ReadonlyArray<Pick<RunResultDraft["toolStats"][number], "tool" | "count" | "ok" | "errors" | "blocked">>,
 	freshness: CheckFreshness,
@@ -59,16 +65,8 @@ function typedValidationFactsFromToolStats(
 		}));
 }
 
-/**
- * One finished `verify` call, in the order the run finished them. `check` is
- * the call's {@link verifyCheckIdentity}, or null when the finish could not be
- * tied to the arguments of its start. `outcome` is null when the finish named
- * no outcome this build recognizes. `unresolved` is a call whose check name
- * resolved to nothing, so like `blocked` it ran no check. `listing` marks a call
- * that only listed the declared checks: whatever its outcome, it ran no check.
- */
+/** One finished `verify` call (still consumed by headless run records until that lane folds onto CallFact). */
 export interface VerifyCallOutcome {
-	/** The engine call id, a chain step as `<call id>:<step id>`, that places the call among the run's mutations. */
 	toolCallId?: string;
 	check: string | null;
 	outcome: "ok" | "error" | "blocked" | "unresolved" | null;
@@ -86,7 +84,7 @@ export function verifyCallStart(args: unknown): VerifyCallStart {
 	return { check: verifyCheckIdentity(args), listing: isVerifyListing(args) };
 }
 
-/** One finished `verify` call, tied to what its start named. */
+/** One finished `verify` call, tied to what its start named (still used by headless run records). */
 export function settledVerifyCall(
 	start: VerifyCallStart | undefined,
 	outcome: VerifyCallOutcome["outcome"],
@@ -161,23 +159,7 @@ function typedVerifyFact(
 	};
 }
 
-/**
- * Typed validation facts for `verify`, one per check the run ran. A check's
- * latest executed outcome decides it: an earlier failure the run fixed and
- * re-ran clean seals as passed, and a pass the run later broke seals as failed.
- * Only calls that ran on the final tree count: a pass or a red from before a
- * later workspace mutation judged a tree that is gone and seals nothing, as an
- * observed shell check does (bt-27c). A call the recorder cannot place counts
- * only in a run with no mutation. A blocked attempt never ran the check, so it
- * supersedes nothing, and a check with only blocked calls seals no validation
- * fact. A call naming a check that does not exist ran nothing either, and is
- * treated the same way, as is a call that only listed the declared checks.
- *
- * Calls that cannot be tied to a check share one fact that passes only when
- * every such call passed. When no call can be tied to a check, the result is
- * the per-tool aggregate, excluding checks whose calls were all blocked and
- * any aggregate whose latest executed call predates a later mutation.
- */
+/** Headless run records' verify-call projection (kept until the headless lane folds onto CallFact). */
 export function typedValidationFactsFromVerifyCalls(
 	toolStats: ReadonlyArray<Pick<RunResultDraft["toolStats"][number], "tool" | "count" | "ok" | "errors" | "blocked">>,
 	calls: ReadonlyArray<VerifyCallOutcome>,
@@ -217,6 +199,74 @@ export function typedValidationFactsFromVerifyCalls(
 	return facts;
 }
 
+/** Typed validation facts (`tool:verify` and `command:*`) from parent-verified CallFacts on `finalRevision`. */
+export function typedValidationFactsFromCallFacts(
+	calls: ReadonlyArray<VerifiedCallFact>,
+	finalRevision: number,
+	baselineFailures?: ReadonlyMap<string, string>,
+): RunResultTypedValidationFact[] {
+	const verifyByCheck = new Map<string, Array<"ok" | "error">>();
+	const verifyUnattributed: Array<"ok" | "error"> = [];
+	const commandsByIdentity = new Map<string, { labels: readonly string[]; passed: boolean }>();
+	for (const { tool, fact, checkIdentity, listing } of calls) {
+		if (
+			fact.delivery !== "ran" ||
+			fact.revision !== finalRevision ||
+			(fact.revisionAfter ?? fact.revision) !== finalRevision
+		)
+			continue;
+		if (tool === ToolNames.Verify && listing !== true && fact.outcome !== "stopped" && fact.outcome !== "none") {
+			const verdict: "ok" | "error" = fact.outcome === "passed" && fact.check?.settled !== false ? "ok" : "error";
+			const check = checkIdentity ?? fact.check?.identity ?? null;
+			if (check === null) verifyUnattributed.push(verdict);
+			else verifyByCheck.set(check, [...(verifyByCheck.get(check) ?? []), verdict]);
+		}
+		if (fact.check?.settled !== true || (fact.outcome !== "passed" && fact.outcome !== "failed")) continue;
+		const labels =
+			fact.check.declared.length > 0
+				? fact.check.declared
+				: tool === ToolNames.Verify && fact.check.name === "tool:verify"
+					? []
+					: [fact.check.name];
+		if (labels.length > 0) commandsByIdentity.set(fact.check.identity, { labels, passed: fact.outcome === "passed" });
+	}
+	const facts: RunResultTypedValidationFact[] = [...verifyByCheck].map(([check, outcomes]) =>
+		typedVerifyFact(check, outcomes, outcomes.at(-1) === "ok"),
+	);
+	if (verifyUnattributed.length > 0)
+		facts.push(
+			typedVerifyFact(
+				null,
+				verifyUnattributed,
+				verifyUnattributed.every((o) => o === "ok"),
+			),
+		);
+	const seen = new Set<string>();
+	for (const { labels, passed } of commandsByIdentity.values()) {
+		for (const command of labels) {
+			if ((!passed && baselineFailures?.has(command)) || seen.has(`${command}\0${passed}`)) continue;
+			seen.add(`${command}\0${passed}`);
+			facts.push({
+				sourceId: `${OBSERVED_COMMAND_PREFIX}${JSON.stringify(command).slice(1, -1)}`.slice(0, 512),
+				validatorDigest: sha256Hex(canonicalJsonStrict({ command, passed })),
+				passed,
+			});
+		}
+	}
+	return facts;
+}
+
+/** True when a passing settled check ran on an earlier tree revision before a later workspace mutation. */
+export function callFactsPassRetired(calls: ReadonlyArray<VerifiedCallFact>, finalRevision: number): boolean {
+	return calls.some(
+		({ fact }) =>
+			fact.delivery === "ran" &&
+			fact.outcome === "passed" &&
+			fact.check?.settled === true &&
+			fact.revision < finalRevision,
+	);
+}
+
 /** Create the required, JSON-clean quality block for one receipt finalization. */
 export function createRunResultQuality(input: CreateRunResultQualityInput): RunResultQuality {
 	const schemaDigest = input.responseSchema === undefined ? null : canonicalResponseSchemaDigest(input.responseSchema);
@@ -237,14 +287,6 @@ export function createRunResultQuality(input: CreateRunResultQualityInput): RunR
 		resultContract: input.resultContract ?? null,
 	};
 }
-
-/**
- * Tools whose result is a check result. Identity is explicit, never a name
- * heuristic: bookkeeping tools such as `decide` or `tasks`, and gateway
- * capabilities named like checks, run no check (x1-2). Observed shell checks
- * enter through the run-effects recorder instead.
- */
-const VALIDATION_TOOLS: ReadonlySet<string> = new Set(["verify"]);
 
 /**
  * Observed checks as typed facts, judged against the final tree: only clean checks and failures observed since the
@@ -290,48 +332,6 @@ export function unclassifiedAfterLastCheck(
 	};
 }
 
-function isValidationTool(tool: string): boolean {
-	return VALIDATION_TOOLS.has(tool);
-}
-
-/**
- * A validation tool the run was observed to call, whatever it answered. With
- * typed facts supplied, `verify` ran a check only when it sealed one: a call that
- * listed the checks or named none that exists ran nothing.
- */
-function ranValidationTool(
-	draft: Pick<RunResultDraft, "toolStats"> & { typedValidations?: ReadonlyArray<RunResultTypedValidationFact> },
-): boolean {
-	const verifyRan =
-		draft.typedValidations === undefined || draft.typedValidations.some((fact) => fact.sourceId === "tool:verify");
-	return draft.toolStats.some(
-		(stat) => stat.count > 0 && isValidationTool(stat.tool) && (stat.tool !== "verify" || verifyRan),
-	);
-}
-
-/**
- * Whether some validation tool passed. `verify` answers through its typed
- * facts when the receipt has them, because the per-tool aggregate cannot tell
- * a check the run fixed and re-ran from one it left failing, nor a check from a
- * call that only listed the checks. Supplied typed facts are therefore the only
- * word for `verify`: none means no check passed. Without typed facts its
- * aggregate decides, and only when its latest executed call ran on the final
- * tree (bt-27c).
- */
-function hasPassingValidation(
-	toolStats: RunResultDraft["toolStats"],
-	typedValidations: ReadonlyArray<RunResultTypedValidationFact> | undefined,
-	freshness: CheckFreshness | undefined,
-): boolean {
-	const verifyFacts = (typedValidations ?? []).filter((fact) => fact.sourceId === "tool:verify");
-	return toolStats.some((stat) => {
-		if (!isValidationTool(stat.tool)) return false;
-		if (stat.tool === "verify" && typedValidations !== undefined)
-			return verifyFacts.length > 0 && verifyFacts.every((fact) => fact.passed);
-		return stat.ok > 0 && stat.errors === 0 && (freshness === undefined || toolRanOnFinalTree(freshness, stat.tool));
-	});
-}
-
 /** Facts only shell checks the host observed answer as those commands, never as the `verify` tool (bt-45 F). */
 function typedFactsBasis(facts: ReadonlyArray<RunResultTypedValidationFact>): RunResultVerification["basis"] {
 	return facts.every((fact) => fact.sourceId.startsWith(OBSERVED_COMMAND_PREFIX))
@@ -343,13 +343,16 @@ function typedFactsBasis(facts: ReadonlyArray<RunResultTypedValidationFact>): Ru
  * Derive the receipt's descriptive evidence-confidence marker without
  * changing execution semantics. ACP agents may validate externally, so lack
  * of PanCode-observed validation is unknown rather than a negative assertion.
- * Pass the receipt's typed validations so the marker agrees with them, and the
- * run's check freshness so a validation tool's pass from before a later edit
- * cannot verify; an ACP peer's tools have no mutation stream to judge by.
+ * Every validation verdict comes solely from `typedValidations` (built from
+ * verified CallFacts); calls without a Fact never verify or fail a run.
  */
 export function deriveRunVerification(
 	draft: Pick<RunResultDraft, "toolStats"> & { typedValidations?: ReadonlyArray<RunResultTypedValidationFact> },
-	context: { capabilityClass?: string | null; acpDelegation?: boolean; checkFreshness?: CheckFreshness } = {},
+	context: {
+		capabilityClass?: string | null;
+		acpDelegation?: boolean;
+		checkFreshness?: Pick<CheckFreshness, "passRetired">;
+	} = {},
 ): RunResultVerification {
 	if (context.capabilityClass === "read-only") {
 		return { state: "not_applicable", basis: "read-only-agent" };
@@ -358,18 +361,6 @@ export function deriveRunVerification(
 	if (failed.length > 0) return { state: "unverified", basis: typedFactsBasis(failed) };
 	const passed = draft.typedValidations?.filter((fact) => fact.passed) ?? [];
 	if (passed.length > 0) return { state: "verified", basis: typedFactsBasis(passed) };
-	if (hasPassingValidation(draft.toolStats, draft.typedValidations, context.checkFreshness)) {
-		return { state: "verified", basis: "validation-tool" };
-	}
-	// The basis names the claimant that answered and the state carries its
-	// verdict (glossary: grounded is "observed to run and pass, named by its
-	// claimant"). A validation tool that ran and failed was still observed, so
-	// reporting `no-validation-tool` contradicted the receipt's own typed
-	// validations. It also outranks the ACP basis, which exists for a
-	// peer whose validation PanCode could not see.
-	if (ranValidationTool(draft)) {
-		return { state: "unverified", basis: "validation-tool" };
-	}
 	if (context.acpDelegation === true) {
 		return { state: "unknown", basis: "acp-external-unobserved" };
 	}

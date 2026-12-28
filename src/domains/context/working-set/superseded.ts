@@ -20,7 +20,7 @@
 import { isRecord } from "../../../core/type-guards.js";
 import type { SessionEntry } from "../../session/entries.js";
 import type { EvictionCandidate, WorkingSetView } from "./contract.js";
-import { toolResultPayload, toolResultText } from "./payload.js";
+import { callFactOf, isPassedFact, toolResultPayload, toolResultText } from "./payload.js";
 
 /** Gross pending body bytes a batch needs before it commits; one break buys back at least this much. */
 export const SUPERSEDED_FLOOR_BYTES = 32 * 1024;
@@ -64,7 +64,7 @@ interface Delivery {
 interface Occurrence {
 	rowId: string;
 	toolCallId: string;
-	isError: boolean;
+	passed: boolean;
 	delivery: Delivery | null;
 	bytes: number;
 }
@@ -96,7 +96,7 @@ function occurrenceOf(entry: SessionEntry): Occurrence | null {
 	return {
 		rowId: entry.turnId,
 		toolCallId,
-		isError: obj.isError === true || obj.error === true,
+		passed: isPassedFact(callFactOf(obj)),
 		delivery: deliveryOf(result),
 		bytes: Buffer.byteLength(toolResultText(result), "utf8"),
 	};
@@ -172,7 +172,7 @@ export function selectSuperseded(input: SupersededInput): SupersededCandidate[] 
 			});
 			continue;
 		}
-		if (!occurrence.isError) covers.set(call.identity, [...later, occurrence]);
+		if (occurrence.passed) covers.set(call.identity, [...later, occurrence]);
 	}
 	return selected.reverse();
 }
