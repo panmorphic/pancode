@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Dirent, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	normalizePathBoundaryEntry,
 	PathBoundaryError,
@@ -12,7 +12,7 @@ import {
 } from "../../core/path-boundary.js";
 import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { defaultPancodePrivateDirs, pancodeStateDir, resolvePancodeDirs } from "../../core/xdg.js";
+import { defaultPancodePrivateDirs, resolvePancodeDirs } from "../../core/xdg.js";
 import {
 	HOME_AGENT_SECRET_RELATIVE_PATHS,
 	HOME_SECRET_RELATIVE_PATHS,
@@ -193,32 +193,24 @@ type InferredPathToken =
 
 /** Subdirectory under `<state>/scratch/` where oversized dispatch briefings are written for the run. */
 export const DISPATCH_BRIEFINGS_SUBDIR = "dispatch-briefings";
-const DISPATCH_BRIEFING_FILE_RE = /^[0-9a-f]{24}\.md$/u;
 
-/** Blank harness-written briefing offload paths so prose inference never treats them as user-authored absolute paths. */
-function blankDispatchBriefingPaths(text: string): string {
-	if (!text.includes(DISPATCH_BRIEFINGS_SUBDIR)) return text;
-	let briefingDir: string;
-	try {
-		briefingDir = canonicalizeExistingPath(join(pancodeStateDir(), "scratch", DISPATCH_BRIEFINGS_SUBDIR));
-	} catch {
-		// An unresolvable state dir has no harness briefing offload directory to exempt.
-		return text;
-	}
-	return text.replace(POSIX_ABSOLUTE_TOKEN_RE, (match: string, raw: string, slash: string) => {
-		const token = raw.replace(TRAILING_SENTENCE_DOTS_RE, "");
-		const canonical = canonicalizeRawPath(token, briefingDir);
-		if (
-			canonical === null ||
-			dirname(canonical) !== briefingDir ||
-			!DISPATCH_BRIEFING_FILE_RE.test(basename(canonical))
-		) {
-			return match;
-		}
-		const prefix = match.slice(0, match.length - raw.length - slash.length);
-		const trailing = raw.slice(token.length);
-		return `${prefix}${" ".repeat(token.length)}${trailing}${slash}`;
-	});
+/**
+ * Host-owned mapping from an exact offloaded briefing reference string back to its
+ * original briefing text. Only active host offloads are registered here, so scope
+ * inference judges the real briefing while never exempting caller-authored paths.
+ */
+const offloadedBriefingSources = new Map<string, string>();
+
+export function registerOffloadedBriefingSource(replacement: string, sourceText: string): void {
+	offloadedBriefingSources.set(replacement, sourceText);
+}
+
+export function offloadedBriefingSource(briefing: string | undefined): string | undefined {
+	return briefing === undefined ? undefined : offloadedBriefingSources.get(briefing);
+}
+
+export function unregisterOffloadedBriefingSource(replacement: string): void {
+	offloadedBriefingSources.delete(replacement);
 }
 
 function inferredPaths(
@@ -227,8 +219,9 @@ function inferredPaths(
 ): { paths: string[]; droppedTokens: string[] } {
 	const paths = new Set<string>();
 	const droppedTokens = new Set<string>();
+	const briefing = offloadedBriefingSource(req.briefing) ?? req.briefing ?? "";
 	const text = withoutMemberCalls(
-		blankDispatchBriefingPaths(`${req.task}\n${req.briefing ?? ""}`)
+		`${req.task}\n${briefing}`
 			.replace(/^```json[^\n]*\n[\s\S]*?^```[ \t]*$/gmu, "")
 			.replace(SCHEME_URI_RE, "")
 			.replace(HOME_PATH_RE, ""),
@@ -533,7 +526,7 @@ function blankForbiddenAbsoluteTokens(text: string): string {
 
 // Rule tokens go first, so a URL or home path inside a rule's gap still reads as a token, not as blank words.
 function withoutNonWorkspaceTokens(text: string): string {
-	return blankDispatchBriefingPaths(blankForbiddenAbsoluteTokens(text))
+	return blankForbiddenAbsoluteTokens(text)
 		.replace(SCHEME_URI_RE, (url) => " ".repeat(url.length))
 		.replace(HOME_PATH_RE, (path) => " ".repeat(path.length));
 }
@@ -597,9 +590,9 @@ function directoryHoldsWorkspaceCredential(root: string): boolean {
 	return false;
 }
 
-function sensitiveWorkspacePathReason(canonicalTarget: string, canonicalBase: string): string | null {
+export function sensitiveWorkspacePathReason(canonicalTarget: string, canonicalWorkspace: string): string | null {
 	const home = canonicalizeExistingPath(process.env.HOME ?? homedir());
-	const isRoot = canonicalTarget === canonicalBase;
+	const isRoot = canonicalTarget === canonicalWorkspace;
 	const overlaps = (dir: string): boolean => {
 		const target = canonicalizeExistingPath(dir);
 		return isSameOrDescendant(canonicalTarget, target) || (!isRoot && isSameOrDescendant(target, canonicalTarget));
@@ -614,7 +607,7 @@ function sensitiveWorkspacePathReason(canonicalTarget: string, canonicalBase: st
 	}
 	if (workerSecretPaths(home).some(overlaps)) return "is or contains a credential store";
 	if (isRoot) return null;
-	const rel = relative(canonicalBase, canonicalTarget).split(sep).join("/");
+	const rel = relative(canonicalWorkspace, canonicalTarget).split(sep).join("/");
 	const parts = rel.split("/");
 	if (
 		parts.some(
@@ -645,6 +638,8 @@ type WorkspaceAbsolutePathKind =
 /**
  * Classify an absolute path against a workspace root by its canonical target after symlinks
  * (judging non-existent paths by their nearest existing parent, never by string prefixes).
+ * Protected components are always checked relative to `workspaceRoot` (the session workspace),
+ * never relative to a nested `baseRoot` (`cwd`).
  */
 export function classifyWorkspaceAbsolutePath(
 	rawPath: string,
@@ -666,7 +661,7 @@ export function classifyWorkspaceAbsolutePath(
 		}
 		return { kind: "outside", canonical: canonicalTarget };
 	}
-	const sensitive = sensitiveWorkspacePathReason(canonicalTarget, canonicalBase);
+	const sensitive = sensitiveWorkspacePathReason(canonicalTarget, canonicalWorkspace);
 	if (sensitive !== null) return { kind: "sensitive", reason: sensitive };
 	if (canonicalTarget === canonicalBase) return { kind: "root", canonical: canonicalTarget };
 	const rel = relative(canonicalBase, canonicalTarget).split(sep).join("/");
@@ -811,7 +806,8 @@ function inferredPathScope(req: DispatchRequest, cwd: string): DispatchPathScope
 	for (const candidate of taskScope.paths) addProvenance(workingEntries, candidate.path, candidate.evidence);
 	recordParentTokens(taskScope.parentTokens);
 	if (req.briefing !== undefined) {
-		const briefingScope = strictInferredPaths(req.briefing, "briefing", cwd);
+		const briefingText = offloadedBriefingSource(req.briefing) ?? req.briefing;
+		const briefingScope = strictInferredPaths(briefingText, "briefing", cwd);
 		for (const candidate of briefingScope.paths) addProvenance(workingEntries, candidate.path, candidate.evidence);
 		recordParentTokens(briefingScope.parentTokens);
 	}

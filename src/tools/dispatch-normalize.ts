@@ -21,12 +21,15 @@
  * (src/tools/gateway/index.ts), which adds its own notice line.
  */
 
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { isRecord } from "../core/type-guards.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, requestRunRole } from "../domains/dispatch/execution-role.js";
 import {
 	declaredScopeReplacementDiagnostic,
+	offloadedBriefingSource,
+	registerOffloadedBriefingSource,
 	relativizeWorkspaceAbsoluteTokens,
 	resolveDispatchPathScope,
 } from "../domains/dispatch/path-scope.js";
@@ -144,19 +147,32 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 				`${NOTICE_PREFIX} ${label(index)}: wrote oversized briefing (${briefingRepair.originalBytes} bytes > ${DISPATCH_BRIEFING_MAX_BYTES}) to ${briefingRepair.filePath} for the worker to read; keep inline briefings within ${DISPATCH_BRIEFING_MAX_BYTES} bytes.`,
 			);
 		}
+		// Never treat an outside Scout's external cwd as the session workspace for path rewriting.
+		if (request.externalReadRoot !== undefined) continue;
 		const cwd = request.cwd ?? process.cwd();
 		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd);
 		// Briefing prose only enters scope inference when no typed intent is declared.
-		const briefing =
-			request.intent === undefined && request.briefing !== undefined
-				? relativizeWorkspaceAbsoluteTokens(request.briefing, cwd)
-				: undefined;
-		const textRewrites = [...task.rewrites, ...(briefing?.rewrites ?? [])];
-		if (textRewrites.length > 0) {
+		let inlineBriefing: { text: string; rewrites: Array<{ from: string; to: string }> } | undefined;
+		let offloadedBriefingRewrites: Array<{ from: string; to: string }> = [];
+		if (request.intent === undefined && request.briefing !== undefined) {
+			const originalSource = offloadedBriefingSource(request.briefing);
+			if (originalSource !== undefined && briefingRepair !== null) {
+				const rewritten = relativizeWorkspaceAbsoluteTokens(originalSource, cwd);
+				if (rewritten.rewrites.length > 0) {
+					safeResourceWrite(briefingRepair.filePath, rewritten.text, { encoding: "utf8", mode: 0o600 });
+					registerOffloadedBriefingSource(request.briefing, rewritten.text);
+					offloadedBriefingRewrites = rewritten.rewrites;
+				}
+			} else {
+				inlineBriefing = relativizeWorkspaceAbsoluteTokens(request.briefing, cwd);
+			}
+		}
+		const textRewrites = [...task.rewrites, ...(inlineBriefing?.rewrites ?? []), ...offloadedBriefingRewrites];
+		if (task.rewrites.length > 0 || (inlineBriefing !== undefined && inlineBriefing.rewrites.length > 0)) {
 			requests[index] = {
 				...request,
 				task: task.text,
-				...(briefing !== undefined ? { briefing: briefing.text } : {}),
+				...(inlineBriefing !== undefined ? { briefing: inlineBriefing.text } : {}),
 			};
 		}
 		if (pathRepairs.length === 0 && textRewrites.length === 0) continue;

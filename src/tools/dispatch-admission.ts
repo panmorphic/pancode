@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -10,20 +10,30 @@ import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { heldLedger } from "../domains/agentives/index.js";
 import { isReadOnlyShadow } from "../domains/agents/index.js";
 import { isReadOnlyExplorer } from "../domains/agents/spec.js";
 import type {
+	DispatchContract,
 	DispatchDerivedGrants,
 	DispatchPlanTaskResolution,
 	DispatchPreviewWave,
 	DispatchRequest,
-	DispatchSnapshot,
 } from "../domains/dispatch/contract.js";
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import { normalizeDispatchIntent } from "../domains/dispatch/intent.js";
+import type {
+	LiveCollectiveHandle,
+	LiveCollectiveRegistry,
+	LiveGraphEditRequest,
+} from "../domains/dispatch/live-collectives.js";
 import { operatorNamedChecks } from "../domains/dispatch/operator-checks.js";
-import { DISPATCH_BRIEFINGS_SUBDIR } from "../domains/dispatch/path-scope.js";
+import {
+	DISPATCH_BRIEFINGS_SUBDIR,
+	registerOffloadedBriefingSource,
+	unregisterOffloadedBriefingSource,
+} from "../domains/dispatch/path-scope.js";
 import { candidateForecastLines } from "../domains/dispatch/route-policy.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { DISPATCH_BRIEFING_MAX_BYTES, type DispatchFailoverMode } from "../domains/dispatch/validation.js";
@@ -74,9 +84,19 @@ function worktreeDestination(root: string | null): { worktreeDestination?: strin
 	return root === null ? {} : { worktreeDestination: root };
 }
 
-/** Live reference counts for offloaded briefing files so identical briefings stay safe across concurrent runs. */
-const briefingFileRefs = new Map<string, number>();
+interface OffloadedBriefingHandle {
+	readonly filePath: string;
+	readonly replacement: string;
+	/** Active ownership leases: 1 for preparation, +1 per launched assignment or queued collective task. */
+	leases: number;
+	disposed: boolean;
+}
+
+/** Process-owned unique briefing files still on disk, cleaned up only for this PID on clean exit. */
+const liveBriefingFiles = new Set<string>();
 let briefingExitCleanupRegistered = false;
+
+const TERMINAL_COLLECTIVE_TASK_STATES = new Set(["done", "failed", "cancelled", "skipped", "superseded"]);
 
 function removeBriefingFile(filePath: string): void {
 	try {
@@ -90,43 +110,28 @@ function registerBriefingExitCleanup(): void {
 	if (briefingExitCleanupRegistered) return;
 	briefingExitCleanupRegistered = true;
 	process.once("exit", () => {
-		for (const filePath of briefingFileRefs.keys()) removeBriefingFile(filePath);
-		briefingFileRefs.clear();
+		for (const filePath of liveBriefingFiles) removeBriefingFile(filePath);
+		liveBriefingFiles.clear();
 	});
-}
-
-function retainBriefingFiles(files: Iterable<string>): void {
-	registerBriefingExitCleanup();
-	for (const filePath of files) {
-		briefingFileRefs.set(filePath, (briefingFileRefs.get(filePath) ?? 0) + 1);
-	}
-}
-
-function releaseBriefingFiles(files: Iterable<string>): void {
-	for (const filePath of files) {
-		const next = (briefingFileRefs.get(filePath) ?? 0) - 1;
-		if (next > 0) {
-			briefingFileRefs.set(filePath, next);
-		} else {
-			briefingFileRefs.delete(filePath);
-			removeBriefingFile(filePath);
-		}
-	}
 }
 
 function writeOffloadedBriefing(
 	briefing: string,
 	bytes: number,
-): { ok: true; briefing: string; filePath: string } | { ok: false; message: string } {
+): { ok: true; handle: OffloadedBriefingHandle } | { ok: false; message: string } {
 	try {
 		const dir = join(pancodeStateDir(), "scratch", DISPATCH_BRIEFINGS_SUBDIR);
 		makeDirectorySync(dir, 0o700);
-		const filePath = join(dir, `${sha256Hex(briefing).slice(0, 24)}.md`);
+		// Unique per-offload name owned exclusively by this PID and preparation: concurrent hosts never collide.
+		const filePath = join(dir, `${process.pid}-${randomBytes(16).toString("hex")}.md`);
 		safeResourceWrite(filePath, briefing, { encoding: "utf8", mode: 0o600 });
+		registerBriefingExitCleanup();
+		liveBriefingFiles.add(filePath);
+		const replacement = `Full briefing (${bytes} UTF-8 bytes, over the ${DISPATCH_BRIEFING_MAX_BYTES}-byte inline limit) was written to ${filePath}. Read that file with the read tool before starting.`;
+		registerOffloadedBriefingSource(replacement, briefing);
 		return {
 			ok: true,
-			filePath,
-			briefing: `Full briefing (${bytes} UTF-8 bytes, over the ${DISPATCH_BRIEFING_MAX_BYTES}-byte inline limit) was written to ${filePath}. Read that file with the read tool before starting.`,
+			handle: { filePath, replacement, leases: 1, disposed: false },
 		};
 	} catch (error) {
 		return {
@@ -136,28 +141,65 @@ function writeOffloadedBriefing(
 	}
 }
 
-function matchingActiveRunIds(snapshot: DispatchSnapshot, requests: ReadonlyArray<DispatchRequest>): Set<string> {
-	const wanted = new Set(requests.map((request) => `${request.agentId}\0${request.task}`));
-	const agents = new Set(requests.map((request) => request.agentId));
-	const active = new Set<string>();
-	for (const entry of snapshot.running) {
-		if (entry.task !== undefined ? wanted.has(`${entry.agentId}\0${entry.task}`) : agents.has(entry.agentId)) {
-			active.add(entry.runId);
-		}
+/**
+ * Wait through the first attempt AND every retry or write-root continuation of `assignmentId`
+ * until the logical assignment reaches final settlement. Awaiting `firstAttempt` first ensures
+ * `attempt-seal.ts` has already run `completeAssignmentAttempt` before reading `assignments`/`drainMember`.
+ */
+async function waitForAssignmentSettlement(
+	rawDispatch: DispatchContract,
+	assignmentId: string,
+	firstAttempt: Promise<unknown>,
+): Promise<void> {
+	try {
+		await firstAttempt;
+	} catch {
+		// Still drain the logical assignment below in case a retry or cleanup is in flight.
 	}
-	for (const entry of snapshot.retrying) {
-		if (entry.task !== undefined ? wanted.has(`${entry.agentId}\0${entry.task}`) : agents.has(entry.agentId)) {
-			active.add(entry.runId);
+	for (;;) {
+		const live = rawDispatch.assignments?.get(assignmentId);
+		const pending: Array<Promise<unknown>> = [];
+		if (live !== null && live !== undefined && live.status === "running") {
+			pending.push(live.terminal);
 		}
+		if (rawDispatch.drainMember !== undefined) {
+			pending.push(rawDispatch.drainMember(assignmentId));
+		}
+		if (pending.length === 0) break;
+		await Promise.allSettled(pending);
+		const after = rawDispatch.assignments?.get(assignmentId);
+		if (after === null || after === undefined || after.status !== "running") break;
 	}
-	return active;
 }
 
-function anyRunStillActive(snapshot: DispatchSnapshot, runIds: ReadonlySet<string>): boolean {
-	return (
-		snapshot.running.some((entry) => runIds.has(entry.runId) || runIds.has(entry.lineage.rootRunId)) ||
-		snapshot.retrying.some((entry) => runIds.has(entry.runId))
-	);
+/** Hold a collective-task lease until `taskId` reaches a terminal state or the collective closes. */
+function watchCollectiveTaskUntilTerminal(
+	ledgerId: string,
+	collectiveId: string,
+	taskId: string,
+	onTerminal: () => void,
+): void {
+	const ledger = heldLedger(ledgerId);
+	if (ledger === undefined) return;
+	let done = false;
+	let unsubscribe = (): void => {};
+	const check = (): void => {
+		if (done) return;
+		const view = ledger.collective(collectiveId);
+		const task = view?.tasks.find((entry) => entry.id === taskId);
+		if (
+			view === undefined ||
+			view.close !== undefined ||
+			task === undefined ||
+			TERMINAL_COLLECTIVE_TASK_STATES.has(task.state)
+		) {
+			done = true;
+			unsubscribe();
+			onTerminal();
+		}
+	};
+	unsubscribe = ledger.onAppend(check);
+	check();
 }
 
 /** Raw intent objects already announced, so the plan preview and the run parse one call but warn once. */
@@ -323,6 +365,202 @@ export function resolveDispatchIntent(
 	};
 }
 
+interface BriefingOffloadTracker {
+	readonly dispatch: DispatchContract;
+	offload(
+		briefing: string,
+		bytes: number,
+	): { ok: true; briefing: string; filePath: string } | { ok: false; message: string };
+	isPending(briefing: string | undefined): boolean;
+	withPreparation<T>(run: () => T, settle: (prepared: T) => ReadonlySet<string>): T;
+	dispose(args: Record<string, unknown>): void;
+}
+
+/**
+ * Own per-preparation offloaded briefing files and bind their lifetime to the exact
+ * assignments and queued collective tasks that consume them through final settlement.
+ */
+function createBriefingOffloadTracker(rawDispatch: DispatchContract): BriefingOffloadTracker {
+	const preparedHandles = new WeakMap<Record<string, unknown>, ReadonlySet<OffloadedBriefingHandle>>();
+	const byReplacement = new Map<string, OffloadedBriefingHandle>();
+	let currentOffloads: Map<string, OffloadedBriefingHandle> | null = null;
+
+	const acquire = (handle: OffloadedBriefingHandle): void => {
+		if (!handle.disposed) handle.leases += 1;
+	};
+	const release = (handle: OffloadedBriefingHandle): void => {
+		if (handle.disposed) return;
+		handle.leases -= 1;
+		if (handle.leases > 0) return;
+		handle.disposed = true;
+		byReplacement.delete(handle.replacement);
+		unregisterOffloadedBriefingSource(handle.replacement);
+		liveBriefingFiles.delete(handle.filePath);
+		removeBriefingFile(handle.filePath);
+	};
+
+	const wrapCollectiveHandle = (rawHandle: LiveCollectiveHandle): LiveCollectiveHandle =>
+		new Proxy(rawHandle, {
+			get(target, prop, receiver) {
+				if (prop !== "applyEdit") return Reflect.get(target, prop, receiver);
+				return async (edit: LiveGraphEditRequest) => {
+					const byStepId = new Map<string, OffloadedBriefingHandle>();
+					for (const addition of edit.add ?? []) {
+						const briefing = addition.request?.briefing;
+						const handle = briefing === undefined ? undefined : byReplacement.get(briefing);
+						if (handle === undefined) continue;
+						acquire(handle);
+						byStepId.set(addition.step.id, handle);
+					}
+					if (byStepId.size === 0) return target.applyEdit(edit);
+					try {
+						const result = await target.applyEdit(edit);
+						if (!result.ok) {
+							for (const handle of byStepId.values()) release(handle);
+							return result;
+						}
+						const watched = new Set<string>();
+						for (const added of result.added) {
+							const handle = byStepId.get(added.stepId);
+							if (handle === undefined) continue;
+							watched.add(added.stepId);
+							watchCollectiveTaskUntilTerminal(target.ledgerId, target.collectiveId, added.taskId, () => release(handle));
+						}
+						for (const [stepId, handle] of byStepId) {
+							if (!watched.has(stepId)) release(handle);
+						}
+						return result;
+					} catch (error) {
+						for (const handle of byStepId.values()) release(handle);
+						throw error;
+					}
+				};
+			},
+		});
+
+	const wrappedCollectives: LiveCollectiveRegistry | undefined =
+		rawDispatch.collectives === undefined
+			? undefined
+			: new Proxy(rawDispatch.collectives, {
+					get(target, prop, receiver) {
+						if (prop === "get") {
+							return (id: string) => {
+								const found = target.get(id);
+								return found === null ? null : wrapCollectiveHandle(found);
+							};
+						}
+						if (prop === "findByRunId") {
+							return (runId: string) => {
+								const found = target.findByRunId(runId);
+								return found === null ? null : wrapCollectiveHandle(found);
+							};
+						}
+						return Reflect.get(target, prop, receiver);
+					},
+				});
+
+	const dispatch = new Proxy(rawDispatch, {
+		get(target, prop, receiver) {
+			if (prop === "dispatch") {
+				return async (
+					req: DispatchRequest,
+					observer?: Parameters<DispatchContract["dispatch"]>[1],
+					preparation?: Parameters<DispatchContract["dispatch"]>[2],
+				) => {
+					const handle = req.briefing === undefined ? undefined : byReplacement.get(req.briefing);
+					if (handle === undefined) return target.dispatch(req, observer, preparation);
+					acquire(handle);
+					try {
+						const launched = await target.dispatch(req, observer, preparation);
+						void waitForAssignmentSettlement(target, launched.runId, launched.finalPromise).finally(() => release(handle));
+						return launched;
+					} catch (error) {
+						release(handle);
+						throw error;
+					}
+				};
+			}
+			if (prop === "dispatchBatch") {
+				return async (
+					reqs: ReadonlyArray<DispatchRequest>,
+					preparation?: Parameters<DispatchContract["dispatchBatch"]>[1],
+				) => {
+					const bound: Array<{ index: number; handle: OffloadedBriefingHandle }> = [];
+					for (const [index, req] of reqs.entries()) {
+						const handle = req.briefing === undefined ? undefined : byReplacement.get(req.briefing);
+						if (handle === undefined) continue;
+						acquire(handle);
+						bound.push({ index, handle });
+					}
+					if (bound.length === 0) return target.dispatchBatch(reqs, preparation);
+					try {
+						const launched = await target.dispatchBatch(reqs, preparation);
+						for (const { index, handle } of bound) {
+							const assignmentId = launched.assignmentIds[index];
+							void (
+								assignmentId !== undefined
+									? waitForAssignmentSettlement(target, assignmentId, launched.finalPromise)
+									: Promise.resolve(launched.finalPromise).catch(() => {})
+							).finally(() => release(handle));
+						}
+						return launched;
+					} catch (error) {
+						for (const { handle } of bound) release(handle);
+						throw error;
+					}
+				};
+			}
+			if (prop === "collectives" && wrappedCollectives !== undefined) return wrappedCollectives;
+			return Reflect.get(target, prop, receiver);
+		},
+	});
+
+	return {
+		dispatch,
+		offload(briefing, bytes) {
+			const written = writeOffloadedBriefing(briefing, bytes);
+			if (!written.ok) return written;
+			const { handle } = written;
+			byReplacement.set(handle.replacement, handle);
+			currentOffloads?.set(handle.replacement, handle);
+			return { ok: true, briefing: handle.replacement, filePath: handle.filePath };
+		},
+		isPending(briefing) {
+			return briefing !== undefined && currentOffloads?.has(briefing) === true;
+		},
+		withPreparation(run, settle) {
+			const offloads = new Map<string, OffloadedBriefingHandle>();
+			const previous = currentOffloads;
+			currentOffloads = offloads;
+			let prepared: ReturnType<typeof run>;
+			try {
+				prepared = run();
+			} catch (error) {
+				for (const handle of offloads.values()) release(handle);
+				throw error;
+			} finally {
+				currentOffloads = previous;
+			}
+			if (offloads.size > 0) {
+				const admittedBriefings = settle(prepared);
+				const kept = new Set<OffloadedBriefingHandle>();
+				for (const [replacement, handle] of offloads) {
+					if (admittedBriefings.has(replacement)) kept.add(handle);
+					else release(handle);
+				}
+				if (kept.size > 0 && isRecord(prepared)) preparedHandles.set(prepared, kept);
+			}
+			return prepared;
+		},
+		dispose(args) {
+			const handles = preparedHandles.get(args);
+			if (handles === undefined) return;
+			preparedHandles.delete(args);
+			for (const handle of handles) release(handle);
+		},
+	};
+}
+
 export function createDispatchAdmissionController(deps: DispatchToolDeps): DispatchAdmissionController {
 	const state: DispatchAdmissionState = {
 		trustedResolvedPlans: new WeakMap<Record<string, unknown>, ResolvedDispatchPlanArtifact>(),
@@ -337,10 +575,9 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	 * edit a nested task in place, so the rewrite check reads this copy (WX3).
 	 */
 	const preparedInputs = new WeakMap<Record<string, unknown>, Readonly<Record<string, unknown>>>();
-	/** Offloaded briefing files owned by one prepared call, released when its runs end or when disposed. */
-	const preparedBriefingFiles = new WeakMap<Record<string, unknown>, ReadonlySet<string>>();
-	/** Files written during the currently running `prepareAdmissionArguments` call (filePath -> replacement briefing). */
-	let currentPreparationOffloads: Map<string, string> | null = null;
+	const briefings = createBriefingOffloadTracker(deps.dispatch);
+	// Bind offloaded briefing lifetimes to launched assignments and queued collective steps on this tool's local deps.
+	deps.dispatch = briefings.dispatch;
 
 	/** Null when the domain cannot derive them or refuses the request, which refuses a carry. */
 	const derivedGrants = (request: DispatchRequest): DispatchDerivedGrants | null => {
@@ -383,11 +620,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				},
 				resolveIntent: (rawIntent, cwd, externalReadRoot) =>
 					resolveDispatchIntent(deps, rawIntent, { sessionWorkspace, cwd, externalReadRoot }),
-				offloadBriefing: (briefing, bytes) => {
-					const written = writeOffloadedBriefing(briefing, bytes);
-					if (written.ok) currentPreparationOffloads?.set(written.filePath, written.briefing);
-					return written;
-				},
+				offloadBriefing: (briefing, bytes) => briefings.offload(briefing, bytes),
 			},
 			refused,
 		);
@@ -454,12 +687,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		if (request.resolvedVerification?.length && resolution.runtimeId === "claude-code") {
 			throw new Error("verification_unsupported_runtime: claude-code subprocess dispatch cannot run host verification");
 		}
-		if (
-			resolution.host.kind === "ssh" &&
-			request.briefing !== undefined &&
-			currentPreparationOffloads !== null &&
-			[...currentPreparationOffloads.values()].includes(request.briefing)
-		) {
+		if (resolution.host.kind === "ssh" && briefings.isPending(request.briefing)) {
 			throw new Error(
 				`briefing must be ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes or fewer for remote host '${resolution.host.id}'`,
 			);
@@ -618,41 +846,19 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	const prepareAdmissionArguments = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
 		const args = { ...prepareDispatchArguments(rawArgs) };
 		const input = deepFreeze(structuredClone(args));
-		const offloads = new Map<string, string>();
-		const previousOffloads = currentPreparationOffloads;
-		currentPreparationOffloads = offloads;
-		let prepared: Record<string, unknown>;
-		try {
-			prepared = prepareNormalizedArguments(preparation, args);
-		} catch (error) {
-			for (const filePath of offloads.keys()) {
-				if ((briefingFileRefs.get(filePath) ?? 0) === 0) removeBriefingFile(filePath);
-			}
-			throw error;
-		} finally {
-			currentPreparationOffloads = previousOffloads;
-		}
-		if (offloads.size > 0) {
-			const snapshot = state.trustedExecutionSnapshots.get(prepared);
-			const admittedBriefings = new Set<string>();
-			if (snapshot?.kind === "dispatch" || snapshot?.kind === "collective-add") {
-				for (const request of snapshot.requests) {
-					if (request.briefing !== undefined) admittedBriefings.add(request.briefing);
+		const prepared = briefings.withPreparation(
+			() => prepareNormalizedArguments(preparation, args),
+			(result) => {
+				const snapshot = state.trustedExecutionSnapshots.get(result);
+				const admittedBriefings = new Set<string>();
+				if (snapshot?.kind === "dispatch" || snapshot?.kind === "collective-add") {
+					for (const request of snapshot.requests) {
+						if (request.briefing !== undefined) admittedBriefings.add(request.briefing);
+					}
 				}
-			}
-			const kept = new Set<string>();
-			for (const [filePath, replacement] of offloads) {
-				if (admittedBriefings.has(replacement)) {
-					kept.add(filePath);
-				} else if ((briefingFileRefs.get(filePath) ?? 0) === 0) {
-					removeBriefingFile(filePath);
-				}
-			}
-			if (kept.size > 0) {
-				retainBriefingFiles(kept);
-				preparedBriefingFiles.set(prepared, kept);
-			}
-		}
+				return admittedBriefings;
+			},
+		);
 		preparedInputs.set(prepared, input);
 		return prepared;
 	};
@@ -660,42 +866,13 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	const prepareArguments = (args: Record<string, unknown>): Record<string, unknown> =>
 		state.trustedExecutionSnapshots.has(args) ? args : prepareAdmissionArguments(args);
 
-	const disposeBriefingFiles = (args: Record<string, unknown>): void => {
-		const files = preparedBriefingFiles.get(args);
-		if (files === undefined) return;
-		preparedBriefingFiles.delete(args);
-		const snapshot = state.trustedExecutionSnapshots.get(args);
-		if (snapshot?.kind !== "dispatch" && snapshot?.kind !== "collective-add") {
-			releaseBriefingFiles(files);
-			return;
-		}
-		const activeIds = matchingActiveRunIds(deps.dispatch.snapshot(), snapshot.requests);
-		if (activeIds.size === 0) {
-			releaseBriefingFiles(files);
-			return;
-		}
-		const bus = deps.bus;
-		if (bus === undefined) return;
-		let released = false;
-		const unsubs: Array<() => void> = [];
-		const settle = (): void => {
-			if (released || anyRunStillActive(deps.dispatch.snapshot(), activeIds)) return;
-			released = true;
-			for (const unsub of unsubs) unsub();
-			releaseBriefingFiles(files);
-		};
-		unsubs.push(bus.subscribe("run.completed", settle));
-		unsubs.push(bus.subscribe("run.failed", settle));
-		settle();
-	};
-
 	return {
 		state,
 		prepareAdmissionArguments,
 		disposeAdmissionArguments(args) {
 			const ownerId = state.trustedReservationOwners.get(args);
 			if (ownerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(ownerId);
-			disposeBriefingFiles(args);
+			briefings.dispose(args);
 		},
 		prepareArguments,
 		describeDispatchPlan(args) {

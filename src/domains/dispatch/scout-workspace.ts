@@ -3,14 +3,18 @@
 import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { PATH_BOUNDARY_MAX_ENTRIES } from "../../core/path-boundary.js";
+import {
+	normalizePathBoundaryEntry,
+	PATH_BOUNDARY_MAX_ENTRIES,
+	resolvePathBoundary,
+} from "../../core/path-boundary.js";
 import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { repositoryIdentity, repositoryRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
 import { defaultPancodePrivateDirs, resolvePancodeDirs } from "../../core/xdg.js";
 import { HOME_SECRET_RELATIVE_PATHS, workerSecretPaths } from "../../lib/secrets/secret-paths.js";
-import { classifyWorkspaceAbsolutePath, OUTSIDE_READ_FORMS } from "./path-scope.js";
+import { classifyWorkspaceAbsolutePath, OUTSIDE_READ_FORMS, sensitiveWorkspacePathReason } from "./path-scope.js";
 
 export interface WorkspacePathRepair {
 	readonly field: "intent.read_roots" | "intent.write_roots" | "intent.relevant_paths" | "intent.expected_outputs";
@@ -109,14 +113,57 @@ function isAbsoluteIntentPath(trimmed: string): boolean {
 }
 
 /**
- * Repair workspace-internal absolute paths across intent path lists and move genuine
- * outside read roots into the per-root approval path. Never widens: symlinks out, `..`,
- * outside paths, credential stores and PanCode config/state stay refused.
+ * Verify that a relativized intent boundary survives intent normalization unchanged in meaning
+ * and resolves back to the exact canonical target the caller requested. Rejects whitespace-padded
+ * names like `" ."` (which trimming turns into unbounded `"."`) or `" other"` (which shifts to `"other"`).
+ */
+function verifiedRepairedIntentPath(
+	canonicalCwd: string,
+	canonicalTarget: string,
+	candidate: string,
+	isExpectedOutput: boolean,
+): string | null {
+	if (candidate.length === 0 || candidate !== candidate.trim()) return null;
+	let normalized: string;
+	if (isExpectedOutput) {
+		if (candidate.includes("\\") || path.posix.isAbsolute(candidate) || path.win32.isAbsolute(candidate)) return null;
+		normalized = path.posix.normalize(candidate.replace(/^\.\//u, "").replace(/\/{2,}/gu, "/"));
+		if (
+			normalized === "." ||
+			normalized.length === 0 ||
+			normalized === ".." ||
+			normalized.startsWith("../") ||
+			normalized.split("/").includes("..")
+		) {
+			return null;
+		}
+	} else {
+		if (/^\.\/?$/u.test(candidate)) return null;
+		try {
+			normalized = normalizePathBoundaryEntry(candidate);
+		} catch {
+			return null;
+		}
+		if (/^\.\/?$/u.test(normalized)) return null;
+	}
+	const boundary = resolvePathBoundary(canonicalCwd, normalized);
+	const bare = boundary.endsWith("/") ? boundary.slice(0, -1) : boundary;
+	const roundTripped = canonicalizeRawPath(bare, canonicalCwd);
+	return roundTripped === canonicalTarget ? normalized : null;
+}
+
+/**
+ * Repair workspace-internal absolute paths across intent path lists (when `allowWorkspaceRepair` is
+ * true, i.e., for an in-workspace run) and move genuine outside read roots into the per-root approval
+ * path. Never widens: symlinks out, `..`, outside paths, credential stores, PanCode config/state,
+ * and paths whose normalized boundary does not resolve to the requested canonical target stay refused.
  */
 function grantedReadRoots(
 	raw: unknown,
 	cwd: string,
 	workspace: string,
+	allowWorkspaceRepair: boolean,
+	sessionWorkspace: string = workspace,
 ):
 	| { ok: true; cwd: string; intent: unknown; extraReadRoots?: string[]; repairs?: WorkspacePathRepair[] }
 	| ReturnType<typeof refuse> {
@@ -136,79 +183,115 @@ function grantedReadRoots(
 				continue;
 			}
 			const trimmed = entry.trim();
+			if (entry !== trimmed) {
+				return refuse(
+					"intent_path_malformed",
+					`intent.read_roots entry ${JSON.stringify(entry)} cannot be normalized without changing its target.`,
+				);
+			}
 			if (Buffer.byteLength(trimmed, "utf8") > 512 || trimmed.includes("\\")) {
 				return refuse("intent_path_malformed", "Read roots must be POSIX directory paths within the 512-byte cap.");
 			}
-			const classified = classifyWorkspaceAbsolutePath(trimmed, cwd, workspace);
-			if (classified.kind === "root") {
-				intentChanged = true;
-				repairs.push({ field: "intent.read_roots", from: trimmed, to: null });
-				continue;
-			}
-			if (classified.kind === "inside") {
-				intentChanged = true;
-				relative.push(classified.relative);
-				repairs.push({ field: "intent.read_roots", from: trimmed, to: classified.relative });
-				continue;
-			}
-			if (classified.kind === "sensitive") {
-				return refuse("external_read_root_invalid", `intent.read_roots entry ${trimmed} ${classified.reason}.`);
-			}
-			if (classified.kind === "symlink-out") {
-				return refuse(
-					"external_read_root_invalid",
-					`intent.read_roots entry ${trimmed} resolves outside the workspace through a symbolic link.`,
-				);
-			}
-			if (classified.kind === "parent-traversal") {
-				return refuse("intent_path_escapes_root", `intent.read_roots entry ${trimmed} must not contain '..' segments.`);
+			if (allowWorkspaceRepair) {
+				const classified = classifyWorkspaceAbsolutePath(trimmed, cwd, workspace);
+				if (classified.kind === "root") {
+					intentChanged = true;
+					repairs.push({ field: "intent.read_roots", from: trimmed, to: null });
+					continue;
+				}
+				if (classified.kind === "inside") {
+					const verified = verifiedRepairedIntentPath(cwd, classified.canonical, classified.relative, false);
+					if (verified === null) {
+						return refuse(
+							"intent_path_malformed",
+							`intent.read_roots entry ${trimmed} cannot be normalized without changing its target.`,
+						);
+					}
+					intentChanged = true;
+					relative.push(verified);
+					repairs.push({ field: "intent.read_roots", from: trimmed, to: verified });
+					continue;
+				}
+				if (classified.kind === "sensitive") {
+					return refuse("external_read_root_invalid", `intent.read_roots entry ${trimmed} ${classified.reason}.`);
+				}
+				if (classified.kind === "symlink-out") {
+					return refuse(
+						"external_read_root_invalid",
+						`intent.read_roots entry ${trimmed} resolves outside the workspace through a symbolic link.`,
+					);
+				}
+				if (classified.kind === "parent-traversal") {
+					return refuse("intent_path_escapes_root", `intent.read_roots entry ${trimmed} must not contain '..' segments.`);
+				}
 			}
 			const root = outsideDirectory(trimmed, "intent.read_roots entry", workspace);
 			if (typeof root !== "string") return root;
+			if (sessionWorkspace !== workspace) {
+				const sensitive = sensitiveReadRoot(root, sessionWorkspace);
+				if (sensitive !== null)
+					return refuse("external_read_root_invalid", `intent.read_roots entry ${trimmed} ${sensitive}.`);
+			}
 			roots.add(root);
 			intentChanged = true;
 		}
 		if (intentChanged) updated.read_roots = relative;
 	}
 
-	for (const field of INTENT_RELATIVIZED_FIELDS) {
-		const list = raw[field];
-		if (!Array.isArray(list)) continue;
-		let fieldChanged = false;
-		const nextList: unknown[] = [];
-		const label = `intent.${field}` as WorkspacePathRepair["field"];
-		for (const entry of list) {
-			if (typeof entry !== "string" || !isAbsoluteIntentPath(entry.trim())) {
+	if (allowWorkspaceRepair) {
+		for (const field of INTENT_RELATIVIZED_FIELDS) {
+			const list = raw[field];
+			if (!Array.isArray(list)) continue;
+			let fieldChanged = false;
+			const nextList: unknown[] = [];
+			const label = `intent.${field}` as WorkspacePathRepair["field"];
+			const isOutput = field === "expected_outputs";
+			for (const entry of list) {
+				if (typeof entry !== "string" || !isAbsoluteIntentPath(entry.trim())) {
+					nextList.push(entry);
+					continue;
+				}
+				const trimmed = entry.trim();
+				if (entry !== trimmed) {
+					return refuse(
+						"intent_path_malformed",
+						`${label} entry ${JSON.stringify(entry)} cannot be normalized without changing its target.`,
+					);
+				}
+				if (Buffer.byteLength(trimmed, "utf8") > 512 || trimmed.includes("\\")) {
+					nextList.push(entry);
+					continue;
+				}
+				const classified = classifyWorkspaceAbsolutePath(trimmed, cwd, workspace);
+				if (classified.kind === "inside") {
+					const verified = verifiedRepairedIntentPath(cwd, classified.canonical, classified.relative, isOutput);
+					if (verified === null) {
+						return refuse(
+							"intent_path_malformed",
+							`${label} entry ${trimmed} cannot be normalized without changing its target.`,
+						);
+					}
+					fieldChanged = true;
+					nextList.push(verified);
+					repairs.push({ field: label, from: trimmed, to: verified });
+					continue;
+				}
+				if (classified.kind === "root" && !isOutput) {
+					fieldChanged = true;
+					nextList.push(".");
+					repairs.push({ field: label, from: trimmed, to: "." });
+					continue;
+				}
+				if (classified.kind === "sensitive") {
+					return refuse("intent_path_protected", `${label} entry ${trimmed} ${classified.reason}.`);
+				}
+				// Outside paths, symlink escapes, and '..' traversals stay untouched so intent normalization refuses them.
 				nextList.push(entry);
-				continue;
 			}
-			const trimmed = entry.trim();
-			if (Buffer.byteLength(trimmed, "utf8") > 512 || trimmed.includes("\\")) {
-				nextList.push(entry);
-				continue;
+			if (fieldChanged) {
+				updated[field] = nextList;
+				intentChanged = true;
 			}
-			const classified = classifyWorkspaceAbsolutePath(trimmed, cwd, workspace);
-			if (classified.kind === "inside") {
-				fieldChanged = true;
-				nextList.push(classified.relative);
-				repairs.push({ field: label, from: trimmed, to: classified.relative });
-				continue;
-			}
-			if (classified.kind === "root" && field !== "expected_outputs") {
-				fieldChanged = true;
-				nextList.push(".");
-				repairs.push({ field: label, from: trimmed, to: "." });
-				continue;
-			}
-			if (classified.kind === "sensitive") {
-				return refuse("intent_path_protected", `${label} entry ${trimmed} ${classified.reason}.`);
-			}
-			// Outside paths, symlink escapes, and '..' traversals stay untouched so intent normalization refuses them.
-			nextList.push(entry);
-		}
-		if (fieldChanged) {
-			updated[field] = nextList;
-			intentChanged = true;
 		}
 	}
 
@@ -243,8 +326,13 @@ export function scoutReadWorkspace(input: {
 	const requested = path.resolve(input.workspaceRoot, input.cwd ?? ".");
 	const workspace = canonicalizeExistingPath(input.workspaceRoot);
 	const canonicalRequested = canonicalizeRawPath(input.cwd ?? ".", workspace);
-	if (canonicalRequested !== null && isSameOrDescendant(canonicalRequested, workspace))
-		return grantedReadRoots(raw, requested, workspace);
+	if (canonicalRequested !== null && isSameOrDescendant(canonicalRequested, workspace)) {
+		const cwdSensitive = sensitiveWorkspacePathReason(canonicalRequested, workspace);
+		if (cwdSensitive !== null) {
+			return refuse("intent_path_protected", `cwd ${input.cwd ?? requested} ${cwdSensitive}.`);
+		}
+		return grantedReadRoots(raw, canonicalRequested, workspace, true);
+	}
 	if (!input.readOnlyScout)
 		return refuse(
 			"intent_path_absolute",
@@ -265,7 +353,8 @@ export function scoutReadWorkspace(input: {
 	}
 	const root = outsideDirectory(requested, "A Scout's outside cwd", workspace);
 	if (typeof root !== "string") return root;
-	const granted = grantedReadRoots(raw, root, root);
+	// Outside Scout cwd is outside the session workspace: never treat outside paths as workspace paths to repair/drop.
+	const granted = grantedReadRoots(raw, root, root, false, workspace);
 	return granted.ok ? { ...granted, externalReadRoot: root } : granted;
 }
 

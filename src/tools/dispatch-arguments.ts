@@ -489,6 +489,14 @@ function dispatchRequestFromArgs(
 	if (Object.hasOwn(args, "gate") && isRecord(args.intent) && Object.hasOwn(args.intent, "verification")) {
 		return { ok: false, message: "gate_and_intent_verification_conflict: gate cannot combine with intent.verification" };
 	}
+	// Never repair or admit declared writes on a task that explicitly forbids writing files.
+	if (forbidsFileWrites(task) && (declaresWrites(args) || request.worktree === true)) {
+		return {
+			ok: false,
+			reason: "task_forbids_writes",
+			message: `task_forbids_writes: the task forbids writing any file, but this call declares writes for ${agentId}. Drop write_roots, expected_outputs, and worktree or dispatch a read-only agent (scout, oracle, researcher).`,
+		};
+	}
 	const workspace = scoutReadWorkspace({
 		agentId,
 		workspaceRoot: options.workspaceRoot ?? process.cwd(),
@@ -601,12 +609,22 @@ function dispatchRequestFromArgs(
  * read-only (e.g. because of verification, attached checks, worktree:true, or storeTags) can never slip through.
  */
 export function taskForbidsWritesRefusal(
-	request: Pick<DispatchRequest, "agentId" | "task" | "readOnly">,
+	request: Pick<DispatchRequest, "agentId" | "task" | "readOnly" | "intent" | "worktree">,
 	writesArtifact: ((agentId: string) => boolean) | undefined,
 ): string | null {
 	if (request.readOnly === true) return null;
-	if (!forbidsFileWrites(request.task) || writesArtifact?.(request.agentId) !== true) return null;
-	return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope. Never drop or reword an operator's read-only constraint to get a task admitted.`;
+	if (!forbidsFileWrites(request.task)) return null;
+	if (writesArtifact?.(request.agentId) === true) {
+		return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope. Never drop or reword an operator's read-only constraint to get a task admitted.`;
+	}
+	if (
+		(request.intent?.writeRoots.length ?? 0) > 0 ||
+		(request.intent?.expectedOutputs.length ?? 0) > 0 ||
+		request.worktree === true
+	) {
+		return `task_forbids_writes: the task forbids writing any file, but this call declares writes for ${request.agentId}. Drop write_roots, expected_outputs, and worktree or dispatch a read-only agent (scout, oracle, researcher).`;
+	}
+	return null;
 }
 
 /** Parse a call's tasks. `refused` are the ones a later admission step already turned down. */
