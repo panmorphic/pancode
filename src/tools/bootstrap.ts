@@ -50,7 +50,12 @@ import { reportToolSurface } from "./report-surface.js";
 import { createScratchpadTool, type ScratchpadToolDeps } from "./scratchpad.js";
 import { selfCompactTool } from "./self-compact.js";
 import { steerToolSurface } from "./steer-surface.js";
-import { createTerminalAdmissionHooks, terminalToolSurface } from "./terminal-surface.js";
+import {
+	arrangeToolSurface,
+	createArrangeAdmissionHooks,
+	createTerminalAdmissionHooks,
+	terminalToolSurface,
+} from "./terminal-surface.js";
 
 interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities"> {
 	/** The session's memory stores. Only the orchestrator owns a task bank, so workers never get the tool. */
@@ -313,6 +318,14 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			builtin(
 				lazyTool({ ...terminalToolSurface, ...createTerminalAdmissionHooks(terminal) }, async () =>
 					(await import("./terminal.js")).createTerminalTool(terminal),
+				),
+				{ path: "src/tools/terminal.ts", scope: "core" },
+			),
+		);
+		registry.register(
+			builtin(
+				lazyTool({ ...arrangeToolSurface, ...createArrangeAdmissionHooks(terminal) }, async () =>
+					(await import("./terminal.js")).createArrangeTool(terminal),
 				),
 				{ path: "src/tools/terminal.ts", scope: "core" },
 			),

@@ -626,6 +626,7 @@ function renderCapabilityMap(
  * just stops paying for their lines on every request.
  */
 const HEADLESS_UNMAPPED_CAPABILITIES: ReadonlySet<string> = new Set([
+	"arrange",
 	"artifact",
 	"pancode_docs",
 	"pancode_hub",
