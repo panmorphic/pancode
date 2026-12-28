@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { relativePathEscapes } from "../core/path-containment.js";
-import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
+import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import type { TaskWorktree } from "./task-worktree.js";
 import type { TaskClaim } from "./task-worktree-claims.js";
 import { assertOwnership, claimPathFor, replaceMarker } from "./task-worktree-ownership.js";

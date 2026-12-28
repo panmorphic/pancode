@@ -13,16 +13,16 @@ import {
 } from "node:fs";
 import { realpath, writeFile } from "node:fs/promises";
 import { join, relative, resolve as resolvePath } from "node:path";
-import { stripAuthoredTrailers } from "../core/commit-message.js";
-import { sha256Hex } from "../core/hash.js";
-import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitExecFileSync } from "../core/internal-git-run.js";
-import { makeDirectorySync } from "../core/make-directory.js";
-import { relativePathEscapes } from "../core/path-containment.js";
-import { sessionOwner } from "../core/process-identity.js";
-import { ensureProjectIgnore } from "../core/project-ignore.js";
-import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
-import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
+import { stripAuthoredTrailers } from "../../../core/commit-message.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { withoutRepositoryEnv } from "../../../core/internal-git.js";
+import { gitExecFileSync } from "../../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../../core/make-directory.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
+import { sessionOwner } from "../../../core/process-identity.js";
+import { ensureProjectIgnore } from "../../../core/project-ignore.js";
+import { TASK_WORKTREE_KIND } from "../../../core/task-worktree-claim.js";
+import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
 import {
 	finishRemovedWorktrees,
 	releaseTaskClaim,

@@ -12,27 +12,27 @@
 
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
-import { writeDiagnostic } from "../core/diagnostics.js";
-import { landCommitAttribution } from "../core/git-commit-attribution.js";
-import { copyGitIndex } from "../core/git-index-copy.js";
-import { sha256Hex } from "../core/hash.js";
-import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitSpawnSync } from "../core/internal-git-run.js";
-import { makeDirectorySync } from "../core/make-directory.js";
-import { shellJoin } from "../core/shell-quote.js";
-import { withStateFileLock } from "../core/state-file-lock.js";
-import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
-import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
-import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
-import { pancodeStateDir } from "../core/xdg.js";
+import { writeDiagnostic } from "../../../core/diagnostics.js";
+import { landCommitAttribution } from "../../../core/git-commit-attribution.js";
+import { copyGitIndex } from "../../../core/git-index-copy.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { withoutRepositoryEnv } from "../../../core/internal-git.js";
+import { gitSpawnSync } from "../../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../../core/make-directory.js";
+import { shellJoin } from "../../../core/shell-quote.js";
+import { withStateFileLock } from "../../../core/state-file-lock.js";
+import { SAFE_TASK_RUN_ID } from "../../../core/task-worktree-claim.js";
+import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
+import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../../core/tool-env-controls.js";
+import { pancodeStateDir } from "../../../core/xdg.js";
 import {
 	captureWikiLandingAfter,
 	captureWikiLandingBefore,
 	scheduleWikiLandingOffer,
 	type WikiLandingCapture,
 	type WikiLandingExpected,
-} from "../domains/context/index.js";
-import { taskLanding } from "../domains/dispatch/run-result-facts.js";
+} from "../../context/index.js";
+import { taskLanding } from "../run-result-facts.js";
 import {
 	type CompeteDiscardPlan,
 	cleanupCompeteGroup,

@@ -18,9 +18,9 @@
  */
 
 import { existsSync } from "node:fs";
-import { isGitRepository } from "../../tools/compete-worktrees.js";
 import type { ExecutionPlan } from "./execution-plan.js";
 import type { ExecutionWriteBoundaryOutcome } from "./execution-scheduler.js";
+import { isGitRepository } from "./worktree/compete-worktrees.js";
 import {
 	assertWriteBoundaryExactEntriesAreFiles,
 	assertWriteBoundaryInsideRoot,
