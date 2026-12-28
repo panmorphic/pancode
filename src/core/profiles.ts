@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type BuiltinToolName, isBuiltinToolName, type ToolName, ToolNames } from "../core/tool-names.js";
+import { type BuiltinToolName, isBuiltinToolName, type ToolName, ToolNames } from "./tool-names.js";
 
 export type ToolProfileName = "minimal-local" | "science-local" | "full-agent" | "council-read-only";
 

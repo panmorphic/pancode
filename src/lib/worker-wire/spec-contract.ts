@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { type CatalogRow, parseCatalogRow } from "../../core/catalog-row.js";
 import { THINKING_LEVELS } from "../../core/defaults.js";
 import { MODEL_TIERS } from "../../core/model-tier.js";
+import type { ToolProfileName } from "../../core/profiles.js";
 import type { ProtectedModelRef, ResidencyRole } from "../../core/residency-protection.js";
 import { assertValidResponseSchema, runtimeSpeaksResponseSchemaDialect } from "../../core/response-schema.js";
 import {
@@ -49,7 +50,6 @@ import type {
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../../domains/safety/information-flow.js";
 import type { ProtectedArtifact } from "../../domains/safety/protected-artifacts.js";
 import type { WorkerPermit } from "../../domains/safety/worker-permit.js";
-import type { ToolProfileName } from "../../tools/profiles.js";
 import { parseWorkerContextSeed } from "./context-seed.js";
 import { DELIVERY_ID_RE, DELIVERY_TOKEN_RE, validateEd25519PublicKeyBase64 } from "./delivery-codec.js";
 import {

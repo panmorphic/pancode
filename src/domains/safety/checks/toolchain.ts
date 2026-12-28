@@ -14,11 +14,11 @@ import {
 	statSync,
 } from "node:fs";
 import path from "node:path";
-import { resolveJsPackageManager } from "../../core/js-toolchain.js";
-import { buildSafeToolEnv, resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
-import { parseTomlDocument, tomlTableAt } from "../../core/toml.js";
-import { isVerificationScriptName } from "../../core/verification-scripts.js";
-import { resolvePython3Command } from "../../lib/programs/resolve.js";
+import { resolveJsPackageManager } from "../../../core/js-toolchain.js";
+import { buildSafeToolEnv, resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../../core/safe-exec.js";
+import { parseTomlDocument, tomlTableAt } from "../../../core/toml.js";
+import { isVerificationScriptName } from "../../../core/verification-scripts.js";
+import { resolvePython3Command } from "../../../lib/programs/resolve.js";
 
 /**
  * Readers for the toolchain declarations a repository carries: Cargo, CMake
@@ -617,7 +617,7 @@ export function goProposals(workspaceRoot: string, diagnostics: string[]): RawPr
 	];
 }
 
-export { shellLikeArgv } from "../../core/shell-argv.js";
+export { shellLikeArgv } from "../../../core/shell-argv.js";
 
 interface DeclaredProjectEntry {
 	id: string;

@@ -3,7 +3,9 @@
 import { isRecord } from "../../core/type-guards.js";
 import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
+import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../domains/dispatch/worktree/compete-worktrees.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
+import { resolveVerifyCall } from "../../domains/safety/checks/resolve.js";
 import { parseDispatchHostArg, parseDispatchRouteArg, parseJsonStringArg, stringArg } from "../dispatch-arguments.js";
 import type { DependencyPlanAdmission } from "../dispatch-dependency-plan.js";
 import type {
@@ -12,7 +14,6 @@ import type {
 	DispatchReviewSettings,
 	DispatchToolDeps,
 } from "../dispatch-types.js";
-import { resolveVerifyCall } from "../verify/resolve.js";
 
 // Fixed multiplicative work bounds for review loops (2 default, 4 max cycles), not fleet slot capacity (#66).
 const REVIEW_MAX_CYCLES_DEFAULT = 2;
@@ -26,9 +27,7 @@ export const COMPETE_SELECT_ONLY_MESSAGE =
 // Fixed multiplicative work bounds for compete fan-out (2 to 4 candidates, 1 to 4 per team, 8 workers total), not
 // fleet slot capacity (#66).
 const COMPETE_MIN_CANDIDATES = 2;
-export const COMPETE_MAX_CANDIDATES = 4;
 const COMPETE_MIN_TEAM = 1;
-export const COMPETE_MAX_TEAM = 4;
 const COMPETE_MAX_TOTAL_WORKERS = 8;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
 

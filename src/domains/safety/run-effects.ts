@@ -12,13 +12,12 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { asRecord } from "../../core/type-guards.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
-import { shellExitSpeaksForCommand } from "../../tools/shell-exit-scope.js";
-import { captureProofSnapshot, readObservedProof } from "../../tools/verify/proof.js";
-import { isVerifyListing } from "../../tools/verify/surface.js";
 import { toolBaseActionClass } from "./action-classifier.js";
 import { createCallFactProducer } from "./call-fact-producer.js";
 import { type CheckOutputReader, classifyCall, validationCommandOf } from "./check-classifier.js";
 import { shellStatusMasked } from "./check-command-shape.js";
+import { captureProofSnapshot, readObservedProof } from "./checks/proof.js";
+import { isVerifyListing } from "./checks/surface.js";
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
@@ -27,6 +26,7 @@ import { statSync } from "./judged-files.js";
 import { createFactFold } from "./observed-checks.js";
 import { detectAllValidationCommands } from "./protected-artifacts.js";
 import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
+import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 
 /** Observed workspace effects folded live over host-authored CallFacts through {@link createFactFold}. */
 export interface RunEffects {

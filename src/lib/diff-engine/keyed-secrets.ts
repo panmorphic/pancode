@@ -9,8 +9,8 @@ import { CODE_EXTENSION } from "../../core/test-paths.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { DiffBody, DiffCodeRow, DiffDocument } from "../../core/views/diff-model.js";
 import { capDiffLine } from "../../core/views/diff-rows.js";
-import { isSecretName, redactAllSecrets as scrub } from "../../lib/secrets/redact.js";
-import { isEnvReference } from "../../lib/secrets/redaction.js";
+import { isSecretName, redactAllSecrets as scrub } from "../secrets/redact.js";
+import { isEnvReference } from "../secrets/redaction.js";
 import { redactMultilinePemBlocks } from "./budget.js";
 
 export const HIDDEN = "[redacted:assignment]";

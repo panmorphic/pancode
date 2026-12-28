@@ -16,6 +16,7 @@
  * nothing here imports TUI code.
  */
 
+import { isGatewayChain } from "../core/gateway-display.js";
 import { gitCallIdentity } from "../core/git-inspect.js";
 import { resolveGuardrail } from "../core/guardrails.js";
 import { EXPLORATION_TOOL_NAMES, shellCommandOnlyReads } from "../core/read-only-calls.js";
@@ -27,9 +28,8 @@ import { effectiveToolCall } from "../core/tool-surface.js";
 import type { AgentProduct } from "../domains/agents/spec.js";
 import type { MiddlewareHookRegistration } from "../domains/middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../domains/middleware/types.js";
+import { resolveVerifyCall } from "../domains/safety/checks/resolve.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
-import { isGatewayChain } from "../tools/gateway-display.js";
-import { resolveVerifyCall } from "../tools/verify/resolve.js";
 import { createLoopGuardBudget } from "./loop-guard/budget.js";
 import { createLoopGuardEvidence } from "./loop-guard/evidence.js";
 import { createLoopGuardLockout } from "./loop-guard/lockout.js";

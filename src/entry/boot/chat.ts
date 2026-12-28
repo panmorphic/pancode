@@ -3,6 +3,7 @@
 
 import type { AcpHostReport } from "../../acp/commands.js";
 import { modelBootstrapGenerate, resolveBootstrapRoute } from "../../cli/bootstrap-generate.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import { endWin32CommandLeftovers, killLiveCommandGroups } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
@@ -61,7 +62,6 @@ import type { HostNoticeSink } from "../../session-control/notice-source.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { TurnControlRunner } from "../../session-control/turn-control-runner.js";
 import type { TurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
 import { type BackgroundWork, backgroundShellLabel } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import { mcpSubmitReader } from "../../tools/gateway/mcp-submit-reader.js";

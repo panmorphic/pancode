@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Script } from "node:vm";
+import { escapeRegExp } from "../../core/escape-regexp.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { resolveReadPath } from "../../core/path-utils.js";
 import { combineSafeOutput, runCommandVector, SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES } from "../../core/safe-exec.js";
 import {
 	documentReaderSandboxProblem,
@@ -14,16 +16,14 @@ import {
 } from "../../core/sandbox/main-session.js";
 import { workerSandboxApplies, workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
 import { layeredMainHomeReads } from "../../core/settings-layers.js";
+import { truncateUtf8 } from "../../core/truncate-utf8.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { ImageContent } from "../../engine/types.js";
 import { prepareBoundedImage } from "../file-references.js";
-import { escapeRegExp } from "../ignore-policy.js";
-import { resolveReadPath } from "../path-utils.js";
 import { readMaxBytes } from "../read.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import { maxOutputArg, timeoutArg, trimOutputHeadTail } from "../safe-exec.js";
 import type { ToolResult, ToolResultDetails } from "../tool-spec.js";
-import { truncateUtf8 } from "../truncate-utf8.js";
 import { BROWSER_MODES } from "./surface.js";
 
 type BrowserMode = (typeof BROWSER_MODES)[number];

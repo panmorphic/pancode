@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Value } from "typebox/value";
 import type { CallFact } from "../../core/call-fact.js";
+import type { ToolResultDigest } from "../../core/result-disposition.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type {
@@ -16,7 +17,6 @@ import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { approvalAxisId } from "../../domains/safety/approval-axis.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
-import type { ToolResultDigest } from "../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { admittedPathLanding, disposeAdmissionArgs, hookLanding, prepareAdmissionCall } from "./call-prep.js";
 import type { ApprovalCarry, ToolBoundaryReminder, ToolInvokeOptions } from "./contract.js";

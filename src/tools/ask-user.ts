@@ -4,6 +4,18 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { TSchema } from "typebox";
 import { Type } from "typebox";
+import type {
+	AskUserAnswer,
+	AskUserHandler,
+	AskUserOption,
+	AskUserQuestion,
+	AskUserResult,
+	AskUserToolPolicy,
+	AskUserTranscriptAnswer,
+	AskUserTranscriptDecision,
+	AskUserTranscriptQuestion,
+	ScriptedAnswerSource,
+} from "../core/ask-user.js";
 import { makeDirectory } from "../core/make-directory.js";
 import { isPlanCloseQuestion } from "../core/plan-request.js";
 import { safeResourceWriteAsync } from "../core/safe-resource-write.js";
@@ -18,14 +30,7 @@ import { namesLeavingSandbox } from "../domains/safety/sandbox-escape.js";
 import { StringEnum } from "../engine/ai.js";
 import { type AutonomyExposure, DEFAULT_AUTONOMY_EXPOSURE } from "../lib/autonomy/autonomy.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import type {
-	AskUserToolPolicy,
-	AskUserTranscriptAnswer,
-	AskUserTranscriptDecision,
-	AskUserTranscriptQuestion,
-	ScriptedAnswerSource,
-	ToolInvokeOptions,
-} from "./registry/contract.js";
+import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
 const MAX_DECISIONS = 24;
@@ -34,60 +39,6 @@ const MAX_ROUNDS = 24;
 
 type AskUserAction = "ask" | "complete";
 type AskUserMode = "round" | "single_question";
-
-interface AskUserOption {
-	label: string;
-	description?: string;
-}
-
-export interface AskUserQuestion {
-	question: string;
-	header?: string;
-	options?: AskUserOption[];
-	multi_select?: boolean;
-	/**
-	 * Index into `options` the list opens focused on. Set by harness callers
-	 * only: the model's input is rebuilt field by field in `normalizeAskUserQuestions`,
-	 * which does not carry it, so a model question always opens on its first option.
-	 */
-	defaultOption?: number;
-	/**
-	 * The options are the whole answer: no Other row, typed answer or note. Harness
-	 * callers only, for a choice whose code reads the picked label and nothing else.
-	 */
-	fixedChoices?: boolean;
-	/**
-	 * A choice only the operator may make: which research question or hypothesis
-	 * to pursue, or confirmation of a hazardous experiment. Asked alone; nobody
-	 * answers it for an absent operator, and only the operator's own answer
-	 * becomes a decision marked `operator_choice`.
-	 */
-	operator_only?: true;
-	/**
-	 * The checkpoint an extension's interview question settles, as the extension
-	 * declared it. Harness callers only; a `run --answers` entry matches it by `id`.
-	 */
-	checkpoint?: string;
-}
-
-export interface AskUserAnswer {
-	question: string;
-	/** The whole answer on one line: the chosen labels, then the typed text. */
-	answer: string;
-	/**
-	 * The option labels the operator chose, in list order. Absent when they only
-	 * typed. Present with no {@link value} is a label-only answer, which is how a
-	 * reader tells "they picked the option" from "they picked it and typed a
-	 * figure" (issue #228).
-	 */
-	options?: string[];
-	/** The operator's typed text, exactly as submitted. Absent when they only chose. */
-	value?: string;
-	/** PanCode chose this answer because nobody answered within the unattended window (#421). */
-	auto?: true;
-	/** The operator's answer came from a `run --answers` file: which file, and which of its entries matched. */
-	scripted?: ScriptedAnswerSource;
-}
 
 interface AskUserDecision {
 	key: string;
@@ -109,36 +60,6 @@ interface AskUserDecision {
 	operator_choice?: true;
 	/** The answer came from the operator's `run --answers` file; derived by the harness. */
 	scripted?: ScriptedAnswerSource;
-}
-
-export interface AskUserResult {
-	/** With `cancelled`, what the operator recorded before pressing Esc: never approval, always their words. */
-	answers: AskUserAnswer[];
-	cancelled?: true;
-	/**
-	 * Set with `cancelled` when the surface could not show the round because
-	 * another overlay owns the screen, so nobody was asked. A harness caller
-	 * retries on it; the operator's own Esc never sets it.
-	 */
-	unavailable?: true;
-	/**
-	 * Nobody answered within `safety.unattendedAfterMs` and nobody touched
-	 * the round (#421). `answers` holds only what was committed before then; the
-	 * ask_user tool chooses for every question left.
-	 */
-	timedOut?: { afterSeconds: number };
-	/**
-	 * Set with `cancelled` when a headless run's answers file scripted no answer
-	 * for the round, so nobody answered it and the run ends (WTF-P 0.8.3 B1).
-	 */
-	unscripted?: true;
-	/**
-	 * Set with `cancelled` when no operator answers this round: a headless run's
-	 * answers file answers only `operator_only` questions (WTF-P 0.8.3 B1). The
-	 * tool records no round and refuses the call, as a run without the file has
-	 * no ask_user to call.
-	 */
-	noOperator?: true;
 }
 
 /** The refusal of an ordinary round in a headless run whose answers file answers only the author's questions. */
@@ -169,11 +90,6 @@ interface AskUserCall {
 	summary?: string;
 	max_rounds?: number;
 }
-
-export type AskUserHandler = (
-	questions: ReadonlyArray<AskUserQuestion>,
-	options?: ToolInvokeOptions,
-) => Promise<AskUserResult>;
 
 interface AskUserToolDeps {
 	askUser?: AskUserHandler;

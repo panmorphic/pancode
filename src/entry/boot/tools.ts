@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { AcpElicitationChannel } from "../../acp/server-options.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
@@ -56,7 +57,6 @@ import type { formatInvalidKeybindingNotice, validateKeybindings } from "../../i
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import { createTerminalHost } from "../../session-control/index.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { BackgroundWork } from "../../tools/background-work.js";
 import { registerAllTools } from "../../tools/bootstrap.js";
 import type { KeymapView } from "../../tools/context/harness-review.js";

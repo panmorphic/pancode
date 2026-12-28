@@ -17,6 +17,11 @@ import { createWorkerObservationStore } from "../../domains/context/worker/recal
 import { workerEconomicsView } from "../../domains/dispatch/economics-view.js";
 import { createReadStreakRegistration } from "../../domains/middleware/read-streak.js";
 import { createMiddlewareToolChoiceControl } from "../../domains/middleware/tool-choice-control.js";
+import {
+	clearTaskGates,
+	configureWorkerTaskGates,
+	contractDeclaresTaskGates,
+} from "../../domains/safety/checks/task-gates.js";
 import { mergeFlowRestrictions } from "../../domains/safety/information-flow.js";
 import { createProtectedArtifactsRegistration } from "../../domains/safety/protected-artifacts-registration.js";
 import { sessionChangesTree } from "../../domains/safety/run-effects.js";
@@ -24,7 +29,6 @@ import { seedRecallLineage } from "../../lib/worker-wire/context-seed.js";
 import type { WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
 import { createWorkerGitContext } from "../../tools/git-exec.js";
 import type { RegistryDeps } from "../../tools/registry/contract.js";
-import { clearTaskGates, configureWorkerTaskGates, contractDeclaresTaskGates } from "../../tools/verify/task-gates.js";
 import {
 	callReadWidth,
 	callRepeatsAsRead,

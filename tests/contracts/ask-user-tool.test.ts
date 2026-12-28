@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import type { AskUserResult } from "../../src/core/ask-user.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import {
 	AWAY_ASK_WINDOW_MS,
@@ -10,7 +11,7 @@ import {
 } from "../../src/domains/safety/unattended.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createAskUserToolPolicy } from "../../src/session-control/chat-loop/messages.js";
-import { type AskUserResult, UNATTENDED_ESCAPE_ANSWER } from "../../src/tools/ask-user.js";
+import { UNATTENDED_ESCAPE_ANSWER } from "../../src/tools/ask-user.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";

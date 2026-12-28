@@ -18,13 +18,13 @@ import type { ToolRoundRecord } from "../../engine/types.js";
  */
 
 import type { DispatchScopeNoticeView } from "../../core/dispatch-scope-notice.js";
+import type { VIA_GATEWAY } from "../../core/gateway-display.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import type { PricingSum } from "../../core/telemetry/pricing.js";
 import type { RunResult } from "../../domains/dispatch/types.js";
 import type { AutonomyReport } from "../../domains/safety/autonomy-window.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { ChatLoopEvent, StepPipelineEnd } from "../../session-control/chat-loop.js";
-import type { VIA_GATEWAY } from "../../tools/gateway-display.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
 import type { RunCauseCode } from "./run-json-schema-v2.js";
 

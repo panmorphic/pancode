@@ -4,7 +4,6 @@
 import { relative, resolve as resolvePath } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { contractDeclaresTaskGates, extractTaskGates } from "../../tools/verify/task-gates.js";
 import { validateRecipeResult } from "../agents/result-contract.js";
 import {
 	builderReportFinish,
@@ -13,6 +12,7 @@ import {
 } from "../agents/result-contract-builder-report.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import type { ActionClass } from "../safety/action-classifier.js";
+import { contractDeclaresTaskGates, extractTaskGates } from "../safety/index.js";
 import { activeRunAborted, stopEvidence } from "./active-run-state.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { AttemptSettlementState, DriverExited, FinalizingAttempt } from "./attempt-state.js";

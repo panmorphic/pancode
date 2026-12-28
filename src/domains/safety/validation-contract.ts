@@ -6,9 +6,9 @@ import { parseDocument } from "yaml";
 import { compareCodepoints } from "../../core/ordering.js";
 import { projectLookupDirs } from "../../core/project-root.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
+import { byteLength } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
-import { byteLength } from "../../tools/truncate-utf8.js";
-import { MAX_ULP_TOLERANCE } from "../../tools/verify/numeric.js";
+import { MAX_ULP_TOLERANCE } from "./checks/numeric.js";
 
 /**
  * The one strict loader for the version-1 scientific validation contract.

@@ -26,6 +26,7 @@
 
 import { closeSync, constants, openSync, readSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { ToolCallFacts } from "../../core/call-fact.js";
 import { unlinkedStateDirectory } from "../../core/state-boundary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
@@ -45,7 +46,6 @@ import {
 	openNameStart,
 	SCHEME_CHAR_RE,
 } from "../../lib/secrets/redaction.js";
-import type { ToolCallFacts } from "../../tools/agent-tools.js";
 import { deferAppend, deferredWritePending, dropDeferredWrite, flushDeferredWrite } from "./deferred-writes.js";
 import type { RunEventJournalBody } from "./run-event-journal.js";
 import { isSafeRunId } from "./run-id.js";

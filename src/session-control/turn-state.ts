@@ -19,6 +19,7 @@
  *   a continuation field.
  */
 
+import type { AskUserToolPolicy } from "../core/ask-user.js";
 import type { CompletionDeclaration } from "../core/completion.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { PendingSkillToolPolicy } from "../core/skill-activation.js";
@@ -40,7 +41,6 @@ import type { MainRequestRecord } from "../engine/in-prefix-summary.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { TurnFailureRecord } from "../lib/turn-control/outcome.js";
 import type { SealedCompletion } from "../tools/finish.js";
-import type { AskUserToolPolicy } from "../tools/registry/contract.js";
 import { rebaseToolMarkupReprompt, type ToolMarkupRepromptBudget } from "./chat-loop/messages.js";
 import type { ChatCancelOptions, StepPipelineEnd } from "./chat-loop.js";
 import type { SubmitEvidence } from "./run-evidence.js";

@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { type AcpDelegationRunHandle, type AcpPeerQuestion, acpDelegationCapabilities } from "../../acp/adapter.js";
+import type { AskUserQuestion, AskUserResult } from "../../core/ask-user.js";
 import { claudeAuthEnvironment, withClaudeCredential } from "../../core/claude-environment.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { resolveToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import { requirePricedRefusal } from "../../core/run-overrides.js";
 import { isRecord } from "../../core/type-guards.js";
-import type { AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { isBuiltinClaudeAcp, resolveClaudeLaunchCredential } from "../providers/auth/index.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import { resolveAcpContinuation } from "./acp-continuation.js";

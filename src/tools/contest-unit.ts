@@ -12,12 +12,12 @@ import type { ContestSettings } from "../domains/agentives/index.js";
 import { splitHandbook } from "../domains/context/handbook-units.js";
 import { loadProjectPancodeMd, loadProjectRules, selectActiveRules } from "../domains/context/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { withCleanCommitCheckout } from "../domains/dispatch/measure-commit.js";
 import { resolveDispatchPathScope } from "../domains/dispatch/path-scope.js";
 import { packWorkerScopedRules, selectHandbookForWorker } from "../domains/dispatch/worker-dynamic-prompt.js";
 import { git } from "../domains/dispatch/worktree/worktree-git.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { RegisteredDispatchToolDeps } from "./dispatch-call.js";
-import { withCleanCommitCheckout } from "./verify/measure-commit.js";
 
 export interface ContestUnit {
 	/** As the contest records it, under the one spelling of its name, whichever the operator typed. */

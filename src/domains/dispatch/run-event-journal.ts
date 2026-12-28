@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ToolRoundRecord } from "../../engine/types.js";
+
 /**
  * Run event journal: the sink a run's display feed is written through.
  *
@@ -22,10 +23,10 @@ import type { ToolRoundRecord } from "../../engine/types.js";
  * Nothing here ever throws into a dispatch.
  */
 
+import type { ToolCallFacts } from "../../core/call-fact.js";
 import type { CallUsage } from "../../core/token-split.js";
 import type { DiffDocument } from "../../core/views/diff-model.js";
 import { stateRootRemoved } from "../../core/xdg.js";
-import type { ToolCallFacts } from "../../tools/agent-tools.js";
 import { appendRunFeed } from "./run-feed.js";
 import { isSafeRunId } from "./run-id.js";
 import { runTelemetryJournal } from "./run-telemetry.js";

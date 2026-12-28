@@ -9,7 +9,6 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { readLayeredSettings } from "../../core/settings-layers.js";
 import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
 import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
-import { measureCommitInCleanCheckout, withCleanCommitCheckout } from "../../tools/verify/measure-commit.js";
 import {
 	type AgentLedger,
 	type AttemptEnd,
@@ -35,6 +34,7 @@ import type { DispatchRequest, DispatchSelectRule } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { runHostVerification } from "./host-verification.js";
+import { measureCommitInCleanCheckout, withCleanCommitCheckout } from "./measure-commit.js";
 import type { RunResult } from "./types.js";
 import type { WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
 import { captureCommitSnapshot } from "./workspace-checkpoint.js";

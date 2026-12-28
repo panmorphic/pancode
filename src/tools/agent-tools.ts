@@ -27,9 +27,16 @@ import {
 	citeCallFact,
 	delegatedCallFactOf,
 	isMixedMediaWithheld,
+	type ToolCallFacts,
 } from "../core/call-fact.js";
 import { normalizeGatewayArguments } from "../core/gateway-envelope.js";
 import { runtimeModelField } from "../core/model-tier.js";
+import { applyToolProfile, type ToolProfileName } from "../core/profiles.js";
+import {
+	isDispositionedToolResultError,
+	isRefusalToolResultError,
+	toolResultContextText,
+} from "../core/result-disposition.js";
 import { type SkillActivation, skillActivationFromToolDetails } from "../core/skill-activation.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import { telemetryContext, withToolTelemetryContext } from "../core/telemetry/context.js";
@@ -40,15 +47,16 @@ import type { ToolSettled } from "../core/telemetry/tool-schemas.js";
 import type { ToolName } from "../core/tool-names.js";
 import { isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { surfaceSpecPlacement, withGatewayForCapabilities } from "../core/tool-surface.js";
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
 import { errorText, isRecord } from "../core/type-guards.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
 import type { ResolvedRuntimeConnection } from "../domains/providers/index.js";
-import { createCallFactProducer } from "../domains/safety/call-fact-producer.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { denialLines, type ToolDenial } from "../domains/safety/denial.js";
 import { YOLO_ADMITTED_REASON_PREFIX } from "../domains/safety/policy-floor-scripts.js";
 import { formatModelRejection } from "../domains/safety/rejection-feedback.js";
+import { createToolCallFacts } from "../domains/safety/tool-call-facts.js";
 import { validateEngineToolArguments } from "../engine/ai.js";
 import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "../engine/types.js";
 import {
@@ -56,22 +64,15 @@ import {
 	describeCallAction,
 	sanitizeCallTargetText,
 } from "../lib/call-target/call-target.js";
+import { hideEchoedSecrets } from "../lib/diff-engine/keyed-secrets.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
-import { hideEchoedSecrets } from "./diff-engine/keyed-secrets.js";
 import { OBSERVATION_BUDGET_NOT_EXECUTED } from "./observation.js";
-import { applyToolProfile, type ToolProfileName } from "./profiles.js";
 import { prepareToolArgs } from "./registry/call-prep.js";
 import type { RegistryVerdict, ToolInvokeOptions, ToolRegistry } from "./registry/contract.js";
 import { callFactStarts } from "./registry/nested-calls.js";
 import { settleBodyFact } from "./registry/run.js";
-import {
-	isDispositionedToolResultError,
-	isRefusalToolResultError,
-	toolResultContextText,
-} from "./result-disposition.js";
 import { releaseDispositionProjection } from "./result-shaping.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
 
 /**
  * Lightweight per-call observability hook. Default no-op so unused
@@ -84,24 +85,6 @@ export interface ToolTelemetry {
 }
 
 export type ToolOutcome = "ok" | "error" | "blocked";
-
-export interface ToolCallFacts {
-	target: string;
-	targetTruncated?: true;
-	offset?: number;
-	limit?: number;
-	tail?: number;
-	startLine?: number | null;
-	endLine?: number | null;
-	rangeUnit?: "physical-lines" | "rendered-lines";
-	partialLine?: boolean;
-	returnedBytes?: number;
-	observationBytes?: number;
-	truncated?: boolean;
-	poolLimitBytes?: number;
-	poolUsedBeforeBytes?: number;
-	poolExhausted?: boolean;
-}
 
 export function toolCallFacts(tool: string, args: Record<string, unknown>, result?: ToolResult): ToolCallFacts | null {
 	if (![ToolNames.Read, ToolNames.Edit, ToolNames.Write].some((name) => name === tool) || typeof args.path !== "string")
@@ -271,13 +254,6 @@ interface RunValidatedToolCallInput {
 	invokeOptions?: Partial<ToolInvokeOptions>;
 	/** Agent loops can preserve canonical failure envelopes and classify them after execution. */
 	returnDispositionedErrors?: boolean;
-}
-
-export function createToolCallFacts(
-	cwd: string | (() => string) = () => process.cwd(),
-	scratchRoots: readonly string[] = [],
-) {
-	return createCallFactProducer({ cwd, scratchRoots });
 }
 
 /**

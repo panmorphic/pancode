@@ -3,6 +3,7 @@
 
 import { performance } from "node:perf_hooks";
 import { neutralizeFraming } from "../../core/reminder-framing.js";
+import { byteLength, utf8Prefix } from "../../core/truncate-utf8.js";
 import { errorText } from "../../core/type-guards.js";
 import type {
 	McpContentBlock,
@@ -47,7 +48,6 @@ import {
 } from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
 import { formatSize } from "../truncate.js";
-import { byteLength, utf8Prefix } from "../truncate-utf8.js";
 import type { GatewayMcpServer, ServerState } from "./mcp-capability-types.js";
 import { catalogRemedy } from "./mcp-catalog-change.js";
 

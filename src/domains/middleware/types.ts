@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { CallFact } from "../../core/call-fact.js";
 import type { ModelRunInfo } from "../../core/model-tier.js";
+import type { ToolResultDigest } from "../../core/result-disposition.js";
 import {
 	MIDDLEWARE_EFFECT_KINDS,
 	MIDDLEWARE_HOOKS,
@@ -11,7 +12,6 @@ import {
 	type MiddlewareReminderSeverity,
 } from "../../core/telemetry/session-vocabulary.js";
 import type { CompletionFact } from "../../core/turn-end.js";
-import type { ToolResultDigest } from "../../tools/result-disposition.js";
 
 export type { CompletionFact, MiddlewareEffectKind, MiddlewareHook, MiddlewareReminderSeverity };
 

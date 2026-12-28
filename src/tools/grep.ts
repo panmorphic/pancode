@@ -5,7 +5,9 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path, { join, relative } from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { Type } from "typebox";
+import { compileGlobRegex, normalizeGlobInput } from "../core/glob.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { resolveReadPath, toPosixPath } from "../core/path-utils.js";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import { ToolNames } from "../core/tool-names.js";
 import { leaveListedLinkUnread } from "../core/unread-links.js";
@@ -13,11 +15,9 @@ import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { resolveRgBinary } from "./executables.js";
 import {
-	compileGlobRegex,
 	emptySearchText,
 	fallbackIgnoredDirs,
 	internalSearchExclusionNotice,
-	normalizeGlobInput,
 	rgIgnoreArgs,
 	searchedTree,
 } from "./ignore-policy.js";
@@ -32,7 +32,6 @@ import {
 	releaseObservation,
 	reserveObservation,
 } from "./observation.js";
-import { resolveReadPath, toPosixPath } from "./path-utils.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import {
 	createSearchDiagnostics,

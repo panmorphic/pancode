@@ -6,6 +6,7 @@ import { bashSecretValues } from "../core/bash-exec.js";
 import { bashShellEnvironment, bashShellPath, missingBashOrGit } from "../core/bash-shell.js";
 import { formatElapsed } from "../core/format-time.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
+import { runScriptCwd } from "../core/path-utils.js";
 import {
 	assertRunRecordIntact,
 	captureFileRef,
@@ -13,11 +14,13 @@ import {
 	createRunRecord,
 	observeFileHash,
 	RUN_RECORDS_DEFAULT_KEEP,
+	RUN_SCRIPT_INTERPRETERS,
 	type RunFileRef,
 	type RunManifest,
 	type RunOutcome,
 	type RunOutputRef,
 	type RunRecordPaths,
+	type RunScriptInterpreter,
 	sweepRunRecords,
 	workspaceRelativePath,
 	writeRunManifest,
@@ -33,12 +36,12 @@ import { egressResultNote } from "../core/sandbox/egress/bridge.js";
 import { knownSecretValues } from "../core/sandbox/env-scrub.js";
 import { mainSandboxWriteHint } from "../core/sandbox/main-session.js";
 import { storeReadRoots, validateBlobName, validateTagName } from "../core/store-paths.js";
+import { byteLength } from "../core/truncate-utf8.js";
 import type { StoreBackend } from "../domains/store/backend.js";
 import { CommandOutputMask, maskCommandOutput } from "../lib/output-mask/output-mask.js";
 import { findExecutableOnPath, resolvePython3Command } from "../lib/programs/resolve.js";
 import { isSecretArgKey } from "../lib/secrets/redaction.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { runScriptCwd } from "./path-utils.js";
 import {
 	ENV_KEY_PATTERN,
 	isInterpreter,
@@ -46,15 +49,10 @@ import {
 	prepareRunScriptArguments,
 	RUN_SCRIPT_CAPS,
 	RUN_SCRIPT_DEFAULT_INTERPRETER_ARGS,
-	RUN_SCRIPT_INTERPRETERS,
-	type RunScriptInterpreter,
 	runScriptToolSurface,
 } from "./run-script-surface.js";
 import type { ToolResult } from "./tool-spec.js";
 import { formatSize } from "./truncate.js";
-import { byteLength } from "./truncate-utf8.js";
-
-export type { RunScriptInterpreter };
 
 /**
  * The run_script tool: observable scientific processing. One explicit

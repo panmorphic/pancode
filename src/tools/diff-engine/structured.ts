@@ -13,10 +13,15 @@ import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import type { DiffDocument, DiffStructuredEntry, DiffSummary } from "../../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../../core/views/diff-rows.js";
+import {
+	computeWordSpans,
+	createSpanBudget,
+	redactLinePreserving,
+	type SpanBudget,
+} from "../../lib/diff-engine/budget.js";
+import { HIDDEN, hidesValue, lastWord } from "../../lib/diff-engine/keyed-secrets.js";
 import { isSecretName } from "../../lib/secrets/redact.js";
 import { isEnvReference } from "../../lib/secrets/redaction.js";
-import { computeWordSpans, createSpanBudget, redactLinePreserving, type SpanBudget } from "./budget.js";
-import { HIDDEN, hidesValue, lastWord } from "./keyed-secrets.js";
 
 export type StructuredFormat = "json" | "jsonc" | "yaml" | "toml";
 

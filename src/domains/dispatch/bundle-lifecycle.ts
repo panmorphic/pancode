@@ -11,7 +11,6 @@ import { telemetryContext } from "../../core/telemetry/context.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { endpointIdentityHash, toolSignatureOf } from "../../lib/worker-wire/protocol.js";
-import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
 import { workerHandbookAudience } from "../context/handbook-units.js";
 import {
 	sisterRepositoryNotice,
@@ -419,7 +418,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...(req.extraReadRoots !== undefined && req.extraReadRoots.length > 0 ? { extraReadRoots: req.extraReadRoots } : {}),
 			providerSupportsTools: connection.runtime.kind === "subprocess" ? null : connectionToolCapability(connection),
 			toolNames: effectiveTools,
-			toolPromptHints: toolPromptHintsForNames(effectiveTools, hasBoundSkills ? "bound-worker" : "worker"),
+			toolPromptHints: options?.toolPromptHints?.(effectiveTools, hasBoundSkills ? "bound-worker" : "worker") ?? [],
 			hasCanonicalContext,
 			hasBoundSkills,
 			onPermission: workerPermissionMode,

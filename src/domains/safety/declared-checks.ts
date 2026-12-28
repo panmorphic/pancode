@@ -5,12 +5,12 @@ import { WRAPPER_NAMES } from "../../core/command-token.js";
 import { expandHome } from "../../core/expand-home.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import type { UserTaskAcceptance } from "../user-tasks/acceptance.js";
 import {
 	loadProjectVerifierCatalog,
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
 	resolveProjectVerifierExecutionCwd,
-} from "../../tools/verify/catalog.js";
-import type { UserTaskAcceptance } from "../user-tasks/acceptance.js";
+} from "./checks/catalog.js";
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";

@@ -6,6 +6,7 @@ import {
 	type StoreBackend,
 	type StoreRootSpec,
 } from "@pancode/store";
+import { withFileMutationQueue } from "../../../core/file-mutation-queue.js";
 import {
 	storePlacementRules,
 	storeProjectIdFor,
@@ -14,7 +15,6 @@ import {
 	storeRootSpecs,
 } from "../../../core/store-paths.js";
 import { pancodeCachePath, pancodeDataDir } from "../../../core/xdg.js";
-import { withFileMutationQueue } from "../../../tools/file-mutation-queue.js";
 import { invalidatingTagList } from "../workspace-signal.js";
 
 function projectOptions(cwd: string) {

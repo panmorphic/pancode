@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
+import { byteLength } from "../core/truncate-utf8.js";
 import type { DecisionBoardStore } from "../domains/session/decision-board.js";
 import { decisionRef } from "../domains/session/entries.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { ToolResult } from "./tool-spec.js";
-import { byteLength } from "./truncate-utf8.js";
 
 /**
  * The model's own design decisions, recorded on the session decision board

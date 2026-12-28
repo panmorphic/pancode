@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { basename } from "node:path";
-import { sha256Hex } from "../core/hash.js";
-import { isRecord } from "../core/type-guards.js";
 import { createRedactionTally, redactSecretsText } from "../lib/secrets/redact.js";
 import { CUT_TRIM_LIMIT_CHARS, cutHeadGuard, dropShortCutHead } from "../lib/secrets/redaction.js";
-import type { ToolPresentationPolicy } from "./presentation.js";
-import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
+import type { ToolPresentationPolicy } from "../tools/presentation.js";
+import type { ToolResult, ToolResultDetails, ToolSpec } from "../tools/tool-spec.js";
+import { sha256Hex } from "./hash.js";
 import { byteLength, fitsUtf8Bytes, utf8Prefix, utf8Suffix } from "./truncate-utf8.js";
+import { isRecord } from "./type-guards.js";
 
 type ToolResultExcerptBias = "head-tail" | "tail";
 

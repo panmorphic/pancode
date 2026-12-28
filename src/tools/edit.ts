@@ -3,25 +3,24 @@
 import { readFile, stat } from "node:fs/promises";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { Type } from "typebox";
+import { PublishError, publishFileAtomically, withFileMutationQueue } from "../core/file-mutation-queue.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
+import { resolveMutationTarget } from "../core/path-utils.js";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import { StringEnum } from "../engine/ai.js";
-import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import {
 	applyEditsToNormalizedContent,
 	applyLargeExactEdits,
 	type Edit,
-	type EditDiffDocumentResult,
-	formatDiffFilePath,
-	generateEditDiffDocument,
 	normalizeToLF,
 	prepareEditArguments,
 	restoreLineEndings,
 	stripBom,
 	UNREADABLE_EDITS,
-} from "./edit-diff.js";
-import { PublishError, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
+} from "../lib/diff-engine/edit-apply.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import { type EditDiffDocumentResult, formatDiffFilePath, generateEditDiffDocument } from "./edit-diff.js";
 import { harnessRecipeWriteNote } from "./harness-note.js";
 import {
 	CELL_OPERATIONS,
@@ -31,7 +30,6 @@ import {
 	NOTEBOOK_MAX_BYTES,
 	readCellOperations,
 } from "./notebook-edit.js";
-import { resolveMutationTarget } from "./path-utils.js";
 import { hookLandingRefusal, publishTargetAdmission } from "./tool-landing.js";
 import type { ToolResult } from "./tool-spec.js";
 

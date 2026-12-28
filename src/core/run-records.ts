@@ -40,6 +40,22 @@ import { safeResourceWrite } from "./safe-resource-write.js";
  * which of them exist, changed, or never appeared.
  */
 
+/** Interpreters run_script will resolve on PATH. Anything else is refused by name. */
+export const RUN_SCRIPT_INTERPRETERS = [
+	"python3",
+	"python",
+	"node",
+	"bash",
+	"sh",
+	"Rscript",
+	"julia",
+	"perl",
+	"ruby",
+	"octave",
+] as const;
+
+export type RunScriptInterpreter = (typeof RUN_SCRIPT_INTERPRETERS)[number];
+
 const RUN_RECORDS_RELATIVE_DIR = ".pancode/runs";
 const RUN_MANIFEST_FILENAME = "run.json";
 const RUN_STDOUT_FILENAME = "stdout.log";

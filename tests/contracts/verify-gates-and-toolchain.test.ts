@@ -39,6 +39,18 @@ import { validationClause } from "../../src/domains/evidence/trust-projection.js
 import { classifyVerifiability, verifiabilityRoute } from "../../src/domains/evidence/verifiability.js";
 import type { ClassifierCall } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
+import { discoverDeclaredChecks } from "../../src/domains/safety/checks/discovery.js";
+import { collectedNoTests } from "../../src/domains/safety/checks/judge.js";
+import {
+	clearTaskGates,
+	configureTaskGates,
+	configureWorkerTaskGates,
+	contractDeclaresTaskGates,
+	extractTaskGates,
+	TASK_GATE_MAX_TIMEOUT_MS,
+	taskGateCheck,
+} from "../../src/domains/safety/checks/task-gates.js";
+import { discoverToolchainChecks } from "../../src/domains/safety/checks/toolchain-checks.js";
 import { TASK_GATE_REFUSED_RULE_ID, TASK_GATE_RULE_ID } from "../../src/domains/safety/policy/task-gate.js";
 import { projectScriptPreview } from "../../src/domains/safety/policy-damage-scans.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
@@ -53,19 +65,8 @@ import { bashTool } from "../../src/tools/bash.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { runVectorTool } from "../../src/tools/safe-exec.js";
-import { discoverDeclaredChecks } from "../../src/tools/verify/discovery.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
-import { collectedNoTests, runProjectCheck, runTaskGateCheck } from "../../src/tools/verify/scripts.js";
-import {
-	clearTaskGates,
-	configureTaskGates,
-	configureWorkerTaskGates,
-	contractDeclaresTaskGates,
-	extractTaskGates,
-	TASK_GATE_MAX_TIMEOUT_MS,
-	taskGateCheck,
-} from "../../src/tools/verify/task-gates.js";
-import { discoverToolchainChecks } from "../../src/tools/verify/toolchain-checks.js";
+import { runProjectCheck, runTaskGateCheck } from "../../src/tools/verify/scripts.js";
 import type { FinishedRun } from "../../src/tools/worker-evidence.js";
 import { failingVerdictOf, workerTextLabel } from "../../src/tools/worker-evidence.js";
 import { loopSafety } from "../harness/loop-guard.js";

@@ -51,13 +51,13 @@ import type {
 	DispatchProgressPayload,
 } from "../../core/telemetry/live-events.js";
 import { normalizeCallUsage } from "../../core/token-split.js";
+import { truncateUtf8 } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { holdCutOffText, messageStopCompleted, redactSecretString } from "../../lib/secrets/redaction.js";
-import { runTailEntryFromEvent } from "../../tools/dispatch-run-events.js";
-import { truncateUtf8 } from "../../tools/truncate-utf8.js";
 import { isThinkingEvent, workerTextDelta } from "../telemetry/worker-progress.js";
+import { runTailEntryFromEvent } from "./dispatch-run-events.js";
 import {
 	defaultRunEventJournal,
 	isRunEventJournalEnabled,

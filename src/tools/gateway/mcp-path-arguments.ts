@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
+import { resolveToCwd } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { McpPathArgumentAccess, McpTrustActionClass } from "../../domains/mcp/index.js";
-import { resolveToCwd } from "../path-utils.js";
 import type { HostEffectCall, ToolInvokeOptions } from "../registry/contract.js";
 import { isStoreReference } from "./mcp-store-references.js";
 

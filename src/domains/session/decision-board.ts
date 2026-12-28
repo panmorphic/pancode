@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
+import type { AskUserToolPolicy } from "../../core/ask-user.js";
 import { isRecord } from "../../core/type-guards.js";
-import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import {
 	activeLeafOf,
 	type DecisionLedgerEntry,

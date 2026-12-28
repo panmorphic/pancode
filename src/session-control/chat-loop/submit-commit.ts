@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AskUserToolPolicy } from "../../core/ask-user.js";
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import { WORKER_RESULT_ORIGIN } from "../../core/turn-origin.js";
@@ -14,7 +15,6 @@ import type { ContextSnapshot } from "../../domains/session/context-accounting.j
 import { replaceEngineMessages } from "../../engine/agent.js";
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
 import type { AnthropicMessagesCompat } from "../../engine/types.js";
-import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { SubmitEvidence } from "../run-evidence.js";
 import { retireActiveUserContextForNextOperator } from "../session-replay-messages.js";

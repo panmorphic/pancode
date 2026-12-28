@@ -18,8 +18,8 @@ import {
 	type PackedInlineSpans,
 } from "../../core/views/diff-model.js";
 import { DIFF_TRUNCATION_MARKER } from "../../core/views/diff-rows.js";
-import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
-import { redactUrlCredentials } from "../../lib/secrets/redaction.js";
+import { redactCommandOutputSecrets } from "../secrets/redact.js";
+import { redactUrlCredentials } from "../secrets/redaction.js";
 
 /** Maximum input size per side (1 MiB). Inputs larger than this are skipped. */
 export const MAX_DIFF_INPUT_BYTES = 1_048_576;

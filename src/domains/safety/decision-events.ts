@@ -5,7 +5,7 @@ import { asSideAgent, ownerTelemetryContext } from "../../core/telemetry/context
 import type { EventPayload } from "../../core/telemetry/events.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
-import type { QualityFinding } from "../../tools/verify/quality-policy.js";
+import type { QualityFinding } from "./checks/quality-policy.js";
 import type { SafetyDecision } from "./contract.js";
 import type { FinishContractReason, FinishContractVerificationScope } from "./finish-contract.js";
 import type { SafetyPolicyDecision } from "./policy-engine.js";

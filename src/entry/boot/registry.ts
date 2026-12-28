@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { AcpInterviewChannel } from "../../acp/server-options.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { setCommitDecisionRefsProvider } from "../../core/git-commit-attribution.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
@@ -41,7 +42,7 @@ import {
 } from "../../domains/workspace-snapshots/index.js";
 import type { createLoopGuardRegistration } from "../../engine/loop-guard.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
-import { type AskUserHandler, cancelledAskUserResult } from "../../tools/ask-user.js";
+import { cancelledAskUserResult } from "../../tools/ask-user.js";
 import { createBackgroundWork } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import { acpHostReadOnlySource } from "../../tools/registry/verdicts.js";

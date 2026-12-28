@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { open, stat } from "node:fs/promises";
 import { Type } from "typebox";
+import { PublishError, publishFileAtomically, withFileMutationQueue } from "../core/file-mutation-queue.js";
+import { absolutePathMissingRoot, resolveMutationTarget } from "../core/path-utils.js";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { type EditDiffDocumentResult, formatDiffFilePath, generateEditDiffDocument } from "./edit-diff.js";
-import { PublishError, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { harnessRecipeWriteNote } from "./harness-note.js";
-import { absolutePathMissingRoot, resolveMutationTarget } from "./path-utils.js";
 import { hookLandingRefusal, publishTargetAdmission } from "./tool-landing.js";
 import type { ToolResult } from "./tool-spec.js";
 

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import {
+	captureQualitySnapshot,
+	loadQualityPolicy,
+	type QualitySnapshot,
+} from "../../domains/safety/checks/quality-policy.js";
+import { resolveVerifyCall, type VerifyResolution } from "../../domains/safety/checks/resolve.js";
+import { prepareVerifyArguments } from "../../domains/safety/checks/surface.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult } from "../tool-spec.js";
 import { runFrontendCheck } from "./frontend.js";
-import { captureQualitySnapshot, loadQualityPolicy, type QualitySnapshot } from "./quality-policy.js";
-import { resolveVerifyCall, type VerifyResolution } from "./resolve.js";
 import {
 	listChecks,
 	runProjectCheck,
@@ -15,7 +21,7 @@ import {
 	unavailableCheck,
 	type VerifyRunOptions,
 } from "./scripts.js";
-import { prepareVerifyArguments, verifyToolSurface } from "./surface.js";
+import { verifyToolSurface } from "./surface.js";
 
 /**
  * The verify tool: one EXECUTE entry point for declared verification.

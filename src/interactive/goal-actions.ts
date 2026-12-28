@@ -7,6 +7,7 @@
  */
 import { realpathSync } from "node:fs";
 import { hostname } from "node:os";
+import type { AskUserHandler, AskUserResult } from "../core/ask-user.js";
 import { gitExecFileAsync } from "../core/internal-git-run.js";
 import { shellJoin } from "../core/shell-quote.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -30,7 +31,6 @@ import { otherProcessSessionState, sessionLiveOwner } from "../lib/heartbeat/liv
 import { openPantermTab } from "../lib/panterm/control.js";
 import type { PantermOpenTabRequest } from "../lib/panterm/control-types.js";
 import { openThreadTab } from "../lib/panterm/thread-tabs.js";
-import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
 import { rowNeedsInput } from "./activity-marks.js";
 import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
 

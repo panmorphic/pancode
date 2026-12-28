@@ -3,12 +3,12 @@
 import { Type } from "typebox";
 import { assertSafeId } from "../core/safe-id.js";
 import { ToolNames } from "../core/tool-names.js";
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { RunEvidence } from "../domains/evidence/types.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { ToolResult } from "./tool-spec.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
 
 const EVIDENCE_TOOL_MAX_BYTES = 16_384;
 

@@ -29,6 +29,11 @@ import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import { findResumablePlans, type ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
 import { readGateDecisionArtifacts } from "../domains/dispatch/gate-decisions.js";
+import {
+	measureCommitsInTurn,
+	pathsPresentInCommit,
+	sweepStaleMeasureCheckouts,
+} from "../domains/dispatch/measure-commit.js";
 import { deleteDispatchPlan } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import {
@@ -38,6 +43,7 @@ import {
 	settleRecoveredCompeteDecision,
 } from "../domains/dispatch/worktree/compete-worktrees.js";
 import { git, gitFailureReason } from "../domains/dispatch/worktree/worktree-git.js";
+import { pathsNamedByCheck } from "../domains/safety/checks/catalog.js";
 import { type BodyOf, CONTEST_HINT_MAX_CHARS, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
 import { climbRecord } from "./climb-record.js";
 import { type ContestUnit, resolveContestUnit } from "./contest-unit.js";
@@ -46,8 +52,6 @@ import { resolveDispatchIntent } from "./dispatch-admission.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
 import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
-import { pathsNamedByCheck } from "./verify/catalog.js";
-import { measureCommitsInTurn, pathsPresentInCommit, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
 import {
 	formatGain,
 	gainMoves,

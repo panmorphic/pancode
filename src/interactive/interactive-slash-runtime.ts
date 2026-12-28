@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AskUserHandler } from "../core/ask-user.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { FrameClock } from "../core/frame-clock.js";
 import { mainRoute } from "../core/route-layers.js";
@@ -42,7 +43,6 @@ import type {
 import { parseSlashCommand, type SettingsAreaId } from "../session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { WorkerEntryState } from "../session-control/worker-stream.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ChatPanel } from "./chat-panel.js";
 import { appendNotice } from "./command-output.js";

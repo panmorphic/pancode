@@ -10,6 +10,7 @@
 import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
 import type { CallFact } from "../core/call-fact.js";
 import type { PancodeSettings } from "../core/config.js";
+import { type DisplayToolCall, displayToolCall, gatewayChainSteps, VIA_GATEWAY } from "../core/gateway-display.js";
 import { messageUsageForAccounting } from "../core/message-accounting.js";
 import type { PackIdentity } from "../core/pack-identity.js";
 import { mainRoute } from "../core/route-layers.js";
@@ -38,7 +39,6 @@ import type {
 	Usage,
 } from "../engine/types.js";
 import type { TurnTokens } from "../lib/turn-control/index.js";
-import { type DisplayToolCall, displayToolCall, gatewayChainSteps, VIA_GATEWAY } from "../tools/gateway-display.js";
 import {
 	type AssistantCallTiming,
 	assistantSessionPayload,

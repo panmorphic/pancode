@@ -14,17 +14,18 @@ import type { ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js"
 import * as gd from "../domains/dispatch/gate-decisions.js";
 import * as pr from "../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly, withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
+import * as measure from "../domains/dispatch/measure-commit.js";
 import { recordRunLanding } from "../domains/dispatch/run-directory-records.js";
 import { deleteDispatchPlan } from "../domains/dispatch/state.js";
 import type { RunGateSubjectRef, RunGateSubjectScore, RunResult } from "../domains/dispatch/types.js";
 import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import * as wt from "../domains/dispatch/worktree/compete-worktrees.js";
+import { COMPETE_MAX_CANDIDATES } from "../domains/dispatch/worktree/compete-worktrees.js";
 import * as bd from "../domains/dispatch/worktree/worktree-branch-diff.js";
 import { git, gitErrorOutput, gitFailureReason } from "../domains/dispatch/worktree/worktree-git.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
 import type { ContestUnit } from "./contest-unit.js";
-import { COMPETE_MAX_CANDIDATES } from "./dispatch-admission/settings.js";
 import * as call from "./dispatch-call.js";
 import * as detach from "./dispatch-detach.js";
 import * as gr from "./dispatch-gate-runs.js";
@@ -33,7 +34,6 @@ import * as plan from "./dispatch-plan.js";
 import * as dt from "./dispatch-types.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import * as measure from "./verify/measure-commit.js";
 import * as pg from "./verify/paired-grade.js";
 
 const DIFF_MAX = 16_384;

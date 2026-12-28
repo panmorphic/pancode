@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { CatalogRow } from "../core/catalog-row.js";
+import type { ToolProfileName } from "../core/profiles.js";
 import type { ModelRouteBinding } from "../core/sandbox/egress/model-route-client.js";
 import type { WorkerTelemetryContext } from "../core/telemetry/context.js";
 import type { ToolName } from "../core/tool-names.js";
@@ -33,7 +34,6 @@ import type {
 	WorkerScopedRule,
 } from "../lib/worker-wire/spec-contract.js";
 import type { createMcpCapabilitySource } from "../tools/gateway/mcp-capabilities.js";
-import type { ToolProfileName } from "../tools/profiles.js";
 import type { WorkerDecisionBinding } from "../worker/stdin-demux.js";
 import type { AgentEvent, AgentMessage } from "./types.js";
 import type { PancodeWorkerEvent } from "./worker-events.js";

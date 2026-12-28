@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lastTurnReply } from "../../core/answer-segments.js";
+import type { AskUserToolPolicy } from "../../core/ask-user.js";
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -11,7 +12,6 @@ import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
 import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
-import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import type { ChatSubmitOptions, StepPipelineEnd } from "../chat-loop.js";
 import { lastToolCallOf } from "../continuation-tool-call.js";
 import type { SubmitEvidence } from "../run-evidence.js";

@@ -4,6 +4,7 @@
 import type { ExtensionOutputV2 } from "@pancode/sdk/extension";
 import type { ContestRequest } from "../cli/contest.js";
 import type { PancodeSettings } from "../core/config.js";
+import type { ToolProfileName } from "../core/profiles.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -36,7 +37,6 @@ import type { UserTask, UserTaskEdit, UserTaskPlacement } from "../domains/user-
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { JobOperations } from "../tools/job-types.js";
-import type { ToolProfileName } from "../tools/profiles.js";
 import type { AttachControlSurface } from "./attach-host.js";
 import type { CouncilCommandOptions, CouncilRosters } from "./council.js";
 import type { LoopCommand } from "./loop-command.js";

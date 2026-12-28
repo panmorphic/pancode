@@ -4,10 +4,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, readlink, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { makeDirectory } from "../core/make-directory.js";
-import { canonicalizeRawPath } from "../core/path-canonical.js";
-import { retryRefused, writeFailure } from "../core/safe-resource-write.js";
-import { type AuthoredFileIdentity, recordAuthoredPublish } from "../core/session-authored-files.js";
+import { makeDirectory } from "./make-directory.js";
+import { canonicalizeRawPath } from "./path-canonical.js";
+import { retryRefused, writeFailure } from "./safe-resource-write.js";
+import { type AuthoredFileIdentity, recordAuthoredPublish } from "./session-authored-files.js";
 
 const fileMutationQueues = new Map<string, Promise<void>>();
 

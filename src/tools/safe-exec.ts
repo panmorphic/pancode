@@ -31,6 +31,7 @@ import type { ResourceLimits } from "../core/sandbox/types.js";
 import { workerSandboxApplies, workerSandboxConfigured } from "../core/sandbox/worker-process.js";
 import { layeredConfineList, layeredMainHomeReads } from "../core/settings-layers.js";
 import { ToolNames } from "../core/tool-names.js";
+import { byteLength, truncateUtf8, utf8Prefix, utf8Suffix } from "../core/truncate-utf8.js";
 import { COMMIT_IDENTITY } from "../domains/dispatch/worktree/worktree-commit.js";
 import { gitArgvCommand } from "../domains/safety/git-policy.js";
 import { standaloneGitRead } from "../domains/safety/internal-git-policy.js";
@@ -48,7 +49,6 @@ import {
 } from "./git-exec.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import { byteLength, truncateUtf8, utf8Prefix, utf8Suffix } from "./truncate-utf8.js";
 
 const TRUNCATION_MARKER = "\n[output truncated]\n";
 

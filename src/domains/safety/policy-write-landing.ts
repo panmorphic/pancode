@@ -12,12 +12,12 @@ import {
 	resolveOperand,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
+import { expandPath } from "../../core/path-utils.js";
 import { mainSandboxGitControlPaths } from "../../core/sandbox/main-session.js";
 import { protectedStartupPath } from "../../core/sandbox/startup-paths.js";
 import { isSessionAuthoredFile } from "../../core/session-authored-files.js";
 import { storeBookkeepingPaths, storeGrantProbes, storeWriteSet } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { expandPath } from "../../tools/path-utils.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
 import { STORE_UNGRANTED_ARG, toolBaseActionClass } from "./action-classifier.js";
 import { GIT_CONTROL_FILE_RULE_ID, STARTUP_PATH_RULE_ID, startupPathReason } from "./containment.js";

@@ -8,6 +8,7 @@ import {
 	redactUrlCredentials,
 	UrlCredentialStreamFilter,
 } from "../../lib/secrets/redaction.js";
+
 /**
  * Projection from chat-loop events to the headless `--json` wire stream.
  *
@@ -57,13 +58,6 @@ import {
  * The frame types these rules produce are declared in `run-json-schema.ts`.
  */
 
-import type { FactMetric } from "../../core/telemetry/dto-refs.js";
-import { isRecord } from "../../core/type-guards.js";
-import type { TelemetryView } from "../../domains/telemetry/contract.js";
-import type { AgentMessage } from "../../engine/types.js";
-import { sumRunUsage } from "../../session-control/chat-loop/messages.js";
-import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { hideEchoedSecrets, hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
 import {
 	chainStepToolCallId,
 	displayToolCall,
@@ -71,7 +65,14 @@ import {
 	gatewayChainSteps,
 	VIA_GATEWAY,
 	withoutTextHunks,
-} from "../../tools/gateway-display.js";
+} from "../../core/gateway-display.js";
+import type { FactMetric } from "../../core/telemetry/dto-refs.js";
+import { isRecord } from "../../core/type-guards.js";
+import type { TelemetryView } from "../../domains/telemetry/contract.js";
+import type { AgentMessage } from "../../engine/types.js";
+import { hideEchoedSecrets, hideFileSecrets } from "../../lib/diff-engine/keyed-secrets.js";
+import { sumRunUsage } from "../../session-control/chat-loop/messages.js";
+import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import type {
 	RunJsonAgentEndFrame,
 	RunJsonChatLoopFrame,

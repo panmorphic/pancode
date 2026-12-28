@@ -3,6 +3,7 @@
 import { constants, createReadStream, readFileSync, statSync } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
+import { displayToolCall } from "../../core/gateway-display.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { unlinkedStateDirectory, withinStateRoot } from "../../core/state-boundary.js";
 import { displayImageMimeType, toolResultShotPaths } from "../../core/tool-result-images.js";
@@ -11,7 +12,6 @@ import { isRecord } from "../../core/type-guards.js";
 import type { BashExecutionEntry, MessageEntry, SessionEntry } from "../../domains/session/entries.js";
 import { foldSessionArtifacts, resolveSessionArtifactPath } from "../../domains/session/session-artifacts.js";
 import { filterEntriesToActivePath } from "../../domains/session/tree/active-path.js";
-import { displayToolCall } from "../../tools/gateway-display.js";
 import { toolOffloadDir } from "../../tools/result-shaping.js";
 import type {
 	ArtifactProvider,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { escapeRegExp } from "../tools/ignore-policy.js";
+import { escapeRegExp } from "../core/escape-regexp.js";
 
 /**
  * Whether a runtime's models are prone to narrating tool calls as prose instead

@@ -145,7 +145,7 @@ interface OverlayLifecycleRuntimeDeps {
 	onOperatorParked?: () => void;
 	onAskUserRoundOpened?: (
 		roundId: number,
-		questions: ReadonlyArray<import("../tools/ask-user.js").AskUserQuestion>,
+		questions: ReadonlyArray<import("../core/ask-user.js").AskUserQuestion>,
 		origin: "main" | "harness",
 	) => void;
 	onAskUserRoundClosed?: (roundId: number) => void;
@@ -157,9 +157,9 @@ export interface OverlayLifecycleController {
 	openExtensionViewPanelState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openExtensionViewPanelState"];
 	getState(): OverlayState;
 	closeOverlay(): void;
-	openAskUserOverlayState: import("../tools/ask-user.js").AskUserHandler;
+	openAskUserOverlayState: import("../core/ask-user.js").AskUserHandler;
 	/** Confirmation UI that is not persisted as an interview decision. */
-	openTransientAskUserOverlayState: import("../tools/ask-user.js").AskUserHandler;
+	openTransientAskUserOverlayState: import("../core/ask-user.js").AskUserHandler;
 	closeAskUserSession(): void;
 	isAskUserWaiting(): boolean;
 	resetAskUserCancellation(): void;

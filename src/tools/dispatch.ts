@@ -5,6 +5,7 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import { canonicalizeExistingPath } from "../core/path-canonical.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { createDispatchRunEventRegistry } from "../domains/dispatch/dispatch-run-events.js";
 import { councilJudgeAgentId, gateDeciderAgentId, reviewDeciderAgentId } from "../domains/dispatch/execution-role.js";
 import { requestedWriteNone } from "../domains/dispatch/obligation.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
@@ -13,7 +14,6 @@ import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { createDispatchAdmissionController } from "./dispatch-admission.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import { playbookHookLanding } from "./dispatch-playbook.js";
-import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { buildDispatchParameters, FULL_DISPATCH_SCHEMA_COMPOSITION } from "./dispatch-schema.js";
 import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
 

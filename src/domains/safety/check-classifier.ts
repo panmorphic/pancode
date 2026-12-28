@@ -6,10 +6,6 @@ import { withoutLeadingCdTo } from "../../core/leading-cd.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { shellExitSpeaksForCommand } from "../../tools/shell-exit-scope.js";
-import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
-import { isVerifyListing } from "../../tools/verify/surface.js";
-import { pythonLauncher } from "../../tools/verify/toolchain.js";
 import { toolBaseActionClass } from "./action-classifier.js";
 import {
 	checkCommandShape,
@@ -19,6 +15,9 @@ import {
 	checkRunsOutside,
 	finalListAfterPlainSteps,
 } from "./check-command-shape.js";
+import { resolveVerifyCall, verifyResolutionArgv } from "./checks/resolve.js";
+import { isVerifyListing } from "./checks/surface.js";
+import { pythonLauncher } from "./checks/toolchain.js";
 import {
 	extractCommandCdTargets,
 	extractCommandDeleteTargets,
@@ -43,6 +42,7 @@ import {
 	shellCommandVerdict,
 	shellWritesOnlyNamedTargets,
 } from "./shell-command-verdict.js";
+import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 import { checkWritesTree, commandArgumentSegments } from "./validation-check-match.js";
 
 /**

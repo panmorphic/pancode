@@ -7,6 +7,7 @@ import type { createAcpElicitationChannel, createAcpInterviewChannel } from "../
 import type { AcpHandoffControl } from "../../acp/server-options.js";
 import type { RunJsonMainSessionFrame } from "../../cli/modes/run-json-schema.js";
 import { writeRunDiagnostic } from "../../cli/run-failure.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import { startLoginEnvCapture } from "../../core/bash-exec.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
 import type { PancodeSettings } from "../../core/config.js";
@@ -67,7 +68,6 @@ import type { clampThinkingLevel, replayCurrentSession, selectModel } from "../.
 import type { BUILTIN_SLASH_COMMANDS, formatExtensionReloadNotice } from "../../session-control/slash-commands.js";
 import type { createTurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import type { KeymapView } from "../../tools/context/harness-review.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";

@@ -6,6 +6,7 @@ import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
 import { rejectedTaskLines } from "../core/views/approval-words.js";
 import type { DispatchPreparationOptions, DispatchRequest } from "../domains/dispatch/contract.js";
+import { createDispatchRunEventRegistry } from "../domains/dispatch/dispatch-run-events.js";
 import { compileExecutionPlan, requireAgentSteps } from "../domains/dispatch/execution-plan.js";
 import { editableCollective, liveEditApproval } from "../domains/dispatch/live-collectives.js";
 import { newRunId } from "../domains/dispatch/state.js";
@@ -54,7 +55,6 @@ import {
 } from "./dispatch-plan.js";
 import { type PlaybookExecutionSnapshot, runPlaybookCall } from "./dispatch-playbook.js";
 import { runReview } from "./dispatch-review.js";
-import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-scout.js";
 import {
 	type DispatchAddToCollectiveExecutionSnapshot,

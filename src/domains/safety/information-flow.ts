@@ -51,8 +51,8 @@ import path from "node:path";
 import type { PathWalkMemo } from "../../core/path-canonical.js";
 import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { expandPath } from "../../core/path-utils.js";
 import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
-import { expandPath } from "../../tools/path-utils.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { compilePathPolicy, evaluatePathPolicy, linksMoved } from "./path-policy.js";
 

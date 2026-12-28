@@ -5,8 +5,8 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { normalizeLedgerId } from "../domains/agentives/index.js";
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { AbortReason, DispatchPreparationOptions } from "../domains/dispatch/contract.js";
+import type { DispatchRunEventRegistry } from "../domains/dispatch/dispatch-run-events.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
-import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
 
 /** The canceled tool call owns the dispatch; no operator command reached the run itself (#425). */

@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { shellJoin } from "../../../core/shell-quote.js";
 import { ToolNames } from "../../../core/tool-names.js";
-import { resolveVerifyCall, verifyResolutionArgv } from "../../../tools/verify/resolve.js";
-import { prepareVerifyArguments } from "../../../tools/verify/surface.js";
 import type { ClassifierCall } from "../action-classifier.js";
+import { resolveVerifyCall, verifyResolutionArgv } from "../checks/resolve.js";
+import { prepareVerifyArguments } from "../checks/surface.js";
 import { HIDDEN_CONTENT_RULE_ID } from "../policy-bash-net.js";
 import type { OperatorScope, SafetyPolicyDecision } from "../policy-engine.js";
 import { gateDecision } from "./decisions.js";

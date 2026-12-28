@@ -13,11 +13,12 @@ import {
 	type BrowserCheckAssertion,
 	loadProjectVerifierCatalog,
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
-} from "../tools/verify/catalog.js";
+} from "../domains/safety/checks/catalog.js";
+import { discoverDeclaredChecksAtRoot } from "../domains/safety/checks/discovery.js";
+import { normalizeNumericTolerance } from "../domains/safety/checks/numeric.js";
+import { type DeclaredReproduce, normalizeReproduce } from "../domains/safety/checks/reproduce.js";
 import { verifyTool } from "../tools/verify/index.js";
-import { normalizeNumericTolerance } from "../tools/verify/numeric.js";
-import { type DeclaredReproduce, normalizeReproduce } from "../tools/verify/reproduce.js";
-import { discoverDeclaredChecksAtRoot, recordPerfBaseline } from "../tools/verify/scripts.js";
+import { recordPerfBaseline } from "../tools/verify/scripts.js";
 import { printError, printOk } from "./argv.js";
 import { type CommandFlags, readCommand } from "./lib/flags.js";
 import { helpRequested, leafSpec } from "./lib/help.js";

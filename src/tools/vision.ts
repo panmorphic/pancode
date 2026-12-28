@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpath } from "node:fs/promises";
 import { Type } from "typebox";
+import { resolveReadPath } from "../core/path-utils.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { ImageContent } from "../engine/types.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { prepareBoundedImage, readBoundedRegularFile } from "./file-references.js";
-import { resolveReadPath } from "./path-utils.js";
 import type { ToolResult } from "./tool-spec.js";
 import { VISION_LIMITS, type VisionSidecar } from "./vision-sidecar.js";
 

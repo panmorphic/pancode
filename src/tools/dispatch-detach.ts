@@ -22,6 +22,7 @@ import type {
 } from "../domains/dispatch/contract.js";
 import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
+import { createDispatchRunEventRegistry } from "../domains/dispatch/dispatch-run-events.js";
 import type { ExecutionHandoff } from "../domains/dispatch/execution-handoff.js";
 import {
 	compileExecutionPlan,
@@ -55,7 +56,6 @@ import {
 } from "./dispatch-call.js";
 import { isPipelineStepFailure, runGateSensitive } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun, type EventSummary } from "./dispatch-output.js";
-import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { type DispatchToolDeps, envelopeLimitsFor } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
 import type { OperatorMailChannel } from "./registry/contract.js";

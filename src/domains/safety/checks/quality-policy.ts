@@ -3,12 +3,12 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { sha256Hex } from "../../core/hash.js";
-import { gitExecFileSync } from "../../core/internal-git-run.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
-import { ToolNames } from "../../core/tool-names.js";
-import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
-import { asRecord } from "../../core/type-guards.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { gitExecFileSync } from "../../../core/internal-git-run.js";
+import { pancodeProjectRoot } from "../../../core/project-root.js";
+import { ToolNames } from "../../../core/tool-names.js";
+import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
+import { asRecord } from "../../../core/type-guards.js";
 import {
 	boundedFile,
 	loadQualityPolicy,

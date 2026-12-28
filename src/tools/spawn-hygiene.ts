@@ -9,7 +9,7 @@ import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import type { SandboxLaunchOutcome } from "../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../core/sandbox/worker-process.js";
 import { runInOwnTurn } from "../core/timers.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 
 /**
  * Hygienic line-stream spawner for the search binaries (rg, fd). Matches the

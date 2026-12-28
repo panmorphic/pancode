@@ -9,6 +9,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { resolveToCwd } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	MCP_FILE_LIMITS,
@@ -20,7 +21,6 @@ import {
 	mcpNamedFiles,
 	withMcpFileInputs,
 } from "../../domains/mcp/index.js";
-import { resolveToCwd } from "../path-utils.js";
 import type { HostEffectCall, OutboundFile, ToolInvokeOptions } from "../registry/contract.js";
 import { formatSize } from "../truncate.js";
 import type { McpHeldFile } from "./mcp-file-transfer.js";

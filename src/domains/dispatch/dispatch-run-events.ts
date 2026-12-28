@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { TelemetryHub } from "../core/telemetry/hub.js";
-import { errorText, isRecord } from "../core/type-guards.js";
-import { durableAssistantTextFromEvent } from "../core/worker-output.js";
-import type { DispatchContract } from "../domains/dispatch/contract.js";
-import { defaultRunEventJournal, type RunEventJournalSink } from "../domains/dispatch/run-event-journal.js";
-import type { RunResult } from "../domains/dispatch/types.js";
-import { createRedactionTally, redactSecretsText } from "../lib/secrets/redact.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
+import type { TelemetryHub } from "../../core/telemetry/hub.js";
+import { truncateUtf8 } from "../../core/truncate-utf8.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
+import { durableAssistantTextFromEvent } from "../../core/worker-output.js";
+import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
+import type { DispatchContract } from "./contract.js";
+import { defaultRunEventJournal, type RunEventJournalSink } from "./run-event-journal.js";
+import type { RunResult } from "./types.js";
 
 export interface DispatchEventSummary {
 	count: number;

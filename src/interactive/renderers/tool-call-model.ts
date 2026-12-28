@@ -3,10 +3,10 @@
 
 import type { CallFact } from "../../core/call-fact.js";
 import { formatElapsed } from "../../core/format-time.js";
+import { displayToolCall, isGatewayChain } from "../../core/gateway-display.js";
 import { LONG_TOOL_DURATION_MS, type ToolDurationBudget } from "../../core/presentation-tier.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
-import { displayToolCall, isGatewayChain } from "../../tools/gateway-display.js";
 /** The tool-call wire shapes, the card ink, and the field readers every tool row renderer shares. */
 import { cardRail } from "../card.js";
 import { GLYPH, pancodeTheme, verbText } from "../theme/index.js";

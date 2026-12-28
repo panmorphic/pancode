@@ -117,7 +117,7 @@ interface EditorSubmitSessionTranscript {
 }
 
 export interface EditorSubmitDeps {
-	askEgg?: import("../tools/ask-user.js").AskUserHandler;
+	askEgg?: import("../core/ask-user.js").AskUserHandler;
 	/** Opens the arcade egg when the text is its trigger phrase; true means the text was consumed. */
 	arcadeEgg?: (text: string) => boolean;
 	onLocalEntry?: (entry: SessionEntry) => void;

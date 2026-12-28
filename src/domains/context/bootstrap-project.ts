@@ -8,7 +8,7 @@ import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { resolveJsPackageManager as packageManager } from "../../core/js-toolchain.js";
 import { readJsonFile } from "../../core/json-file.js";
 import { type TomlFileReader, tomlTableAt } from "../../core/toml.js";
-import { pythonProposals } from "../../tools/verify/toolchain.js";
+import { pythonProposals } from "../safety/index.js";
 import type { ProjectType } from "../session/workspace/project-type.js";
 import { type AdoptionScanResult, RULE_KEYWORDS } from "./adoption.js";
 import type { BootstrapGenerateInput } from "./bootstrap-types.js";

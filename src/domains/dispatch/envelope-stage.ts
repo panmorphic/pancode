@@ -7,6 +7,7 @@
 
 import { resolve as resolvePath } from "node:path";
 import { bashShellPath } from "../../core/bash-shell.js";
+import { networkToolsDisabled } from "../../core/network-policy.js";
 import { projectConnectionOrigin } from "../../core/project-connection-urls.js";
 import {
 	sandboxAvailability,
@@ -21,7 +22,6 @@ import { turnDelegatesTool, turnDeniesTool } from "../../core/turn-constraints.j
 import { isClaudeSdkTool } from "../../engine/claude/tool-safety.js";
 import { attestedToolSchemaSignature } from "../../engine/worker-tools.js";
 import { type AutonomyLevel, admissionAutonomy, effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
-import { networkToolsDisabled } from "../../tools/network-policy.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { INTERNAL_HELPER_RESULT_KINDS } from "../agents/result-contract.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";

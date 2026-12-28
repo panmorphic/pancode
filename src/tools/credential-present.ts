@@ -3,10 +3,10 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { Type } from "typebox";
+import { resolveReadPath } from "../core/path-utils.js";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { resolveReadPath } from "./path-utils.js";
 import type { ToolResult } from "./tool-spec.js";
 
 type CredentialPresenceSource = "auto" | "environment" | "file";

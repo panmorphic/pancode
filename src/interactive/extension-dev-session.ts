@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, type FSWatcher, readdirSync, watch } from "node:fs";
 import path from "node:path";
+import type { AskUserHandler } from "../core/ask-user.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import type { ExtensionsContract } from "../domains/extensions/contract.js";
 import {
@@ -12,7 +13,6 @@ import {
 } from "../domains/extensions/dev-scope.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../domains/extensions/envelope-review.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 
 /** A save settles for this long before the dev folder is copied again. */
 const DEV_SAVE_DEBOUNCE_MS = 250;

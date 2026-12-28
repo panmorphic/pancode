@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ExtensionOutputV2, ExtensionPanelV2, View } from "@pancode/sdk/extension";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import type { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";
 import { extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
 import type { ExtensionSurfaceEvent } from "../../domains/extensions/surface-model.js";
 import type { TUI } from "../../engine/tui.js";
 import { truncateToWidth } from "../../engine/tui.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
 import { runExtensionInterview } from "../../tools/extension-interview.js";
 import type { NotificationInput } from "../footer/notifications.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";

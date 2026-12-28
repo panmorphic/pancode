@@ -7,6 +7,7 @@ import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
 import { agentRunCompletion } from "../../src/cli/run-output.js";
+import type { AskUserQuestion } from "../../src/core/ask-user.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { appendHostHandoffNotes } from "../../src/core/host-verification.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
@@ -20,15 +21,14 @@ import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
+import { resolveVerifyCall } from "../../src/domains/safety/checks/resolve.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import type { AskUserQuestion } from "../../src/tools/ask-user.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { formatDispatchOutput } from "../../src/tools/dispatch-output.js";
 import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { resolveVerifyCall } from "../../src/tools/verify/resolve.js";
 import {
 	isolateDispatchState,
 	makeDispatchBundle,

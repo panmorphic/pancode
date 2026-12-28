@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { discoveryScore } from "../../core/harness-discovery.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { byteLength } from "../../core/truncate-utf8.js";
 import type { HubComponentKind } from "../../core/views/hub-words.js";
 import type {
 	HubComponent,
@@ -14,7 +15,6 @@ import { guidanceForHubKind } from "../../domains/prompts/runtime-guidance.js";
 import { finalizeObservation, type ObservationReservation } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult } from "../tool-spec.js";
-import { byteLength } from "../truncate-utf8.js";
 
 /**
  * pancode_hub: one bounded, body-free READ over the shared component inventory.

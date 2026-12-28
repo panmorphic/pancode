@@ -3,6 +3,7 @@
 
 import { type CallFact, callFactRowState } from "../../core/call-fact.js";
 import type { OutputStyle } from "../../core/defaults.js";
+import { toolResultPresentationText } from "../../core/result-disposition.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { type DiffDocument, fromPlainTextDiff, ownDiff } from "../../core/views/diff-model.js";
@@ -12,7 +13,6 @@ import { formatSize } from "../../core/views/tool-words.js";
 import { truncateToWidth } from "../../engine/tui.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { holdUnresolvedUserinfo, redactSecretString } from "../../lib/secrets/redaction.js";
-import { toolResultPresentationText } from "../../tools/result-disposition.js";
 /** Tool result text: command-status envelopes, killed output, model notes, diffs, and the output blocks. */
 import { cardRows } from "../card.js";
 import { GLYPH } from "../theme/index.js";

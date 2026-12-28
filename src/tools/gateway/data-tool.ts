@@ -15,6 +15,7 @@ import {
 	type ValidateDataOptions,
 	type ValidateDataResult,
 } from "@pancode/scidata";
+import { resolveToCwd } from "../../core/path-utils.js";
 import { collectHostLaunches } from "../../core/sandbox/host-launch-record.js";
 import type { SandboxLaunchRecord } from "../../core/sandbox/launch-record.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
@@ -27,7 +28,6 @@ import {
 	releaseObservation,
 	reserveObservation,
 } from "../observation.js";
-import { resolveToCwd } from "../path-utils.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult } from "../tool-spec.js";
 import { DATA_OBSERVATION_SELF_CAP_BYTES } from "./caps.js";

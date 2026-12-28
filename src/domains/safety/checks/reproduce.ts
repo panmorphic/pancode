@@ -20,7 +20,7 @@
  * record.
  */
 
-import { isRecord } from "../../core/type-guards.js";
+import { isRecord } from "../../../core/type-guards.js";
 import {
 	compareNumeric,
 	describeNumericRule,

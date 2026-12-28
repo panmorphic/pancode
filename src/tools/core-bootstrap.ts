@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { AskUserHandler } from "../core/ask-user.js";
 import { bashShellPath } from "../core/bash-shell.js";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { semanticUsable } from "../core/config.js";
+import { networkToolsDisabled } from "../core/network-policy.js";
 import type { CatalogRanker } from "../core/precomputed-rank.js";
 import type { ContextRecalledPayload } from "../core/telemetry/live-events.js";
 import { ToolNames } from "../core/tool-names.js";
@@ -23,7 +26,7 @@ import type { ImageContent } from "../engine/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { AgentLedgerPort } from "../lib/worker-wire/protocol.js";
 import { createArtifactTool } from "./artifact.js";
-import { type AskUserHandler, createAskUserTool } from "./ask-user.js";
+import { createAskUserTool } from "./ask-user.js";
 import { bashTool } from "./bash.js";
 import { builtin, gatewayPromptHint } from "./builtin-tool-catalog.js";
 import { codeNavToolSurface } from "./codewiki/code-nav-surface.js";
@@ -45,7 +48,6 @@ import { grepTool } from "./grep.js";
 import { lazyTool } from "./lazy-tool.js";
 import { createLedgerTool } from "./ledger.js";
 import { lsTool } from "./ls.js";
-import { networkToolsDisabled } from "./network-policy.js";
 import { assertBuiltinToolPolicy } from "./policy.js";
 import { createReadTool } from "./read.js";
 import type { ToolRegistry } from "./registry/contract.js";

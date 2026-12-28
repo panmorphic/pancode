@@ -7,6 +7,7 @@
  * feature is wired at all.
  */
 
+import type { AskUserHandler } from "../core/ask-user.js";
 import type { SandboxMode } from "../core/sandbox/types.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -34,7 +35,6 @@ import type {
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import type { BackgroundWorkSources } from "../session-control/detached-batch-wake.js";
 import type { MachineTurnProjectionHost } from "../session-control/job-turn-types.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import type { AcpArtifactsSource } from "./artifacts.js";

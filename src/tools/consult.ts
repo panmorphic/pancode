@@ -28,6 +28,7 @@ import { relative, resolve } from "node:path";
 import type { TSchema } from "typebox";
 import { Type } from "typebox";
 import { isSameOrDescendantResolved } from "../core/path-containment.js";
+import { resolveReadPath, toPosixPath } from "../core/path-utils.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { estimateTokens } from "../domains/system-one/formation.js";
@@ -53,7 +54,6 @@ import {
 	reportPoolDelivery,
 	reserveObservation,
 } from "./observation.js";
-import { resolveReadPath, toPosixPath } from "./path-utils.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import { isSessionOffloadPath } from "./result-shaping.js";
 import type { ToolResult } from "./tool-spec.js";

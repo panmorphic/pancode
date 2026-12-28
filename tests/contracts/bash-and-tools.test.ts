@@ -44,6 +44,7 @@ import {
 	signalProcessGroup,
 } from "../../src/core/bash-exec.js";
 import { bashShellEnvironment, POSIX_BASH, resolveBashShell } from "../../src/core/bash-shell.js";
+import { publishFileAtomically, withFileMutationQueue } from "../../src/core/file-mutation-queue.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { setRunDeadline } from "../../src/core/termination-phase.js";
@@ -67,7 +68,6 @@ import {
 import { type BuiltinToolSurface, builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { countTool } from "../../src/tools/count.js";
 import { editTool } from "../../src/tools/edit.js";
-import { publishFileAtomically, withFileMutationQueue } from "../../src/tools/file-mutation-queue.js";
 import { findTool } from "../../src/tools/find.js";
 import { grepTool } from "../../src/tools/grep.js";
 import { lsTool } from "../../src/tools/ls.js";

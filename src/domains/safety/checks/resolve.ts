@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { expandHome } from "../../core/expand-home.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
-import { resolveSafeCwd } from "../../core/safe-exec.js";
-import { isVerificationScriptName, VERIFICATION_SCRIPT_FAMILY_HINT } from "../../core/verification-scripts.js";
+import { expandHome } from "../../../core/expand-home.js";
+import { isSameOrDescendant } from "../../../core/path-containment.js";
+import { resolveSafeCwd } from "../../../core/safe-exec.js";
+import { isVerificationScriptName, VERIFICATION_SCRIPT_FAMILY_HINT } from "../../../core/verification-scripts.js";
 import { type DeclaredCheck, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "./catalog.js";
 import { type DeclaredCheckDiscoveryResult, discoverDeclaredChecksAtRoot } from "./discovery.js";
 import { loadQualityPolicy } from "./quality-policy-load.js";

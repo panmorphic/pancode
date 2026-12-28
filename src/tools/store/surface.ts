@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
+import { resolveToCwd } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { STORE_UNGRANTED_ARG } from "../../domains/safety/action-classifier.js";
 import { StringEnum } from "../../engine/ai.js";
 import type { ToolSurface } from "../lazy-tool.js";
-import { resolveToCwd } from "../path-utils.js";
 
 /**
  * The `store` capability's immutable surface, kept apart from the backend so

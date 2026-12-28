@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AskUserHandler } from "../core/ask-user.js";
 /** What the interactive application is given: the InteractiveDeps contract startInteractive fills, and the submit expansion it names. */
 import type { PancodeSettings } from "../core/config.js";
 import type { FlowRestrictionSet } from "../core/flow-restrictions.js";
@@ -45,7 +46,6 @@ import type {
 	TaskMemorySeedCommandResult,
 } from "../session-control/slash-command-types.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 import type { BackgroundWork } from "../tools/background-work.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";

@@ -7,9 +7,8 @@ import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { containsInstructionMarkers } from "../../core/untrusted-content.js";
-import type { NumericCompareReport, NumericFailureReason } from "../../tools/verify/numeric.js";
-import type { ReproduceReport } from "../../tools/verify/reproduce.js";
 import { judgedPayloadKey } from "../evidence/index.js";
+import type { NumericCompareReport, NumericFailureReason, ReproduceReport } from "../safety/index.js";
 import {
 	CLAIM_RECORD_VERSION,
 	type ClaimConditions,

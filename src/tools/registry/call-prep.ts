@@ -9,12 +9,12 @@ import {
 	resolveOperand,
 	wayToAnother,
 } from "../../core/path-canonical.js";
+import { expandPath } from "../../core/path-utils.js";
+import type { ToolResultDisposition } from "../../core/result-disposition.js";
 import { isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import type { ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
-import { expandPath } from "../path-utils.js";
-import type { ToolResultDisposition } from "../result-disposition.js";
 import { DEFAULT_TOOL_RESULT_MAX_BYTES } from "../result-shaping.js";
 import { movedLanding, pathToolLanding } from "../tool-landing.js";
 import type { ToolSpec } from "../tool-spec.js";

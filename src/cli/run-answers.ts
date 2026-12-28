@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import type { AskUserAnswer, AskUserHandler, AskUserQuestion, AskUserResult } from "../core/ask-user.js";
 import { type AnswerRule, parseRunAnswersFile, RunAnswersFileError } from "../core/run-answers-file.js";
-import type { AskUserAnswer, AskUserHandler, AskUserQuestion, AskUserResult } from "../tools/ask-user.js";
 
 /**
  * `pancode run --answers <file.yaml>`: the author's answers, written ahead,

@@ -19,13 +19,13 @@
  */
 
 import { ToolNames } from "../../core/tool-names.js";
+import { truncateUtf8 } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
 	assistantTextFromContent,
 	isDurableAssistantMessage,
 	WORKER_ANSWER_CAPTURE_BYTES,
 } from "../../core/worker-output.js";
-import { truncateUtf8 } from "../../tools/truncate-utf8.js";
 import { resultContractOutputBytes } from "../agents/result-contract-allowance.js";
 import type { ResultContract, StructuredHelperResult } from "../agents/result-contract-types.js";
 import type { RunResultOutput } from "./types.js";

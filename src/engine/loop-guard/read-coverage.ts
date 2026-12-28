@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolveGuardrail } from "../../core/guardrails.js";
+import { resolveReadPath } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../domains/middleware/types.js";
-import { resolveReadPath } from "../../tools/path-utils.js";
 import type { CreateLoopGuardRegistrationOptions } from "../loop-guard.js";
 import {
 	bumpBoundedCounter,

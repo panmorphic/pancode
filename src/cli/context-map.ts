@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { PANCODE_ARTIFACT_DIR } from "../core/artifact-paths.js";
+import { publishFileAtomically, withFileMutationQueue } from "../core/file-mutation-queue.js";
 import { sha256Hex } from "../core/hash.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { relativePathEscapes } from "../core/path-containment.js";
@@ -13,7 +14,6 @@ import { type CodewikiCoordinatedResult, coordinateCodewikiWrite } from "../doma
 import type { Codewiki } from "../domains/context/codewiki/schema.js";
 import { updatePancodeState } from "../domains/context/state.js";
 import { buildRepoMap, renderRepoMap } from "../domains/context/wiki/repo-map.js";
-import { publishFileAtomically, withFileMutationQueue } from "../tools/file-mutation-queue.js";
 import { readCommand } from "./lib/flags.js";
 import { leafSpec } from "./lib/help.js";
 import { leaves as contextLeaves } from "./specs/context.js";

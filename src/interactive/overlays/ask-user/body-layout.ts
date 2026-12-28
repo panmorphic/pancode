@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { AskUserAnswer, AskUserQuestion } from "../../../core/ask-user.js";
 import { escapeTerminalControls } from "../../../core/terminal-controls.js";
 import type { DecisionPresentation } from "../../../domains/safety/decision-presentation.js";
 import { type SelectList, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../../engine/tui.js";
-import type { AskUserAnswer, AskUserQuestion } from "../../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../../tools/registry/contract.js";
 import type { EscapeLayers } from "../../escape-layers.js";
 import { fitRow } from "../../overlay-frame.js";

@@ -10,6 +10,8 @@ import {
 	TOOL_RESULT_NOTES_SEPARATOR,
 	toolResultNote,
 } from "../../core/reminder-framing.js";
+import type { ToolResultDigest } from "../../core/result-disposition.js";
+import { toolResultContextText } from "../../core/result-disposition.js";
 import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import { containsInstructionMarkers, INSTRUCTION_SHAPED_NOTE } from "../../core/untrusted-content.js";
 import type {
@@ -24,10 +26,8 @@ import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { FlowRestrictionSet } from "../../domains/safety/information-flow.js";
 import { hashToolCall } from "../../domains/safety/loop-detector.js";
 import { detectValidationCommand } from "../../domains/safety/protected-artifacts.js";
-import type { ToolResultDigest } from "../result-disposition.js";
-import { toolResultContextText } from "../result-disposition.js";
+import { shellExitSpeaksForCommand } from "../../domains/safety/shell-exit-scope.js";
 import { carryDispositionProjection } from "../result-shaping.js";
-import { shellExitSpeaksForCommand } from "../shell-exit-scope.js";
 import type { ToolMetadata, ToolResult, ToolResultDetails, ToolSpec } from "../tool-spec.js";
 import type { ToolInvokeOptions } from "./contract.js";
 

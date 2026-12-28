@@ -11,6 +11,24 @@
 import { relative } from "node:path";
 import { isRecord } from "./type-guards.js";
 
+export interface ToolCallFacts {
+	target: string;
+	targetTruncated?: true;
+	offset?: number;
+	limit?: number;
+	tail?: number;
+	startLine?: number | null;
+	endLine?: number | null;
+	rangeUnit?: "physical-lines" | "rendered-lines";
+	partialLine?: boolean;
+	returnedBytes?: number;
+	observationBytes?: number;
+	truncated?: boolean;
+	poolLimitBytes?: number;
+	poolUsedBeforeBytes?: number;
+	poolExhausted?: boolean;
+}
+
 export const CALL_FACT_VERSION = 1 as const;
 
 export const CALL_FACT_DELIVERIES = ["ran", "running", "refused", "held", "withheld", "not_started"] as const;

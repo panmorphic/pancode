@@ -34,6 +34,7 @@ import type { ScriptedAnswers } from "../../src/cli/run-answers.js";
 import { loadScriptedAnswers, UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../../src/cli/run-answers.js";
 import { runResultV2Active, withRunResultV2 } from "../../src/cli/run-failure.js";
 import { nextStepLines } from "../../src/cli/setup-next.js";
+import type { AskUserToolPolicy } from "../../src/core/ask-user.js";
 import { readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
 import { SETTINGS_SCAFFOLD_YAML } from "../../src/core/defaults.js";
 import { initializePancodeHome } from "../../src/core/init.js";
@@ -64,7 +65,6 @@ import { nameMissingCredentialRemedy } from "../../src/session-control/chat-loop
 import { createAskUserTool } from "../../src/tools/ask-user.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { runParkedInterview } from "../../src/tools/extension-interview.js";
-import type { AskUserToolPolicy } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { createRunScriptTool } from "../../src/tools/run-script.js";
 import { createStoreTool } from "../../src/tools/store/store-tool.js";

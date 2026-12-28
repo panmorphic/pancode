@@ -17,11 +17,11 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { type CallFact, isCallFact } from "../../../core/call-fact.js";
 import { sha256Hex } from "../../../core/hash.js";
+import { expandPath } from "../../../core/path-utils.js";
 import { effectiveToolCall, expandChainMessages } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
-import { expandPath } from "../../../tools/path-utils.js";
-import { shellExitSpeaksForCommand } from "../../../tools/shell-exit-scope.js";
 import type { recallableRefs } from "../../context/working-set/recall.js";
+import { shellExitSpeaksForCommand } from "../../safety/index.js";
 import type { SessionEntry } from "../entries.js";
 import { toolResultText } from "../message-projection.js";
 
