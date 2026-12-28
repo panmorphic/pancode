@@ -524,13 +524,9 @@ function attachedTail(tail: string): string {
 	return stripTerminalSequences(tail).startsWith(" ") ? tail : ` ${tail}`;
 }
 
-export function headerLine(
-	call: ToolExecutionStart | ToolExecutionFinished,
-	status: HeaderStatus,
-	meta: StatusMeta,
-	width: number,
-): string {
-	const parts = sublineParts(call, status, meta, width);
+export function headerLine(finished: ToolExecutionFinished, status: HeaderStatus, width: number): string {
+	const { durationMs, parkedMs, hookMs, outcome, blockReason } = finished;
+	const parts = sublineParts(finished, status, { durationMs, parkedMs, hookMs, outcome, blockReason }, width);
 	return `${parts.lead}${attachedTail(parts.tail)}`;
 }
 
@@ -552,7 +548,7 @@ interface SublineParts {
 }
 
 /** Strip a leading ` · ` separator from styled ledger facts so they sit cleanly on the right rail. */
-function stripLeadingFactSep(facts: string): string {
+export function stripLeadingFactSep(facts: string): string {
 	const separator = ` ${GLYPH.sep} `;
 	const at = facts.indexOf(separator);
 	return at >= 0 && visibleWidth(facts.slice(0, at)) === 0
