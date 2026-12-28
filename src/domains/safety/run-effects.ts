@@ -279,7 +279,7 @@ export function checkPassedForCall(
 		details.shellCollected === true &&
 		typeof details.command === "string";
 	const tool = collect ? ToolNames.Bash : toolName;
-	if (tool === ToolNames.Bash && details?.outcome !== "success") return false;
+	if (tool === ToolNames.Bash && (details?.outcome !== "success" || details.exitCode !== 0)) return false;
 	return ok(
 		createCallFactProducer({ cwd }).settle(undefined, {
 			tool,
