@@ -14,7 +14,7 @@ import {
 	executionPlanAncestors,
 	executionPlanIdentityHash,
 } from "./execution-plan.js";
-import type { ExecutionStepResult } from "./execution-scheduler.js";
+import type { ExecutionSchedulerAdapter, ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot, writeFleetRootRecord } from "./fleet-root-record.js";
 import { journalStepVerdict } from "./fleet-run/settle.js";
 import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
@@ -228,11 +228,22 @@ export function openDispatchPlan(
 	plan: ExecutionPlan,
 	cwd: string,
 	dispatch: DispatchPlanState,
-	resume?: ResumableDispatchPlan,
+	resume?: Pick<ExecutionSchedulerAdapter, "replayed" | "resumedFrom">,
 ) {
 	if (plan.steps.length < 2) return null;
 	const id = `fleet-${randomBytes(6).toString("hex")}`;
-	const resumedFrom = resume?.record.id ?? null;
+	const resumedFrom = resume?.resumedFrom ?? null;
+	if (resumedFrom && dispatch.mode === "council") {
+		const prior = /^fleet-[a-f0-9]{12}$/.test(resumedFrom) && store.readFleetRun(resumedFrom);
+		if (
+			!prior ||
+			prior.fleet !== plan.rootTask ||
+			prior.dispatch?.sessionId !== dispatch.sessionId ||
+			liveFleetRoot(resumedFrom) ||
+			prior.steps.some(({ stepId, result }) => resume?.replayed?.get(stepId)?.runDigest !== result.runDigest)
+		)
+			throw new Error("Cannot verify the interrupted council plan.");
+	}
 	const record: FleetRunRecord = {
 		version: 1,
 		id,

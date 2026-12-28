@@ -10,6 +10,7 @@ import { heldLedger, pendingGraphProposals, readCollective } from "../domains/ag
 import { dispatchJobRecipe } from "../domains/agents/dispatch-jobs.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
+import { endAttemptSeat, joinAttemptSeat, seatRequest } from "../domains/dispatch/attempt-ledger.js";
 import type {
 	DispatchContract,
 	DispatchPlanTaskResolution,
@@ -111,7 +112,7 @@ export interface DispatchPlanLaunchInput extends Omit<DispatchPlanOptions, "mode
 		) => Promise<ExecutionLoopDecision>;
 		onStepSettled?: (step: ExecutionPlanStep, run: CompletedRun | undefined, seat: PlanSeatInfo) => Promise<void>;
 		onCollectiveOpened?: (ref: LedgerBoardRef) => void;
-		beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"];
+		synthesize?: () => Promise<CompletedRun>;
 	};
 }
 
@@ -203,6 +204,7 @@ export function launchDispatchPlan(
 	const steps: ExecutionPlanAgentStep[] = [];
 	const parallel = mode === "parallel";
 	const concurrent = parallel || mode === "council";
+	const hostStep = (id: string) => mode === "council" && id === "synthesis-1" && input.council?.synthesis !== "judge";
 	const batch = parallel && (requests.length > 1 || input.envelope !== undefined || input.select !== undefined);
 	const origin =
 		prior?.record.fleet ??
@@ -218,7 +220,7 @@ export function launchDispatchPlan(
 				(writers === 1 ? capability !== "read-only" : capability === "workspace-edit" || capability === "artifact-write"));
 		let resolution: DispatchPlanTaskResolution | undefined;
 		try {
-			if (!input.resume?.replayed?.has(id)) resolution = dispatch.preview?.(request);
+			if (!hostStep(id) && !input.resume?.replayed?.has(id)) resolution = dispatch.preview?.(request);
 		} catch (error) {
 			if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
 			throw error;
@@ -273,7 +275,8 @@ export function launchDispatchPlan(
 	const members = { requests: Object.fromEntries(byStep), started: startedIds };
 	const saved = { sessionId: ownerSessionId, maxWorkers: plan.maxWorkers, baseCommit, ...members };
 	const options = { turnId, writers, envelope: limits, select, deadlineAt, turnConstraints, hostRun, council };
-	const fleet = mode === "review" ? null : openDispatchPlan(plan, cwd, { ...saved, ...options, mode }, prior);
+	const resume = prior ? { replayed: prior.replayed, resumedFrom: prior.record.id } : input.resume;
+	const fleet = mode === "review" ? null : openDispatchPlan(plan, cwd, { ...saved, ...options, mode }, resume);
 	let resolveStartup!: () => void;
 	let rejectStartup!: (error: unknown) => void;
 	const startup = detached
@@ -313,9 +316,8 @@ export function launchDispatchPlan(
 		}
 	};
 	const { decideLoop: decideHook, onStepSettled: settledHook, stageOutput: stageHook } = hooks ?? {};
-	const closeHook = beforeCollectiveClose ?? hooks?.beforeCollectiveClose;
 	const adapter: ExecutionSchedulerAdapter = {
-		...(prior ? { replayed: prior.replayed } : input.resume),
+		...resume,
 		...(fleet ? { fleetRoot: fleet.root } : {}),
 		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
 		ownerSessionId,
@@ -325,11 +327,12 @@ export function launchDispatchPlan(
 		sharedVerification,
 		...(envelope ? { ledgerEnvelope: envelope } : {}),
 		ledgerIsolation: deps.getSandboxIsolation?.() ?? "unenforced",
-		...(closeHook ? { beforeCollectiveClose: closeHook } : {}),
+		...(beforeCollectiveClose ? { beforeCollectiveClose } : {}),
 		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
 		async onStepSettled(step, result) {
 			if (fleet && result.terminalRunId) await fleet.settle(step.id, result);
-			await settledHook?.(step, completed.get(step.id), seats.get(step.id));
+			if (mode !== "council" || !guard.signal.aborted)
+				await settledHook?.(step, completed.get(step.id), seats.get(step.id));
 		},
 		initialStepWrites(step) {
 			const roots = byStep.get(step.id)?.intent?.writeRoots;
@@ -362,6 +365,7 @@ export function launchDispatchPlan(
 		preflight(step) {
 			const request = byStep.get(step.id);
 			if (!request) throw new Error(`dispatch plan step '${step.id}' has no request`);
+			if (hostStep(step.id)) return { step, costUpperBoundUsd: 0, hostId: "local" };
 			const resolution = resolutions.get(step.id) ?? dispatch.preview?.(request);
 			if (resolution) resolutions.set(step.id, resolution);
 			return { step, costUpperBoundUsd: resolution?.costUpperBoundUsd ?? 0, hostId: resolution?.host.id ?? "local" };
@@ -369,10 +373,11 @@ export function launchDispatchPlan(
 		reserve(reserved, admissions) {
 			// Admission already reserved the original call. A live addition or restart needs its own members.
 			let ownerId = reservationOwnerId;
-			if (reserved !== plan || prior) {
+			const workers = admissions.filter(({ step }) => !hostStep(step.id));
+			if ((reserved !== plan || prior) && workers.length) {
 				ownerId = dispatch.reservations?.prepare({
 					topology: mode,
-					tasks: admissions.map(({ step }) => {
+					tasks: workers.map(({ step }) => {
 						const resolution = resolutions.get(step.id);
 						if (!resolution) throw new Error(`dispatch plan step '${step.id}' cannot be preflighted`);
 						return { memberId: step.id, wave: reserved.waves.findIndex((wave) => wave.includes(step.id)), resolution };
@@ -388,10 +393,48 @@ export function launchDispatchPlan(
 			checked = undefined;
 		},
 		async run(step, handoffs, reservation, place, signal, upstream) {
+			// A vote has a real terminal run and ledger seat, but never reserves or starts another model.
+			if (hostStep(step.id) && dispatch.sealCouncilSynthesis) {
+				if (!hooks?.synthesize) throw new Error("Missing council synthesis");
+				signal?.throwIfAborted();
+				const run = await hooks.synthesize();
+				const { runId, agentId, digest, connectionId, wireModelId } = run.receipt;
+				const seat = await seatRequest(place);
+				if (seat) {
+					joinAttemptSeat(seat, {
+						run: runId,
+						agent: agentId,
+						role: "synthesis",
+						host: "local",
+						route: { connection: connectionId, model: wireModelId },
+						capabilities: {
+							hostFacts: true,
+							readBoard: false,
+							propose: false,
+							peerData: false,
+							directive: false,
+							abort: false,
+						},
+					});
+					endAttemptSeat(seat, run.receipt, true);
+				}
+				completed.set(step.id, run);
+				startedIds[step.id] = runId;
+				markInitial(step.id, { runId, assignmentId: runId, agentId });
+				const result = {
+					stepId: step.id,
+					assignmentId: runId,
+					terminalRunId: runId,
+					runDigest: digest,
+					output: run.summary.lastAssistantText,
+					succeeded: true,
+					integrityValid: true,
+				};
+				return { assignmentId: runId, result: Promise.resolve(result) };
+			}
 			const seatTask = (place.seat ?? place.ledger)?.task;
 			if (hooks && seatTask && collective) seats.set(step.id, { ...collective, task: seatTask });
 			const { reservation: _old, runIdHint, ...rawBase } = byStep.get(step.id) as DispatchRequest;
-			const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed) : rawBase;
 			const skipStep = (reason?: string) => {
 				const assignmentId = `canceled-${step.id}`;
 				return {
@@ -408,7 +451,12 @@ export function launchDispatchPlan(
 					}),
 				};
 			};
-			if (base === null) return skipStep();
+			if (hostStep(step.id)) return skipStep("council sealing unavailable");
+			const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed) : rawBase;
+			if (base === null) {
+				markInitial(step.id);
+				return skipStep();
+			}
 			const seatMember = hooks?.seatMember?.(step, base);
 			const seated = seatMember && place.seat ? { seat: { ...place.seat, member: seatMember } } : place;
 			const request: DispatchRequest = {
@@ -461,6 +509,7 @@ export function launchDispatchPlan(
 			} catch (error) {
 				const skipped = hooks?.onDispatchError?.(step, request, error);
 				if (skipped !== undefined && skipped !== null) {
+					fleet?.save(collective);
 					markInitial(step.id, undefined, error);
 					return skipStep(skipped);
 				}
@@ -850,11 +899,7 @@ export async function resumeDispatchPlan(dispatch: DispatchContract, item: Resum
 	if (ceiling && (!current || current > ceiling))
 		throw new Error("Restore the original session cost ceiling to resume.");
 	const deps = { dispatch, runEvents: createDispatchRunEventRegistry(), getAgentSpecs: () => [], bus: opts.bus };
-	const hooks =
-		saved.mode === "council" && saved.council
-			? (await import("./dispatch-council.js")).councilResumeHooks(deps, saved.council, item.replayed, opts.signal)
-			: undefined;
-	const input = {
+	const input: DispatchPlanLaunchInput = {
 		...saved,
 		deps,
 		requests,
@@ -863,8 +908,11 @@ export async function resumeDispatchPlan(dispatch: DispatchContract, item: Resum
 		turnConstraints,
 		resume: item,
 		signal: opts.signal,
-		...(hooks ? { hooks } : {}),
 	};
+	if (saved.mode === "council") {
+		if (!saved.council) throw new Error("Missing council roster for the interrupted plan.");
+		input.hooks = (await import("./dispatch-council.js")).councilResumeHooks(deps, saved.council, item.replayed);
+	}
 	const result = await runDetached(input, opts.onStarted);
 	if (result.kind === "error") throw new Error(result.message);
 	return result.output;

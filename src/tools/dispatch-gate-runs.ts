@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { ownerState } from "../core/process-identity.js";
+import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -40,10 +41,11 @@ import {
 	settleRecoveredCompeteDecision,
 } from "../domains/dispatch/worktree/compete-worktrees.js";
 import { protectedPathsChangedByWorktreeBranch } from "../domains/dispatch/worktree/worktree-branch-diff.js";
-import { readVerifiedRun } from "../domains/telemetry/index.js";
+import { readSettledRun, readVerifiedRun } from "../domains/telemetry/index.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import type { EventSummary } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
+import { runResultPath } from "./worker-evidence.js";
 
 /** The recipe facts a gate builder's role is resolved from (DESIGN 4.2). */
 export function dispatchRoleFacts(
@@ -444,7 +446,13 @@ export function pipelineFailureReason(receipt: Pick<GateRunFacts, "exitCode" | "
 
 export type VerifiedGateRun = NonNullable<ReturnType<typeof readVerifiedGateRun>>;
 
-/** Shared dead-owner collective recovery for review, council, and compete from sealed evidence. */
+export function gateResultPath(run: RunResult | VerifiedGateRun): string {
+	if (!("row" in run)) return runResultPath(run);
+	const dir = telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), run.runId));
+	return join(dir, `${run.record.settled.result.id}.json`);
+}
+
+/** Re-admit only the dead owner's interrupted collective, from sealed evidence. */
 export function recoverGate(
 	deps: DispatchToolDeps,
 	ledger: string,
@@ -453,7 +461,7 @@ export function recoverGate(
 	stepIdOf: (receipt: VerifiedGateRun, runs: ReadonlyMap<string, VerifiedGateRun>) => string | null,
 	opts?: {
 		closed?: (view: CollectiveView, group: string, last: RunEnvelope) => boolean;
-		keepFailed?: (receipt: VerifiedGateRun, lastRunId: string) => boolean;
+		keepFailed?: (receipt: VerifiedGateRun) => boolean;
 	},
 ) {
 	const source = readLedgerSource(ledger);
@@ -461,9 +469,16 @@ export function recoverGate(
 	const view = foldLedger(source.entries)
 		.collectives.reverse()
 		.find((v) => v.policy.origin.startsWith(prefix));
-	const last = view?.attempts.filter((a) => a.run).at(-1)?.run ?? view?.policy.resumes?.replayed.at(-1)?.run;
-	if (!view || !last) return;
+	if (!view) return;
+	// A kill can leave the last join durable before its run row. It is not evidence of a completed seat.
+	const joined = view.attempts.filter(
+		({ run, end }) =>
+			run && (label !== "council" || end || deps.dispatch.getRun(run) || readSettledRun(pancodeStateDir(), run)),
+	);
+	const last = joined.at(-1)?.run ?? view.policy.resumes?.replayed.at(-1)?.run;
+	if (!last) return;
 	const row = deps.dispatch.getRun(last);
+	if (!row && label === "council" && !view.close) throw new Error(`council recovery: cannot verify ${last}`);
 	if (!row?.owner || ownerState(row.owner) !== "gone") return;
 	const group = view.policy.origin.slice(prefix.length);
 	if (view.close?.outcome === "canceled" || opts?.closed?.(view, group, row)) return;
@@ -471,10 +486,7 @@ export function recoverGate(
 	const runs = new Map<string, VerifiedGateRun>();
 	const byRunId = new Map<string, VerifiedGateRun>();
 	const replayed = new Map<string, ExecutionStepResult>();
-	const attempts = [
-		...(view.policy.resumes?.replayed ?? []).map(({ run }) => ({ run, end: undefined })),
-		...view.attempts,
-	];
+	const attempts = [...(view.policy.resumes?.replayed ?? []).map(({ run }) => ({ run, end: undefined })), ...joined];
 	for (const { run, end } of attempts) {
 		if (!run) continue;
 		const receipt = readVerifiedGateRun(deps, run, end?.settlement);
@@ -484,7 +496,7 @@ export function recoverGate(
 		const succeeded = !isPipelineStepFailure(receipt);
 		if (!succeeded) {
 			if (receipt.row.outcomeDetail === ABANDONED_RUN_DETAIL) continue;
-			if (opts?.keepFailed && !opts.keepFailed(receipt, last)) {
+			if (opts?.keepFailed && !opts.keepFailed(receipt)) {
 				if (run !== last) continue;
 				throw new Error(`${label} recovery: ${run} ended without a decision`);
 			}

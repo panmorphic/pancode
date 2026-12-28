@@ -6,7 +6,6 @@
  * Lifted from createDispatchBundle; the bundle passes its ledger, bus and reproducibility collector.
  */
 import type { DomainContext } from "../../core/domain-loader.js";
-import { sha256Hex } from "../../core/hash.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { type TelemetryContext, type WorkerTelemetryContext, workerAgent } from "../../core/telemetry/context.js";
@@ -217,11 +216,11 @@ const clipNotice: BriefingNotice = (o, t) => `\n[pancode: ${o} of ${t} bytes omi
 
 export function councilScopeIntent(base: DispatchRequest): DispatchIntent {
 	if (base.intent) return narrowDispatchIntentToReadOnly(base.intent);
-	const d = declaredScopeIntent({ relevantPaths: resolveDispatchPathScope(base).workingContextPaths });
-	if (d.ok) return d.intent;
-	const e = declaredScopeIntent({});
-	if (!e.ok) throw new Error(`dispatch: council scope: ${e.message}`);
-	return e.intent;
+	const declared = declaredScopeIntent({ relevantPaths: resolveDispatchPathScope(base).workingContextPaths });
+	if (declared.ok) return declared.intent;
+	const empty = declaredScopeIntent({});
+	if (!empty.ok) throw new Error(`dispatch: council scope: ${empty.message}`);
+	return empty.intent;
 }
 
 function councilJsonField(text: string, key: "verdict" | "text"): string | undefined {
@@ -230,32 +229,36 @@ function councilJsonField(text: string, key: "verdict" | "text"): string | undef
 	return v || undefined;
 }
 
+interface CouncilSeat {
+	label: string;
+	round: number;
+	down: string | undefined;
+	answer:
+		| { runId: string; text: string; failure: string | null; detail: string | null | undefined; path: string | null }
+		| undefined;
+}
+
 export function buildCouncilSeatBriefing(
 	judge: boolean,
 	synthesis: "none" | "judge" | "vote",
 	originalBriefing: string | undefined,
-	hasPeers: boolean,
-	peers: ReadonlyArray<{
-		label: string;
-		ev: { text: string; failed: boolean; outcome: string; detail: string | null | undefined; path: string | null } | null;
-		down: string | undefined;
-	}>,
+	peers: readonly CouncilSeat[],
 ): BuiltBriefing {
 	const parts: BriefingPart[] = judge
 		? []
 		: [{ kind: "framing", lead: synthesis === "vote" ? COUNCIL_FRAMING : `${COUNCIL_FRAMING} ${COUNCIL_PROSE}` }];
 	if (!judge && originalBriefing !== undefined)
-		parts.push({ kind: "task", lead: hasPeers ? "[original briefing] " : "", body: originalBriefing });
-	for (const { label, ev, down } of peers) {
+		parts.push({ kind: "task", lead: peers.length ? "[original briefing] " : "", body: originalBriefing });
+	for (const { label, answer: ev, down } of peers) {
 		const lead = `[${label}] failed${judge ? "; no final answer" : " in prior round; no answer"} contributed.`;
 		if (!ev) {
 			const body = down ?? (judge ? "seat not run" : undefined);
 			parts.push(body === undefined ? { kind: "evidence", lead } : { kind: "evidence", lead: `${lead} Reason: `, body });
-		} else if (ev.failed) {
+		} else if (ev.failure) {
 			const c = Array.from((ev.detail ?? "").replace(/\s+/gu, " ").trim());
 			const cause = !c.length
-				? ev.outcome
-				: `${ev.outcome}: ${c.length > 300 ? `${c.slice(0, 299).join("")}…` : c.join("")}`;
+				? ev.failure
+				: `${ev.failure}: ${c.length > 300 ? `${c.slice(0, 299).join("")}…` : c.join("")}`;
 			parts.push({ kind: "evidence", lead: `${lead} Reason: `, body: cause });
 		} else {
 			const notice: BriefingNotice = ev.path
@@ -273,69 +276,32 @@ export function buildCouncilSeatBriefing(
 	return buildBriefing(parts, COUNCIL_BRIEFING_MAX_BYTES, clipNotice);
 }
 
-export function councilOriginPrefix(base: DispatchRequest, c: Record<string, unknown>): string {
-	const tasks = Array.isArray(c.resolvedTasks)
-		? c.resolvedTasks.map((t: Record<string, unknown>) => [t.role, t.position, t.agent, t.host, t.connection, t.model])
-		: undefined;
-	const parts = [
-		base.cwd ?? process.cwd(),
-		base.agentId,
-		base.task,
-		base.intent,
-		base.briefing,
-		base.contextSeed?.provenance.contentHash,
-		base.decisionRefs,
-		c.rounds,
-		c.synthesis,
-		c.members,
-		c.judge,
-		c.memberDeadlineMs,
-		tasks,
-	];
-	return `council:${sha256Hex(JSON.stringify(parts))}:`;
-}
-
 export function buildCouncilReport(
-	labels: ReadonlyArray<string>,
-	rounds: number,
+	seats: readonly CouncilSeat[],
 	kind: "none" | "judge" | "vote",
 	notRunId: string,
 	verdictKey: (raw: string) => string,
-	down: ReadonlyMap<string, string>,
 	timedOut: ReadonlySet<string>,
-	evidenceAt: (r: number, i: number) => { runId: string; text: string; failReason: string | null } | null,
-	judge: { runId: string; text: string } | null,
+	judge: CouncilSeat["answer"],
 ): CouncilReport {
-	const members: CouncilReport["members"] = [];
-	for (let r = 1; r <= rounds; r += 1) {
-		for (const [i, label] of labels.entries()) {
-			const ev = down.has(label) ? null : evidenceAt(r, i);
-			if (!ev) {
-				members.push({
-					label,
-					runId: notRunId,
-					round: r,
-					answer: "",
-					failed: { reason: down.get(label) ?? "seat not run" },
-				});
-				continue;
-			}
-			const raw = councilJsonField(ev.text, "verdict");
-			members.push({
-				label,
-				runId: ev.runId,
-				round: r,
-				answer: councilJsonField(ev.text, "text") ?? ev.text,
-				...(raw ? { verdict: verdictKey(raw) } : {}),
-				...(ev.failReason ? { failed: { reason: ev.failReason } } : {}),
-			});
-		}
-	}
-	const ok = members.filter((m) => m.round === rounds && !m.failed);
+	const members: CouncilReport["members"] = seats.map(({ label, round, answer, down }) => {
+		if (!answer) return { label, round, runId: notRunId, answer: "", failed: { reason: down ?? "seat not run" } };
+		const raw = councilJsonField(answer.text, "verdict");
+		return {
+			label,
+			runId: answer.runId,
+			round,
+			answer: councilJsonField(answer.text, "text") ?? answer.text,
+			...(raw ? { verdict: verdictKey(raw) } : {}),
+			...(answer.failure ? { failed: { reason: answer.failure } } : {}),
+		};
+	});
 	let synthesis: CouncilReport["synthesis"] = { kind };
 	if (kind === "vote") {
+		const ok = members.filter((m) => m.round === seats.at(-1)?.round && !m.failed);
 		const tally: Record<string, number> = {};
-		for (const m of ok) if (m.verdict) tally[m.verdict] = (tally[m.verdict] ?? 0) + 1;
+		for (const { verdict } of ok)
+			if (verdict) tally[verdict] = Object.hasOwn(tally, verdict) ? (tally[verdict] ?? 0) + 1 : 1;
 		const top = Object.entries(tally).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
 		synthesis = {
 			kind: "vote",
@@ -361,20 +327,18 @@ export function formatCouncilSections(
 	timedOut: ReadonlySet<string>,
 	synthesisFailed: boolean,
 ): { sections: string[]; failed: boolean } {
-	const finalRound = Math.max(...report.members.map((m) => m.round));
-	const sections = report.members
-		.filter((m) => m.round === finalRound)
-		.map((m) => {
-			if (isCouncilSeatNotRun(m))
-				return `[${m.label}] ${COUNCIL_SEAT_NOT_RUN_WORDS}: ${(m.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "")}`;
-			const r = routes.get(m.runId);
-			return !r && m.failed
-				? `[${m.label}] ${m.failed.reason}`
-				: `[${m.label}] ${r?.connectionId ?? "unknown"}/${r?.wireModelId ?? "unknown"}\n${m.answer}`;
-		});
+	const last = report.members.filter((m) => m.round === report.members.at(-1)?.round);
+	const sections = last.map((m) => {
+		if (isCouncilSeatNotRun(m))
+			return `[${m.label}] ${COUNCIL_SEAT_NOT_RUN_WORDS}: ${(m.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "")}`;
+		const r = routes.get(m.runId);
+		return !r && m.failed
+			? `[${m.label}] ${m.failed.reason}`
+			: `[${m.label}] ${r?.connectionId ?? "unknown"}/${r?.wireModelId ?? "unknown"}\n${m.answer}`;
+	});
 	sections.push(`[synthesis] ${report.synthesis.kind}\n${report.synthesis.text ?? report.synthesis.verdict ?? "none"}`);
 	if (isolation === "unenforced") sections.push("isolation: unenforced (sandbox off or unavailable)");
-	const finals = report.members.filter((m) => m.round === finalRound && !isCouncilSeatNotRun(m));
+	const finals = last.filter((m) => !isCouncilSeatNotRun(m));
 	if (timedOut.size)
 		sections.unshift(
 			`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed; ${finals.filter((m) => !m.failed).length} of ${finals.length} members answered`,
