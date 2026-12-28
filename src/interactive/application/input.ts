@@ -1056,7 +1056,6 @@ export function createAppInput(scope: ApplicationScope) {
 			}
 			const stop = deps.backgroundWork?.backgroundDispatch?.();
 			if (!stop) return false;
-			notify("info", "Panos freed — workers still running. Esc again stops them.", "escape-workers");
 			scope.workerStopArmed = `Workers still running ${GLYPH.sep} Esc again stops them`;
 			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
 			workerStop = { at: Date.now(), stop, timer };

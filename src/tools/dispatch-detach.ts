@@ -818,6 +818,7 @@ export async function resumeDispatchPlan(dispatch: DispatchContract, item: Resum
 	const input = { ...saved, deps, requests, timeoutMs, envelope, turnConstraints, resume: item, signal: opts.signal };
 	const result = await runDetached(input, opts.onStarted);
 	if (result.kind === "error") throw new Error(result.message);
+	return result.output;
 }
 
 export async function resumeInterruptedPlans(
@@ -827,10 +828,14 @@ export async function resumeInterruptedPlans(
 	options: ResumeOptions,
 ) {
 	await dispatch.awaitStartupRecovery?.();
+	const resumed: string[] = [];
 	for (const item of await findResumablePlans(sid, cwd)) {
 		if (options.signal?.aborted) break;
 		if (options.turns && !options.turns.includes(item.record.dispatch.turnId ?? "")) continue;
 		options.onNotice?.(`Resuming ${item.summary}`);
-		await resumeDispatchPlan(dispatch, item, options);
+		resumed.push(await resumeDispatchPlan(dispatch, item, options));
 	}
+	return resumed.length
+		? `\n\n[PanCode] The interrupted dispatch already ran. Recovery finished batch(es) ${resumed.join(", ")}. The missing tool reply does not mean the work is missing. Use the collected results; do not dispatch these tasks again.`
+		: "";
 }

@@ -260,7 +260,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		},
 		async resumeInterruptedPlans({ job, signal }: JobExecutionContext, constraints?: TurnConstraints) {
 			const options = { bus: deps.bus, turns: jobTurns(job.id), signal, constraints };
-			if (deps.dispatch) await resumeInterruptedPlans(deps.dispatch, job.owner.sessionId, cwd, options);
+			return deps.dispatch ? resumeInterruptedPlans(deps.dispatch, job.owner.sessionId, cwd, options) : "";
 		},
 		...(admitJobCommands !== undefined
 			? {
