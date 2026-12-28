@@ -39,11 +39,8 @@ export function createToolGates(scope: AgentBuildScope) {
 
 	// M-4: the first finish(done) of an operator prompt while an output its session named is absent does not run.
 	const missingOutputGate = (toolCall: { name: string; arguments: unknown }) => {
-		const unwatched = unattendedTurn({
-			headless: deps.headless === true,
-			origin: state.currentTurnOrigin?.origin,
-			promptOrigin: state.promptOrigin,
-		});
+		const origin = state.currentTurnOrigin?.origin;
+		const unwatched = unattendedTurn({ headless: deps.headless === true, origin, promptOrigin: state.promptOrigin });
 		if (state.finishOutputRefused || (unwatched && state.finishRoundSpent)) return undefined;
 		const effective = effectiveToolCall(toolCall.name, toolCall.arguments);
 		if (effective.toolName !== ToolNames.Finish || effective.args?.state !== "done") return undefined;

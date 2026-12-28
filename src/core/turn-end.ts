@@ -134,11 +134,10 @@ export function formatDoubtReturnMessage(facts: ReadonlyArray<string>, host?: "f
 }
 export function namedRedChecks(task: string, failedChecks: ReadonlyArray<string> | undefined): string[] {
 	if (!failedChecks?.length || !task) return [];
-	const norm = (s: string) =>
-		s.replace(/^cwd=[^:]+:\s*/u, "").replace(/\b(npm|pnpm|yarn|bun)\s+run\s+test\b/gu, "$1 test");
+	const norm = (s: string) => s.replace(/\b(npm|pnpm|yarn|bun)\s+run\s+test\b/gu, "$1 test");
 	const hay = norm(task);
 	return failedChecks.filter((name) => {
-		const cmd = norm(name).trim();
+		const cmd = norm(name.replace(/^cwd=[^:]+:\s*/u, "").replace(/\s*(?:[0-9]*>&[0-9]+|[;|].*)$/u, "")).trim();
 		const pat = cmd.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&").replace(/\s+/gu, "\\s+");
 		return cmd.length > 0 && new RegExp(`(?:^|[\\s\`'"(:])${pat}(?:$|[\\s\`'",.;:!?\\)])`, "u").test(hay);
 	});
@@ -151,13 +150,11 @@ export function formatTurnEndRecord(end: TurnEnd, branch: ReadonlyArray<unknown>
 	const start = typeof tid === "string" ? branch.findIndex((r) => rec(r)?.turnId === tid) : -1;
 	const raw = refId ? rec(rec(branch.find((r) => rec(r)?.turnId === refId))?.payload)?.text : null;
 	const prev = typeof raw === "string" ? ` — ${raw.replace(/\s+/gu, " ").trim().slice(0, 120)}` : "";
-	const slice = start >= 0 ? branch.slice(start + 1, outIdx >= 0 ? outIdx : branch.length) : [];
 	const checks: string[] = [];
-	for (const f of callFactsIn(slice))
-		if (f.check)
-			checks.push(
-				`${f.check.name}: ${f.outcome}${f.check.authored.length ? " (self)" : f.check.independent ? " (indep)" : ""}`,
-			);
+	for (const f of callFactsIn(start >= 0 ? branch.slice(start + 1, outIdx >= 0 ? outIdx : branch.length) : [])) {
+		const ch = f.check;
+		if (ch) checks.push(`${ch.name}: ${f.outcome}${ch.authored.length ? " (self)" : ch.independent ? " (indep)" : ""}`);
+	}
 	const { claim: c, assessment: a, outstanding: o, effects: ef } = end;
 	const kv = (k: string, xs?: ReadonlyArray<string>, sep = ", ") => (xs?.length ? `${k}: ${xs.join(sep)}` : "");
 	const lims = c.kind === "declared" ? c.limitations.map((l) => `${l.what} (${l.why})`) : [];
@@ -167,24 +164,20 @@ export function formatTurnEndRecord(end: TurnEnd, branch: ReadonlyArray<unknown>
 			: [`none (${c.reason})`];
 	const hs = o.handles.map((x) => `${x.kind}:${x.id}${x.dependedOn ? " (waited)" : ""}`);
 	const out = [kv("questions", o.questions, "; "), kv("approvals", o.approvals), kv("handles", hs)].filter(Boolean);
-	const aLine = [
-		a.verdict,
-		a.status,
-		`facts: ${a.facts.join(", ") || "none"}`,
-		kv("missing", a.missingOutputs),
-		kv("red", a.failedChecks),
-		end.doubtReturned ? "returned" : "",
-	].filter(Boolean);
+	const a0 = `${a.verdict} (${a.status}) · facts: ${a.facts.join(", ") || "none"}`;
+	const a1 = [kv("missing", a.missingOutputs), kv("red", a.failedChecks), end.doubtReturned ? "returned" : ""].filter(
+		Boolean,
+	);
+	const doubts = turnEndDoubts(end);
 	const lines = [
 		`Turn ${end.id} (${deriveTurnEndLabel(end)}) · ${end.terminal.kind}${end.terminal.cause ? `: ${end.terminal.cause}` : ""}`,
 		`reply: ${refId ? `${refId}${prev}` : `none (${end.reply.kind === "none" ? end.reply.reason : ""})`}`,
 		`claim: ${claim.filter(Boolean).join(" · ")}`,
-		`assessed: ${aLine.join(" · ")}`,
+		`assessed: ${a0}${a1.length ? ` · ${a1.join(" · ")}` : ""}`,
 		`effects: ${ef.kind}${ef.kind !== "none" && ef.paths?.length ? ` (${ef.paths.join(", ")})` : ""}`,
 	];
 	if (checks.length) lines.push(`checks: ${checks.join(", ")}`);
 	if (out.length) lines.push(`outstanding: ${out.join(" · ")}`);
-	const doubts = turnEndDoubts(end);
 	if (doubts.length) lines.push(`doubts: ${doubts.join("; ")}`);
 	return lines.join("\n");
 }

@@ -13,14 +13,13 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import { formatDoubtReturnMessage, formatTurnEndRecord } from "../../core/turn-end.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
-import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
+import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { ApplicationInputResult } from "../application-controller.js";
-import { appendNotice } from "../command-output.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dockTop } from "../dock.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
@@ -36,6 +35,7 @@ import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
 import { createPantermShellShortcut } from "../panterm-shell.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
+import { renderNoticeRow } from "../renderers/notice.js";
 import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
@@ -906,7 +906,12 @@ export function createAppInput(scope: ApplicationScope) {
 	const openTurnRecord = (): void => {
 		const e = deps.chat.lastTurnEnd?.();
 		const rows = e ? activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? []) : [];
-		appendNotice("info", e ? formatTurnEndRecord(e, rows) : "No turn record yet.", scope.appPresentation.busNoticeSink);
+		const lines = (e ? formatTurnEndRecord(e, rows) : "No turn record yet.").split("\n");
+		const sink = scope.appPresentation.busNoticeSink;
+		const row = (l: string, i: number, w: number) =>
+			i ? wrapTextWithAnsi(l, Math.max(1, w - 2)).map((r) => `  ${r}`) : renderNoticeRow(l, "info", w);
+		sink.appendReplayBlock((w) => lines.flatMap((l, i) => row(l, i, w)));
+		sink.requestRender();
 	};
 	const sendBackDoubt = (): boolean => {
 		const facts = deps.chat.lastTurnDoubts?.() ?? [];
