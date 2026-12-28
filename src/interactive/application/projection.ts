@@ -11,9 +11,22 @@ import { scheduleHarnessFeature } from "../../core/harness-profile.js";
 import { firePendingModelRestart } from "../../core/restart-request.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
-import type { NextPromptSuggestionInput } from "../../domains/memory/index.js";
+import type { RecordedDecisionRef, TurnReaderInput } from "../../domains/memory/index.js";
 import { isArcadeTrigger } from "../../domains/session/easter-eggs.js";
-import { filterEntriesToActivePath, type SessionEntry } from "../../domains/session/index.js";
+import {
+	countOpenItems,
+	editMemberGoal,
+	effectiveThreadId,
+	filterEntriesToActivePath,
+	foldTaskBoard,
+	formatOpenPointsCounts,
+	formatOpenPointsLine,
+	type MemberRef,
+	type OpenPointItem,
+	type SessionEntry,
+	type SessionMeta,
+	threadForMember,
+} from "../../domains/session/index.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
 import { readAwaySummary, renderAwayBlock } from "../away-summary.js";
@@ -26,8 +39,32 @@ import { formatPlatformKeybindingNotice } from "../keybinding-manager.js";
 import { interopOverlaySurface } from "../overlays/interop.js";
 import type { ApplicationScope } from "./scope.js";
 
-const MAX_SUGGESTION_USER_CHARS = 1_200;
-const MAX_SUGGESTION_ASSISTANT_CHARS = 1_600;
+const MAX_READER_USER_CHARS = 1_200;
+const TITLE_REFRESH_DEBOUNCE_MS = 15_000;
+
+function founderGoalRef(session: { current(): SessionMeta | null } | undefined, sessionId: string): MemberRef | null {
+	const meta = session?.current();
+	if (meta?.id !== sessionId) return null;
+	const threadId = effectiveThreadId(meta);
+	if (threadId !== `t_${sessionId}`) return null;
+	try {
+		const thread = threadForMember(meta);
+		return thread.titleSource === "user" ? null : { sessionId, threadId, revision: thread.revision };
+	} catch {
+		// Unreadable goal header never blocks session titling.
+		return null;
+	}
+}
+
+function isGeneratedSessionName(meta: SessionMeta, name: string): boolean {
+	try {
+		const { title, titleSource } = threadForMember(meta);
+		return titleSource === "semantic" && title === name;
+	} catch {
+		// Unreadable goal header proves nothing, so keep operator ownership.
+		return false;
+	}
+}
 
 function isNonOperatorUserPayload(payload: Record<string, unknown>): boolean {
 	if (payload.synthetic === true || payload.automated === true) return true;
@@ -72,42 +109,84 @@ function extractNonFramedText(value: unknown): string {
 	return trimmed;
 }
 
-function extractSanitizedSuggestionInput(
+interface ExtractedTurnForReader {
+	readonly request: string;
+	readonly reply: string;
+	readonly changed: boolean;
+	readonly turnEndId: string | null;
+	readonly settledLeafTurnId: string | null;
+	readonly activeTasks: readonly string[];
+	readonly recentTools: readonly string[];
+}
+
+function extractTurnForReader(
 	entries: ReadonlyArray<SessionEntry>,
 	leafId: string | null,
-): NextPromptSuggestionInput | null {
+	turnId: string,
+): ExtractedTurnForReader | null {
 	const active = filterEntriesToActivePath(entries, leafId ?? undefined);
-	let lastUserPrompt = "";
-	let lastAssistantSummary = "";
+	let request = "";
+	let reply = "";
+	let turnEndId: string | null = null;
+	let changed = false;
+	let settledLeafTurnId: string | null = leafId;
+	let activeTasks: readonly string[] = [];
+	let foundBoard = false;
+	const recentTools: string[] = [];
 	for (let i = active.length - 1; i >= 0; i -= 1) {
 		const entry = active[i];
-		if (entry?.kind !== "message") continue;
-		const payload =
-			typeof entry.payload === "object" && entry.payload !== null && !Array.isArray(entry.payload)
-				? (entry.payload as Record<string, unknown>)
-				: null;
-		if (payload === null) continue;
-		if (entry.role === "assistant" && lastAssistantSummary.length === 0) {
-			const contentText = extractPlainTextBlocks(payload.content, false);
-			const text = contentText || (typeof payload.text === "string" ? payload.text.trim() : "");
-			if (text.length > 0) lastAssistantSummary = text.slice(0, MAX_SUGGESTION_ASSISTANT_CHARS);
-		} else if (entry.role === "user" && lastUserPrompt.length === 0) {
-			if (isNonOperatorUserPayload(payload)) return null;
-			const display =
-				typeof payload.display === "object" && payload.display !== null
-					? (payload.display as { text?: unknown }).text
-					: undefined;
-			const text =
-				extractNonFramedText(payload.operatorText) ||
-				extractNonFramedText(display) ||
-				extractPlainTextBlocks(payload.content, true) ||
-				extractNonFramedText(payload.text);
-			if (text.length > 0) lastUserPrompt = text.slice(0, MAX_SUGGESTION_USER_CHARS);
+		if (!entry) continue;
+		if (entry.kind === "custom" && entry.customType === "turnOutcome" && turnEndId === null) {
+			const data = typeof entry.data === "object" && entry.data !== null ? (entry.data as Record<string, unknown>) : null;
+			if (data?.turnId === turnId && typeof data.turnEnd === "object" && data.turnEnd !== null) {
+				const end = data.turnEnd as { id?: unknown; effects?: { kind?: unknown } };
+				if (typeof end.id === "string") turnEndId = end.id;
+				if (typeof end.effects?.kind === "string" && end.effects.kind !== "none") changed = true;
+				if (typeof entry.parentTurnId === "string") settledLeafTurnId = entry.parentTurnId;
+			}
+		} else if (!foundBoard && entry.kind === "taskLedger") {
+			const board = foldTaskBoard([entry]);
+			if (board && board.tasks.length > 0) {
+				activeTasks = board.tasks
+					.filter((task) => task.status !== "completed")
+					.slice(0, 3)
+					.map((task) => task.title);
+			}
+			foundBoard = true;
+		} else if (recentTools.length < 4 && entry.kind === "message" && entry.role === "tool_result") {
+			const name = (entry.payload as { toolName?: unknown } | null)?.toolName;
+			if (typeof name === "string" && name.length > 0 && !recentTools.includes(name)) recentTools.push(name);
+		} else if (entry.kind === "message") {
+			const payload =
+				typeof entry.payload === "object" && entry.payload !== null && !Array.isArray(entry.payload)
+					? (entry.payload as Record<string, unknown>)
+					: null;
+			if (payload === null) continue;
+			if (entry.role === "assistant" && reply.length === 0) {
+				const contentText = extractPlainTextBlocks(payload.content, false);
+				const text = contentText || (typeof payload.text === "string" ? payload.text.trim() : "");
+				if (text.length > 0) {
+					reply = text;
+					settledLeafTurnId ??= entry.turnId;
+				}
+			} else if (entry.role === "user" && request.length === 0) {
+				if (isNonOperatorUserPayload(payload)) return null;
+				const display =
+					typeof payload.display === "object" && payload.display !== null
+						? (payload.display as { text?: unknown }).text
+						: undefined;
+				const text =
+					extractNonFramedText(payload.operatorText) ||
+					extractNonFramedText(display) ||
+					extractPlainTextBlocks(payload.content, true) ||
+					extractNonFramedText(payload.text);
+				if (text.length > 0) request = text.slice(0, MAX_READER_USER_CHARS);
+			}
 		}
-		if (lastUserPrompt.length > 0 && lastAssistantSummary.length > 0) break;
+		if (request.length > 0 && reply.length > 0 && turnEndId !== null && foundBoard && recentTools.length >= 4) break;
 	}
-	if (lastUserPrompt.length === 0 || lastAssistantSummary.length === 0) return null;
-	return { lastUserPrompt, lastAssistantSummary };
+	if (request.length === 0 || reply.length === 0) return null;
+	return { request, reply, changed, turnEndId, settledLeafTurnId, activeTasks, recentTools };
 }
 
 export function createAppProjection(scope: ApplicationScope) {
@@ -128,20 +207,31 @@ export function createAppProjection(scope: ApplicationScope) {
 	let lastAwayTurnId: string | null = null;
 	/** Active turn metadata for `#55` next-prompt suggestions. */
 	let activeSuggestionTurn: { turnId: string | null; synthetic: boolean; aborted: boolean } | null = null;
-	/** Monotonic generation invalidating deferred `#55` suggestion triggers across new turns, aborts, session changes, and dispose. */
+	/** Sessions whose title belongs explicitly to the operator (pre-existing non-generated or `/rename`). */
+	const operatorOwnedTitles = new Set<string>();
+	const seenTitleSessions = new Set<string>();
+	const lastTitledAt = new Map<string, number>();
+	/** Monotonic generation invalidating deferred post-turn reader work across new turns, aborts, session changes, and dispose. */
 	let suggestionSettleGeneration = 0;
 	const invalidatePendingSuggestionSettle = (): void => {
 		suggestionSettleGeneration += 1;
+		deps.turnReader?.cancel();
 	};
-	const stopSuggestionSessionWatchers = (["session.reattached", "session.parked", "session.turn_switched"] as const)
-		.map((channel) =>
+	const stopSuggestionSessionWatchers = [
+		...(["session.reattached", "session.parked", "session.turn_switched"] as const).map((channel) =>
 			deps.bus?.subscribe?.(channel, () => {
 				lastAwayTurnId = null;
 				activeSuggestionTurn = null;
 				invalidatePendingSuggestionSettle();
 			}),
-		)
-		.filter((stop): stop is () => void => typeof stop === "function");
+		),
+		deps.bus?.subscribe?.("session.renamed", (payload) => {
+			if (payload.sessionId) {
+				seenTitleSessions.add(payload.sessionId);
+				operatorOwnedTitles.add(payload.sessionId);
+			}
+		}),
+	].filter((stop): stop is () => void => typeof stop === "function");
 	/**
 	 * Every committed turn is observed here, from the engine's own events, whatever started it: `agent_start` fires only
 	 * after the turn's user row is on the ledger, so a refused preflight or a capture-only statement never counts; its
@@ -278,9 +368,9 @@ export function createAppProjection(scope: ApplicationScope) {
 			firePendingModelRestart();
 			const finishedTurn = activeSuggestionTurn;
 			activeSuggestionTurn = null;
-			const suggestions = scope.suggestionController;
+			const turnReader = deps.turnReader;
 			if (
-				suggestions === null ||
+				turnReader === undefined ||
 				finishedTurn === null ||
 				finishedTurn.synthetic ||
 				finishedTurn.aborted ||
@@ -298,18 +388,121 @@ export function createAppProjection(scope: ApplicationScope) {
 				if (generation !== suggestionSettleGeneration) return;
 				const settledStopReason = statusController.current().summary?.stopReason;
 				if (settledStopReason === "error" || settledStopReason === "aborted") return;
-				const currentSessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? "";
+				const currentMeta = deps.session?.current() ?? null;
+				const currentSessionId = currentMeta?.id ?? deps.getSessionId?.() ?? "";
 				if (currentSessionId.length === 0 || currentSessionId !== expectedSessionId) return;
 				try {
-					const entries = sessionTranscript.readStructuredEntries(currentSessionId);
-					const input = extractSanitizedSuggestionInput(entries, deps.session?.leafId?.() ?? null);
-					if (input !== null) {
-						suggestions.onTurnCompleted({
-							sessionId: currentSessionId,
-							turnId,
-							input,
-						});
+					if (!seenTitleSessions.has(currentSessionId)) {
+						seenTitleSessions.add(currentSessionId);
+						const existingName = currentMeta?.name?.trim() ?? "";
+						if (currentMeta && existingName.length > 0 && !isGeneratedSessionName(currentMeta, existingName)) {
+							operatorOwnedTitles.add(currentSessionId);
+						}
 					}
+					const entries = sessionTranscript.readStructuredEntries(currentSessionId);
+					const extracted = extractTurnForReader(entries, deps.session?.leafId?.() ?? null, turnId);
+					if (extracted === null) return;
+					const nowMs = Date.now();
+					const prevTitleAt = lastTitledAt.get(currentSessionId) ?? 0;
+					const needTitle =
+						!operatorOwnedTitles.has(currentSessionId) &&
+						(prevTitleAt === 0 || nowMs - prevTitleAt >= TITLE_REFRESH_DEBOUNCE_MS);
+					const goal = needTitle ? founderGoalRef(deps.session, currentSessionId) : null;
+					const phoneListening = scope.appPresentation.attachController.isPhoneListening();
+					const needNextSteps = deps.getSettings?.().interface.nextPromptSuggestions !== false;
+					const recordedDecisions: RecordedDecisionRef[] = (deps.getDecisionBoard?.() ?? [])
+						.filter((row) => row.origin === "agent")
+						.flatMap((row) =>
+							row.decisions
+								.filter((decision) => decision.status === "active")
+								.map((decision) => ({
+									key: decision.key,
+									value: decision.value,
+									...(decision.label ? { label: decision.label } : {}),
+								})),
+						);
+					const readerInput: TurnReaderInput = {
+						request: extracted.request,
+						reply: extracted.reply,
+						changed: extracted.changed,
+						recordedDecisions,
+						needTitle,
+						phoneListening,
+						needNextSteps,
+						activeTasks: extracted.activeTasks,
+						recentTools: extracted.recentTools,
+						sessionId: currentSessionId,
+					};
+					void turnReader
+						.read(readerInput)
+						.then((outcome) => {
+							if (generation !== suggestionSettleGeneration || outcome.status !== "ready") return;
+							const liveSessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? "";
+							if (liveSessionId !== expectedSessionId) return;
+							const { result } = outcome;
+							if (result.title && needTitle && !operatorOwnedTitles.has(currentSessionId)) {
+								lastTitledAt.set(currentSessionId, Date.now());
+								try {
+									deps.session?.setName(result.title.title, currentSessionId);
+								} catch {
+									// Title persistence failure never interrupts the UI.
+								}
+								if (goal !== null) {
+									try {
+										editMemberGoal(goal, { kind: "semantic", title: result.title.title });
+									} catch {
+										// Goal may have moved or been named by the operator meanwhile.
+									}
+								}
+								deps.bus?.emit("session.title_changed", {
+									sessionId: currentSessionId,
+									title: result.title.title,
+									...(result.title.state !== undefined ? { state: result.title.state } : {}),
+									source: "memory",
+								});
+							}
+							if (result.nextSteps.length > 0) {
+								scope.suggestionController?.setSuggestions(currentSessionId, turnId, result.nextSteps, result.route);
+							}
+							if ((result.findings.length > 0 || result.spoken !== undefined) && extracted.turnEndId !== null) {
+								const items: OpenPointItem[] = result.findings.map((finding, idx) => ({
+									id: `op_${idx + 1}`,
+									kind: finding.kind,
+									quote: finding.quote,
+									summary: finding.summary,
+									...(finding.key !== undefined ? { key: finding.key } : {}),
+									...(finding.value !== undefined ? { value: finding.value } : {}),
+									...(finding.options !== undefined ? { options: [...finding.options] } : {}),
+									status: "open",
+								}));
+								const parentTurnId = extracted.settledLeafTurnId ?? deps.session?.leafId?.() ?? null;
+								try {
+									deps.session?.appendEntry({
+										kind: "openPoints",
+										parentTurnId,
+										turnEndId: extracted.turnEndId,
+										userTurnId: turnId,
+										items,
+										...(result.spoken !== undefined ? { spoken: result.spoken } : {}),
+									});
+								} catch {
+									// Best-effort post-turn findings persistence never throws into the event loop.
+								}
+								const keyLabel = keybindings.actionLabel("pancode.openpoints.open");
+								const line = formatOpenPointsLine(items, keyLabel);
+								if (line !== null) scope.appPresentation.chatPanel.setTurnOpenPoints(turnId, line);
+								sessionFile.refreshOpenPoints();
+								if (phoneListening || scope.appPresentation.attachController.isPhoneListening()) {
+									scope.appPresentation.attachController.notifyOpenPoints(
+										result.spoken,
+										formatOpenPointsCounts(countOpenItems(items)),
+									);
+								}
+							}
+						})
+						.catch(() => {
+							// Best-effort post-turn reader never surfaces errors onto the chat loop.
+						});
 				} catch {
 					// Best effort: unreadable session history never blocks turn settlement.
 				}

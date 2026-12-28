@@ -57,6 +57,8 @@ export interface ReplayedRunFacts {
 	commandsLeft?: number;
 	/** Standing doubt from the persisted `turnOutcome.seal`, replayed below the reply when it stood. */
 	doubt?: string;
+	/** Persisted open-points summary line replayed below the reply while items stay open. */
+	openPoints?: string;
 }
 
 export interface ChatPanelRenderMetrics {
@@ -154,6 +156,8 @@ export interface ChatPanel extends Component {
 	layAhead(viewport: TranscriptViewport): void;
 	/** Clears the visible transcript. /new uses this after rotating the session. */
 	reset(): void;
+	/** Update the post-turn open-points summary line on a settled turn's receipt. */
+	setTurnOpenPoints(userTurnId: string, line: string | null): void;
 }
 
 export interface ChatPanelOptions {
@@ -512,6 +516,22 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		},
 		workerStates(): ReadonlyArray<WorkerEntryState> {
 			return [...workerEntries.values()].map((entry) => entry.state);
+		},
+		setTurnOpenPoints(userTurnId: string, line: string | null): void {
+			for (let index = transcript.length - 1; index >= 0; index -= 1) {
+				const entry = transcript[index];
+				if (entry?.role !== "assistant" || entry.turnUsage?.turnId !== userTurnId) continue;
+				const next = line !== null && line.length > 0 ? line : undefined;
+				if (entry.turnUsage.openPoints === next) return;
+				const updated = { ...entry.turnUsage };
+				if (next !== undefined) updated.openPoints = next;
+				else delete updated.openPoints;
+				entry.turnUsage = updated;
+				invalidateEntryCache(entry);
+				markDirty();
+				options.requestRender?.();
+				return;
+			}
 		},
 		inspectionArtifacts(): ViewArtifact[] {
 			return collectInspectionArtifacts(scope);

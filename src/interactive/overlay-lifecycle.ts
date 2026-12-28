@@ -3,6 +3,7 @@
 import { readPackagedChangelog, type WhatsNewSection, whatsNewSections } from "../core/changelog.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { routedAgents } from "../domains/agents/spec.js";
+import type { OverlayHandle } from "../engine/tui.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import { createOverlayAuthLifecycle } from "./overlay-auth-lifecycle.js";
@@ -170,6 +171,7 @@ export interface OverlayLifecycleController {
 	toggleFooterDashboardState(): void;
 	openTasksOverlayState(): void;
 	openDecisionsOverlayState(): void;
+	openOpenPointsOverlayState(mount: () => OverlayHandle): void;
 	openMemoryOverlayState(): void;
 	openRewindOverlayState(): void;
 	openBoardOverlayState(requestedView?: string): import("../session-control/slash-command-types.js").BoardSlashOutcome;
@@ -835,6 +837,12 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		toggleFooterDashboardState: overlayGeneralOpeners.toggleFooter,
 		openTasksOverlayState: overlayGeneralOpeners.openTasks,
 		openDecisionsOverlayState: overlayGeneralOpeners.openDecisions,
+		openOpenPointsOverlayState: (mount) => {
+			if (overlayTransitions.state !== "closed") return;
+			overlayTransitions.state = "open-points";
+			overlayTransitions.handle = mount();
+			tui.requestRender();
+		},
 		openMemoryOverlayState: overlayGeneralOpeners.openMemory,
 		openRewindOverlayState: overlayGeneralOpeners.openRewind,
 		openBoardOverlayState: overlayGeneralOpeners.openBoard,

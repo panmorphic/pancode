@@ -51,6 +51,10 @@ export {
 export type { SessionContract, SessionEntryInput, SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 export type {
 	MessageEntry,
+	OpenPointItem,
+	OpenPointKind,
+	OpenPointStatus,
+	OpenPointsEntry,
 	SessionEntry,
 	WorkerRunEntry,
 	WorkerRunOrigin,
@@ -82,6 +86,16 @@ export {
 export { readSessionLookbackMeta } from "./lookback.js";
 export { observationSourceUnits } from "./memory-source.js";
 export { projectMessage } from "./message-projection.js";
+export {
+	countOpenItems,
+	foldOpenPoints,
+	formatOpenPointsCounts,
+	formatOpenPointsLine,
+	type OpenPointsCounts,
+	openPointsCounts,
+	openPointsForTurnEnd,
+	resolveOpenPointItem,
+} from "./open-points.js";
 export { protectedArtifactEntriesForCurrentSession } from "./protected-artifact-recording.js";
 export type { RecallTelemetry } from "./recall-telemetry.js";
 export { foldRecallTelemetry, formatRecallTelemetry, hasRecallTelemetry } from "./recall-telemetry.js";

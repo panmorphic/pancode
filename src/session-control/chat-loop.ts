@@ -65,6 +65,7 @@ import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
+import { openPointsForTurnEnd } from "../domains/session/open-points.js";
 import { activePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import { createEngineAgent } from "../engine/agent.js";
@@ -1069,7 +1070,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		queues,
 		recovery,
 		routeMoveWait,
-		semanticTitle,
 		turnRuntime,
 	} = composition;
 
@@ -1177,7 +1177,14 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		},
 		lastTurnEndLabel() {
 			const end = this.lastTurnEnd?.() ?? null;
-			return end === null ? null : deriveTurnEndLabel(end);
+			if (end === null) return null;
+			const branch = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
+			const points = openPointsForTurnEnd(branch, end.id);
+			if (points === null) return deriveTurnEndLabel(end);
+			const openQuestions = points.items
+				.filter((item) => item.kind === "question" && item.status === "open")
+				.map((item) => item.quote);
+			return deriveTurnEndLabel({ ...end, outstanding: { ...end.outstanding, questions: openQuestions } });
 		},
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
@@ -1239,7 +1246,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			detachOutcomeLedger?.();
 			detachBoundaryReminders?.();
 			detachPeerData();
-			semanticTitle.dispose();
 			unsubscribePrewarmCompaction();
 			prewarm.dispose();
 			keepalive.dispose();

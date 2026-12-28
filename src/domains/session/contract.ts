@@ -80,6 +80,8 @@ export type PancodeSessionMetaExtension = {
 	 * lifecycle. Absent on older sessions recorded before Look back opt-in existed,
 	 * which readers treat as ineligible without opening `current.jsonl`.
 	 */
+	/** Unresolved post-turn open questions and unconfirmed decisions on the active branch. */
+	openPoints?: { readonly questions: number; readonly decisions: number };
 	lookback?: SessionLookbackMeta;
 };
 

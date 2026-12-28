@@ -23,7 +23,9 @@ import {
 } from "./entries.js";
 import type { ListingFacts } from "./listing-cache.js";
 import { payloadText } from "./message-projection.js";
+import { openPointsCounts } from "./open-points.js";
 import { resumedSessionRoute } from "./resumed-route.js";
+import { activePath } from "./tree/active-path.js";
 
 const PREVIEW_MAX_CHARS = 240;
 /** Persisted flow labels; the same custom entry type `src/entry/flow-ledger.ts` writes. */
@@ -172,6 +174,7 @@ export interface ScanResult {
 	memoryOff: boolean;
 	/** The newest recorded `modelChange` route; null fields when the session never switched. */
 	route: { connection: string | null; model: string | null };
+	openPoints?: { questions: number; decisions: number };
 }
 
 function hasAssistantContent(payload: unknown): boolean {
@@ -254,6 +257,8 @@ export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 			}
 		}
 	}
+	const open = openPointsCounts(activePath(entries));
+	if (open.questions > 0 || open.decisions > 0) result.openPoints = open;
 	return result;
 }
 
@@ -269,5 +274,6 @@ export function listingFacts(scan: ScanResult): ListingFacts {
 		preview: preview && preview.length > PREVIEW_MAX_CHARS ? `${preview.slice(0, PREVIEW_MAX_CHARS - 1)}…` : preview,
 		messageCount: scan.messageCount,
 		lastTimestamp: scan.lastTimestamp,
+		...(scan.openPoints !== undefined ? { openPoints: scan.openPoints } : {}),
 	};
 }

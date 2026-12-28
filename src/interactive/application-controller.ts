@@ -30,6 +30,7 @@ export const CLOSED_ACTION_ORDER = [
 	"pancode.message.dequeue",
 	"pancode.queue.open",
 	"pancode.doubt.return",
+	"pancode.openpoints.open",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
 /**

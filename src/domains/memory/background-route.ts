@@ -39,7 +39,6 @@ import type { ConnectionDescriptor, ProvidersContract, ResolvedRuntimeConnection
 import {
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
-	backgroundStreamUsage,
 	canonicalEndpointKey,
 	coldRouteDecision,
 	endpointThroughput,
@@ -539,7 +538,7 @@ function backgroundMemoryEndpointKey(
 	);
 }
 
-export function backgroundMemoryEndpointBusy(
+function backgroundMemoryEndpointBusy(
 	providers: ProvidersContract,
 	endpointKey: string | null,
 	connections: ReadonlyArray<ConnectionDescriptor>,
@@ -547,24 +546,6 @@ export function backgroundMemoryEndpointBusy(
 	if (endpointKey === null) return false;
 	const limit = memoryAdmissionLimitFor(providers, endpointKey, connections);
 	return modelStreamUsage(endpointCapacityUsage(), endpointKey) >= limit;
-}
-
-/** Non-preemptible occupancy on `endpointKey`: excludes active background holds that a foreground title claim preempts. */
-function titleStreamUsage(endpointKey: string, foregroundEndpointKey: string | null): number {
-	const total = modelStreamUsage(endpointCapacityUsage(), endpointKey);
-	const preemptible = backgroundStreamUsage(foregroundEndpointKey ?? endpointKey);
-	return Math.max(0, total - preemptible);
-}
-
-function titleEndpointBusy(
-	providers: ProvidersContract,
-	endpointKey: string | null,
-	foregroundEndpointKey: string | null,
-	connections: ReadonlyArray<ConnectionDescriptor>,
-): boolean {
-	if (endpointKey === null) return false;
-	const limit = memoryAdmissionLimitFor(providers, endpointKey, connections);
-	return titleStreamUsage(endpointKey, foregroundEndpointKey) >= limit;
 }
 
 export function prepareBackgroundMemoryRoute(
@@ -575,7 +556,7 @@ export function prepareBackgroundMemoryRoute(
 	bus: Pick<TelemetryHub, "emit"> | null,
 	connections: ReadonlyArray<ConnectionDescriptor>,
 	origin: CallRouteOrigin,
-	role: "memory" | "title" | "suggest",
+	_role: "memory" | "title" | "suggest",
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
@@ -653,12 +634,7 @@ export function prepareBackgroundMemoryRoute(
 									sideShare: budget.sideShare.facts(shareJournal, request.purpose, budget.settings.context.memory),
 								}),
 						endpoint: {
-							occupied:
-								endpointKey === null
-									? 0
-									: role === "title"
-										? titleStreamUsage(endpointKey, foregroundEndpointKey)
-										: modelStreamUsage(endpointCapacityUsage(), endpointKey),
+							occupied: endpointKey === null ? 0 : modelStreamUsage(endpointCapacityUsage(), endpointKey),
 							admissionLimit:
 								endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, connections),
 							prefillTokensPerSecond: throughput?.prefillTokensPerSecond ?? null,
@@ -751,16 +727,8 @@ export function prepareBackgroundMemoryRoute(
 							bus,
 							endpointKey,
 							connectionId,
-							...(role === "title"
-								? {
-										foreground: true,
-										foregroundEndpointKey,
-										admit: () => endpointKey === null || titleStreamUsage(endpointKey, foregroundEndpointKey) < admissionLimit,
-									}
-								: {
-										admissionLimit,
-										admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
-									}),
+							admissionLimit,
+							admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
 						},
 						async (request: TaskMemoryModelRequest) => {
 							const startedAt = performance.now();
@@ -1039,37 +1007,6 @@ export function createBackgroundMemoryRouting(
 							admitMeteredCall,
 						);
 			return route?.client ?? null;
-		},
-		getTitleModelClient: (): TaskMemoryModelClient | null => {
-			const current = getSettings();
-			if (current === undefined) return null;
-			const titleSnapshot = structuredClone(current);
-			keepRouteLayers(current, titleSnapshot);
-			try {
-				const titleRoute = createBackgroundMemoryModelClient(
-					providers,
-					titleSnapshot,
-					titleSnapshot.context.memory.timeoutMs,
-					bus,
-					admitModelFlow,
-					sessionSpendUsd,
-					callJournal?.sideShare,
-					"title",
-					callJournal,
-					announceFallback,
-					admitMeteredCall,
-				);
-				if (titleRoute === null) return null;
-				if (
-					titleRoute.endpointKey !== null &&
-					titleEndpointBusy(providers, titleRoute.endpointKey, titleRoute.foregroundEndpointKey, titleSnapshot.connections)
-				) {
-					return null;
-				}
-				return titleRoute.client;
-			} catch {
-				return null;
-			}
 		},
 		getModelMaxTokens: (configured: number): number => route?.modelMaxTokens(configured) ?? configured,
 		backgroundEndpointBusy: (): boolean => {

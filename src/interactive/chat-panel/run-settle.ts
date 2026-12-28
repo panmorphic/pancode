@@ -197,6 +197,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				const lowered =
 					replayed === undefined ? loweredCompletion(options.getTurnCompletion?.()) : (replayed.assessed ?? null);
 				const doubt = replayed === undefined ? (options.getTurnDoubt?.() ?? null) : (replayed.doubt ?? null);
+				const openPoints = replayed?.openPoints ?? null;
 				const commandsLeft =
 					replayed !== undefined
 						? (replayed.commandsLeft ?? 0)
@@ -230,6 +231,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					...(ending === null ? {} : { ending }),
 					...(commandsLeft > 0 ? { commandsLeft } : {}),
 					...(doubt !== null && doubt.length > 0 ? { doubt } : {}),
+					...(openPoints !== null && openPoints.length > 0 ? { openPoints } : {}),
 					outcome:
 						run.outcome ??
 						abortOutcome(abortReason) ??

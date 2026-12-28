@@ -7,7 +7,7 @@ import type { TurnEnd, TurnEndRunningHandle } from "../core/turn-end.js";
 import { selfSentHeading } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import { countNoun } from "../core/views/count-words.js";
-import { activePath, type SessionEntry } from "../domains/session/index.js";
+import { activePath, openPointsForTurnEnd, type SessionEntry } from "../domains/session/index.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { CARD_CALLOUT_MAX_WIDTH, CARD_GUTTER } from "./card.js";
@@ -148,7 +148,12 @@ export function readAwaySummary(
 		else if (turnChecks.size > 0 && turnFailed === 0 && !facts.includes("failed_check")) unvalidated = false;
 		if (facts.includes("unavailable_check")) unavailableCheck = true;
 		if (facts.includes("no_checks_declared")) noChecksDeclared = true;
-		for (const q of end.outstanding.questions) if (q.trim().length > 0) questions.add(q.trim());
+		const points = openPointsForTurnEnd(branch, end.id);
+		const turnQuestions =
+			points !== null
+				? points.items.filter((item) => item.kind === "question" && item.status === "open").map((item) => item.summary)
+				: end.outstanding.questions;
+		for (const q of turnQuestions) if (q.trim().length > 0) questions.add(q.trim());
 	}
 
 	const passedChecks: string[] = [];

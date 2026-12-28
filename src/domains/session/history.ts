@@ -829,6 +829,8 @@ function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: Lis
 	if (facts.labels.length > 0) meta.labels = facts.labels;
 	if (facts.preview) meta.firstMessagePreview = facts.preview;
 	if (facts.messageCount > 0) meta.messageCount = facts.messageCount;
+	if (facts.openPoints !== undefined) meta.openPoints = facts.openPoints;
+	else delete meta.openPoints;
 	const activity = facts.lastTimestamp ?? ledger?.mtime.toISOString() ?? meta.endedAt ?? meta.createdAt ?? null;
 	if (activity) meta.lastActivityAt = activity;
 }

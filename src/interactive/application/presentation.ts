@@ -312,9 +312,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		chatRenderer,
 		io,
 	} = presentation;
-	const suggestionController = deps.nextPromptSuggestions
+	const suggestionController = deps.turnReader
 		? new SuggestionController({
-				service: deps.nextPromptSuggestions,
 				isEnabled: () => deps.getSettings?.().interface.nextPromptSuggestions !== false,
 				canDisplay: () => {
 					if ((scope.overlayLifecycle?.getState() ?? "closed") !== "closed") return false;
@@ -329,6 +328,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				},
 				getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? "",
 				requestRender: () => tui.requestRender(),
+				onDraftChanged: () => deps.turnReader?.cancel(),
 			})
 		: null;
 	scope.suggestionController = suggestionController;

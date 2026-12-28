@@ -70,6 +70,15 @@ interface AgentDecisionOutcome {
 	superseded: { interviewId: string; key: string } | null;
 }
 
+export interface OperatorDecisionInput {
+	key: string;
+	value: string;
+	label?: string;
+	sourceQuestion?: string;
+	rationale?: string;
+	alternatives?: ReadonlyArray<string>;
+}
+
 export interface DecisionBoardStore {
 	/** Latest snapshot per interview, newest interview first. */
 	snapshot(): ReadonlyArray<DecisionLedgerEntry>;
@@ -84,6 +93,8 @@ export interface DecisionBoardStore {
 	 * checked against their messages on the active branch); otherwise that throws.
 	 */
 	recordAgentDecision(input: AgentDecisionInput): AgentDecisionOutcome;
+	/** Append one confirmed operator decision (e.g. answered/kept/changed in the open-points dialog). */
+	recordOperatorDecision(input: OperatorDecisionInput): { entry: DecisionLedgerEntryFields; ref: string };
 	/** Append an operator revision snapshot anchored to the active branch leaf. */
 	supersede(interviewId: string, key: string, correction?: string): DecisionLedgerEntryFields;
 	/** Force the next read to refold, including after a same-session tree switch. */
@@ -384,6 +395,59 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 			};
 			append(entry);
 			return { entry, superseded };
+		},
+		recordOperatorDecision(input: OperatorDecisionInput): { entry: DecisionLedgerEntryFields; ref: string } {
+			syncToSession();
+			const entries = deps.readEntries?.() ?? [];
+			const key =
+				input.key
+					.toLowerCase()
+					.replace(/[^a-z0-9]+/gu, "-")
+					.replace(/^-+|-+$/gu, "")
+					.slice(0, 64) || "decision";
+			const value = input.value.trim();
+			if (value.length === 0) throw new Error("decision board: operator decision value is required");
+			const now = (deps.now?.() ?? new Date()).toISOString();
+			const parentTurnId = deps.getActiveLeafTurnId?.() ?? activeLeafOf(entries);
+			if (!parentTurnId) throw new Error("decision board: no active branch leaf is available for the decision");
+			for (const interview of interviews) {
+				const prior = interview.decisions.find(
+					(decision) => decision.key.replaceAll("_", "-") === key && decision.status === "active",
+				);
+				if (prior !== undefined) {
+					revise(interview.interviewId, prior.key, "operator", value, parentTurnId);
+					break;
+				}
+			}
+			const interviewId = `openpoint:${randomUUID()}`;
+			const entry: DecisionLedgerEntryFields = {
+				kind: "decisionLedger",
+				parentTurnId,
+				origin: "interview",
+				interviewId,
+				interviewStatus: "complete",
+				startedAt: now,
+				endedAt: now,
+				roundCount: 1,
+				...(input.sourceQuestion ? { questions: [input.sourceQuestion] } : {}),
+				exposure: "local",
+				decisions: [
+					{
+						key,
+						value,
+						...(input.label ? { label: input.label } : {}),
+						...(input.sourceQuestion ? { source_question: input.sourceQuestion } : {}),
+						status: "active",
+						decidedAt: now,
+						source: "operator",
+						operator_choice: true,
+						...(input.alternatives && input.alternatives.length > 0 ? { alternatives: [...input.alternatives] } : {}),
+						...(input.rationale ? { rationale: input.rationale } : {}),
+					},
+				],
+			};
+			append(entry);
+			return { entry, ref: decisionRef(interviewId, key) };
 		},
 		supersede(interviewId: string, key: string, correction?: string): DecisionLedgerEntryFields {
 			return revise(interviewId, key, "operator", correction);

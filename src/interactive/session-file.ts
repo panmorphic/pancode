@@ -301,6 +301,8 @@ interface SessionFileRecorder {
 	observeAskUserClosed(roundId: number): void;
 	/** Reset per-session counters and publish idle activity after `/new`, `/resume`, or `/fork`. */
 	observeSessionChanged(): void;
+	/** Re-evaluate open-points waiting state on the live session record. */
+	refreshOpenPoints(): void;
 	/** Publish current activity to the per-session live record without triggering an early `--session-file` write. */
 	publishLive(): void;
 }
@@ -319,6 +321,8 @@ export function createSessionFileRecorder(deps: {
 	now?: () => Date;
 	warn?: (line: string) => void;
 	onLiveChange?: (activity: LiveSessionActivity, sessionName: string | null) => void;
+	/** Summary text while unresolved post-turn open points wait on the operator; null when none wait. */
+	getOpenPointsWaiting?: () => string | null;
 }): SessionFileRecorder {
 	let done = false;
 	let warned = false;
@@ -401,15 +405,26 @@ export function createSessionFileRecorder(deps: {
 	const settle = (boundary = false): void => {
 		const approvalWaiting = currentApprovalWaiting();
 		const askWaiting = currentAskWaiting();
+		const openText = !inTurn && !approvalWaiting && !askWaiting ? (deps.getOpenPointsWaiting?.() ?? null) : null;
+		const openWaiting: LiveWaitingOn | undefined = openText
+			? { tool: "open_points", kind: "ask_user", text: openText }
+			: undefined;
 		const next: LiveSessionLaneState = approvalWaiting
 			? "awaiting-approval"
-			: askWaiting
+			: askWaiting || openWaiting
 				? "awaiting-answer"
 				: inTurn
 					? "working"
 					: "idle";
-		const nextWaiting = approvalWaiting ?? askWaiting;
-		if (!boundary && next === state && since !== "" && !nextWaiting && !waitingOn) return;
+		const nextWaiting = approvalWaiting ?? askWaiting ?? openWaiting;
+		if (
+			!boundary &&
+			next === state &&
+			since !== "" &&
+			nextWaiting?.tool === waitingOn?.tool &&
+			nextWaiting?.text === waitingOn?.text
+		)
+			return;
 		if (next !== state || since === "") since = now().toISOString();
 		state = next;
 		waitingOn = nextWaiting;
@@ -553,6 +568,9 @@ export function createSessionFileRecorder(deps: {
 			} else {
 				notifyLive(effectiveSince);
 			}
+		},
+		refreshOpenPoints() {
+			if (!done) settle(true);
 		},
 		publishLive() {
 			if (done) return;
