@@ -291,20 +291,23 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 		recordFinalizedInterview(policy: AskUserToolPolicy): boolean {
 			const entry = finalizedInterviewEntryFields(policy);
 			if (entry === null) return false;
-			// A later operator ruling through ask_user ends any earlier active open agent choice on the same key.
+			// ask_user normalizes keys with underscores. Only harness-derived answers,
+			// not decisions the model supplied to action=complete, can settle an open key.
 			syncToSession();
-			for (const decision of entry.decisions) {
-				if (decision.source === "agent") continue;
+			entry.decisions = entry.decisions.filter((decision) => {
+				const key = decision.key.replaceAll("_", "-");
 				for (const interview of interviews) {
 					const prior = interview.decisions.find(
-						(candidate) => candidate.key === decision.key && candidate.status === "active" && candidate.open === true,
+						(candidate) => candidate.key === key && candidate.status === "active" && candidate.open === true,
 					);
-					if (prior !== undefined) {
-						revise(interview.interviewId, prior.key, "operator", decision.value, entry.parentTurnId);
-						break;
-					}
+					if (!prior) continue;
+					if (decision.source === "agent" || !decision.source_question || decision.decidedAt < prior.decidedAt) return false;
+					entry.parentTurnId = deps.getActiveLeafTurnId?.() ?? entry.parentTurnId;
+					revise(interview.interviewId, prior.key, "operator", decision.value, entry.parentTurnId);
+					break;
 				}
-			}
+				return true;
+			});
 			append(entry);
 			return true;
 		},
@@ -312,7 +315,7 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 			syncToSession();
 			const entries = deps.readEntries?.() ?? [];
 			const quote = input.operatorWords !== undefined ? collapse(input.operatorWords) : undefined;
-			if (input.open === true && quote !== undefined) {
+			if (input.open !== undefined && quote !== undefined) {
 				throw new Error(
 					"decision board: open cannot be combined with operator_words; an operator ruling is already confirmed",
 				);
@@ -333,7 +336,9 @@ export function createDecisionBoardStore(deps: DecisionBoardStoreDeps = {}): Dec
 			let superseded: AgentDecisionOutcome["superseded"] = null;
 			let priorWasOpen = false;
 			for (const interview of interviews) {
-				const prior = interview.decisions.find((decision) => decision.key === input.key && decision.status === "active");
+				const prior = interview.decisions.find(
+					(decision) => decision.key.replaceAll("_", "-") === input.key && decision.status === "active",
+				);
 				if (prior === undefined) continue;
 				if (quote === undefined && (interview.origin !== "agent" || prior.source !== "agent")) {
 					throw new Error(

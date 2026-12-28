@@ -138,7 +138,7 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 				return { kind: "error", message: "decide: open must be a boolean" };
 			}
 			const open = args.open === true;
-			if (open && operatorWords !== undefined) {
+			if (args.open !== undefined && operatorWords !== undefined) {
 				return {
 					kind: "error",
 					message: "decide: open cannot be combined with operator_words; an operator ruling is already confirmed",

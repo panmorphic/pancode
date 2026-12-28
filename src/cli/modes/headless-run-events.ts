@@ -21,7 +21,12 @@ import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
+import {
+	settledTaskLimits,
+	settledVerifyCall,
+	taskLimitOps,
+	verifyCallStart,
+} from "../../domains/dispatch/run-findings.js";
 import { resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
 import type { SafetyBlockedAttempt, ToolCallStat } from "../../domains/dispatch/types.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
@@ -297,24 +302,6 @@ export function recordRunEffect(recorder: RunEffectsRecorder, event: ChatLoopEve
 	recordToolExecutionEffects(recorder, event);
 }
 
-/** The typed reasons for every `limit` op in a succeeded `tasks` call, from result details or call args. */
-function recordedLimitationReasons(result: unknown, fallback?: ReadonlyArray<unknown>): unknown[] {
-	const details = (result as { details?: { limitations?: unknown } } | null | undefined)?.details;
-	if (Array.isArray(details?.limitations)) {
-		return details.limitations.map((item) => (isRecord(item) ? item.reason : undefined));
-	}
-	return fallback ? [...fallback] : [];
-}
-
-function limitReasonsFromTasksArgs(args: Record<string, unknown> | undefined): unknown[] | undefined {
-	if (!Array.isArray(args?.ops)) return undefined;
-	const reasons: unknown[] = [];
-	for (const op of args.ops) {
-		if (isRecord(op) && op.op === "limit") reasons.push(op.reason);
-	}
-	return reasons.length > 0 ? reasons : undefined;
-}
-
 /**
  * A provider wait as its stderr line, or null for one too short to tell. Every output format gets it: `json` writes
  * nothing to stdout until the run ends, so an hour's wait there read as a hang. A stall is told however short the wait
@@ -337,12 +324,11 @@ export function recordToolEnd(
 ): void {
 	if (event.type === "tool_execution_start") {
 		const call = effectiveToolCall(event.toolName, event.args);
-		const limitReasons = call.toolName === ToolNames.Tasks ? limitReasonsFromTasksArgs(call.args) : undefined;
 		stats.pendingCalls.set(event.toolCallId, {
 			tool: call.toolName,
 			reads: callRepeatsAsRead(event.toolName, event.args, () => undefined),
 			mayChange: isMutatingToolCall(event.toolName, event.args, declaredReadOnly),
-			...(limitReasons !== undefined ? { limitReasons } : {}),
+			...(call.toolName === ToolNames.Tasks ? { limits: taskLimitOps(call.args) } : {}),
 		});
 		if (call.toolName === ToolNames.Verify) stats.pendingVerifyCalls.set(event.toolCallId, verifyCallStart(call.args));
 		return;
@@ -397,9 +383,9 @@ export function recordToolEnd(
 		else if (withheld) stat.withheld = (stat.withheld ?? 0) + 1;
 		else stat.ok += 1;
 		stats.toolStats.set(tool, stat);
-		if (tool === ToolNames.Tasks && stat.ok > okBefore) {
-			for (const reason of recordedLimitationReasons(event.result, pending?.limitReasons)) {
-				if (reason !== "no-runner") stats.incompleteLimitations += 1;
+		if (tool === ToolNames.Tasks && stat.ok > okBefore && (event as { unresolved?: unknown }).unresolved !== true) {
+			for (const limit of settledTaskLimits(pending?.limits ?? [], event.result)) {
+				if (limit.reason !== "no-runner") stats.incompleteLimitations += 1;
 			}
 		}
 	}

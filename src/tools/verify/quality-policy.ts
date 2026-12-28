@@ -326,25 +326,39 @@ export function assessQualityPolicy(
 		} else if (row.role === "tool_result") {
 			const call = calls.get(payload.toolCallId);
 			if (!call) continue;
+			calls.delete(payload.toolCallId);
 			const result = asRecord(payload.result);
+			const detail = asRecord(result?.details);
+			const admission = asRecord(detail?.chainAdmission);
+			const failed =
+				payload.isError === true ||
+				payload.error === true ||
+				payload.outcome === "blocked" ||
+				payload.outcome === "error" ||
+				payload.unresolved === true ||
+				detail?.unresolved === true ||
+				detail?.notExecuted !== undefined ||
+				result?.kind === "error" ||
+				detail?.kind === "error" ||
+				(admission !== null &&
+					(admission.outcome !== "ok" || admission.decision !== "allowed" || admission.unresolved === true));
 			if (call.name === ToolNames.Verify && typeof call.args.check === "string") {
 				latest.set(call.args.check.trim(), {
 					...result,
-					isError: payload.isError === true || payload.error === true,
+					isError: failed,
 					args: call.args,
 				});
 			} else if (
 				call.name === ToolNames.Tasks &&
-				(result?.kind === "ok" || asRecord(result?.details)?.kind === "ok") &&
-				payload.isError !== true &&
-				payload.error !== true
+				(result?.kind === "ok" || detail?.kind === "ok") &&
+				!failed &&
+				Array.isArray(call.args.ops) &&
+				call.args.ops.some((op) => asRecord(op)?.op === "limit")
 			) {
-				const detailLimitations = asRecord(result?.details)?.limitations;
+				const detailLimitations = detail?.limitations;
 				const limitItems = Array.isArray(detailLimitations)
 					? detailLimitations
-					: Array.isArray(call.args.ops)
-						? call.args.ops.filter((op) => asRecord(op)?.op === "limit")
-						: [];
+					: call.args.ops.filter((op) => asRecord(op)?.op === "limit");
 				for (const item of limitItems) {
 					const paths = asRecord(item)?.paths;
 					if (Array.isArray(paths)) {

@@ -273,7 +273,7 @@ export async function gradeAttemptResult(
 	// came before the deadline, so the run is graded on it like any other; one stopped without it stays timed_out.
 	const reportedInTime = outcome === "succeeded" && trustedOutcomeCodes.delete("worker_run_timeout");
 	const resolvedOutcomeCode = resolveTrustedOutcomeCodes(trustedOutcomeCodes);
-	// Carry out admitted `limitation(reason: "remove")` requests on the host
+	// Carry out admitted `limit` ops with reason "remove" on the host
 	// before measuring mutated paths, running host checks, or committing the
 	// task worktree. Doing this here keeps exact-file sandboxes tight while
 	// letting deletion-only runs settle as real changes.
@@ -489,6 +489,12 @@ export async function gradeAttemptResult(
 	);
 	// The typed reason beside each entry, so grading never parses the text above.
 	const recordedLimitationReasons = openLimitationCalls.map((item) => item.reason);
+	// Workers can only record limits with tasks. A missing call transcript must
+	// not silently turn a recorded limitation into an unrestricted success.
+	if (!hostRemovals && recordedLimitations.length === 0 && (toolStats.get(ToolNames.Tasks)?.ok ?? 0) > 0) {
+		recordedLimitations.push("a limitation was recorded");
+		recordedLimitationReasons.push("unknown");
+	}
 	const report = builderReportFinish(appliedResultContract, finalText);
 	const rawCompletion = report?.completion ?? null;
 	const completion =
@@ -533,7 +539,7 @@ export async function gradeAttemptResult(
 			...(attempt.escalationDeniedBy !== undefined ? { deniedBy: attempt.escalationDeniedBy } : {}),
 			timedOut: escalationCounts.timedOut,
 		},
-		recordedLimitations: recordedLimitations.length > 0 ? recordedLimitations : [],
+		recordedLimitations,
 		recordedLimitationReasons,
 		writeRootRequest,
 		completion,

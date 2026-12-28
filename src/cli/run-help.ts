@@ -248,7 +248,7 @@ command can recover a block of the same action class. Native observation does
 not certify that a blocked execution or write requirement was fulfilled.
 Bookkeeping and reports cannot recover blocks. An unresolved blocked run that changed nothing exits 1 with outcome
 "failed" and outcomeDetail "noop".
-A successful limitation call also fails, with outcomeDetail "limitation".
+A successful tasks limit op other than "no-runner" also fails the run, with outcomeDetail "limitation".
 --fail-on-noop additionally fails runs whose tools all failed without a block.
 With --turn-mode answer or proposal the task asked for no change, so it never fails as a no-op, --fail-on-noop
 included: blocked or failed calls leave it at exit 0 with its answer, and stderr names any blocked calls in one line.

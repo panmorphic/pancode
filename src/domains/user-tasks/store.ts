@@ -57,46 +57,8 @@ export interface UserTasksStore {
 	drop(id: string): UserTask;
 	recordPicked(id: string, sessionId: string, boardTaskId: string): UserTask;
 	/**
-	 * Pick an open or handed task for this session. On the freshly loaded file,
-	 * under one lock, it refuses a missing task, any other status, or a task
-	 * handed to another session before `pickBoard` (the board mutation) runs, and
-	 * saves the pickup only when `pickBoard` returns the new board row id. A
-	 * `null` from `pickBoard` leaves the inbox unchanged and returns `null`.
-	 */
-	recordPicked(id: string, sessionId: string, pickBoard: (task: UserTask) => string | null): UserTask | null;
-	/**
-	 * Record this session's block of a linked board row. On the freshly loaded
-	 * file, under the same lock, it refuses a done or dropped task or one owned
-	 * by another session before `blockBoard` runs, and saves the task as blocked
-	 * with its reason only when `blockBoard` succeeds.
-	 */
-	recordBlocked(
-		id: string,
-		sessionId: string,
-		boardTaskId: string,
-		reason: string,
-		blockBoard?: () => boolean,
-	): UserTask;
-	/**
-	 * Record this session's completion of a linked board row. On the freshly
-	 * loaded file, under the same lock, it refuses a dropped task or one owned by
-	 * another session before `close` runs, and saves the task as done with the
-	 * row's done note as its evidence only when `close` (the board mutation)
-	 * succeeds. A task the operator already marked done runs `close` and is
-	 * returned unchanged with `alreadyDone`.
-	 */
-	recordDone(
-		id: string,
-		sessionId: string,
-		boardTaskId: string,
-		evidence: string,
-		close?: () => boolean,
-	): UserTaskCompletion;
-	reconcile(links: ReadonlyArray<UserTaskBoardLink>, sessionId: string): ReadonlyArray<UserTask>;
-	/**
 	 * Stage reconciliation and all batch transitions against one fresh locked
 	 * inbox in memory before committing the board or saving `.pancode/user-tasks.json`.
-	 * Any refusal (from `prepare`, any transition, or `commitBoard`) writes nothing.
 	 */
 	runBatch<R>(
 		links: ReadonlyArray<UserTaskBoardLink>,
@@ -121,19 +83,8 @@ export interface UserTaskBatchPlan {
 export type UserTaskBatchResult<R> =
 	| { ok: true; tasks: ReadonlyArray<UserTask>; alreadyDoneIds: ReadonlyArray<string> }
 	| { ok: false; refused: R }
-	| {
-			ok: false;
-			failedTransitionIndex?: number;
-			boardCommitted?: boolean;
-			message?: string;
-			error?: unknown;
-	  };
-
-/** What `recordDone` left: the task, and whether the operator had already marked it done. */
-export interface UserTaskCompletion {
-	task: UserTask;
-	alreadyDone: boolean;
-}
+	| { ok: false; failedTransitionIndex: number; error: UserTasksStoreError }
+	| { ok: false; message: string };
 
 export interface UserTaskBoardLink {
 	userTaskId: string;
@@ -377,74 +328,6 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		return index;
 	};
 
-	function recordDoneUnlocked(
-		id: string,
-		sessionId: string,
-		boardTaskId: string,
-		evidence: string,
-		close: (() => boolean) | undefined,
-	): UserTaskCompletion {
-		const file = load();
-		const index = find(file, id);
-		const current = file.tasks[index] as UserTask;
-		if (current.status === "dropped") {
-			throw new UserTasksStoreError("invalid_state", `operator task ${id} is dropped; it cannot move to done`, {
-				task: current,
-			});
-		}
-		// The same owner guard as a pickup: a stale session never completes work re-handed elsewhere.
-		refuseAddressedElsewhere(current, sessionId, { task: current });
-		if (current.status === "done") {
-			close?.();
-			return { task: copyTask(current), alreadyDone: true };
-		}
-		if (close && !close()) return { task: copyTask(current), alreadyDone: false };
-		const updated: UserTask = {
-			...current,
-			status: "done",
-			updatedAt: now(),
-			handedSessionId: sessionId,
-			boardTaskId,
-			...(evidence.length > 0 ? { evidence } : {}),
-		};
-		delete updated.blockedReason;
-		file.tasks[index] = updated;
-		save(file);
-		return { task: copyTask(updated), alreadyDone: false };
-	}
-
-	function recordBlockedUnlocked(
-		id: string,
-		sessionId: string,
-		boardTaskId: string,
-		normalizedReason: string,
-		blockBoard: (() => boolean) | undefined,
-	): UserTask {
-		const file = load();
-		const index = find(file, id);
-		const current = file.tasks[index] as UserTask;
-		if (current.status === "done" || current.status === "dropped") {
-			throw new UserTasksStoreError(
-				"invalid_state",
-				`operator task ${id} is ${current.status}; it cannot move to blocked`,
-				{ task: current },
-			);
-		}
-		refuseAddressedElsewhere(current, sessionId, { task: current });
-		if (blockBoard && !blockBoard()) return copyTask(current);
-		const updated: UserTask = {
-			...current,
-			status: "blocked",
-			blockedReason: normalizedReason,
-			updatedAt: now(),
-			handedSessionId: sessionId,
-			boardTaskId,
-		};
-		file.tasks[index] = updated;
-		save(file);
-		return copyTask(updated);
-	}
-
 	function unblockUnlocked(id: string): UserTask {
 		const file = load();
 		const index = find(file, id);
@@ -466,49 +349,6 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		file.tasks[index] = updated;
 		save(file);
 		return copyTask(updated);
-	}
-
-	function recordPickedUnlocked(
-		id: string,
-		sessionId: string,
-		pickBoard: (task: UserTask) => string | null,
-	): UserTask | null {
-		const file = load();
-		const index = find(file, id);
-		const current = file.tasks[index] as UserTask;
-		if (current.status !== "open" && current.status !== "handed") {
-			throw new UserTasksStoreError("invalid_state", `operator task ${id} is ${current.status}; it cannot be picked`, {
-				task: current,
-			});
-		}
-		// Checked on the freshly loaded file before the board moves, so a re-hand
-		// that lands after the caller's reconcile never leaves an orphan board row.
-		refuseAddressedElsewhere(current, sessionId, { task: current });
-		const boardTaskId = pickBoard(copyTask(current));
-		if (boardTaskId === null) return null;
-		const updated: UserTask = {
-			...current,
-			status: "picked",
-			updatedAt: now(),
-			handedSessionId: sessionId,
-			boardTaskId,
-		};
-		file.tasks[index] = updated;
-		save(file);
-		return copyTask(updated);
-	}
-
-	function recordPicked(id: string, sessionId: string, boardTaskId: string): UserTask;
-	function recordPicked(id: string, sessionId: string, pickBoard: (task: UserTask) => string | null): UserTask | null;
-	function recordPicked(
-		id: string,
-		sessionId: string,
-		board: string | ((task: UserTask) => string | null),
-	): UserTask | null {
-		if (typeof board === "string") {
-			return mutate(id, PICKABLE_STATUSES, "picked", { handedSessionId: sessionId, boardTaskId: board }, sessionId);
-		}
-		return locked(() => recordPickedUnlocked(id, sessionId, board), notFound(id));
 	}
 
 	function addUnlocked(
@@ -670,41 +510,8 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 		drop(id: string): UserTask {
 			return mutate(id, OPEN_STATUSES, "dropped");
 		},
-		recordPicked,
-		recordBlocked(
-			id: string,
-			sessionId: string,
-			boardTaskId: string,
-			reason: string,
-			blockBoard?: () => boolean,
-		): UserTask {
-			const normalized = reason.trim();
-			if (normalized.length === 0) throw new UserTasksStoreError("validation", "blocked reason cannot be empty");
-			return locked(() => recordBlockedUnlocked(id, sessionId, boardTaskId, normalized, blockBoard), notFound(id));
-		},
-		recordDone(
-			id: string,
-			sessionId: string,
-			boardTaskId: string,
-			evidence: string,
-			close?: () => boolean,
-		): UserTaskCompletion {
-			return locked(() => recordDoneUnlocked(id, sessionId, boardTaskId, evidence.trim(), close), notFound(id));
-		},
-		reconcile(links: ReadonlyArray<UserTaskBoardLink>, sessionId: string): ReadonlyArray<UserTask> {
-			// A no-op reconcile is a read: it takes no lock, so a readable inbox in a
-			// read-only `.pancode/` still lists. A real repair reloads and rechecks under the lock.
-			if (!exists(path)) return [];
-			const file = load();
-			if (!applyReconcile(file, links, sessionId)) return file.tasks.map(copyTask);
-			return locked(
-				() => {
-					const fresh = load();
-					if (applyReconcile(fresh, links, sessionId)) save(fresh);
-					return fresh.tasks.map(copyTask);
-				},
-				() => [],
-			);
+		recordPicked(id, sessionId, boardTaskId) {
+			return mutate(id, PICKABLE_STATUSES, "picked", { handedSessionId: sessionId, boardTaskId }, sessionId);
 		},
 		runBatch<R>(
 			links: ReadonlyArray<UserTaskBoardLink>,
@@ -714,43 +521,43 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 				reconciled: ReadonlyArray<UserTask>,
 			) => { ok: true; plan: UserTaskBatchPlan | null } | { ok: false; refused: R },
 		): UserTaskBatchResult<R> {
-			const executeOnFile = (file: UserTasksFile, allowSave: boolean): UserTaskBatchResult<R> => {
+			const executeOnFile = (file: UserTasksFile, original?: string): UserTaskBatchResult<R> => {
 				const reconciledChanged = sessionId !== null ? applyReconcile(file, links, sessionId) : false;
-				const preBatchStatuses = new Map(file.tasks.map((task) => [task.id, task.status] as const));
 				const prepared = prepare(file.tasks.map(copyTask));
 				if (!prepared.ok) return { ok: false, refused: prepared.refused };
 				const plan = prepared.plan;
-				if (plan === null) {
-					if (allowSave && reconciledChanged) save(file);
-					return { ok: true, tasks: file.tasks.map(copyTask), alreadyDoneIds: [] };
-				}
-				const staged = applyBatchTransitions(file, plan.transitions, sessionId, preBatchStatuses, now);
+				const staged = applyBatchTransitions(file, plan?.transitions ?? [], sessionId, now);
 				if (!staged.ok) return staged;
-				const committed = plan.commitBoard();
-				if (!committed.ok) return { ok: false, message: committed.message };
-				if (allowSave && (reconciledChanged || staged.changed)) {
+				// The ledger is append-only. Save the replaceable file first and restore its exact
+				// bytes under the same lock if the ledger refuses the append.
+				const changed = reconciledChanged || staged.changed;
+				if (changed) save(file);
+				if (plan) {
+					let committed = false;
 					try {
-						save(file);
-					} catch (error) {
-						return { ok: false, boardCommitted: true, error };
+						const result = plan.commitBoard();
+						if (!result.ok) return result;
+						committed = true;
+					} finally {
+						if (!committed && changed && original !== undefined) write(path, original);
 					}
 				}
 				return { ok: true, tasks: file.tasks.map(copyTask), alreadyDoneIds: staged.alreadyDoneIds };
 			};
 
-			const empty = (): UserTasksFile => ({ version: USER_TASKS_FILE_VERSION, nextId: 1, tasks: [] });
+			const empty = () => executeOnFile({ version: USER_TASKS_FILE_VERSION, nextId: 1, tasks: [] });
 			// Without an inbox file on disk, never take a lock or create `.pancode/`.
-			if (!exists(path)) return executeOnFile(empty(), false);
+			if (!exists(path)) return empty();
 			// A read-only call whose reconcile is a no-op skips the lock so a read-only `.pancode/` still lists.
 			if (!options.mayMutate) {
 				const peek = load();
 				const needsRepair = sessionId !== null && applyReconcile(peek, links, sessionId);
-				if (!needsRepair) return executeOnFile(load(), false);
+				if (!needsRepair) return executeOnFile(peek);
 			}
-			return locked(
-				() => executeOnFile(load(), true),
-				() => executeOnFile(empty(), false),
-			);
+			return locked(() => {
+				const original = read(path);
+				return executeOnFile(parseFile(original, path), original);
+			}, empty);
 		},
 	};
 }
@@ -759,13 +566,13 @@ function applyBatchTransitions(
 	file: UserTasksFile,
 	transitions: ReadonlyArray<UserTaskBatchTransition>,
 	sessionId: string | null,
-	preBatchStatuses: ReadonlyMap<string, UserTaskStatus>,
 	now: () => string,
 ):
 	| { ok: true; changed: boolean; alreadyDoneIds: string[] }
 	| { ok: false; failedTransitionIndex: number; error: UserTasksStoreError } {
 	let changed = false;
-	const alreadyDoneIds: string[] = [];
+	const alreadyDoneIds = new Set<string>();
+	const completed = new Set<string>();
 	for (let index = 0; index < transitions.length; index += 1) {
 		const step = transitions[index] as UserTaskBatchTransition;
 		const taskIndex = file.tasks.findIndex((candidate) => candidate.id === step.id);
@@ -777,6 +584,15 @@ function applyBatchTransitions(
 			};
 		}
 		const current = file.tasks[taskIndex] as UserTask;
+		if (sessionId !== null && addressedElsewhere(current, sessionId)) {
+			return {
+				ok: false,
+				failedTransitionIndex: index,
+				error: new UserTasksStoreError("invalid_state", `operator task ${step.id} belongs to another session`, {
+					task: current,
+				}),
+			};
+		}
 		if (step.kind === "pick") {
 			if (!sessionId) {
 				return {
@@ -792,17 +608,6 @@ function applyBatchTransitions(
 					error: new UserTasksStoreError(
 						"invalid_state",
 						`operator task ${step.id} is ${current.status}; it cannot be picked`,
-						{ task: current },
-					),
-				};
-			}
-			if (addressedElsewhere(current, sessionId)) {
-				return {
-					ok: false,
-					failedTransitionIndex: index,
-					error: new UserTasksStoreError(
-						"invalid_state",
-						`operator task ${step.id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
 						{ task: current },
 					),
 				};
@@ -825,34 +630,20 @@ function applyBatchTransitions(
 					}),
 				};
 			}
-			if (sessionId !== null && addressedElsewhere(current, sessionId)) {
+			if (current.status === "done" && !completed.has(step.id)) {
+				alreadyDoneIds.add(step.id);
+				continue;
+			}
+			if (!sessionId) {
 				return {
 					ok: false,
 					failedTransitionIndex: index,
-					error: new UserTasksStoreError(
-						"invalid_state",
-						`operator task ${step.id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
-						{ task: current },
-					),
+					error: new UserTasksStoreError("invalid_state", "durable completion requires an active session", {
+						task: current,
+					}),
 				};
 			}
-			if (!sessionId) {
-				if (current.status !== "done") {
-					return {
-						ok: false,
-						failedTransitionIndex: index,
-						error: new UserTasksStoreError("invalid_state", "durable completion requires an active session", {
-							task: current,
-						}),
-					};
-				}
-				if (!alreadyDoneIds.includes(step.id)) alreadyDoneIds.push(step.id);
-				continue;
-			}
-			if (current.status === "done" && preBatchStatuses.get(step.id) === "done") {
-				if (!alreadyDoneIds.includes(step.id)) alreadyDoneIds.push(step.id);
-				continue;
-			}
+			completed.add(step.id);
 			const evidence = step.evidence.trim();
 			const updated: UserTask = {
 				...current,
@@ -878,17 +669,6 @@ function applyBatchTransitions(
 					),
 				};
 			}
-			if (sessionId !== null && addressedElsewhere(current, sessionId)) {
-				return {
-					ok: false,
-					failedTransitionIndex: index,
-					error: new UserTasksStoreError(
-						"invalid_state",
-						`operator task ${step.id} is ${current.status} for session ${current.handedSessionId}, not ${sessionId}`,
-						{ task: current },
-					),
-				};
-			}
 			if (normalizedReason.length === 0 || !sessionId) continue;
 			file.tasks[taskIndex] = {
 				...current,
@@ -901,7 +681,7 @@ function applyBatchTransitions(
 			changed = true;
 		}
 	}
-	return { ok: true, changed, alreadyDoneIds };
+	return { ok: true, changed, alreadyDoneIds: [...alreadyDoneIds] };
 }
 
 /** A handed, picked, or blocked task addressed to a session other than `sessionId`. */

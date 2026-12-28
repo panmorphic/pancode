@@ -30,6 +30,7 @@ export interface TaskBoardTask {
 	status: TaskLedgerStatus;
 	origin?: "agent" | "user";
 	userTaskId?: string;
+	checkAfter?: string;
 	/** Operator requirements are declarations, not projected verifier execution results. */
 	requiredValidationEvidence?: TaskLedgerValidationEvidence[];
 	/** Block or drop reason; empty for pending/active/completed tasks. */
@@ -171,8 +172,6 @@ export type PreparedBoardLinkedStep =
 	  };
 
 export interface PreparedTaskBoardBatch {
-	readonly before: TaskBoardSnapshot | null;
-	readonly board: TaskBoardSnapshot;
 	readonly notes: ReadonlyArray<string>;
 	/** Next pending row started automatically by `done` when no explicit `start` ran in the same batch. */
 	readonly autoStartedId: string | null;
@@ -330,6 +329,7 @@ function toTaskLedgerEntryFields(board: TaskBoardSnapshot, parentTurnId: string 
 		};
 		if (task.origin) goal.origin = task.origin;
 		if (task.userTaskId) goal.userTaskId = task.userTaskId;
+		if (task.checkAfter) goal.checkAfter = task.checkAfter;
 		if (task.runs?.length) goal.runs = task.runs;
 		if (task.status === "completed" && task.evidence) {
 			goal.description = `${TASK_BOARD_COMPLETION_CLAIM_PREFIX}${task.evidence}`;
@@ -443,6 +443,7 @@ function toEntryView(entry: {
 				origin: goal.origin ?? "agent",
 			};
 			if (goal.userTaskId) task.userTaskId = goal.userTaskId;
+			if (goal.checkAfter) task.checkAfter = goal.checkAfter;
 			// A run still in flight in an old entry ended with the process that dispatched it, unseen.
 			if (goal.runs?.length) task.runs = goal.runs.map((run) => (run.outcome ? run : { ...run, outcome: "unknown" }));
 			const required = entry.requiredValidationEvidence.filter(
@@ -653,6 +654,7 @@ function resetObservedChecks(task: TaskBoardTask): TaskBoardTask {
  * row. Rows stay apart from the note, so the ledger keeps claim and check separate.
  */
 function withObservedChecks(task: TaskBoardTask, observed: ReadonlyArray<ObservedCheck>): TaskBoardTask {
+	if (task.status !== "active" && observed.length === 0) return task;
 	const declared = task.requiredValidationEvidence ?? [];
 	const prefix = `${task.id}.observed.`;
 	const answered = new Set<ObservedCheck>();
@@ -690,8 +692,9 @@ function applyStatusMutation(
 ): TaskBoardTask {
 	switch (mutation.op) {
 		case "start": {
-			if (task.status === "active") return { ...task, status: "active" };
+			if (task.status === "active") return task;
 			const restarted: TaskBoardTask = { ...resetObservedChecks(task), status: "active" };
+			delete restarted.checkAfter;
 			delete restarted.evidence;
 			delete restarted.reason;
 			return restarted;
@@ -758,10 +761,12 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		}
 	};
 
-	const checksFor = (current: TaskBoardSnapshot | null, mutation: TaskBoardMutation): ReadonlyArray<ObservedCheck> => {
-		if (!current || !deps.observeChecks || (mutation.op !== "done" && mutation.op !== "block")) return [];
+	const checksFor = (current: TaskBoardSnapshot, row: TaskBoardTask): ReadonlyArray<ObservedCheck> => {
+		if (!deps.observeChecks) return [];
 		try {
-			return deps.observeChecks(current.boardId, mutation.id);
+			const checks = deps.observeChecks(current.boardId, row.id);
+			const floor = row.checkAfter;
+			return floor ? checks.filter((check) => check.observedAt > floor) : checks;
 		} catch {
 			// A failed fold costs the observation, and the task then reads as a claim only.
 			return [];
@@ -811,11 +816,8 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		if (mutations.length === 0) return { ok: true, prepared: null };
 		const preCallBoard = board;
 		let working: TaskBoardSnapshot | null = board;
-		let boardReplaced = false;
-		const createdInCall = new Set<string>();
 		const startedInCall = new Set<string>();
-		let statusChangedInCall = false;
-		let hasStartOp = false;
+		const explicitStarts = new Set<string>();
 		let lastDoneId: string | null = null;
 		const allNotes: string[] = [];
 		const linkedSteps: PreparedBoardLinkedStep[] = [];
@@ -826,56 +828,35 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			let mutation = mutations[index] as TaskBoardMutation;
 			if (options.by === "operator" && mutation.op === "add") mutation = { ...mutation, origin: "user" };
 			if (mutationRequiresAcknowledgement(working, mutation)) requiresAck = true;
-			let observed: ReadonlyArray<ObservedCheck> = [];
-			if (mutation.op === "done" || mutation.op === "block") {
-				if (boardReplaced || createdInCall.has(mutation.id) || startedInCall.has(mutation.id)) {
-					observed = [];
-				} else if (preCallBoard !== null) {
-					const preRow = preCallBoard.tasks.find((task) => task.id === mutation.id);
-					observed = preRow?.status === "active" || !statusChangedInCall ? checksFor(preCallBoard, mutation) : [];
-				}
-			}
 			const stepBefore = working;
 			const targetAtStep =
 				mutation.op === "done" || mutation.op === "block"
 					? stepBefore?.tasks.find((task) => task.id === mutation.id)
 					: undefined;
+			// Unchanged rows retain their identity through add, pick and plan. A new row
+			// reusing an old tN or a row restarted in this call has no earlier checks.
+			const observed =
+				targetAtStep?.status === "active" && preCallBoard?.tasks.includes(targetAtStep)
+					? checksFor(preCallBoard, targetAtStep)
+					: [];
 			const result = applyMutation(working, mutation, observed);
 			if ("error" in result) return { ok: false, failedIndex: index, message: result.error };
 			if (options.by === "operator" || (mutation.op === "add" && mutation.origin === "user")) {
 				operatorDescriptions.push({ mutation, before: stepBefore });
 			}
 			if (mutation.op === "plan") {
-				boardReplaced = true;
-				createdInCall.clear();
 				startedInCall.clear();
-				statusChangedInCall = true;
 				lastDoneId = null;
-				hasStartOp = false;
-			} else if (mutation.op === "add" || mutation.op === "pick") {
-				const prevIds = new Set(working?.tasks.map((task) => task.id) ?? []);
-				for (const task of result.board.tasks) if (!prevIds.has(task.id)) createdInCall.add(task.id);
-				if (mutation.op === "pick") {
-					const pickedRow = result.board.tasks.find(
-						(task) => !prevIds.has(task.id) && task.userTaskId === mutation.userTaskId,
-					);
-					if (pickedRow !== undefined) {
-						linkedSteps.push({
-							mutationIndex: index,
-							kind: "pick",
-							userTaskId: mutation.userTaskId,
-							rowId: pickedRow.id,
-						});
-					}
-				}
-				statusChangedInCall = true;
+				explicitStarts.clear();
+			} else if (mutation.op === "pick") {
+				const pickedRow = result.board.tasks.at(-1);
+				if (pickedRow?.userTaskId !== mutation.userTaskId)
+					return { ok: false, failedIndex: index, message: "pickup did not produce a linked row" };
+				linkedSteps.push({ mutationIndex: index, kind: "pick", userTaskId: mutation.userTaskId, rowId: pickedRow.id });
 			} else if (mutation.op === "start") {
 				const prevRow = working?.tasks.find((task) => task.id === mutation.id);
-				if (prevRow?.status !== "active") {
-					startedInCall.add(mutation.id);
-					statusChangedInCall = true;
-				}
-				hasStartOp = true;
+				if (prevRow?.status !== "active") startedInCall.add(mutation.id);
+				explicitStarts.add(mutation.id);
 			} else if (mutation.op === "done") {
 				if (targetAtStep?.userTaskId) {
 					linkedSteps.push({
@@ -887,25 +868,33 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 					});
 				}
 				lastDoneId = mutation.id;
-				statusChangedInCall = true;
-			} else {
-				if (mutation.op === "block" && targetAtStep?.userTaskId) {
-					linkedSteps.push({
-						mutationIndex: index,
-						kind: "block",
-						userTaskId: targetAtStep.userTaskId,
-						rowId: targetAtStep.id,
-						reason: mutation.reason,
-					});
-				}
-				statusChangedInCall = true;
+			} else if (mutation.op === "block" && targetAtStep?.userTaskId) {
+				linkedSteps.push({
+					mutationIndex: index,
+					kind: "block",
+					userTaskId: targetAtStep.userTaskId,
+					rowId: targetAtStep.id,
+					reason: mutation.reason,
+				});
 			}
 			working = result.board;
 			allNotes.push(...result.notes);
 		}
 
+		if (working === null) return { ok: true, prepared: null };
+		// A close followed by a restart can leave two consecutive snapshots active.
+		// The host's ordinary status-based window cannot see that intervening close.
+		if (preCallBoard && working.boardId === preCallBoard.boardId && startedInCall.size > 0) {
+			for (const row of working.tasks) {
+				if (row.status !== "active" || !startedInCall.has(row.id)) continue;
+				if (!preCallBoard.tasks.some((prior) => prior.id === row.id && prior.status === "active")) continue;
+				const last = deps.readEntries?.().at(-1);
+				if (isSessionEntry(last)) row.checkAfter = last.timestamp;
+			}
+		}
 		let autoStartedId: string | null = null;
-		if (options.autoStartAfterDone !== false && lastDoneId !== null && !hasStartOp && working !== null) {
+		const startedAnother = working.tasks.some((task) => task.status === "active" && explicitStarts.has(task.id));
+		if (options.autoStartAfterDone !== false && lastDoneId !== null && !startedAnother) {
 			const doneIndex = working.tasks.findIndex((task) => task.id === lastDoneId);
 			const nextPending =
 				(doneIndex >= 0 ? working.tasks.slice(doneIndex + 1).find((task) => task.status === "pending") : undefined) ??
@@ -920,13 +909,10 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			}
 		}
 
-		if (working === null) return { ok: true, prepared: null };
 		const nextBoard = working.boardId ? working : { ...working, boardId: deps.createBoardId?.() ?? randomUUID() };
 		return {
 			ok: true,
 			prepared: {
-				before: preCallBoard,
-				board: nextBoard,
 				notes: allNotes,
 				autoStartedId,
 				linkedSteps,
@@ -977,9 +963,8 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			const tasks = board.tasks.map((task) =>
 				task === row ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
 			);
-			const next = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
-			if (deps.appendEntry && persist(next) !== null) return;
-			board = next;
+			board = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
+			persist(board);
 		},
 		detachRun(runId: string, outcome = "ended"): void {
 			syncToSession();
@@ -989,9 +974,8 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 					? { ...task, runs: task.runs.map((run) => (run.id === runId ? { ...run, outcome } : run)) }
 					: task,
 			);
-			const next = { ...board, tasks, activeRunIds: board.activeRunIds.filter((id) => id !== runId) };
-			if (deps.appendEntry && persist(next) !== null) return;
-			board = next;
+			board = { ...board, tasks, activeRunIds: board.activeRunIds.filter((id) => id !== runId) };
+			persist(board);
 		},
 		takeOperatorEdits(): string[] {
 			syncToSession();

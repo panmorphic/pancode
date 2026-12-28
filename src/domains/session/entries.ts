@@ -592,6 +592,8 @@ export interface TaskLedgerGoal {
 	description?: string;
 	origin?: "agent" | "user";
 	userTaskId?: string;
+	/** Check boundary when an active task closed and restarted within a single snapshot. */
+	checkAfter?: string;
 	/** Dispatch runs started while this task was the active one; `outcome` is absent while a run is in flight. */
 	runs?: ReadonlyArray<{ id: string; agent: string; outcome?: string }>;
 }
@@ -961,6 +963,7 @@ function isTaskLedgerGoal(value: unknown): value is TaskLedgerGoal {
 	if (!isRecord(value)) return false;
 	if (!isString(value.id) || !isString(value.title)) return false;
 	if (!isOneOf(value.status, TASK_LEDGER_STATUSES)) return false;
+	if (!isOptionalString(value.checkAfter)) return false;
 	if (value.parentGoalId !== undefined && !isNullableString(value.parentGoalId)) return false;
 	if (value.origin !== undefined && value.origin !== "agent" && value.origin !== "user") return false;
 	if (

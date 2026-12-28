@@ -6,7 +6,6 @@ import { ToolNames } from "../core/tool-names.js";
 import { errorText, isRecord } from "../core/type-guards.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import {
-	type PreparedTaskBoardBatch,
 	type TaskBoardMutation,
 	type TaskBoardSnapshot,
 	type TaskBoardStore,
@@ -17,6 +16,7 @@ import {
 import type { Evidence, MemberRef, Thread, ThreadRow } from "../domains/session/thread-contract.js";
 import {
 	type UserTask,
+	type UserTaskBatchResult,
 	type UserTaskBatchTransition,
 	type UserTasksStore,
 	UserTasksStoreError,
@@ -239,7 +239,7 @@ function unknownTopKeyError(args: Record<string, unknown>, limitOnly: boolean): 
 
 function unknownOpKeyError(op: TasksOp, entry: Record<string, unknown>): string | null {
 	const allowed = OP_KEYS[op];
-	const unknown = Object.keys(entry).find((key) => key !== OFF_ENUM_REASON && !allowed.has(key));
+	const unknown = Object.keys(entry).find((key) => !(op === "limit" && key === OFF_ENUM_REASON) && !allowed.has(key));
 	if (unknown === undefined) return null;
 	if (unknown === "reason" && op !== "limit") return 'unknown key "reason"; use note';
 	const hint = OP_KEY_HINTS[unknown];
@@ -294,8 +294,6 @@ function mutationFromOp(
 		}
 	}
 }
-
-type BoardApplyResult = ReturnType<TaskBoardStore["apply"]>;
 
 type LinkedBatchStep = {
 	readonly opIndex: number;
@@ -561,20 +559,8 @@ function prepareSingleOp(raw: unknown): unknown {
 }
 
 function prepareTasksArgs(args: Record<string, unknown>): Record<string, unknown> {
-	const prepared: Record<string, unknown> = { ...args };
-	if (typeof prepared.ops === "string" && prepared.ops.trim().startsWith("[")) {
-		try {
-			const parsed = JSON.parse(prepared.ops);
-			if (Array.isArray(parsed)) prepared.ops = parsed;
-		} catch {
-			// leave malformed string for validation to refuse clearly
-		}
-	}
-	if (prepared.scope === "thread") return prepared;
-	if (Array.isArray(prepared.ops)) {
-		prepared.ops = prepared.ops.map(prepareSingleOp);
-	}
-	return prepared;
+	if (args.scope === "thread" || !Array.isArray(args.ops)) return args;
+	return { ...args, ops: args.ops.map(prepareSingleOp) };
 }
 
 function fullTasksParameters() {
@@ -668,25 +654,14 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 		const hasNonLimitOp = rawOps.some((item) => !isRecord(item) || item.op !== "limit");
 		const mayMutateBoard = rawOps.some((item) => isRecord(item) && item.op !== "limit" && item.op !== "list");
 
-		let opNames: TasksOp[] = [];
-		let limitations: LimitationRecord[] = [];
-		let sawBoardOp = false;
+		const opNames: TasksOp[] = [];
+		const limitations: LimitationRecord[] = [];
 		let lastBoardOp: TasksOp | undefined;
-		let preparedBatch: PreparedTaskBoardBatch | null = null;
 		let linkedSteps: LinkedBatchStep[] = [];
-		let committedBoardResult: BoardApplyResult | undefined;
+		const boardNotes: string[] = [];
+		const mutations: Array<{ opIndex: number; mutation: TaskBoardMutation }> = [];
 
 		const prepareAgainstInbox = (reconciledTasks: ReadonlyArray<UserTask>) => {
-			opNames = [];
-			limitations = [];
-			sawBoardOp = false;
-			lastBoardOp = undefined;
-			preparedBatch = null;
-			linkedSteps = [];
-			committedBoardResult = undefined;
-			const mutations: Array<{ opIndex: number; op: TasksOp; mutation: TaskBoardMutation }> = [];
-			const pickedInBatch = new Set<string>();
-
 			for (let index = 0; index < rawOps.length; index += 1) {
 				const rawEntry = rawOps[index];
 				if (!isRecord(rawEntry)) {
@@ -716,7 +691,6 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 					continue;
 				}
 
-				sawBoardOp = true;
 				lastBoardOp = op;
 				if (op === "list") continue;
 
@@ -743,36 +717,12 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 							refused: opFailure(index, "pick", 'pick requires an operator task id (e.g. id="u3")'),
 						};
 					}
-					if (pickedInBatch.has(id)) {
-						return {
-							ok: false as const,
-							refused: opFailure(index, "pick", `operator task ${id} is already picked in this call`),
-						};
-					}
 					const durable = reconciledTasks.find((task) => task.id === id);
 					if (!durable) {
 						return { ok: false as const, refused: opFailure(index, "pick", `operator task ${id} was not found`) };
 					}
-					if (durable.status !== "open" && durable.status !== "handed") {
-						return {
-							ok: false as const,
-							refused: opFailure(index, "pick", `operator task ${id} is ${durable.status}; it cannot be picked`),
-						};
-					}
-					if (durable.handedSessionId !== undefined && durable.handedSessionId !== sessionId) {
-						return {
-							ok: false as const,
-							refused: opFailure(
-								index,
-								"pick",
-								`operator task ${id} is handed to session ${durable.handedSessionId}; only that session picks it`,
-							),
-						};
-					}
-					pickedInBatch.add(id);
 					mutations.push({
 						opIndex: index,
-						op: "pick",
 						mutation: {
 							op: "pick",
 							title: durable.title,
@@ -785,7 +735,7 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 
 				const mutation = mutationFromOp(op, entry);
 				if ("error" in mutation) return { ok: false as const, refused: opFailure(index, op, mutation.error) };
-				mutations.push({ opIndex: index, op, mutation });
+				mutations.push({ opIndex: index, mutation });
 			}
 
 			if (mutations.length === 0) return { ok: true as const, plan: null };
@@ -794,12 +744,13 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 				const culprit = mutations[batch.failedIndex];
 				return {
 					ok: false as const,
-					refused: opFailure(culprit?.opIndex ?? batch.failedIndex, culprit?.op ?? "unknown", batch.message),
+					refused: opFailure(culprit?.opIndex ?? batch.failedIndex, culprit?.mutation.op ?? "unknown", batch.message),
 				};
 			}
 			const prepared = batch.prepared;
-			preparedBatch = prepared;
 			if (prepared === null) return { ok: true as const, plan: null };
+			boardNotes.push(...prepared.notes);
+			if (prepared.autoStartedId) boardNotes.push(`started next pending task ${prepared.autoStartedId}`);
 
 			// Each link was resolved at its own simulation step in prepareBatch, never by looking up reusable tN ids.
 			linkedSteps = prepared.linkedSteps.map((step): LinkedBatchStep => {
@@ -823,18 +774,17 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 				ok: true as const,
 				plan: {
 					transitions: linkedSteps.map((item) => item.transition),
-					commitBoard() {
-						committedBoardResult = prepared.commit();
-						return committedBoardResult.ok
-							? { ok: true as const }
-							: { ok: false as const, message: committedBoardResult.message };
-					},
+					commitBoard: prepared.commit,
 				},
 			};
 		};
 
 		let userTasks: ReadonlyArray<UserTask> = [];
 		let alreadyDoneIds: ReadonlyArray<string> = [];
+		const commitFailure = (why: string) => {
+			const index = mutations.at(-1)?.opIndex ?? 0;
+			return opFailure(index, opNames[index] ?? "unknown", why);
+		};
 
 		if (!limitOnly && hasNonLimitOp && deps.userTasks) {
 			const currentLinks =
@@ -843,27 +793,23 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 					?.tasks.flatMap((task) =>
 						task.userTaskId ? [{ userTaskId: task.userTaskId, boardTaskId: task.id, status: task.status }] : [],
 					) ?? [];
-			let batchOutcome: ReturnType<UserTasksStore["runBatch"]>;
+			let batchOutcome: UserTaskBatchResult<ToolResult>;
 			try {
 				batchOutcome = deps.userTasks.runBatch(currentLinks, sessionId, { mayMutate: mayMutateBoard }, prepareAgainstInbox);
 			} catch (error) {
-				return { kind: "error", message: `tasks: could not update the operator task inbox: ${errorText(error)}` };
+				const index = linkedSteps.at(-1)?.opIndex ?? 0;
+				return {
+					kind: "error",
+					message: `tasks: op ${index + 1} (${opNames[index] ?? "inbox"}): could not update the operator task inbox: ${errorText(error)}`,
+				};
 			}
 			if (!batchOutcome.ok) {
-				if ("refused" in batchOutcome) return batchOutcome.refused as ToolResult;
-				if (batchOutcome.failedTransitionIndex !== undefined) {
-					const step = linkedSteps[batchOutcome.failedTransitionIndex];
-					if (step !== undefined) return formatInboxTransitionError(step, sessionId, batchOutcome.error);
-				}
-				if (batchOutcome.boardCommitted && committedBoardResult?.ok) {
-					return {
-						kind: "error",
-						message: `tasks: board updated durably, but the operator inbox could not be saved: ${errorText(batchOutcome.error)}`,
-						details: batchDetails(opNames, committedBoardResult.board, limitations),
-					};
-				}
-				const why = batchOutcome.message ?? errorText(batchOutcome.error);
-				return { kind: "error", message: `tasks: ${why}; nothing changed` };
+				if ("refused" in batchOutcome) return batchOutcome.refused;
+				if ("message" in batchOutcome) return commitFailure(batchOutcome.message);
+				const step = linkedSteps[batchOutcome.failedTransitionIndex];
+				return step
+					? formatInboxTransitionError(step, sessionId, batchOutcome.error)
+					: commitFailure(batchOutcome.error.message);
 			}
 			userTasks = batchOutcome.tasks;
 			alreadyDoneIds = batchOutcome.alreadyDoneIds;
@@ -872,21 +818,11 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 			if (!prepared.ok) return prepared.refused;
 			if (prepared.plan !== null) {
 				const committed = prepared.plan.commitBoard();
-				if (!committed.ok) return { kind: "error", message: `tasks: ${committed.message}; nothing changed` };
+				if (!committed.ok) return commitFailure(committed.message);
 			}
 		}
 
-		let finalBoard: TaskBoardSnapshot | null = null;
-		let boardNotes: ReadonlyArray<string> = [];
-		if (committedBoardResult !== undefined) {
-			if (!committedBoardResult.ok) {
-				return { kind: "error", message: `tasks: ${committedBoardResult.message}; nothing changed` };
-			}
-			finalBoard = committedBoardResult.board;
-			boardNotes = committedBoardResult.notes;
-		} else if (sawBoardOp) {
-			finalBoard = deps.board.snapshot();
-		}
+		const finalBoard = hasNonLimitOp ? deps.board.snapshot() : null;
 
 		const operatorAlreadyDoneNotes = alreadyDoneIds.map((userTaskId) => {
 			const rowId =
@@ -895,7 +831,6 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 			return `note: the operator already marked ${userTaskId} done; ${rowId} is closed and the operator task is unchanged`;
 		});
 
-		// Render output cleanly for every op family that ran.
 		const outputLines: string[] = [];
 		for (const limitation of limitations) {
 			const pathSuffix = limitation.paths.length > 0 ? ` paths=${limitation.paths.join(",")}` : "";
@@ -903,9 +838,7 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 		}
 		outputLines.push(...operatorAlreadyDoneNotes);
 		for (const note of boardNotes) outputLines.push(`note: ${note}`);
-		const autoStartedId = (preparedBatch as PreparedTaskBoardBatch | null)?.autoStartedId;
-		if (autoStartedId) outputLines.push(`note: started next pending task ${autoStartedId}`);
-		if (sawBoardOp) {
+		if (hasNonLimitOp) {
 			if (finalBoard !== null) {
 				const afterHint = lastBoardOp === "list" || lastBoardOp === "pick" ? undefined : lastBoardOp;
 				outputLines.push(renderTaskBoardText(finalBoard, userTasks, afterHint, sessionId));
@@ -916,8 +849,8 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 				);
 			}
 		}
-		const output = outputLines.join("\n") + (sawBoardOp ? "" : "\n");
-		return { kind: "ok", output, details: batchDetails(opNames, sawBoardOp ? finalBoard : null, limitations) };
+		const output = outputLines.join("\n") + (hasNonLimitOp ? "" : "\n");
+		return { kind: "ok", output, details: batchDetails(opNames, finalBoard, limitations) };
 	};
 
 	const spec: BuiltinToolSurface = {

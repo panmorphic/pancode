@@ -34,6 +34,7 @@ export function collectLimitationEvidence(recent: ReadonlyArray<unknown>): Finis
 		if (resultId === null) continue;
 		const candidates = calls.get(resultId);
 		if (candidates === undefined) continue;
+		calls.delete(resultId);
 		const normalized = normalizedResultLimitations(entry, resultId, candidates[0]?.turnId);
 		for (const candidate of normalized ?? candidates) {
 			const item: FinishContractEvidence = {
@@ -76,11 +77,17 @@ function normalizedResultLimitations(
 	const payload = asRecord(record?.payload);
 	const result = asRecord(payload?.result);
 	const details = asRecord(result?.details);
-	if (!Array.isArray(details?.limitations) || details.limitations.length === 0) return null;
+	const admission = asRecord(details?.chainAdmission);
+	if (
+		details?.notExecuted !== undefined ||
+		admission?.unresolved === true ||
+		(admission && (admission.outcome !== "ok" || admission.decision !== "allowed"))
+	)
+		return [];
+	if (!Array.isArray(details?.limitations)) return null;
 	const records = details.limitations
 		.map((item) => asRecord(item))
 		.filter((item): item is Record<string, unknown> => item !== null);
-	if (records.length === 0) return null;
 	return records.map((item) => limitationCandidate(item, toolCallId, turnId));
 }
 
