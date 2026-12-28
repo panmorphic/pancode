@@ -561,7 +561,7 @@ export function startBootChat({ cells, ...input }: BootChatInput) {
 		readEntries: readCurrentSessionEntries,
 	});
 	memoryGuardian.wake("ready");
-	const wikiRuntime = wireBootWikiRuntime(input, chat);
+	const wikiRuntime = wireBootWikiRuntime({ ...input, cells }, chat);
 
 	// Stop preparation and tool admission synchronously at the shutdown edge;
 	// settlement still owns terminal events and accepted session appends.
