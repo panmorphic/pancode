@@ -31,9 +31,9 @@
 import { resolve } from "node:path";
 import { canonicalizePath, createPathWalkMemo } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { gitCheckoutRoot } from "../../tools/task-worktree.js";
-import type { WorktreeRootSetting } from "../../tools/worktree-root.js";
-import { allowedWorktreeParents } from "../../tools/worktree-root.js";
+import { gitCheckoutRoot } from "./worktree/task-worktree.js";
+import type { WorktreeRootSetting } from "./worktree/worktree-root.js";
+import { allowedWorktreeParents } from "./worktree/worktree-root.js";
 
 export interface DispatchOwner {
 	/** PanCode session id of this process; null when it runs without one. */

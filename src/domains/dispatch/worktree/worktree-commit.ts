@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
-import { landCommitAttribution } from "../core/git-commit-attribution.js";
-import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { relativePathEscapes } from "../core/path-containment.js";
-import { DERIVED_CACHE } from "../core/workspace-files.js";
-import { BUILD_OUTPUT_PATHS } from "../domains/safety/default-path-policy.js";
+import { landCommitAttribution } from "../../../core/git-commit-attribution.js";
+import { withoutRepositoryEnv } from "../../../core/internal-git.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
+import { DERIVED_CACHE } from "../../../core/workspace-files.js";
+import { BUILD_OUTPUT_PATHS } from "../../safety/index.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
 import { configuredGitValue, git, gitAsync, gitBytes, gitBytesAsync, gitFailureReason } from "./worktree-git.js";
 

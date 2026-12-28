@@ -40,6 +40,7 @@ import {
 } from "../../src/domains/dispatch/grant-broker.js";
 import { writeGrantAnswerRecord } from "../../src/domains/dispatch/run-directory-records.js";
 import { scoutReadWorkspace } from "../../src/domains/dispatch/scout-workspace.js";
+import { taskWorktreeManifestsChanged } from "../../src/domains/dispatch/worktree/task-worktree-dependencies.js";
 import { evaluateWriteRootGrant } from "../../src/domains/dispatch/write-root-requests.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
@@ -68,7 +69,6 @@ import {
 	type WorkerGrantRequestFrame,
 } from "../../src/lib/worker-wire/protocol.js";
 import { parseWorkerSpec, WORKER_EXIT_PERMISSION_REQUIRED } from "../../src/lib/worker-wire/spec-contract.js";
-import { taskWorktreeManifestsChanged } from "../../src/tools/task-worktree-dependencies.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";

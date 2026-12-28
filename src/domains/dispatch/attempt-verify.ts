@@ -16,10 +16,6 @@ import { shellLikeArgv } from "../../core/shell-argv.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { refreshTaskWorktreeIndex, taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
-import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
-import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
-import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
 import { activeRunAborted } from "./active-run-state.js";
 import { confinePackageCheck } from "./attempt-fold.js";
@@ -59,6 +55,10 @@ import { snapshotToolStats } from "./tool-stats.js";
 import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
+import { refreshTaskWorktreeIndex, taskWorktreeBaseDiff } from "./worktree/task-worktree.js";
+import { taskWorktreeHoldsWork } from "./worktree/task-worktree-claims.js";
+import { hasSharedWorktreeVenv } from "./worktree/task-worktree-dependencies.js";
+import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
 
 function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
 	const bin = argv[0] ?? "";

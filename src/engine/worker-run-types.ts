@@ -9,6 +9,7 @@ import type { AgentProduct } from "../domains/agents/spec.js";
 import type { WorkerContextSeed } from "../domains/context/worker/contract.js";
 import type { RunRole } from "../domains/dispatch/obligation.js";
 import type { RunLimits } from "../domains/dispatch/run-limits.js";
+import type { TaskWorktree } from "../domains/dispatch/worktree/task-worktree.js";
 import type { MiddlewareSnapshot } from "../domains/middleware/index.js";
 import type {
 	CapabilityFlags,
@@ -33,7 +34,6 @@ import type {
 } from "../lib/worker-wire/spec-contract.js";
 import type { createMcpCapabilitySource } from "../tools/gateway/mcp-capabilities.js";
 import type { ToolProfileName } from "../tools/profiles.js";
-import type { TaskWorktree } from "../tools/task-worktree.js";
 import type { WorkerDecisionBinding } from "../worker/stdin-demux.js";
 import type { AgentEvent, AgentMessage } from "./types.js";
 import type { PancodeWorkerEvent } from "./worker-events.js";

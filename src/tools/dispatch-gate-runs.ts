@@ -31,12 +31,16 @@ import {
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { RunGateSubjectRef, RunResult } from "../domains/dispatch/types.js";
+import {
+	competeCandidateTag,
+	parseCompeteBranch,
+	settleRecoveredCompeteDecision,
+} from "../domains/dispatch/worktree/compete-worktrees.js";
+import { protectedPathsChangedByWorktreeBranch } from "../domains/dispatch/worktree/worktree-branch-diff.js";
 import { readVerifiedRun } from "../domains/telemetry/index.js";
-import { competeCandidateTag, parseCompeteBranch, settleRecoveredCompeteDecision } from "./compete-worktrees.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import type { EventSummary } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
-import { protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
 
 /** The recipe facts a gate builder's role is resolved from (DESIGN 4.2). */
 export function dispatchRoleFacts(

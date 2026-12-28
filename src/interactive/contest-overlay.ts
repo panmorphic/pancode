@@ -17,12 +17,12 @@ import {
 } from "../cli/contest.js";
 import { errorText } from "../core/type-guards.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { git, gitAsync } from "../domains/dispatch/worktree/worktree-git.js";
 import { readRunRecordAsync } from "../domains/telemetry/index.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { isKeyRelease, matchesKey, wrapTextWithAnsi } from "../engine/tui.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import { settledRunView } from "../session-control/view-artifacts/run-records.js";
-import { git, gitAsync } from "../tools/worktree-git.js";
 import {
 	type CoderRow,
 	coderRows,

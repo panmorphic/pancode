@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The ownership claim PanCode writes beside the repository when it creates a task
- * worktree (`src/tools/task-worktree.ts`), and the one question the claim lets
+ * worktree (`src/domains/dispatch/worktree/task-worktree.ts`), and the one question the claim lets
  * a core leaf answer: which workspace did PanCode create this worktree from.
  * Workspace trust uses it to let a worktree inherit its origin's approval.
  */

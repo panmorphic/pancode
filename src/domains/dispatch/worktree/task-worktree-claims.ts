@@ -3,9 +3,9 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { isSessionOwner, type SessionOwner, sessionOwnerState } from "../core/process-identity.js";
-import { shellJoin } from "../core/shell-quote.js";
-import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
+import { isSessionOwner, type SessionOwner, sessionOwnerState } from "../../../core/process-identity.js";
+import { shellJoin } from "../../../core/shell-quote.js";
+import { TASK_WORKTREE_KIND } from "../../../core/task-worktree-claim.js";
 import type {
 	PreservedTaskWorktree,
 	TaskWorktree,
