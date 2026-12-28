@@ -132,11 +132,13 @@ function enrichToolExecutionEnd(
 	notRun: boolean,
 	protocolRetry: boolean,
 	admission: SettledToolOutcome | undefined,
+	fact: CallFact | undefined,
 ): Extract<AgentEvent, { type: "tool_execution_end" }> {
 	return {
 		...event,
 		...(durationMs !== undefined ? { durationMs } : {}),
 		resultSummary: toolResultSummary(event.result),
+		...(fact !== undefined ? { fact } : {}),
 		...(notRun ? { notRun: "output_limit" } : {}),
 		...(protocolRetry ? { protocolRetry: true } : {}),
 		...(admission === undefined
@@ -365,7 +367,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			// seconds of reading rendered it as a 31-second command.
 			const engineSpan = startedAt === undefined ? undefined : Math.round(Math.max(0, eventClock - startedAt));
 			const durationMs = admission?.durationMs ?? engineSpan;
-			enrichedEvent = enrichToolExecutionEnd(event, durationMs, notRun, protocolRetry, admission);
+			enrichedEvent = enrichToolExecutionEnd(event, durationMs, notRun, protocolRetry, admission, fact);
 		} else if (event.type === "agent_end") {
 			// The engine's failure path (an abort or a thrown provider error)
 			// replaces the run's message window with one synthetic zero-usage
