@@ -5,7 +5,7 @@ import type { JobRecord } from "../core/job-types.js";
 import { jobIsComplete } from "../domains/scheduling/index.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { JobOperations } from "./job-types.js";
-import { waitUntil } from "./monitor-collect.js";
+import { monitorErr as err, waitUntil } from "./monitor-collect.js";
 import { monitorToolSurface } from "./monitor-surface.js";
 import { cacheWaitSliceMs, OPERATOR_MAIL_YIELD_TEXT, type ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -35,47 +35,39 @@ export async function runJobMonitor(
 	args: Record<string, unknown>,
 	options?: ToolInvokeOptions,
 ): Promise<ToolResult> {
-	if (!jobs)
-		return {
-			kind: "error",
-			message: "monitor: this host has no session-owned job controller. Use an attended terminal or ACP conversation.",
-		};
+	if (!jobs) return err("this host has no session-owned job controller. Use an attended terminal or ACP conversation.");
 	if (action === "guide")
-		return {
-			kind: "error",
-			message: `monitor: job '${id}' runs a fixed spec and cannot be guided; cancel it with monitor(action="cancel", target=${JSON.stringify(id)}) and create a replacement with job.`,
-		};
+		return err(
+			`job '${id}' runs a fixed spec and cannot be guided; cancel it with monitor(action="cancel", target=${JSON.stringify(id)}) and create a replacement with job.`,
+		);
 	if (action === "cancel")
 		return jobs.invoke(
 			{ action: "cancel", job_id: id },
-			options?.sessionId !== undefined ? { sessionId: options.sessionId } : undefined,
+			options?.sessionId ? { sessionId: options.sessionId } : undefined,
 		);
 	if (action !== "status" && action !== "wait" && action !== "collect")
-		return {
-			kind: "error",
-			message: `monitor: action=${action} does not apply to job '${id}'; jobs carry occurrence evidence, not worker run records (use status, wait, collect, or cancel).`,
-		};
+		return err(
+			`action=${action} does not apply to job '${id}'; jobs carry occurrence evidence, not worker run records (use status, wait, collect, or cancel).`,
+		);
 	const waiting = action === "wait" || action === "collect";
 	const timeout = args.timeout_ms ?? (action === "collect" ? 600_000 : 60_000);
 	if (waiting && (typeof timeout !== "number" || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 600_000))
-		return { kind: "error", message: "monitor: job wait timeout_ms must be an integer from 1 through 600000." };
+		return err("job wait timeout_ms must be an integer from 1 through 600000.");
 	const slice = waiting ? cacheWaitSliceMs(options?.promptCacheTtlMs) : undefined;
 	const waitSliceMs = slice !== undefined && (timeout as number) > slice ? slice : undefined;
 	let job = jobs.status(id);
-	if (!job)
-		return { kind: "error", message: "monitor: unknown job or creator session/process/cwd ownership does not match." };
+	if (!job) return err("unknown job or creator session/process/cwd ownership does not match.");
 	if (
 		waiting &&
 		options?.turnId !== undefined &&
 		!jobIsComplete(job) &&
 		(job.spec.runner.kind === "main" || job.spec.onMatch.kind === "main_turn")
-	) {
+	)
 		return {
 			kind: "ok",
 			output: `${jobLine(job)}\nPending: this caller occupies the main conversation lane needed by this job or its match analysis. End the current turn, then inspect status or collect from the operator host. Observation did not complete or cancel the job.`,
 			details: { job, complete: false, pendingCapacity: "caller occupies main conversation" },
 		};
-	}
 	const stop = waiting
 		? await waitUntil({
 				done: () => {
@@ -90,10 +82,9 @@ export async function runJobMonitor(
 			})
 		: { kind: "settled" as const, waitedMs: 0 };
 	job = jobs.status(id);
-	if (!job)
-		return { kind: "error", message: "monitor: the creator conversation changed while waiting; this observation ended." };
+	if (!job) return err("the creator conversation changed while waiting; this observation ended.");
 	const complete = jobIsComplete(job);
-	if (waiting && stop.kind === "mail" && !complete) {
+	if (waiting && stop.kind === "mail" && !complete)
 		return {
 			kind: "ok",
 			output: `${jobLine(job)}\nsession=${job.owner.sessionId}; cwd=${job.owner.cwd}\n${OPERATOR_MAIL_YIELD_TEXT}`,
@@ -106,7 +97,6 @@ export async function runJobMonitor(
 				waitedMs: stop.waitedMs,
 			},
 		};
-	}
 	const timedOut = waiting && stop.kind === "timeout" && !complete;
 	const canceled = waiting && stop.kind === "aborted" && !complete;
 	const slicedWaitMs = timedOut ? waitSliceMs : undefined;
@@ -141,12 +131,9 @@ export function createJobMonitorTool(jobs: JobOperations): BuiltinToolSurface {
 			const id = raw.startsWith("job:") ? raw.slice(4).trim() : raw;
 			const action = typeof args.action === "string" ? args.action : id ? "status" : "list";
 			if (action === "list" && !id) return listJobMonitor(jobs);
-			if (!id)
-				return {
-					kind: "error",
-					message: "monitor: worker monitoring is unavailable on this host; pass a job target or action=list.",
-				};
-			return runJobMonitor(jobs, id, action, args, options);
+			return id
+				? runJobMonitor(jobs, id, action, args, options)
+				: err("worker monitoring is unavailable on this host; pass a job target or action=list.");
 		},
 	};
 }

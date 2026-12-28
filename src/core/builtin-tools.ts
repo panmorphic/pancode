@@ -18,9 +18,7 @@ type ToolHost =
 export interface BuiltinActionPolicy {
 	actionClass: BuiltinToolRow["actionClass"];
 	executionMode: BuiltinToolRow["executionMode"];
-	/** True when a read-only run admits this non-read action (e.g. canceling a run or task). */
 	readOnlyAdmitted?: true;
-	/** False when this non-read action does not count as mutating for mutation-hold or no-op verdicts. */
 	mutates?: false;
 }
 
@@ -30,42 +28,38 @@ interface BuiltinToolRow {
 	executionMode: "sequential" | "parallel";
 	placement: "direct" | "gateway";
 	host: ToolHost;
-	/** Per-action overrides when one tool carries actions of different classes or concurrency. */
 	actions?: Readonly<Record<string, BuiltinActionPolicy>>;
 }
 
-const READ_PARALLEL: BuiltinActionPolicy = { actionClass: "read", executionMode: "parallel" };
-const DISPATCH_ALONE: BuiltinActionPolicy = { actionClass: "dispatch", executionMode: "sequential" };
-const DISPATCH_CANCEL: BuiltinActionPolicy = {
+const READ_P: BuiltinActionPolicy = { actionClass: "read", executionMode: "parallel" };
+const DISPATCH_S: BuiltinActionPolicy = { actionClass: "dispatch", executionMode: "sequential" };
+const CANCEL_S: BuiltinActionPolicy = {
 	actionClass: "dispatch",
 	executionMode: "sequential",
 	readOnlyAdmitted: true,
 	mutates: false,
 };
 
-/** Per-action policy for `monitor`: reads run in parallel; control actions are dispatch-class and run alone. */
 export const MONITOR_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
-	list: READ_PARALLEL,
-	status: READ_PARALLEL,
-	peek: READ_PARALLEL,
-	record: READ_PARALLEL,
-	answer: READ_PARALLEL,
-	tools: READ_PARALLEL,
-	wait: READ_PARALLEL,
-	collect: READ_PARALLEL,
-	guide: DISPATCH_ALONE,
-	cancel: DISPATCH_CANCEL,
-	approve: DISPATCH_ALONE,
-	deny: DISPATCH_ALONE,
+	list: READ_P,
+	status: READ_P,
+	peek: READ_P,
+	record: READ_P,
+	answer: READ_P,
+	tools: READ_P,
+	wait: READ_P,
+	collect: READ_P,
+	guide: DISPATCH_S,
+	cancel: CANCEL_S,
+	approve: DISPATCH_S,
+	deny: DISPATCH_S,
 };
-
-/** Per-action policy for `graph`: live collective plan edits behind the gateway, same class as old `steer`. */
 export const GRAPH_ACTION_POLICY: Readonly<Record<string, BuiltinActionPolicy>> = {
-	revise: DISPATCH_ALONE,
-	rewire: DISPATCH_ALONE,
-	cancel: DISPATCH_CANCEL,
-	admit_proposal: DISPATCH_ALONE,
-	refuse_proposal: DISPATCH_ALONE,
+	revise: DISPATCH_S,
+	rewire: DISPATCH_S,
+	cancel: CANCEL_S,
+	admit_proposal: DISPATCH_S,
+	refuse_proposal: DISPATCH_S,
 };
 
 const row = (
@@ -75,14 +69,7 @@ const row = (
 	placement: BuiltinToolRow["placement"],
 	host: ToolHost,
 	actions?: Readonly<Record<string, BuiltinActionPolicy>>,
-): BuiltinToolRow => ({
-	plane,
-	actionClass,
-	executionMode,
-	placement,
-	host,
-	...(actions !== undefined ? { actions } : {}),
-});
+): BuiltinToolRow => ({ plane, actionClass, executionMode, placement, host, ...(actions ? { actions } : {}) });
 
 /**
  * Single policy table for every built-in tool: plane, base action class,
@@ -173,21 +160,17 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	[ToolNames.Gateway]: row("gateway", "read", "sequential", "direct", "every"),
 };
 
-/**
- * Effective action policy for a builtin tool call from the single table above.
- * A non-string `action` (for example a gateway chain `$from` binding) fails closed to dispatch/sequential.
- */
 export function builtinActionPolicy(tool: string, args?: unknown): BuiltinActionPolicy | null {
 	if (!Object.hasOwn(BUILTIN_TOOLS, tool)) return null;
 	const entry = BUILTIN_TOOLS[tool as BuiltinToolName];
-	if (entry.actions !== undefined) {
-		const record =
-			args !== null && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : undefined;
-		const rawAction = record?.action;
-		if (rawAction !== undefined) {
-			if (typeof rawAction !== "string") return DISPATCH_ALONE;
-			if (Object.hasOwn(entry.actions, rawAction)) return entry.actions[rawAction] as BuiltinActionPolicy;
-		}
+	const raw =
+		entry.actions && args && typeof args === "object" && !Array.isArray(args)
+			? (args as Record<string, unknown>).action
+			: undefined;
+	if (raw !== undefined) {
+		if (typeof raw === "string" && entry.actions && Object.hasOwn(entry.actions, raw))
+			return entry.actions[raw] as BuiltinActionPolicy;
+		return DISPATCH_S;
 	}
 	return { actionClass: entry.actionClass, executionMode: entry.executionMode };
 }

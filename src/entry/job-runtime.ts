@@ -24,7 +24,6 @@ import type {
 } from "../domains/scheduling/job-types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
-import { formatWakeMessage } from "../session-control/wake-queue.js";
 import { attestJobCommand, jobCommandEffect } from "../tools/job-command.js";
 import type { HostEffectCall } from "../tools/registry/contract.js";
 
@@ -260,43 +259,32 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 				? { outcome: "deferred", summary: admission.reason }
 				: { outcome: "failed", summary: admission.reason, errorClass: "permission" };
 		const constraints = jobTurnConstraints(context.job.spec.constraints, deps.constraints());
-		const origin = `job ${context.job.id} ${context.executionId}`;
-		const operatorAuthored = phase === "run" && context.job.spec.originTurnId === null;
-		const notice = continuing
-			? `job ${context.job.id}: ${context.job.delivery?.reason ?? "its turn was interrupted"}. ${continuationAction} because autonomy is yolo${continuationCount === "" ? "" : ` (${continuationCount})`}; no new run is starting.`
-			: undefined;
-		const wakeItem = {
-			kind: "job" as const,
-			label: `job ${context.job.id} (${phase})`,
-			result: prompt,
-			displayLine: `job ${context.job.id} ${phase === "delivery" ? "matched" : "ran"}`,
-			origin,
+		const common = {
 			jobId: context.job.id,
 			executionId: context.executionId,
+			origin: `job ${context.job.id} ${context.executionId}`,
 			sessionId: context.job.owner.sessionId,
 			signal: context.signal,
-			...(operatorAuthored ? { operatorAuthored: true } : {}),
-			...(constraints === undefined ? {} : { constraints }),
-			...(notice === undefined ? {} : { notice }),
+			...(phase === "run" && context.job.spec.originTurnId === null ? { operatorAuthored: true } : {}),
+			...(constraints ? { constraints } : {}),
+			...(continuing
+				? {
+						notice: `job ${context.job.id}: ${context.job.delivery?.reason ?? "its turn was interrupted"}. ${continuationAction} because autonomy is yolo${continuationCount ? ` (${continuationCount})` : ""}; no new run is starting.`,
+					}
+				: {}),
 			isAdmissionCurrent: () => deps.ownerRefusal(context.job.owner) === null && !context.signal.aborted,
 			onStarting: () =>
 				check({ job: context.job, phase, signal: context.signal }, true).status === "ready" && context.start(),
 		};
 		const result = chat.wakeQueue
-			? await chat.wakeQueue.enqueue(wakeItem)
-			: await chat.submitMachineTurn({
-					jobId: wakeItem.jobId,
-					executionId: wakeItem.executionId,
-					text: formatWakeMessage([wakeItem], []),
-					origin: wakeItem.origin,
-					...(operatorAuthored ? { operatorAuthored: true } : {}),
-					sessionId: wakeItem.sessionId,
-					signal: wakeItem.signal,
-					...(constraints === undefined ? {} : { constraints }),
-					...(notice === undefined ? {} : { notice }),
-					isAdmissionCurrent: wakeItem.isAdmissionCurrent,
-					onStarting: wakeItem.onStarting,
-				});
+			? await chat.wakeQueue.enqueue({
+					...common,
+					kind: "job",
+					label: `job ${context.job.id} (${phase})`,
+					result: prompt,
+					displayLine: `job ${context.job.id} ${phase === "delivery" ? "matched" : "ran"}`,
+				})
+			: await chat.submitMachineTurn({ ...common, text: prompt });
 		if (result.status === "refused")
 			return { outcome: "deferred", summary: result.reason ?? "Fresh turn admission deferred." };
 		return {

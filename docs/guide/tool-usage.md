@@ -17,7 +17,7 @@ You never call these tools yourself. Ask in plain words, and the agent picks the
 | Read and search the workspace | [`read`](#read-page-through-a-file-with-offset-limit-and-tail), [`grep`](#grep-search-file-contents-with-ripgrep), [`find`](#find-locate-files-and-directories-by-glob-pattern), [`ls`](#ls-list-one-directory), [`count`](#count-words-lines-and-bytes-of-one-file), [`code_nav`](#code_nav-navigate-the-codemap) |
 | Change the workspace | [`edit`](#edit-exact-text-replacements-in-one-file), [`write`](#write-create-or-overwrite-a-whole-file), [`bash`](#bash-run-a-shell-command), [`run_script`](#run_script-stream-a-scientific-processing-step-to-disk), [`store`](#store-keep-results-and-datasets-outside-the-working-tree) |
 | Prove something works | [`verify`](#verify-run-declared-verification-checks), [`evidence`](#evidence-inspect-canonical-evidence-and-trust-status), [`limitation`](#limitation-record-what-a-turn-could-not-verify), [`finish`](#finish-declare-how-the-turn-ended) |
-| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-inspect-dispatched-runs), [`steer`](#steer-guide-cancel-or-approve-a-running-worker), [`job`](#job-and-loop-repeat-a-prompt-poll-a-command-or-wait-for-an-event), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
+| Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-observe-guide-cancel-or-answer-dispatched-work), [`graph`](#graph-edit-an-open-collective-plan), [`job`](#job-and-loop-repeat-a-prompt-poll-a-command-or-wait-for-an-event), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
 | Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memory_note-keep-a-note-for-later-sessions), [`memory_recall`](#memory_recall-search-task-lesson-and-note-memory), [`scratchpad`](#scratchpad-panoss-per-repository-working-scratchpad) |
 | Look things up | [`gateway`](#gateway-discover-and-call-secondary-capabilities), [`pancode_docs`](#pancode_docs-retrieve-bundled-documentation-through-the-gateway), [`pancode_hub`](#pancode_hub-inspect-the-component-catalog-through-the-gateway), [`context`](#context-workspace-skill-activation-and-recall), [`git`](#git-typed-inspection-staging-and-commits), [`data`](#data-inspect-structured-files-through-the-gateway) |
 | Reach outside the machine | [`web_read` and `web_fetch`](#web_read-and-web_fetch-read-web-pages-or-make-full-http-requests), [`browser`](#browser-drive-a-headless-browser-session), [`credential_present`](#credential_present-check-environment-or-file-for-a-credential-key), [`fleet_transfer`](#fleet_transfer-copy-files-between-fleet-hosts) |
@@ -486,7 +486,7 @@ These shape the work. Most may also be set per task, where they override the bat
 | `briefing` | Background for the worker, not instructions; at most 12,000 bytes. |
 | `context` | Parent history: `isolated` (default), `fork` (all) or `splice` (chosen `paths` or `refs`). |
 | `mode` | `parallel` (default), `sequential`, `pipeline` (each task gets the previous output), `compete` or `council`. |
-| `detach` | Returns ids at once; collect with [`monitor`](#monitor-inspect-dispatched-runs). Parallel mode only, not with `review` or `timeout_ms`. |
+| `detach` | Returns ids at once; collect with [`monitor`](#monitor-observe-guide-cancel-or-answer-dispatched-work). Parallel mode only, not with `review` or `timeout_ms`. |
 | `worktree`, `apply` | `worktree: true` isolates a writer in a git worktree; `apply` is `merge` (default) or `preserve`. |
 | `writers: 1` | Runs writers one after another while readers run in parallel. |
 | `review` | One task: `true` or `{reviewer, max_cycles, host, route}`. Two review cycles by default, at most 4. |
@@ -494,7 +494,7 @@ These shape the work. Most may also be set per task, where they override the bat
 | `routing` | Hard bounds `maxCostUsd`, `deadlineMs`, `requiredCapabilities`. |
 | `envelope` | Bounds for the whole batch: `deadline_ms`, `tokens`, `runs`. |
 | `timeout_ms` | Aborts the whole call. |
-| `max_output_bytes` | Returns full answers within this many bytes, instead of the compact form that names `monitor(mode="answer", run_id=...)`. |
+| `max_output_bytes` | Returns full answers within this many bytes, instead of the compact form that names `monitor(action="answer", target=...)`. |
 | `persona`, `tool_profile`, `tags`, `record`, `result_summary_max_bytes` | Prompt persona, narrower tool set (`minimal-local`, `science-local`), store tags the worker may write, recording, and summary size. |
 
 Compete and council:
@@ -803,49 +803,45 @@ gateway(op="call", capability="web_fetch", args={url: "https://example.com", for
 - **After reading a secret file**, a fetch whose URL has a query, a fragment, user info or an opaque path part of 20 characters or more asks under the rule `secret-read-then-fetch`, also at `yolo`. See [information flow](information-flow.md).
 - `PANCODE_DISABLE_RETRIEVE_TOOLS=1` removes both tools. It does not stop `bash` from using the network.
 
-## monitor: inspect dispatched runs
+## monitor: observe, guide, cancel, or answer dispatched work
 
-Reads the state of dispatched runs, background commands and jobs, and waits for them. It changes nothing. A main agent can use it only on detached runs, because an attached `dispatch` blocks until it ends. Source: [monitor.ts](../../src/tools/monitor.ts).
+Inspects, waits on, guides, cancels, or answers permission requests for detached worker runs, background commands (`sh-<n>`), jobs (`job-<n>`), peer sessions (`session:<id>` / `task:<id>`), and plans (`plan:<id>` / `fleet-...`). Observation actions (`list`, `status`, `peek`, `record`, `answer`, `tools`, `wait`, `collect`) are read/parallel; `guide`, `cancel`, `approve`, and `deny` are sequential dispatch actions. Source: [monitor.ts](../../src/tools/monitor.ts).
 
-| `mode` | Returns |
+| `action` | Returns / Effect |
 | --- | --- |
-| `list` | The 20 newest runs of this session. Default without `run_id`. |
-| `status` | State, model, timing, tokens, cost and trust of one run. Default with `run_id`. |
-| `peek` | The last events of a run this process started, at most 8 KiB. |
-| `record` | The answer, then the sealed run record, at most 14 KiB. An unfinished run is an error. |
+| `list` | The 20 newest runs of this session plus jobs, background commands, and peers. Default without `target`. |
+| `status` | State, model, timing, tokens, cost, trust, and settled record ref of one target. Default with `target`. |
+| `peek` | The last events of a run this process started, or live tail of a background command, at most 8 KiB. |
+| `record` | The answer, then the sealed run or fleet record, at most 14 KiB. |
 | `answer` | The whole answer of a finished run, 14 KiB at a time; continue with `offset`. |
-| `wait` | Waits for one run or job, 60 s by default. |
-| `collect` | Waits for a whole detached `batch_id`, a list of `run_ids` or a background command `sh-<n>`, 600 s by default, and returns every result. |
+| `wait` | Waits for one run, shell, job, peer task, or plan, 60 s by default. |
+| `collect` | Waits for one target or an array of run ids, 600 s by default, and returns settled results. |
 | `tools` | Tools a run used and their outcomes, without arguments. |
+| `guide` | Sends `message` to a running worker or urgent mail to a peer session. |
+| `cancel` | Ends a running worker, assignment, background command, job, or plan. |
+| `approve`, `deny` | Answers `request_id` on a worker run. One approval covers one call. |
 
 ```text
-monitor(run_id="run-01H...", mode="peek")
-monitor(mode="collect", batch_id="sh-2")
+monitor(target="run-01H...", action="peek")
+monitor(action="collect", target="sh-2")
+monitor(target="run-01H...", action="guide", message="Skip the docs sweep; limit the fix to tests/contracts and report the diff.")
+monitor(target="run-01H...", action="approve", request_id="req-...")
 ```
 
 - `timeout_ms` is at most 600000. A timeout returns `timedOut: true` and leaves the work running.
-- `wait` and `collect` return early with `permissionPending: true` when a worker needs the main agent's decision; answer with [`steer`](#steer-guide-cancel-or-approve-a-running-worker).
+- `wait` and `collect` return early with `permissionPending: true` when a worker needs the main agent's decision; answer with `monitor(action="approve"|"deny", target=<run_id>, request_id=...)`.
+- Below `yolo` an `approve` goes on to the operator, and a headless run denies it. At `yolo` it is granted only inside the worker's own permit.
 - On a route with a prompt cache of up to 5 minutes, a long wait returns after 80% of that time with `waitSliced: true`; call it again.
-- `scope: "jobs"` with `job_id` reads [jobs](#job-and-loop-repeat-a-prompt-poll-a-command-or-wait-for-an-event) instead of runs.
 - Runs of another project, and batches of another session, are refused.
 
-## steer: guide, cancel, or approve a running worker
+## graph: edit an open collective plan
 
-Changes a running detached worker, or answers its permission request. Source: [steer.ts](../../src/tools/steer.ts).
-
-| `action` | What it does |
-| --- | --- |
-| `guide` | Sends `message`; the worker reads it at its next turn. Claude CLI, Antigravity and ACP workers cannot be guided and return an error. |
-| `cancel` | Ends the run with `outcome=canceled`. With a detached assignment id it also stops further attempts. |
-| `approve`, `deny` | Answers `request_id`. One approval covers one call. |
-| `revise`, `admit_proposal`, `refuse_proposal` | Change the open plan named in `collective`: a task's prompt, write roots or dependencies, or a worker's proposed tasks. |
+Behind the gateway (`gateway(op="call", capability="graph", args=...)`). Modifies a live open collective plan: `revise`, `rewire`, `cancel`, `admit_proposal`, or `refuse_proposal`. Source: [graph.ts](../../src/tools/graph.ts).
 
 ```text
-steer(run_id="run-01H...", action="guide", message="Skip the docs sweep; limit the fix to tests/contracts and report the diff.")
-steer(run_id="run-01H...", action="approve", request_id="req-...")
+gateway(op="call", capability="graph", args={action: "revise", target: "c1", task: "t2", base: 1, message: "Keep the check in tests/contracts"})
+gateway(op="call", capability="graph", args={action: "admit_proposal", target: "c1", proposal_id: "p1"})
 ```
-
-Below `yolo` an `approve` goes on to the operator, and a headless run denies it. At `yolo` it is granted only inside the worker's own permit. Requests marked for the operator, and those the safety judge is deciding, cannot be approved here. A run another PanCode process is running is refused with that process's pid.
 
 ## tasks: the session task board
 

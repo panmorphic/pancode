@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { runRecordEnded } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { fleetEndLines, fleetEndStepRuns } from "../domains/dispatch/fleet-end-document.js";
 import {
 	type FleetRootRecord,
@@ -15,8 +17,8 @@ import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
 import { readFleetRun } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
-import { waitUntil } from "./monitor-collect.js";
-import { OPERATOR_MAIL_YIELD_TEXT, type OperatorMailChannel } from "./registry/contract.js";
+import { monitorErr as err, waitUntil, waitYieldResult } from "./monitor-collect.js";
+import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 import { fitsUtf8Bytes, truncateUtf8 } from "./truncate-utf8.js";
 
@@ -32,8 +34,6 @@ const DOCUMENT_MAX_BYTES = 14 * 1024;
 const STEP_ANSWER_MAX_BYTES = 2 * 1024;
 const STEP_ANSWERS_MAX_BYTES = 8 * 1024;
 
-type FleetRootMonitorMode = "status" | "peek" | "record" | "answer" | "wait" | "collect" | "tools";
-
 interface FleetRootView {
 	record: FleetRootRecord;
 	state: FleetRootState;
@@ -42,38 +42,37 @@ interface FleetRootView {
 
 function readView(rootId: string): FleetRootView | null {
 	const record = readFleetRootRecord(rootId);
-	if (record === null) return null;
+	if (!record) return null;
 	const document = readFleetResult(rootId);
 	return { record, state: fleetRootState(record, document !== null), document };
 }
 
-function stepProgressLines(rootId: string): { summary: string; lines: string[] } {
-	const plan = readFleetRun(rootId);
-	if (plan === null) return { summary: "", lines: [] };
-	const settled = plan.steps;
-	const lines = settled.map(
-		({ stepId, result }) => `- ${stepId} ${result.succeeded ? "succeeded" : "failed"} run=${result.terminalRunId}`,
-	);
-	const settledIds = new Set(settled.map((step) => step.stepId));
-	const pending = plan.stepIds.filter((stepId) => !settledIds.has(stepId));
-	if (pending.length > 0) lines.push(`not settled: ${pending.join(", ")}`);
-	return { summary: `, ${settled.length} of ${plan.stepIds.length} steps settled`, lines };
-}
-
 function runningLines(view: FleetRootView): string[] {
 	const { record } = view;
-	const progress = stepProgressLines(record.rootId);
-	if (view.state === "result_not_saved") {
+	const plan = readFleetRun(record.rootId);
+	const lines = plan
+		? [
+				...plan.steps.map(
+					({ stepId, result }) => `- ${stepId} ${result.succeeded ? "succeeded" : "failed"} run=${result.terminalRunId}`,
+				),
+				...(() => {
+					const done = new Set(plan.steps.map((s) => s.stepId));
+					const left = plan.stepIds.filter((id) => !done.has(id));
+					return left.length ? [`not settled: ${left.join(", ")}`] : [];
+				})(),
+			]
+		: [];
+	const summary = plan ? `, ${plan.steps.length} of ${plan.stepIds.length} steps settled` : "";
+	if (view.state === "result_not_saved")
 		return [
-			`fleet ${record.playbook}: ${fleetRootResultNotSavedMessage(record.rootId, record.resultError)}${progress.summary}`,
-			...progress.lines,
+			`fleet ${record.playbook}: ${fleetRootResultNotSavedMessage(record.rootId, record.resultError)}${summary}`,
+			...lines,
 		];
-	}
 	const status =
 		view.state === "orphaned"
 			? `orphaned: its owner (pid ${record.pid} on ${record.host}) is gone and the root never sealed`
 			: "running";
-	return [`fleet ${record.playbook} root=${record.rootId}: ${status}${progress.summary}`, ...progress.lines];
+	return [`fleet ${record.playbook} root=${record.rootId}: ${status}${summary}`, ...lines];
 }
 
 function viewDetails(view: FleetRootView): Record<string, unknown> {
@@ -83,52 +82,39 @@ function viewDetails(view: FleetRootView): Record<string, unknown> {
 		playbook: view.record.playbook,
 		state: view.state,
 		...(view.state === "result_not_saved" && view.record.resultError ? { resultError: view.record.resultError } : {}),
-		...(view.document !== null ? { fleetEnd: view.document } : {}),
+		...(view.document ? { fleetEnd: view.document } : {}),
 	};
 }
 
-function viewLines(view: FleetRootView): string[] {
-	if (view.document !== null) return fleetEndLines(view.document);
-	if (view.state === "sealed") {
-		return [`fleet ${view.record.playbook} root=${view.record.rootId}: sealed without a readable fleet result`];
-	}
-	return runningLines(view);
-}
+const viewLines = (view: FleetRootView): string[] =>
+	view.document
+		? fleetEndLines(view.document)
+		: view.state === "sealed"
+			? [`fleet ${view.record.playbook} root=${view.record.rootId}: sealed without a readable fleet result`]
+			: runningLines(view);
 
-/** A step run's answer as monitor mode="answer" shows one: only under a seal that verifies. */
-function sealedStepAnswer(runId: string): string | null {
-	const record = readRunRecord(pancodeStateDir(), runId);
-	if (record?.settled == null || inspectRunTrustStatus(record).integrity.state !== "verified") return null;
-	const text = record.result?.state === "resolved" ? (record.result.value.output?.text.trim() ?? "") : "";
-	return text.length > 0 ? text : null;
-}
-
-/** Each step's sealed answer, so the model reports what the run found and not only that it passed. */
 function stepAnswerLines(document: Readonly<Record<string, unknown>>): string[] {
 	const lines: string[] = [];
 	let budget = STEP_ANSWERS_MAX_BYTES;
 	for (const { stepId, runId } of fleetEndStepRuns(document)) {
-		const answer = sealedStepAnswer(runId);
-		if (answer === null) continue;
+		const record = readRunRecord(pancodeStateDir(), runId);
+		const answer =
+			record?.settled != null &&
+			inspectRunTrustStatus(record).integrity.state === "verified" &&
+			record.result?.state === "resolved"
+				? (record.result.value.output?.text.trim() ?? "")
+				: "";
+		if (!answer) continue;
 		const rest = `monitor(action="answer", target="${runId}")`;
 		const limit = Math.min(STEP_ANSWER_MAX_BYTES, budget);
-		if (limit <= 0) {
+		const marker = `\n[answer cut; ${rest} has all of it]`;
+		const markerBytes = Buffer.byteLength(marker, "utf8");
+		if (limit <= 0 || (Buffer.byteLength(answer, "utf8") > limit && limit <= markerBytes)) {
+			if (limit > 0) budget = 0;
 			lines.push(`${stepId} answer: ${rest}`);
 			continue;
 		}
-		let shown: string;
-		if (Buffer.byteLength(answer, "utf8") <= limit) {
-			shown = answer;
-		} else {
-			const marker = `\n[answer cut; ${rest} has all of it]`;
-			const markerBytes = Buffer.byteLength(marker, "utf8");
-			if (limit <= markerBytes) {
-				budget = 0;
-				lines.push(`${stepId} answer: ${rest}`);
-				continue;
-			}
-			shown = truncateUtf8(answer, limit - markerBytes, marker);
-		}
+		const shown = Buffer.byteLength(answer, "utf8") <= limit ? answer : truncateUtf8(answer, limit - markerBytes, marker);
 		budget -= Buffer.byteLength(shown, "utf8");
 		lines.push(`${stepId} answer (run=${runId}):`, shown);
 	}
@@ -157,39 +143,25 @@ async function waitForSeal(
 		pollMs: POLL_MS,
 	});
 	const waitedMs = stop.waitedMs;
-	if (stop.kind === "aborted") return { kind: "error", message: `monitor: ${mode} aborted` };
-	if (stop.kind === "mail") {
-		return {
-			kind: "ok",
-			output: [...runningLines(current), OPERATOR_MAIL_YIELD_TEXT].join("\n"),
-			details: { ...viewDetails(current), mode, complete: false, timedOut: false, operatorMailPending: true, waitedMs },
-		};
-	}
-	if (stop.kind === "timeout") {
+	if (stop.kind !== "settled") {
 		const note =
 			waitSliceMs !== undefined
 				? `${mode} waited ${waitedMs}ms and yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm: fleet root ${rootId} keeps running normally. Continue waiting with monitor(action=${JSON.stringify(mode)}, target=${JSON.stringify(rootId)}).`
 				: `${mode} waited ${waitedMs}ms: fleet root ${rootId} keeps running normally. Wait again or collect later.`;
-		return {
-			kind: "ok",
-			output: [...runningLines(current), note].join("\n"),
-			details: {
-				...viewDetails(current),
-				mode,
-				timedOut: true,
-				complete: false,
-				waitedMs,
-				...(waitSliceMs !== undefined ? { waitSliced: true, waitSliceMs } : {}),
-			},
-		};
+		return waitYieldResult(
+			mode,
+			stop,
+			runningLines(current).join("\n"),
+			{ ...viewDetails(current), mode, complete: false },
+			note,
+		);
 	}
-	if (current.state === "result_not_saved") {
+	if (current.state === "result_not_saved")
 		return {
 			kind: "error",
 			message: viewLines(current).join("\n"),
 			details: { ...viewDetails(current), mode, timedOut: false, complete: false, waitedMs },
 		};
-	}
 	const answers = current.document !== null ? stepAnswerLines(current.document) : [];
 	let output = [`${mode} complete after ${waitedMs}ms:`, ...viewLines(current), ...answers].join("\n");
 	if (mode === "collect" && !fitsUtf8Bytes(output, BATCH_RESULT_BYTES)) {
@@ -199,34 +171,48 @@ async function waitForSeal(
 	return { kind: "ok", output, details: { ...viewDetails(current), mode, timedOut: false, complete: true, waitedMs } };
 }
 
-/** Answer monitor for one fleet root id, or refuse it by name when it is unknown here or another project's. */
 export async function monitorFleetRoot(input: {
 	rootId: string;
-	mode: FleetRootMonitorMode;
+	mode: string;
 	timeoutMs: number;
 	waitSliceMs?: number;
 	signal: AbortSignal | undefined;
 	ownership: DispatchOwnership;
-	/** A wait or collect returned the sealed result, so the root no longer waits to be collected. */
+	dispatch?: DispatchContract;
 	onCollected?: (rootId: string) => void;
-	/** Cooperative wait-yield channel for pending unheld operator `steer` mail. */
 	operatorMail?: OperatorMailChannel;
 }): Promise<ToolResult> {
 	const { rootId, mode } = input;
+	if (mode === "guide")
+		return err(
+			`playbook root '${rootId}' has multiple step runs; inspect step run ids with action="status" and guide one run.`,
+		);
+	if (mode === "approve" || mode === "deny")
+		return err(
+			`answer permission requests on the specific worker run id from monitor(action="status", target=${JSON.stringify(rootId)}).`,
+		);
 	const view = readView(rootId);
-	if (view === null) return { kind: "error", message: `monitor: unknown fleet root '${rootId}'` };
-	if (!input.ownership.inProject(view.record.cwd)) {
+	if (!view) return err(`unknown fleet root '${rootId}'`);
+	if (!input.ownership.inProject(view.record.cwd))
+		return err(`fleet root '${rootId}' belongs to another project; only sessions in that project can inspect it`);
+	if (mode === "cancel") {
+		const active =
+			input.dispatch
+				?.listRuns(undefined, (r) => !runRecordEnded(r) && input.ownership.ownsRun(r))
+				.filter((r) => r.lineage?.rootRunId === rootId || r.id === rootId) ?? [];
+		if (!active.length)
+			return err(`playbook root '${rootId}' has no active worker runs owned by this session to cancel.`);
+		for (const r of active) input.dispatch?.abort(r.id, { cause: "steer", detail: "canceled through monitor" });
 		return {
-			kind: "error",
-			message: `monitor: fleet root '${rootId}' belongs to another project; only sessions in that project can inspect it`,
+			kind: "ok",
+			output: `cancellation signalled for ${active.length} active step run(s) of ${rootId}: ${active.map((r) => r.id).join(", ")}.`,
+			details: { action: "cancel", target: rootId, canceledRunIds: active.map((r) => r.id) },
 		};
 	}
-	if (mode === "peek" || mode === "tools") {
-		return {
-			kind: "error",
-			message: `monitor: fleet root '${rootId}' is a playbook run, not one worker run; mode=status names its step run ids, which mode=${mode} observes`,
-		};
-	}
+	if (mode === "peek" || mode === "tools")
+		return err(
+			`fleet root '${rootId}' is a playbook run, not one worker run; action=status names its step run ids, which action=${mode} observes`,
+		);
 	if (mode === "wait" || mode === "collect") {
 		const result = await waitForSeal(
 			rootId,
@@ -240,27 +226,16 @@ export async function monitorFleetRoot(input: {
 		if (
 			(result.kind === "ok" && result.details?.complete === true && result.details.fleetEnd !== undefined) ||
 			result.details?.state === "result_not_saved"
-		) {
+		)
 			input.onCollected?.(rootId);
-		}
 		return result;
 	}
-	if (mode === "status") {
+	if (mode === "status")
 		return { kind: "ok", output: viewLines(view).join("\n"), details: { ...viewDetails(view), mode } };
-	}
-	if (view.document === null) {
-		if (view.state === "result_not_saved") {
-			return {
-				kind: "error",
-				message: `monitor: ${viewLines(view)[0]}`,
-				details: { ...viewDetails(view), mode },
-			};
-		}
-		return {
-			kind: "error",
-			message: `monitor: fleet root '${rootId}' has not sealed (state=${view.state}); try mode="status" or mode="wait"`,
-		};
-	}
+	if (!view.document)
+		return view.state === "result_not_saved"
+			? { kind: "error", message: `monitor: ${viewLines(view)[0]}`, details: { ...viewDetails(view), mode } }
+			: err(`fleet root '${rootId}' has not sealed (state=${view.state}); try action="status" or action="wait"`);
 	return { kind: "ok", output: fleetEndAnswer(view.document), details: { ...viewDetails(view), mode } };
 }
 

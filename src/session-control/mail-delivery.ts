@@ -46,7 +46,6 @@ import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
 import { formatTurnEndRef } from "../tools/monitor-collect.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
 import { type TurnPhase, turnIsOver } from "./turn-state.js";
-import { formatWakeMessage } from "./wake-queue.js";
 
 /** How often the seam looks for a session change, and retries mail a busy or blocked loop could not take. */
 const RECONCILE_MS = 1000;
@@ -654,12 +653,10 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		}
 		if (deps.headless || turnInFlight) return;
 		const api = deps.api();
-		const submit = api.submitMachineTurn;
-		if (api.wakeQueue === undefined && (submit === undefined || api.machineTurnAvailable?.() !== true)) return;
-		if (api.wakeQueue !== undefined && api.machineTurnAvailable?.() === false) return;
+		if (api.machineTurnAvailable?.() !== true) return;
 		const batch = pending;
 		pending = [];
-		const tasks = batch.flatMap((delivery) => (delivery.task === undefined ? [] : [delivery.task]));
+		const tasks = batch.flatMap((d) => (d.task === undefined ? [] : [d.task]));
 		const origin = batch.length === 1 ? (batch[0] as MailDelivery).origin : `${batch.length} agent mails`;
 		const owner = current.sessionId;
 		const controller = new AbortController();
@@ -668,15 +665,14 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		for (const task of tasks) inTurn.add(task);
 		let refused = false;
 		let expiredBeforeStart = false;
-		const wakeItem = {
-			kind: "mail" as const,
-			label: origin,
-			result: batch.map((delivery) => delivery.text).join("\n\n"),
-			displayLine: batch.map((delivery) => delivery.label ?? delivery.origin).join(" · "),
-			origin,
-			titleText: batch.flatMap((delivery) => delivery.subject ?? []).join("\n"),
+		const body = batch.map((d) => d.text).join("\n\n");
+		const displayLine = batch.map((d) => d.label ?? d.origin).join(" · ");
+		const titleText = batch.flatMap((d) => d.subject ?? []).join("\n");
+		const common = {
 			jobId: "mail",
 			executionId: randomUUID(),
+			origin,
+			titleText,
 			sessionId: owner,
 			signal: controller.signal,
 			isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
@@ -689,22 +685,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				return true;
 			},
 		};
-		const wakePromise = api.wakeQueue
-			? api.wakeQueue.enqueue(wakeItem)
-			: submit
-				? submit({
-						jobId: wakeItem.jobId,
-						executionId: wakeItem.executionId,
-						text: formatWakeMessage([wakeItem], []),
-						titleText: wakeItem.titleText,
-						origin: wakeItem.origin,
-						sessionId: wakeItem.sessionId,
-						signal: wakeItem.signal,
-						isAdmissionCurrent: wakeItem.isAdmissionCurrent,
-						onStarting: wakeItem.onStarting,
-					})
-				: Promise.resolve({ status: "refused" as const, turnId: null });
-		void wakePromise
+		const admitted = api.wakeQueue
+			? api.wakeQueue.enqueue({ ...common, kind: "mail", label: origin, result: body, displayLine })
+			: api.submitMachineTurn
+				? api.submitMachineTurn({ ...common, text: body, display: { text: displayLine, note: origin } })
+				: Promise.resolve({ status: "refused" as const, turnId: null, reason: "no wake admission seam" });
+		void admitted
 			.then(
 				(result) => {
 					if (result.status === "refused") {
@@ -712,15 +698,15 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						if (host === current) pending = [...batch, ...pending];
 						return;
 					}
-					const outcome = result.status === "succeeded" ? "done" : "failed";
 					const end = deps.api().lastTurnEnd?.() ?? null;
-					const note =
+					const note = (
 						end !== null
 							? formatTurnEndRef(end)
 							: result.status === "succeeded"
 								? "turn ended"
-								: `turn ${result.status}${result.reason === undefined ? "" : `: ${result.reason}`}`;
-					for (const task of tasks) settle(current, task, outcome, note.slice(0, 2000));
+								: `turn ${result.status}${result.reason ? `: ${result.reason}` : ""}`
+					).slice(0, 2000);
+					for (const task of tasks) settle(current, task, result.status === "succeeded" ? "done" : "failed", note);
 				},
 				() => {
 					refused = true;
