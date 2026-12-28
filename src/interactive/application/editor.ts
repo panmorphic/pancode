@@ -184,7 +184,6 @@ export function createAppEditor(scope: ApplicationScope) {
 	 */
 	const adoptExistingConversation = (): void => {
 		scope.appInput?.cancelVoice();
-		scope.suggestionController?.onSessionChange(deps.session?.current()?.id);
 		presentation.resetForNewSession();
 		exitSummary.sessionChanged();
 		presentation.collapseWelcomeDashboard();

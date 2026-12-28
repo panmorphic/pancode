@@ -84,7 +84,6 @@ interface MemoryRuntimeInfrastructure {
 	};
 	client: {
 		getModelClient(): TaskMemoryModelClient | null;
-		getTitleModelClient?(): TaskMemoryModelClient | null;
 		getModelMaxTokens(max: number): number;
 		backgroundEndpointBusy(): boolean;
 	};
@@ -265,12 +264,6 @@ export class MemoryRuntime {
 			const preemptedHistory = this.#historyMiner?.preempt() === true;
 			if (!preemptedHistory && client.backgroundEndpointBusy()) return null;
 			return this.#guardInteractiveSideClient(client.getModelClient());
-		},
-		titleModelClient: (): TaskMemoryModelClient | null => {
-			const client = this.#infrastructure?.client;
-			if (!client) return null;
-			this.#historyMiner?.preempt();
-			return this.#guardInteractiveSideClient(client.getTitleModelClient?.() ?? null);
 		},
 		bankEntries: () => {
 			const snap = this.bank.snapshot();

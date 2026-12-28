@@ -1136,6 +1136,7 @@ export function renderReplayElements(
 			// entries themselves never become messages.
 			case "contextEviction":
 			case "contextRecall":
+			case "openPoints":
 				break;
 		}
 		placeInserts(inserts.after.get(entry.turnId));

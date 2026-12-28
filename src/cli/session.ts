@@ -35,6 +35,7 @@ import {
 	listWorkspaceSessions,
 	type WorkspaceSessionEntry,
 } from "../domains/session/history.js";
+import { formatOpenPointsCounts } from "../domains/session/open-points.js";
 import { readSessionMetaLenient } from "../domains/session/tree/manager.js";
 import { findSessionDir, type PancodeSessionMeta } from "../engine/session.js";
 import {
@@ -299,7 +300,11 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 					entry.id,
 					entry.live ? stateOf(entry.live, persistentLookup) : entry.owner ? "live" : "saved",
 					control ? `${control.surface}:${control.pid}@${control.host}` : "-",
-					entry.live ? activitySummaryOf(entry.live) : "-",
+					entry.live
+						? activitySummaryOf(entry.live)
+						: entry.saved?.openPoints
+							? `waiting:${formatOpenPointsCounts(entry.saved.openPoints) ?? "open"}`
+							: "-",
 					entry.cwd,
 				];
 			})

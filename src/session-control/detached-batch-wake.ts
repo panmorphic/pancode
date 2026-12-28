@@ -178,6 +178,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 				return [];
 			}
 		},
+		submit: deps.chat.submit,
 		...(deps.showTurn ? { showTurn: deps.showTurn } : {}),
 	});
 	const syncTimer = () => {

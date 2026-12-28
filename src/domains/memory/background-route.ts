@@ -39,13 +39,11 @@ import type { ConnectionDescriptor, ProvidersContract, ResolvedRuntimeConnection
 import {
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
-	backgroundStreamUsage,
 	canonicalEndpointKey,
 	coldRouteDecision,
 	endpointThroughput,
 	firstRuntimeResolutionError,
 	isModelRoutedRuntime,
-	modelEndpointKey,
 	modelLoadAllowanceMs,
 	modelStreamUsage,
 	type ResolvedSideTarget,
@@ -86,7 +84,6 @@ const WINDOW_CHECKED_PURPOSES: ReadonlySet<BackgroundSurfaceId> = new Set([
 	"memory.retain",
 	"memory.classify",
 	"title",
-	"suggest",
 ]);
 
 /**
@@ -107,7 +104,6 @@ export interface BackgroundMemoryRoute {
 	connectionId: string;
 	wireModelId: string;
 	endpointKey: string | null;
-	foregroundEndpointKey: string | null;
 	origin: CallRouteOrigin;
 	modelMaxTokens(configuredMaxTokens: number): number;
 }
@@ -281,12 +277,12 @@ export function createBackgroundMemoryModelClient(
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	sessionSpendUsd?: () => number,
 	sideShare?: SideShareGovernor,
-	role: "memory" | "title" | "suggest" = "memory",
 	callJournal?: BackgroundCallJournal,
 	announce = true,
 	admitMeteredCall?: AdmitBackgroundMeteredCall,
 ): BackgroundMemoryRoute | null {
-	if (role === "memory" && !settings.context.memory.enabled) return null;
+	if (!settings.context.memory.enabled) return null;
+	const role = "memory";
 	const routeSessionId = callJournal?.currentSessionId?.() ?? null;
 	const budget: BackgroundBudgetInputs = {
 		settings,
@@ -295,10 +291,7 @@ export function createBackgroundMemoryModelClient(
 		...(admitMeteredCall === undefined ? {} : { admitMeteredCall }),
 		...(routeSessionId !== null ? { sessionId: routeSessionId } : {}),
 	};
-	const resolution = resolveSideRoute(providers, settings, role, {
-		announce: role === "suggest" ? false : announce,
-		bus,
-	});
+	const resolution = resolveSideRoute(providers, settings, role, { announce, bus });
 	if (resolution.status !== "routed" || resolution.targets.length === 0) return null;
 	const prepareEntry = (entry: ResolvedSideTarget): BackgroundMemoryRoute => {
 		const connectionId = entry.target.connection.trim();
@@ -314,7 +307,7 @@ export function createBackgroundMemoryModelClient(
 			bus,
 			settings.connections,
 			entry.origin,
-			role,
+			callJournal,
 			admitModelFlow,
 			budget,
 			entry.target.thinkingLevel ?? "off",
@@ -367,74 +360,6 @@ export function createBackgroundMemoryModelClient(
 	}
 	const remainingResolution =
 		primaryIndex === 0 ? resolution : { ...resolution, targets: resolution.targets.slice(primaryIndex) };
-	const runWithJournal = (prepared: BackgroundMemoryRoute, request: TaskMemoryModelRequest) => {
-		if (callJournal === undefined) return prepared.client.complete(request);
-		return (async () => {
-			const destination = prepared.client.route;
-			const options = destination
-				? callJournal(destination.connectionId, destination.modelId, request.purpose, prepared.origin)
-				: undefined;
-			const runtime = options ? providers.getRuntime(options.runtimeId) : null;
-			const connection = destination ? providers.getConnection(destination.connectionId) : null;
-			const scope = await openCallScope(
-				options
-					? {
-							...options,
-							tier: runtime?.tier ?? "unknown",
-							baseUrl: connection?.url ?? "",
-							cacheTrackerMode: "stateless-head",
-						}
-					: undefined,
-				{
-					api: runtime?.apiFamily ?? "unknown",
-					id: destination?.modelId ?? "unknown",
-					baseUrl: connection?.url ?? "",
-				},
-			);
-			let attempt: SideShareAttempt | undefined;
-			const callTelemetry = {
-				...scope,
-				startAttempt(next?: Parameters<typeof scope.startAttempt>[0]) {
-					const identity = scope.startAttempt({ ...requestedThinking(prepared.client.thinkingLevel), ...next });
-					// The first attempt names the call the side-share governor holds; it stays held until that attempt settles.
-					if (identity && options && attempt === undefined)
-						attempt = { sessionId: options.origin?.id ?? null, callId: identity.callId };
-					if (identity && options?.origin) {
-						try {
-							request.onCall?.({ ...identity, sessionId: options.origin.id, repoIdentity: options.origin.cwdHash });
-						} catch {
-							writeDiagnostic("[pancode:telemetry] memory call reference was not recorded\n");
-						}
-					}
-				},
-			};
-			callTelemetry.startAttempt();
-			try {
-				const result = await scope.withContext(() =>
-					prepared.client.complete({
-						...request,
-						callTelemetry,
-						...(attempt === undefined ? {} : { sideShareAttempt: attempt }),
-						onUsage: (usage) => {
-							if (!scope.identity() && usage.failure)
-								scope.settle({ stopReason: request.signal.aborted ? "aborted" : "error", failure: usage.failure });
-							request.onUsage?.({ ...usage, ...scope.identity() });
-						},
-					}),
-				);
-				return { ...result, ...(result.usage ? { usage: { ...result.usage, ...scope.identity() } } : {}) };
-			} catch (error) {
-				// Engine attempts settle first; only failures in preparation reach this fallback (#434).
-				scope.settle({
-					stopReason: request.signal.aborted ? "aborted" : "error",
-					failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
-				});
-				throw error;
-			} finally {
-				await scope.close();
-			}
-		})();
-	};
 	return {
 		...primary,
 		client: {
@@ -447,10 +372,81 @@ export function createBackgroundMemoryModelClient(
 					...(routeSessionId !== null ? { sessionId: routeSessionId } : {}),
 					signal: request.signal,
 					bus,
-					run: (entry) => runWithJournal(entry.index === primary.origin.index ? primary : prepareEntry(entry), request),
+					run: (entry) => (entry.index === primary.origin.index ? primary : prepareEntry(entry)).client.complete(request),
 				}),
 		},
 	};
+}
+
+async function runWithJournal(
+	providers: ProvidersContract,
+	callJournal: BackgroundCallJournal,
+	prepared: BackgroundMemoryRoute,
+	request: TaskMemoryModelRequest,
+) {
+	const destination = prepared.client.route;
+	const options = destination
+		? callJournal(destination.connectionId, destination.modelId, request.purpose, prepared.origin)
+		: undefined;
+	const runtime = options ? providers.getRuntime(options.runtimeId) : null;
+	const connection = destination ? providers.getConnection(destination.connectionId) : null;
+	const scope = await openCallScope(
+		options
+			? {
+					...options,
+					tier: runtime?.tier ?? "unknown",
+					baseUrl: connection?.url ?? "",
+					cacheTrackerMode: "stateless-head",
+				}
+			: undefined,
+		{
+			api: runtime?.apiFamily ?? "unknown",
+			id: destination?.modelId ?? "unknown",
+			baseUrl: connection?.url ?? "",
+		},
+	);
+	let attempt: SideShareAttempt | undefined;
+	const callTelemetry = {
+		...scope,
+		startAttempt(next?: Parameters<typeof scope.startAttempt>[0]) {
+			const identity = scope.startAttempt({ ...requestedThinking(prepared.client.thinkingLevel), ...next });
+			// The first attempt names the call the side-share governor holds; it stays held until that attempt settles.
+			if (identity && options && attempt === undefined)
+				attempt = { sessionId: options.origin?.id ?? null, callId: identity.callId };
+			if (identity && options?.origin) {
+				try {
+					request.onCall?.({ ...identity, sessionId: options.origin.id, repoIdentity: options.origin.cwdHash });
+				} catch {
+					writeDiagnostic("[pancode:telemetry] memory call reference was not recorded\n");
+				}
+			}
+		},
+	};
+	callTelemetry.startAttempt();
+	try {
+		const result = await scope.withContext(() =>
+			prepared.client.complete({
+				...request,
+				callTelemetry,
+				...(attempt === undefined ? {} : { sideShareAttempt: attempt }),
+				onUsage: (usage) => {
+					if (!scope.identity() && usage.failure)
+						scope.settle({ stopReason: request.signal.aborted ? "aborted" : "error", failure: usage.failure });
+					request.onUsage?.({ ...usage, ...scope.identity() });
+				},
+			}),
+		);
+		return { ...result, ...(result.usage ? { usage: { ...result.usage, ...scope.identity() } } : {}) };
+	} catch (error) {
+		// Engine attempts settle first; only failures in preparation reach this fallback (#434).
+		scope.settle({
+			stopReason: request.signal.aborted ? "aborted" : "error",
+			failure: classifyCallFailure(error, { invoked: false, aborted: request.signal.aborted }),
+		});
+		throw error;
+	} finally {
+		await scope.close();
+	}
 }
 
 export function prepareBackgroundMemoryModel(
@@ -539,7 +535,7 @@ function backgroundMemoryEndpointKey(
 	);
 }
 
-export function backgroundMemoryEndpointBusy(
+function backgroundMemoryEndpointBusy(
 	providers: ProvidersContract,
 	endpointKey: string | null,
 	connections: ReadonlyArray<ConnectionDescriptor>,
@@ -547,24 +543,6 @@ export function backgroundMemoryEndpointBusy(
 	if (endpointKey === null) return false;
 	const limit = memoryAdmissionLimitFor(providers, endpointKey, connections);
 	return modelStreamUsage(endpointCapacityUsage(), endpointKey) >= limit;
-}
-
-/** Non-preemptible occupancy on `endpointKey`: excludes active background holds that a foreground title claim preempts. */
-function titleStreamUsage(endpointKey: string, foregroundEndpointKey: string | null): number {
-	const total = modelStreamUsage(endpointCapacityUsage(), endpointKey);
-	const preemptible = backgroundStreamUsage(foregroundEndpointKey ?? endpointKey);
-	return Math.max(0, total - preemptible);
-}
-
-function titleEndpointBusy(
-	providers: ProvidersContract,
-	endpointKey: string | null,
-	foregroundEndpointKey: string | null,
-	connections: ReadonlyArray<ConnectionDescriptor>,
-): boolean {
-	if (endpointKey === null) return false;
-	const limit = memoryAdmissionLimitFor(providers, endpointKey, connections);
-	return titleStreamUsage(endpointKey, foregroundEndpointKey) >= limit;
 }
 
 export function prepareBackgroundMemoryRoute(
@@ -575,7 +553,7 @@ export function prepareBackgroundMemoryRoute(
 	bus: Pick<TelemetryHub, "emit"> | null,
 	connections: ReadonlyArray<ConnectionDescriptor>,
 	origin: CallRouteOrigin,
-	role: "memory" | "title" | "suggest",
+	callJournal?: BackgroundCallJournal,
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
@@ -584,13 +562,11 @@ export function prepareBackgroundMemoryRoute(
 	const { refined } = initial;
 	const routerKey = canonicalEndpointKey(refined.connection);
 	const endpointKey = backgroundMemoryEndpointKey(providers, refined.connection, refined.wireModelId, connections);
-	const foregroundEndpointKey = modelEndpointKey(refined.connection, refined.wireModelId);
 	const routeFacts = backgroundRouteFacts(refined, budget?.settings.funding);
-	return {
+	const prepared: BackgroundMemoryRoute = {
 		connectionId,
 		wireModelId: refined.wireModelId,
 		endpointKey,
-		foregroundEndpointKey,
 		origin,
 		modelMaxTokens: (configuredMaxTokens) =>
 			memoryInterventionModelMaxTokens({
@@ -653,12 +629,7 @@ export function prepareBackgroundMemoryRoute(
 									sideShare: budget.sideShare.facts(shareJournal, request.purpose, budget.settings.context.memory),
 								}),
 						endpoint: {
-							occupied:
-								endpointKey === null
-									? 0
-									: role === "title"
-										? titleStreamUsage(endpointKey, foregroundEndpointKey)
-										: modelStreamUsage(endpointCapacityUsage(), endpointKey),
+							occupied: endpointKey === null ? 0 : modelStreamUsage(endpointCapacityUsage(), endpointKey),
 							admissionLimit:
 								endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, connections),
 							prefillTokensPerSecond: throughput?.prefillTokensPerSecond ?? null,
@@ -728,6 +699,8 @@ export function prepareBackgroundMemoryRoute(
 						LOCAL_API_KEY_FALLBACK,
 						request.signal,
 					);
+					// Check the final destination after the last asynchronous admission step.
+					await checkMeteredConsent(refined);
 					request.signal.throwIfAborted();
 					const refusal =
 						admitModelFlow?.({
@@ -739,8 +712,6 @@ export function prepareBackgroundMemoryRoute(
 							runtimeTier: refined.runtime.tier,
 						}) ?? null;
 					if (refusal !== null) throw markRouteRefusal(new TaskMemoryInformationFlowBlockedError(refusal));
-					// Re-verify metered consent against the final prepared destination immediately before inference (#90).
-					await checkMeteredConsent(refined);
 					// Preparation yielded after the middleware's first check. The wrapper
 					// rechecks occupancy and registers the preemptible hold in one
 					// synchronous step, so no local request can take the last slot between.
@@ -751,16 +722,8 @@ export function prepareBackgroundMemoryRoute(
 							bus,
 							endpointKey,
 							connectionId,
-							...(role === "title"
-								? {
-										foreground: true,
-										foregroundEndpointKey,
-										admit: () => endpointKey === null || titleStreamUsage(endpointKey, foregroundEndpointKey) < admissionLimit,
-									}
-								: {
-										admissionLimit,
-										admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
-									}),
+							admissionLimit,
+							admit: () => endpointKey === null || modelStreamUsage(endpointCapacityUsage(), endpointKey) < admissionLimit,
 						},
 						async (request: TaskMemoryModelRequest) => {
 							const startedAt = performance.now();
@@ -870,6 +833,11 @@ export function prepareBackgroundMemoryRoute(
 				}
 			},
 		},
+	};
+	if (!callJournal) return prepared;
+	return {
+		...prepared,
+		client: { ...prepared.client, complete: (request) => runWithJournal(providers, callJournal, prepared, request) },
 	};
 }
 
@@ -1033,43 +1001,11 @@ export function createBackgroundMemoryRouting(
 							admitModelFlow,
 							sessionSpendUsd,
 							callJournal?.sideShare,
-							"memory",
 							callJournal,
 							announceFallback,
 							admitMeteredCall,
 						);
 			return route?.client ?? null;
-		},
-		getTitleModelClient: (): TaskMemoryModelClient | null => {
-			const current = getSettings();
-			if (current === undefined) return null;
-			const titleSnapshot = structuredClone(current);
-			keepRouteLayers(current, titleSnapshot);
-			try {
-				const titleRoute = createBackgroundMemoryModelClient(
-					providers,
-					titleSnapshot,
-					titleSnapshot.context.memory.timeoutMs,
-					bus,
-					admitModelFlow,
-					sessionSpendUsd,
-					callJournal?.sideShare,
-					"title",
-					callJournal,
-					announceFallback,
-					admitMeteredCall,
-				);
-				if (titleRoute === null) return null;
-				if (
-					titleRoute.endpointKey !== null &&
-					titleEndpointBusy(providers, titleRoute.endpointKey, titleRoute.foregroundEndpointKey, titleSnapshot.connections)
-				) {
-					return null;
-				}
-				return titleRoute.client;
-			} catch {
-				return null;
-			}
 		},
 		getModelMaxTokens: (configured: number): number => route?.modelMaxTokens(configured) ?? configured,
 		backgroundEndpointBusy: (): boolean => {

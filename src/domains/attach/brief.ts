@@ -45,6 +45,11 @@ export interface AttachBriefFacts {
 	jobs: ReadonlyArray<{ state: string }>;
 	approval: AttachApprovalView | null;
 	question?: AttachQuestionView | null;
+	openPoints?: {
+		readonly questions: ReadonlyArray<string>;
+		readonly decisions: ReadonlyArray<string>;
+		readonly spoken?: string;
+	} | null;
 }
 
 interface BriefTaskFrame {
@@ -187,13 +192,29 @@ export function composeAttachBrief(facts: AttachBriefFacts): string {
 				: `I have ${total} questions for you, starting with: ${said(firstQuestion.question)}`,
 		);
 	}
+	const openPoints = facts.openPoints;
+	if (openPoints != null && (openPoints.questions.length > 0 || openPoints.decisions.length > 0)) {
+		const parts: string[] = [];
+		if (openPoints.questions.length > 0) parts.push(unit(openPoints.questions.length, "open question"));
+		if (openPoints.decisions.length > 0) parts.push(unit(openPoints.decisions.length, "unconfirmed decision"));
+		const lead = openPoints.questions[0] ?? openPoints.decisions[0];
+		lines.push(
+			lead
+				? `Waiting on you: ${parts.join(" and ")}, starting with ${said(lead)}.`
+				: `Waiting on you: ${parts.join(" and ")}.`,
+		);
+	}
 	if (facts.lastTurn != null) {
 		const verb = Object.hasOwn(LAST_TURN_VERB, facts.lastTurn.stopReason)
 			? LAST_TURN_VERB[facts.lastTurn.stopReason]
 			: "finished";
 		const tools = Number.isFinite(facts.lastTurn.toolCount) ? Math.max(0, Math.floor(facts.lastTurn.toolCount)) : 0;
 		lines.push(`The last turn ${verb} ${tools === 0 ? "with no tool calls" : `after ${unit(tools, "tool call")}`}.`);
-		const reply = facts.lastTurn.lastResponse ? firstSentence(facts.lastTurn.lastResponse) : "";
+		const reply = openPoints?.spoken
+			? said(openPoints.spoken)
+			: facts.lastTurn.lastResponse
+				? firstSentence(facts.lastTurn.lastResponse)
+				: "";
 		if (reply.length > 0) lines.push(`Last reply: ${reply}${/[.!?…]$/u.test(reply) ? "" : "."}`);
 	}
 	const tasks = facts.plan?.tasks ?? [];

@@ -9,7 +9,7 @@ import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
 import {
 	createBackgroundCallJournal,
-	createNextPromptSuggestionService,
+	createTurnReaderService,
 	taskMemoryBankSize,
 } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
@@ -102,16 +102,16 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 	// One watcher per process: the footer, the /tasks overlay and the session-addressed handoff all read its cache.
 	const userTasksInbox = watchUserTasksInbox({ path: userTasks.path, read: () => userTasks.snapshot() });
 	termination.onTerminate(() => userTasksInbox.dispose());
-	// TUI-only prewire for background next-prompt suggestions (#55): zero triggers until interactive UI activates it.
-	const suggestionSessionSpendUsd = (): number =>
+	// Single post-turn reader: open questions, silent decisions, next steps, live title, and phone spoken summary.
+	const readerSessionSpendUsd = (): number =>
 		result.getContract("scheduling")?.preflight().currentUsd ?? telemetry.sessionSpend().usd ?? 0;
-	const suggestionCallJournal = createBackgroundCallJournal(
+	const readerCallJournal = createBackgroundCallJournal(
 		providers,
 		() => telemetry.acquireTelemetrySession,
 		() => session?.current(),
 		() => telemetry,
 	);
-	const admitSuggestionModelFlow = (destination: {
+	const admitReaderModelFlow = (destination: {
 		connectionId: string;
 		runtimeId: string;
 		wireModelId: string;
@@ -124,22 +124,22 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				model: destination.wireModelId,
 			}),
 		);
-	const nextPromptSuggestions = createNextPromptSuggestionService({
+	const turnReader = createTurnReaderService({
 		providers,
 		getSettings: getCurrentSettings,
 		bus,
-		admitModelFlow: admitSuggestionModelFlow,
-		sessionSpendUsd: suggestionSessionSpendUsd,
+		admitModelFlow: admitReaderModelFlow,
+		sessionSpendUsd: readerSessionSpendUsd,
 		admitMeteredCall: async (target) => {
 			await result.getContract("scheduling")?.admitMeteredCall?.({
 				...target,
 				sessionId: target.sessionId ?? session?.current()?.id ?? null,
 			});
 		},
-		callJournal: suggestionCallJournal,
+		callJournal: readerCallJournal,
 	});
 	termination.onDrain(() => {
-		nextPromptSuggestions.cancel();
+		turnReader.cancel();
 	});
 	const { startInteractive } = await seams.loadInteractiveIndex();
 	const outerHerdr = outerHerdrCoords();
@@ -278,6 +278,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		getTaskBoard: () => taskBoard.cachedSnapshot(),
 		editTaskBoard: (mutation) => taskBoard.apply(mutation, "operator"),
 		getDecisionBoard: () => decisionBoard.snapshot(),
+		recordOperatorDecision: (input) => decisionBoard.recordOperatorDecision(input),
 		absorbFlow: (set) => flowLedger.absorb(set, { tool: "handoff" }),
 		sessionFlowRestricted: (sessionId) => flowLedger.isRestricted(sessionId),
 		supersedeDecision: (interviewId, key, correction) => decisionBoard.supersede(interviewId, key, correction),
@@ -329,7 +330,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		},
 		getTaskMemorySeedOffer,
 		seedTaskMemory: seedCurrentTaskMemoryFromHandoff,
-		nextPromptSuggestions,
+		turnReader,
 		stateDir: pancodeStateDir(),
 		dataDir: pancodeDataDir(),
 		registerReportReviewOpener: (open) => {
@@ -447,7 +448,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 			await termination.shutdown(0);
 		},
 	}).finally(() => {
-		nextPromptSuggestions.cancel();
+		turnReader.cancel();
 		outerHerdrReporter?.dispose();
 		pantermWorkspaceDrained = true;
 		void pantermWorkspaceReporter?.flush();

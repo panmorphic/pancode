@@ -109,6 +109,7 @@ function isValidCutPoint(entry: SessionEntry): boolean {
 		case "workerRun":
 		case "contextEviction":
 		case "contextRecall":
+		case "openPoints":
 			return false;
 	}
 }
