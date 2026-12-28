@@ -10,6 +10,7 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
+import { asRecord } from "../../core/type-guards.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import { shellExitSpeaksForCommand } from "../../tools/shell-exit-scope.js";
 import { captureProofSnapshot, readObservedProof } from "../../tools/verify/proof.js";
@@ -21,8 +22,7 @@ import { shellStatusMasked } from "./check-command-shape.js";
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
-import { asRecord } from "./finish-entries.js";
-import { mutationPathsForTool } from "./finish-mutations.js";
+import { expandShellTarget, mutationPathsForTool } from "./finish-mutations.js";
 import { statSync } from "./judged-files.js";
 import { createFactFold } from "./observed-checks.js";
 import { detectAllValidationCommands } from "./protected-artifacts.js";
@@ -46,7 +46,6 @@ export interface RunEffects {
 	unattributableVerificationCommands: ReadonlySet<string>;
 	writeRecordComplete: boolean;
 	writeRecordDowngrades: ReadonlyArray<WriteRecordDowngrade>;
-	executedShellCommands?: ReadonlyArray<string>;
 	unclassifiedAfterLastCheck?: ReadonlyArray<string>;
 	unclassifiedFailed?: ReadonlyArray<string>;
 	failedWrites?: ReadonlyArray<string>;
@@ -79,10 +78,8 @@ interface RunEffectsRecorderOptions {
 }
 
 export interface RunEffectsRecorder {
-	started(toolCallId: string): boolean;
 	start(toolCallId: string, toolName: string, args: Record<string, unknown> | undefined): void;
 	finish(toolCallId: string, failed: boolean, result?: unknown, fact?: CallFact): void;
-	checkOutcome(toolCallId: string, outcome: "ok" | "error" | "blocked", unresolved?: boolean, fact?: CallFact): void;
 	snapshot(): RunEffects;
 	checkFreshness(): CheckFreshness;
 	readonly gitHelpers: boolean;
@@ -115,7 +112,7 @@ function readToolTargetPath(tool: string, args: Record<string, unknown> | undefi
 	return isSameOrDescendant(resolved, cwd) ? path.relative(cwd, resolved) || "." : resolved;
 }
 
-function pathStatFingerprint(target: string): string | null {
+export function pathStatFingerprint(target: string): string | null {
 	try {
 		const s = judgeByText(() => statSync(target));
 		return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
@@ -167,9 +164,9 @@ export function checkOutputReader(
 	cwd: string,
 	env: NodeJS.ProcessEnv = process.env,
 	configuredScratchRoots: ReadonlyArray<string> = [],
-	gitAnswers = new Map<string, boolean>(),
 	startedAt?: number,
 ): CheckOutputReader & { outsideOrScratch(base: string, countExternal?: boolean): (target: string) => boolean } {
+	const gitAnswers = new Map<string, boolean>();
 	const git = (args: string[], target: string, answer: (status: number | null) => boolean): boolean => {
 		const key = `${args[0]}\0${target}`;
 		let known = gitAnswers.get(key);
@@ -197,10 +194,8 @@ export function checkOutputReader(
 		}
 	};
 	const expand = (base: string, target: string): string | null => {
-		const out = target
-			.replace(/^~(?=\/|$)/u, "$HOME")
-			.replace(/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu, (_, b, bare) => env[b ?? bare] || "\0");
-		return /^~|[$`\0]/u.test(out) ? null : resolveOperand(base, out);
+		const out = expandShellTarget(target, env);
+		return out === null || out.startsWith("~") ? null : resolveOperand(base, out);
 	};
 	const inScratch = (resolved: string): boolean => {
 		const inWs = isSameOrDescendant(resolved, cwd);
@@ -261,16 +256,13 @@ export function callChangesTree(
 	return classifyCall(toolName, args, { cwd, outputTarget, gitHelpers: options.gitHelpers === true }).changesTree;
 }
 
-/** Whether a settled call passed a check that speaks for it; legacy callers without a Fact delegate to the producer. */
+/** Whether a settled call passed a check that speaks for it. */
 export function checkPassedForCall(
 	toolName: string,
 	args: Record<string, unknown> | undefined,
 	details: Readonly<Record<string, unknown>> | undefined,
 	cwd: string,
-	fact?: CallFact,
 ): boolean {
-	const ok = (f: CallFact) => f.delivery === "ran" && f.outcome === "passed" && f.check?.settled === true;
-	if (fact !== undefined) return isCallFact(fact) && ok(fact);
 	if (details?.unresolved === true || details?.kind === "error") return false;
 	const collect =
 		toolName === ToolNames.Monitor &&
@@ -280,16 +272,13 @@ export function checkPassedForCall(
 		typeof details.command === "string";
 	const tool = collect ? ToolNames.Bash : toolName;
 	if (tool === ToolNames.Bash && (details?.outcome !== "success" || details.exitCode !== 0)) return false;
-	return ok(
-		createCallFactProducer({ cwd }).settle(undefined, {
-			tool,
-			args: collect
-				? { command: details.command, ...(typeof details.cwd === "string" ? { cwd: details.cwd } : {}) }
-				: args,
-			verdictOutcome: "ok",
-			result: { kind: "ok", ...(details ? { details } : {}) },
-		}),
-	);
+	const fact = createCallFactProducer({ cwd }).settle(undefined, {
+		tool,
+		args: collect ? { command: details.command, ...(typeof details.cwd === "string" ? { cwd: details.cwd } : {}) } : args,
+		verdictOutcome: "ok",
+		result: { kind: "ok", ...(details ? { details } : {}) },
+	});
+	return fact.delivery === "ran" && fact.outcome === "passed" && fact.check?.settled === true;
 }
 
 export const sessionChangesTree =
@@ -395,7 +384,6 @@ interface PendingCall {
 	proofCheck: string | null;
 	targetPaths: string[];
 	beforeStats: Map<string, string | null> | undefined;
-	fact: CallFact | undefined;
 }
 
 /** Feed settled calls to the fold without replaying the ledger. */
@@ -414,7 +402,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const verifyCmdRevs = new Map<string, number>();
 	const unattributableVerifyCmds = new Set<string>();
 	const downgrades = new Map<string, WriteRecordDowngrade>();
-	const executedShellCommands: string[] = [];
 	const proofs = new Map<string, { observed: ObservedProof; root: string }>();
 	const latestProofCalls = new Map<string, string>();
 
@@ -434,7 +421,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env);
 			return cachedGitHelpers;
 		},
-		started: (id) => pending.has(id),
 		start(id, tool, args) {
 			const proofCheck = tool === ToolNames.Verify && typeof args?.check === "string" ? args.check.trim() : null;
 			if (proofCheck !== null) {
@@ -454,18 +440,12 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					isOpaqueTool(tool, args) && targetPaths.length
 						? new Map(targetPaths.map((t) => [t, pathStatFingerprint(t)] as const))
 						: undefined,
-				fact: undefined,
 			});
 		},
-		checkOutcome(id, _reported, _unresolved, fact) {
-			const entry = pending.get(id);
-			if (entry && fact && isCallFact(fact)) entry.fact = fact;
-		},
-		finish(id, _callFailed, result, explicitFact) {
+		finish(id, _callFailed, result, fact) {
 			const call = pending.get(id);
 			pending.delete(id);
 			if (!call) return;
-			const fact = explicitFact ?? call.fact;
 			if (!isCallFact(fact)) return recordOpaque(id, call.tool, call.args);
 			if (call.tool === ToolNames.Gateway && fact.steps?.length) {
 				for (const child of gatewayChainReceipts(call.tool, result, fact)) {
@@ -496,9 +476,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				if (effectiveTool === ToolNames.Verify) verifyCallsRanAt.set(id, rev);
 				if (fact.of && call.tool !== effectiveTool) toolsRanAt.set(call.tool, rev);
 			}
+			const targets = new Set([...call.targetPaths, ...(fact.changes.kind === "none" ? [] : (fact.changes.paths ?? []))]);
 			if (fact.outcome !== "passed") {
 				const opaque = isOpaqueTool(effectiveTool, effectiveArgs);
-				const targets = new Set([...call.targetPaths, ...(fact.changes.kind === "none" ? [] : (fact.changes.paths ?? []))]);
 				for (const t of targets) {
 					if (opaque && call.beforeStats?.has(t) && pathStatFingerprint(t) !== call.beforeStats.get(t)) continue;
 					failedMutationPaths.add(t);
@@ -513,10 +493,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				if (proof && proofRoot) proofs.set(call.proofCheck, { observed: proof, root: proofRoot });
 			}
 			if (mutated) options.onWorkspaceChange?.(id);
-			for (const t of [
-				...call.targetPaths,
-				...(fact.changes.kind !== "none" && fact.changes.paths ? fact.changes.paths : []),
-			]) {
+			for (const t of targets) {
 				mutatedPaths.add(t);
 				failedWrites.delete(t);
 			}
@@ -528,20 +505,17 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				);
 				for (const c of split.attributable) recordVerifyCmd(c, checkedRev);
 				for (const c of split.unattributable) unattributableVerifyCmds.add(c);
-				executedShellCommands.push(effectiveCommand);
 			} else if (effectiveTool === ToolNames.Verify) {
 				recordVerifyCmd("tool:verify", checkedRev);
 				if (verifyCommand) {
 					const ran = validationCommandOf(ToolNames.Bash, { command: verifyCommand }, "grounding");
 					if (ran) recordVerifyCmd(ran, checkedRev);
-					executedShellCommands.push(verifyCommand);
 					if (call.proofCheck)
 						passedVerifyRuns.set(id, { check: call.proofCheck, command: verifyCommand, revision: launchMutationCount });
 				}
 			} else {
 				const vCmd = validationCommandOf(effectiveTool, effectiveArgs, "grounding");
 				if (vCmd) recordVerifyCmd(vCmd, checkedRev);
-				if (effectiveCommand) executedShellCommands.push(effectiveCommand);
 			}
 		},
 		snapshot() {
@@ -571,7 +545,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				unattributableVerificationCommands: new Set(unattributableVerifyCmds),
 				writeRecordComplete: downgrades.size === 0,
 				writeRecordDowngrades: [...downgrades.values()].map((e) => ({ ...e })),
-				executedShellCommands: [...executedShellCommands],
 				unclassifiedAfterLastCheck: state.unclassifiedAfterLastCheck,
 				unclassifiedFailed: state.unclassifiedFailed,
 				failedWrites: [...failedWrites.keys()].filter((f) => pathStatFingerprint(f) === failedWrites.get(f)),

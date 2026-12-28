@@ -51,19 +51,11 @@ export function observeHeadlessRun(input: {
 	/** The run's workspace and `safety.scratchRoots`, for the dispatch run records; absent, none is read. */
 	workspaceRoot?: string;
 	scratchRoots?: ReadonlyArray<string>;
-	/** The run's git helper answer at `workspaceRoot`, from its run-effects recorder. */
-	gitHelpers?: boolean;
 }): HeadlessObserved {
 	const own = input.entries.slice(Math.max(0, input.start));
 	const checks = input.toolCalls > 0 ? standingChecksFromFacts(own) : [];
 	if (input.toolCalls > 0 && input.workspaceRoot !== undefined)
-		for (const run of standingDispatchRuns(
-			input.entries,
-			input.start,
-			input.workspaceRoot,
-			input.scratchRoots,
-			input.gitHelpers,
-		))
+		for (const run of standingDispatchRuns(input.entries, input.start, input.workspaceRoot, input.scratchRoots))
 			checks.push({ name: run, passed: true });
 	// The receipt's own rule: the recorder lists a call only while an outcome stands, so both surfaces count one list (x6-6).
 	// A red one is listed regardless and named apart, redacted as the receipt redacts it (x8-2).

@@ -61,14 +61,11 @@ export function fileMutations(calls: readonly FileCall[], place?: { workspaceRoo
 }
 
 /** A shell target with `~`, `$TMPDIR` and `$HOME` expanded, or null while it still names a variable or substitution. */
-function expandShellTarget(target: string): string | null {
-	const expanded = target
+export function expandShellTarget(target: string, env: NodeJS.ProcessEnv = process.env): string | null {
+	const out = target
 		.replace(/^~(?=\/|$)/u, "$HOME")
-		.replace(
-			/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu,
-			(_match, braced?: string, bare?: string) => process.env[braced ?? bare ?? ""] || "\0",
-		);
-	return /[$`\0]/u.test(expanded) ? null : expanded;
+		.replace(/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu, (_, b, bare) => env[b ?? bare] || "\0");
+	return /[$`\0]/u.test(out) ? null : out;
 }
 
 /**

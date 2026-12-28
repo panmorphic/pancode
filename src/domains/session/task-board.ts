@@ -2,8 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { TASK_BOARD_COMPLETION_CLAIM_PREFIX } from "../../core/task-board-claims.js";
+import type { UserTaskBatchTransition } from "../user-tasks/store.js";
 import {
+	activeLeafOf,
 	isSessionEntry,
+	type TaskLedgerEntry,
 	type TaskLedgerGoal,
 	type TaskLedgerStatus,
 	type TaskLedgerValidationEvidence,
@@ -154,24 +157,12 @@ export type TaskBoardMutationResult =
 	| { ok: true; board: TaskBoardSnapshot; notes: ReadonlyArray<string> }
 	| { ok: false; message: string };
 
-export type PreparedBoardLinkedStep =
-	| { readonly mutationIndex: number; readonly kind: "pick"; readonly userTaskId: string; readonly rowId: string }
-	| {
-			readonly mutationIndex: number;
-			readonly kind: "done";
-			readonly userTaskId: string;
-			readonly rowId: string;
-			readonly evidence: string;
-	  }
-	| {
-			readonly mutationIndex: number;
-			readonly kind: "block";
-			readonly userTaskId: string;
-			readonly rowId: string;
-			readonly reason: string;
-	  };
+interface PreparedBoardLinkedStep {
+	readonly mutationIndex: number;
+	readonly transition: UserTaskBatchTransition;
+}
 
-export interface PreparedTaskBoardBatch {
+interface PreparedTaskBoardBatch {
 	readonly notes: ReadonlyArray<string>;
 	/** Next pending row started automatically by `done` when no explicit `start` ran in the same batch. */
 	readonly autoStartedId: string | null;
@@ -181,7 +172,7 @@ export interface PreparedTaskBoardBatch {
 	commit(): TaskBoardMutationResult;
 }
 
-export type TaskBoardBatchPrepareResult =
+type TaskBoardBatchPrepareResult =
 	| { ok: true; prepared: PreparedTaskBoardBatch | null }
 	| { ok: false; failedIndex: number; message: string };
 
@@ -191,15 +182,7 @@ export type TaskBoardBatchPrepareResult =
  * snapshot to the active branch leaf (or null before any message turn), so
  * `/tree`, `/rewind`, fork and resume restore the exact branch's board.
  */
-export interface TaskLedgerEntryFields {
-	kind: "taskLedger";
-	parentTurnId: string | null;
-	boardId: string;
-	goals: TaskLedgerGoal[];
-	subgoals: TaskLedgerGoal[];
-	activeRunIds: string[];
-	requiredValidationEvidence: TaskLedgerValidationEvidence[];
-}
+type TaskLedgerEntryFields = Omit<TaskLedgerEntry, "turnId" | "timestamp">;
 
 interface TaskBoardStoreDeps {
 	/**
@@ -349,36 +332,14 @@ function toTaskLedgerEntryFields(board: TaskBoardSnapshot, parentTurnId: string 
 	};
 }
 
-function activeLeafFromEntries(entries: ReadonlyArray<unknown>): string | null {
-	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const entry = entries[index];
-		if (entry && typeof entry === "object" && (entry as { kind?: unknown }).kind === "message") {
-			const turnId = (entry as { turnId?: unknown }).turnId;
-			if (typeof turnId === "string" && turnId.length > 0) return turnId;
-		}
-	}
-	return null;
-}
-
-function isTaskLedgerShaped(value: unknown): value is {
-	kind: "taskLedger";
-	boardId: string;
-	timestamp?: string;
-	goals: TaskLedgerGoal[];
-	subgoals: TaskLedgerGoal[];
-	requiredValidationEvidence: TaskLedgerValidationEvidence[];
-} {
-	return isSessionEntry(value) && value.kind === "taskLedger";
-}
-
 /**
  * Fold a session's entries back into a board. Each taskLedger entry is a full
  * snapshot, so the last one wins; earlier entries are history, not deltas.
  */
 export function foldTaskBoard(entries: ReadonlyArray<unknown>): TaskBoardSnapshot | null {
-	let last: ReturnType<typeof toEntryView> = null;
+	let last: TaskBoardSnapshot | null = null;
 	for (const raw of entries) {
-		if (isTaskLedgerShaped(raw)) last = toEntryView(raw);
+		if (isSessionEntry(raw) && raw.kind === "taskLedger") last = toEntryView(raw);
 	}
 	return last;
 }
@@ -394,7 +355,7 @@ export function foldSessionTaskHistory(entries: ReadonlyArray<unknown>): Session
 	};
 	const boards = new Map<string, MutableHistoryBoard>();
 	for (const [index, raw] of entries.entries()) {
-		if (!isTaskLedgerShaped(raw)) continue;
+		if (!isSessionEntry(raw) || raw.kind !== "taskLedger") continue;
 		const view = toEntryView(raw);
 		if (!view) continue;
 		const boardId = raw.boardId;
@@ -420,16 +381,7 @@ export function foldSessionTaskHistory(entries: ReadonlyArray<unknown>): Session
 		.map(({ lastIndex: _lastIndex, tasks, ...board }) => ({ ...board, tasks: [...tasks.values()] }));
 }
 
-function acceptanceRequirementDescription(check: string): string {
-	return `Operator acceptance requirement: ${check} (declaration only; see verification receipts for execution status)`;
-}
-
-function toEntryView(entry: {
-	boardId: string;
-	goals: TaskLedgerGoal[];
-	subgoals: TaskLedgerGoal[];
-	requiredValidationEvidence: TaskLedgerValidationEvidence[];
-}): TaskBoardSnapshot | null {
+function toEntryView(entry: TaskLedgerEntry): TaskBoardSnapshot | null {
 	const boardGoal = entry.goals[0];
 	if (!boardGoal) return null;
 	return {
@@ -563,7 +515,7 @@ function applyMutation(
 		if (mutation.verification && mutation.verification.length > 0) {
 			picked.requiredValidationEvidence = mutation.verification.map((item, index) => ({
 				id: `${picked.id}.acceptance.${index}`,
-				description: acceptanceRequirementDescription(item.check),
+				description: `Operator acceptance requirement: ${item.check} (declaration only; see verification receipts for execution status)`,
 				command: item.check,
 				status: "required",
 				notes: `timeoutMs=${item.timeoutMs}`,
@@ -779,8 +731,7 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				const explicit = deps.getActiveLeafTurnId();
 				if (explicit) return { ok: true, leaf: explicit };
 			}
-			if (!deps.readEntries) return { ok: true, leaf: null };
-			return { ok: true, leaf: activeLeafFromEntries(deps.readEntries()) };
+			return { ok: true, leaf: activeLeafOf(deps.readEntries?.() ?? []) };
 		} catch (error) {
 			return {
 				ok: false,
@@ -852,7 +803,10 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				const pickedRow = result.board.tasks.at(-1);
 				if (pickedRow?.userTaskId !== mutation.userTaskId)
 					return { ok: false, failedIndex: index, message: "pickup did not produce a linked row" };
-				linkedSteps.push({ mutationIndex: index, kind: "pick", userTaskId: mutation.userTaskId, rowId: pickedRow.id });
+				linkedSteps.push({
+					mutationIndex: index,
+					transition: { kind: "pick", id: mutation.userTaskId, boardTaskId: pickedRow.id },
+				});
 			} else if (mutation.op === "start") {
 				const prevRow = working?.tasks.find((task) => task.id === mutation.id);
 				if (prevRow?.status !== "active") startedInCall.add(mutation.id);
@@ -861,20 +815,24 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				if (targetAtStep?.userTaskId) {
 					linkedSteps.push({
 						mutationIndex: index,
-						kind: "done",
-						userTaskId: targetAtStep.userTaskId,
-						rowId: targetAtStep.id,
-						evidence: mutation.evidence,
+						transition: {
+							kind: "done",
+							id: targetAtStep.userTaskId,
+							boardTaskId: targetAtStep.id,
+							evidence: mutation.evidence,
+						},
 					});
 				}
 				lastDoneId = mutation.id;
 			} else if (mutation.op === "block" && targetAtStep?.userTaskId) {
 				linkedSteps.push({
 					mutationIndex: index,
-					kind: "block",
-					userTaskId: targetAtStep.userTaskId,
-					rowId: targetAtStep.id,
-					reason: mutation.reason,
+					transition: {
+						kind: "block",
+						id: targetAtStep.userTaskId,
+						boardTaskId: targetAtStep.id,
+						reason: mutation.reason,
+					},
 				});
 			}
 			working = result.board;

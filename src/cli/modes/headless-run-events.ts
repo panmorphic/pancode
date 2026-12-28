@@ -32,7 +32,6 @@ import type { SafetyBlockedAttempt } from "../../domains/dispatch/types.js";
 import { describeMissing, missingFromFailedCall } from "../../domains/install/setup-status.js";
 import { CITATION_CHECK_PREFIX } from "../../domains/safety/citation-grounding.js";
 import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
-import { type RunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { formatStatedWait } from "../../domains/session/retry.js";
 import { callRepeatsAsRead } from "../../engine/loop-guard.js";
@@ -295,14 +294,6 @@ function withAnswerEntries(
 ): HeadlessMainAgentResult {
 	const answer = turnAnswer(answerEntries);
 	return { ...current, answerEntries, text: answer.text, narration: answer.narration };
-}
-
-/** Fold one tool event into the run's effects; a headless finish carries its registry outcome on the end event. */
-export function recordRunEffect(recorder: RunEffectsRecorder, event: ChatLoopEvent): void {
-	const outcome = (event as { outcome?: unknown }).outcome;
-	if (event.type === "tool_execution_end" && (outcome === "ok" || outcome === "error" || outcome === "blocked"))
-		recorder.checkOutcome(event.toolCallId, outcome, (event as { unresolved?: unknown }).unresolved === true);
-	recordToolExecutionEffects(recorder, event);
 }
 
 /**

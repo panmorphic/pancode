@@ -2,14 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
-import type { CallFact } from "../core/call-fact.js";
-import { isCallFact } from "../core/call-fact.js";
+import { type CallFact, isCallFact } from "../core/call-fact.js";
 import type { TurnEnd, TurnEndRunningHandle } from "../core/turn-end.js";
 import { selfSentHeading } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import { countNoun } from "../core/views/count-words.js";
-import type { SessionEntry } from "../domains/session/index.js";
-import { activePath } from "../domains/session/index.js";
+import { activePath, type SessionEntry } from "../domains/session/index.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { CARD_CALLOUT_MAX_WIDTH, CARD_GUTTER } from "./card.js";
@@ -63,33 +61,37 @@ function userKind(entry: SessionEntry): "operator" | "away" | "queued" | "other"
 /**
  * Sum settled self-started turns between the previous operator turn and `operatorTurnId` on its active branch.
  * Reads host-written `TurnEnd` records (plus host `CallFact.check` facts on those turns for check names).
+ * When the caller already holds the active branch and `activeTargetIndex`, skip re-resolving the branch.
  */
-export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTurnId: string): AwaySummary | null {
-	const branch = activePath(entries, operatorTurnId);
-	const target = branch.findIndex((e) => e.kind === "message" && e.turnId === operatorTurnId);
-	if (target < 0 || userKind(branch[target] as SessionEntry) !== "operator") return null;
+export function readAwaySummary(
+	entries: ReadonlyArray<SessionEntry>,
+	operatorTurnId: string,
+	activeTargetIndex?: number,
+): AwaySummary | null {
+	const branch = activeTargetIndex !== undefined ? entries : activePath(entries, operatorTurnId);
+	const target = activeTargetIndex ?? branch.findIndex((e) => e.kind === "message" && e.turnId === operatorTurnId);
+	const targetEntry = branch[target];
+	if (targetEntry?.kind !== "message" || targetEntry.turnId !== operatorTurnId || userKind(targetEntry) !== "operator")
+		return null;
 
 	const turnEnds = new Map<string, TurnEnd>();
-	for (const e of branch) {
-		if (e.kind === "custom" && e.customType === "turnOutcome" && isRecord(e.data)) {
-			if (typeof e.data.turnId === "string" && isTurnEnd(e.data.turnEnd)) turnEnds.set(e.data.turnId, e.data.turnEnd);
-		}
-	}
-
-	let start = 0;
+	let firstAway = -1;
 	for (let i = target - 1; i >= 0; i -= 1) {
-		if (userKind(branch[i] as SessionEntry) === "operator") {
-			start = i + 1;
-			break;
+		const e = branch[i] as SessionEntry;
+		const kind = userKind(e);
+		if (kind === "operator") break;
+		if (kind === "away") firstAway = i;
+		if (e.kind === "custom" && e.customType === "turnOutcome" && isRecord(e.data)) {
+			const { turnId, turnEnd } = e.data;
+			if (typeof turnId === "string" && !turnEnds.has(turnId) && isTurnEnd(turnEnd)) turnEnds.set(turnId, turnEnd);
 		}
 	}
-	const firstAway = branch.slice(start, target).findIndex((e) => userKind(e) === "away");
 	if (firstAway < 0) return null;
 
 	const awayTurns: Array<{ end: TurnEnd; calls: CallFact[] }> = [];
 	const seen = new Set<string>();
 	let current: { end: TurnEnd; calls: CallFact[] } | null = null;
-	for (let i = start + firstAway; i < target; i += 1) {
+	for (let i = firstAway; i < target; i += 1) {
 		const row = branch[i] as SessionEntry;
 		if (row.kind !== "message") continue;
 		if (row.role === "user") {
@@ -149,8 +151,9 @@ export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTu
 		for (const q of end.outstanding.questions) if (q.trim().length > 0) questions.add(q.trim());
 	}
 
-	const passedChecks = [...checks.values()].filter((c) => c.passed).map((c) => c.name);
-	const failedChecks = [...checks.values()].filter((c) => !c.passed).map((c) => c.name);
+	const passedChecks: string[] = [];
+	const failedChecks: string[] = [];
+	for (const c of checks.values()) (c.passed ? passedChecks : failedChecks).push(c.name);
 	const lastEnd = awayTurns[awayTurns.length - 1]?.end as TurnEnd;
 
 	return {

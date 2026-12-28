@@ -14,6 +14,7 @@ import { GLYPH } from "../../core/glyphs.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { STORE_REPLACES_ARG, storeReplacedBlob } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { isRecord } from "../../core/type-guards.js";
 import {
 	characterClassSwitchRate,
 	createRedactionTally,
@@ -182,7 +183,7 @@ export interface CallActionDescriptor {
 const CALL_ACTION_OBJECT_MAX_CHARS = 64;
 
 /** Maximum characters carried by the approval overlay's one-line call target. */
-export const CALL_TARGET_MAX_CHARS = 120;
+const CALL_TARGET_MAX_CHARS = 120;
 
 /**
  * The verb and object field for each tool PanCode ships, plus the ACP tool kinds
@@ -373,9 +374,7 @@ export function describeCallAction(
 	}
 	// A tasks call batches board ops and limitations; describe a single limit op with its reason and scope, or name the ops.
 	if (tool === "tasks" && Array.isArray(args?.ops)) {
-		const ops = args.ops.filter(
-			(item): item is Record<string, unknown> => item !== null && typeof item === "object" && !Array.isArray(item),
-		);
+		const ops = args.ops.filter(isRecord);
 		if (ops.length === 1 && ops[0]?.op === "limit" && typeof ops[0].scope === "string") {
 			const reason =
 				typeof ops[0].reason === "string" && ops[0].reason.trim().length > 0 ? `${ops[0].reason.trim()}: ` : "";
@@ -608,7 +607,7 @@ function gatewayArgsTarget(args: Record<string, unknown>): string | null {
 	const capability = typeof envelope.capability === "string" ? envelope.capability.trim() : "";
 	const inner = envelope.args;
 	if (capability.length === 0 || capability === ToolNames.Gateway) return null;
-	if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return null;
+	if (!isRecord(inner)) return null;
 	const target = describeCallTarget(capability, inner as Record<string, unknown>, undefined, Number.POSITIVE_INFINITY);
 	return target.length > 0 ? target : null;
 }
