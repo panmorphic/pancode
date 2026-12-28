@@ -45,6 +45,7 @@ import type { ChatCancelOptions, StepPipelineEnd } from "./chat-loop.js";
 import type { SubmitEvidence } from "./run-evidence.js";
 import { RunEvidenceLog } from "./run-evidence.js";
 import type { ModelRequestFacts } from "./status-types.js";
+import type { turnCallFacts } from "./turn-middleware/turn-end.js";
 
 export interface ChatLoopConnection {
 	connection: ConnectionDescriptor;
@@ -429,18 +430,13 @@ export interface ChatTurnState {
 	/** The completion this submitted turn declared through `finish`, or null; feeds turn_end metadata (fleet design 4.3). */
 	turnCompletion: CompletionDeclaration | null;
 	/** The host's seal of how the last turn ended: the claim beside its assessment from the turn's facts (fleet design 4.3). */
-	turnSealedCompletion: SealedCompletion | null;
+	turnSealedCompletion: (SealedCompletion & { observed?: ReturnType<typeof turnCallFacts> }) | null;
 	/** A tool other than `finish` ran since the operator's prompt; a continuation of that prompt keeps it. */
 	turnCalledWork: boolean;
-	/** The single doubt return (verification or pinned finish) is spent; continuations keep it. */
+	/** Verification, a missing output, a pinned finish and a declared return share this prompt's one round. */
 	finishRoundSpent: boolean;
 	/** True while the one pinned `finish` doubt-return round is in flight; when it settles the turn ends in any case. */
 	pinnedFinishInFlight: boolean;
-	/**
-	 * This operator prompt's one refusal of a `finish(done)` while an output its session named is absent is spent (M-4);
-	 * reset on a handed-over operator message, and a yolo continuation of the prompt keeps it.
-	 */
-	finishOutputRefused: boolean;
 	/**
 	 * An assistant reply segment settled in the current user turn (`replySegment !== null`): `finish.run` accepts a
 	 * declaration once this turn has replied, and `finishRoundDue` pins a declaration round only after it. Reset on
@@ -569,7 +565,6 @@ export type TurnRuntimeState = TurnStateView<
 	| "turnCalledWork"
 	| "finishRoundSpent"
 	| "pinnedFinishInFlight"
-	| "finishOutputRefused"
 	| "turnReplied"
 >;
 
@@ -580,6 +575,7 @@ export type TurnMiddlewareState = TurnStateView<
 	| "continuation"
 	| "currentTurnConstraints"
 	| "currentTurnOrigin"
+	| "promptOrigin"
 	| "lastTurnId"
 	| "synthesisToolLock"
 	| "toolBudgetLock"
@@ -608,7 +604,8 @@ export type TurnPersistenceState = TurnStateView<
 	"activeInterruptReason" | "runtime",
 	| "activeUserTurnId"
 	| "currentTurnOrigin"
-	| "finishOutputRefused"
+	| "finishRoundSpent"
+	| "turnCalledWork"
 	| "turnReplied"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
@@ -662,7 +659,6 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "boundaryStop"
 	| "budgetRoll"
 	| "currentTurnOrigin"
-	| "finishOutputRefused"
 	| "finishRoundSpent"
 	| "pinnedFinishInFlight"
 	| "interruptedAssistantMessage"
@@ -758,7 +754,6 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "currentPendingSkillPolicy"
 	| "currentTurnConstraints"
 	| "currentTurnOrigin"
-	| "finishOutputRefused"
 	| "finishRoundSpent"
 	| "pinnedFinishInFlight"
 	| "interruptedAssistantMessage"
@@ -897,6 +892,7 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "stepPolicyStop"
 	| "stepTurnScope"
 	| "submitGeneration"
+	| "finishRoundSpent"
 	| "turnCompletion"
 	| "turnSealedCompletion"
 >;
@@ -972,7 +968,6 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		turnCalledWork: false,
 		finishRoundSpent: false,
 		pinnedFinishInFlight: false,
-		finishOutputRefused: false,
 		turnReplied: false,
 		currentPendingSkillPolicy: undefined,
 		currentTurnConstraints: undefined,
@@ -1052,7 +1047,6 @@ export function beginSubmit(
 	state: TurnStateView<
 		never,
 		| RoundAccounting
-		| "finishOutputRefused"
 		| "finishRoundSpent"
 		| "pinnedFinishInFlight"
 		| "turnCalledWork"
@@ -1069,7 +1063,6 @@ export function beginSubmit(
 	if (kind !== "prompt") return;
 	state.turnCalledWork = false;
 	state.finishRoundSpent = false;
-	state.finishOutputRefused = false;
 	state.turnReplied = false;
 }
 

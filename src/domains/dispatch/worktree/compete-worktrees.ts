@@ -503,7 +503,7 @@ export function settleCompeteGroupRun(ownership: CompeteGroupOwnership, runId: s
 	replaceManifest(ownership, next);
 }
 
-export function markCompeteGroupWinnerPreserved(
+function markCompeteGroupWinnerPreserved(
 	ownership: CompeteGroupOwnership,
 	winnerIndex: number,
 	winnerMember?: number,
@@ -738,7 +738,7 @@ async function preserveCandidateWorktree(
 }
 
 /** Answers why the candidate's folder had to stay, or null; the worktree and its branch are gone either way. */
-export async function removeCandidateWorktree(
+async function removeCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	worktree: CandidateWorktree,
 	deleteBranch: boolean,
@@ -766,6 +766,33 @@ export async function removeCandidateWorktree(
 		throw new Error(`failed to remove candidate ${tag} from compete group ${ownership.group}`);
 	}
 	return left;
+}
+
+/** Preserve an unapplied winner and drop losers, or clean up the whole group. */
+export async function releaseCompeteGroup(
+	ownership: CompeteGroupOwnership,
+	keep: { index: number; member?: number } | null,
+	worktrees: ReadonlyArray<CandidateWorktree>,
+	errors: unknown[],
+): Promise<string[]> {
+	const left: Array<string | null> = [];
+	try {
+		if (keep) {
+			const preserved = markCompeteGroupWinnerPreserved(ownership, keep.index, keep.member);
+			for (const w of worktrees) {
+				if (w.index === keep.index && w.member === keep.member) continue;
+				await removeCandidateWorktree(preserved, w, true).then(
+					(why) => left.push(why),
+					(err) => errors.push(err),
+				);
+			}
+		} else {
+			left.push(await cleanupCompeteGroup(ownership));
+		}
+	} catch (err) {
+		errors.push(err);
+	}
+	return left.filter((why): why is string => why !== null);
 }
 
 /**

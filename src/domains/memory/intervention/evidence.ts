@@ -3,14 +3,13 @@
 
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import type { CallFact } from "../../../core/call-fact.js";
+import { type CallFact, callFactPassed } from "../../../core/call-fact.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../../lib/secrets/redact.js";
 import type { MiddlewareHookInput } from "../../middleware/types.js";
 import {
 	atWorkspaceRoot,
 	type CommandSegment,
-	callFactPassed,
 	commandSegment,
 	commandSegments,
 	verifyReceiptCommand,

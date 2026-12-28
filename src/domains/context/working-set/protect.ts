@@ -14,12 +14,13 @@
  * Pure over the entry, the index, and the policy input.
  */
 
+import { callFactFailed } from "../../../core/call-fact.js";
 import { skillActivationFromToolDetails } from "../../../core/skill-activation.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { latestSkillContextState, type SessionEntry } from "../../session/entries.js";
 import type { PolicyInput } from "./contract.js";
 import type { ChainMember, PathIndex, PathObservation } from "./path-index.js";
-import { callFactOf, isFailedFact, isRefusedFact, recalledRef, toolResultBodyTokens } from "./payload.js";
+import { callFactOf, isRefusedFact, recalledRef, toolResultBodyTokens } from "./payload.js";
 
 interface ProtectionContext {
 	entryIndex: number;
@@ -39,14 +40,6 @@ interface ProtectionContext {
 
 /** Ops whose identity is the file they touched, so a retry on the same path counts as the same call. */
 const PATH_IDENTIFIED_OPS = new Set(["read", "grep", "find"]);
-
-function isBlockedResult(payload: unknown): boolean {
-	return isRefusedFact(callFactOf(payload));
-}
-
-function isErrorResult(payload: unknown): boolean {
-	return isFailedFact(callFactOf(payload));
-}
 
 /**
  * The later call that resolved this failure: same tool with byte-identical
@@ -129,7 +122,7 @@ function isKeptChainMember(member: ChainMember, index: PathIndex): boolean {
  * so the aggregate stays, exactly as an unindexed standalone failure does.
  */
 function hasUnindexedChainFailure(payload: unknown, members: ReadonlyArray<ChainMember>): boolean {
-	return isFailedFact(callFactOf(payload)) && !members.some((member) => member.isError);
+	return callFactFailed(callFactOf(payload)) && !members.some((member) => member.isError);
 }
 
 const activeSkillLoadCache = new WeakMap<ReadonlyArray<SessionEntry>, ReadonlySet<string>>();
@@ -208,7 +201,7 @@ export function isProtected(entry: SessionEntry, ctx: ProtectionContext): boolea
 	// this setting may stay above the literal marker break-even point. The floor
 	// is the body's size, not the payload's: details never reach the model.
 	if (toolResultBodyTokens(entry.payload) < ctx.input.settings.minEvictableTokens) return true;
-	if (isBlockedResult(entry.payload)) return true;
+	if (isRefusedFact(callFactOf(entry.payload))) return true;
 	// A failed chain is an error result as a whole; its members, and the
 	// unindexed-failure check above, already answered the failure question.
 	if (members !== undefined) return false;
@@ -217,6 +210,6 @@ export function isProtected(entry: SessionEntry, ctx: ProtectionContext): boolea
 	// No observation means no way to ask whether a failure was resolved, so an
 	// unindexed failure stays. Everything else unindexed is an ordinary result
 	// the age rung may still take under pressure.
-	if (observation === undefined) return isErrorResult(entry.payload);
+	if (observation === undefined) return callFactFailed(callFactOf(entry.payload));
 	return isKeptObservation(observation, ctx.index);
 }

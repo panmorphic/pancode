@@ -125,7 +125,15 @@ export function createPresentationPanels(scope: PresentationScope) {
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		getTurnCompletion: () => deps.chat.lastTurnCompletion?.() ?? null,
-		getTurnDoubt: () => deps.chat.lastTurnAuthoredChecks?.().doubt ?? null,
+		getTurnDoubt: () => {
+			const facts = deps.chat.lastTurnDoubts?.() ?? [];
+			if (!facts.length) return null;
+			const a = keybindings.actionLabel("pancode.doubt.return");
+			const b = keybindings.actionLabel("pancode.turn.record");
+			return [`Doubt: ${facts.join("; ")}`, a && `${a} send back`, b && `${b} record`]
+				.filter(Boolean)
+				.join(` ${GLYPH.sep} `);
+		},
 		isCommandRunning: (id) =>
 			deps.backgroundWork?.list().some((shell) => shell.id === id && shell.state === "running") === true,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),

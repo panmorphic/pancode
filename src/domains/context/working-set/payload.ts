@@ -10,22 +10,14 @@
  * whatever the tool returned, usually `{ content: [...], details: {...} }`.
  */
 
-import { type CallFact, isCallFact } from "../../../core/call-fact.js";
+import { type CallFact, callFactPassed, isCallFact } from "../../../core/call-fact.js";
 import { effectiveToolCall } from "../../../core/tool-surface.js";
 import { isRecord } from "../../../core/type-guards.js";
 
 export const callFactOf = (payload: unknown): CallFact | undefined =>
 	isRecord(payload) && isCallFact(payload.fact) ? payload.fact : undefined;
-export const isPassedFact = (fact: CallFact | undefined): boolean =>
-	fact?.delivery === "ran" &&
-	fact.outcome === "passed" &&
-	(!fact.check || fact.check.settled || fact.check.observedOnly === true);
-export const isFailedFact = (fact: CallFact | undefined): boolean =>
-	fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
 export const isRefusedFact = (fact: CallFact | undefined): boolean =>
 	fact?.delivery === "refused" || fact?.delivery === "held";
-export const factChangedPaths = (fact: CallFact | undefined): ReadonlyArray<string> =>
-	fact && fact.changes.kind !== "none" ? (fact.changes.paths ?? []) : [];
 
 interface ToolResultPayload {
 	/** The payload object itself, or a synthetic wrapper when the payload is a bare value. */
@@ -153,7 +145,7 @@ export function withoutThinkingBlocks(content: unknown): unknown[] | undefined {
 
 /** The ref a recall-shaped tool result readmitted: `details.recall.ref`, written by context(scope=recall) and by a reread. */
 export function recalledRef(payload: unknown): string | null {
-	if (!isRecord(payload) || !isPassedFact(callFactOf(payload))) return null;
+	if (!isRecord(payload) || !callFactPassed(callFactOf(payload))) return null;
 	const result = payload.result;
 	const details = isRecord(result) && isRecord(result.details) ? result.details : null;
 	const recall = details !== null && isRecord(details.recall) ? details.recall : null;

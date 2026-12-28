@@ -310,6 +310,8 @@ Tap `Ctrl+Space` to start and again to stop, or hold it while you speak. The tex
 | `Alt+C` | `c` | Copy the proposed approval command to the system clipboard | |
 | `Alt+A` | `a` | Rotate through inline next-prompt suggestions on an empty composer | |
 | `Alt+B` | `b` | Send the innermost running command or dispatch to the background | |
+| `Alt+V` | `v` | Send Panos back with the last turn's standing doubt facts | |
+| `Alt+H` | `h` | Show the full TurnEnd record, facts, and checks of the last turn | |
 | — | `x` | Dismiss one notification | |
 | — | `y` | Toggle default and yolo autonomy for this session. Lowering is immediate. Raising opens a review that starts on keeping the current level and changes it only on **Raise to YOLO for this session**; the first switch to yolo shows its acceptance card instead | |
 <!-- keyboard-model:end -->

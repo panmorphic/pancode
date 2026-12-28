@@ -357,30 +357,17 @@ async function runCompeteMode(input: {
 	autonomy: ReturnType<NonNullable<DispatchToolDeps["getAutonomy"]>>;
 	timeoutMs: number | undefined;
 	deadlineAt: number | undefined;
-	signal: AbortSignal | undefined;
+	options: ToolInvokeOptions | undefined;
 	gateTelemetry: TelemetryContext | undefined;
 	sessionId: string | null | undefined;
 	reservationOwnerId: string | undefined;
 	background: BackgroundSwitch;
-	onUpdate: ((result: ToolResult) => void) | undefined;
 	operatorMail: OperatorMailChannel | undefined;
 	approvedExternal: ReadonlyArray<ApprovedExternalReadRoot>;
 	maxOutputBytes: number;
 	resultForm: DispatchResultForm;
 }): Promise<ToolResult> {
-	const {
-		deps,
-		requests,
-		review,
-		snapshot,
-		resolvedPlan,
-		autonomy,
-		timeoutMs,
-		deadlineAt,
-		signal,
-		gateTelemetry,
-		sessionId,
-	} = input;
+	const { deps, requests, review, snapshot, resolvedPlan, autonomy, options, sessionId } = input;
 	if (requests.length !== 1 || requests[0] === undefined) return { kind: "error", message: COMPETE_SINGLE_TASK_MESSAGE };
 	if (review !== undefined) return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
 	if (snapshot.compete === undefined)
@@ -402,27 +389,27 @@ async function runCompeteMode(input: {
 		base: requests[0],
 		compete,
 		autonomy,
-		timeoutMs,
-		signal,
-		gateTelemetry,
+		timeoutMs: input.timeoutMs,
+		deadlineAt: input.deadlineAt,
+		signal: options?.signal,
+		gateTelemetry: input.gateTelemetry,
 		sessionId,
+		turnId: options?.turnId,
+		turnConstraints: options?.turnConstraints,
+		hostRun: options?.hostRun,
 		reservationOwnerId: input.reservationOwnerId,
 		background: input.background,
-		onUpdate: input.onUpdate,
+		onUpdate: options?.onUpdate,
 		operatorMail: input.operatorMail,
 		envelope: snapshot.envelope,
-		deadlineAt,
 	};
 	try {
-		if (snapshot.detach) {
+		if (snapshot.detach)
 			return withApprovalHeaderLines(await runCompeteDetached(call), dispatchApprovalLines([], input.approvedExternal));
-		}
-		const outcome = await runCompete(call);
-		return competeResult(deps, outcome, autonomy, input.maxOutputBytes, input.resultForm);
+		return competeResult(deps, await runCompete(call), autonomy, input.maxOutputBytes, input.resultForm);
 	} catch (err) {
-		if (err instanceof DispatchBackgroundedError) {
+		if (err instanceof DispatchBackgroundedError)
 			return await backgroundedDispatchResult(deps, err, "compete", sessionId ?? null);
-		}
 		return { kind: "error", message: dispatchErrorMessage(err) };
 	}
 }
@@ -678,6 +665,7 @@ export async function runDispatchTool(
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
+		...(!snapshot.detach ? { stop: () => background.stop?.() } : {}),
 	});
 	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
@@ -756,12 +744,11 @@ export async function runDispatchTool(
 				autonomy,
 				timeoutMs: effectiveTimeoutMs,
 				deadlineAt,
-				signal: options?.signal,
+				options,
 				gateTelemetry,
 				sessionId,
 				reservationOwnerId,
 				background,
-				onUpdate: options?.onUpdate,
 				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,
 				approvedExternal,
 				maxOutputBytes,
@@ -824,11 +811,15 @@ export async function runDispatchTool(
 				requests,
 				mode,
 				sessionId,
+				turnId: options?.turnId,
+				deadlineAt,
 				reservationOwnerId,
 				timeoutMs: effectiveTimeoutMs,
 				writers: snapshot.writers,
 				envelope: snapshot.envelope,
 				select: snapshot.select,
+				turnConstraints: options?.turnConstraints,
+				hostRun: options?.hostRun,
 				onUpdate: options?.onUpdate,
 			} as const;
 			if (snapshot.detach) {
@@ -841,7 +832,6 @@ export async function runDispatchTool(
 			} = await runForegroundPlan({
 				...plan,
 				background,
-				deadlineAt,
 				signal: options?.signal,
 				explicitPreserve: args.apply === "preserve",
 				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,

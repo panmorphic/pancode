@@ -47,6 +47,7 @@ export {
 	openPeerCollective,
 	recordDecision,
 	recordGrant,
+	recordSettledCandidateSeat,
 	recordSubmission,
 	recordVerdict,
 	skipTasks,

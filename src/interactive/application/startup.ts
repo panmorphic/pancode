@@ -15,6 +15,7 @@ import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
+import { findResumablePlans } from "../../domains/dispatch/fleet-resume.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
 import { loadApiClient } from "../../engine/agent.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
@@ -213,10 +214,31 @@ export function createAppStartup(scope: ApplicationScope) {
 		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
 		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
 	};
+	const sessionId = () => deps.session?.current()?.id ?? deps.chat.getSessionId();
+	const pollResumablePlans = () =>
+		void (async () => {
+			scope.resumablePlans = [];
+			await deps.dispatch.awaitStartupRecovery?.();
+			const sid = sessionId();
+			const found = await findResumablePlans(sid, process.cwd());
+			if (startupAbort.signal.aborted || sid !== sessionId()) return;
+			scope.resumablePlans = found;
+			for (const item of found)
+				appendNotice("info", `Interrupted ${item.summary}. Press Enter to continue.`, busNoticeSink);
+			footer.refresh();
+			tui.requestRender();
+		})().catch((e) => notify("error", e instanceof Error ? e.message : String(e), "dispatch:resume"));
+	operatorSubscriptions.push(
+		deps.bus.subscribe("session.reattached", pollResumablePlans),
+		deps.bus.subscribe("session.parked", () => {
+			scope.resumablePlans = [];
+		}),
+	);
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;
 		// One task per loop iteration, so a key typed after the first frame waits for one of them at most.
 		const afterPaint = (task: () => void): void => void runInOwnTurn(task);
+		afterPaint(pollResumablePlans);
 		// The startup reload starts operator extension runtimes and commits the
 		// next extension and hook generation, walking every installed plugin
 		// again. Boot already committed a paired generation from the same

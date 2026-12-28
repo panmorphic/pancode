@@ -69,6 +69,8 @@ export interface TurnEnd {
 	readonly claim: TurnEndClaim;
 	readonly assessment: TurnEndAssessment;
 	readonly outstanding: TurnEndOutstanding;
+	readonly doubts?: readonly string[];
+	readonly doubtReturned?: true;
 }
 
 export const TURN_END_LABELS = ["stopped", "asking", "waiting", "delivered", "answered"] as const;
@@ -82,6 +84,28 @@ export function newTurnEndId(): string {
 /** Whether host facts raise a doubt about the work (`no_checks_declared` alone is not a doubt). */
 export function factsRaiseDoubt(facts: ReadonlyArray<CompletionFact>): boolean {
 	return facts.some((fact) => fact !== "no_checks_declared");
+}
+
+/** What a sealed fact still leaves open, in plain words, when no continuation note names it. */
+export const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
+	unvalidated_mutation: "the change has no validation evidence yet",
+	no_checks_declared: "no check is declared in this workspace, so PanCode did not judge the change",
+	failed_check: "a check failed after the last change",
+	uncollected_run: "detached runs are still uncollected",
+	open_task: "tasks are still open",
+	observation_budget: "the observation pool refused the last reads, so what they would return was not read",
+	missing_output: "a file the operator asked for does not exist",
+	unavailable_check: "a check could not run because its program is not installed",
+};
+
+export function formatDoubtReturnMessage(facts: ReadonlyArray<string>, host?: "finish" | "return"): string {
+	const body = `Standing host facts from the last turn:\n${facts.map((f) => `- ${f}`).join("\n")}`;
+	if (!host) return body;
+	const instruction =
+		host === "finish"
+			? 'Call finish now with state (done, partly_done or not_done), limitations, anything unverified, and reply ("" if your previous reply stands).'
+			: "Address these facts or state what remains unverified.";
+	return `<system-reminder>${body}\n\n${instruction}</system-reminder>`;
 }
 
 /** A chain carries its combined changes, but its checks belong to the individual steps. */

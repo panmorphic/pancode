@@ -68,10 +68,6 @@ type CollectivePolicy = Pick<BodyOf<"collective.open">, "form" | "audience" | "c
 	workers: number;
 };
 
-interface OpenCollectiveInput extends OpenPeerCollectiveInput {
-	policy: CollectivePolicy;
-}
-
 /** Validate before opening the collective: a later graph edit cannot roll back an earlier one. */
 function resolveTaskGraph(tasks: ReadonlyArray<PeerTask>): { dependsOn: number[][]; topoOrder: number[] } {
 	const count = tasks.length;
@@ -155,7 +151,9 @@ export function openPeerCollective(input: OpenPeerCollectiveInput): Promise<Peer
  * Open one collective and its initial graph. The host records every form this way; only a peers collective's members
  * read the board, so a serialized or competing form's facts stay with the host and the operator (spec 13 F1).
  */
-export async function openCollective(input: OpenCollectiveInput): Promise<PeerCollective> {
+export async function openCollective(
+	input: OpenPeerCollectiveInput & { policy: CollectivePolicy },
+): Promise<PeerCollective> {
 	const { dependsOn, topoOrder } = resolveTaskGraph(input.tasks);
 	const ledger = await hostLedger(input.ledger);
 	try {
@@ -453,6 +451,53 @@ export function recordDecision(
 	const ledger = heldLedger(ref.ledger);
 	if (ledger?.state !== "open" || ledger.collective(ref.collective)?.close !== undefined) return null;
 	return ledger.record({ collective: ref.collective, refs: [verdictId], body: { kind: "decision", act } }).id;
+}
+
+/** Record an already-settled candidate attempt when the worker ran without a direct seat on this collective. */
+export function recordSettledCandidateSeat(
+	ref: { ledger: string; collective: string },
+	task: string | undefined,
+	slot: number,
+	run: {
+		runId: string;
+		agentId: string;
+		host?: { id: string };
+		connectionId?: string;
+		wireModelId?: string;
+		outcome: BodyOf<"attempt.end">["outcome"];
+		evidence?: string | null | undefined;
+	},
+): void {
+	const ledger = heldLedger(ref.ledger);
+	const view = ledger?.collective(ref.collective);
+	const targetTask = task ?? view?.tasks[0]?.id;
+	const member = `m${slot}`;
+	if (
+		!ledger ||
+		!view ||
+		view.close ||
+		!targetTask ||
+		view.attempts.some((a) => a.member === member && a.run === run.runId)
+	)
+		return;
+	const { attempt } = assignSeat(ledger, { id: ref.ledger, collective: ref.collective, task: targetTask, member, slot });
+	joinSeat(ledger, ref.collective, {
+		member,
+		attempt,
+		run: run.runId,
+		agent: oneLine(run.agentId || "candidate", 200),
+		role: "candidate",
+		host: oneLine(run.host?.id ?? "local", 128),
+		route: { connection: oneLine(run.connectionId ?? "default", 200), model: oneLine(run.wireModelId ?? "default", 200) },
+		capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
+	});
+	endSeat(ledger, ref.collective, {
+		member,
+		attempt,
+		run: run.runId,
+		outcome: run.outcome,
+		...(run.evidence ? { evidence: oneLine(run.evidence, 400) } : {}),
+	});
 }
 
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
