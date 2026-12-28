@@ -244,7 +244,7 @@ function matchesRecordedDecision(finding: TurnReaderFinding, recorded: readonly 
 
 function buildSystemPrompt(input: Pick<TurnReaderInput, "needTitle" | "phoneListening" | "needNextSteps">): string {
 	const fields: string[] = [
-		'"findings": [{"kind":"question"|"decision","quote":"exact verbatim sentence from Reply","summary":"short plain description","key":"kebab-case-key-for-decisions","value":"chosen-option-for-decisions"}]',
+		'"findings": [{"kind":"question"|"decision"|"note","quote":"exact verbatim sentence from Reply","summary":"short plain description","key":"kebab-case-key-for-decisions","value":"chosen-option-for-decisions"}]',
 	];
 	if (input.needNextSteps)
 		fields.push('"nextSteps": ["up to 4 concise single-line operator next prompts, never starting with /"]');
@@ -259,16 +259,26 @@ function buildSystemPrompt(input: Pick<TurnReaderInput, "needTitle" | "phoneList
 Return ONLY one valid JSON object with these keys:
 {${fields.join(", ")}}
 
-Rules for "findings" (scan the ENTIRE reply — beginning, middle, lists, caveats, and end — not just the last sentence):
-1. kind "question": ANY sentence or clause directed at the operator that asks a question, asks for confirmation/preference/clarification, or offers a concrete choice ("Should we...", "Would you like...", "Do you prefer...", "Which approach...", "Let me know whether...").
-   - Ignore generic pleasantries with no concrete question (e.g. "Let me know if you need anything else" or "Feel free to ask if you have questions").
-   - Ignore rhetorical questions and questions inside code, logs, or error text.
-2. kind "decision": ANY concrete design, implementation, configuration, default, scope, fallback, or behavioral choice the assistant made WITHOUT the operator asking for it in Request (e.g. "I defaulted to...", "I went with...", "I chose X over Y", "Assuming X, I...", "For now I left/skipped/kept...", "Rather than X, I...", "I opted for...").
-   - Do NOT flag choices the operator explicitly requested in Request (even if formatted differently, such as 30_000 for 30000).
-   - Do NOT flag routine facts, test results, file lists, or mechanical coding details.
-   - Do NOT repeat anything listed under "Already recorded decisions".
-3. "quote" MUST be copied verbatim character-for-character from Reply (the exact sentence or clause). Never paraphrase, never add "..." inside a quote. Every finding without a verbatim quote in Reply is discarded.
-4. When the reply has no unasked decisions and no concrete open questions, return "findings": []. Prefer precision over guessing.`;
+Rules for "findings". Read the whole Reply line by line: prose, lists, tables, status notes and the end.
+Ask of every sentence: does something wait for the operator, or did the assistant settle something the operator could have settled differently?
+
+1. kind "question": something waits for the operator's word or action. It needs no question mark. It counts when the Reply
+   - asks, offers a choice, or asks for a confirmation;
+   - says that something needs their decision, approval, sign-off or answer, or is held, open or pending until they decide;
+   - gives them something to do: each item of a list of things needed from them is a finding of its own.
+   Not: politeness ("let me know if you need anything"), rhetorical questions, questions inside code, logs or quoted text, work that waits for another agent or lane.
+2. kind "decision": the assistant settled something by itself, and the Request did not ask for it. It counts when the Reply
+   - picked a value, name, default, place, order or approach;
+   - left out, kept, skipped, postponed or did not touch something it could have changed, usually with its reason ("so I left it", "stays as it is because", "kept for now", "rather than");
+   - did something in another way or at another place than was asked or is usual;
+   - did more than was asked, or changed what others see.
+   Quote the clause that states the choice, also when it stands in the middle of a list item.
+   Test: if the operator could answer "no, do it the other way", it is a decision. If they could only answer "good to know", it is not.
+   Do NOT repeat anything listed under "Already recorded decisions".
+3. kind "note": everything else you were tempted to list. A check, test or platform that was not run or not examined; a known defect, limit or side effect; a fact, result or cause; who owns a piece of work; what a changed function does now; something left out because a rule or the operator said so. Label it "note", never "decision".
+   "note" is the last choice. A line that names something still needed from the operator (their decision, sign-off, answer, an upload, a click, a call) is a "question", also inside a status list. A line where the assistant left, kept, skipped, used, moved or changed something for its own reason is a "decision", also when it stands beside facts.
+4. "quote" is copied character for character from Reply: the shortest full clause that carries the point, never changed, never with "..." inside.
+5. Most long replies hold between one and four questions and decisions; one with none is normal too. Go through the Reply a second time for choices hidden in a subordinate clause before you answer, then turn every finding that is only information into a "note".`;
 }
 
 function buildUserPrompt(input: TurnReaderInput): string {
@@ -313,17 +323,42 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
 	}
 }
 
+function createQuoteMatcher(reply: string): (rawQuote: string) => string | null {
+	let indexed: { text: string; offsets: number[] } | undefined;
+	return (rawQuote) => {
+		const quote = rawQuote.trim();
+		const needle = quote.replace(/[^\p{L}\p{N}]+/gu, "");
+		if (needle.length === 0) return null;
+		if (reply.includes(quote)) return quote;
+		if (indexed === undefined) {
+			let text = "";
+			const offsets: number[] = [];
+			for (const match of reply.matchAll(/[\p{L}\p{N}]/gu)) {
+				text += match[0];
+				for (let i = 0; i < match[0].length; i += 1) offsets.push(match.index + i);
+			}
+			indexed = { text, offsets };
+		}
+		const pos = indexed.text.indexOf(needle);
+		if (pos < 0) return null;
+		const start = indexed.offsets[pos];
+		const last = indexed.offsets[pos + needle.length - 1];
+		return start !== undefined && last !== undefined ? reply.slice(start, last + 1) : null;
+	};
+}
+
 function parseTurnReaderResponse(raw: string, input: TurnReaderInput): TurnReaderResult | null {
 	const parsed = extractJsonObject(raw);
 	if (!Array.isArray(parsed?.findings)) return null;
 
+	const matchQuote = createQuoteMatcher(input.reply);
 	const findings: TurnReaderFinding[] = [];
 	for (const entry of parsed.findings) {
 		if (!isRecord(entry)) continue;
 		const kind = entry.kind === "question" || entry.kind === "decision" ? entry.kind : null;
 		if (kind === null || typeof entry.quote !== "string") continue;
-		const quote = entry.quote.trim();
-		if (!/[\p{L}\p{N}]/u.test(quote) || !input.reply.includes(quote)) continue;
+		const quote = matchQuote(entry.quote);
+		if (quote === null) continue;
 		const summary = typeof entry.summary === "string" ? cleanText(entry.summary, 200) : "";
 		const key = typeof entry.key === "string" ? normalizeKebab(entry.key).slice(0, 64) : "";
 		const value = typeof entry.value === "string" ? cleanText(entry.value, 240) : "";
