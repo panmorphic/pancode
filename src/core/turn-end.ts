@@ -91,6 +91,7 @@ export interface TurnEnd {
 	readonly doubts?: readonly string[];
 	readonly doubtReturned?: true;
 	readonly review?: TurnEndReview;
+	readonly mailTask?: string;
 }
 
 export const TURN_END_LABELS = ["stopped", "asking", "waiting", "delivered", "answered"] as const;

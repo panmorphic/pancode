@@ -33,16 +33,21 @@ import { OVERSIZED_RESULT_STOP } from "../turn-context.js";
 import { type AgentRuntime, beginRound } from "../turn-state.js";
 import { type AgentBuildScope, settleTerminalToolTurn } from "./scope.js";
 
-function branchDoubtSpent(branch: readonly SessionEntry[], noWrites: boolean): boolean {
+function branchDoubtSpent(branch: readonly SessionEntry[], noWrites: boolean, mailTask?: string | null): boolean {
+	let crossedPrompt = false;
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
-		if (e?.kind === "message" && e.role === "user" && isRecord(e.payload) && !e.payload.synthetic && !e.payload.queued)
-			if (!noWrites) return false;
+		if (e?.kind === "message" && e.role === "user" && isRecord(e.payload) && !e.payload.synthetic && !e.payload.queued) {
+			if (!noWrites && !mailTask) return false;
+			crossedPrompt = true;
+		}
 		if (e?.kind !== "custom" || !isRecord(e.data)) continue;
-		if (e.customType === "pancode.host-insert" && e.data.rule === "doubt-return") return true;
+		if (!crossedPrompt && e.customType === "pancode.host-insert" && e.data.rule === "doubt-return") return true;
 		const end =
 			e.customType === "turnOutcome" && isRecord(e.data.turnEnd) ? (e.data.turnEnd as unknown as TurnEnd) : null;
-		if (end?.doubtReturned || end?.review) return true;
+		if (!end) continue;
+		if (mailTask && end.mailTask === mailTask && (end.doubtReturned || end.review)) return true;
+		if ((!crossedPrompt || noWrites) && (end.doubtReturned || end.review)) return true;
 	}
 	return false;
 }
@@ -231,7 +236,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		const closed = claimState === "partly_done" || claimState === "not_done" || facts.includes("observation_budget");
 		const noReturn =
 			!unattended || state.finishRoundSpent || locked || closed || scope.localRuntime.agent.hasQueuedMessages?.();
-		if (noReturn || branchDoubtSpent(branch, obs?.effects.kind === "none")) return undefined;
+		if (noReturn || branchDoubtSpent(branch, obs?.effects.kind === "none", state.activeMailTask)) return undefined;
 		const seal = obs?.seal;
 		const reviewDue =
 			seal?.allPassingSelfWritten && !facts.includes("failed_check") && !state.turnReview && state.turnCalledWork;

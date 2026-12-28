@@ -355,6 +355,7 @@ export async function settleSubmittedTurn(
 				...(settledSealed.doubts?.length ? { doubts: settledSealed.doubts } : {}),
 				...(state.finishRoundSpent ? { doubtReturned: true as const } : {}),
 				...(storedReview !== null ? { review: storedReview } : {}),
+				...(state.activeMailTask ? { mailTask: state.activeMailTask } : {}),
 			};
 			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
 			if (!sameSession()) return true;

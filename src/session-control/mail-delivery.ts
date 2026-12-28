@@ -40,6 +40,7 @@ import { randomUUID } from "node:crypto";
 import { turnAuthoredChecks } from "../core/call-fact.js";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
+import type { TurnEnd } from "../core/turn-end.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
@@ -259,6 +260,21 @@ function waitingNotice(waiting: readonly WaitingMail[]): string {
 		.map(({ delivery }) => (delivery.label ?? delivery.origin).replace(/\s+/g, " ").trim());
 	const rest = waiting.length - named.length;
 	return `[PanCode mail host] ${one ? "1 mail" : `${waiting.length} mails`} waiting: ${named.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}. Read ${one ? "it" : "them"} now with gateway(op="call", capability="agents", args={action:"inbox"}), or ${one ? "it arrives" : "they arrive"} when this turn ends.`;
+}
+
+function settledFromEnd(
+	end: TurnEnd | null | undefined,
+	ok: boolean,
+	fallback: string,
+): { outcome: "done" | "failed"; note: string } {
+	const unaddressedFail =
+		end?.review?.status === "failed" && (!end.doubtReturned || end.assessment.facts.includes("unvalidated_mutation"));
+	const claimFailed = end?.claim.kind === "declared" && end.claim.state !== "done";
+	const factFailed = end?.assessment.facts.includes("failed_check") || end?.assessment.facts.includes("missing_output");
+	return {
+		outcome: ok && !unaddressedFail && !claimFailed && !factFailed ? "done" : "failed",
+		note: end?.id ? `turn_end=${end.id}` : fallback.slice(0, 2000),
+	};
 }
 
 export function createMailDelivery(deps: MailDeliveryDeps): () => void {
@@ -505,8 +521,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		lastEnd = null;
 		if (host === null || deps.sessionId() !== host.sessionId) return;
 		const failure = runFailureNote(event);
-		const outcome = failure === null ? "done" : "failed";
-		const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
+		const end = deps.api().lastTurnEnd?.();
+		const { outcome, note } = settledFromEnd(
+			end,
+			failure === null,
+			failure ?? "the run that carried it ended without a status report",
+		);
 		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 		const stillQueued = new Set(
 			deps
@@ -528,6 +548,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			inRun.delete(task);
 			settle(host, task, "failed", unrunNote);
 		}
+		if (!turnInFlight) host.flushHeldDone?.(outcome, note);
 		pending.push(...afterCancel);
 		afterCancel = [];
 		setImmediate(pump);
@@ -580,6 +601,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 							: Promise.resolve("the assignee session was switched away"),
 					turnAuthoredCheckLine: () =>
 						sessionId === current && !disposed ? turnAuthoredChecks(deps.readEntries(), process.cwd()).doubt : null,
+					holdTaskDone: () => sessionId === current && !disposed && (turnInFlight || deps.isStreaming()),
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
 					readMail: () => new Set(deps.readEntries().flatMap((entry) => mailIdsIn(JSON.stringify(entry)))),
 					takeTeamRoutes: (team) =>
@@ -672,6 +694,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			executionId: randomUUID(),
 			origin,
 			titleText,
+			...(tasks.length ? { mailTasks: tasks } : {}),
 			sessionId: owner,
 			signal: controller.signal,
 			isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
@@ -695,21 +718,24 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						if (host === current) pending = [...batch, ...pending];
 						return;
 					}
-					if (host !== current || !tasks.length) return;
-					let note = `turn ${result.status}${result.reason ? `: ${result.reason}` : ""}`.slice(0, 2000);
+					if (host !== current) return;
+					const fallback = `turn ${result.status}${result.reason ? `: ${result.reason}` : ""}`;
 					// A successor may already have settled. Only cite the turn that took this mail.
+					let end: TurnEnd | null = null;
 					if (result.turnId) {
 						const entries = deps.readEntries();
 						for (let i = entries.length - 1; i >= 0; i--) {
 							const entry = entries[i];
 							if (!isRecord(entry) || entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
 							if (!isRecord(entry.data) || entry.data.turnId !== result.turnId) continue;
-							const end = entry.data.turnEnd;
-							if (isRecord(end) && typeof end.id === "string") note = `turn_end=${end.id}`;
+							if (isRecord(entry.data.turnEnd) && typeof entry.data.turnEnd.id === "string")
+								end = entry.data.turnEnd as unknown as TurnEnd;
 							break;
 						}
 					}
-					for (const task of tasks) settle(current, task, result.status === "succeeded" ? "done" : "failed", note);
+					const { outcome, note } = settledFromEnd(end, result.status === "succeeded", fallback);
+					for (const task of tasks) settle(current, task, outcome, note);
+					current.flushHeldDone?.(outcome, note);
 				},
 				() => {
 					refused = true;

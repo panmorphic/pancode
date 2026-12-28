@@ -57,6 +57,7 @@ function toRequest(
 	const origins = [...new Set(items.map((i) => i.origin).filter(Boolean))];
 	const origin = origins.length === 1 ? (origins[0] ?? "wake") : origins.join(" + ") || "wake";
 	const announcedWork = items.flatMap((i) => i.announcedWork ?? []);
+	const mailTasks = items.flatMap((i) => i.mailTasks ?? []);
 	return {
 		jobId: machine?.jobId ?? "background-work",
 		executionId: machine?.executionId ?? randomUUID(),
@@ -69,6 +70,7 @@ function toRequest(
 		...(machine?.titleText !== undefined ? { titleText: machine.titleText } : {}),
 		...(displayLine ? { display: { text: displayLine, note: origin } } : {}),
 		...(announcedWork.length ? { announcedWork } : {}),
+		...(mailTasks.length ? { mailTasks } : {}),
 		...(machine?.operatorAuthored ? { operatorAuthored: true } : {}),
 		...(machine?.constraints ? { constraints: machine.constraints } : {}),
 		...(machine?.notice ? { notice: machine.notice } : {}),

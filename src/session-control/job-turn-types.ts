@@ -16,6 +16,8 @@ export interface MachineTurnRequest {
 	display?: { text: string; note?: string };
 	/** Ended background work `text` names, so its collection is not announced again. */
 	announcedWork?: ReadonlyArray<string>;
+	/** Host `assigner\ntaskId` keys of mailed tasks carried by this turn, never parsed from rendered text. */
+	mailTasks?: ReadonlyArray<string>;
 	/** The text is the operator's own (an operator-created loop's task), so the safety judge may read it. */
 	operatorAuthored?: boolean;
 	sessionId: string;

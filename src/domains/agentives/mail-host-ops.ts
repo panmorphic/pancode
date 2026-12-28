@@ -109,6 +109,8 @@ export interface MailOpsCore {
 	writer(): Promise<AgentLedger>;
 	resolveLaunches(): Promise<void>;
 	move(task: HeldTask, next: MailTaskState, note?: string): Promise<{ sent: Promise<MailSendResult> } | null>;
+	holdDone?(task: HeldTask, note?: string): boolean;
+	clearHeldDone?(task: HeldTask): void;
 	openGates(): Promise<void>;
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[], via?: HostPin): void;
 	recordAccepted(envelopeId: string): Promise<void>;
@@ -1210,6 +1212,10 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 					reason: `task ${task.taskId} is waiting on dependencies (${task.def.dependsOn.join(", ")}) and has not started yet`,
 				};
 			}
+			if (input.state === "done" && core.holdDone?.(task, input.note)) {
+				return { state: "done", receipt: null, reason: null, held: true as const };
+			}
+			core.clearHeldDone?.(task);
 			const moved = await core.serial(async () => {
 				const sent = await core.move(task, input.state, input.note);
 				if (TASK_TERMINAL_STATES.has(input.state)) await core.openGates();
