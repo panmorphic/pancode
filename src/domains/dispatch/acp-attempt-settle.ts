@@ -109,8 +109,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 		runningRowPersisted,
 		runtimeId,
 		safetyDecisionCounts,
+		snapshotSteeringProvenance,
 		startedAt,
-		steeringProvenance,
 		connectionId,
 		timing,
 		tokenMeter,
@@ -352,8 +352,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			};
 			const capturedOutput = outputCapture.snapshot();
 			// Closed before the receipt snapshot, so a late acknowledgement cannot race the sealed facts.
-			delegation.steeringProvenanceClosed = true;
-			const steering = steeringProvenance.map((entry) => ({ ...entry }));
+			const steering = snapshotSteeringProvenance();
 			const gradeFacts: GradeFacts = {
 				termination: { outcome, detail: terminationDetail },
 				workerCode: { code: adapterCode },

@@ -11,12 +11,13 @@ import { nodeResultContractFilesystem } from "../agents/result-contract-filesyst
 import { mergeFlowRestrictions } from "../safety/information-flow.js";
 import { createRunEffectsRecorder, gitRunsConfiguredHelpersAsync } from "../safety/run-effects.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
+import { createAttemptMeters, createAttemptSteering } from "./attempt-fold.js";
 import type { PreparedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { LOCAL_RUN_HOST } from "./bundle-support.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { createWorkerOutputCapture, workerOutputCaptureBytes } from "./event-pump.js";
+import { workerOutputCaptureBytes } from "./event-pump.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { prepareFleetChangeReturn } from "./fleet-change-return.js";
 import { readFleetPreflightRecords } from "./fleet-preflight.js";
@@ -28,13 +29,7 @@ import {
 	waitForPrefixLeader,
 } from "./prefix-stagger.js";
 import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
-import type {
-	RunHostIdentity,
-	RunOutcomeCode,
-	RunResultUpstreamResponse,
-	RunSteeringProvenance,
-	ToolCallStat,
-} from "./types.js";
+import type { RunHostIdentity, RunOutcomeCode } from "./types.js";
 import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { SpawnedWorker, SshDeliverySpawnContext } from "./worker-spawn.js";
@@ -410,44 +405,18 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const sendToWorker = worker.send?.bind(worker);
 	attempt.sendToWorker = sendToWorker;
 	attempt.answerHook = sendToWorker;
-	const steeringProvenance: RunSteeringProvenance[] = [];
-	let nextSteerSequence = 0;
-	let steeringProvenanceClosed = false;
-	const steer =
+	const { steer, acknowledgeSteer, snapshotSteeringProvenance } = createAttemptSteering(
 		sendToWorker && runKindSupportsLiveSteering(lifecycle.runtimeKind)
-			? (text: string): boolean => {
-					if (steeringProvenanceClosed) return false;
-					const canonicalText = text.trim();
-					if (canonicalText.length === 0) return false;
-					nextSteerSequence += 1;
-					const sequence = nextSteerSequence;
-					attempt.directives?.record(sequence, canonicalText);
-					if (!sendToWorker({ type: "steer", text: canonicalText, sequence })) {
+			? (text, sequence) => {
+					attempt.directives?.record(sequence, text);
+					if (!sendToWorker({ type: "steer", text, sequence })) {
 						attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");
 						return false;
 					}
-					steeringProvenance.push({
-						sequence,
-						bytes: Buffer.byteLength(canonicalText, "utf8"),
-						contentHash: sha256Hex(canonicalText),
-						sentAt: new Date().toISOString(),
-						acknowledged: false,
-					});
 					return true;
 				}
-			: undefined;
-	const acknowledgeSteer = (sequence: unknown): void => {
-		if (steeringProvenanceClosed) return;
-		if (!Number.isSafeInteger(sequence) || Number(sequence) <= 0) return;
-		const pending = steeringProvenance.find((entry) => entry.sequence === sequence && !entry.acknowledged);
-		if (pending === undefined) return;
-		pending.acknowledged = true;
-		pending.acknowledgedAt = new Date().toISOString();
-	};
-	const snapshotSteeringProvenance = (): ReadonlyArray<RunSteeringProvenance> => {
-		steeringProvenanceClosed = true;
-		return steeringProvenance.map((entry) => ({ ...entry }));
-	};
+			: undefined,
+	);
 	const resolvePermission = sendToWorker
 		? (requestId: string, decision: "approve" | "deny", binding?: WorkerDecisionBinding, cause?: "timeout") =>
 				sendToWorker({
@@ -481,16 +450,12 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		workerDone.then(release, release);
 	}
 
-	const toolStats = new Map<string, ToolCallStat>();
-	const inFlightTools = new Map<string, number>();
 	// The calls in flight by id, and the ones the host saw running when its abort started: the abort finishes them
 	// before the seal, so the stop detail reads this snapshot (M-37).
 	const inFlightCalls = new Map<string, InFlightCall>();
 	attempt.callsAtAbort = null;
 	attempt.toolTelemetryIngestionErrors = 0;
-	const upstreamResponses: RunResultUpstreamResponse[] = [];
 	const skillActivations: SkillActivation[] = [];
-	const finishContractEntries: unknown[] = [];
 	const pendingCapabilities = new Map<string, string>();
 	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
 	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
@@ -563,7 +528,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// The bound the receipt can seal follows the contract this run will be
 	// validated against; a conforming result never arrives clipped.
 	const helperContract = dispatchResultContract(req, lifecycle.recipe);
-	const outputCapture = createWorkerOutputCapture({
+	const meters = createAttemptMeters({
 		maxBytes: workerOutputCaptureBytes(helperContract),
 		...(attempt.spec.helperResult === true &&
 		acceptsOutcomeCodeEvents &&
@@ -593,6 +558,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	attempt.heldFollower = heldFollower;
 	attempt.prefixLeader = prefixLeader;
 	return {
+		...meters,
 		abort,
 		steer,
 		acknowledgeSteer,
@@ -602,12 +568,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		heartbeatAt,
 		workerEvents,
 		workerDone,
-		toolStats,
-		inFlightTools,
 		inFlightCalls,
-		upstreamResponses,
 		skillActivations,
-		finishContractEntries,
 		pendingCapabilities,
 		pendingBashCalls,
 		refusedPackageChecks,
@@ -619,6 +581,5 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
 		acceptsOutcomeCodeEvents,
-		outputCapture,
 	};
 }

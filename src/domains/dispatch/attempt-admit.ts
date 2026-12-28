@@ -48,9 +48,8 @@ import {
 	assertResponseSchemaEnforceable,
 } from "./runtime-enforceability.js";
 import { newRunId } from "./state.js";
-import type { RunPhaseMarks, SafetyBlockedAttempt } from "./types.js";
+import type { RunPhaseMarks } from "./types.js";
 import { type JobSpec, validateJobSpec } from "./validation.js";
-import type { RunTokenMeter } from "./worker-event-fold.js";
 import { hookExtensionIds, protectedArtifactStateForRequest } from "./worker-spec.js";
 
 /**
@@ -673,13 +672,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		attempt.specAutonomySettings = live;
 		return true;
 	};
-	const tokenMeter: RunTokenMeter = {};
-	const safetyDecisionCounts = { allowed: 0, blocked: 0, guardBlocked: 0, permissionRequested: 0 };
 	const escalationCounts = { requested: 0, approved: 0, denied: 0, timedOut: 0 };
-
-	const blockedAttempts: SafetyBlockedAttempt[] = [];
-	const guardBlockedAttempts: SafetyBlockedAttempt[] = [];
-	const permissionRequestedAttempts: SafetyBlockedAttempt[] = [];
 	// Phase D: a main-authority permit binds every grant to this attempt.
 	// The token is a host secret: it rides the spec and each decision frame
 	// and never reaches a model or a display.
@@ -747,12 +740,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		endpoint,
 		placed,
 		narrowPermitToLiveLevel,
-		tokenMeter,
-		safetyDecisionCounts,
 		escalationCounts,
-		blockedAttempts,
-		guardBlockedAttempts,
-		permissionRequestedAttempts,
 		grantAttempt,
 		judgeRouted,
 		judgeReachable,

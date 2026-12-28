@@ -4,6 +4,7 @@
 import { relative, resolve as resolvePath } from "node:path";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
+import { sha256Hex } from "../../core/hash.js";
 import { formatCheckCommand, MAX_REFUSED_PACKAGE_CHECKS } from "../../core/host-verification.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
@@ -20,8 +21,11 @@ import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/informati
 import type { SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { createWorkerOutputCapture } from "./event-pump.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";
+import type { createRunCallUsage } from "./run-call-usage.js";
 import { compactDiagnosticText, MAX_WORKER_OUTCOME_DETAIL_BYTES } from "./run-outcome-detail.js";
+import type { RunTelemetryJournal } from "./run-telemetry.js";
 import {
 	recordCallFinish,
 	recordCallStart,
@@ -30,13 +34,20 @@ import {
 	recordToolStart,
 	resultNotExecuted,
 } from "./tool-stats.js";
-import { isRunOutcomeCode } from "./types.js";
+import {
+	isRunOutcomeCode,
+	type RunResultUpstreamResponse,
+	type RunSteeringProvenance,
+	type SafetyBlockedAttempt,
+	type ToolCallStat,
+} from "./types.js";
 import {
 	appendDispatchFinishContractEntry,
 	createWorkerFactFold,
 	foldAssistantCall,
 	foldModelCallEvent,
 	foldToolDecision,
+	type RunTokenMeter,
 	readStringArrayOrNull,
 	readStringOrNull,
 	recordWorkerRunEffect,
@@ -199,13 +210,101 @@ function captureRefusedPackageCheck(
 	);
 }
 
+/** Shared meters, tool tallies, finish-contract buffer, and output capture for any attempt driver. */
+export function createAttemptMeters(outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0]) {
+	return {
+		tokenMeter: {} as RunTokenMeter,
+		safetyDecisionCounts: { allowed: 0, blocked: 0, guardBlocked: 0, permissionRequested: 0 },
+		blockedAttempts: [] as SafetyBlockedAttempt[],
+		guardBlockedAttempts: [] as SafetyBlockedAttempt[],
+		permissionRequestedAttempts: [] as SafetyBlockedAttempt[],
+		toolStats: new Map<string, ToolCallStat>(),
+		inFlightTools: new Map<string, number>(),
+		upstreamResponses: [] as RunResultUpstreamResponse[],
+		finishContractEntries: [] as unknown[],
+		outputCapture: createWorkerOutputCapture(outputCaptureOptions),
+	};
+}
+
+/** Shared live-steering provenance, sequence numbering, acknowledgement, and pre-seal closure. */
+export function createAttemptSteering(send: ((text: string, sequence: number) => boolean) | undefined) {
+	const steeringProvenance: RunSteeringProvenance[] = [];
+	let closed = false;
+	const steer = send
+		? (text: string): boolean => {
+				if (closed) return false;
+				const canonicalText = text.trim();
+				if (canonicalText.length === 0) return false;
+				const sequence = steeringProvenance.length + 1;
+				if (!send(canonicalText, sequence)) return false;
+				steeringProvenance.push({
+					sequence,
+					bytes: Buffer.byteLength(canonicalText, "utf8"),
+					contentHash: sha256Hex(canonicalText),
+					sentAt: new Date().toISOString(),
+					acknowledged: false,
+				});
+				return true;
+			}
+		: undefined;
+	const acknowledgeSteer = (sequence: unknown): void => {
+		if (closed) return;
+		if (!Number.isSafeInteger(sequence) || Number(sequence) <= 0) return;
+		const pending = steeringProvenance.find((entry) => entry.sequence === sequence && !entry.acknowledged);
+		if (pending === undefined) return;
+		pending.acknowledged = true;
+		pending.acknowledgedAt = new Date().toISOString();
+	};
+	const snapshotSteeringProvenance = (): ReadonlyArray<RunSteeringProvenance> => {
+		closed = true;
+		return steeringProvenance.map((entry) => ({ ...entry }));
+	};
+	return { steeringProvenance, steer, acknowledgeSteer, snapshotSteeringProvenance };
+}
+
+/** Shared event ingestion before driver-specific folding: telemetry, output capture, steer ack, tool starts/completions, model calls. */
+export function foldSharedAttemptEvent(
+	rt: DispatchRuntime,
+	state: {
+		runJournal: RunTelemetryJournal | undefined;
+		callUsage: ReturnType<typeof createRunCallUsage> | undefined;
+		tokenMeter: RunTokenMeter;
+		outputCapture: ReturnType<typeof createWorkerOutputCapture>;
+		acknowledgeSteer: (sequence: unknown) => void;
+		inFlightTools: Map<string, number>;
+		upstreamResponses: RunResultUpstreamResponse[];
+	},
+	raw: unknown,
+	driverFold: (raw: unknown) => void,
+): void {
+	if (isRecord(raw) && raw.type === "pancode_telemetry") {
+		state.runJournal?.worker(raw);
+		if (state.callUsage && !state.callUsage.observe(raw)) state.callUsage.gap();
+		const usage = state.callUsage?.snapshot();
+		if (usage) {
+			state.tokenMeter.usage = usage;
+			rt.budget.stopRunsAtCostCeiling();
+		}
+		return;
+	}
+	state.outputCapture.observe(raw);
+	const event = raw as WorkerFoldEvent;
+	if (event.type === "pancode_steer_received") state.acknowledgeSteer(event.payload?.sequence);
+	if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
+		recordToolStart(state.inFlightTools, event.payload);
+	}
+	foldModelCallEvent(event, state.upstreamResponses);
+	if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
+		recordToolCompletion(state.inFlightTools, event.payload);
+	}
+	driverFold(raw);
+}
+
 export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) {
 	const { context } = rt;
 	const {
 		acceptsOutcomeCodeEvents,
-		acknowledgeSteer,
 		blockedAttempts,
-		callUsage,
 		escalationCounts,
 		finishContractEntries,
 		gatewayFinishes,
@@ -213,9 +312,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		guardBlockedAttempts,
 		holdPermission,
 		inFlightCalls,
-		inFlightTools,
 		lifecycle,
-		outputCapture,
 		outputLimitCalls,
 		pendingCapabilities,
 		permissionRequestedAttempts,
@@ -234,20 +331,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 	} = attempt;
 	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
 
-	const foldWorkerEvent = (raw: unknown): void => {
-		if (raw !== null && typeof raw === "object" && "type" in raw && raw.type === "pancode_telemetry") {
-			attempt.runJournal?.worker(raw);
-			if (callUsage && !callUsage.observe(raw)) callUsage.gap();
-			if (callUsage) {
-				const usage = callUsage.snapshot();
-				if (usage) {
-					tokenMeter.usage = usage;
-					rt.budget.stopRunsAtCostCeiling();
-				}
-			}
-			return;
-		}
-		outputCapture.observe(raw);
+	const foldNativeDriverEvent = (raw: unknown): void => {
 		if (
 			attempt.refusalLimit === "reached" &&
 			(durableAssistantTextFromEvent(raw).trim().length > 0 || (isRecord(raw) && raw.type === "pancode_helper_result"))
@@ -266,7 +350,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			prefixLeader.release();
 		const event = raw as WorkerFoldEvent;
 		if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
-			recordToolStart(inFlightTools, event.payload);
 			recordCallStart(inFlightCalls, event.payload);
 			if (typeof event.payload.toolCallId === "string") reachedTool.add(event.payload.toolCallId);
 			else attempt.startsCarryIds = false;
@@ -278,7 +361,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			trackPackageCheckStart(attempt, event.toolCallId, event.toolName, event.args);
 		}
 		if (event.type === "pancode_steer_received") {
-			acknowledgeSteer(event.payload?.sequence);
 			const sequence = event.payload?.sequence;
 			if (Number.isSafeInteger(sequence)) attempt.directives?.applied(Number(sequence));
 		}
@@ -473,7 +555,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 				escalation: true,
 			});
 		}
-		foldModelCallEvent(event, upstreamResponses);
 		if (event.type === "message_end" && event.message?.role === "assistant") {
 			if (lifecycle.runtimeKind === "subprocess") {
 				const u = isRecord(event.message.usage) ? event.message.usage : null;
@@ -623,7 +704,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			});
 		}
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-			recordToolCompletion(inFlightTools, event.payload);
 			recordCallFinish(inFlightCalls, event.payload);
 			const callId = event.payload.toolCallId ?? "";
 			const tool = pendingCapabilities.get(callId) ?? event.payload.tool;
@@ -643,5 +723,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			);
 		}
 	};
+	const foldWorkerEvent = (raw: unknown): void => foldSharedAttemptEvent(rt, attempt, raw, foldNativeDriverEvent);
 	return { foldWorkerEvent, workerFacts };
 }

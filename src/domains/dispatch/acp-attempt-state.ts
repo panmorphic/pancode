@@ -4,10 +4,9 @@
 import type { AcpDelegationRunHandle } from "../../acp/adapter.js";
 import type { detectRunIdentity } from "../../core/run-identity.js";
 import type { openAcpRun } from "./acp-attempt-run.js";
-import type { spawnAcpPeer } from "./acp-attempt-spawn.js";
 import type { AttemptLedgerSeat } from "./attempt-ledger.js";
 import type { LaunchedAttempt } from "./attempt-state.js";
-import type { AcpAdmittedPayload } from "./bundle-acp.js";
+import type { AcpAdmittedPayload, AcpSpawnedPayload } from "./bundle-acp.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
 import type { RouteResolutionSummary } from "./route-decision.js";
@@ -16,7 +15,7 @@ import type { RunEnvelope, RunLineage, RunOutcomeCode, RunPhaseMarks, RunResult 
 
 /**
  * One ACP delegation, built phase by phase in bundle-acp.ts.
- * Temporary bridge state while spawn, run, and settle unify onto NativeAttemptState.
+ * Temporary bridge state while run and settle unify onto NativeAttemptState.
  */
 export interface AcpDelegationState {
 	req: DispatchRequest;
@@ -36,7 +35,6 @@ export interface AcpDelegationState {
 	failureMessage: string | undefined;
 	outcomeCode: RunOutcomeCode | null;
 	runIdForPermissionAudit: string | null;
-	steeringProvenanceClosed: boolean;
 	envelope: RunEnvelope;
 	runningRowPersisted: Promise<void>;
 	lineage: RunLineage;
@@ -52,6 +50,6 @@ export type AdmittedDelegation = AcpDelegationState &
 	AcpAdmittedPayload &
 	Pick<LaunchedAttempt, "launch" | "runRegistryRef" | "telemetryContext" | "callUsage" | "closeRunJournal">;
 
-export type SpawnedDelegation = AdmittedDelegation & Awaited<ReturnType<typeof spawnAcpPeer>>;
+export type SpawnedDelegation = AdmittedDelegation & AcpSpawnedPayload;
 
 export type RunningDelegation = SpawnedDelegation & Awaited<ReturnType<typeof openAcpRun>>;

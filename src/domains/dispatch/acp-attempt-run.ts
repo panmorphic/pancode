@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { acpDelegationCapabilities } from "../../acp/adapter.js";
-import { sha256Hex } from "../../core/hash.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { SpawnedDelegation } from "./acp-attempt-state.js";
@@ -42,7 +41,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		req,
 		runJournal,
 		runtimeId,
-		steeringProvenance,
+		steer,
 		connectionId,
 		timing,
 		tokenMeter,
@@ -199,21 +198,6 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 	});
 
 	const startedAt = envelope.startedAt;
-	// A peer that takes guidance as another prompt (agy 1.5.0 and later) gets a steer, recorded like a native one.
-	const steerAcp =
-		(send: (text: string) => boolean) =>
-		(text: string): boolean => {
-			const canonicalText = text.trim();
-			if (delegation.steeringProvenanceClosed || canonicalText.length === 0 || !send(canonicalText)) return false;
-			steeringProvenance.push({
-				sequence: steeringProvenance.length + 1,
-				bytes: Buffer.byteLength(canonicalText, "utf8"),
-				contentHash: sha256Hex(canonicalText),
-				sentAt: new Date().toISOString(),
-				acknowledged: false,
-			});
-			return true;
-		};
 
 	const finalPromise = new Promise<RunResult>((res, rej) => {
 		delegation.resolveFinal = res;
@@ -226,7 +210,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		ledgerSeat: delegation.ledgerSeat,
 		abort: acp.abort,
 		kill: acp.kill,
-		...(acp.steer !== undefined ? { steer: steerAcp(acp.steer) } : {}),
+		...(steer !== undefined ? { steer } : {}),
 		promise: acp.promise.then(
 			() => undefined,
 			() => undefined,
