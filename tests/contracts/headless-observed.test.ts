@@ -146,7 +146,15 @@ test("the observed line omits a run with no tool calls and names a write with no
 	];
 	const effects = { validationOutcomes: new Map(), checkOutcomes: new Map() };
 	const observe = (entries: object[]) =>
-		observeHeadlessRun({ entries: stampFacts(entries), start: 0, effects, toolCalls: 2, refused: 0, writes: 1, workspaceRoot: root }).checks;
+		observeHeadlessRun({
+			entries: stampFacts(entries),
+			start: 0,
+			effects,
+			toolCalls: 2,
+			refused: 0,
+			writes: 1,
+			workspaceRoot: root,
+		}).checks;
 	deepStrictEqual(observe([...edit, ...dispatched]), [{ name: "run r1 agent coder", passed: true }]);
 	deepStrictEqual(observe([...dispatched, ...edit]), []);
 	match(

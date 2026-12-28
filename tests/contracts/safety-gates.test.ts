@@ -31,6 +31,7 @@ import {
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { type ClassifierCall, classify } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import {
 	extractCommandDeleteTargets,
 	extractCommandWriteTargets,
@@ -47,7 +48,6 @@ import {
 import { createSafetyPolicyEngine, type SafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
 import { protectedArtifactMutationBlockReason } from "../../src/domains/safety/protected-artifacts.js";
-import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import { emitClaudeToolPermissionDecision } from "../../src/engine/claude/tool-safety.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";

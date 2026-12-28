@@ -249,7 +249,12 @@ export function assessDispatchFinishContract(
 	if (input.assistantText.trim().length === 0) return null;
 	const { gitHelpers } = input;
 	const rigor = resolveRigor({ cwd: input.cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
-	const sessionEntries = entriesWithHostRemovals(input.entries, input.assistantTurnId, input.hostRemovedPaths, input.cwd);
+	const sessionEntries = entriesWithHostRemovals(
+		input.entries,
+		input.assistantTurnId,
+		input.hostRemovedPaths,
+		input.cwd,
+	);
 	const taskTurnId = taskPromptTurnId(sessionEntries);
 	const rawAssessment = assessFinishContract({
 		sessionEntries,

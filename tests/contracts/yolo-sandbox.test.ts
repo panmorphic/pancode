@@ -76,11 +76,11 @@ import {
 	type OpenDecision,
 } from "../../src/domains/safety/autonomy-window.js";
 import { projectScriptConsequences } from "../../src/domains/safety/call-consequence.js";
+import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { setValidationWrappers } from "../../src/domains/safety/check-prefix.js";
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import type { CompletionEvaluationInput } from "../../src/domains/safety/decision-events.js";
 import { denialLines } from "../../src/domains/safety/denial.js";
-import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import {
 	CONTAINED_YOLO_CHECK_WAIVER,
 	createFinishContractRegistration,

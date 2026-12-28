@@ -6,8 +6,10 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import type { CallFactStartToken } from "../../src/core/call-fact.js";
 import type { CompletionDeclaration } from "../../src/core/completion.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { effectiveToolCall } from "../../src/core/tool-surface.js";
 import { grade } from "../../src/domains/dispatch/grading.js";
 import {
 	deriveRunVerification,
@@ -22,14 +24,14 @@ import { classifyCall, settleCheckCall } from "../../src/domains/safety/check-cl
 import type { CompletionEvaluationInput } from "../../src/domains/safety/decision-events.js";
 import { declaredVerifierCommands } from "../../src/domains/safety/declared-checks.js";
 import {
-	assessFinishContract as rawAssessFinishContract,
 	FINISH_CONTRACT_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_RETIRED_SUFFIX,
 	type FinishContractInput,
-	type SessionVerifier,
+	assessFinishContract as rawAssessFinishContract,
 	standingFailedCheck as rawStandingFailedCheck,
+	type SessionVerifier,
 } from "../../src/domains/safety/finish-contract.js";
 import { createFinishContractRegistration as rawCreateFinishContractRegistration } from "../../src/domains/safety/finish-contract-registration.js";
 import { runCheckFacts as rawRunCheckFacts } from "../../src/domains/safety/observed-checks.js";
@@ -49,8 +51,6 @@ import {
 } from "../../src/tools/finish.js";
 import { LIMITATION_REASONS, limitationTool } from "../../src/tools/limitation.js";
 import { validateBuiltinToolPolicy } from "../../src/tools/policy.js";
-import type { CallFactStartToken } from "../../src/core/call-fact.js";
-import { effectiveToolCall } from "../../src/core/tool-surface.js";
 import { prepareToolArgs } from "../../src/tools/registry/call-prep.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
@@ -66,7 +66,7 @@ function stampFacts(
 	const pending = new Map<string, { name: string; args: Record<string, unknown>; token: CallFactStartToken }>();
 	return entries.map((entry) => {
 		const rec = entry as { kind?: unknown; role?: unknown; turnId?: unknown; payload?: Record<string, unknown> } | null;
-		if (!rec || rec.kind !== "message" || !rec.payload) return entry;
+		if (rec?.kind !== "message" || !rec.payload) return entry;
 		const p = rec.payload;
 		const id = String(p.toolCallId ?? p.tool_call_id ?? p.id ?? rec.turnId ?? "");
 		if (rec.role === "tool_call") {
@@ -124,9 +124,7 @@ function runCheckFacts(
 	return rawRunCheckFacts(stampFacts(entries, workspaceRoot), workspaceRoot, declared);
 }
 
-function createFinishContractRegistration(
-	options: Parameters<typeof rawCreateFinishContractRegistration>[0],
-) {
+function createFinishContractRegistration(options: Parameters<typeof rawCreateFinishContractRegistration>[0]) {
 	return rawCreateFinishContractRegistration({
 		...options,
 		readSessionEntries: () => {
@@ -742,7 +740,13 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			const args = { command };
 			const token = producer.start(ToolNames.Bash, args);
 			recorder.start("sh-1", ToolNames.Bash, args);
-			const fact = producer.settle(token, { toolCallId: "sh-1", tool: ToolNames.Bash, args, verdictOutcome: "ok", result: { kind: "ok" } });
+			const fact = producer.settle(token, {
+				toolCallId: "sh-1",
+				tool: ToolNames.Bash,
+				args,
+				verdictOutcome: "ok",
+				result: { kind: "ok" },
+			});
 			recorder.finish("sh-1", false, undefined, fact);
 			return [...recorder.snapshot().validationOutcomes.keys()];
 		};
@@ -759,7 +763,13 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			] as const) {
 				const token = producer.start(tool, { ...args });
 				recorder.start(id, tool, { ...args });
-				const fact = producer.settle(token, { toolCallId: id, tool, args: { ...args }, verdictOutcome: "ok", result: { kind: "ok" } });
+				const fact = producer.settle(token, {
+					toolCallId: id,
+					tool,
+					args: { ...args },
+					verdictOutcome: "ok",
+					result: { kind: "ok" },
+				});
 				recorder.finish(id, false, undefined, fact);
 			}
 			return [...recorder.snapshot().validationCommands];
@@ -1102,7 +1112,13 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			recorder.start("b", ToolNames.Bash, args);
 			const result = await bashTool.run(args);
 			const failed = result.kind === "error";
-			const fact = producer.settle(token, { toolCallId: "b", tool: ToolNames.Bash, args, verdictOutcome: failed ? "error" : "ok", result });
+			const fact = producer.settle(token, {
+				toolCallId: "b",
+				tool: ToolNames.Bash,
+				args,
+				verdictOutcome: failed ? "error" : "ok",
+				result,
+			});
 			recorder.finish("b", failed, result, fact);
 			return recorder.snapshot();
 		};
