@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { appendHostHandoffNotes } from "../core/host-verification.js";
-import { ownerIdentity } from "../core/process-identity.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
-import { factKnownValue } from "../core/telemetry/known.js";
-import { getTerminationCoordinator } from "../core/termination.js";
-import type { TurnConstraints } from "../core/turn-constraints.js";
-import { pancodeStateDir } from "../core/xdg.js";
 import { heldLedger, pendingGraphProposals } from "../domains/agentives/index.js";
 import { dispatchJobRecipe } from "../domains/agents/dispatch-jobs.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
@@ -23,38 +18,22 @@ import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../domains/dispatch/execution-plan.js";
 import { type ExecutionSchedulerAdapter, executePlan } from "../domains/dispatch/execution-scheduler.js";
-import {
-	type DispatchPlanRecord,
-	formatInterruptedPlanSummary,
-	type InterruptedDispatchPlan,
-	inspectInterruptedDispatchPlans,
-	writeDispatchPlanRecord,
-} from "../domains/dispatch/fleet-resume.js";
 import { type LiveCollectiveHandle, revisedStepRequest } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { gitHeadCommit } from "../domains/dispatch/worktree/task-worktree.js";
 import { WORKTREE_COMMIT_REFUSED } from "../domains/dispatch/worktree/task-worktree-reasons.js";
-import { readVerifiedRun } from "../domains/telemetry/index.js";
 import {
 	createDispatchAbortGuard,
 	createStartupAbortScope,
 	fallbackProgressBus,
 	isAdmissionCancellation,
-	mergeDispatchPreparation,
-	newGateGroupId,
 	type RegisteredDispatchToolDeps,
 	sessionLedgerId,
 } from "./dispatch-call.js";
 import { isPipelineStepFailure } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
-import {
-	type DispatchEnvelopeSettings,
-	type DispatchToolDeps,
-	effectiveDispatchTimeoutMs,
-	envelopeLimitsFor,
-} from "./dispatch-types.js";
+import { type DispatchEnvelopeSettings, type DispatchToolDeps, envelopeLimitsFor } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -69,9 +48,7 @@ export interface BackgroundSwitch {
 	/** Resolves when the operator fires the control; never rejects. */
 	readonly requested: Promise<void>;
 	fire(): void;
-	/** Bind the stop hook of the underlying detached plan so a second Esc stops it too. */
 	bindStop(stop: () => void): void;
-	/** Stop the underlying plan and its live/queued workers. */
 	stop(): void;
 }
 
@@ -182,66 +159,7 @@ export interface DispatchPlanLaunchInput {
 	signal?: AbortSignal | undefined;
 	envelope?: DispatchEnvelopeSettings | undefined;
 	select?: DispatchSelectRule | undefined;
-	explicitPreserve?: boolean | undefined;
-	turnConstraints?: TurnConstraints | undefined;
-	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
-	resume?: InterruptedDispatchPlan | undefined;
 	onUpdate?: ((result: ToolResult) => void) | undefined;
-}
-
-function serializableRequest(request: DispatchRequest): DispatchRequest {
-	const { reservation: _res, ledger: _ledger, seat: _seat, heldAttempt: _held, ...rest } = request;
-	return structuredClone(rest);
-}
-
-function remainingResumeEnvelope(
-	envelope: DispatchEnvelopeSettings | undefined,
-	resume: InterruptedDispatchPlan | undefined,
-): DispatchEnvelopeSettings | undefined {
-	if (envelope === undefined || resume === undefined) return envelope;
-	let spentTokens = 0;
-	if (envelope.tokens !== undefined) {
-		for (const step of resume.replayed.values()) {
-			const usage = readVerifiedRun(pancodeStateDir(), step.terminalRunId)?.settled.usage;
-			if (usage !== undefined) spentTokens += factKnownValue(usage.input) + factKnownValue(usage.output);
-		}
-	}
-	return {
-		...(envelope.deadlineMs !== undefined ? { deadlineMs: envelope.deadlineMs } : {}),
-		...(envelope.tokens !== undefined ? { tokens: Math.max(1, envelope.tokens - Math.round(spentTokens)) } : {}),
-		...(envelope.runs !== undefined ? { runs: Math.max(1, envelope.runs - resume.replayed.size) } : {}),
-	};
-}
-
-/**
- * The dispatch contract one invocation uses: every call carries the invocation's admission bounds merged with its own.
- * A detached invocation's members hear the turn's cancel only until startup settles, so Escape releases members still
- * queued for a slot while workers already running, and steps added later by graph edits, outlive the turn (#425).
- */
-export function invocationDispatch(
-	dispatch: RegisteredDispatchToolDeps["dispatch"],
-	basePreparation: DispatchPreparationOptions,
-	detachedTurnSignal: AbortSignal | undefined,
-): { dispatch: RegisteredDispatchToolDeps["dispatch"]; settleStartup(): void } {
-	const startupAbort = createStartupAbortScope(detachedTurnSignal);
-	let startupSettled = false;
-	const preparation = (): DispatchPreparationOptions =>
-		!startupSettled && startupAbort.signal !== undefined
-			? { ...basePreparation, signal: startupAbort.signal }
-			: basePreparation;
-	return {
-		dispatch: {
-			...dispatch,
-			dispatch: (request, observer, callPreparation) =>
-				dispatch.dispatch(request, observer, mergeDispatchPreparation(preparation(), callPreparation)),
-			dispatchBatch: (requests, callPreparation) =>
-				dispatch.dispatchBatch(requests, mergeDispatchPreparation(preparation(), callPreparation)),
-		},
-		settleStartup: () => {
-			startupSettled = true;
-			startupAbort.detach();
-		},
-	};
 }
 
 function receiptHasChanges(receipt: RunResult): boolean {
@@ -331,115 +249,52 @@ export function launchDispatchPlan(
 	const steps: ExecutionPlanAgentStep[] = [];
 	const parallel = mode === "parallel";
 	const batch = parallel && (requests.length > 1 || input.envelope !== undefined || input.select !== undefined);
-	const origin =
-		input.resume?.record.origin ??
-		(parallel
-			? `dispatch ${writers ? "writer-limited" : detached ? "detached" : "parallel"} batch`
-			: `dispatch ${mode}`);
-	const plan = input.resume
-		? (() => {
-				for (const [id, request] of Object.entries(input.resume.record.requests)) {
-					const cloned = structuredClone(request);
-					byStep.set(id, cloned);
-					if (!input.resume.replayed.has(id)) {
-						try {
-							const resolution = dispatch.preview?.(cloned);
-							if (resolution) resolutions.set(id, resolution);
-						} catch (error) {
-							if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
-							throw error;
-						}
-					}
-				}
-				return input.resume.record.plan;
-			})()
-		: (() => {
-				for (const [index, request] of requests.entries()) {
-					const id = request.reservation?.memberId ?? `task-${index + 1}`;
-					const capability = specs.get(request.agentId)?.capabilityClass;
-					const writer =
-						request.readOnly !== true &&
-						((request.intent?.writeRoots.length ?? 0) > 0 ||
-							(writers === 1 ? capability !== "read-only" : capability === "workspace-edit" || capability === "artifact-write"));
-					let resolution: DispatchPlanTaskResolution | undefined;
-					try {
-						resolution = dispatch.preview?.(request);
-					} catch (error) {
-						if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
-						throw error;
-					}
-					if (resolution) resolutions.set(id, resolution);
-					byStep.set(id, request);
-					const previous = steps.at(-1);
-					const authority = writer ? "workspace-edit" : "read-only";
-					steps.push({
-						kind: "agent",
-						id,
-						agentId: request.agentId,
-						task: request.task,
-						executionRole: request.executionRole ?? (writer ? "builder" : "explorer"),
-						dependencies: !parallel && previous ? [previous.id] : [],
-						scope: writer ? "workspace" : "readonly",
-						expectedResultContract:
-							specs.get(request.agentId)?.resultContract?.kind ?? (writer ? "code-report" : "scout-report"),
-						...(mode === "pipeline" && request.agentId === dispatchJobRecipe("add-tests") ? { acceptsPartial: true } : {}),
-						requestedAuthority: authority,
-						approvedAuthority: authority,
-						...(resolution?.endpoint ? { endpoint: { key: resolution.endpoint.key, limit: resolution.endpoint.limit } } : {}),
-					});
-				}
-				return compileExecutionPlan({
-					topology: mode,
-					rootTask: origin,
-					steps,
-					maxWorkers: parallel ? Math.max(1, Math.min(steps.length, dispatch.maxWorkers?.() ?? steps.length)) : 1,
-					...(writers ? { writers } : {}),
-					...(!parallel && steps.length > 1 ? { edgePolicy: mode } : {}),
-					onFailure: parallel ? "continue" : "stop",
-				});
-			})();
-	const planId = newGateGroupId("dplan");
-	const planCwd = input.resume?.record.cwd ?? requests[0]?.cwd ?? dispatchOwnerOf(dispatch, sessionId ?? null).cwd;
-	const baseCommit = input.resume?.record.baseCommit ?? gitHeadCommit(planCwd);
-	const brokenBases = new Map(
-		(input.resume?.broken ?? []).flatMap((step) => (step.base !== undefined ? [[step.stepId, step.base]] : [])),
-	);
-	const effectiveEnvelope = remainingResumeEnvelope(input.envelope, input.resume);
-	const record: DispatchPlanRecord = {
-		version: 1,
-		id: planId,
-		sessionId: sessionId ?? dispatch.owner?.().sessionId ?? null,
-		cwd: planCwd,
-		mode,
-		...(writers ? { writers } : {}),
-		origin,
-		plan,
-		requests: Object.fromEntries([...byStep].map(([id, req]) => [id, serializableRequest(req)])),
-		steps: Object.fromEntries(input.resume?.replayed ?? []),
-		activeSteps: {},
-		...(input.resume?.record.keptWorktrees ? { keptWorktrees: { ...input.resume.record.keptWorktrees } } : {}),
-		...(input.envelope ? { envelope: structuredClone(input.envelope) } : {}),
-		...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-		...(input.select ? { select: structuredClone(input.select) } : {}),
-		...(input.explicitPreserve !== undefined ? { explicitPreserve: input.explicitPreserve } : {}),
-		...(input.turnConstraints ? { turnConstraints: structuredClone(input.turnConstraints) } : {}),
-		...(input.hostRun ? { hostRun: structuredClone(input.hostRun) } : {}),
-		...(baseCommit !== undefined ? { baseCommit } : {}),
-		collective: null,
-		owner: ownerIdentity(),
-		startedAt: new Date().toISOString(),
-		endedAt: null,
-		status: "running",
-		...(input.resume ? { resumedFrom: input.resume.record.id } : {}),
-	};
-	const persistRecord = (): void => {
+	const origin = parallel
+		? `dispatch ${writers ? "writer-limited" : detached ? "detached" : "parallel"} batch`
+		: `dispatch ${mode}`;
+	for (const [index, request] of requests.entries()) {
+		const id = request.reservation?.memberId ?? `task-${index + 1}`;
+		const capability = specs.get(request.agentId)?.capabilityClass;
+		const writer =
+			request.readOnly !== true &&
+			((request.intent?.writeRoots.length ?? 0) > 0 ||
+				(writers === 1 ? capability !== "read-only" : capability === "workspace-edit" || capability === "artifact-write"));
+		let resolution: DispatchPlanTaskResolution | undefined;
 		try {
-			writeDispatchPlanRecord(record);
+			resolution = dispatch.preview?.(request);
 		} catch (error) {
-			reportDispatchDiagnostic(`persist dispatch plan ${planId}`, error);
+			if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
+			throw error;
 		}
-	};
-	persistRecord();
+		if (resolution) resolutions.set(id, resolution);
+		byStep.set(id, request);
+		const previous = steps.at(-1);
+		const authority = writer ? "workspace-edit" : "read-only";
+		steps.push({
+			kind: "agent",
+			id,
+			agentId: request.agentId,
+			task: request.task,
+			executionRole: request.executionRole ?? (writer ? "builder" : "explorer"),
+			dependencies: !parallel && previous ? [previous.id] : [],
+			scope: writer ? "workspace" : "readonly",
+			expectedResultContract:
+				specs.get(request.agentId)?.resultContract?.kind ?? (writer ? "code-report" : "scout-report"),
+			...(mode === "pipeline" && request.agentId === dispatchJobRecipe("add-tests") ? { acceptsPartial: true } : {}),
+			requestedAuthority: authority,
+			approvedAuthority: authority,
+			...(resolution?.endpoint ? { endpoint: { key: resolution.endpoint.key, limit: resolution.endpoint.limit } } : {}),
+		});
+	}
+	const plan = compileExecutionPlan({
+		topology: mode,
+		rootTask: origin,
+		steps,
+		maxWorkers: parallel ? Math.max(1, Math.min(steps.length, dispatch.maxWorkers?.() ?? steps.length)) : 1,
+		...(writers ? { writers } : {}),
+		...(!parallel && steps.length > 1 ? { edgePolicy: mode } : {}),
+		onFailure: parallel ? "continue" : "stop",
+	});
 	const live = new Map<string, DetachedBatchRun>();
 	const liveSteps = new Map<string, string>();
 	const completed = new Map<string, CompletedRun>();
@@ -461,9 +316,13 @@ export function launchDispatchPlan(
 	let nextRun = createBackgroundSwitch();
 	const planAbort = new AbortController();
 	const turn = createStartupAbortScope(detached ? undefined : input.signal);
-	const guardSignal = turn.signal ? AbortSignal.any([turn.signal, planAbort.signal]) : planAbort.signal;
-	const guard = createDispatchAbortGuard(dispatch, () => live.keys(), input.timeoutMs, guardSignal);
-	const envelope = envelopeLimitsFor(effectiveEnvelope, Date.now());
+	const guard = createDispatchAbortGuard(
+		dispatch,
+		() => live.keys(),
+		input.timeoutMs,
+		turn.signal ? AbortSignal.any([turn.signal, planAbort.signal]) : planAbort.signal,
+	);
+	const envelope = envelopeLimitsFor(input.envelope, Date.now());
 	const sharedVerification = batch && writers === undefined && requests.some((req) => req.resolvedVerification?.length);
 	const prefixGroups =
 		batch && !sharedVerification && readLayeredSettings(process.cwd()).settings.fleet.staggerSharedPrefix
@@ -482,7 +341,6 @@ export function launchDispatchPlan(
 		}
 	};
 	const adapter: ExecutionSchedulerAdapter = {
-		...(input.resume ? { replayed: input.resume.replayed } : {}),
 		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
 		ownerSessionId: sessionId ?? dispatch.owner?.().sessionId ?? null,
 		ledgerId: sessionLedgerId(dispatch, sessionId),
@@ -498,15 +356,8 @@ export function launchDispatchPlan(
 		},
 		onCollectiveOpened(handle) {
 			collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
-			record.collective = collective;
-			persistRecord();
 			nextRun.fire();
 			nextRun = createBackgroundSwitch();
-		},
-		onStepSettled(step, result) {
-			delete record.activeSteps[step.id];
-			record.steps[step.id] = result;
-			persistRecord();
 		},
 		onLedgerUnavailable(reason) {
 			unavailable = reason;
@@ -554,18 +405,12 @@ export function launchDispatchPlan(
 		},
 		async run(step, handoffs, reservation, place, signal, upstream) {
 			const { reservation: _old, runIdHint, ...base } = byStep.get(step.id) as DispatchRequest;
-			const recordedBase = brokenBases.get(step.id);
 			const request: DispatchRequest = {
 				...base,
 				...place,
-				...(base.worktree
-					? {
-							...(recordedBase ? { taskWorktreeBase: recordedBase } : {}),
-							...upstream?.chainBase,
-						}
-					: {}),
+				...(base.worktree ? upstream?.chainBase : {}),
 				...(handoffs.length ? { predecessorHandoffs: handoffs } : {}),
-				...(!input.resume && !launched.has(step.id) && runIdHint ? { runIdHint } : {}),
+				...(!launched.has(step.id) && runIdHint ? { runIdHint } : {}),
 				...(owners.has(reservation.ownerId) ? { reservation } : {}),
 			};
 			launched.add(step.id);
@@ -583,8 +428,7 @@ export function launchDispatchPlan(
 			}
 			const landBase =
 				upstream?.chainBase?.taskWorktreeLandBase ??
-				(plan.edgePolicy && base.worktree ? (baseCommit ?? gitHeadCommit(base.cwd ?? process.cwd())) : undefined);
-			const stepBase = request.taskWorktreeBase ?? gitHeadCommit(base.cwd ?? process.cwd());
+				(plan.edgePolicy && base.worktree ? gitHeadCommit(base.cwd ?? process.cwd()) : undefined);
 			const preparation: DispatchPreparationOptions = {
 				signal: signal ? AbortSignal.any([guard.signal, signal]) : guard.signal,
 				...(background ? { detached: true } : {}),
@@ -622,13 +466,6 @@ export function launchDispatchPlan(
 			const member = { runId, assignmentId: runId, agentId: request.agentId };
 			live.set(runId, member);
 			liveSteps.set(runId, step.id);
-			record.activeSteps[step.id] = {
-				runId,
-				...(stepBase !== undefined ? { base: stepBase } : {}),
-				...(landBase !== undefined ? { landBase } : {}),
-				startedAt: new Date().toISOString(),
-			};
-			persistRecord();
 			guard.adopt(runId);
 			nextRun.fire();
 			nextRun = createBackgroundSwitch();
@@ -680,34 +517,11 @@ export function launchDispatchPlan(
 			if (owners.has(owner)) dispatch.reservations?.rollbackUnconsumed(owner);
 		},
 	};
-	const closePlanRecord = (status: DispatchPlanRecord["status"]): void => {
-		const term = getTerminationCoordinator();
-		const windowClosed =
-			term.getPhase() !== "idle" && !planAbort.signal.aborted && (background || term.getExitCode() === 129);
-		if (windowClosed) return;
-		record.status = status;
-		record.endedAt = new Date().toISOString();
-		record.activeSteps = {};
-		persistRecord();
-	};
-	const done = executePlan(plan, adapter, guard.signal)
-		.then(
-			(result) => {
-				closePlanRecord(
-					planAbort.signal.aborted || guard.isExpired() ? "canceled" : result.haltedAt ? "halted" : "completed",
-				);
-				return result;
-			},
-			(error) => {
-				closePlanRecord(planAbort.signal.aborted || guard.isExpired() ? "canceled" : "failed");
-				throw error;
-			},
-		)
-		.finally(() => {
-			guard.dispose();
-			turn.detach();
-			for (const group of prefixGroups?.values() ?? []) group.release();
-		});
+	const done = executePlan(plan, adapter, guard.signal).finally(() => {
+		guard.dispose();
+		turn.detach();
+		for (const group of prefixGroups?.values() ?? []) group.release();
+	});
 	if (startup) {
 		done.then(
 			() => rejectStartup(new Error("detached collective closed before its runs started")),
@@ -729,7 +543,7 @@ export function launchDispatchPlan(
 		collective: () => collective,
 		unavailable: () => unavailable,
 		expired: guard.isExpired,
-		stop() {
+		stop: () => {
 			if (!planAbort.signal.aborted) planAbort.abort();
 		},
 		background() {
@@ -740,10 +554,8 @@ export function launchDispatchPlan(
 		runs: () => [...byStep.keys()].flatMap((id) => completed.get(id) ?? []),
 		stepIds: () => [...byStep.keys()],
 		pendingSteps: () => {
-			const runningSteps = new Set(liveSteps.values());
-			return [...byStep.keys()].filter(
-				(id) => !completed.has(id) && !runningSteps.has(id) && !input.resume?.replayed.has(id),
-			);
+			const running = new Set(liveSteps.values());
+			return [...byStep.keys()].filter((id) => !completed.has(id) && !running.has(id));
 		},
 	};
 }
@@ -887,7 +699,6 @@ export class DispatchBackgroundedError extends Error {
 		readonly yielded: ReadonlyArray<WorkerGrantView> = [],
 		/** Set when the call yielded cleanly for pending unheld operator `steer` mail. */
 		readonly operatorMailPending: boolean = false,
-		/** Steps in the plan still waiting to launch after the wait ended. */
 		readonly pending: ReadonlyArray<string> = [],
 	) {
 		super(
@@ -943,7 +754,6 @@ export async function backgroundedDispatchResult(
 		};
 	}
 	const yielded = converted.yielded;
-	const pendingNote = converted.pending.length > 0 ? ` and ${converted.pending.length} queued step(s)` : "";
 	const lines =
 		yielded.length > 0
 			? [
@@ -958,23 +768,21 @@ export async function backgroundedDispatchResult(
 						...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
 					]
 				: [
-						`dispatch (${mode}): the wait ended at the operator's request; you are free while the workers continue in the background. batch=${converted.batchId} holds ${converted.live.length} still-running assignment(s)${pendingNote}:`,
+						`dispatch (${mode}): the wait ended; workers keep running in the background. batch=${converted.batchId} (${converted.live.length} running${converted.pending.length ? `, ${converted.pending.length} queued` : ""}):`,
 						...converted.live.map((run) => `- ${run.assignmentId} agent=${run.agentId} (running)`),
 						...converted.pending.map((stepId) => `- ${stepId} (waiting)`),
 					];
 	if (converted.settled.length > 0) {
 		lines.push(
-			`${converted.settled.length} earlier ${mode} step(s) already finished: ${converted.settled.map((run) => run.receipt.runId).join(", ")}.`,
+			`${converted.settled.length} earlier ${mode} step(s) had already finished: ${converted.settled.map((run) => run.receipt.runId).join(", ")}. Read them with monitor(mode="record", run_id=<id>).`,
 		);
 	}
-	if (yielded.length > 0 || converted.operatorMailPending) {
-		lines.push("", detachedNextStep(converted.batchId));
-	} else {
-		lines.push(
-			"",
-			"Their results will arrive automatically when ready. Do not start the same work again, do not re-dispatch these tasks, and do not poll or block waiting on them — respond to the operator or continue with other work.",
-		);
-	}
+	lines.push(
+		"",
+		yielded.length > 0 || converted.operatorMailPending
+			? detachedNextStep(converted.batchId)
+			: "Their results will arrive automatically when ready. Do not start the same work again, do not re-dispatch these tasks, and do not poll or wait on them; answer the operator or work on something else.",
+	);
 	return {
 		kind: "ok",
 		output: lines.join("\n"),
@@ -988,125 +796,7 @@ export async function backgroundedDispatchResult(
 			assignmentIds: liveIds,
 			runs: converted.live.map((run) => ({ runId: run.runId, assignmentId: run.assignmentId, agentId: run.agentId })),
 			settledRunIds: converted.settled.map((run) => run.receipt.runId),
-			...(converted.pending.length > 0 ? { pendingStepIds: [...converted.pending] } : {}),
 			undispatchedAgentIds: [],
 		},
 	};
-}
-
-/**
- * Resume an interrupted dispatch plan from its durable record: verified finished steps are replayed without
- * re-running, broken-off steps restart from their recorded base while keeping their preserved worktrees, and
- * original budgets, write roots, and turn constraints are enforced.
- */
-export async function resumeDispatchPlan(input: {
-	deps: DispatchToolDeps;
-	interrupted: InterruptedDispatchPlan;
-	signal?: AbortSignal | undefined;
-	onNotice?: ((line: string) => void) | undefined;
-}): Promise<{ batchId: string; done: Promise<void>; stop: () => void }> {
-	const { interrupted } = input;
-	const { record } = interrupted;
-	await input.deps.dispatch.awaitStartupRecovery?.();
-	const effectiveTimeoutMs = effectiveDispatchTimeoutMs(record.timeoutMs, record.envelope);
-	const deadlineAt = effectiveTimeoutMs === undefined ? undefined : Date.now() + effectiveTimeoutMs;
-	const invocation = invocationDispatch(
-		input.deps.dispatch,
-		{
-			detached: true,
-			...(record.turnConstraints !== undefined ? { turnConstraints: structuredClone(record.turnConstraints) } : {}),
-			...(record.hostRun !== undefined ? { hostRun: structuredClone(record.hostRun) } : {}),
-			...(deadlineAt !== undefined ? { deadlineAt } : {}),
-		},
-		input.signal,
-	);
-	const deps: RegisteredDispatchToolDeps = {
-		...input.deps,
-		dispatch: invocation.dispatch,
-		runEvents: input.deps.runEvents ?? createDispatchRunEventRegistry(),
-	};
-	for (const step of interrupted.broken) {
-		if (step.keptWorktree) {
-			input.onNotice?.(
-				`Kept worktree for broken-off ${step.stepId}: ${step.keptWorktree.branch} at ${step.keptWorktree.path}`,
-			);
-		}
-	}
-	const launch = launchDispatchPlan(
-		{
-			deps,
-			requests: Object.values(record.requests),
-			mode: record.mode,
-			sessionId: record.sessionId,
-			writers: record.writers,
-			timeoutMs: effectiveTimeoutMs,
-			envelope: record.envelope,
-			select: record.select,
-			explicitPreserve: record.explicitPreserve,
-			turnConstraints: record.turnConstraints,
-			hostRun: record.hostRun,
-			resume: interrupted,
-		},
-		true,
-	);
-	const onAbort = (): void => launch.stop();
-	if (input.signal?.aborted) launch.stop();
-	else input.signal?.addEventListener("abort", onAbort, { once: true });
-	try {
-		await launch.startup;
-	} finally {
-		invocation.settleStartup();
-	}
-	const collective = launch.collective();
-	const batchId = collective ? `${collective.ledger}/${collective.collective}` : newGateGroupId("batch");
-	const replayedRuns: DetachedBatchRun[] = [...interrupted.replayed.entries()].map(([stepId, res]) => ({
-		runId: res.terminalRunId,
-		assignmentId: res.assignmentId,
-		agentId: record.requests[stepId]?.agentId ?? "agent",
-	}));
-	const runs = [...replayedRuns, ...launch.started.values()];
-	await deps.dispatch.assignments?.flushWrites?.();
-	await deps.dispatch.detached?.register({
-		batchId,
-		runs,
-		sessionId: record.sessionId,
-		cwd: record.cwd,
-		...(collective !== null ? { collective } : {}),
-	});
-	const done = launch.done
-		.then(() => undefined)
-		.finally(() => {
-			input.signal?.removeEventListener("abort", onAbort);
-		});
-	return { batchId, done, stop: launch.stop };
-}
-
-/** Auto-resume every crashed dispatch plan of a session (used by headless runs and jobs). */
-export async function resumeInterruptedSessionPlans(input: {
-	deps: DispatchToolDeps;
-	sessionId: string | null;
-	cwd: string;
-	signal?: AbortSignal | undefined;
-	onNotice?: ((line: string) => void) | undefined;
-}): Promise<number> {
-	await input.deps.dispatch.awaitStartupRecovery?.();
-	const plans = inspectInterruptedDispatchPlans(input.sessionId, input.cwd);
-	let resumedCount = 0;
-	for (const interrupted of plans) {
-		if (input.signal?.aborted) break;
-		input.onNotice?.(`Resuming interrupted ${formatInterruptedPlanSummary(interrupted)}`);
-		const active = await resumeDispatchPlan({
-			deps: input.deps,
-			interrupted,
-			signal: input.signal,
-			onNotice: input.onNotice,
-		});
-		resumedCount += 1;
-		await active.done.catch((error) => {
-			input.onNotice?.(
-				`Resumed plan ${interrupted.record.id} ended with error: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		});
-	}
-	return resumedCount;
 }

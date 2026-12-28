@@ -110,8 +110,6 @@ export interface InteractivePresentationDeps {
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */
 	getShutdownArmed?: () => boolean | string;
-	/** Footer decision prompt for an interrupted dispatch plan waiting for one key to continue. */
-	getInterruptedPlanAsk?: () => import("./theme/stone.js").StoneAsk | null;
 	/** Active local voice state (phase, setup detail, stop control); null while idle. */
 	getVoiceState?: () => import("./footer/widgets.js").VoiceChromeState | null;
 	/** Whether a permission prompt owns the keyboard, for the composer's CONFIRM rail. */

@@ -4,7 +4,6 @@
 /** The fleet plan card: plan progress, step rows, and the plan body. */
 import type { OutputStyle } from "../core/defaults.js";
 import { tierPolicy } from "../core/presentation-tier.js";
-import type { InterruptedDispatchPlan } from "../domains/dispatch/fleet-resume.js";
 import { type FleetStepCounts, fleetLoopText, fleetStepCountText } from "../domains/dispatch/fleet-step-words.js";
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -202,57 +201,4 @@ export function renderFleetPlanCard(plan: FleetPlanRunView, width: number, style
 		...shown.map((line) => `${rail}${line}`),
 		`${rail}${theme.fg("annotation", truncateToWidth(`${hidden > 0 ? `${hidden} more steps${SEP}` : ""}/fleet for detail${!policy.evidence ? "" : `${SEP}${plan.costText === null ? "no model calls" : `cost ${plan.costText}`}`}`, room, GLYPH.ellipsis, false))}`,
 	];
-}
-
-/** Transcript card for an interrupted dispatch plan shown on reopen before any step runs. */
-export function renderInterruptedPlanCard(plan: InterruptedDispatchPlan, width: number): string[] {
-	const theme = pancodeTheme();
-	const rail = cardRail();
-	const room = Math.max(1, width - 4);
-	const counts = `${plan.done.length} done, ${plan.broken.length} broken off, ${plan.waiting.length} waiting`;
-	const head = `${theme.fg("verbDispatch", GLYPH.workerHuman)} ${theme.fg("workerIdentity", `interrupted ${plan.record.mode} plan`)}${dotSep(theme)}${theme.fg("warning", `${GLYPH.warn} ${counts}`)}`;
-	const nameWidth = Math.max(1, ...plan.steps.map((step) => visibleWidth(step.stepId)));
-	const stepLines = plan.steps.map((step) => {
-		const mark =
-			step.state === "done"
-				? { glyph: GLYPH.ok, token: "success" as const, word: "done" }
-				: step.state === "broken"
-					? { glyph: GLYPH.cancelled, token: "warning" as const, word: "broken off" }
-					: { glyph: GLYPH.queued, token: "annotation" as const, word: "waiting" };
-		const kept = step.keptWorktree ? `${SEP}kept ${step.keptWorktree.branch} (${step.keptWorktree.path})` : "";
-		const lead = `${theme.fg(mark.token, mark.glyph)} ${theme.fg("body", step.stepId.padEnd(nameWidth))}  `;
-		return `${rail}${truncateToWidth(`${lead}${theme.fg(mark.token, mark.word)}${theme.fg("annotation", `${SEP}${step.agentId}${kept}`)}`, room, GLYPH.ellipsis, false)}`;
-	});
-	const hint = `${rail}${theme.fg("annotation", truncateToWidth(`Press Enter to continue (finished steps stay kept)${SEP}type to work on something else; plan stays recorded`, room, GLYPH.ellipsis, false))}`;
-	return [truncateToWidth(head, width, GLYPH.ellipsis, false), ...stepLines, hint];
-}
-
-/** Project an interrupted dispatch plan into the `/fleet` board's plan row view. */
-export function interruptedPlanToFleetView(plan: InterruptedDispatchPlan): FleetPlanRunView {
-	return {
-		rootId: plan.record.id,
-		name: `${plan.record.mode} (interrupted)`,
-		startedAtMs: Date.parse(plan.record.startedAt) || Date.now(),
-		finishedAtMs: null,
-		state: "unsettled",
-		steps: plan.steps.map((step) => ({
-			stepId: step.stepId,
-			kind: "agent",
-			label: step.agentId,
-			state: step.state === "done" ? "passed" : step.state === "broken" ? "failed" : "pending",
-			...(step.state === "broken"
-				? {
-						detail: step.keptWorktree
-							? `broken off · kept ${step.keptWorktree.branch} (${step.keptWorktree.path})`
-							: "broken off",
-					}
-				: {}),
-		})),
-		requiredStepCount: plan.steps.length,
-		succeededStepCount: plan.done.length,
-		costText: null,
-		failure: "interrupted — press r to continue",
-		...(plan.record.sessionId !== null ? { sessionId: plan.record.sessionId } : {}),
-		origin: "model",
-	};
 }

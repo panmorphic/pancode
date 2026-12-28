@@ -79,9 +79,7 @@ export interface DetachedBatchRecord {
 	 * can happen in a later process, which reads the board from here; the collective itself closes when its runs settle.
 	 */
 	board?: LedgerBoardRef;
-	/** Collective tasks still pending/ready/assigned/running while the collective stays open. */
 	pendingTasks?: number;
-	/** True once `collective.close` has landed on the ledger. */
 	closed?: boolean;
 }
 
@@ -154,8 +152,7 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 	const pendingTasks =
 		view.close === undefined
 			? view.tasks.filter(
-					(task) =>
-						task.state === "pending" || task.state === "ready" || task.state === "assigned" || task.state === "running",
+					(t) => t.state === "pending" || t.state === "ready" || t.state === "assigned" || t.state === "running",
 				).length
 			: 0;
 	return {

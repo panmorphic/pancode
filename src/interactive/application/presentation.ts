@@ -6,7 +6,6 @@
  * parts, the setting actions, the notice sinks and the attach controller.
  */
 
-import { GLYPH } from "../../core/glyphs.js";
 import { canOpenBrowser } from "../../core/open-browser.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
@@ -247,16 +246,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () => scope.shutdownArmed || scope.workerStopArmed || false,
-		getInterruptedPlanAsk: () => {
-			const plan = scope.interruptedPlans?.[0];
-			if (!plan || deps.chat.turnPhase().kind !== "idle") return null;
-			return {
-				who: "Interrupted plan",
-				wants: `${plan.done.length} done, ${plan.broken.length} broken off, ${plan.waiting.length} waiting`,
-				brief: `${plan.done.length}/${plan.steps.length} done`,
-				keys: [{ key: GLYPH.enterKey, long: "continues", short: "continues" }],
-			};
-		},
 		getVoiceState: () => scope.voiceState,
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
 		isApprovalWaiting: () => (scope.overlayLifecycle?.permissionCards().waiting() ?? 0) > 0,

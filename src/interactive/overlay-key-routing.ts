@@ -140,8 +140,6 @@ interface DispatchBoardOverlayKeyDeps {
 	openCollectives?: () => void;
 	/** `r` marks every failure the board lists read. */
 	markDispatchFailuresRead?: () => void;
-	/** `r` on an interrupted plan row continues it without re-running finished steps. */
-	resumeSelectedPlan?: () => boolean;
 	/** `o` opens the selected run in a window tab; absent outside a PanCode window with tab control. */
 	openSelectedDispatchTab?: () => void;
 	/** `p` pops the Agents board out into a floating pane; absent outside a PanCode window with floating panes. */
@@ -350,9 +348,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 		if (deps.confirmCancelSelectedDispatch?.() !== false) deps.cancelSelectedDispatch();
 	} else if (takeover) return false;
 	else if (deps.openCollectives !== undefined && matchesKey(data, "c")) deps.openCollectives();
-	else if (matchesKey(data, "r") && (deps.resumeSelectedPlan !== undefined || deps.markDispatchFailuresRead !== undefined)) {
-		if (deps.resumeSelectedPlan?.() !== true) deps.markDispatchFailuresRead?.();
-	}
+	else if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) deps.markDispatchFailuresRead();
 	else if (deps.openSelectedDispatchTab !== undefined && matchesKey(data, "o")) deps.openSelectedDispatchTab();
 	else if (deps.popOutDispatchBoard !== undefined && matchesKey(data, "p")) deps.popOutDispatchBoard();
 	else return false;

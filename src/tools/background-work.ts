@@ -26,7 +26,6 @@ interface BackgroundControl {
 	level: BackgroundLevel;
 	/** Operator-facing name of the call, e.g. `bash "pnpm test"` or `dispatch (parallel)`. */
 	label: string;
-	/** False when this control can only refuse conversion (e.g. gated/compete dispatch). */
 	canConvert?: boolean;
 	convert(): BackgroundOutcome;
 }
@@ -80,7 +79,6 @@ export interface BackgroundWork {
 	 * the level acted on and what is still in front.
 	 */
 	backgroundNext(): BackgroundOutcome;
-	/** Detach the newest convertible foreground dispatch wait; null when Panos is not waiting for detachable workers. */
 	backgroundDispatch(): BackgroundOutcome | null;
 	/** Label of the call a press would act on, or null when nothing running can be sent back. */
 	foreground(): string | null;
@@ -366,9 +364,8 @@ export function createBackgroundWork(): BackgroundWork {
 		},
 		backgroundDispatch() {
 			let target: BackgroundControl | undefined;
-			for (const control of controls.values()) {
+			for (const control of controls.values())
 				if (control.level === "dispatch" && control.canConvert !== false) target = control;
-			}
 			return target ? target.convert() : null;
 		},
 		foreground: () => innermost()?.label ?? null,

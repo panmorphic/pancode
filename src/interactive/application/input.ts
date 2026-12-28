@@ -9,7 +9,6 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
-import { sandboxIsolation } from "../../core/sandbox/availability.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
@@ -18,7 +17,6 @@ import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
-import { resumeDispatchPlan } from "../../tools/dispatch-detach.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dockTop } from "../dock.js";
@@ -730,11 +728,6 @@ function dispatchBoardInputAdapter(scope: ApplicationScope): InteractiveInputRun
 		armCancel: (on) => dispatchBoard.armCancel(on),
 		isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
 		markFailuresRead: () => dispatchBoard.markFailuresRead(),
-		resumeSelectedPlan: () => {
-			const selected = dispatchBoard.selectedRow();
-			if (!selected) return false;
-			return scope.continueInterruptedPlan?.(selected.runId) === true;
-		},
 		offersTab: () => dispatchBoard.offersTab(),
 		openTab: () => dispatchBoard.openTab(),
 		offersPopOut: () => dispatchBoard.offersPopOut(),
@@ -906,53 +899,6 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
-	const continueInterruptedPlan = (planId?: string): boolean => {
-		const list = scope.interruptedPlans ?? [];
-		const index = planId === undefined ? 0 : list.findIndex((entry) => entry.record.id === planId);
-		if (index < 0) return false;
-		const [plan] = list.splice(index, 1);
-		if (!plan) return false;
-		scope.interruptedPlans = list;
-		const kept = plan.done.length;
-		const remaining = plan.broken.length + plan.waiting.length;
-		notify(
-			"info",
-			`Continuing ${plan.record.mode} plan (${kept} finished step${kept === 1 ? "" : "s"} kept, ${remaining} to run).`,
-			"dispatch:resume",
-		);
-		footer.refresh();
-		tui.requestRender();
-		void resumeDispatchPlan({
-			deps: {
-				dispatch: deps.dispatch,
-				bus: deps.bus,
-				getAgentSpecs: () => deps.agents?.listSpecs() ?? [],
-				getAutonomy: () => deps.getSettings?.().safety.autonomy ?? "default",
-				getSandboxIsolation: () => sandboxIsolation(deps.getSettings?.().safety.sandbox),
-				...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
-				...(deps.backgroundWork ? { backgroundWork: deps.backgroundWork } : {}),
-			},
-			interrupted: plan,
-			onNotice: (line) => notify("info", line, "dispatch:resume"),
-		})
-			.then((resumed) => {
-				detachedBatchWake.poke();
-				void resumed.done.finally(() => {
-					detachedBatchWake.poke();
-					footer.refresh();
-					tui.requestRender();
-				});
-			})
-			.catch((error: unknown) => {
-				notify(
-					"error",
-					`Could not continue plan ${plan.record.id}: ${error instanceof Error ? error.message : String(error)}`,
-					"dispatch:resume",
-				);
-			});
-		return true;
-	};
-	scope.continueInterruptedPlan = continueInterruptedPlan;
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
@@ -1087,30 +1033,21 @@ export function createAppInput(scope: ApplicationScope) {
 		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
 		detachWaitingWorkers: () => {
-			const outcome = deps.backgroundWork?.backgroundDispatch() ?? null;
+			const outcome = deps.backgroundWork?.backgroundDispatch?.() ?? null;
 			if (!outcome?.ok) return null;
 			const running = Math.max(1, deps.dispatch.snapshot().running.length);
 			notify(
 				"info",
-				`Panos freed — ${running} worker${running === 1 ? "" : "s"} still running. Press Esc again to stop them (or open /fleet).`,
+				`Panos freed — ${running} worker${running === 1 ? "" : "s"} still running. Esc again stops them (or open /fleet).`,
 				"keyboard:escape-workers",
 			);
 			setTimeout(() => detachedBatchWake.poke(), 150).unref();
 			return outcome;
 		},
-		onWorkerStopArmedChange: (armed, detail) => {
-			scope.workerStopArmed = armed
-				? `Workers still running ${GLYPH.sep} Esc again stops them${detail ? ` (${detail.secondsLeft}s)` : ""}`
-				: false;
-			footer.refresh();
+		onWorkerStopArmed: (armed, stopped) => {
+			scope.workerStopArmed = armed ? `Workers still running ${GLYPH.sep} Esc again stops them` : false;
+			if (stopped) notify("info", "Workers stopped.", "keyboard:escape-workers");
 		},
-		onWorkersStoppedByEscape: () => {
-			scope.workerStopArmed = false;
-			notify("info", "Workers stopped.", "keyboard:escape-workers");
-			footer.refresh();
-			tui.requestRender();
-		},
-		continueInterruptedPlan: () => continueInterruptedPlan(),
 		editor,
 		editorSubmit,
 		requestRender: () => tui.requestRender(),

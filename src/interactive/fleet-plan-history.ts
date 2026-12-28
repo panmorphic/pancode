@@ -5,12 +5,10 @@ import { renderPricingSum } from "../core/telemetry/render.js";
 import { yieldToInput } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { readFleetEventJournal } from "../domains/dispatch/fleet-event-journal.js";
-import { inspectInterruptedDispatchPlans } from "../domains/dispatch/fleet-resume.js";
 import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { FleetRunRecord, RunRegistry } from "../domains/dispatch/state.js";
 import { listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
-import { interruptedPlanToFleetView } from "./dispatch-plan-card.js";
 import type { FleetPlanRunView, FleetPlanStepView } from "./fleet-plan-runs.js";
 
 /** Plans a restarted board shows. The record directory holds every root the machine ever ran. */
@@ -168,12 +166,10 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 	};
 }
 
-/** This project's newest fleet roots and interrupted dispatch plans. A malformed record costs its own row, never the board. */
-export function readDurableFleetPlans(cwd: string, worktreeRoot?: string, sessionId?: string | null): FleetPlanRunView[] {
+/** This project's newest fleet roots. A malformed record costs its own row, never the board. */
+export function readDurableFleetPlans(cwd: string, worktreeRoot?: string): FleetPlanRunView[] {
 	const ownership = dispatchOwnership({ sessionId: null, cwd, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) });
-	const plans: FleetPlanRunView[] = inspectInterruptedDispatchPlans(sessionId ?? null, cwd).map(
-		interruptedPlanToFleetView,
-	);
+	const plans: FleetPlanRunView[] = [];
 	for (const record of listFleetRuns()) {
 		if (plans.length >= DURABLE_PLAN_LIMIT) break;
 		// Old roots recorded no cwd, so nothing places them in this project.

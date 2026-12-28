@@ -5,7 +5,7 @@ import { type TelemetryContext, telemetryContext, withToolTelemetryContext } fro
 import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
 import { rejectedTaskLines } from "../core/views/approval-words.js";
-import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import type { DispatchPreparationOptions, DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, requireAgentSteps } from "../domains/dispatch/execution-plan.js";
 import { editableCollective, liveEditApproval } from "../domains/dispatch/live-collectives.js";
 import { newRunId } from "../domains/dispatch/state.js";
@@ -15,14 +15,18 @@ import { describeReadRoots, sanitizeCallTargetText } from "../lib/call-target/ca
 import { COMPETE_NO_REVIEW_MESSAGE, COMPETE_SINGLE_TASK_MESSAGE } from "./dispatch-admission/settings.js";
 import type { DispatchAdmissionState } from "./dispatch-admission.js";
 import type { DispatchRejectedTask } from "./dispatch-arguments.js";
-import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
+import {
+	createStartupAbortScope,
+	fallbackProgressBus,
+	mergeDispatchPreparation,
+	type RegisteredDispatchToolDeps,
+} from "./dispatch-call.js";
 import { competeErrorMessage, competeResult, runApplyWinner, runCompete } from "./dispatch-compete.js";
 import { councilResult, runCouncil } from "./dispatch-council.js";
 import {
 	backgroundedDispatchResult,
 	createBackgroundSwitch,
 	DispatchBackgroundedError,
-	invocationDispatch,
 	registerBackgroundControl,
 	runDetached,
 } from "./dispatch-detach.js";
@@ -798,9 +802,6 @@ export async function runDispatchTool(
 				writers: snapshot.writers,
 				envelope: snapshot.envelope,
 				select: snapshot.select,
-				explicitPreserve: args.apply === "preserve",
-				turnConstraints: options?.turnConstraints,
-				hostRun: options?.hostRun,
 				onUpdate: options?.onUpdate,
 			} as const;
 			if (snapshot.detach) {
@@ -870,4 +871,35 @@ export async function runDispatchTool(
 		invocation.settleStartup();
 		releaseBackground();
 	}
+}
+
+/**
+ * The dispatch contract one invocation uses: every call carries the invocation's admission bounds merged with its own.
+ * A detached invocation's members hear the turn's cancel only until startup settles, so Escape releases members still
+ * queued for a slot while workers already running, and steps added later by graph edits, outlive the turn (#425).
+ */
+function invocationDispatch(
+	dispatch: RegisteredDispatchToolDeps["dispatch"],
+	basePreparation: DispatchPreparationOptions,
+	detachedTurnSignal: AbortSignal | undefined,
+): { dispatch: RegisteredDispatchToolDeps["dispatch"]; settleStartup(): void } {
+	const startupAbort = createStartupAbortScope(detachedTurnSignal);
+	let startupSettled = false;
+	const preparation = (): DispatchPreparationOptions =>
+		!startupSettled && startupAbort.signal !== undefined
+			? { ...basePreparation, signal: startupAbort.signal }
+			: basePreparation;
+	return {
+		dispatch: {
+			...dispatch,
+			dispatch: (request, observer, callPreparation) =>
+				dispatch.dispatch(request, observer, mergeDispatchPreparation(preparation(), callPreparation)),
+			dispatchBatch: (requests, callPreparation) =>
+				dispatch.dispatchBatch(requests, mergeDispatchPreparation(preparation(), callPreparation)),
+		},
+		settleStartup: () => {
+			startupSettled = true;
+			startupAbort.detach();
+		},
+	};
 }

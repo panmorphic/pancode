@@ -441,17 +441,12 @@ function registerHostControlRpcs(
 
 export function createAcpServerControl(scope: AcpServerScope, attachObserver?: AcpAttachObserverHandle) {
 	const { options } = scope;
-	const ACP_WORKER_STOP_WINDOW_MS = 3_000;
-	let workerStopArm: { sessionId: string; at: number; stop: () => void } | null = null;
-	const emitSessionNotice = (sessionId: string, text: string): void => {
+	let workerStop: { sessionId: string; at: number; stop: () => void } | null = null;
+	const say = (sessionId: string, text: string) =>
 		options.transport.notify("session/update", {
 			sessionId,
-			update: {
-				sessionUpdate: "session_info_update",
-				_meta: { [ACP_NOTICE_META_KEY]: { level: "info", text } },
-			},
+			update: { sessionUpdate: "session_info_update", _meta: { [ACP_NOTICE_META_KEY]: { level: "info", text } } },
 		});
-	};
 	const cancelSession = (session: AcpServerSession, reason: string, operationId?: string): boolean => {
 		if (operationId !== undefined) {
 			if (session.id !== scope.boundSessionId) return false;
@@ -473,24 +468,21 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 				if (runsInBackground(operation)) return true;
 			} else if (operation.kind !== "compaction") return false;
 		} else {
-			const armed = workerStopArm;
-			if (armed && armed.sessionId === session.id && scope.now() - armed.at <= ACP_WORKER_STOP_WINDOW_MS) {
-				workerStopArm = null;
-				armed.stop();
-				emitSessionNotice(session.id, "Workers stopped.");
+			if (workerStop && workerStop.sessionId === session.id && scope.now() - workerStop.at <= 3_000) {
+				const { stop } = workerStop;
+				workerStop = null;
+				stop();
+				say(session.id, "Workers stopped.");
 				if (!session.activePrompt) return true;
 			} else {
-				workerStopArm = null;
-				if (session.activePrompt) {
-					const detached = options.backgroundWork?.backgroundWork?.backgroundDispatch?.() ?? null;
-					if (detached?.ok === true) {
-						workerStopArm = { sessionId: session.id, at: scope.now(), stop: detached.stop ?? (() => {}) };
-						emitSessionNotice(
-							session.id,
-							"Panos freed — workers still running. Send cancel again within a moment to stop them.",
-						);
-						return true;
-					}
+				workerStop = null;
+				const detached = session.activePrompt
+					? (options.backgroundWork?.backgroundWork?.backgroundDispatch?.() ?? null)
+					: null;
+				if (detached?.ok) {
+					workerStop = { sessionId: session.id, at: scope.now(), stop: detached.stop ?? (() => {}) };
+					say(session.id, "Panos freed — workers still running. Send cancel again within a moment to stop them.");
+					return true;
 				}
 			}
 			if (session.id === scope.boundSessionId) options.cancelContextOperation?.(session.id, scope.canonicalCwd);

@@ -386,8 +386,6 @@ export interface PancodeAcpServerOptions {
 	refreshQuota?: () => Promise<void>;
 	/** Bind the domain projection and its live read model to the hosted session (#434). */
 	bindTelemetrySession?: (sessionId: string) => void;
-	/** Advisory notices describing interrupted dispatch plans on a resumed session (never auto-runs). */
-	interruptedPlanNotices?: (sessionId: string, cwd: string) => Promise<ReadonlyArray<string>>;
 	startupAttach?: AttachRole;
 	/**
 	 * The plugin-resource reload /reload hub runs, so a hub change made

@@ -22,7 +22,6 @@ import { join } from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
-import { recordPreservedWorktreesOnInterruptedPlans } from "./fleet-resume.js";
 import { readGateDecisionArtifacts, readPendingGateDecisions } from "./gate-decisions.js";
 import { pruneCompeteCheckpointRefs, recoverCleanupReadyCompeteGroups } from "./worktree/compete-worktrees.js";
 import { gitCheckoutRootAsync } from "./worktree/task-worktree.js";
@@ -137,7 +136,6 @@ async function recoverTaskClaims(
 	// tmpfs locations are recognized whatever the settings say.
 	const parents = allowedWorktreeParents(worktreeRootSetting, checkout);
 	const recovery = recoverTaskWorktrees(checkout, parents);
-	recordPreservedWorktreesOnInterruptedPlans(recovery.preserved);
 	for (const kept of recovery.preserved) {
 		report(
 			`[dispatch] task worktree recovery preserved ${kept.runId}: ${kept.reason} on ${kept.branch}; inspect with ${inspectCommand(kept)}\n`,

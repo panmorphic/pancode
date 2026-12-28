@@ -15,13 +15,11 @@ import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
-import { inspectInterruptedDispatchPlans } from "../../domains/dispatch/fleet-resume.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
 import { loadApiClient } from "../../engine/agent.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
-import { renderInterruptedPlanCard } from "../dispatch-plan-card.js";
 import { keepUnsentText } from "../kept-draft.js";
 import { projectShadowNotice } from "../project-shadow-notice.js";
 import { registerReportDraftReview } from "../report-draft-review.js";
@@ -35,8 +33,7 @@ export function createAppStartup(scope: ApplicationScope) {
 	const { deps, tui, terminal, shell, lease } = scope;
 	const { updateAbort, armDeferredUpdate, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
 		scope.appExtensions;
-	const { presentation, chatPanel, chatRenderer, footer, notifications, notify, editor, yoloActivation, busNoticeSink } =
-		scope.appPresentation;
+	const { presentation, footer, notifications, notify, editor, yoloActivation, busNoticeSink } = scope.appPresentation;
 	const { editorSubmit } = scope.appEditor;
 	const { openResumeOverlayState } = scope.appOverlays;
 	const { undeliveredMessages } = scope.appInput;
@@ -216,35 +213,10 @@ export function createAppStartup(scope: ApplicationScope) {
 		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
 		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
 	};
-	const shownInterruptedPlans = new Set<string>();
-	const checkInterruptedPlans = (): void => {
-		void Promise.resolve(deps.dispatch.awaitStartupRecovery?.())
-			.then(() => {
-				if (startupAbort.signal.aborted) return;
-				const sessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
-				const found = inspectInterruptedDispatchPlans(sessionId, process.cwd(), deps.stateDir);
-				scope.interruptedPlans = found;
-				for (const plan of found) {
-					if (shownInterruptedPlans.has(plan.record.id)) continue;
-					shownInterruptedPlans.add(plan.record.id);
-					chatRenderer.mutate(() => chatPanel.appendReplayBlock((width) => renderInterruptedPlanCard(plan, width)));
-				}
-				footer.refresh();
-				tui.requestRender();
-			})
-			.catch(() => {
-				// Best-effort crash plan check; never blocks startup or session reattach.
-			});
-	};
-	const unsubscribeInterruptedPlans = deps.bus.subscribe("session.reattached", () => {
-		checkInterruptedPlans();
-	});
-	getTerminationCoordinator().onDrain(() => unsubscribeInterruptedPlans());
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;
 		// One task per loop iteration, so a key typed after the first frame waits for one of them at most.
 		const afterPaint = (task: () => void): void => void runInOwnTurn(task);
-		afterPaint(checkInterruptedPlans);
 		// The startup reload starts operator extension runtimes and commits the
 		// next extension and hook generation, walking every installed plugin
 		// again. Boot already committed a paired generation from the same

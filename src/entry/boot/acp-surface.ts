@@ -22,7 +22,6 @@ import {
 	createRouteQuotaDenial,
 	DispatchEngineUnavailableError,
 } from "../../domains/dispatch/index.js";
-import { formatInterruptedPlanSummary, inspectInterruptedDispatchPlans } from "../../domains/dispatch/fleet-resume.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import { pickerRowsForJobs, routeTableOptions } from "../../domains/providers/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -369,13 +368,6 @@ export async function runAcpSurface(
 				return { ...expansion, images };
 			},
 			backgroundWork: { chat, dispatch, fleetRuns, backgroundWork },
-			interruptedPlanNotices: async (sessionId, cwd) => {
-				await dispatch.awaitStartupRecovery?.();
-				return inspectInterruptedDispatchPlans(sessionId, cwd).map(
-					(plan) =>
-						`Interrupted ${formatInterruptedPlanSummary(plan)}. Nothing ran automatically; reopen in the terminal and press Enter to continue.`,
-				);
-			},
 			bindJobNoticeSink: (sink) => jobHost.bindNoticeSink(sink),
 			// The read half of the terminal's /tasks, /decisions and /memory views.
 			board: () => {

@@ -422,12 +422,7 @@ export function openDetachedBatchViews(
 				? record.id.replace("/", ":")
 				: null;
 		const livePending =
-			record.closed !== true &&
-			(record.pendingTasks ?? 0) > 0 &&
-			liveKey !== null &&
-			dispatch.collectives?.get(liveKey) !== undefined
-				? (record.pendingTasks ?? 0)
-				: 0;
+			!record.closed && record.pendingTasks && liveKey && dispatch.collectives?.get(liveKey) ? record.pendingTasks : 0;
 		return { id: record.id, total: Math.max(record.runs.length, terminal + livePending), terminal, terminalOutcomes };
 	});
 }

@@ -20,7 +20,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 	scope.footer = buildFooterDashboard({
 		facts: harnessFacts,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		getAsk: () => dockTop(deps.tui)?.frame.dockAsk?.() ?? deps.getInterruptedPlanAsk?.() ?? null,
+		getAsk: () => dockTop(deps.tui)?.frame.dockAsk?.() ?? null,
 		isScrolledAway: () => scope.transcriptView?.isFollowingEnd === false,
 		isSurfaceOpen: () => {
 			const docked = dockTop(deps.tui);
