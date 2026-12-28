@@ -46,7 +46,6 @@ export interface RunEffects {
 	unattributableVerificationCommands: ReadonlySet<string>;
 	writeRecordComplete: boolean;
 	writeRecordDowngrades: ReadonlyArray<WriteRecordDowngrade>;
-	executedShellCommands?: ReadonlyArray<string>;
 	unclassifiedAfterLastCheck?: ReadonlyArray<string>;
 	unclassifiedFailed?: ReadonlyArray<string>;
 	failedWrites?: ReadonlyArray<string>;
@@ -82,7 +81,6 @@ export interface RunEffectsRecorder {
 	started(toolCallId: string): boolean;
 	start(toolCallId: string, toolName: string, args: Record<string, unknown> | undefined): void;
 	finish(toolCallId: string, failed: boolean, result?: unknown, fact?: CallFact): void;
-	checkOutcome(toolCallId: string, outcome: "ok" | "error" | "blocked", unresolved?: boolean, fact?: CallFact): void;
 	snapshot(): RunEffects;
 	checkFreshness(): CheckFreshness;
 	readonly gitHelpers: boolean;
@@ -115,13 +113,21 @@ function readToolTargetPath(tool: string, args: Record<string, unknown> | undefi
 	return isSameOrDescendant(resolved, cwd) ? path.relative(cwd, resolved) || "." : resolved;
 }
 
-function pathStatFingerprint(target: string): string | null {
+export function pathStatFingerprint(target: string): string | null {
 	try {
 		const s = judgeByText(() => statSync(target));
 		return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
 	} catch {
 		return null;
 	}
+}
+
+/** A shell target with `~`, `$TMPDIR` and `$HOME` expanded, or null while it still names a variable or substitution. */
+export function expandShellTarget(target: string, env: NodeJS.ProcessEnv = process.env): string | null {
+	const out = target
+		.replace(/^~(?=\/|$)/u, "$HOME")
+		.replace(/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu, (_, b, bare) => env[b ?? bare] || "\0");
+	return /[$`\0]/u.test(out) ? null : out;
 }
 
 function parseGitHelpers(listing: string): boolean {
@@ -197,10 +203,8 @@ export function checkOutputReader(
 		}
 	};
 	const expand = (base: string, target: string): string | null => {
-		const out = target
-			.replace(/^~(?=\/|$)/u, "$HOME")
-			.replace(/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu, (_, b, bare) => env[b ?? bare] || "\0");
-		return /^~|[$`\0]/u.test(out) ? null : resolveOperand(base, out);
+		const out = expandShellTarget(target, env);
+		return out === null || out.startsWith("~") ? null : resolveOperand(base, out);
 	};
 	const inScratch = (resolved: string): boolean => {
 		const inWs = isSameOrDescendant(resolved, cwd);
@@ -395,7 +399,6 @@ interface PendingCall {
 	proofCheck: string | null;
 	targetPaths: string[];
 	beforeStats: Map<string, string | null> | undefined;
-	fact: CallFact | undefined;
 }
 
 /** Feed settled calls to the fold without replaying the ledger. */
@@ -414,7 +417,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const verifyCmdRevs = new Map<string, number>();
 	const unattributableVerifyCmds = new Set<string>();
 	const downgrades = new Map<string, WriteRecordDowngrade>();
-	const executedShellCommands: string[] = [];
 	const proofs = new Map<string, { observed: ObservedProof; root: string }>();
 	const latestProofCalls = new Map<string, string>();
 
@@ -454,18 +456,12 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					isOpaqueTool(tool, args) && targetPaths.length
 						? new Map(targetPaths.map((t) => [t, pathStatFingerprint(t)] as const))
 						: undefined,
-				fact: undefined,
 			});
 		},
-		checkOutcome(id, _reported, _unresolved, fact) {
-			const entry = pending.get(id);
-			if (entry && fact && isCallFact(fact)) entry.fact = fact;
-		},
-		finish(id, _callFailed, result, explicitFact) {
+		finish(id, _callFailed, result, fact) {
 			const call = pending.get(id);
 			pending.delete(id);
 			if (!call) return;
-			const fact = explicitFact ?? call.fact;
 			if (!isCallFact(fact)) return recordOpaque(id, call.tool, call.args);
 			if (call.tool === ToolNames.Gateway && fact.steps?.length) {
 				for (const child of gatewayChainReceipts(call.tool, result, fact)) {
@@ -528,20 +524,17 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				);
 				for (const c of split.attributable) recordVerifyCmd(c, checkedRev);
 				for (const c of split.unattributable) unattributableVerifyCmds.add(c);
-				executedShellCommands.push(effectiveCommand);
 			} else if (effectiveTool === ToolNames.Verify) {
 				recordVerifyCmd("tool:verify", checkedRev);
 				if (verifyCommand) {
 					const ran = validationCommandOf(ToolNames.Bash, { command: verifyCommand }, "grounding");
 					if (ran) recordVerifyCmd(ran, checkedRev);
-					executedShellCommands.push(verifyCommand);
 					if (call.proofCheck)
 						passedVerifyRuns.set(id, { check: call.proofCheck, command: verifyCommand, revision: launchMutationCount });
 				}
 			} else {
 				const vCmd = validationCommandOf(effectiveTool, effectiveArgs, "grounding");
 				if (vCmd) recordVerifyCmd(vCmd, checkedRev);
-				if (effectiveCommand) executedShellCommands.push(effectiveCommand);
 			}
 		},
 		snapshot() {
@@ -571,7 +564,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				unattributableVerificationCommands: new Set(unattributableVerifyCmds),
 				writeRecordComplete: downgrades.size === 0,
 				writeRecordDowngrades: [...downgrades.values()].map((e) => ({ ...e })),
-				executedShellCommands: [...executedShellCommands],
 				unclassifiedAfterLastCheck: state.unclassifiedAfterLastCheck,
 				unclassifiedFailed: state.unclassifiedFailed,
 				failedWrites: [...failedWrites.keys()].filter((f) => pathStatFingerprint(f) === failedWrites.get(f)),

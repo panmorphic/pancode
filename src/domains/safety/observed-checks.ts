@@ -57,7 +57,8 @@ interface FactFoldStep {
 	at?: string | undefined;
 	turnId?: string | null | undefined;
 	result?: unknown;
-	operatorBash?: { excludeFromContext: boolean } | undefined;
+	/** Undefined for non-operator calls; true when excluded from model context (`!!`), false for `!`. */
+	operatorBash?: boolean | undefined;
 }
 
 export interface StandingPassRecord {
@@ -67,7 +68,7 @@ export interface StandingPassRecord {
 	readonly result: unknown;
 	readonly turnId: string | null;
 	readonly declared: ReadonlyArray<DeclaredVerifierCommand>;
-	readonly operatorBash?: { excludeFromContext: boolean } | undefined;
+	readonly operatorBash?: boolean | undefined;
 	readonly dispatchEvidence?: FinishContractEvidence | undefined;
 }
 
@@ -278,7 +279,7 @@ export function createFactFold(options: FactFoldOptions) {
 				launched.set(input.id, { tool: input.tool, args: input.args, mutationCount: launchMutationCount });
 				if (check) checkingCalls.set(input.id, null);
 			}
-			if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, fact.revision);
+			if (input.operatorBash === undefined) latestRev = Math.max(latestRev ?? 0, fact.revision);
 			return out(false, false);
 		}
 		if (fact.of !== undefined && fact.delivery === "ran") {
@@ -296,7 +297,7 @@ export function createFactFold(options: FactFoldOptions) {
 			fact.changes.kind !== "none" &&
 			(fact.changes.kind === "paths" ||
 				Boolean(changePaths?.length) ||
-				revEnd > (input.operatorBash ? fact.revision : Math.max(latestRev ?? 0, fact.revision)));
+				revEnd > (input.operatorBash !== undefined ? fact.revision : Math.max(latestRev ?? 0, fact.revision)));
 		const checkInfo =
 			fact.delivery === "ran"
 				? resolveCheck(
@@ -312,7 +313,7 @@ export function createFactFold(options: FactFoldOptions) {
 					)
 				: null;
 		if (checkInfo?.readerPromoted && fact.changes.kind === "unknown" && !changePaths?.length) mutated = false;
-		if (!input.operatorBash) latestRev = Math.max(latestRev ?? 0, revEnd);
+		if (input.operatorBash === undefined) latestRev = Math.max(latestRev ?? 0, revEnd);
 
 		if (mutated) {
 			const cleared = new Set<string>();
@@ -478,7 +479,7 @@ export function createFactFold(options: FactFoldOptions) {
 				fact,
 				at,
 				turnId: turnIdOf(entry),
-				operatorBash: { excludeFromContext: item.excludeFromContext === true },
+				operatorBash: item.excludeFromContext === true,
 			});
 			return;
 		}
@@ -672,7 +673,6 @@ export function standingDispatchRuns(
 	start: number,
 	workspaceRoot: string,
 	scratchRoots: ReadonlyArray<string> = [],
-	_gitHelpers?: boolean,
 ): string[] {
 	const { checks, dispatchRuns } = foldEntries(entries.slice(start), {
 		cwd: workspaceRoot,

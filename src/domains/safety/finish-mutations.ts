@@ -11,6 +11,7 @@ import {
 import { isWithinWorkspace } from "./declared-checks.js";
 import { type FileCall, runCheckFacts } from "./observed-checks.js";
 import { toolMutationPaths } from "./protected-artifacts.js";
+import { expandShellTarget } from "./run-effects.js";
 
 /**
  * Paths the turn actually mutated, drawn only from settled CallFact receipts
@@ -58,17 +59,6 @@ export function fileMutations(calls: readonly FileCall[], place?: { workspaceRoo
 	const kept = workspaceShellTargets([...shellPaths], place);
 	const changes = (path: string): boolean => toolPaths.has(path) || !shellPaths.has(path) || kept.has(path);
 	return { paths: [...paths].filter(changes), written: new Set([...written].filter(changes)) };
-}
-
-/** A shell target with `~`, `$TMPDIR` and `$HOME` expanded, or null while it still names a variable or substitution. */
-function expandShellTarget(target: string): string | null {
-	const expanded = target
-		.replace(/^~(?=\/|$)/u, "$HOME")
-		.replace(
-			/\$\{(TMPDIR|HOME)\}|\$(TMPDIR|HOME)(?![A-Za-z0-9_])/gu,
-			(_match, braced?: string, bare?: string) => process.env[braced ?? bare ?? ""] || "\0",
-		);
-	return /[$`\0]/u.test(expanded) ? null : expanded;
 }
 
 /**

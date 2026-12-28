@@ -77,7 +77,7 @@ export function collectValidationEvidence(
 			pushEvidence(evidence, seen, rec.dispatchEvidence);
 			continue;
 		}
-		const marker = rec.operatorBash?.excludeFromContext ? " [not sent to model]" : "";
+		const marker = rec.operatorBash === true ? " [not sent to model]" : "";
 		if (rec.tool === ToolNames.Verify) {
 			const summary = typedValidationSummary(ToolNames.Verify, { args: rec.args ?? {} });
 			if (summary) {

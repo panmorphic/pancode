@@ -298,13 +298,6 @@ export function recordWorkerRunEffect(
 	helperResult: boolean,
 	endedFact?: CallFact,
 ): void {
-	if (event.type === "pancode_tool_finish" && isRecord(event.payload)) {
-		const id = readStringOrNull(event.payload.toolCallId);
-		const outcome = event.payload.outcome;
-		if (id !== null && (outcome === "ok" || outcome === "error" || outcome === "blocked"))
-			recorder.checkOutcome(id, outcome, event.payload.unresolved === true);
-		return;
-	}
 	// In a run that holds the helper result contract, the result submission is the worker's handoff to this process,
 	// never a workspace capability, so it neither writes nor opens the write record. A tool of that name in any other
 	// run, like any other unknown name, stays opaque (C-14).
