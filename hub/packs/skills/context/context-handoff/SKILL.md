@@ -50,8 +50,8 @@ plan; do not open a task board. Keep each shell call one plain command:
    most actionable one; say which you picked.
 2. **State.** In PanCode, inspect `context(scope="workspace")` and the `git`
    tool (`op="status"`, `op="log"`), and record what the next session must
-   collect, by id: the thread goal (`tasks` with `action="list"`,
-   `scope="thread"`), the board (`tasks` with `action="list"`), uncollected
+   collect, by id: the thread goal (`tasks` with `ops=[{op:"list"}]`,
+   `scope="thread"`), the board (`tasks` with `ops=[{op:"list"}]`), uncollected
    runs (`monitor` with `mode="list"`) and held or assigned tasks
    (`gateway(op="call", capability="agents", args={action:"status"})`).
    Elsewhere, run `git status -sb` and `git log --oneline -10`.

@@ -19,7 +19,7 @@ GitHub issues or persisted local tasks.
 ## The task board when Step 3 stops
 
 The board ends the run with zero net-open items from this skill. A
-read-only `tasks` `list` is always fine; any item opened with `plan` or `add`
+read-only `tasks` call with `ops=[{op:"list"}]` is always fine; any item opened with `plan` or `add`
 before confirmation is dropped again in the same run, because an open item is
 a ticket created without confirmation.
 

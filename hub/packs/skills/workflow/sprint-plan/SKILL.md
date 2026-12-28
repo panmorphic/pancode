@@ -89,7 +89,7 @@ with no testable done-when is not ready; go back to the plan.
 End with a short reply: the path written, the number of slices and the
 battle order in one line. It is the only confirmation the caller gets that
 the write happened. In PanCode, offer to put the battle order on the session
-board (`tasks` with `action="plan"`) when the user is about to execute it.
+board (`tasks` with `ops=[{op:"plan", title:"<sprint>", tasks:[...]}]`) when the user is about to execute it.
 
 ## Red flags
 
