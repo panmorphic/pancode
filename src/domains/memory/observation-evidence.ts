@@ -79,14 +79,12 @@ export function exchangeEvidence(unit: ObservationSourceUnit): Evidence | null {
 			const shown = resultText(result);
 			const fact = isCallFact(m.fact) ? m.fact : undefined;
 			const succeeded = callFactPassed(fact);
+			const stopped = fact?.delivery === "ran" && fact.outcome === "stopped";
 			const failed =
 				fact !== undefined &&
 				fact.delivery === "ran" &&
-				(fact.outcome === "failed" ||
-					fact.outcome === "timed_out" ||
-					fact.outcome === "stopped" ||
-					fact.outcome === "capped");
-			const outcome = succeeded ? "succeeded" : failed ? "failed" : "not confirmed successful";
+				(fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
+			const outcome = succeeded ? "succeeded" : stopped ? "stopped" : failed ? "failed" : "not confirmed successful";
 			// Key on model-visible content, not volatile per-call details (elapsedMs, observation budget counters).
 			const visibleResult =
 				isRecord(result) && (Array.isArray(result.content) || typeof result.text === "string")

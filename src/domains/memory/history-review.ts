@@ -928,12 +928,7 @@ function renderOutcome(
 	const details = record(result.details);
 	const ran = fact !== undefined && fact.delivery === "ran";
 	const succeeded = callFactPassed(fact);
-	const failed =
-		ran &&
-		(fact.outcome === "failed" ||
-			fact.outcome === "timed_out" ||
-			fact.outcome === "stopped" ||
-			fact.outcome === "capped");
+	const failed = ran && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
 	const mutated = ran && fact.changes.kind !== "none";
 	const bashCommand = name === ToolNames.Bash && typeof args.command === "string" ? args.command : null;
 	const verifyCommand = name === ToolNames.Verify ? verifyReceiptCommand(details, root) : null;
@@ -1001,35 +996,20 @@ function renderOutcome(
 			runs: forms.map((form) => ({ command: form, ok: true, diagnostic: "" })),
 		};
 	}
-	if (!failed) {
-		return {
-			line: shown,
-			counted: true,
-			callId: id,
-			succeeded: [],
-			read: null,
-			worthReview: null,
-			nonTrivialCommand,
-			mutatedWorkspace: mutated,
-			hadFailure: false,
-			hadVerify: verifyCommand !== null,
-			runs: [],
-		};
-	}
-	const failure = shortText(redactForMemoryRoute(diagnostic(result)), DIAGNOSTIC_MAX_CHARS);
+	const failure = failed ? shortText(redactForMemoryRoute(diagnostic(result)), DIAGNOSTIC_MAX_CHARS) : "";
 	return {
-		line: `FAILED: ${shown} => ${failure}`,
+		line: failed ? `FAILED: ${shown} => ${failure}` : shown,
 		counted: true,
 		callId: id,
 		succeeded: [],
 		read: null,
-		// A lone failure with no succeeded receipt cannot ground a lesson on its own.
+		// A lone failure or unknown row with no succeeded receipt cannot ground a lesson.
 		worthReview: null,
 		nonTrivialCommand,
 		mutatedWorkspace: mutated,
-		hadFailure: true,
+		hadFailure: failed,
 		hadVerify: verifyCommand !== null,
-		runs: exact ? [{ command, ok: false, diagnostic: failure }] : [],
+		runs: failed && exact ? [{ command, ok: false, diagnostic: failure }] : [],
 	};
 }
 

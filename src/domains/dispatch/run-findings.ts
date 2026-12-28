@@ -159,35 +159,12 @@ function typedVerifyFact(
 	};
 }
 
-/** Headless run records' verify-call projection (kept until the headless lane folds onto CallFact). */
-export function typedValidationFactsFromVerifyCalls(
-	toolStats: ReadonlyArray<Pick<RunResultDraft["toolStats"][number], "tool" | "count" | "ok" | "errors" | "blocked">>,
-	calls: ReadonlyArray<VerifyCallOutcome>,
-	freshness: CheckFreshness,
+function foldVerifyCheckMap(
+	byCheck: ReadonlyMap<string, ReadonlyArray<string | null>>,
+	unattributed: ReadonlyArray<string | null>,
 ): RunResultTypedValidationFact[] {
-	if (!calls.some((call) => call.check !== null && call.outcome !== null)) {
-		return typedValidationFactsFromToolStats(toolStats, freshness);
-	}
-	const byCheck = new Map<string, Array<"ok" | "error">>();
-	const unattributed: Array<string | null> = [];
-	for (const call of calls) {
-		if (call.listing === true || call.outcome === "blocked" || call.outcome === "unresolved") continue;
-		const ranOnFinalTree =
-			!freshness.mutationObserved || (call.toolCallId !== undefined && freshness.verifyCalls.has(call.toolCallId));
-		if (!ranOnFinalTree) continue;
-		if (call.check === null || call.outcome === null) {
-			unattributed.push(call.outcome);
-			continue;
-		}
-		const outcomes = byCheck.get(call.check) ?? [];
-		outcomes.push(call.outcome);
-		byCheck.set(call.check, outcomes);
-	}
-	const facts: RunResultTypedValidationFact[] = [];
-	for (const [check, outcomes] of byCheck) {
-		facts.push(typedVerifyFact(check, outcomes, outcomes.at(-1) === "ok"));
-	}
-	if (unattributed.length > 0) {
+	const facts = [...byCheck].map(([check, outcomes]) => typedVerifyFact(check, outcomes, outcomes.at(-1) === "ok"));
+	if (unattributed.length > 0)
 		facts.push(
 			typedVerifyFact(
 				null,
@@ -195,8 +172,27 @@ export function typedValidationFactsFromVerifyCalls(
 				unattributed.every((outcome) => outcome === "ok"),
 			),
 		);
-	}
 	return facts;
+}
+
+/** Headless run records' verify-call projection (kept until the headless lane folds onto CallFact). */
+export function typedValidationFactsFromVerifyCalls(
+	toolStats: ReadonlyArray<Pick<RunResultDraft["toolStats"][number], "tool" | "count" | "ok" | "errors" | "blocked">>,
+	calls: ReadonlyArray<VerifyCallOutcome>,
+	freshness: CheckFreshness,
+): RunResultTypedValidationFact[] {
+	if (!calls.some((call) => call.check !== null && call.outcome !== null))
+		return typedValidationFactsFromToolStats(toolStats, freshness);
+	const byCheck = new Map<string, Array<"ok" | "error">>();
+	const unattributed: Array<string | null> = [];
+	for (const call of calls) {
+		if (call.listing === true || call.outcome === "blocked" || call.outcome === "unresolved") continue;
+		if (freshness.mutationObserved && (call.toolCallId === undefined || !freshness.verifyCalls.has(call.toolCallId)))
+			continue;
+		if (call.check === null || call.outcome === null) unattributed.push(call.outcome);
+		else byCheck.set(call.check, [...(byCheck.get(call.check) ?? []), call.outcome]);
+	}
+	return foldVerifyCheckMap(byCheck, unattributed);
 }
 
 /** Typed validation facts (`tool:verify` and `command:*`) from parent-verified CallFacts on `finalRevision`. */
@@ -207,7 +203,7 @@ export function typedValidationFactsFromCallFacts(
 ): RunResultTypedValidationFact[] {
 	const verifyByCheck = new Map<string, Array<"ok" | "error">>();
 	const verifyUnattributed: Array<"ok" | "error"> = [];
-	const commandsByIdentity = new Map<string, { labels: readonly string[]; passed: boolean }>();
+	const commands = new Map<string, { labels: readonly string[]; passed: boolean }>();
 	for (const { tool, fact, checkIdentity, listing } of calls) {
 		if (
 			fact.delivery !== "ran" ||
@@ -228,21 +224,11 @@ export function typedValidationFactsFromCallFacts(
 				: tool === ToolNames.Verify && fact.check.name === "tool:verify"
 					? []
 					: [fact.check.name];
-		if (labels.length > 0) commandsByIdentity.set(fact.check.identity, { labels, passed: fact.outcome === "passed" });
+		if (labels.length > 0) commands.set(fact.check.identity, { labels, passed: fact.outcome === "passed" });
 	}
-	const facts: RunResultTypedValidationFact[] = [...verifyByCheck].map(([check, outcomes]) =>
-		typedVerifyFact(check, outcomes, outcomes.at(-1) === "ok"),
-	);
-	if (verifyUnattributed.length > 0)
-		facts.push(
-			typedVerifyFact(
-				null,
-				verifyUnattributed,
-				verifyUnattributed.every((o) => o === "ok"),
-			),
-		);
+	const facts = foldVerifyCheckMap(verifyByCheck, verifyUnattributed);
 	const seen = new Set<string>();
-	for (const { labels, passed } of commandsByIdentity.values()) {
+	for (const { labels, passed } of commands.values()) {
 		for (const command of labels) {
 			if ((!passed && baselineFailures?.has(command)) || seen.has(`${command}\0${passed}`)) continue;
 			seen.add(`${command}\0${passed}`);

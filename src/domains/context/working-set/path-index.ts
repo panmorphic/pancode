@@ -411,11 +411,7 @@ function toolResultObservation(
 	const args = call !== undefined && isRecord(call.args) ? call.args : null;
 	const fact = callFactOf(obj);
 	const passed = isPassedFact(fact);
-	const mutated = isMutatedFact(fact);
-	const isError = isFailedFact(fact);
-	const isBlocked = isRefusedFact(fact);
 	const path = observedPath(op, args, context.cwd);
-	// A read naming several files (`paths`) has no one path; its files are indexed as surfaced, like a listing's.
 	const named = op === "read" && Array.isArray(args?.paths) ? args.paths : null;
 	const surfaced =
 		named !== null
@@ -433,9 +429,9 @@ function toolResultObservation(
 		surfaced,
 		fact,
 		passed,
-		mutated,
-		isError,
-		isBlocked,
+		mutated: isMutatedFact(fact),
+		isError: isFailedFact(fact),
+		isBlocked: isRefusedFact(fact),
 		turnIndex: context.turnIndex,
 		entryIndex: context.entryIndex,
 		argsKey: call?.argsKey ?? "",

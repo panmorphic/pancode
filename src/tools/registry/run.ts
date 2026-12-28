@@ -282,35 +282,9 @@ export function settleBodyFact(
 			? { notExecuted: OBSERVATION_BUDGET_NOT_EXECUTED }
 			: {}),
 		...(options?.supportsImages !== undefined ? { supportsImages: options.supportsImages } : {}),
-		...(running
-			? {
-					runningShell: {
-						id: running.id,
-						command: running.command,
-						...(running.cwd !== undefined ? { cwd: running.cwd } : {}),
-					},
-				}
-			: {}),
-		...(collected
-			? {
-					collectedShell: {
-						id: collected.shell.id,
-						command: collected.shell.command,
-						...(collected.shell.cwd !== undefined ? { cwd: collected.shell.cwd } : {}),
-						storedResult: collected.storedResult,
-					},
-				}
-			: {}),
-		...(killed
-			? {
-					killedShells: killed.map((e) => ({
-						id: e.id,
-						...(e.shell?.command !== undefined ? { command: e.shell.command } : {}),
-						...(e.shell?.cwd !== undefined ? { cwd: e.shell.cwd } : {}),
-						storedResult: e.result,
-					})),
-				}
-			: {}),
+		...(running ? { runningShell: running } : {}),
+		...(collected ? { collectedShell: { ...collected.shell, storedResult: collected.storedResult } } : {}),
+		...(killed ? { killedShells: killed.map((e) => ({ ...e.shell, id: e.id, storedResult: e.result })) } : {}),
 		...(omittedImages ? { omittedImages } : {}),
 		...(mixedMediaWithheld ? { mixedMediaWithheld: true } : {}),
 		...(preExecution ? { preExecution } : {}),
@@ -318,20 +292,17 @@ export function settleBodyFact(
 }
 
 function finalizeShapedFact(
-	settledFact: CallFact | undefined,
-	omittedAfterShape: { readonly omitted: number; readonly total: number } | undefined,
+	fact: CallFact | undefined,
+	omitted: { readonly omitted: number; readonly total: number } | undefined,
 ): CallFact | undefined {
-	if (
-		settledFact !== undefined &&
-		omittedAfterShape !== undefined &&
-		omittedAfterShape.omitted > 0 &&
-		omittedAfterShape.omitted === omittedAfterShape.total &&
-		settledFact.delivery === "ran" &&
-		settledFact.changes.kind === "none" &&
-		settledFact.check === undefined
-	)
-		return { ...settledFact, delivery: "withheld", outcome: "none" };
-	return settledFact;
+	return fact?.delivery === "ran" &&
+		fact.changes.kind === "none" &&
+		fact.check === undefined &&
+		omitted !== undefined &&
+		omitted.omitted > 0 &&
+		omitted.omitted === omitted.total
+		? { ...fact, delivery: "withheld", outcome: "none" }
+		: fact;
 }
 
 /**

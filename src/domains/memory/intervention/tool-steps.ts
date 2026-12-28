@@ -67,12 +67,7 @@ export function observeAfterTool(
 	const fact = input.fact;
 	const ran = fact !== undefined && fact.delivery === "ran";
 	const passed = callFactPassed(fact);
-	const failed =
-		ran &&
-		(fact.outcome === "failed" ||
-			fact.outcome === "timed_out" ||
-			fact.outcome === "stopped" ||
-			fact.outcome === "capped");
+	const failed = ran && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
 	const mutated = ran && fact.changes.kind !== "none";
 	const outcome = failed ? "error" : "ok";
 	scope.toolStep += 1;

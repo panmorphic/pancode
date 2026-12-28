@@ -19,7 +19,7 @@ export const callFactOf = (payload: unknown): CallFact | undefined =>
 export const isPassedFact = (fact: CallFact | undefined): boolean =>
 	fact?.delivery === "ran" && fact.outcome === "passed";
 export const isFailedFact = (fact: CallFact | undefined): boolean =>
-	fact?.delivery === "ran" && fact.outcome !== "passed" && fact.outcome !== "none";
+	fact?.delivery === "ran" && (fact.outcome === "failed" || fact.outcome === "timed_out" || fact.outcome === "capped");
 export const isRefusedFact = (fact: CallFact | undefined): boolean =>
 	fact?.delivery === "refused" || fact?.delivery === "held";
 export const isMutatedFact = (fact: CallFact | undefined): boolean =>
