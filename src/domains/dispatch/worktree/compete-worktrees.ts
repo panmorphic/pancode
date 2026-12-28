@@ -33,10 +33,10 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitExecFileSync } from "../core/internal-git-run.js";
-import { makeDirectorySync } from "../core/make-directory.js";
-import { relativePathEscapes } from "../core/path-containment.js";
+import { withoutRepositoryEnv } from "../../../core/internal-git.js";
+import { gitExecFileSync } from "../../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../../core/make-directory.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
 import {
 	hasVerifiedLocalBirth,
 	isSessionOwner,
@@ -46,13 +46,13 @@ import {
 	type SessionOwner,
 	sessionOwner,
 	sessionOwnerState,
-} from "../core/process-identity.js";
-import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { errorText } from "../core/type-guards.js";
-import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/dispatch/contract.js";
-import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
-import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
-import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "./dispatch-admission/settings.js";
+} from "../../../core/process-identity.js";
+import { safeResourceWrite } from "../../../core/safe-resource-write.js";
+import { errorText } from "../../../core/type-guards.js";
+import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../../tools/dispatch-admission/settings.js";
+import type { DispatchRequest, ResolvedVerificationCheck } from "../contract.js";
+import type { RunGateWorktreeProvenance, RunKind } from "../types.js";
+import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../workspace-checkpoint.js";
 import { removeWorktreeFolder } from "./task-worktree-claims.js";
 import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";

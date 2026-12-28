@@ -13,11 +13,11 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
 import { awaitsVote, listHostLedgerIds, readContest, readContests, seatName } from "../domains/agentives/index.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import { isGitRepository } from "../tools/compete-worktrees.js";
+import { isGitRepository } from "../domains/dispatch/worktree/compete-worktrees.js";
+import { git } from "../domains/dispatch/worktree/worktree-git.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "../tools/dispatch-call.js";
 import { type ContestInput, resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
 import { formatGain, type PairedGain } from "../tools/verify/paired-grade.js";
-import { git } from "../tools/worktree-git.js";
 import { contestAnswer, hasPassed } from "./contest-answer.js";
 
 type ContestForm = ContestSettings["form"];

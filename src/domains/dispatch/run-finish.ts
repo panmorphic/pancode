@@ -9,16 +9,6 @@ import type { DomainContext } from "../../core/domain-loader.js";
 import type { DispatchCompletedPayload } from "../../core/telemetry/live-events.js";
 import { rawDurationMs } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
-import {
-	cleanupAccountedTaskWorktree,
-	discardIdleTaskWorktree,
-	settleTaskWorktree,
-	snapshotTaskWorktree,
-} from "../../tools/task-worktree.js";
-import { inspectCommand } from "../../tools/task-worktree-claims.js";
-import { checkTaskWorktreeHead } from "../../tools/task-worktree-ownership.js";
-import { receiptWithDrift, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
-import { ignoredAuthoredPaths } from "../../tools/worktree-commit.js";
 import type { AgentAudience } from "../agents/spec.js";
 import type { SafetyContract } from "../safety/contract.js";
 import type { FinishContractAssessment } from "../safety/finish-contract.js";
@@ -30,6 +20,16 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { RunSettlement } from "./run-settlement.js";
 import type { DispatchRequestOrigin, RunKind, RunLineage, RunOutcome, RunResult, RunResultDraft } from "./types.js";
 import { workerMergedNotice } from "./workspace-mutation.js";
+import {
+	cleanupAccountedTaskWorktree,
+	discardIdleTaskWorktree,
+	settleTaskWorktree,
+	snapshotTaskWorktree,
+} from "./worktree/task-worktree.js";
+import { inspectCommand } from "./worktree/task-worktree-claims.js";
+import { checkTaskWorktreeHead } from "./worktree/task-worktree-ownership.js";
+import { receiptWithDrift, type TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
+import { ignoredAuthoredPaths } from "./worktree/worktree-commit.js";
 
 interface DispatchFinishContractSnapshot {
 	assessment: FinishContractAssessment;

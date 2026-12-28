@@ -4,7 +4,6 @@
 import { formatRouteTarget } from "../../core/routes.js";
 import { requirePricedRefusal } from "../../core/run-overrides.js";
 import { type TelemetryContext, workerAgent } from "../../core/telemetry/context.js";
-import { type CheckoutRootLookup, checkoutRootLookup } from "../../tools/task-worktree.js";
 import { dispatchJobRecipe } from "../agents/dispatch-jobs.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";
 import { isUserVisibleAgent, normalizeAgentSpec } from "../agents/spec.js";
@@ -55,6 +54,7 @@ import {
 	reorderTargetsByLiveFacts,
 } from "./route-smart-order.js";
 import { fleetRootTelemetryContext } from "./run-telemetry.js";
+import { type CheckoutRootLookup, checkoutRootLookup } from "./worktree/task-worktree.js";
 
 /** Lazy, immutable per-decision live routing reads shared across preview, admission, and forecasts. */
 export interface LiveRouteReads {

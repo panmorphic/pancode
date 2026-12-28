@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { relativePathEscapes } from "../core/path-containment.js";
-import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { SAFE_TASK_RUN_ID, TASK_WORKTREE_KIND, TASK_WORKTREE_OWNER_SUFFIX } from "../core/task-worktree-claim.js";
+import { relativePathEscapes } from "../../../core/path-containment.js";
+import { safeResourceWrite } from "../../../core/safe-resource-write.js";
+import { SAFE_TASK_RUN_ID, TASK_WORKTREE_KIND, TASK_WORKTREE_OWNER_SUFFIX } from "../../../core/task-worktree-claim.js";
 import type { TaskWorktree, TaskWorktreeApply, TaskWorktreeReceipt } from "./task-worktree.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
 import { WORKTREE_HEAD_MOVED } from "./task-worktree-reasons.js";
