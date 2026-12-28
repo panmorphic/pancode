@@ -8,8 +8,9 @@
  * feeds, and renamed/copied scripts. What the host cannot resolve is marked unknown, never independent.
  */
 
-import { type Dirent, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { type Dirent, realpathSync } from "node:fs";
 import path from "node:path";
+import { readBoundedFileSync } from "../../core/bounded-file.js";
 import {
 	type CallFact,
 	type CallFactChanges,
@@ -18,7 +19,7 @@ import {
 	isCallFact,
 } from "../../core/call-fact.js";
 import { basenameToken, commandTokenIndex, WRAPPER_NAMES } from "../../core/command-token.js";
-import { judgeByText } from "../../core/path-canonical.js";
+import { isOnAnotherComputer, judgeByText } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import {
 	type ShellToken,
@@ -32,8 +33,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { type CallClassification, callVerdict } from "./check-classifier.js";
-import { extractCommandWriteTargets } from "./command-path-walks.js";
-import { statSync } from "./judged-files.js";
+import { readdirSync, statSync } from "./judged-files.js";
 import { checkIdentity, observedValidationCommand } from "./protected-artifacts.js";
 import { runScriptCommand } from "./run-script-command.js";
 import { INNER_SHELL_MAX_DEPTH, segmentShellInvocation } from "./shell-segments.js";
@@ -137,6 +137,7 @@ interface OpaqueWriteWindow {
 }
 
 interface TestRunnerInvocation {
+	readonly program: string;
 	readonly dir: string;
 	readonly explicitTargets: readonly string[];
 }
@@ -144,13 +145,10 @@ interface TestRunnerInvocation {
 interface ShellInspectionState {
 	readonly files: string[];
 	readonly testRunners: TestRunnerInvocation[];
-	readonly manifestAuthored: Set<string>;
+	remainingCommands: number;
 	unknown: boolean;
 	sawDynamicScript: boolean;
 	sawWrappedCheck: boolean;
-	/** True when every executed script segment redirected stdout/stderr directly to a non-script workspace file. */
-	allScriptSegmentsRedirectOutput: boolean;
-	sawScriptSegment: boolean;
 }
 
 export interface CheckAuthorshipReading {
@@ -163,7 +161,7 @@ export interface CheckAuthorshipReading {
 
 function tryRealpath(target: string): string | null {
 	try {
-		return judgeByText(() => realpathSync(target));
+		return isOnAnotherComputer(target) ? null : realpathSync(target);
 	} catch {
 		// Missing or unreadable target falls back to its lexical path.
 		return null;
@@ -195,10 +193,17 @@ function isDirectoryPath(target: string): boolean {
 	}
 }
 
-function readPackageScripts(pkgJsonPath: string): ReadonlyMap<string, string> | null {
+function readPackageScripts(pkgJsonPath: string, cwd: string): ReadonlyMap<string, string> | null {
 	try {
-		const raw = judgeByText(() => readFileSync(pkgJsonPath, "utf8"));
-		const parsed = JSON.parse(raw) as unknown;
+		const real = tryRealpath(pkgJsonPath);
+		if (real === null || !isSameOrDescendant(real, tryRealpath(cwd) ?? cwd)) return null;
+		const raw = readBoundedFileSync(
+			pkgJsonPath,
+			1024 * 1024,
+			() => true,
+			() => new Error("Unreadable manifest"),
+		);
+		const parsed = JSON.parse(raw.toString("utf8")) as unknown;
 		if (!isRecord(parsed) || !isRecord(parsed.scripts)) return new Map();
 		const map = new Map<string, string>();
 		for (const [key, value] of Object.entries(parsed.scripts)) {
@@ -236,8 +241,7 @@ function snapshotWorkspaceFiles(root: string): Map<string, string> | "overflow" 
 		try {
 			entries = judgeByText(() => readdirSync(dir, { withFileTypes: true }));
 		} catch {
-			// Unreadable directory is skipped; bounded snapshot keeps walking.
-			continue;
+			return "overflow";
 		}
 		for (const entry of entries) {
 			if (out.size >= BASELINE_MAX_FILES || Date.now() - started >= BASELINE_MAX_MS) return "overflow";
@@ -485,7 +489,7 @@ function parsePackageScriptInvocation(
 		scriptName = "start";
 	} else if ((program === "pnpm" || program === "yarn") && !PACKAGE_BUILTIN_SUBCOMMANDS.has(sub)) {
 		const pkgPath = findNearestPackageJson(dir, cwd);
-		const scripts = pkgPath !== null ? readPackageScripts(pkgPath) : null;
+		const scripts = pkgPath !== null ? readPackageScripts(pkgPath, cwd) : null;
 		if (scripts?.has(sub) === true) return { pkgJsonPath: pkgPath, scriptName: sub, unknown: false };
 		return null;
 	} else {
@@ -544,6 +548,7 @@ function collectTestRunnerTargets(
 				word === "-c" ||
 				word === "--config" ||
 				word === "--test-name-pattern" ||
+				word === "--test-reporter" ||
 				word === "--reporter" ||
 				word === "-o" ||
 				word === "--rootdir"
@@ -557,9 +562,9 @@ function collectTestRunnerTargets(
 			unknown = true;
 			continue;
 		}
-		const abs = path.resolve(directory, word);
+		const abs = path.resolve(directory, word.split("::")[0] ?? word);
 		explicitTargets.push(abs);
-		if (!isDirectoryPath(abs)) files.push(abs);
+		if (!isDirectoryPath(abs) && !/[*?[]/u.test(abs)) files.push(abs);
 	}
 	return { files, explicitTargets, unknown };
 }
@@ -639,8 +644,6 @@ export interface SessionAuthorTracker {
 }
 
 interface AuthorLookup {
-	readonly selfAuthored: ReadonlySet<string>;
-	readonly workerAuthored: ReadonlyMap<string, WorkerIdentity>;
 	isSelfAuthored(target: string): boolean;
 	workerAuthorOf(target: string): WorkerIdentity | undefined;
 	isPackageScriptAuthored(pkgPath: string, scriptName: string, currentBody: string | undefined): boolean;
@@ -649,76 +652,16 @@ interface AuthorLookup {
 	): { kind: "self" } | { kind: "worker"; worker: WorkerIdentity } | { kind: "unknown" } | { kind: "independent" };
 }
 
-function segmentRedirectWriteTargets(segment: ReadonlyArray<ShellToken>, directory: string): string[] {
-	const targets: string[] = [];
-	for (let index = 0; index < segment.length - 1; index += 1) {
-		const op = segment[index];
-		const target = segment[index + 1];
-		if (
-			op?.operator &&
-			(op.value === ">" || op.value === ">>" || op.value === ">|" || op.value === "&>" || op.value === "&>>") &&
-			target !== undefined &&
-			!target.operator &&
-			target.value !== "/dev/null"
-		) {
-			targets.push(path.resolve(directory, target.value));
-		}
+function runnerSelects({ program, dir, explicitTargets }: TestRunnerInvocation, file: string): boolean {
+	if (explicitTargets.some((target) => /[*?[]/u.test(target) && path.matchesGlob(file, target))) return true;
+	const roots = explicitTargets.length > 0 ? explicitTargets : [dir];
+	if (!roots.some((root) => isSameOrDescendant(file, root))) return false;
+	const relative = path.relative(dir, file).split(path.sep).join("/");
+	if (program === "node") {
+		return /(?:^|\/)(?:test\/.*|test|test-.+|.+[._-]test)\.[cm]?[jt]s$/u.test(relative);
 	}
-	return targets;
-}
-
-function referencedAuthoredInInlineCode(code: string, directory: string, lookup: AuthorLookup): string[] {
-	const found: string[] = [];
-	if (lookup.selfAuthored.size === 0 && lookup.workerAuthored.size === 0) return found;
-	for (const match of code.matchAll(/["'`]([^"'`\r\n]{1,260})["'`]/gu)) {
-		const literal = match[1];
-		if (literal === undefined || literal.length === 0 || !/[./\\]|[A-Za-z0-9_-]+\.[A-Za-z]{1,6}$/u.test(literal))
-			continue;
-		const resolved = path.resolve(directory, literal);
-		if (lookup.isSelfAuthored(resolved) || lookup.workerAuthorOf(resolved) !== undefined) {
-			found.push(resolved);
-		}
-	}
-	return found;
-}
-
-function authoredTestFilesUnder(
-	dir: string,
-	explicitTargets: readonly string[],
-	cwd: string,
-	lookup: AuthorLookup,
-): { self: string[]; workers: Map<string, { agentId: string; runId: string; paths: Set<string> }> } {
-	const self = new Set<string>();
-	const workers = new Map<string, { agentId: string; runId: string; paths: Set<string> }>();
-	const explicitDirs = explicitTargets.filter((target) => isDirectoryPath(target));
-	const roots = explicitTargets.length > 0 ? explicitDirs : [path.resolve(dir), path.resolve(cwd)];
-	if (roots.length === 0) return { self: [], workers };
-	const inRoots = (abs: string): boolean => roots.some((root) => isSameOrDescendant(abs, root));
-	const matchesTest = (abs: string): boolean => {
-		if (!inRoots(abs)) return false;
-		const rel = path.relative(cwd, abs).split(path.sep).join("/");
-		return isTestFilePath(rel) || isTestFilePath(abs.split(path.sep).join("/"));
-	};
-	const seenSelf = new Set<string>();
-	for (const target of lookup.selfAuthored) {
-		if (!matchesTest(target)) continue;
-		const canonical = tryRealpath(target) ?? target;
-		if (seenSelf.has(canonical)) continue;
-		seenSelf.add(canonical);
-		self.add(target);
-	}
-	const seenWorker = new Set<string>();
-	for (const [target, worker] of lookup.workerAuthored) {
-		if (!matchesTest(target)) continue;
-		const canonical = tryRealpath(target) ?? target;
-		if (seenWorker.has(canonical)) continue;
-		seenWorker.add(canonical);
-		const key = `${worker.agentId}\0${worker.runId}`;
-		const group = workers.get(key) ?? { agentId: worker.agentId, runId: worker.runId, paths: new Set<string>() };
-		group.paths.add(target);
-		workers.set(key, group);
-	}
-	return { self: [...self], workers };
+	if (/^(?:py|python|pytest|pypy)/u.test(program)) return relative.endsWith(".py") && isTestFilePath(relative);
+	return isTestFilePath(relative);
 }
 
 function inspectShellCommand(
@@ -729,8 +672,9 @@ function inspectShellCommand(
 	state: ShellInspectionState,
 	lookup: AuthorLookup,
 ): void {
-	if (depth > INNER_SHELL_MAX_DEPTH + 1) {
+	if (depth > INNER_SHELL_MAX_DEPTH + 1 || --state.remainingCommands < 0) {
 		state.unknown = true;
+		state.sawDynamicScript = true;
 		return;
 	}
 	let directory = path.resolve(startDir);
@@ -809,10 +753,6 @@ function inspectShellCommand(
 				state.sawDynamicScript = true;
 			} else {
 				state.files.push(path.resolve(directory, target.value));
-				state.sawScriptSegment = true;
-				if (extractCommandWriteTargets(segment.map((t) => t.value).join(" ")).length === 0) {
-					state.allScriptSegmentsRedirectOutput = false;
-				}
 			}
 			continue;
 		}
@@ -838,12 +778,7 @@ function inspectShellCommand(
 					state.unknown = true;
 					state.sawDynamicScript = true;
 				} else {
-					const abs = path.resolve(directory, shellInv.path);
-					state.files.push(abs);
-					state.sawScriptSegment = true;
-					if (segmentRedirectWriteTargets(segment, directory).every((t) => t === abs)) {
-						state.allScriptSegmentsRedirectOutput = false;
-					}
+					state.files.push(path.resolve(directory, shellInv.path));
 				}
 				continue;
 			}
@@ -854,13 +789,9 @@ function inspectShellCommand(
 					state.sawDynamicScript = true;
 				} else if (redir.file !== undefined) {
 					state.files.push(redir.file);
-					state.sawScriptSegment = true;
-					state.allScriptSegmentsRedirectOutput = false;
 				} else if (incomingPipe) {
 					if (incomingCatFiles !== null) {
 						state.files.push(...incomingCatFiles);
-						state.sawScriptSegment = true;
-						state.allScriptSegmentsRedirectOutput = false;
 					} else {
 						state.unknown = true;
 						state.sawDynamicScript = true;
@@ -888,7 +819,7 @@ function inspectShellCommand(
 					state.sawWrappedCheck = true;
 					continue;
 				}
-				const scripts = readPackageScripts(pkgInv.pkgJsonPath);
+				const scripts = readPackageScripts(pkgInv.pkgJsonPath, cwd);
 				const body = scripts?.get(pkgInv.scriptName);
 				const preBody = scripts?.get(`pre${pkgInv.scriptName}`);
 				const postBody = scripts?.get(`post${pkgInv.scriptName}`);
@@ -901,7 +832,6 @@ function inspectShellCommand(
 				if (body === undefined) {
 					if (entryAuthored) {
 						state.files.push(pkgInv.pkgJsonPath);
-						state.manifestAuthored.add(path.resolve(pkgInv.pkgJsonPath));
 					} else {
 						state.unknown = true;
 					}
@@ -920,11 +850,8 @@ function inspectShellCommand(
 				});
 				if (entryAuthored) {
 					state.sawWrappedCheck = true;
-					state.sawScriptSegment = true;
-					state.allScriptSegmentsRedirectOutput = false;
 					if (!innerFoundAuthored) {
 						state.files.push(pkgInv.pkgJsonPath);
-						state.manifestAuthored.add(path.resolve(pkgInv.pkgJsonPath));
 					}
 				}
 				continue;
@@ -935,7 +862,7 @@ function inspectShellCommand(
 		if (testRunner !== null) {
 			const targets = collectTestRunnerTargets(unwrapped, testRunner.argStart, directory);
 			state.files.push(...targets.files);
-			state.testRunners.push({ dir: directory, explicitTargets: targets.explicitTargets });
+			state.testRunners.push({ program, dir: directory, explicitTargets: targets.explicitTargets });
 			if (targets.unknown) state.unknown = true;
 			continue;
 		}
@@ -952,8 +879,6 @@ function inspectShellCommand(
 					if (isDynamicToken(tok)) state.unknown = true;
 					else if (tok.value.toLowerCase().endsWith(".ipynb")) {
 						state.files.push(path.resolve(directory, tok.value));
-						state.sawScriptSegment = true;
-						state.allScriptSegmentsRedirectOutput = false;
 						if (program === "papermill") break;
 					}
 				}
@@ -1015,37 +940,24 @@ function inspectShellCommand(
 						statFingerprint(candidate) !== null
 					) {
 						state.files.push(candidate);
-						state.sawScriptSegment = true;
-						state.allScriptSegmentsRedirectOutput = false;
 					}
 				}
 				continue;
 			}
 			if (sawInline) {
-				if (inlineCode !== undefined) {
-					const refs = referencedAuthoredInInlineCode(inlineCode, directory, lookup);
-					if (refs.length > 0) {
-						state.files.push(...refs);
-						state.sawScriptSegment = true;
-						if (segmentRedirectWriteTargets(segment, directory).length === 0) {
-							state.allScriptSegmentsRedirectOutput = false;
-						}
-					}
+				// A string passed to a data reader is not an executed script.
+				const loads = /\b(?:require|import|run_path)\s*\(\s*["'`]([^"'`\r\n]+)["'`]\s*\)/gu;
+				for (const [, file] of (inlineCode ?? "").matchAll(loads)) {
+					if (file && !file.startsWith("node:") && !file.endsWith(".json")) state.files.push(path.resolve(directory, file));
 				}
 				continue;
 			}
 			if (scriptTok !== undefined) {
-				if (isDynamicToken(scriptTok)) {
+				if (isDynamicToken(scriptTok) || (!scriptTok.quoted && /[*?[]/u.test(scriptTok.value))) {
 					state.unknown = true;
 					state.sawDynamicScript = true;
 				} else {
-					const abs = path.resolve(directory, scriptTok.value);
-					state.files.push(abs);
-					state.sawScriptSegment = true;
-					const redirects = segmentRedirectWriteTargets(segment, directory);
-					if (redirects.every((target) => target === abs)) {
-						state.allScriptSegmentsRedirectOutput = false;
-					}
+					state.files.push(path.resolve(directory, scriptTok.value));
 				}
 			} else {
 				const redir = stdinRedirectFile(segment, directory);
@@ -1054,25 +966,15 @@ function inspectShellCommand(
 					state.sawDynamicScript = true;
 				} else if (redir.file !== undefined) {
 					state.files.push(redir.file);
-					state.sawScriptSegment = true;
-					state.allScriptSegmentsRedirectOutput = false;
 				} else if (incomingPipe && incomingCatFiles !== null) {
 					state.files.push(...incomingCatFiles);
-					state.sawScriptSegment = true;
-					state.allScriptSegmentsRedirectOutput = false;
 				}
 			}
 			continue;
 		}
 
 		if (head.includes("/") || (underRunner && /\.[A-Za-z0-9]+$/u.test(head))) {
-			const abs = path.resolve(directory, head);
-			state.files.push(abs);
-			state.sawScriptSegment = true;
-			const redirects = segmentRedirectWriteTargets(segment, directory);
-			if (redirects.every((target) => target === abs)) {
-				state.allScriptSegmentsRedirectOutput = false;
-			}
+			state.files.push(path.resolve(directory, head));
 		}
 	}
 }
@@ -1109,15 +1011,21 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 		return undefined;
 	};
 
-	const snapshotPackageBaseline = (pkgPath: string): void => {
+	const snapshotPackageBaseline = (pkgPath: string, cwd: string): void => {
 		const resolved = path.resolve(pkgPath);
 		if (packageScriptsBaseline.has(resolved)) return;
-		packageScriptsBaseline.set(resolved, readPackageScripts(resolved));
+		// A resumed manifest already includes the session's edits. It cannot be its own baseline.
+		if (isSelfAuthored(resolved) || workerAuthorOf(resolved) || createdOrModifiedByOpaque(resolved) === "authored")
+			return;
+		packageScriptsBaseline.set(resolved, readPackageScripts(resolved, cwd));
 	};
 
 	const isPackageScriptAuthored = (pkgPath: string, scriptName: string, currentBody: string | undefined): boolean => {
 		const resolved = path.resolve(pkgPath);
-		const touched = isSelfAuthored(resolved) || createdOrModifiedByOpaque(resolved) === "authored";
+		const touched =
+			isSelfAuthored(resolved) ||
+			workerAuthorOf(resolved) !== undefined ||
+			createdOrModifiedByOpaque(resolved) === "authored";
 		if (!touched) return false;
 		if (!packageScriptsBaseline.has(resolved)) {
 			// Resumed session or untracked baseline: fail closed when package.json was authored.
@@ -1145,7 +1053,8 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 			const mtime = stats.mtimeMs;
 			for (const win of opaqueWrites) {
 				// Account for Linux CLOCK_REALTIME_COARSE (~4-10ms behind Date.now()).
-				if (ctime >= win.startMs - 15 || mtime >= win.startMs - 15) return "authored";
+				if ((ctime >= win.startMs - 15 && ctime <= win.endMs) || (mtime >= win.startMs - 15 && mtime <= win.endMs))
+					return "authored";
 			}
 			return seededFromResume ? "unknown" : "clean";
 		} catch {
@@ -1167,8 +1076,6 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 	};
 
 	const lookup: AuthorLookup = {
-		selfAuthored,
-		workerAuthored,
 		isSelfAuthored,
 		workerAuthorOf,
 		isPackageScriptAuthored,
@@ -1201,11 +1108,15 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 			const startMs = Date.now();
 			const base = typeof args?.cwd === "string" && args.cwd.length > 0 ? path.resolve(cwd, args.cwd) : cwd;
 			const rootPkg = findNearestPackageJson(base, cwd);
-			if (rootPkg !== null) snapshotPackageBaseline(rootPkg);
+			if (rootPkg !== null) snapshotPackageBaseline(rootPkg, cwd);
 			if (typeof args?.path === "string" && path.basename(args.path) === "package.json") {
-				snapshotPackageBaseline(path.resolve(base, args.path));
+				snapshotPackageBaseline(path.resolve(base, args.path), cwd);
 			}
-			if (preOpaqueBaseline === null && (tool === ToolNames.Bash || tool === ToolNames.RunScript)) {
+			if (
+				preOpaqueBaseline === null &&
+				opaqueWrites.length === 0 &&
+				(tool === ToolNames.Bash || tool === ToolNames.RunScript)
+			) {
 				const verdict = callVerdict(tool, args);
 				if (verdict !== "inspection" && verdict !== "check") {
 					preOpaqueBaseline = snapshotWorkspaceFiles(cwd);
@@ -1239,12 +1150,10 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 			const state: ShellInspectionState = {
 				files: [],
 				testRunners: [],
-				manifestAuthored: new Set(),
+				remainingCommands: 32,
 				unknown: false,
 				sawDynamicScript: false,
 				sawWrappedCheck: false,
-				allScriptSegmentsRedirectOutput: true,
-				sawScriptSegment: false,
 			};
 			const rawCommand =
 				reading.shellCommand ??
@@ -1253,8 +1162,6 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 
 			if (tool === ToolNames.RunScript && typeof args?.script === "string" && args.script.trim().length > 0) {
 				state.files.push(path.resolve(reading.base, args.script.trim()));
-				state.sawScriptSegment = true;
-				state.allScriptSegmentsRedirectOutput = false;
 			}
 			if (rawCommand !== null && rawCommand.trim().length > 0) {
 				inspectShellCommand(rawCommand, reading.base, cwd, 0, state, lookup);
@@ -1287,23 +1194,23 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 				workerGroups.set(key, group);
 			};
 
-			for (const file of state.files) {
-				if (state.manifestAuthored.has(path.resolve(file))) {
-					addSelf(file);
-					continue;
+			if (state.testRunners.length > 0) {
+				// A shell may have edited a test without ever naming it in its arguments.
+				const snapshot = opaqueWrites.length > 0 ? snapshotWorkspaceFiles(cwd) : null;
+				if (snapshot === "overflow") authorshipUnknown = true;
+				const candidates = new Set([...selfAuthored, ...workerAuthored.keys()]);
+				if (snapshot instanceof Map) for (const file of snapshot.keys()) candidates.add(file);
+				for (const file of candidates) {
+					if (state.testRunners.some((runner) => runnerSelects(runner, file)) && statFingerprint(file) !== null) {
+						state.files.push(file);
+					}
 				}
+			}
+			for (const file of state.files) {
 				const cls = classifyFile(file);
 				if (cls.kind === "self") addSelf(file);
 				else if (cls.kind === "worker") addWorker(file, cls.worker);
 				else if (cls.kind === "unknown") authorshipUnknown = true;
-			}
-
-			for (const runner of state.testRunners) {
-				const discovered = authoredTestFilesUnder(runner.dir, runner.explicitTargets, cwd, lookup);
-				for (const file of discovered.self) addSelf(file);
-				for (const group of discovered.workers.values()) {
-					for (const file of group.paths) addWorker(file, { agentId: group.agentId, runId: group.runId });
-				}
 			}
 
 			const authored = [...selfSet];
@@ -1319,20 +1226,18 @@ export function createSessionAuthorTracker(): SessionAuthorTracker {
 				return { authored, authoredBy, authorshipUnknown: finalUnknown };
 			}
 
-			// Non-vocabulary execution (e.g. `node x.mjs`, `bash -c "node x.mjs"`, added npm script, `run_script`):
-			// emit a synthetic check fact when it ran an authored/worker script or wrapped check without redirecting to data.
+			// Naming a script differently or redirecting its output does not change who wrote it.
 			const checkLabel =
 				rawCommand ??
 				(tool === ToolNames.RunScript && typeof args?.script === "string" && args.script.trim().length > 0
 					? `run_script ${args.script.trim()}`
 					: null);
-			const pureScriptRun = state.sawScriptSegment && !state.allScriptSegmentsRedirectOutput;
 			const shouldSynthesize =
 				(tool === ToolNames.Bash || tool === ToolNames.RunScript) &&
 				checkLabel !== null &&
-				((pureScriptRun && (authored.length > 0 || authoredBy.length > 0)) ||
-					(state.sawWrappedCheck && (authored.length > 0 || authoredBy.length > 0 || finalUnknown)) ||
-					(state.sawDynamicScript && finalUnknown));
+				(authored.length > 0 ||
+					authoredBy.length > 0 ||
+					((state.sawDynamicScript || state.sawWrappedCheck) && finalUnknown));
 			if (!shouldSynthesize) {
 				return { authored: [], authoredBy: [], authorshipUnknown: false };
 			}

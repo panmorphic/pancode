@@ -5,11 +5,12 @@
  * are its assessment's, journaled as evidence.assessed (src/domains/evidence/assessment.ts, #434).
  */
 
-import { formatAuthoredCheckNotice, type TurnAuthoredCheckSummary } from "../../core/call-fact.js";
+import type { TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import {
 	AUTHORED_SCRIPT_PREFIX,
+	isConsistencyCheck,
 	OBSERVED_COMMAND_PREFIX,
 	UNKNOWN_AUTHORSHIP_PREFIX,
 	WORKER_SCRIPT_PREFIX,
@@ -252,20 +253,16 @@ export function createRunResultQuality(input: CreateRunResultQualityInput): RunR
  */
 const VALIDATION_TOOLS: ReadonlySet<string> = new Set(["verify"]);
 
-function isNonIndependentSourceId(sourceId: string): boolean {
-	return (
-		sourceId.startsWith(AUTHORED_SCRIPT_PREFIX) ||
-		sourceId.startsWith(WORKER_SCRIPT_PREFIX) ||
-		sourceId.startsWith(UNKNOWN_AUTHORSHIP_PREFIX)
-	);
-}
-
 function authoredTypedValidationFacts(authored: TurnAuthoredCheckSummary): RunResultTypedValidationFact[] {
 	const out: RunResultTypedValidationFact[] = [];
 	const clean = (value: string): string => sanitizeCallTargetText(value).trim();
-	for (const file of authored.files) {
-		const id = `${AUTHORED_SCRIPT_PREFIX}${clean(file)}`.slice(0, 512);
-		out.push({ sourceId: id, validatorDigest: sha256Hex(canonicalJsonStrict({ authored: file })), passed: true });
+	if (authored.files.length > 0) {
+		const id = `${AUTHORED_SCRIPT_PREFIX}${authored.files.map(clean).join(", ")}`.slice(0, 512);
+		out.push({
+			sourceId: id,
+			validatorDigest: sha256Hex(canonicalJsonStrict({ authored: authored.files })),
+			passed: true,
+		});
 	}
 	for (const worker of authored.byWorkers) {
 		const label = `${clean(worker.agentId)} (${clean(worker.runId)}) script ${worker.paths.map(clean).join(", ")}`;
@@ -423,7 +420,7 @@ export function deriveRunVerification(
 	const failed = draft.typedValidations?.filter((fact) => !fact.passed) ?? [];
 	if (failed.length > 0) return { state: "unverified", basis: typedFactsBasis(failed) };
 	const passed = draft.typedValidations?.filter((fact) => fact.passed) ?? [];
-	const independentPassed = passed.filter((fact) => !isNonIndependentSourceId(fact.sourceId));
+	const independentPassed = passed.filter((fact) => !isConsistencyCheck(fact.sourceId));
 	if (independentPassed.length > 0) return { state: "verified", basis: typedFactsBasis(independentPassed) };
 	if (passed.length > 0) {
 		const selfFiles = passed
@@ -437,15 +434,8 @@ export function deriveRunVerification(
 				? [`checked by its own script ${selfFiles.join(", ")}`, ...workerParts.map((part) => `worker ${part}`)].join("; ")
 				: workerParts.length > 0
 					? `checked by ${workerParts.map((part) => `worker ${part}`).join("; ")}`
-					: (formatAuthoredCheckNotice({
-							allPassingSelfWritten: false,
-							files: [],
-							byWorkers: [],
-							hasUnknownAuthorship: true,
-							passingChecks: 1,
-							independentPassingChecks: 0,
-						}) ?? "checked by script of unknown authorship");
-		return { state: "unknown", basis: "host-observed-command", detail };
+					: "checked by script of unknown authorship";
+		return { state: "unknown", basis: "host-observed-command", detail: detail.slice(0, 4096) };
 	}
 	if (hasPassingValidation(draft.toolStats, draft.typedValidations, context.checkFreshness)) {
 		return { state: "verified", basis: "validation-tool" };

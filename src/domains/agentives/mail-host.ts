@@ -1098,7 +1098,7 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 	): Promise<{ sent: Promise<MailSendResult> } | null> => {
 		const authoredLine = next === "done" ? (turnAuthoredCheckLine?.() ?? null) : null;
 		let combined = note;
-		if (authoredLine !== null && authoredLine.length > 0 && !(note ?? "").includes(authoredLine)) {
+		if (authoredLine !== null && authoredLine.length > 0 && !note?.slice(0, 2000).split("\n").includes(authoredLine)) {
 			if (note === undefined || note.trim().length === 0) {
 				combined = authoredLine;
 			} else {

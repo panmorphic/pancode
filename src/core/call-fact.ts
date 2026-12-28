@@ -193,12 +193,7 @@ function collectCallFacts(entries: ReadonlyArray<unknown>): CallFact[] {
 }
 
 function stripControlChars(value: string): string {
-	let out = "";
-	for (const char of value) {
-		const cp = char.codePointAt(0);
-		out += cp !== undefined && (cp < 32 || cp === 127) ? " " : char;
-	}
-	return out.trim();
+	return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim();
 }
 
 function displayAuthoredPath(target: string, cwd: string | undefined): string {
@@ -277,7 +272,8 @@ export function turnAuthoredChecks(entries: ReadonlyArray<unknown>, cwd?: string
 		paths: [...entry.paths],
 	}));
 	return {
-		allPassingSelfWritten: passingChecks > 0 && independentPassingChecks === 0 && files.length > 0,
+		allPassingSelfWritten:
+			files.length > 0 && independentPassingChecks === 0 && !hasUnknownAuthorship && byWorkers.length === 0,
 		files,
 		byWorkers,
 		hasUnknownAuthorship,
@@ -305,7 +301,8 @@ export function formatAuthoredCheckNotice(summary: TurnAuthoredCheckSummary): st
 	if (parts.length === 0 && summary.hasUnknownAuthorship) {
 		parts.push("checked by script of unknown authorship");
 	}
-	return parts.length > 0 ? parts.join("; ") : null;
+	const line = parts.join("; ");
+	return line.length > 480 ? `${line.slice(0, 477)}...` : line || null;
 }
 
 /**

@@ -99,3 +99,11 @@ export const OBSERVED_COMMAND_PREFIX = "command:";
 export const AUTHORED_SCRIPT_PREFIX = "authored:";
 export const WORKER_SCRIPT_PREFIX = "worker-authored:";
 export const UNKNOWN_AUTHORSHIP_PREFIX = "unknown-authorship:";
+
+export function isConsistencyCheck(sourceId: string): boolean {
+	return (
+		sourceId.startsWith(AUTHORED_SCRIPT_PREFIX) ||
+		sourceId.startsWith(WORKER_SCRIPT_PREFIX) ||
+		sourceId.startsWith(UNKNOWN_AUTHORSHIP_PREFIX)
+	);
+}

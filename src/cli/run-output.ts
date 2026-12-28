@@ -243,11 +243,7 @@ export function agentRunCompletion(receipt: RunResult): RunCompletionV2 {
 		})),
 	];
 	const authoredUnverified =
-		receipt.verification?.state === "unknown" &&
-		typeof receipt.verification.detail === "string" &&
-		receipt.verification.detail.startsWith("checked by ")
-			? [limitationLine(redactUrlCredentials(receipt.verification.detail))]
-			: [];
+		receipt.authoredCheckNotice === undefined ? [] : [limitationLine(redactUrlCredentials(receipt.authoredCheckNotice))];
 	const unverified = [
 		...new Set([
 			...sealedResultLimitations(receipt).map((item) => limitationLine(redactUrlCredentials(item))),

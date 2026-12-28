@@ -3,7 +3,6 @@
 
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import { delimiter, join, relative, resolve as resolvePath } from "node:path";
-import { turnAuthoredChecks } from "../../core/call-fact.js";
 import {
 	HOST_VERIFICATION_EVENT,
 	REFUSED_PACKAGE_CHECK_PREFIX,
@@ -47,7 +46,6 @@ import {
 } from "./merge-gate.js";
 import {
 	deriveRunVerification,
-	filterIndependentVerifyFacts,
 	typedValidationFactsFromObservedEffects,
 	typedValidationFactsFromVerifyCalls,
 	verificationWithHostVerdict,
@@ -439,14 +437,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
-	const authoredChecks = turnAuthoredChecks(attempt.finishContractEntries, envelope.cwd);
 	const assuranceQuality = {
 		typedValidations: [
-			...filterIndependentVerifyFacts(
-				typedValidationFactsFromVerifyCalls(snapshotToolStats(toolStats), verifyCalls.calls, runEffects.checkFreshness()),
-				authoredChecks,
-			),
-			...typedValidationFactsFromObservedEffects(observedRunEffects, authoredChecks),
+			...typedValidationFactsFromVerifyCalls(snapshotToolStats(toolStats), verifyCalls.calls, runEffects.checkFreshness()),
+			...typedValidationFactsFromObservedEffects(observedRunEffects),
 		],
 		resultContract: sealedResultContractFact,
 	};
