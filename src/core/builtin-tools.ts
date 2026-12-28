@@ -86,9 +86,11 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	// Reads a local mirror and posts over the one-way control lane without touching the workspace, so reviewers under a
 	// read-only restriction can still post; sequential so two posts never interleave against the local post cap.
 	[ToolNames.Ledger]: row("orchestrate", "read", "sequential", "direct", "ledger"),
-	// Arranges PanTerm tabs and panes without touching workspace files; commands or typed keys project to unsandboxed
+	// Manages PanTerm tabs and panes without touching workspace files; commands or typed keys project to unsandboxed
 	// bash, unowned surfaces ask the operator, and sequential avoids racing the owned-surface cap.
 	[ToolNames.Terminal]: row("orchestrate", "read", "sequential", "direct", "orchestrator"),
+	// Rearranges PanTerm tabs and panes behind the gateway with the same ownership asks as terminal; sequential avoids racing layout state.
+	[ToolNames.Arrange]: row("orchestrate", "read", "sequential", "gateway", "orchestrator"),
 	// Hands mail and tasks to owned sessions and workers like steer; sequential so two sends arrive in order.
 	[ToolNames.Agents]: row("orchestrate", "dispatch", "sequential", "gateway", "orchestrator"),
 	// Records one typed receipt in the session ledger with no filesystem or shell effect; pure and idempotent.
