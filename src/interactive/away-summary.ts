@@ -63,33 +63,48 @@ function userKind(entry: SessionEntry): "operator" | "away" | "queued" | "other"
 /**
  * Sum settled self-started turns between the previous operator turn and `operatorTurnId` on its active branch.
  * Reads host-written `TurnEnd` records (plus host `CallFact.check` facts on those turns for check names).
+ * When the caller already holds the active branch and `activeTargetIndex`, skip re-resolving the branch.
  */
-export function readAwaySummary(entries: ReadonlyArray<SessionEntry>, operatorTurnId: string): AwaySummary | null {
-	const branch = activePath(entries, operatorTurnId);
-	const target = branch.findIndex((e) => e.kind === "message" && e.turnId === operatorTurnId);
-	if (target < 0 || userKind(branch[target] as SessionEntry) !== "operator") return null;
+export function readAwaySummary(
+	entries: ReadonlyArray<SessionEntry>,
+	operatorTurnId: string,
+	activeTargetIndex?: number,
+): AwaySummary | null {
+	const branch = activeTargetIndex !== undefined ? entries : activePath(entries, operatorTurnId);
+	let target = activeTargetIndex ?? -1;
+	if (target < 0) {
+		for (let i = branch.length - 1; i >= 0; i -= 1) {
+			const e = branch[i] as SessionEntry;
+			if (e.kind === "message" && e.turnId === operatorTurnId) {
+				target = i;
+				break;
+			}
+		}
+	}
+	const targetEntry = branch[target];
+	if (targetEntry?.kind !== "message" || targetEntry.turnId !== operatorTurnId || userKind(targetEntry) !== "operator")
+		return null;
+
+	let firstAway = -1;
+	for (let i = target - 1; i >= 0; i -= 1) {
+		const kind = userKind(branch[i] as SessionEntry);
+		if (kind === "operator") break;
+		if (kind === "away") firstAway = i;
+	}
+	if (firstAway < 0) return null;
 
 	const turnEnds = new Map<string, TurnEnd>();
-	for (const e of branch) {
+	for (let i = firstAway + 1; i < target; i += 1) {
+		const e = branch[i] as SessionEntry;
 		if (e.kind === "custom" && e.customType === "turnOutcome" && isRecord(e.data)) {
 			if (typeof e.data.turnId === "string" && isTurnEnd(e.data.turnEnd)) turnEnds.set(e.data.turnId, e.data.turnEnd);
 		}
 	}
 
-	let start = 0;
-	for (let i = target - 1; i >= 0; i -= 1) {
-		if (userKind(branch[i] as SessionEntry) === "operator") {
-			start = i + 1;
-			break;
-		}
-	}
-	const firstAway = branch.slice(start, target).findIndex((e) => userKind(e) === "away");
-	if (firstAway < 0) return null;
-
 	const awayTurns: Array<{ end: TurnEnd; calls: CallFact[] }> = [];
 	const seen = new Set<string>();
 	let current: { end: TurnEnd; calls: CallFact[] } | null = null;
-	for (let i = start + firstAway; i < target; i += 1) {
+	for (let i = firstAway; i < target; i += 1) {
 		const row = branch[i] as SessionEntry;
 		if (row.kind !== "message") continue;
 		if (row.role === "user") {

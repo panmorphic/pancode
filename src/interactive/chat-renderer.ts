@@ -43,7 +43,7 @@ import {
 	isHandoffSeedData,
 } from "../domains/session/handoff.js";
 import { stripInjectedPreamble } from "../domains/session/listing-scan.js";
-import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
+import { activePath } from "../domains/session/tree/active-path.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import type { AgentMessage } from "../engine/types.js";
 import { hasStructuredToolCall, toolResultSummary } from "../session-control/chat-loop/messages.js";
@@ -663,10 +663,13 @@ function replayEntries(
 	const runTurns = new Map<string, string>();
 	let userStartedAt: number | undefined;
 	let userTurnId: string | undefined;
-	const activeEntries = filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
-	for (const entry of activeEntries) {
+	const activeEntries = activePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
+	const activeUserIndex = new Map<string, number>();
+	for (let index = 0; index < activeEntries.length; index += 1) {
+		const entry = activeEntries[index] as SessionEntry;
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
+			activeUserIndex.set(entry.turnId, index);
 			const queued = payloadObject(entry.payload)?.queued;
 			if (userTurnId === undefined || (queued !== "steer" && queued !== "follow-up")) {
 				const at = Date.parse(entry.timestamp);
@@ -873,7 +876,7 @@ function replayEntries(
 						}
 					}
 					if (!inRunQueued) {
-						const away = readAwaySummary(activeEntries, entry.turnId);
+						const away = readAwaySummary(activeEntries, entry.turnId, activeUserIndex.get(entry.turnId));
 						if (away !== null) chatPanel.appendReplayBlock((width) => renderAwayBlock(away, width));
 					}
 					break;
