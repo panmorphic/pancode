@@ -39,6 +39,7 @@ import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { readRunRecord, readVerifiedRun } from "../domains/telemetry/index.js";
 import type { BackgroundShell, BackgroundWork } from "./background-work.js";
 import {
+	backgroundShellDeadlineNote,
 	backgroundShellLabel,
 	backgroundShellLiveOutput,
 	markCollectedShellResult,
@@ -322,6 +323,8 @@ export async function collectBackgroundShell(
 	}
 	const waitedMs = Math.round(performance.now() - startedAt);
 	if (shell.state === "running") {
+		const deadlineNote = backgroundShellDeadlineNote(shell);
+		const limitSentence = deadlineNote === null ? "" : ` ${deadlineNote}`;
 		if (signal?.aborted === true) {
 			return { kind: "error", message: "monitor: collect aborted" };
 		}
@@ -346,7 +349,7 @@ export async function collectBackgroundShell(
 			const sliceSeconds = `${Math.round(waitSliceMs / 100) / 10}s`;
 			const lines = [
 				`${batchId} is still running (${backgroundShellLabel(shell.command)}) after ${elapsedSeconds} (${waitedMs}ms waited this slice).`,
-				`Waiting yielded at the ${sliceSeconds} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running normally.`,
+				`Waiting yielded at the ${sliceSeconds} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running normally.${limitSentence}`,
 				`Continue waiting or collect its exit code and output with monitor(mode="collect", batch_id=${JSON.stringify(batchId)}).`,
 			];
 			if (live?.omittedByPolicy === true) {
@@ -373,7 +376,7 @@ export async function collectBackgroundShell(
 		}
 		return {
 			kind: "ok",
-			output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.`,
+			output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.${limitSentence}`,
 			details: {
 				mode: "collect-shell",
 				batchId,

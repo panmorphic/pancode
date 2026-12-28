@@ -39,6 +39,12 @@ export interface BackgroundShell {
 	cwd?: string;
 	/** Epoch milliseconds, for elapsed time in the deck. */
 	startedAt: number;
+	/**
+	 * The epoch time the command is stopped, and its own time limit when that limit is what stops it and not a run
+	 * deadline; a wait on the shell never moves either.
+	 */
+	timeoutMs?: number;
+	deadlineAt?: number;
 	state: BackgroundShellState;
 	/**
 	 * What the operator's own `!` line left running. It never starts or steers a turn; the agent may read or stop a
@@ -85,6 +91,8 @@ export interface BackgroundWork {
 		cwd?: string;
 		operator?: "shared" | "private";
 		maxOutputBytes?: number;
+		/** How long the command has left as the call leaves the turn, and its own time limit when that is what binds. */
+		timeLimit?: { timeoutMs?: number; remainingMs: number };
 		readLiveOutput?: () => BackgroundShellLiveOutput;
 		abort: (why: string) => void;
 	}): BackgroundShell;
@@ -200,6 +208,23 @@ export function backgroundShellFailed(shell: BackgroundShell): boolean {
 	);
 }
 
+export function formatElapsedSeconds(ms: number): string {
+	return `${Math.round(ms / 100) / 10}s`;
+}
+
+/**
+ * What is left before a running shell is stopped. A model that waited on a backgrounded command took the wait for
+ * extra time and lost the command at its limit, so every text that says the command still runs states this. Under a
+ * run deadline no larger timeout helps, so that case states the time and no advice.
+ */
+export function backgroundShellDeadlineNote(shell: BackgroundShell): string | null {
+	if (shell.state !== "running" || shell.deadlineAt === undefined) return null;
+	const remain = `About ${formatElapsedSeconds(Math.max(0, shell.deadlineAt - Date.now()))} remain`;
+	return shell.timeoutMs === undefined
+		? `${remain} before the run's deadline stops it.`
+		: `${remain} of its ${formatElapsedSeconds(shell.timeoutMs)} time limit, and waiting in monitor does not extend that limit. If it needs longer, stop it and rerun with a larger timeout_ms.`;
+}
+
 /** One-line collected header naming shell id, outcome and short command label. */
 function backgroundShellHeader(shell: BackgroundShell, result: ToolResult): string {
 	return `${backgroundShellOutcome({ ...shell, state: "finished", result })} (${backgroundShellLabel(shell.command)})`;
@@ -308,6 +333,8 @@ export function createBackgroundWork(): BackgroundWork {
 				...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
 				...(input.operator !== undefined ? { operator: input.operator } : {}),
 				startedAt: Date.now(),
+				...(input.timeLimit?.timeoutMs !== undefined ? { timeoutMs: input.timeLimit.timeoutMs } : {}),
+				...(input.timeLimit !== undefined ? { deadlineAt: Date.now() + input.timeLimit.remainingMs } : {}),
 				state: "running",
 			};
 			shellLaunchCaps.set(shell, resolvedLaunchCap(input.maxOutputBytes));
