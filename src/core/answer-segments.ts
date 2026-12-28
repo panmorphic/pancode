@@ -2,13 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { proseAnnouncesCall, readTrailingWrittenCalls, stripDeadToolCallMarkup } from "./tool-call-markup.js";
 import { ToolNames } from "./tool-names.js";
+import { effectiveToolCall } from "./tool-surface.js";
 
 /**
  * A headless run's answer is every reply of its final user turn, in order (CLI-P43): a reply is the text of an
- * assistant message that carries no typed tool call other than `finish`. One pure function, {@link turnAnswer}, reads
- * the turn's settled assistant messages and gives the answer to every output: text stdout, `-o`, and the v2 envelope's
- * `result.text`, through the headless main agent's printed answer. Read from the messages' typed blocks only; nothing
- * here reads what the prose says.
+ * assistant message that carries no typed tool call, or the `reply` argument of a closing `finish` call (alone or
+ * beside `tasks` only). One pure function, {@link turnAnswer}, reads the turn's settled assistant messages and gives
+ * the answer to every output: text stdout, `-o`, and the v2 envelope's `result.text`, through the headless main
+ * agent's printed answer. Read from the messages' typed blocks only; nothing here reads what the prose says.
  */
 const ANSWER_SEGMENT_SEPARATOR = "\n\n";
 
@@ -59,20 +60,49 @@ interface MessageReading {
 	text: string;
 }
 
+/** A response can close with exactly one finish, optionally alongside tasks. */
+export function closingFinishCall<T extends { type: string; name?: string; arguments?: unknown }>(
+	content: readonly T[],
+): T | null {
+	let finish: T | null = null;
+	for (const block of content) {
+		if (block?.type !== "toolCall") continue;
+		if (typeof block.name !== "string") return null;
+		const { toolName } = effectiveToolCall(block.name, block.arguments);
+		if (toolName === ToolNames.Tasks) continue;
+		if (toolName !== ToolNames.Finish || finish !== null) return null;
+		finish = block;
+	}
+	return finish;
+}
+
+export function finishReplyFromContent(content: unknown): string | null {
+	const finish = Array.isArray(content) ? closingFinishCall(content) : null;
+	if (!finish?.name) return null;
+	const reply = effectiveToolCall(finish.name, finish.arguments).args?.reply;
+	return typeof reply === "string" && reply.trim() ? reply.trimEnd() : null;
+}
+
 function readAssistantMessage(message: unknown): MessageReading | null {
 	const record = message as {
 		role?: unknown;
 		content?: unknown;
 		stopReason?: unknown;
 		pancodeWrittenCalls?: unknown;
+		pancodeFinishRefused?: unknown;
 	} | null;
 	if (record?.role !== "assistant" || !Array.isArray(record.content)) return null;
 	const failed = record.stopReason === "error" || record.stopReason === "aborted";
+	const finishReply =
+		!failed && record.stopReason !== "length" && record.pancodeFinishRefused !== true
+			? finishReplyFromContent(record.content)
+			: null;
+	if (finishReply !== null) return { failed, reply: finishReply, wrote: true, text: finishReply };
 	let raw = "";
 	let called = false;
 	for (const block of record.content as unknown[]) {
-		const entry = block as { type?: unknown; text?: unknown; name?: unknown } | null;
-		if (entry?.type === "toolCall" && entry.name !== ToolNames.Finish) called = true;
+		const entry = block as { type?: unknown; text?: unknown } | null;
+		if (entry?.type === "toolCall") called = true;
 		if (entry?.type === "text" && typeof entry.text === "string") raw += entry.text;
 	}
 	raw = raw.trimEnd();
@@ -90,7 +120,7 @@ function readAssistantMessage(message: unknown): MessageReading | null {
 
 /**
  * The reply one assistant message adds to the answer, or null when it adds none: a failed message, one that made a
- * tool call other than `finish` (the reply rides beside `finish`), one with no text, text that is only a written-out
+ * work call without a closing `finish`, one with no text, text that is only a written-out
  * call, or prose that only announces its written-out calls.
  */
 export function replySegment(message: unknown): string | null {
@@ -100,13 +130,6 @@ export function replySegment(message: unknown): string | null {
 // Standalone host inserts such as FINISH_DECLARATION_REMINDER and no-answer reprompts also use single-line
 // <system-reminder>...</system-reminder>, so this stays separate from the strict composed-prompt parser in reminder-framing.ts.
 const HOST_REMINDER_ONLY_BLOCK = /^<system-reminder>\n?[\s\S]*?\n?<\/system-reminder>(?:\n\n|$)/u;
-const SYSTEM_REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;
-
-/**
- * Maximum trimmed code-point length at which beside-finish text after tool results can still be refused as narration
- * when it is also shorter than the operator's prompt.
- */
-const SHORT_FINISH_REPLY_CAP = 240;
 
 function userMessageText(message: unknown): string | null {
 	const record = message as { role?: unknown; content?: unknown } | null | undefined;
@@ -142,36 +165,15 @@ export function userTurnStartIndex(messages: ReadonlyArray<unknown>, beforeIndex
 	return 0;
 }
 
-/**
- * Whether a `finish` call at `messages[index]` may terminate the turn as already replied.
- * An earlier reply in the same user turn always lets it stand. Otherwise, text beside `finish` stands unless it is the
- * first text directly after a tool result and shorter in trimmed code points than both the fixed cap and the
- * operator's prompt (with host `<system-reminder>` blocks removed), which catches short narration without inspecting
- * prose words. A turn that already changed state (`turnWrote`) lets a short closing line stand, since "Done, the typo
- * is fixed." answers it whatever the prompt's length. A one-word answer is as short as narration, so such text is
- * `"short"` rather than no reply: `finish` asks whether it is the whole answer. Asking once leaves the finish message's
- * own reply segment in the turn, so a second `finish` call sees that earlier reply and terminates.
- */
-export function finishReplyStands(
-	messages: ReadonlyArray<unknown>,
-	index: number,
-	turnWrote = false,
-): boolean | "short" {
-	if (index < 0 || index >= messages.length) return false;
-	const turnStart = userTurnStartIndex(messages, index);
-	for (let cursor = index - 1; cursor >= turnStart; cursor -= 1) {
-		if (replySegment(messages[cursor]) !== null) return true;
+/** A declaration-only round leaves the preceding reply standing, but never crosses the operator's prompt. */
+export function lastTurnReply(messages: readonly unknown[], before = messages.length) {
+	const start = userTurnStartIndex(messages, before);
+	for (let cursor = before - 1; cursor >= start; cursor--) {
+		const message = messages[cursor];
+		const text = replySegment(message);
+		if (text !== null) return { message, text };
 	}
-	const beside = replySegment(messages[index]);
-	if (beside === null) return false;
-	if (turnWrote) return true;
-	const previous = index > 0 ? (messages[index - 1] as { role?: unknown } | null | undefined) : undefined;
-	if (previous?.role !== "toolResult") return true;
-	const besideLength = [...beside.trim()].length;
-	if (besideLength >= SHORT_FINISH_REPLY_CAP) return true;
-	const promptRaw = userMessageText(messages[turnStart]);
-	const promptText = promptRaw === null ? "" : promptRaw.replace(SYSTEM_REMINDER_BLOCK, "").trim();
-	return besideLength >= [...promptText].length || "short";
+	return null;
 }
 
 /** Two replies that differ only in case or in the marks around them: a model asked about a short answer may correct it. */

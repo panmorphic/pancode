@@ -27,6 +27,7 @@ import {
 	normalizeContext,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
+import { closingFinishCall } from "../core/answer-segments.js";
 import { markPreExecutionSettlement } from "../core/call-fact.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { isMutatingToolCall } from "../domains/safety/mutating-call.js";
@@ -704,16 +705,20 @@ async function executeToolCalls(
 	signal: AbortSignal,
 	emit: Emit,
 ): Promise<{ messages: ToolResultMessage[]; terminate: boolean }> {
+	// Reorder the execution list only, not the provider's message or its call ids.
+	const finish = toolCalls.length > 1 ? closingFinishCall(toolCalls) : null;
+	if (finish) toolCalls = [...toolCalls.filter((call) => call !== finish), finish];
 	const tools = toolCalls.map((call) => context.tools?.find((tool) => tool.name === call.name));
 	const mutatingFlags = toolCalls.map((call, index) =>
 		isMutatingToolCall(call.name, call.arguments, tools[index]?.declaredReadOnly),
 	);
 	const sequential =
+		finish !== null ||
 		config.toolExecution === "sequential" ||
 		mutatingFlags.some(Boolean) ||
 		tools.some((tool) => tool?.executionMode === "sequential");
 	return sequential
-		? executeSequentially(context, message, toolCalls, mutatingFlags, config, signal, emit)
+		? executeSequentially(context, message, toolCalls, mutatingFlags, config, signal, emit, finish)
 		: executeInParallel(context, message, toolCalls, config, signal, emit);
 }
 
@@ -725,6 +730,7 @@ async function executeSequentially(
 	config: RunConfig,
 	signal: AbortSignal,
 	emit: Emit,
+	finish: AgentToolCall | null,
 ): Promise<{ messages: ToolResultMessage[]; terminate: boolean }> {
 	const finalized: FinalizedToolCall[] = [];
 	const messages: ToolResultMessage[] = [];
@@ -738,7 +744,18 @@ async function executeSequentially(
 		});
 		const mutating = mutatingFlags[index] === true;
 		let done: FinalizedToolCall;
-		if (hold.shouldHold(mutating) && !signal.aborted) {
+		if (toolCall === finish && finalized.some((earlier) => earlier.isError) && !signal.aborted) {
+			done = {
+				toolCall,
+				result: markPreExecutionSettlement(
+					errorResult(
+						"finish did not close the turn because the sibling tasks call failed; resolve the error, then call finish again.",
+					),
+					"held",
+				),
+				isError: true,
+			};
+		} else if (hold.shouldHold(mutating) && !signal.aborted) {
 			done = { toolCall, result: hold.heldResult(), isError: true };
 		} else {
 			const preparation = await prepareToolCall(context, message, toolCall, config, signal);
@@ -757,7 +774,9 @@ async function executeSequentially(
 		messages.push(await emitToolResult(done, emit));
 		finalized.push(done);
 	}
-	return { messages, terminate: terminatesBatch(finalized) };
+	const last = finalized.at(-1);
+	const closed = last?.toolCall === finish && !last.isError && last.result.terminate === true;
+	return { messages, terminate: closed || terminatesBatch(finalized) };
 }
 
 /**

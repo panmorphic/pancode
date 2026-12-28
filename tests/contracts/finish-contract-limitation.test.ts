@@ -40,7 +40,6 @@ import { bashTool } from "../../src/tools/bash.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import {
 	completionOfToolResult,
-	FINISH_REPLY_REQUEST,
 	finishRoundDue,
 	finishSiblingRefusal,
 	finishTool,
@@ -1236,7 +1235,7 @@ describe("the limitation op on tasks", () => {
 		strictEqual(refused.kind, "error");
 		ok(refused.kind === "error" && refused.details?.refusal === "tools_open", JSON.stringify(refused));
 		const finished = await finishTool.run(
-			{ state: "partly_done", limitations: [{ what: claim, why: "other" }] },
+			{ state: "partly_done", reply: "Stopped early.", limitations: [{ what: claim, why: "other" }] },
 			{ finishReplied: true },
 		);
 		ok(finished.kind === "error" && finished.details?.refusal === "tools_open", JSON.stringify(finished));
@@ -1266,11 +1265,13 @@ describe("the limitation op on tasks", () => {
 });
 
 describe("the finish declaration (fleet design 4.3)", () => {
-	it("ends the turn with a typed declaration, runs alone, skips the gate when unfinished, and is pinned only unattended", async () => {
-		const declared = await finishTool.run(
-			{ state: "partly_done", remaining: ["docs"], limitations: [] },
-			{ finishReplied: true },
-		);
+	it("ends the turn with a typed declaration and reply, shares only with tasks, skips the gate when unfinished, and is pinned only on doubt", async () => {
+		const declared = await finishTool.run({
+			state: "partly_done",
+			reply: "Code updated; docs remain.",
+			remaining: ["docs"],
+			limitations: [],
+		});
 		strictEqual(declared.kind, "ok");
 		ok(declared.kind === "ok" && declared.terminate === true);
 		deepStrictEqual(declared.kind === "ok" ? declared.details?.completion : null, {
@@ -1279,27 +1280,45 @@ describe("the finish declaration (fleet design 4.3)", () => {
 			unverified: [],
 			remaining: ["docs"],
 		});
-		strictEqual((await finishTool.run({ state: "finished" }, { finishReplied: true })).kind, "error");
-		// CLI-P49: the measured description, verbatim; no "alone" anywhere the model reads about finish. CLI-P50: each
-		// bare finish is counted on its turn's turn.settled so the rate per model is readable (absent when there was none).
-		strictEqual(
-			finishTool.description,
-			"After tool work, declare done, partly_done or not_done with finish as the only tool call. Reply with what is done and what is left for the user, beside finish or as text afterward. No tool work: just reply.",
-		);
+		strictEqual((await finishTool.run({ state: "finished", reply: "x" }, { finishReplied: true })).kind, "error");
 		for (const text of [
-			FINISH_REPLY_REQUEST,
+			finishTool.description,
 			finishSiblingRefusal(
 				{ name: ToolNames.Finish, arguments: {} },
-				{ content: [{ type: "toolCall" }, { type: "toolCall" }] },
+				{
+					content: [
+						{ type: "toolCall", name: ToolNames.Bash },
+						{ type: "toolCall", name: ToolNames.Finish },
+					],
+				},
 			)?.reason ?? "",
 			builtin(finishTool, SOURCE).metadata?.resultSizePolicy?.followUpHint ?? "",
 		])
 			ok(text.length > 0 && !/\balone\b/u.test(text), text);
 		strictEqual(turnSettlementFromCalls("stop", [], 0, undefined, undefined, 2).bareFinishRefusals, 2);
 		ok(!("bareFinishRefusals" in turnSettlementFromCalls("stop", [], 0)));
-		const call = { name: ToolNames.Finish, arguments: { state: "done" } };
-		strictEqual(finishSiblingRefusal(call, { content: [{ type: "text" }, { type: "toolCall" }] }), undefined);
-		ok(finishSiblingRefusal(call, { content: [{ type: "toolCall" }, { type: "toolCall" }] })?.block);
+		const call = { name: ToolNames.Finish, arguments: { state: "done", reply: "Done." } };
+		strictEqual(
+			finishSiblingRefusal(call, { content: [{ type: "text" }, { type: "toolCall", name: ToolNames.Finish }] }),
+			undefined,
+		);
+		strictEqual(
+			finishSiblingRefusal(call, {
+				content: [
+					{ type: "toolCall", name: ToolNames.Tasks },
+					{ type: "toolCall", name: ToolNames.Finish },
+				],
+			}),
+			undefined,
+		);
+		ok(
+			finishSiblingRefusal(call, {
+				content: [
+					{ type: "toolCall", name: ToolNames.Bash },
+					{ type: "toolCall", name: ToolNames.Finish },
+				],
+			})?.block,
+		);
 		// XR-8: a declared unfinished state is a progress note the gate skips; on a done the host seals the gate's fact.
 		const gate = (completionState?: string) =>
 			createFinishContractRegistration({
@@ -1324,6 +1343,7 @@ describe("the finish declaration (fleet design 4.3)", () => {
 			toolsLocked: false,
 			endedOnTerminalTool: false,
 			finishAttached: true,
+			facts: ["unvalidated_mutation" as const],
 		};
 		strictEqual(finishRoundDue(turn), true);
 		strictEqual(finishRoundDue({ ...turn, headless: false }), false);
@@ -1339,29 +1359,33 @@ describe("the finish declaration (fleet design 4.3)", () => {
 			{ calledWork: false },
 			{ spent: true },
 			{ toolsLocked: true },
+			{ facts: [] },
+			{ facts: ["no_checks_declared" as const] },
 		])
 			strictEqual(finishRoundDue({ ...turn, ...change }), false, JSON.stringify(change));
 	});
 
-	it("records the declaration and asks for the reply when the turn has none, without ending the turn (#316)", async () => {
+	it("refuses finish without a reply unless an earlier message in the turn already replied", async () => {
 		for (const options of [undefined, {}, { finishReplied: false }] as const) {
-			const asked = await finishTool.run({ state: "done" }, options);
-			strictEqual(asked.kind, "ok");
-			if (asked.kind === "ok") {
-				strictEqual(asked.terminate, undefined);
-				strictEqual(asked.output, `completion declared: done\n${FINISH_REPLY_REQUEST}\n`);
-				strictEqual(asked.details?.replyPending, true);
-				// The first call is never wasted: its settled result carries the declaration the turn seals.
-				deepStrictEqual(completionOfToolResult(ToolNames.Finish, asked), {
-					state: "done",
-					limitations: [],
-					unverified: [],
-				});
+			const refused = await finishTool.run({ state: "done", reply: "" }, options);
+			strictEqual(refused.kind, "error");
+			if (refused.kind === "error") {
+				deepStrictEqual(refused.details?.refusal, { kind: "missing_reply" });
 			}
 		}
-		const admitted = await finishTool.run({ state: "done" }, { finishReplied: true });
+		const admitted = await finishTool.run({ state: "done", reply: "" }, { finishReplied: true });
 		strictEqual(admitted.kind, "ok");
-		ok(admitted.kind === "ok" && admitted.terminate === true && admitted.details?.replyPending === undefined);
+		ok(admitted.kind === "ok" && admitted.terminate === true);
+		deepStrictEqual(completionOfToolResult(ToolNames.Finish, admitted), {
+			state: "done",
+			limitations: [],
+			unverified: [],
+		});
+		const singleRound = await finishTool.run({ state: "done", reply: "All checks passed." });
+		strictEqual(singleRound.kind, "ok");
+		ok(
+			singleRound.kind === "ok" && singleRound.terminate === true && singleRound.details?.reply === "All checks passed.",
+		);
 	});
 
 	it("assesses a textless declared done over an unvalidated edit as partly_done (fleet design 4.3)", () => {

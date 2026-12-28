@@ -545,12 +545,12 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 	},
 	[ToolNames.Finish]: {
 		objective:
-			"Declare how a turn that called another tool ended (done, partly_done, not_done), as its last call; not for a text-only reply.",
+			"Declare how a turn that called another tool ended (done, partly_done, not_done) with the final answer in reply, as its closing call (may share its response only with tasks); not for a text-only reply.",
 		uiLabel: "Finish",
 		resultSizePolicy: {
 			kind: "exact",
 			maxBytes: 1_024,
-			followUpHint: "Call finish with a valid state as the only tool call.",
+			followUpHint: "Call finish with a valid state and reply, with no sibling other than tasks.",
 		},
 	},
 	[ToolNames.Consult]: {

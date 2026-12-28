@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { replySegment, userTurnStartIndex } from "../../core/answer-segments.js";
+import {
+	closingFinishCall,
+	finishReplyFromContent,
+	replySegment,
+	userTurnStartIndex,
+} from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
@@ -9,7 +14,6 @@ import { onceForTools } from "../../core/once-for-tools.js";
 import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
-import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../../domains/telemetry/call-facts.js";
 import { addCallTotals, type CallTotals, emptyCallTotals } from "../../domains/telemetry/folds.js";
@@ -110,7 +114,12 @@ function joinTextBlocks(content: unknown): string {
 
 export function extractText(message: AgentMessage | undefined): string {
 	if (!isAssistantMessage(message)) return "";
-	return "content" in message ? joinTextBlocks(message.content) : "";
+	if (!("content" in message)) return "";
+	if ((message as { pancodeFinishRefused?: unknown }).pancodeFinishRefused !== true) {
+		const finishReply = finishReplyFromContent(message.content);
+		if (finishReply !== null) return finishReply;
+	}
+	return joinTextBlocks(message.content);
 }
 
 export function extractUserText(message: AgentMessage | undefined): string {
@@ -476,20 +485,6 @@ function ranRealTool(message: AgentMessage): boolean {
 	);
 }
 
-/** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */
-function finishOnlyToolCall(message: AgentMessage): boolean {
-	if (!("content" in message) || !Array.isArray(message.content)) return false;
-	let count = 0;
-	let isFinish = false;
-	for (const block of message.content) {
-		if (block?.type !== "toolCall") continue;
-		count += 1;
-		if (count > 1) return false;
-		isFinish = effectiveToolCall(block.name, block.arguments).toolName === ToolNames.Finish;
-	}
-	return count === 1 && isFinish;
-}
-
 /**
  * The one reading of a settled run's last reply, shared by the TUI, headless run and ACP. Null when the run answered or
  * has a stop reason of its own to report: an error, an abort, an output limit, or a terminating tool call. Reasoning
@@ -584,7 +579,11 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	}
 	const toolsRan = messages.slice(turnStart, lastIndex).filter(ranRealTool).length;
 	// A bare finish-only response wrote no reply, so it classifies as finish_without_reply rather than a silent Done.
-	const bareFinish = text.length === 0 && finishOnlyToolCall(last);
+	const bareFinish =
+		text.length === 0 &&
+		last.role === "assistant" &&
+		Array.isArray(last.content) &&
+		closingFinishCall(last.content) !== null;
 	if (bareFinish) {
 		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
 		return { kind: "no_answer", cause: "finish_without_reply", toolsRan };

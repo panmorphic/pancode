@@ -6,4 +6,4 @@ description: Where content the operator must read goes when Claude runs on the C
 
 # Copilot Route
 
-Prose beside tool calls may be summarized. Send the full reply as text after finish. {artifact} An `artifact` can hold a long draft or findings. {ask_user} Put content you ask about in the `ask_user` question itself.
+Prose beside tool calls may be summarized. {finish} Put the full final reply in finish's reply argument. {artifact} An `artifact` can hold a long draft or findings. {ask_user} Put content you ask about in the `ask_user` question itself.
