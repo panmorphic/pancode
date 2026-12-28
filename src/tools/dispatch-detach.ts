@@ -27,7 +27,6 @@ import {
 	type ExecutionLoopDecisionInput,
 	type ExecutionPlanResult,
 	type ExecutionSchedulerAdapter,
-	type ExecutionStepResult,
 	executePlan,
 } from "../domains/dispatch/execution-scheduler.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
@@ -45,7 +44,7 @@ import {
 	type RegisteredDispatchToolDeps,
 	sessionLedgerId,
 } from "./dispatch-call.js";
-import { isPipelineStepFailure, replayCollectivePrefix, runGateSensitive } from "./dispatch-gate-runs.js";
+import { isPipelineStepFailure, runGateSensitive } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun, type EventSummary } from "./dispatch-output.js";
 import { type DispatchEnvelopeSettings, type DispatchToolDeps, envelopeLimitsFor } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
@@ -65,7 +64,7 @@ export function createBackgroundSwitch(): BackgroundSwitch {
 	return { requested, fire: () => signal() };
 }
 
-type PlanSeatInfo = { collective: LedgerBoardRef | null; taskId?: string; replayed: boolean };
+export type PlanSeatInfo = (LedgerBoardRef & { task: string }) | undefined;
 type StepRuns = ReadonlyMap<string, CompletedRun>;
 
 export interface DispatchPlanLaunchInput {
@@ -82,62 +81,67 @@ export interface DispatchPlanLaunchInput {
 	envelope?: DispatchEnvelopeSettings | undefined;
 	select?: DispatchSelectRule | undefined;
 	onUpdate?: ((result: ToolResult) => void) | undefined;
-	resume?: { ref: LedgerBoardRef; isSettledCheck?: (step: ExecutionPlanStep, runId: string) => boolean } | undefined;
+	resume?: Pick<ExecutionSchedulerAdapter, "replayed" | "resumedFrom"> | undefined;
 	hooks?: {
 		prepareStep?: (
-			s: ExecutionPlanAgentStep,
-			b: DispatchRequest,
-			h: ReadonlyArray<ExecutionHandoff>,
-			c: StepRuns,
+			step: ExecutionPlanAgentStep,
+			request: DispatchRequest,
+			handoffs: ReadonlyArray<ExecutionHandoff>,
+			completed: StepRuns,
 		) => DispatchRequest;
-		stageOutput?: (
-			s: ExecutionPlanAgentStep,
-			r: DispatchRequest,
-			sum: EventSummary,
-		) => PendingGateDecisionHandle | undefined;
-		decideLoop?: (i: ExecutionLoopDecisionInput, c: StepRuns, seat: PlanSeatInfo) => Promise<ExecutionLoopDecision>;
-		onStepSettled?: (
-			s: ExecutionPlanStep,
-			r: ExecutionStepResult,
-			c: StepRuns,
+		stageOutput?: (request: DispatchRequest, summary: EventSummary) => PendingGateDecisionHandle | undefined;
+		decideLoop?: (
+			input: ExecutionLoopDecisionInput,
+			completed: StepRuns,
 			seat: PlanSeatInfo,
-		) => void | Promise<void>;
+		) => Promise<ExecutionLoopDecision>;
+		onStepSettled?: (step: ExecutionPlanStep, run: CompletedRun, seat: PlanSeatInfo) => Promise<void>;
 	};
 }
 
 function receiptHasChanges(receipt: RunResult): boolean {
-	return !!(
-		receipt.checkoutChanges?.changedPaths.length ||
-		receipt.worktree?.changedPaths?.length ||
-		receipt.worktree?.commit
+	return (
+		(receipt.checkoutChanges?.changedPaths.length ?? 0) > 0 ||
+		(receipt.worktree?.changedPaths?.length ?? 0) > 0 ||
+		receipt.worktree?.commit !== undefined
 	);
 }
 
 function awaitCollectiveDecisions(handle: LiveCollectiveHandle, signal: AbortSignal): Promise<void> {
 	const held = heldLedger(handle.ledgerId);
 	const current = held?.collective(handle.collectiveId);
-	if (signal.aborted || !held || !current || current.close || !pendingGraphProposals(current).length)
+	if (
+		signal.aborted ||
+		!held ||
+		!current ||
+		current.close !== undefined ||
+		pendingGraphProposals(current).length === 0
+	) {
 		return Promise.resolve();
-	const baseCount = current.tasks.length;
-	const baseRevs = new Map(current.tasks.map((t) => [t.id, t.rev]));
-	const wake = (v: ReturnType<typeof held.collective>) =>
-		!v ||
-		v.close !== undefined ||
-		!pendingGraphProposals(v).length ||
-		v.tasks.length > baseCount ||
-		v.tasks.some((t) => t.rev > (baseRevs.get(t.id) ?? 0));
+	}
+	const baselineTaskCount = current.tasks.length;
+	const baselineRevs = new Map(current.tasks.map((task) => [task.id, task.rev]));
+	const shouldWake = (view: ReturnType<typeof held.collective>): boolean =>
+		view === undefined ||
+		view.close !== undefined ||
+		pendingGraphProposals(view).length === 0 ||
+		view.tasks.length > baselineTaskCount ||
+		view.tasks.some((task) => task.rev > (baselineRevs.get(task.id) ?? 0));
 	return new Promise<void>((resolve) => {
-		let unsub = () => {};
-		const finish = () => {
-			unsub();
+		let settled = false;
+		let unsubscribe = (): void => {};
+		const finish = (): void => {
+			if (settled) return;
+			settled = true;
+			unsubscribe();
 			signal.removeEventListener("abort", finish);
 			resolve();
 		};
 		signal.addEventListener("abort", finish, { once: true });
-		unsub = held.onAppend(() => {
-			if (wake(held.collective(handle.collectiveId))) finish();
+		unsubscribe = held.onAppend(() => {
+			if (shouldWake(held.collective(handle.collectiveId))) finish();
 		});
-		if (wake(held.collective(handle.collectiveId))) finish();
+		if (shouldWake(held.collective(handle.collectiveId))) finish();
 	});
 }
 
@@ -148,16 +152,16 @@ function checkedLaunch(deps: RegisteredDispatchToolDeps, preparation: DispatchPr
 		const handle = await deps.dispatch.dispatchBatch(requests, preparation);
 		return deps.runEvents.registerBatch(
 			handle,
-			requests.map((r) => r.agentId),
+			requests.map((req) => req.agentId),
 			fallbackProgressBus(deps),
 		);
 	});
 	return async (request: DispatchRequest) => {
-		const i = requests.push(request) - 1;
+		const index = requests.push(request) - 1;
 		const batch = await registered;
-		const runId = batch.assignmentIds[i] as string;
+		const runId = batch.assignmentIds[index] as string;
 		const completion = batch.completion.then(({ receipts, summaries }) => {
-			const receipt = receipts[i] as RunResult;
+			const receipt = receipts[index] as RunResult;
 			const summary = summaries.get(receipt.runId) ?? {
 				count: 0,
 				lastAssistantText: "",
@@ -193,13 +197,11 @@ export function launchDispatchPlan(
 			((request.intent?.writeRoots.length ?? 0) > 0 ||
 				(writers === 1 ? capability !== "read-only" : capability === "workspace-edit" || capability === "artifact-write"));
 		let resolution: DispatchPlanTaskResolution | undefined;
-		if (parallel || !input.resume) {
-			try {
-				resolution = dispatch.preview?.(request);
-			} catch (error) {
-				if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
-				throw error;
-			}
+		try {
+			if (!input.resume?.replayed?.has(id)) resolution = dispatch.preview?.(request);
+		} catch (error) {
+			if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
+			throw error;
 		}
 		if (resolution) resolutions.set(id, resolution);
 		byStep.set(id, request);
@@ -238,10 +240,9 @@ export function launchDispatchPlan(
 		...((mode === "sequential" || mode === "pipeline") && steps.length > 1 ? { edgePolicy: mode } : {}),
 		onFailure: parallel ? "continue" : "stop",
 	});
-	const recovered = input.resume ? replayCollectivePrefix(input.resume.ref, plan, input.resume.isSettledCheck) : null;
 	const live = new Map<string, DetachedBatchRun>();
 	const completed = new Map<string, CompletedRun>();
-	const taskByStep = new Map<string, string>();
+	const seats = new Map<string, PlanSeatInfo>();
 	const launched = new Set<string>();
 	let resolveStartup!: () => void;
 	let rejectStartup!: (error: unknown) => void;
@@ -278,13 +279,9 @@ export function launchDispatchPlan(
 				rejectStartup(canceled.values().next().value ?? new Error("detached collective canceled before any run started"));
 		}
 	};
-	const seatOf = (id: string): PlanSeatInfo => {
-		const taskId = taskByStep.get(id);
-		return { collective, ...(taskId ? { taskId } : {}), replayed: recovered?.replayed.has(id) === true };
-	};
 	const { decideLoop: decideHook, onStepSettled: settledHook, stageOutput: stageHook } = hooks ?? {};
 	const adapter: ExecutionSchedulerAdapter = {
-		...(recovered ? { replayed: recovered.replayed, resumedFrom: recovered.resumedFrom } : {}),
+		...input.resume,
 		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
 		ownerSessionId: sessionId ?? dispatch.owner?.().sessionId ?? null,
 		ledgerId: sessionLedgerId(dispatch, sessionId),
@@ -294,8 +291,11 @@ export function launchDispatchPlan(
 		...(envelope ? { ledgerEnvelope: envelope } : {}),
 		ledgerIsolation: deps.getSandboxIsolation?.() ?? "unenforced",
 		...(beforeCollectiveClose ? { beforeCollectiveClose } : {}),
-		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seatOf(d.step.id)) } : {}),
-		...(settledHook ? { onStepSettled: (s, r) => settledHook(s, r, completed, seatOf(s.id)) } : {}),
+		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
+		onStepSettled(step) {
+			const run = completed.get(step.id);
+			if (run) return settledHook?.(step, run, seats.get(step.id));
+		},
 		initialStepWrites(step) {
 			const roots = byStep.get(step.id)?.intent?.writeRoots;
 			return roots?.length ? roots : undefined;
@@ -349,7 +349,7 @@ export function launchDispatchPlan(
 		},
 		async run(step, handoffs, reservation, place, signal, upstream) {
 			const seatTask = (place.seat ?? place.ledger)?.task;
-			if (seatTask) taskByStep.set(step.id, seatTask);
+			if (hooks && seatTask && collective) seats.set(step.id, { ...collective, task: seatTask });
 			const { reservation: _old, runIdHint, ...rawBase } = byStep.get(step.id) as DispatchRequest;
 			const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed) : rawBase;
 			const request: DispatchRequest = {
@@ -392,7 +392,7 @@ export function launchDispatchPlan(
 					const handle = await dispatch.dispatch(request, undefined, preparation);
 					if (stageHook) {
 						runId = handle.runId;
-						completion = runGateSensitive(deps, handle, request.agentId, (s) => stageHook(step, request, s));
+						completion = runGateSensitive(deps, handle, request.agentId, (summary) => stageHook(request, summary));
 					} else {
 						({ runId, completion } = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps)));
 					}
@@ -499,8 +499,6 @@ export function launchDispatchPlan(
 			done.catch((error) => reportDispatchDiagnostic("backgrounded collective scheduler", error));
 		},
 		runs: () => [...byStep.keys()].flatMap((id) => completed.get(id) ?? []),
-		completed,
-		replayed: recovered?.replayed ?? new Map<string, ExecutionStepResult>(),
 		stepIds: () => [...byStep.keys()],
 	};
 }
@@ -632,20 +630,30 @@ const detachedNextStep = (batchId: string): string =>
 const CHECKS_WITHHELD_DETACHED =
 	"Runs whose [withheld] list names bash or verify have write roots with neither an OS sandbox nor a task worktree binding commands to them, so they cannot run checks: they report edits, and you run the checks after collect. worktree: true, or no write roots, keeps bash and verify.";
 
+/**
+ * Publish this call's conversion control for as long as its topology branch
+ * runs. A refusing control still registers: the operator who pressed the key
+ * needs the topology's reason, and an unregistered call would answer with the
+ * "nothing running" no-op instead.
+ */
 export function registerBackgroundControl(
 	deps: DispatchToolDeps,
 	toolCallId: string | undefined,
 	plan: { label: string; refusal: string | null; fire: () => void },
 ): () => void {
 	const registry = deps.backgroundWork;
-	if (!registry || !toolCallId) return () => {};
+	if (registry === undefined || toolCallId === undefined || toolCallId.length === 0) return () => {};
 	let release = (): void => {};
 	release = registry.register({
 		toolCallId,
 		level: "dispatch",
 		label: plan.label,
-		convert() {
-			if (plan.refusal !== null) return { ok: false, message: `${plan.label} cannot be backgrounded: ${plan.refusal}` };
+		convert: () => {
+			if (plan.refusal !== null) {
+				return { ok: false, message: `${plan.label} cannot be backgrounded: ${plan.refusal}` };
+			}
+			// Drop the control before firing so a second keypress reaches the next
+			// attached dispatch instead of re-firing a converted one.
 			release();
 			plan.fire();
 			return { ok: true, message: `${plan.label} is moving to the background as a detached batch` };

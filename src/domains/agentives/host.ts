@@ -464,16 +464,13 @@ export function skipTasks(
 
 function closeOutcome(view: CollectiveView, canceled: boolean): BodyOf<"collective.close">["outcome"] {
 	if (canceled) return "canceled";
-	if (view.verdicts.length > 0) {
-		const last = view.verdicts.at(-1)?.outcome;
-		return last === "passed" || last === "winner" ? "succeeded" : "failed";
-	}
+	if (view.policy.origin.startsWith("review:"))
+		return view.verdicts.at(-1)?.outcome === "passed" ? "succeeded" : "failed";
 	const ends = view.attempts.flatMap((attempt) => (attempt.end === undefined ? [] : [attempt.end.outcome]));
-	const required = view.tasks.filter((task) => task.skipped !== "unneeded");
-	const won = required.filter((task) =>
+	const won = view.tasks.filter((task) =>
 		view.attempts.some((attempt) => attempt.task === task.id && attempt.end?.outcome === "succeeded"),
 	).length;
-	if (won === required.length && ends.length > 0) return "succeeded";
+	if (won === view.tasks.length && ends.length > 0) return "succeeded";
 	return won === 0 ? "failed" : "partial";
 }
 

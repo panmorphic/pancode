@@ -57,8 +57,6 @@ export interface ExecutionStepResult extends ExecutionHandoff {
 	boundaryViolated?: boolean;
 	/** A failed check that no repair edit can change, such as a changed test whose runner needs provisioning. */
 	unrepairable?: true;
-	/** Set when the scheduler itself canceled this step in flight. */
-	canceled?: true;
 	failureReason?: string;
 	/** A code step's command record: the run journal holding its `code_step.settled` and that record's report digest. */
 	commandRecord?: { journal: string; digest: string };
@@ -868,12 +866,7 @@ export async function executePlan(
 			const result = await handle.result;
 			if (!owned.canceled) return result;
 			canceledSteps.add(step.id);
-			return {
-				...result,
-				succeeded: false,
-				canceled: true as const,
-				failureReason: result.failureReason ?? "execution plan cancelled this step",
-			};
+			return { ...result, succeeded: false, failureReason: result.failureReason ?? "execution plan cancelled this step" };
 		} finally {
 			if (!synthetic) {
 				await adapter.drainMember?.(id);
@@ -934,14 +927,10 @@ export async function executePlan(
 		if (result.boundaryViolated) stopOnFailure(step, result);
 		await adapter.onStepSettled?.(step, result);
 		if (step.loop?.role === "repair") repairsRun.set(step.loop.loopId, (repairsRun.get(step.loop.loopId) ?? 0) + 1);
-		if (!canceledSteps.has(step.id)) await settleCheck(run, step, result);
+		// A canceled review still owns staged output that must be bound to its receipt.
+		if (!canceledSteps.has(step.id) || run.plan.topology === "review") await settleCheck(run, step, result);
 		else if (step.loop?.role === "check") attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
-		if (ledger !== undefined) {
-			const id = ledger.ledger;
-			await heldLedger(id)
-				?.flush()
-				.catch((e) => reportDispatchDiagnostic(`flush plan ledger ${id} after step ${step.id}`, e));
-		}
+		if (ledger && run.plan.topology === "review") await heldLedger(ledger.ledger)?.flush();
 		const loop = step.loop?.role === "check" ? loopOf(run, step) : null;
 		if (
 			loop &&

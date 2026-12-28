@@ -192,6 +192,11 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			}
 			const onRunning = change.onRunning ?? "refuse";
 			const started = ctx.running.has(stepId) || taskView.state === "running" || taskView.state === "assigned";
+			if (livePlan.topology === "review" && existingStep.loop?.role === "check") {
+				if (change.writes?.length) return { ok: false, reason: "a reviewer must remain read-only" };
+				if (started && onRunning === "restart")
+					return { ok: false, reason: "a running reviewer may already have staged its verdict; steer or cancel it" };
+			}
 			const currentWrites = existingStep.writes !== undefined ? existingStep.writes : taskView.def.writes;
 			const nextWrites = change.writes === undefined ? [...taskView.def.writes] : [...change.writes];
 			if (started && change.writes !== undefined && writesWiden(currentWrites, change.writes)) {
@@ -239,6 +244,13 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			resolvedRewire.push({ stepId, taskId, baseRev: change.baseRev, resolvedDeps });
 		}
 
+		if (livePlan.topology === "review") {
+			for (const { stepId, resolvedDeps } of [...resolvedRevise, ...resolvedRewire]) {
+				const step = liveSteps.get(stepId);
+				if (step?.loop && (resolvedDeps.length !== 1 || resolvedDeps[0] !== step.dependencies[0]))
+					return { ok: false, reason: `cannot disconnect ${stepId} from its review evidence` };
+			}
+		}
 		if (!approvalSufficient(edit, liveSteps, resolvedRevise, resolvedRewire)) {
 			return {
 				ok: false,
