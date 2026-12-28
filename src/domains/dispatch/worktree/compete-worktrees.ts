@@ -52,9 +52,11 @@ import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
 import { errorText } from "../../../core/type-guards.js";
 import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../../tools/dispatch-admission/settings.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../contract.js";
-import type { RunGateWorktreeProvenance, RunKind } from "../types.js";
+import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../merge-gate.js";
+import type { RunGateWorktreeProvenance, RunKind, RunResult } from "../types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../workspace-checkpoint.js";
 import { removeWorktreeFolder } from "./task-worktree-claims.js";
+import { leftUncommittedReport } from "./worktree-branch-diff.js";
 import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";
 import { git, isCanonicalWorktreePathInside } from "./worktree-git.js";
@@ -381,7 +383,7 @@ function competeBranchMatches(branch: string, group: string, index: number, memb
 }
 
 /** Claim the group before creating a branch or candidate worktree. */
-export function claimCompeteGroup(root: string, group: string, baseline?: string): CompeteGroupOwnership {
+function claimCompeteGroup(root: string, group: string, baseline?: string): CompeteGroupOwnership {
 	const canonical = canonicalRoot(root);
 	const directory = groupDirectory(canonical, group);
 	const parent = competeParent(canonical);
@@ -426,7 +428,7 @@ export function claimCompeteGroup(root: string, group: string, baseline?: string
 }
 
 /** Take over an interrupted dead owner's active group after terminating its leased workers, or return a preserved one. */
-export async function reclaimCompeteGroup(root: string, group: string): Promise<CompeteGroupOwnership | null> {
+async function reclaimCompeteGroup(root: string, group: string): Promise<CompeteGroupOwnership | null> {
 	validateGroup(group);
 	const manifest = readManifest(root, group);
 	if (manifest === null) return null;
@@ -577,6 +579,79 @@ export function createCandidateWorktree(
 	return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
 }
 
+/** Claim or reclaim a compete group and provision every candidate worktree (reusing replayed steps on resume). */
+export async function openCompeteWorktrees(input: {
+	root: string;
+	group: string;
+	candidates: number;
+	teamSize: number;
+	baseline: string;
+	reclaim?: boolean;
+	skipCreate?: boolean;
+	replayed?: ReadonlySet<string>;
+	without?: { candidate: number; removeFrom?: (path: string) => void };
+}) {
+	let ownership = input.reclaim
+		? await reclaimCompeteGroup(input.root, input.group)
+		: claimCompeteGroup(input.root, input.group, input.baseline);
+	if (!ownership && !input.skipCreate) ownership = claimCompeteGroup(input.root, input.group, input.baseline);
+	const root = ownership?.root ?? resolve(input.root);
+	const baseline = input.baseline || ownership?.baseline || git(root, ["rev-parse", "--verify", "HEAD^{commit}"]);
+	const worktrees: CandidateWorktree[] = [];
+	const byStep = new Map<string, CandidateWorktree>();
+	if (!input.skipCreate && ownership) {
+		const members: ReadonlyArray<number | undefined> =
+			input.teamSize > 1 ? Array.from({ length: input.teamSize }, (_, i) => i + 1) : [undefined];
+		try {
+			let pos = 0;
+			for (let idx = 1; idx <= input.candidates; idx += 1) {
+				for (const m of members) {
+					const id = `candidate-${++pos}`;
+					const reused = input.replayed?.has(id) === true;
+					const opts = reused ? { reuse: true } : input.reclaim ? { reset: true } : undefined;
+					const w = createCandidateWorktree(ownership, idx, baseline, m, opts);
+					worktrees.push(w);
+					byStep.set(id, w);
+					if (!reused && input.without?.candidate === idx) input.without.removeFrom?.(w.path);
+				}
+			}
+		} catch (err) {
+			await cleanupCompeteGroup(ownership).catch(() => {});
+			throw err;
+		}
+	}
+	return { ownership, root, baseline, worktrees, byStep };
+}
+
+/** Commit one settled candidate worktree using host write attribution and write-root boundaries. */
+export async function commitCompeteCandidate(input: {
+	worktree: CandidateWorktree;
+	group: string;
+	task: string;
+	failed: boolean;
+	output?: RunResult["output"];
+	attribution: { recorded: Iterable<string>; downgrades?: ReadonlyArray<{ reason: string }> } | null;
+	writeRoots?: ReadonlyArray<string>;
+	agentId?: string;
+}) {
+	const { worktree, group, task, failed, output, attribution, writeRoots, agentId } = input;
+	const tag = competeCandidateTag(worktree.index, worktree.member);
+	const recorded =
+		!attribution || (attribution.downgrades ?? []).some((e) => e.reason === "incomplete_tool_telemetry")
+			? null
+			: attribution.recorded;
+	const msg =
+		taskWorktreeCommitMessage({ task, partial: failed, ...extractStructuredCommitAuthorship(output) }) ??
+		`pancode compete ${group} candidate ${tag}`;
+	const roots = writeRoots?.length ? writeRoots.map((p) => resolve(worktree.path, p)) : undefined;
+	const done = await commitCandidateWork(worktree, msg, recorded, roots, agentId);
+	return {
+		commit: done.accounted.commit,
+		outsideRoots: done.outsideRoots,
+		leftUncommitted: leftUncommittedReport(done.leftUncommitted),
+	};
+}
+
 /**
  * Seal a candidate's work as one commit on its branch. `authoredPaths` is the
  * candidate run's host-observed write record, so its byproducts stay out of
@@ -584,7 +659,7 @@ export function createCandidateWorktree(
  * `committed` is false when the builder changed nothing (an empty candidate is
  * a legitimate ranking fact), and `leftUncommitted` names the files kept out.
  */
-export async function commitCandidateWork(
+async function commitCandidateWork(
 	worktree: CandidateWorktree,
 	message: string,
 	authoredPaths: Iterable<string> | null,

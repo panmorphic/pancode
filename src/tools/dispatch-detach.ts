@@ -82,9 +82,6 @@ export interface DispatchPlanLaunchInput extends Omit<DispatchPlanOptions, "mode
 	requests: ReadonlyArray<DispatchRequest>;
 	mode: "parallel" | "sequential" | "pipeline" | "review" | "compete";
 	sessionId: string | null | undefined;
-	ledgerId?: string | undefined;
-	ledgerSettle?: ExecutionSchedulerAdapter["ledgerSettle"];
-	ledgerRoot?: string | undefined;
 	baseCommit?: string | undefined;
 	origin?: string | undefined;
 	loops?: ReadonlyArray<ExecutionPlanLoop> | undefined;
@@ -93,15 +90,21 @@ export interface DispatchPlanLaunchInput extends Omit<DispatchPlanOptions, "mode
 	signal?: AbortSignal | undefined;
 	onUpdate?: ((result: ToolResult) => void) | undefined;
 	resume?: Pick<ExecutionSchedulerAdapter, "replayed" | "resumedFrom"> | ResumableDispatchPlan | undefined;
+	adapter?: Partial<
+		Pick<
+			ExecutionSchedulerAdapter,
+			| "ledgerId"
+			| "ledgerSettle"
+			| "ledgerRoot"
+			| "stepSeat"
+			| "shouldRunStep"
+			| "onCollectiveOpened"
+			| "onLedgerUnavailable"
+			| "beforeCollectiveClose"
+		>
+	>;
 	hooks?: {
-		stepSeat?: ExecutionSchedulerAdapter["stepSeat"];
-		shouldRunStep?: ExecutionSchedulerAdapter["shouldRunStep"];
-		onCollectiveOpened?: ExecutionSchedulerAdapter["onCollectiveOpened"];
-		onLedgerUnavailable?: (reason: string) => void;
-		onAdmitted?: (
-			step: ExecutionPlanAgentStep,
-			admission: Parameters<DispatchAdmissionObserver["onAdmitted"]>[0],
-		) => void;
+		onAdmitted?: (step: ExecutionPlanAgentStep, adm: Parameters<DispatchAdmissionObserver["onAdmitted"]>[0]) => void;
 		onAdmissionError?: (step: ExecutionPlanAgentStep, error: unknown) => boolean;
 		onRunSettled?: (step: ExecutionPlanAgentStep, runId: string) => void;
 		prepareOptions?: (step: ExecutionPlanAgentStep, request: DispatchRequest) => DispatchPreparationOptions | undefined;
@@ -119,7 +122,6 @@ export interface DispatchPlanLaunchInput extends Omit<DispatchPlanOptions, "mode
 			seat: PlanSeatInfo,
 		) => Promise<ExecutionLoopDecision>;
 		onStepSettled?: (step: ExecutionPlanStep, run: CompletedRun, seat: PlanSeatInfo) => Promise<void>;
-		beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"];
 	};
 }
 
@@ -350,23 +352,20 @@ export function launchDispatchPlan(
 		}
 	};
 	const { decideLoop: decideHook, onStepSettled: settledHook, stageOutput: stageHook } = hooks ?? {};
-	const closeHook = beforeCollectiveClose ?? hooks?.beforeCollectiveClose;
+	const extra = input.adapter;
 	const adapter: ExecutionSchedulerAdapter = {
+		...extra,
 		...(prior ? { replayed: prior.replayed } : input.resume),
 		...(fleet ? { fleetRoot: fleet.root } : {}),
 		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
 		ownerSessionId,
-		ledgerId: input.ledgerId ?? sessionLedgerId(dispatch, sessionId),
+		ledgerId: extra?.ledgerId ?? sessionLedgerId(dispatch, sessionId),
 		ledgerOrigin: origin,
 		forcePeerBoard: batch,
-		...(input.ledgerSettle ? { ledgerSettle: input.ledgerSettle } : {}),
-		...(input.ledgerRoot ? { ledgerRoot: input.ledgerRoot } : {}),
-		...(hooks?.stepSeat ? { stepSeat: hooks.stepSeat } : {}),
-		...(hooks?.shouldRunStep ? { shouldRunStep: hooks.shouldRunStep } : {}),
 		sharedVerification,
 		...(envelope ? { ledgerEnvelope: envelope } : {}),
 		ledgerIsolation: deps.getSandboxIsolation?.() ?? "unenforced",
-		...(closeHook ? { beforeCollectiveClose: closeHook } : {}),
+		...(beforeCollectiveClose ? { beforeCollectiveClose } : {}),
 		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
 		async onStepSettled(step, result) {
 			const run = completed.get(step.id);
@@ -380,7 +379,7 @@ export function launchDispatchPlan(
 		onCollectiveOpened(handle) {
 			collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
 			fleet?.save(collective);
-			hooks?.onCollectiveOpened?.(handle);
+			extra?.onCollectiveOpened?.(handle);
 			nextRun.fire();
 			nextRun = createBackgroundSwitch();
 		},
@@ -388,7 +387,7 @@ export function launchDispatchPlan(
 			if (envelope) throw new Error(reason);
 			unavailable = reason;
 			input.onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
-			hooks?.onLedgerUnavailable?.(reason);
+			extra?.onLedgerUnavailable?.(reason);
 		},
 		awaitPendingDecisions: (handle) => (background ? awaitCollectiveDecisions(handle, guard.signal) : Promise.resolve()),
 		onEditAddStep(step, request) {
@@ -882,14 +881,8 @@ export async function resumeDispatchPlan(dispatch: DispatchContract, item: Resum
 		throw new Error("Restore the original session cost ceiling to resume.");
 	const deps = { dispatch, runEvents: createDispatchRunEventRegistry(), getAgentSpecs: () => [], bus: opts.bus };
 	if (saved.mode === "compete") {
-		const { resumeCompetePlan } = await import("./dispatch-compete.js");
-		return resumeCompetePlan(deps, item, {
-			timeoutMs,
-			envelope,
-			turnConstraints,
-			signal: opts.signal,
-			onStarted: opts.onStarted,
-		});
+		const mod = await import("./dispatch-compete.js");
+		return mod.resumeCompetePlan(deps, item, { timeoutMs, envelope, turnConstraints, ...opts });
 	}
 	const input = { ...saved, deps, requests, timeoutMs, envelope, turnConstraints, resume: item, signal: opts.signal };
 	const result = await runDetached(input, opts.onStarted);

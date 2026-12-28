@@ -12,16 +12,17 @@ import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileAsync, gitSpawn } from "../../core/internal-git-run.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
-import { LEDGER_ENTRY_MAX_BYTES } from "../../lib/worker-wire/agentives.js";
+import { LEDGER_ENTRY_MAX_BYTES, LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
+import { renderCollectiveBoard } from "./contests.js";
 import { createSubmissionDiffDigester, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
-import { grantOpen } from "./fold.js";
+import { foldLedger, grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
 import { AgentLedgerError } from "./store.js";
 import type { WorkerLedgerPage } from "./view.js";
 import { workerPage } from "./view.js";
-import { heldLedger, hostLedger, readCollective, releaseHostLedger } from "./writer-registry.js";
+import { heldLedger, hostLedger, readCollective, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
 
 const GRAPH_EDIT_MAX_TASKS = 64;
 /** Headroom for the outer LedgerEntry + `graph.revise` envelope around `add` items. */
@@ -451,6 +452,112 @@ export function recordDecision(
 	const ledger = heldLedger(ref.ledger);
 	if (ledger?.state !== "open" || ledger.collective(ref.collective)?.close !== undefined) return null;
 	return ledger.record({ collective: ref.collective, refs: [verdictId], body: { kind: "decision", act } }).id;
+}
+
+const HEX_64_DIGEST = /^[0-9a-f]{64}$/;
+const digest64 = (v: string | undefined, fb: string) => {
+	const s = v?.startsWith("sha256:") ? v.slice(7) : v;
+	return s && HEX_64_DIGEST.test(s) ? s : sha256Hex(fb);
+};
+
+/** Open per-slot peer collectives under one `competitors` root when `teamSize > 1`. */
+export async function openSlotTeamCollectives(input: {
+	ledger: string;
+	origin: string;
+	root: string;
+	candidates: number;
+	teamSize: number;
+	title: string;
+	writes?: ReadonlyArray<string>;
+	plan?: string;
+	isolation: "enforced" | "unenforced";
+	envelope?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
+}): Promise<Map<number, PeerCollective>> {
+	const teams = new Map<number, PeerCollective>();
+	if (input.teamSize <= 1) return teams;
+	const n = Math.max(1, input.candidates);
+	const lim = input.envelope;
+	const env = lim && {
+		...(lim.deadlineAt !== undefined ? { deadlineAt: lim.deadlineAt } : {}),
+		...(lim.tokens !== undefined ? { tokens: Math.floor(lim.tokens / n) } : {}),
+		...(lim.runs !== undefined ? { runs: Math.floor(lim.runs / n) } : {}),
+	};
+	for (let slot = 1; slot <= input.candidates; slot += 1) {
+		const tasks = Array.from({ length: input.teamSize }, (_, m) => ({
+			title: `${input.title} (slot ${slot} member ${m + 1})`,
+			brief: input.title,
+			...(input.writes ? { writes: input.writes } : {}),
+		}));
+		teams.set(
+			slot,
+			await openPeerCollective({
+				ledger: input.ledger,
+				origin: `${input.origin}:slot-${slot}`,
+				root: input.root,
+				...(input.plan ? { plan: input.plan } : {}),
+				isolation: input.isolation,
+				...(env ? { envelope: env } : {}),
+				tasks,
+			}),
+		);
+	}
+	return teams;
+}
+
+/** Render a competitors collective along with any per-slot team collectives linked by its root. */
+export function renderCompetitorsBoard(
+	ref: { ledger: string; collective: string } | null,
+	isolation: "enforced" | "unenforced",
+): string | null {
+	const view = ref ? readCollective(ref.ledger, ref.collective) : undefined;
+	if (!view || !ref) return null;
+	const r = view.policy.root;
+	const teams = r
+		? foldLedger(readLedgerSource(ref.ledger).entries).collectives.filter(
+				(c) => c.id !== view.id && c.policy.form === "peers" && c.policy.root === r,
+			)
+		: [];
+	return renderCollectiveBoard(view, isolation, teams);
+}
+
+/** Record a compete verdict on an open collective, normalizing digest and bounded score fields. */
+export function recordCompeteVerdict(
+	ref: { ledger: string; collective: string } | null,
+	input: {
+		outcome: "winner" | "no-winner" | "exhausted";
+		decisionId: string;
+		packet: string;
+		winner?: { index: number; member?: number };
+		scores?: ReadonlyArray<{
+			slot: number;
+			member?: number;
+			check: string;
+			metric: string;
+			value: number;
+			receipt: string;
+		}>;
+	},
+): string | null {
+	if (!ref) return null;
+	const scores = input.scores?.length
+		? input.scores.slice(0, LEDGER_VERDICT_MAX_SCORES).map((e) => ({
+				member: `m${e.slot}`,
+				...(e.member !== undefined ? { teamMember: e.member } : {}),
+				check: oneLine(e.check, 256),
+				metric: oneLine(e.metric, 200),
+				value: e.value,
+				receipt: digest64(e.receipt, `${e.slot}:${e.member ?? 0}:${e.check}:${e.metric}:${e.value}`),
+			}))
+		: undefined;
+	return recordVerdict(ref, {
+		outcome: input.outcome,
+		cycle: 1,
+		decision: oneLine(input.decisionId, 200),
+		packet: digest64(input.packet, input.decisionId),
+		...(input.outcome === "winner" && input.winner ? { winner: `m${input.winner.index}` } : {}),
+		...(input.outcome === "winner" && input.winner?.member !== undefined ? { winnerMember: input.winner.member } : {}),
+		...(scores ? { scores } : {}),
+	});
 }
 
 /** Record an already-settled candidate attempt when the worker ran without a direct seat on this collective. */
