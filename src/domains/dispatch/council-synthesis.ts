@@ -230,18 +230,17 @@ function councilJsonField(text: string, key: "verdict" | "text"): string | undef
 	return v || undefined;
 }
 
-export function buildCouncilSeatBriefing(input: {
-	judge: boolean;
-	synthesis: "none" | "judge" | "vote";
-	originalBriefing: string | undefined;
-	hasPeers: boolean;
+export function buildCouncilSeatBriefing(
+	judge: boolean,
+	synthesis: "none" | "judge" | "vote",
+	originalBriefing: string | undefined,
+	hasPeers: boolean,
 	peers: ReadonlyArray<{
 		label: string;
 		ev: { text: string; failed: boolean; outcome: string; detail: string | null | undefined; path: string | null } | null;
 		down: string | undefined;
-	}>;
-}): BuiltBriefing {
-	const { judge, synthesis, originalBriefing, hasPeers, peers } = input;
+	}>,
+): BuiltBriefing {
 	const parts: BriefingPart[] = judge
 		? []
 		: [{ kind: "framing", lead: synthesis === "vote" ? COUNCIL_FRAMING : `${COUNCIL_FRAMING} ${COUNCIL_PROSE}` }];
@@ -278,37 +277,35 @@ export function councilOriginPrefix(base: DispatchRequest, c: Record<string, unk
 	const tasks = Array.isArray(c.resolvedTasks)
 		? c.resolvedTasks.map((t: Record<string, unknown>) => [t.role, t.position, t.agent, t.host, t.connection, t.model])
 		: undefined;
-	return `council:${sha256Hex(
-		JSON.stringify([
-			base.cwd ?? process.cwd(),
-			base.agentId,
-			base.task,
-			base.intent,
-			base.briefing,
-			base.contextSeed?.provenance.contentHash,
-			base.decisionRefs,
-			c.rounds,
-			c.synthesis,
-			c.members,
-			c.judge,
-			c.memberDeadlineMs,
-			tasks,
-		]),
-	)}:`;
+	const parts = [
+		base.cwd ?? process.cwd(),
+		base.agentId,
+		base.task,
+		base.intent,
+		base.briefing,
+		base.contextSeed?.provenance.contentHash,
+		base.decisionRefs,
+		c.rounds,
+		c.synthesis,
+		c.members,
+		c.judge,
+		c.memberDeadlineMs,
+		tasks,
+	];
+	return `council:${sha256Hex(JSON.stringify(parts))}:`;
 }
 
-export function buildCouncilReport(input: {
-	labels: ReadonlyArray<string>;
-	rounds: number;
-	kind: "none" | "judge" | "vote";
-	notRunId: string;
-	verdictKey: (raw: string) => string;
-	down: ReadonlyMap<string, string>;
-	timedOut: ReadonlySet<string>;
-	evidenceAt: (r: number, i: number) => { runId: string; text: string; failReason: string | null } | null;
-	judge: { runId: string; text: string } | null;
-}): CouncilReport {
-	const { labels, rounds, kind, notRunId, verdictKey, down, timedOut, evidenceAt, judge } = input;
+export function buildCouncilReport(
+	labels: ReadonlyArray<string>,
+	rounds: number,
+	kind: "none" | "judge" | "vote",
+	notRunId: string,
+	verdictKey: (raw: string) => string,
+	down: ReadonlyMap<string, string>,
+	timedOut: ReadonlySet<string>,
+	evidenceAt: (r: number, i: number) => { runId: string; text: string; failReason: string | null } | null,
+	judge: { runId: string; text: string } | null,
+): CouncilReport {
 	const members: CouncilReport["members"] = [];
 	for (let r = 1; r <= rounds; r += 1) {
 		for (const [i, label] of labels.entries()) {
@@ -347,8 +344,12 @@ export function buildCouncilReport(input: {
 		};
 	} else if (kind === "judge" && judge) {
 		const raw = councilJsonField(judge.text, "verdict");
-		const text = councilJsonField(judge.text, "text") ?? judge.text;
-		synthesis = { kind: "judge", text, ...(raw ? { verdict: verdictKey(raw) } : {}), judgeRunId: judge.runId };
+		synthesis = {
+			kind: "judge",
+			text: councilJsonField(judge.text, "text") ?? judge.text,
+			...(raw ? { verdict: verdictKey(raw) } : {}),
+			judgeRunId: judge.runId,
+		};
 	}
 	return { members, synthesis, ...(timedOut.size ? { partial: { timedOut: [...timedOut].sort() } } : {}) };
 }

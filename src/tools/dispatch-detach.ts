@@ -328,7 +328,7 @@ export function launchDispatchPlan(
 		...(closeHook ? { beforeCollectiveClose: closeHook } : {}),
 		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
 		async onStepSettled(step, result) {
-			if (fleet) await fleet.settle(step.id, result);
+			if (fleet && result.terminalRunId) await fleet.settle(step.id, result);
 			await settledHook?.(step, completed.get(step.id), seats.get(step.id));
 		},
 		initialStepWrites(step) {
