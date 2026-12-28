@@ -17,7 +17,7 @@ import {
 	runRecordWord,
 } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { collectiveGrants, pendingGrants } from "../domains/agentives/index.js";
+import { collectiveGrants, heldLedger, pendingGrants } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
@@ -106,6 +106,7 @@ export interface MonitorToolDeps {
 function observeDispatchChanges(
 	dispatch: DispatchContract,
 	operatorMail?: OperatorMailChannel,
+	batchId?: string,
 ): {
 	revision(): number;
 	mailPending(): boolean;
@@ -127,6 +128,10 @@ function observeDispatchChanges(
 	try {
 		if (dispatch.subscribeChanges) unsubscribes.push(dispatch.subscribeChanges(changed));
 		if (dispatch.grants) unsubscribes.push(dispatch.grants.onPending(changed));
+		// A skipped tail has no run event. Serialized batches also use ledger/collective ids, but have no peer board.
+		const ledgerId = batchId && dispatch.collectives?.get(batchId)?.ledgerId;
+		const ledger = ledgerId && heldLedger(ledgerId);
+		if (ledger) unsubscribes.push(ledger.onAppend(changed));
 		if (operatorMail) {
 			unsubscribes.push(operatorMail.subscribe(onMail));
 			if (operatorMail.hasPendingSteer()) mailWoken = true;
@@ -773,7 +778,7 @@ async function runCollect(
 	operatorMail?: OperatorMailChannel,
 	waitSliceMs?: number,
 ): Promise<ToolResult> {
-	const changes = observeDispatchChanges(deps.dispatch, operatorMail);
+	const changes = observeDispatchChanges(deps.dispatch, operatorMail, batchId);
 	try {
 		const startedAt = performance.now();
 		const collectOnce = () => collectRuns(deps, batchId, runIds, ownership);

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 import {
 	closeCollective,
 	heldLedger,
 	type LedgerSeatRef,
 	openCollective,
-	openPeerCollective,
 	pendingGraphProposals,
 	skipTasks,
 } from "../agentives/index.js";
@@ -21,6 +21,7 @@ import {
 	type ExecutionPlanCodeStep,
 	type ExecutionPlanLoop,
 	type ExecutionPlanStep,
+	endpointWaveLimit,
 	executionPlanAncestors,
 } from "./execution-plan.js";
 import type { LiveCollectiveHandle, LiveCollectiveRegistry } from "./live-collectives.js";
@@ -63,6 +64,9 @@ export interface ExecutionStepResult extends ExecutionHandoff {
 	delegationPlanHash?: string;
 	/** Coordinator-validated tasks that the scheduler may splice after this step settles. */
 	delegationPlan?: DelegationPlan;
+	/** A failed pipeline stage's changed, committed (or in-checkout) work that a reviewer can still inspect. */
+	partialWork?: string;
+	chainBase?: Pick<DispatchRequest, "taskWorktreeBase" | "taskWorktreeLandBase">;
 }
 
 /**
@@ -143,6 +147,14 @@ export interface ExecutionSchedulerAdapter {
 	replayed?: ReadonlyMap<string, ExecutionStepResult>;
 	/** The ledger the plan's collective sits on (spec D1): its session's, or the fleet root's when it has none. */
 	ledgerId?: string;
+	/** Human-readable origin written to `collective.open`; defaults to `plan <hash>`. */
+	ledgerOrigin?: string;
+	/** Optional collective envelope limits recorded on `collective.open`. */
+	ledgerEnvelope?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
+	/** Sandbox isolation recorded on `collective.open`. */
+	ledgerIsolation?: "enforced" | "unenforced";
+	/** Force a `peers` collective (with board) even for a single-step parallel batch carrying envelope/select. */
+	forcePeerBoard?: boolean;
 	/** The fleet root the plan runs, and the root it resumes, which its collective names so either id finds it. */
 	fleetRoot?: { id: string; resumedFrom: string | null };
 	preflight(step: ExecutionPlanAgentStep): ExecutionPlanAdmission;
@@ -159,6 +171,7 @@ export interface ExecutionSchedulerAdapter {
 		place: PlanSeat,
 		/** Aborted when the plan stops, including while nested work is launching. */
 		signal?: AbortSignal,
+		upstream?: ExecutionStepResult,
 	): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }>;
 	/**
 	 * Execute a deterministic step. It takes no reservation because it holds no
@@ -182,6 +195,9 @@ export interface ExecutionSchedulerAdapter {
 	decideLoop?(input: ExecutionLoopDecisionInput): Promise<ExecutionLoopDecision>;
 	/** The writing steps about to start side by side, before any of them does. */
 	beforeWriters?(stepIds: ReadonlyArray<string>): void;
+	beforeLaunch?(steps: ReadonlyArray<ExecutionPlanStep>): void;
+	/** Shared checkout checks settle together; a new writer cannot enter that checkout mid-check. */
+	sharedVerification?: boolean;
 	/**
 	 * Record the workspace as it stands before a window's steps run. Required
 	 * only for plans whose steps declare a boundary; a plan that declares one
@@ -215,8 +231,12 @@ export interface ExecutionSchedulerAdapter {
 	ownerSessionId?: string | null;
 	/** Optional initial ledger `writes` roots for steps without scheduler-enforced boundary verification. */
 	initialStepWrites?(step: ExecutionPlanStep): ReadonlyArray<string> | undefined;
-	/** Called once the collective and its live edit handle are open, before the first wave launches. */
+	/** Called once the collective and its live edit handle are open, before the first step launches. */
 	onCollectiveOpened?(handle: LiveCollectiveHandle): void;
+	/** Called before the first step launches when opening the plan ledger failed and the plan cannot be resumed. */
+	onLedgerUnavailable?(reason: string): void;
+	/** Runs right before `closeCollective` so adapters can record final submissions and compute envelope spend. */
+	beforeCollectiveClose?(ref: { ledger: string; collective: string }): Promise<BodyOf<"collective.close">["envelope"]>;
 	/** Register a dynamically added step's dispatch request before preflight/reserve. */
 	onEditAddStep?(step: ExecutionPlanAgentStep, request?: DispatchRequest): void;
 	/** Roll back a dynamically added step if preflight/reserve/ledger commit fails. */
@@ -248,12 +268,82 @@ export interface ExecutionPlanResult {
 	needsDecision: ReadonlyArray<string>;
 	/** Every enforced window, in scheduling order, violated or not. */
 	writeBoundaries: ReadonlyArray<ExecutionWriteBoundaryOutcome>;
+	ledgerUnavailable?: string;
+	haltedAt?: string;
+}
+
+function acceptsPartial(step: ExecutionPlanStep): boolean {
+	return (
+		step.kind === "agent" &&
+		(step.executionRole === "checker" || step.executionRole === "reviewer" || step.acceptsPartial === true)
+	);
+}
+
+function stepBlocksDependent(run: SchedulerRun, depId: string, step: ExecutionPlanStep): boolean {
+	const result = run.results.get(depId);
+	if (
+		run.plan.edgePolicy === "pipeline" &&
+		result?.partialWork !== undefined &&
+		result.integrityValid &&
+		!result.boundaryViolated &&
+		acceptsPartial(step)
+	)
+		return false;
+	return dependencyBlocks(run, depId, step);
 }
 
 /** A token writer either declares a non-empty agent boundary or may mutate workspace state. */
 function isExecutionPlanWriter(step: ExecutionPlanStep): boolean {
-	if (step.kind === "agent" && (step.writes?.length ?? 0) > 0) return true;
-	return isWorkspaceMutator(step);
+	return (step.writes?.length ?? 0) > 0 || isWorkspaceMutator(step);
+}
+
+/** The compiled waves are a record, not a queue. Only a shared checkout snapshot needs a closed window. */
+function availableSteps(
+	run: SchedulerRun,
+	ready: ExecutionPlanStep[],
+	active: ReadonlyMap<string, ExecutionPlanStep>,
+): ExecutionPlanStep[] {
+	const selected: ExecutionPlanStep[] = [];
+	const occupied = [...active.values()];
+	const activeWriter = occupied.some(isExecutionPlanWriter);
+	const boundedActive = occupied.some((step) => step.writes !== undefined);
+	if (active.size && (run.adapter.sharedVerification || (boundedActive && activeWriter))) return [];
+	const measuresTree = (step: ExecutionPlanStep) =>
+		step.kind === "code" && (step.verification || step.commitFrom !== undefined);
+	const hasVerification = run.plan.steps.some((step) => step.kind === "code" && step.verification);
+	for (const step of ready) {
+		const bounded = step.writes !== undefined;
+		if (active.size && (bounded !== boundedActive || (bounded && isExecutionPlanWriter(step)))) continue;
+		if (selected.length && bounded !== (selected[0]?.writes !== undefined)) continue;
+		// A fleet task worktree keeps a single recovery snapshot until all its writers settle.
+		if (activeWriter && run.plan.isolation === "worktree" && isExecutionPlanWriter(step)) continue;
+		if (isExecutionPlanWriter(step)) {
+			if ((bounded || run.plan.writers === 1) && occupied.some(isExecutionPlanWriter)) continue;
+			if (occupied.some(measuresTree)) continue;
+		}
+		if (measuresTree(step) && occupied.some(isExecutionPlanWriter)) continue;
+		if (
+			hasVerification &&
+			activeWriter &&
+			[...executionPlanAncestors(run.plan, step.id)].some((id) => {
+				const source = run.stepsById.get(id);
+				return source?.kind === "code" && source.verification;
+			})
+		)
+			continue;
+		if (step.kind === "agent") {
+			const agents = occupied.filter((other) => other.kind === "agent");
+			if (agents.length >= run.plan.maxWorkers) continue;
+			if (step.endpoint) {
+				const peers = agents.filter((other) => other.endpoint?.key === step.endpoint?.key);
+				const cap = Math.min(endpointWaveLimit(step.endpoint), ...peers.map((peer) => endpointWaveLimit(peer.endpoint)));
+				if (peers.length >= cap) continue;
+			}
+		}
+		selected.push(step);
+		occupied.push(step);
+	}
+	return selected;
 }
 
 /** Whether two agent steps can be in flight together: workers allow it and neither depends on the other. */
@@ -310,27 +400,29 @@ function schedulableAgentSteps(
  * Open the collective a plan's steps sit on, code steps included. Agent steps that can run at the same time share a
  * board as peers. A build and its loop repairs are ordered, so on build-test a board only made every worker spend a
  * round posting a claim nobody would read; such a plan is serialized and its seats are host-recorded. A ledger that
- * cannot be opened leaves the steps unseated rather than failing the plan.
+ * cannot be opened leaves the steps unseated and reports before launch that the plan cannot be resumed.
  */
 async function openPlanLedger(
 	plan: ExecutionPlan,
 	agentSteps: ReadonlyArray<ExecutionPlanAgentStep>,
 	replayed: ReadonlyMap<string, ExecutionStepResult>,
-	{
-		ledgerId,
-		fleetRoot,
-		initialStepWrites,
-	}: Pick<ExecutionSchedulerAdapter, "ledgerId" | "fleetRoot" | "initialStepWrites">,
-): Promise<PlanLedger | undefined> {
+	adapter: ExecutionSchedulerAdapter,
+): Promise<PlanLedger | string | undefined> {
+	const { ledgerId, ledgerOrigin, ledgerEnvelope, ledgerIsolation, forcePeerBoard, fleetRoot, initialStepWrites } =
+		adapter;
 	const steps = plan.steps.filter((step) =>
 		step.kind === "agent" ? agentSteps.includes(step) : !replayed.has(step.id),
 	);
 	if (steps.length === 0) return undefined;
-	const board = hasConcurrentAgentSteps(plan, agentSteps);
+	const board = forcePeerBoard === true || hasConcurrentAgentSteps(plan, agentSteps);
 	const index = new Map(steps.map((step, at) => [step.id, at]));
 	const input = {
 		ledger: ledgerId ?? `ledger-plan-${plan.hash.slice(0, 12)}-${Date.now().toString(36)}`,
-		origin: `plan ${plan.hash.slice(0, 12)}`,
+		origin: ledgerOrigin ?? `plan ${plan.hash.slice(0, 12)}`,
+		plan: plan.hash,
+		...(plan.writers === undefined ? {} : { writers: plan.writers }),
+		...(ledgerEnvelope === undefined ? {} : { envelope: ledgerEnvelope }),
+		...(ledgerIsolation === undefined ? {} : { isolation: ledgerIsolation }),
 		...(fleetRoot === undefined ? {} : { root: fleetRoot.id }),
 		...(fleetRoot?.resumedFrom == null
 			? {}
@@ -361,31 +453,25 @@ async function openPlanLedger(
 		}),
 	};
 	try {
-		const opened = board
-			? await openPeerCollective(input)
-			: await openCollective({
-					...input,
-					policy: {
-						form: "serialized",
-						audience: "all",
-						carry: "output",
-						failure: plan.onFailure,
-						settle: { kind: "all" },
-						workers: plan.maxWorkers,
-					},
-				});
+		const opened = await openCollective({
+			...input,
+			policy: {
+				form: board ? "peers" : "serialized",
+				audience: "all",
+				carry: board || plan.edgePolicy === "sequential" ? "none" : "output",
+				failure: plan.edgePolicy === "pipeline" ? "halt-on-quality" : plan.onFailure,
+				settle: { kind: "all" },
+				workers: Math.max(1, plan.maxWorkers),
+			},
+		});
 		const taskByStep = new Map(steps.map((step, at) => [step.id, opened.tasks[at] as string]));
 		const stepByTask = new Map(steps.map((step, at) => [opened.tasks[at] as string, step.id]));
-		return {
-			ledger: opened.ledger,
-			collective: opened.collective,
-			board,
-			taskByStep,
-			stepByTask,
-		};
+		return { ledger: opened.ledger, collective: opened.collective, board, taskByStep, stepByTask };
 	} catch (error) {
-		reportDispatchDiagnostic(`open the plan ${plan.hash.slice(0, 12)} collective`, error);
-		return undefined;
+		const detail = error instanceof Error ? error.message : String(error);
+		const reason = `plan ${plan.hash.slice(0, 12)} cannot be resumed: agent ledger failed to open (${detail})`;
+		reportDispatchDiagnostic(`open the plan ${plan.hash.slice(0, 12)} collective (plan cannot be resumed)`, error);
+		return reason;
 	}
 }
 
@@ -472,21 +558,17 @@ async function runCodeStepWithSeat(
  * statement about a tree nobody has now. Before any dependent may treat the
  * verification as satisfied, the verification runs again.
  */
-async function revalidateWaveVerifications(
+async function revalidateVerifications(
 	run: SchedulerRun,
 	ledger: PlanLedger | undefined,
-	wave: ReadonlyArray<string>,
+	ready: ReadonlyArray<ExecutionPlanStep>,
 	codeAbort: AbortController,
 	revalidations: Map<string, number>,
 	revalidated: string[],
-	isStopped: () => boolean,
 	onStop: () => void,
-	signal?: AbortSignal,
 ): Promise<boolean> {
 	const candidates = new Set<string>();
-	for (const id of wave) {
-		const step = run.stepsById.get(id);
-		if (step === undefined || run.unneeded.has(id) || run.skipped.has(id)) continue;
+	for (const { id } of ready) {
 		for (const ancestor of executionPlanAncestors(run.plan, id)) {
 			const source = run.stepsById.get(ancestor);
 			if (source?.kind !== "code" || source.verification !== true) continue;
@@ -496,15 +578,10 @@ async function revalidateWaveVerifications(
 			candidates.add(ancestor);
 		}
 	}
-	let halt = false;
 	for (const id of [...candidates].sort()) {
-		if (isStopped() || signal?.aborted) return true;
+		if (codeAbort.signal.aborted) return true;
 		const step = run.stepsById.get(id);
 		if (step?.kind !== "code") continue;
-		// Revalidation runs at most once per verification per wave, and a plan
-		// has finitely many waves, so the chain is bounded by the plan's own
-		// shape. A fixed cap of 3 aborted any fleet with more than three
-		// workspace waves after a loop, a declared plan, not an undeclared loop.
 		const spent = revalidations.get(id) ?? 0;
 		revalidations.set(id, spent + 1);
 		revalidated.push(id);
@@ -524,15 +601,9 @@ async function revalidateWaveVerifications(
 		}
 		// A revalidation that comes back red is terminal: the loop that
 		// produced the original green has no attempts left to spend on it.
-		if (!result.succeeded || !result.integrityValid) {
-			if (run.plan.onFailure === "stop") {
-				onStop();
-				codeAbort.abort();
-				halt = true;
-			}
-		}
+		if ((!result.succeeded || !result.integrityValid) && run.plan.onFailure === "stop") onStop();
 	}
-	return halt;
+	return candidates.size > 0;
 }
 
 async function cleanupExecutionRun(options: {
@@ -576,8 +647,14 @@ async function cleanupExecutionRun(options: {
 			await liveController.markClosing();
 			adapter.collectives?.unregister(ledger.collective, ledger.ledger);
 		}
+		let closeEnvelope: BodyOf<"collective.close">["envelope"];
 		try {
-			await closeCollective(ledger.ledger, ledger.collective, signal?.aborted === true);
+			closeEnvelope = await adapter.beforeCollectiveClose?.({ ledger: ledger.ledger, collective: ledger.collective });
+		} catch (error) {
+			cleanupErrors.push(error);
+		}
+		try {
+			await closeCollective(ledger.ledger, ledger.collective, signal?.aborted === true, undefined, closeEnvelope);
 		} catch (error) {
 			cleanupErrors.push(error);
 		}
@@ -634,7 +711,9 @@ export async function executePlan(
 	const memberIds = new Set<string>();
 	const revalidations = new Map<string, number>();
 	const revalidated: string[] = [];
-	let stopped = false;
+	let stopped = signal?.aborted === true;
+	let haltedAt: string | undefined;
+	let wake = (): void => {};
 	// Code steps carry no assignment id, so `cancel` cannot reach them. They are
 	// aborted through this signal, which the runner turns into a process-group
 	// kill on the whole command tree.
@@ -652,11 +731,14 @@ export async function executePlan(
 		stopped = true;
 		codeAbort.abort();
 		for (const owned of running.values()) cancelOne(owned);
+		wake();
 	};
 	signal?.addEventListener("abort", cancelOwned, { once: true });
 
 	let ledger: PlanLedger | undefined;
+	let ledgerUnavailable: string | undefined;
 	let liveController: LiveCollectiveController | undefined;
+	let liveHandle: LiveCollectiveHandle | undefined;
 	let outcome: ExecutionPlanResult | undefined;
 	let primaryError: unknown;
 	let failed = false;
@@ -664,16 +746,13 @@ export async function executePlan(
 	const restartingSteps = new Set<string>();
 	const skippedOnLedger = new Set<string>();
 
-	const recordLedgerSkip = async (
-		stepId: string,
-		reason: "unneeded" | "upstream-failed" | "upstream-cancelled",
-	): Promise<void> => {
+	const recordLedgerSkip = (stepId: string, reason: "unneeded" | "upstream-failed" | "upstream-cancelled"): void => {
 		if (ledger === undefined || skippedOnLedger.has(stepId)) return;
 		const taskId = ledger.taskByStep.get(stepId);
 		if (taskId === undefined) return;
 		skippedOnLedger.add(stepId);
 		try {
-			await skipTasks(ledger.ledger, ledger.collective, [taskId], reason);
+			skipTasks(ledger.ledger, ledger.collective, [taskId], reason);
 		} catch (error) {
 			reportDispatchDiagnostic(`record task.skip(${reason}) for step ${stepId}`, error);
 		}
@@ -681,7 +760,7 @@ export async function executePlan(
 
 	const skipReasonForStep = (step: ExecutionPlanStep): "upstream-cancelled" | "upstream-failed" => {
 		for (const dep of step.dependencies) {
-			if (!dependencyBlocks(run, dep, step)) continue;
+			if (!stepBlocksDependent(run, dep, step)) continue;
 			if (canceledSteps.has(dep) || editedCancelledSteps.has(dep)) return "upstream-cancelled";
 			for (const ancestor of executionPlanAncestors(run.plan, dep)) {
 				if (canceledSteps.has(ancestor) || editedCancelledSteps.has(ancestor)) return "upstream-cancelled";
@@ -712,6 +791,7 @@ export async function executePlan(
 		liveController?.syncPlan(spliced);
 	};
 
+	const active = new Map<string, ExecutionPlanStep>();
 	const drainSafePoint = (): boolean => {
 		let changed = false;
 		for (const splice of liveController?.drainPendingSplices() ?? []) {
@@ -722,7 +802,7 @@ export async function executePlan(
 			changed = true;
 		}
 		for (const stepId of [...restartingSteps]) {
-			if (running.has(stepId)) continue;
+			if (active.has(stepId)) continue;
 			results.delete(stepId);
 			canceledSteps.delete(stepId);
 			restartingSteps.delete(stepId);
@@ -731,19 +811,146 @@ export async function executePlan(
 		return changed;
 	};
 
-	const earliestPendingWaveIndex = (): number => {
-		for (let index = 0; index < run.plan.waves.length; index += 1) {
-			const wave = run.plan.waves[index] ?? [];
-			if (wave.some((id) => !results.has(id) && !skipped.has(id) && !unneeded.has(id) && !editedCancelledSteps.has(id))) {
-				return index;
+	const pending = new Set<Promise<void>>();
+	const finished: Array<{ step: ExecutionPlanStep; result: ExecutionStepResult }> = [];
+	const failures: unknown[] = [];
+	const fail = (error: unknown) => {
+		if (!failures.includes(error)) failures.push(error);
+		cancelOwned();
+	};
+	const stopOnFailure = (step: ExecutionPlanStep, result: ExecutionStepResult) => {
+		if (stopped || run.plan.onFailure !== "stop" || restartingSteps.has(step.id) || editedCancelledSteps.has(step.id))
+			return;
+		if (!isPlanFailure(run, step, result)) return;
+		if (
+			run.plan.edgePolicy === "pipeline" &&
+			result.partialWork !== undefined &&
+			result.integrityValid &&
+			!result.boundaryViolated
+		) {
+			const next = run.plan.steps.filter((s) => !editedCancelledSteps.has(s.id) && s.dependencies.includes(step.id));
+			if (next.length && next.every(acceptsPartial)) return;
+		}
+		haltedAt ??= step.id;
+		cancelOwned();
+	};
+
+	const runStep = async (step: ExecutionPlanStep) => {
+		const [dep] = step.dependencies;
+		const chain = run.plan.edgePolicy !== undefined && step.dependencies.length === 1;
+		const handoffs = chain ? [] : handoffsFor(run, step);
+		if (step.kind === "code") return runCodeStepWithSeat(run, ledger, step, handoffs, codeAbort);
+		const owned = { assignmentId: null as string | null, canceled: false };
+		running.set(step.id, owned);
+		const handle = await adapter.run(
+			step,
+			handoffs,
+			{ ownerId: reservationByStep.get(step.id) ?? reservation.ownerId, memberId: step.id },
+			planSeat(ledger, step.id),
+			codeAbort.signal,
+			chain && dep !== undefined ? results.get(dep) : undefined,
+		);
+		const id = handle.assignmentId;
+		owned.assignmentId = id;
+		const synthetic = id.startsWith("canceled-");
+		if (!synthetic) {
+			memberIds.add(id);
+			if (ledger) adapter.collectives?.bindRun(`${ledger.ledger}:${ledger.collective}`, id);
+		}
+		if (stopped) cancelOne(owned);
+		else if (editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) cancelOne(owned, LIVE_EDIT_CANCEL);
+		try {
+			const result = await handle.result;
+			if (!owned.canceled) return result;
+			canceledSteps.add(step.id);
+			return { ...result, succeeded: false, failureReason: result.failureReason ?? "execution plan cancelled this step" };
+		} finally {
+			if (!synthetic) {
+				await adapter.drainMember?.(id);
+				memberIds.delete(id);
+				adapter.collectives?.unbindRun(id);
 			}
 		}
-		return run.plan.waves.length;
+	};
+
+	let windowIndex = 0;
+	const launch = (steps: ExecutionPlanStep[]) => {
+		const writers = steps.filter(isExecutionPlanWriter);
+		if (writers.length) adapter.beforeWriters?.(writers.map((step) => step.id));
+		const window = `wave-${windowIndex++}`;
+		const boundary = openBoundary(run, window, steps);
+		adapter.beforeLaunch?.(steps);
+		const track = (work: Promise<void>) => {
+			pending.add(work);
+			void work.catch(fail).finally(() => {
+				pending.delete(work);
+				wake();
+			});
+		};
+		const members = steps.map(async (step) => {
+			active.set(step.id, step);
+			try {
+				const result = await runStep(step);
+				running.delete(step.id);
+				stopOnFailure(step, result);
+				return [{ step, result }];
+			} catch (error) {
+				running.delete(step.id);
+				fail(error);
+				return [];
+			}
+		});
+		if (boundary === null) {
+			for (const member of members)
+				track(
+					member.then((outcomes) => {
+						finished.push(...outcomes);
+					}),
+				);
+		} else {
+			// Shared snapshots cannot attribute a change until every participant has drained.
+			track(
+				Promise.all(members).then(async (outcomes) => {
+					finished.push(...(await closeBoundary(run, window, boundary, outcomes.flat())));
+				}),
+			);
+		}
+	};
+
+	const settle = async (step: ExecutionPlanStep, result: ExecutionStepResult) => {
+		active.delete(step.id);
+		if (restartingSteps.has(step.id)) return;
+		recordCompletion(run, step, result);
+		if (result.boundaryViolated) stopOnFailure(step, result);
+		await adapter.onStepSettled?.(step, result);
+		if (step.loop?.role === "repair") repairsRun.set(step.loop.loopId, (repairsRun.get(step.loop.loopId) ?? 0) + 1);
+		if (!canceledSteps.has(step.id)) await settleCheck(run, step, result);
+		else if (step.loop?.role === "check") attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
+		const loop = step.loop?.role === "check" ? loopOf(run, step) : null;
+		if (
+			loop &&
+			step.loop &&
+			step.loop.attempt >= loop.maxAttempts &&
+			!loopResolved(run, loop) &&
+			run.plan.onFailure === "stop"
+		)
+			cancelOwned();
+		if (stopped || step.kind !== "agent" || !step.plan || !result.succeeded || !result.integrityValid) return;
+		const spliced = await adapter.spliceAfter?.(run.plan, step, result);
+		if (spliced)
+			applySplice(
+				spliced,
+				spliced.steps.filter((s): s is ExecutionPlanAgentStep => s.kind === "agent" && !stepsById.has(s.id)),
+			);
 	};
 
 	try {
-		ledger = await openPlanLedger(run.plan, agentSteps, replayed, adapter);
-		if (ledger !== undefined) {
+		const opened = await openPlanLedger(run.plan, agentSteps, replayed, adapter);
+		if (typeof opened === "string") {
+			ledgerUnavailable = opened;
+			adapter.onLedgerUnavailable?.(opened);
+		} else if (opened) {
+			ledger = opened;
 			liveController = createLiveCollectiveController({
 				ledger,
 				adapter,
@@ -761,293 +968,89 @@ export async function executePlan(
 					if (owned !== undefined) cancelOne(owned, LIVE_EDIT_CANCEL);
 				},
 			});
-			adapter.collectives?.register(liveController.handle);
-			adapter.onCollectiveOpened?.(liveController.handle);
+			const baseHandle = liveController.handle;
+			liveHandle = {
+				...baseHandle,
+				applyEdit: async (edit) => {
+					const res = await baseHandle.applyEdit(edit);
+					if (res.ok) wake();
+					return res;
+				},
+			};
+			adapter.collectives?.register(liveHandle);
+			adapter.onCollectiveOpened?.(liveHandle);
 		}
 		await replayPrefix(run);
-		const collectiveKey = ledger === undefined ? null : `${ledger.ledger}:${ledger.collective}`;
-		let waveIndex = 0;
 		for (;;) {
-			while (waveIndex < run.plan.waves.length) {
-				if (drainSafePoint()) {
-					waveIndex = earliestPendingWaveIndex();
-					if (waveIndex >= run.plan.waves.length) break;
-				}
-				const wave = run.plan.waves[waveIndex];
-				if (wave === undefined) break;
-				if (stopped || signal?.aborted) break;
-				if (
-					await revalidateWaveVerifications(
-						run,
-						ledger,
-						wave,
-						codeAbort,
-						revalidations,
-						revalidated,
-						() => stopped,
-						() => {
-							stopped = true;
-						},
-						signal,
-					)
-				) {
-					break;
-				}
-				const admitted: Array<{ step: ExecutionPlanStep; handoffs: ExecutionHandoff[] }> = [];
-				for (const id of wave) {
-					const step = stepsById.get(id);
-					if (!step) throw new Error(`execution plan: unknown scheduled step '${id}'`);
-					if (results.has(id) || editedCancelledSteps.has(id) || skipped.has(id) || unneeded.has(id)) continue;
-					if (isUnneeded(run, step)) {
-						unneeded.add(step.id);
-						await recordLedgerSkip(step.id, "unneeded");
-						continue;
-					}
-					if (step.dependencies.some((dependency) => dependencyBlocks(run, dependency, step))) {
-						skipped.add(step.id);
-						await recordLedgerSkip(step.id, skipReasonForStep(step));
-						continue;
-					}
-					admitted.push({ step, handoffs: handoffsFor(run, step) });
-				}
-				const admissionGroups: Array<typeof admitted> = [];
-				if (run.plan.writers === 1) {
-					const readers = admitted.filter(({ step }) => !isExecutionPlanWriter(step));
-					const writers = admitted.filter(({ step }) => isExecutionPlanWriter(step));
-					if (writers.length === 0) admissionGroups.push(readers);
-					else {
-						admissionGroups.push([...readers, ...(writers[0] === undefined ? [] : [writers[0]])]);
-						for (const writer of writers.slice(1)) admissionGroups.push([writer]);
-					}
-				} else admissionGroups.push(admitted);
-				let groupSpliced = false;
-				for (const [groupIndex, group] of admissionGroups.entries()) {
-					if (stopped || signal?.aborted) break;
-					const launch = group.filter(
-						(entry): entry is { step: ExecutionPlanAgentStep; handoffs: ExecutionHandoff[] } =>
-							entry.step.kind === "agent" && !editedCancelledSteps.has(entry.step.id),
-					);
-					const codeWork = group.filter(
-						(entry): entry is { step: ExecutionPlanCodeStep; handoffs: ExecutionHandoff[] } =>
-							entry.step.kind === "code" && !editedCancelledSteps.has(entry.step.id),
-					);
-					const writing = group.filter(({ step }) => isExecutionPlanWriter(step) && !editedCancelledSteps.has(step.id));
-					if (writing.length > 0) adapter.beforeWriters?.(writing.map(({ step }) => step.id));
-					const boundaryWindow = groupIndex === 0 ? `wave-${waveIndex}` : `wave-${waveIndex}-writer-${groupIndex + 1}`;
-					const enforced = openBoundary(
-						run,
-						boundaryWindow,
-						group.map((entry) => entry.step),
-					);
-					const failures: unknown[] = [];
-					const fail = (error: unknown): void => {
-						failures.push(error);
-						cancelOwned();
-					};
-					const onSettled = (step: ExecutionPlanStep, result: ExecutionStepResult): void => {
-						if (restartingSteps.has(step.id) || editedCancelledSteps.has(step.id)) return;
-						if (isPlanFailure(run, step, result) && run.plan.onFailure === "stop") cancelOwned();
-					};
-					const terminals: Array<Promise<PromiseSettledResult<{ step: ExecutionPlanStep; result: ExecutionStepResult }>[]>> =
-						[];
-					// Own each launch independently and observe its terminal promise as
-					// soon as it arrives, even while a sibling is still starting.
-					await Promise.allSettled(
-						launch.map(async ({ step, handoffs }) => {
-							if (stopped || signal?.aborted || editedCancelledSteps.has(step.id)) return;
-							const owned = { assignmentId: null as string | null, canceled: false };
-							running.set(step.id, owned);
-							try {
-								const handle = await adapter.run(
-									step,
-									handoffs,
-									{ ownerId: reservationByStep.get(step.id) ?? reservation.ownerId, memberId: step.id },
-									planSeat(ledger, step.id),
-									codeAbort.signal,
-								);
-								owned.assignmentId = handle.assignmentId;
-								// Synthetic canceled handles represent queued steps aborted before launch, never live runs.
-								if (!handle.assignmentId.startsWith("canceled-")) {
-									memberIds.add(handle.assignmentId);
-									if (collectiveKey !== null) adapter.collectives?.bindRun(collectiveKey, handle.assignmentId);
-								}
-								const terminal = handle.result.then(
-									(result) => {
-										// Preserve receipt references and output; this overlay records
-										// scheduler cancellation, not a fabricated worker receipt.
-										if (owned.canceled) canceledSteps.add(step.id);
-										const settled = owned.canceled
-											? {
-													...result,
-													succeeded: false,
-													failureReason: result.failureReason ?? "execution plan cancelled this step",
-												}
-											: result;
-										onSettled(step, settled);
-										if (settled.succeeded) running.delete(step.id);
-										return { step: step as ExecutionPlanStep, result: settled };
-									},
-									(error: unknown) => {
-										fail(error);
-										throw error;
-									},
-								);
-								terminals.push(Promise.allSettled([terminal]));
-								if (stopped || signal?.aborted) {
-									cancelOne(owned);
-								} else if (editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) {
-									cancelOne(owned, LIVE_EDIT_CANCEL);
-								}
-							} catch (error) {
-								running.delete(step.id);
-								fail(error);
-							}
-							return;
-						}),
-					);
-					// Code work retains the startup barrier and shares cancellation with
-					// agents, but has no assignment handle to release.
-					const codeTerminals =
-						stopped || signal?.aborted
-							? []
-							: codeWork.map(async ({ step, handoffs }) => {
-									try {
-										const result = await runCodeStepWithSeat(run, ledger, step, handoffs, codeAbort);
-										onSettled(step, result);
-										return { step: step as ExecutionPlanStep, result };
-									} catch (error) {
-										fail(error);
-										throw error;
-									}
-								});
-					const outcomes = (await Promise.all([...terminals, Promise.allSettled(codeTerminals)])).flat();
-					for (const id of memberIds) {
-						try {
-							await adapter.drainMember?.(id);
-							memberIds.delete(id);
-							adapter.collectives?.unbindRun(id);
-						} catch (error) {
-							fail(error);
-						}
-					}
-					const ran = outcomes.flatMap((outcome) => (outcome.status === "fulfilled" ? [outcome.value] : []));
-					const settlementOrder = [...launch, ...codeWork].map(({ step }) => step.id);
-					ran.sort((a, b) => settlementOrder.indexOf(a.step.id) - settlementOrder.indexOf(b.step.id));
-
-					// The boundary is settled before anything is recorded or handed on, so
-					// a rolled-back step never appears upstream of the work it would have
-					// contaminated.
-					let settled: typeof ran;
-					try {
-						settled = await closeBoundary(run, boundaryWindow, enforced, ran);
-					} catch (error) {
-						if (failures.length === 0) throw error;
-						throw new AggregateError([...failures, error], "execution plan failure and boundary verification failed", {
-							cause: failures[0],
-						});
-					}
-					for (const { step, result } of settled) {
-						running.delete(step.id);
-						if (restartingSteps.has(step.id)) continue;
-						recordCompletion(run, step, result);
-						try {
-							await adapter.onStepSettled?.(step, result);
-						} catch (error) {
-							failures.push(error);
-							cancelOwned();
-						}
-						if (step.loop?.role === "repair") {
-							repairsRun.set(step.loop.loopId, (repairsRun.get(step.loop.loopId) ?? 0) + 1);
-						}
-					}
-					if (failures.length === 1) throw failures[0];
-					if (failures.length > 1)
-						throw new AggregateError(failures, "execution plan launch or result failed", { cause: failures[0] });
-					// Loop continuation is decided after the wave settles, so a gate's
-					// verdict is read from a sealed result rather than from a live stream.
-					for (const { step, result } of settled) {
-						if (restartingSteps.has(step.id)) continue;
-						if (!canceledSteps.has(step.id)) await settleCheck(run, step, result);
-						else if (step.loop?.role === "check")
-							attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
-					}
-					// A loop that spent its last attempt without converging ends the run
-					// under a stop policy, whether the verdict came from an exit code or
-					// from a gate that answered "no" perfectly well.
-					const exhausted = settled.some(({ step }) => {
-						const loop = step.loop?.role === "check" ? loopOf(run, step) : null;
-						return (
-							loop !== null && step.loop !== undefined && step.loop.attempt >= loop.maxAttempts && !loopResolved(run, loop)
-						);
-					});
-					if (
-						(exhausted ||
-							settled.some(
-								({ step, result }) =>
-									!restartingSteps.has(step.id) && !editedCancelledSteps.has(step.id) && isPlanFailure(run, step, result),
-							)) &&
-						run.plan.onFailure === "stop"
-					) {
-						stopped = true;
-					}
-					if (drainSafePoint()) {
-						groupSpliced = true;
-						break;
-					}
-				}
-				if (groupSpliced) {
-					waveIndex = earliestPendingWaveIndex();
-					continue;
-				}
-				if (!stopped && adapter.spliceAfter !== undefined) {
-					for (const stepId of wave) {
-						const step = stepsById.get(stepId);
-						const settled = results.get(stepId);
-						if (
-							step?.kind !== "agent" ||
-							step.plan === undefined ||
-							settled === undefined ||
-							!settled.succeeded ||
-							!settled.integrityValid
-						) {
-							continue;
-						}
-						const spliced = await adapter.spliceAfter(run.plan, step, settled);
-						if (spliced === null) continue;
-						const previousIds = new Set(run.plan.steps.map((entry) => entry.id));
-						const additions = spliced.steps.filter(
-							(entry): entry is ExecutionPlanAgentStep => !previousIds.has(entry.id) && entry.kind === "agent",
-						);
-						applySplice(spliced, additions);
-					}
-				}
-				if (drainSafePoint()) {
-					waveIndex = earliestPendingWaveIndex();
-				} else {
-					waveIndex += 1;
+			const changed = new Promise<void>((resolve) => {
+				wake = resolve;
+			});
+			for (const { step, result } of finished.splice(0)) {
+				try {
+					await settle(step, result);
+				} catch (error) {
+					fail(error);
 				}
 			}
-			// Safe point before close: finish any in-flight live edit and check pending proposals.
-			if (!stopped && !signal?.aborted && liveController !== undefined) {
-				await liveController.waitForIdle();
-				if (drainSafePoint()) {
-					waveIndex = earliestPendingWaveIndex();
-					if (waveIndex < run.plan.waves.length) continue;
+			await liveController?.waitForIdle();
+			drainSafePoint();
+			if (finished.length) continue;
+			if (!stopped) {
+				const ready: ExecutionPlanStep[] = [];
+				let propagated = false;
+				for (const step of run.plan.steps) {
+					const { id, dependencies } = step;
+					if (active.has(id) || results.has(id) || skipped.has(id) || unneeded.has(id) || editedCancelledSteps.has(id))
+						continue;
+					if (isUnneeded(run, step)) {
+						unneeded.add(id);
+						recordLedgerSkip(id, "unneeded");
+						propagated = true;
+					} else if (
+						dependencies.some(
+							(dep) =>
+								skipped.has(dep) || editedCancelledSteps.has(dep) || (results.has(dep) && stepBlocksDependent(run, dep, step)),
+						)
+					) {
+						skipped.add(id);
+						recordLedgerSkip(id, skipReasonForStep(step));
+						propagated = true;
+					} else if (dependencies.every((dep) => unneeded.has(dep) || results.has(dep))) ready.push(step);
 				}
-				if (ledger !== undefined && adapter.awaitPendingDecisions !== undefined) {
-					const view = heldLedger(ledger.ledger)?.collective(ledger.collective);
-					if (view !== undefined && pendingGraphProposals(view).length > 0) {
-						await adapter.awaitPendingDecisions(liveController.handle);
-						await liveController.waitForIdle();
-						if (drainSafePoint()) {
-							waveIndex = earliestPendingWaveIndex();
-							if (waveIndex < run.plan.waves.length) continue;
-						}
-					}
+				if (propagated) continue;
+				const available = availableSteps(run, ready, active);
+				if (available.length) {
+					if (
+						run.lastMutationSeq &&
+						(await revalidateVerifications(run, ledger, available, codeAbort, revalidations, revalidated, cancelOwned))
+					)
+						continue;
+					if (stopped) continue;
+					// Read-only windows share no allowed writes, so they can be checked and released independently.
+					if (available[0]?.writes !== undefined && !available.some(isExecutionPlanWriter)) {
+						for (const step of available) launch([step]);
+					} else launch(available);
+				}
+			}
+			if (pending.size) {
+				await changed;
+				continue;
+			}
+			if (finished.length) continue;
+			if (!stopped && ledger && liveHandle && adapter.awaitPendingDecisions) {
+				const view = heldLedger(ledger.ledger)?.collective(ledger.collective);
+				if (view && pendingGraphProposals(view).length) {
+					await adapter.awaitPendingDecisions(liveHandle);
+					await liveController?.waitForIdle();
+					if (drainSafePoint()) continue;
 				}
 			}
 			break;
 		}
+		if (failures.length === 1) throw failures[0];
+		if (failures.length)
+			throw new AggregateError(failures, "execution plan launch or result failed", { cause: failures[0] });
+
 		if (stopped && ledger !== undefined) {
 			const stopReason: "upstream-cancelled" | "upstream-failed" =
 				editedCancelledSteps.size > 0 || canceledSteps.size > 0 ? "upstream-cancelled" : "upstream-failed";
@@ -1055,7 +1058,7 @@ export async function executePlan(
 				if (results.has(step.id) || skipped.has(step.id) || unneeded.has(step.id) || editedCancelledSteps.has(step.id)) {
 					continue;
 				}
-				await recordLedgerSkip(step.id, stopReason);
+				recordLedgerSkip(step.id, stopReason);
 			}
 		}
 		outcome = {
@@ -1068,11 +1071,14 @@ export async function executePlan(
 			revalidated: [...revalidated],
 			needsDecision: [...needsDecision],
 			writeBoundaries: [...writeBoundaries],
+			...(haltedAt !== undefined ? { haltedAt } : {}),
+			...(ledgerUnavailable !== undefined ? { ledgerUnavailable } : {}),
 		};
 	} catch (error) {
 		failed = true;
 		primaryError = error;
 		cancelOwned();
+		await Promise.allSettled(pending);
 	} finally {
 		signal?.removeEventListener("abort", cancelOwned);
 		await cleanupExecutionRun({

@@ -158,54 +158,63 @@ export function openPeerCollective(input: OpenPeerCollectiveInput): Promise<Peer
 export async function openCollective(input: OpenCollectiveInput): Promise<PeerCollective> {
 	const { dependsOn, topoOrder } = resolveTaskGraph(input.tasks);
 	const ledger = await hostLedger(input.ledger);
-	const collective = ledger.nextCollectiveId();
-	const { workers: requested, ...policy } = input.policy;
-	const workers = Math.max(1, requested);
-	ledger.record({
-		collective,
-		body: {
-			kind: "collective.open",
-			...policy,
-			limits: {
-				workers,
-				writers: Math.min(workers, Math.max(0, input.writers ?? workers)),
-				...(input.envelope ?? {}),
-			},
-			origin: oneLine(input.origin, 200),
-			...(input.plan === undefined ? {} : { plan: input.plan }),
-			isolation: input.isolation ?? "unenforced",
-			...(input.root === undefined ? {} : { root: input.root }),
-			...(input.resumes === undefined ? {} : { resumes: input.resumes }),
-		},
-	});
-	const ids = ledger.nextTaskIds(input.tasks.length);
-	const items: IndexedGraphAdd[] = input.tasks.map((task, index) => {
-		const def: LedgerTaskDef = {
-			title: oneLine(task.title, 200),
-			dependsOn: (dependsOn[index] ?? []).map((at) => ids[at] as string),
-			writes: (task.writes ?? []).slice(0, 8).map((path) => oneLine(path, 200)),
-			brief: sha256Hex(task.brief),
-		};
-		const entry = { task: ids[index] as string, def };
-		return { index, entry, bytes: Buffer.byteLength(canonicalJson(entry)) };
-	});
-	const declaredChunks = chunkGraphAdd(items);
-	const chunks = chunksHaveForwardCrossEdge(declaredChunks, dependsOn)
-		? chunkGraphAdd(topoOrder.map((index) => items[index] as IndexedGraphAdd))
-		: declaredChunks;
-	for (const chunk of chunks) {
+	try {
+		const collective = ledger.nextCollectiveId();
+		const { workers: requested, ...policy } = input.policy;
+		const workers = Math.max(1, requested);
 		ledger.record({
 			collective,
 			body: {
-				kind: "graph.revise",
-				add: chunk.map((item) => item.entry),
-				revise: [],
-				cancel: [],
-				rewire: [],
+				kind: "collective.open",
+				...policy,
+				limits: {
+					workers,
+					writers: Math.min(workers, Math.max(0, input.writers ?? workers)),
+					...(input.envelope ?? {}),
+				},
+				origin: oneLine(input.origin, 200),
+				...(input.plan === undefined ? {} : { plan: input.plan }),
+				isolation: input.isolation ?? "unenforced",
+				...(input.root === undefined ? {} : { root: input.root }),
+				...(input.resumes === undefined ? {} : { resumes: input.resumes }),
 			},
 		});
+		const ids = ledger.nextTaskIds(input.tasks.length);
+		const items: IndexedGraphAdd[] = input.tasks.map((task, index) => {
+			const def: LedgerTaskDef = {
+				title: oneLine(task.title, 200),
+				dependsOn: (dependsOn[index] ?? []).map((at) => ids[at] as string),
+				writes: (task.writes ?? []).slice(0, 8).map((path) => oneLine(path, 200)),
+				brief: sha256Hex(task.brief),
+			};
+			const entry = { task: ids[index] as string, def };
+			return { index, entry, bytes: Buffer.byteLength(canonicalJson(entry)) };
+		});
+		const declaredChunks = chunkGraphAdd(items);
+		const chunks = chunksHaveForwardCrossEdge(declaredChunks, dependsOn)
+			? chunkGraphAdd(topoOrder.map((index) => items[index] as IndexedGraphAdd))
+			: declaredChunks;
+		for (const chunk of chunks) {
+			ledger.record({
+				collective,
+				body: {
+					kind: "graph.revise",
+					add: chunk.map((item) => item.entry),
+					revise: [],
+					cancel: [],
+					rewire: [],
+				},
+			});
+		}
+		// Flush before any worker spawns so a kill at any moment leaves a durable collective header and graph.
+		await ledger.flush();
+		return { ledger: input.ledger, collective, tasks: ids };
+	} catch (error) {
+		await releaseHostLedger(input.ledger).catch(() => {
+			// Best-effort writer release after openCollective fails; the original error is rethrown.
+		});
+		throw error;
 	}
-	return { ledger: input.ledger, collective, tasks: ids };
 }
 
 /** A collective member's place on the ledger, as dispatch threads it onto a request. */
