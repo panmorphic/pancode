@@ -2,7 +2,7 @@
 name: deep-research
 description: "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing."
 license: LicenseRef-Panmorphic-1.0
-allowed-tools: read grep find ls code_nav git data web_read web_fetch gateway context decide limitation dispatch monitor ask_user
+allowed-tools: read grep find ls code_nav git data web_read web_fetch gateway context decide tasks dispatch monitor ask_user
 metadata:
   pancode-triggers: "run deep research on; investigate this question thoroughly; evaluate these sources and tradeoffs; test alternative explanations for; find the switching value for this decision"
   pancode-model-size: "large"
@@ -36,7 +36,7 @@ exact URL. This skill reaches workspace files (`read`, `grep`, `find`, `ls`,
 document links (`web_read`, `web_fetch`), and the read-only `researcher` and
 `oracle` workers under the same limit. Record anything else, such as discovery
 of unknown URLs, paywalled pages or a missing citation index, with
-`limitation`, never from memory. When such a gap could flip the decision, ask
+`tasks` (`ops=[{op:"limit", scope:"<gap>", reason:"<reason>"}]`), never from memory. When such a gap could flip the decision, ask
 the user for the exact URL or an exported record.
 
 ## Phase 1: Frame the decision
@@ -86,7 +86,7 @@ before reading its body. Trace each claim to its underlying origin and record
 an origin id. From a strong primary source, follow its references back and,
 where a link graph or citation list is in reach, its citations forward.
 Dispatch `researcher` with exact URLs or paths when the reading would crowd
-this context, and record each unreachable source with `limitation`.
+this context, and record each unreachable source with a `tasks` `limit` op.
 Exit: a source ledger for each kept sub-question, with its gaps.
 
 ## Phase 6: Check all four outcome cells
@@ -96,7 +96,7 @@ and succeeded, present and failed, absent and succeeded, absent and failed. Use
 `data` (`op="stats"` with `where` and `group_by`) on tabular records, or tabulate
 the cases by hand. When the failures or controls are not reachable, leave those
 cells empty, mark the attribution unproven and record the gap with
-`limitation`.
+a `tasks` `limit` op.
 Exit: a four-cell count, or the named missing cells, for every claimed pattern.
 
 ## Phase 7: Test the strongest alternative
@@ -115,5 +115,5 @@ State the recommendation and, for each assumption it rests on, the switching
 value: the threshold or observation where another option wins, and how far the
 current evidence sits from it. Use the table in
 references/falsification-and-verdict.md. Keep observed facts, inferences and
-`limitation` gaps apart.
+gaps recorded with `tasks` `limit` ops apart.
 Exit: the recommendation, its switching values and every unverified gap.

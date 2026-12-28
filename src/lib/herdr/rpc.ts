@@ -18,6 +18,11 @@ const DEFAULT_HERDR_TIMEOUT_MS = 300;
 const DEFAULT_HERDR_MAX_BYTES = 4 * 1024 * 1024;
 const NOT_RUNNING_ERRNOS = new Set(["ENOENT", "ECONNREFUSED", "ENOTSOCK", "EHOSTUNREACH"]);
 
+/** Strict patterns for Herdr 0.9.5+ workspace, tab, and pane IDs (`w2`, `w2W`, `w2W:t4`, `w2W:pB`). */
+export const HERDR_WORKSPACE_ID_RE = /^w[A-Za-z0-9]{1,64}$/u;
+export const HERDR_TAB_ID_RE = /^w[A-Za-z0-9]{1,64}:t[A-Za-z0-9]{1,64}$/u;
+export const HERDR_PANE_ID_RE = /^w[A-Za-z0-9]{1,64}:p[A-Za-z0-9]{1,64}$/u;
+
 let requestSequence = 0;
 
 export class HerdrRpcError extends Error {

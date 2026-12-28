@@ -4,7 +4,7 @@ name: Dashboard Builder
 description: Builds interactive Plotly charts and single- or multi-page Streamlit dashboards from tabular data, verifying every displayed KPI against independent pandas calculations through headless AppTest before shipping.
 tools:
   required: [read, {anyOf: [write, edit]}, context]
-  optional: [bash, data, grep, find, ls, gateway, store, ledger, limitation]
+  optional: [bash, data, grep, find, ls, gateway, store, ledger, tasks]
 skills: [charts, streamlit-app, grain-check]
 audience: custom
 category: science

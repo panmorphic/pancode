@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "deep-research",
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"description": "Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing.",
 	"license": "LicenseRef-Panmorphic-1.0",
 	"extensions": {

@@ -9,6 +9,7 @@ import type { TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
+import { isRecord } from "../../core/type-guards.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
@@ -293,6 +294,28 @@ export function unclassifiedAfterLastCheck(
 
 function isValidationTool(tool: string): boolean {
 	return VALIDATION_TOOLS.has(tool);
+}
+
+export function taskLimitOps(args: Record<string, unknown> | undefined): Record<string, unknown>[] {
+	return Array.isArray(args?.ops) ? args.ops.filter((op) => isRecord(op) && op.op === "limit") : [];
+}
+
+/** A withheld call records nothing. When available, use the host-normalized reasons and paths. */
+export function settledTaskLimits(
+	ops: ReadonlyArray<Record<string, unknown>>,
+	result: unknown,
+): ReadonlyArray<Record<string, unknown>> {
+	const details = isRecord(result) && isRecord(result.details) ? result.details : undefined;
+	const admission = isRecord(details?.chainAdmission) ? details.chainAdmission : undefined;
+	if (
+		(isRecord(result) && result.kind === "error") ||
+		details?.kind === "error" ||
+		details?.notExecuted !== undefined ||
+		details?.unresolved === true ||
+		(admission && (admission.outcome !== "ok" || admission.decision !== "allowed" || admission.unresolved === true))
+	)
+		return [];
+	return Array.isArray(details?.limitations) ? details.limitations.filter(isRecord) : ops;
 }
 
 /**

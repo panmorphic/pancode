@@ -41,7 +41,6 @@ export const ToolNames = {
 	Terminal: "terminal",
 	Arrange: "arrange",
 	Agents: "agents",
-	Limitation: "limitation",
 	Finish: "finish",
 	Decide: "decide",
 	Consult: "consult",

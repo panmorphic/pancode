@@ -206,10 +206,8 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 	const writers = new Map<string, string | null>();
 	const scripts = new Set<string>();
 	const manifests = new Map<string, Record<string, unknown>>();
-	let writesKnown = true;
 	const remember = (fact: Pick<CallFact, "changes" | "workerWrites" | "changedScripts">) => {
 		const { changes, workerWrites, changedScripts } = fact;
-		if (changes.kind === "unknown" && !changes.paths?.length && !workerWrites) writesKnown = false;
 		if (changes.kind !== "none") for (const file of changes.paths ?? []) writers.set(file, null);
 		for (const [file, worker] of Object.entries(workerWrites ?? {})) writers.set(file, worker);
 		for (const script of changedScripts ?? []) scripts.add(script);
@@ -361,8 +359,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		}
 		const declared = reading.declared.length > 0 || (input?.tool === ToolNames.Verify && command !== null);
 		if (Object.keys(workers).length) check = { ...check, workers };
-		else if (writesKnown && check.settled && !authored.length && (suite || declared))
-			check = { ...check, independent: true };
+		else if (check.settled && !authored.length && (suite || declared)) check = { ...check, independent: true };
 		return { ...observed, check: { ...check, authored } };
 	};
 
@@ -677,7 +674,6 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		},
 
 		reset(initialRevision = 0, entries = []) {
-			writesKnown = true;
 			writers.clear();
 			manifests.clear();
 			scripts.clear();

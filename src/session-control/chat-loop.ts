@@ -8,6 +8,7 @@ import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { BackgroundWork } from "../tools/background-work.js";
 import type { SealedCompletion } from "../tools/finish.js";
+import type { JobOperations } from "../tools/job-types.js";
 import { type AttachController, type AttachScreenPorts, createAttachController } from "./attach-host.js";
 import type { MachineTurnProjectionHost, MachineTurnRequest, MachineTurnResult } from "./job-turn-types.js";
 import type { TurnControlRunner } from "./turn-control-runner.js";
@@ -41,6 +42,7 @@ import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../core/turn-constraints.js";
+import { deriveTurnEndLabel, type TurnEnd, type TurnEndLabel } from "../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
@@ -63,6 +65,7 @@ import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
+import { activePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import { createEngineAgent } from "../engine/agent.js";
 import type { AgentEvent, AgentMessage, ImageContent } from "../engine/types.js";
@@ -584,6 +587,10 @@ export interface ChatLoop {
 	/** How the last turn ended as the host sealed it (fleet design 4.3); null before a turn ends. */
 	lastTurnCompletion?(): SealedCompletion | null;
 	lastTurnAuthoredChecks?(): TurnAuthoredCheckSummary;
+	/** The last settled TurnEnd record on the active branch (live or resumed); null before a turn ends. */
+	lastTurnEnd?(): TurnEnd | null;
+	/** One-word label derived on demand from {@link lastTurnEnd}; never stored. */
+	lastTurnEndLabel?(): TurnEndLabel | null;
 	/** How the last step pipeline ended, or null when the last prompt ran none (bt-15). */
 	stepPipeline?(): StepPipelineEnd | null;
 	/** What the conversation is doing. Whether PanCode is busy is `kind !== "idle"`, and nothing else. */
@@ -738,7 +745,8 @@ export interface CreateChatLoopDeps {
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
 	middlewareRegistrar?: Pick<MiddlewareRegistrar, "registerHook">;
 	getTaskEstablished?: () => boolean;
-	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorkers">;
+	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorkers" | "detached" | "grants">;
+	jobOperations?: Pick<JobOperations, "list">;
 	memoryCommitBridge?: MemoryInterventionRegistration | undefined;
 	interactiveGuidance?: boolean;
 	/** An ACP client that advertised interviews: the prompt offers ask_user without the TUI-only guidance. */
@@ -1148,7 +1156,27 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
 		lastTurnAuthoredChecks: () =>
-			turnAuthoredChecks(deps.readSessionEntries?.() ?? [], deps.session?.current()?.cwd ?? process.cwd()),
+			turnAuthoredChecks(
+				activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined),
+				deps.session?.current()?.cwd ?? process.cwd(),
+			),
+		lastTurnEnd: () => {
+			// A cancelled submit waiting for worker receipts can append its sidecar after its successor's.
+			const entries = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
+			const ends = new Map<string | null, TurnEnd>();
+			for (let index = entries.length - 1; index >= 0; index -= 1) {
+				const entry = entries[index];
+				if (entry?.kind === "message" && ends.has(entry.turnId)) return structuredClone(ends.get(entry.turnId) ?? null);
+				if (entry?.kind !== "custom" || entry.customType !== "turnOutcome") continue;
+				const turnEnd = (entry.data as { turnEnd?: TurnEnd } | null | undefined)?.turnEnd;
+				if (typeof turnEnd?.id === "string" && !ends.has(entry.parentTurnId)) ends.set(entry.parentTurnId, turnEnd);
+			}
+			return structuredClone(ends.get(null) ?? null);
+		},
+		lastTurnEndLabel() {
+			const end = this.lastTurnEnd?.() ?? null;
+			return end === null ? null : deriveTurnEndLabel(end);
+		},
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
 		whenIdle: turnPhase.whenIdle,

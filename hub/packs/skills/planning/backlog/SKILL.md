@@ -90,7 +90,7 @@ papered over.
 
 Local fallback: when the workspace has no GitHub remote, `gh` is unavailable,
 or the user asks for local tracking, in PanCode create each confirmed ticket
-with the `tasks` tool (`action="plan"` or `action="add"`, one entry per ticket
+with the `tasks` tool (`ops=[{op:"plan", title:"<board>", tasks:[...]}]` or `ops=[{op:"add", tasks:[...]}]`, one entry per ticket
 in `tasks` carrying its title and acceptance criteria) and capture the task
 ids; elsewhere return the confirmed checklist in chat. Say which target was
 used and why.

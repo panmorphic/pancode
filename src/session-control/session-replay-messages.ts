@@ -778,7 +778,8 @@ function decisionsAsOfCheckpoint(entries: ReadonlyArray<SessionEntry>): string |
 			.filter((decision) => decision.status === "active")
 			.map((decision) => {
 				const why = decision.rationale ?? decision.source_question;
-				return `${decisionRef(interview.interviewId, decision.key)} ${oneLine(decision.value)}${why ? ` (${oneLine(why)})` : ""}`;
+				const openTag = decision.open === true ? " [open]" : "";
+				return `${decisionRef(interview.interviewId, decision.key)} ${oneLine(decision.value)}${openTag}${why ? ` (${oneLine(why)})` : ""}`;
 			}),
 	);
 	if (rows.length === 0) return null;

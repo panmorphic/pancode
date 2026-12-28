@@ -62,6 +62,8 @@ export interface TurnMiddlewareDeps {
 	 * of the earlier turn that opened the step pipeline it continues (bt-12 #4). Null off a step-policy turn.
 	 */
 	stepTurnEnd?: () => { continues: boolean; startTurnId?: string } | null;
+	/** True for a headless `pancode run` session; watched sessions (TUI, web, ACP) are false. */
+	headless?: boolean | undefined;
 	/** Facts the host itself seals on every ended turn beside the middleware's, such as a headless run's spent observation pool (CLI-P42). */
 	hostCompletionFacts?: () => CompletionFact[];
 	/** The outputs the session's operator prompts named that do not exist at the seal (M-4): each is a `missing_output`. */
