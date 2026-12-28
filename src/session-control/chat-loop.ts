@@ -42,7 +42,7 @@ import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../core/turn-constraints.js";
-import { type DoubtReviewer, deriveTurnEndLabel, type TurnEnd, type TurnEndLabel } from "../core/turn-end.js";
+import { deriveTurnEndLabel, type TurnEnd, type TurnEndLabel, turnEndDoubts } from "../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
@@ -587,8 +587,7 @@ export interface ChatLoop {
 	/** How the last turn ended as the host sealed it (fleet design 4.3); null before a turn ends. */
 	lastTurnCompletion?(): SealedCompletion | null;
 	lastTurnAuthoredChecks?(): TurnAuthoredCheckSummary;
-	/** Standing plain doubt facts for the last settled turn, empty when none stand. */
-	lastTurnDoubts?(): string[];
+	lastTurnDoubts?(): readonly string[];
 	/** The last settled TurnEnd record on the active branch (live or resumed); null before a turn ends. */
 	lastTurnEnd?(): TurnEnd | null;
 	/** One-word label derived on demand from {@link lastTurnEnd}; never stored. */
@@ -742,8 +741,6 @@ export interface CreateChatLoopDeps {
 	turnOutcomeCollector?: TurnOutcomeCollector;
 	/** Facts the host seals on an ended turn beside the middleware's, such as the finish contract's on a declared partly_done. */
 	hostCompletionFacts?: () => ReadonlyArray<CompletionFact>;
-	/** Fresh-context reviewer for handed-over turns whose only passing checks are self-written. */
-	reviewSelfWrittenChecks?: DoubtReviewer;
 	/** Lets the session's mail host move its live routes for the lead that started it. */
 	teamRoutes?: TeamRouteSeat;
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
@@ -1164,9 +1161,8 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 				activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined),
 				deps.session?.current()?.cwd ?? process.cwd(),
 			),
-		lastTurnDoubts() {
-			return [...((state.turnSealedCompletion ? state.turnSealedCompletion.doubts : this.lastTurnEnd?.()?.doubts) ?? [])];
-		},
+		lastTurnDoubts: () =>
+			state.turnSealedCompletion ? (state.turnSealedCompletion.doubts ?? []) : turnEndDoubts(api.lastTurnEnd?.()),
 		lastTurnEnd: () => {
 			// A cancelled submit waiting for worker receipts can append its sidecar after its successor's.
 			const entries = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);

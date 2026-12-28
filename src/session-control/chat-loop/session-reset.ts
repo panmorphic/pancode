@@ -59,7 +59,7 @@ export function createChatLoopSessionReset(
 			state.lastStepPipeline = null;
 			state.turnSealedCompletion = null;
 			state.turnCompletion = null;
-			state.turnReview = null;
+			state.finishRoundSpent = false;
 			state.stepTurnScope = null;
 			state.currentAskUserPolicy = undefined;
 			state.boundaryStop = null;

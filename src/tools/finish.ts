@@ -12,7 +12,7 @@ import {
 } from "../core/completion.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
-import { type CompletionFact, factsRaiseDoubt, standingDoubtFacts, type TurnEndReview } from "../core/turn-end.js";
+import { type CompletionFact, factsRaiseDoubt, standingDoubtFacts } from "../core/turn-end.js";
 import { isRecord } from "../core/type-guards.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -41,7 +41,6 @@ export function sealCompletion(
 	facts: ReadonlyArray<CompletionFact>,
 	missingOutputs: ReadonlyArray<string> = [],
 	authoredChecks?: Pick<TurnAuthoredCheckSummary, "allPassingSelfWritten" | "doubt"> | null,
-	review?: TurnEndReview | null,
 ): SealedCompletion {
 	const unique = [
 		...new Set<CompletionFact>([...facts, ...(missingOutputs.length > 0 ? ["missing_output" as const] : [])]),
@@ -50,7 +49,7 @@ export function sealCompletion(
 	const doubts =
 		authoredChecks === undefined
 			? []
-			: standingDoubtFacts({ claim: declaration?.state ?? null, facts: unique, missingOutputs, authoredChecks, review });
+			: standingDoubtFacts(declaration?.state ?? null, unique, missingOutputs, authoredChecks);
 	const base = { facts: unique, ...(doubts.length ? { doubts } : {}) };
 	if (declaration === null)
 		return { declared: false, claimed: null, assessed: "unknown", limitations: [], unverified: missing, ...base };

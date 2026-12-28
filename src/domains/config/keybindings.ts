@@ -324,7 +324,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	"pancode.turn.record": {
 		defaultKeys: "alt+h",
 		label: "Turn record",
-		description: "Show the full TurnEnd record, facts, checks, and review of the last turn",
+		description: "Show the full TurnEnd record, facts, and checks of the last turn",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,

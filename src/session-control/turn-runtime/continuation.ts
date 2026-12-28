@@ -7,29 +7,23 @@
  * carries on at finishTurn.
  */
 
-import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { lastTurnReply } from "../../core/answer-segments.js";
-import { callFactsIn, turnAuthoredChecks } from "../../core/call-fact.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
-import { branchDoubtSpent, formatDoubtReturnMessage, standingDoubtFacts } from "../../core/turn-end.js";
+import { formatDoubtReturnMessage } from "../../core/turn-end.js";
 import type { HostInsertSource, TurnCollection } from "../../domains/session/entries.js";
-import { activePath } from "../../domains/session/tree/active-path.js";
 import type { AgentMessage } from "../../engine/types.js";
-import { unattendedTurn } from "../../tools/finish.js";
+import { finishRoundDue, unattendedTurn } from "../../tools/finish.js";
 import {
 	claimToolMarkupReprompt,
 	classifyTurnEnding,
 	endedOnCancelledInterview,
-	extractText,
 	hasStructuredToolCall,
 	noAnswerReprompt,
 	type ToolMarkupRepromptBudget,
 } from "../chat-loop/messages.js";
 import { withSettledHistory } from "../message-list-digest.js";
 import { OVERSIZED_RESULT_STOP } from "../turn-context.js";
-import { turnCallFacts } from "../turn-middleware/turn-end.js";
 import { type AgentRuntime, beginRound } from "../turn-state.js";
 import { type AgentBuildScope, settleTerminalToolTurn } from "./scope.js";
 
@@ -55,14 +49,8 @@ export function createContinuation(scope: AgentBuildScope) {
 			const requirementChanged = scope.requiredToolReminder !== null;
 			if (scope.requiredToolReminder !== null) {
 				// Context-only host tails preserve task authority and the cached prefix (#423).
-				const rule = scope.requiredToolRule;
-				pushHostInsert(
-					"required-tool",
-					{ role: "user", content: scope.requiredToolReminder, timestamp: Date.now() },
-					rule !== null ? { rule } : undefined,
-				);
+				pushHostInsert("required-tool", { role: "user", content: scope.requiredToolReminder, timestamp: Date.now() });
 				scope.requiredToolReminder = null;
-				scope.requiredToolRule = null;
 			}
 			const contextChanged =
 				(await middleware.prepareToolContinuation(scope.localRuntime, signal)) ||
@@ -145,8 +133,12 @@ export function createContinuation(scope: AgentBuildScope) {
 	// only for a final message this hook never saw: an engine that does not
 	// call finishTurn, or its thrown-failure path.
 	const finishTurn: AgentHook<"finishTurn"> = async (turn) => {
+		const pinnedFinishReturn = state.pinnedFinishInFlight;
+		state.pinnedFinishInFlight = false;
 		const final =
-			!hasStructuredToolCall(turn.message) || (turn.batchTerminated ?? scope.pendingTerminalToolResult !== null);
+			!hasStructuredToolCall(turn.message) ||
+			(turn.batchTerminated ?? scope.pendingTerminalToolResult !== null) ||
+			pinnedFinishReturn;
 		const abortedOrErrored = turn.message.stopReason === "error" || turn.message.stopReason === "aborted";
 		const stopAtBoundary = (turnFinished: boolean) =>
 			scope.currentRun() && deps.stopAtToolBoundary?.({ turnFinished }) === true;
@@ -161,11 +153,14 @@ export function createContinuation(scope: AgentBuildScope) {
 		}
 		// A declared turn still settles before a queued message carries the run on: its terminal row, turn_end and seal
 		// belong to it, and the returns after turn_end below hand the queue over (FX-38).
-		if (!final || (scope.localRuntime.agent.hasQueuedMessages?.() === true && state.turnCompletion === null))
+		if (
+			!final ||
+			(scope.localRuntime.agent.hasQueuedMessages?.() === true && state.turnCompletion === null && !pinnedFinishReturn)
+		)
 			return undefined;
 		// `finish` is turn-terminal (fleet design 4.3, FX-38): a required tool still pending after a declared completion
-		// asks for nothing more.
-		if (state.turnCompletion !== null) scope.requiredToolReminder = null;
+		// or after the one pinned doubt return asks for nothing more.
+		if (state.turnCompletion !== null || pinnedFinishReturn) scope.requiredToolReminder = null;
 		if (scope.requiredToolReminder !== null && scope.currentRun() && state.activeInterruptReason === null) {
 			if (stopAtBoundary(false)) return { action: "end" };
 			return { action: "continue" };
@@ -175,7 +170,10 @@ export function createContinuation(scope: AgentBuildScope) {
 		// already told it tools are off, and an interview the operator dismissed is theirs to follow up.
 		const priorMessages = scope.localRuntime.agent.state.messages.filter((message) => message !== turn.message);
 		const reprompt =
-			state.turnCompletion === null && turn.message.stopReason === "stop" && !endedOnCancelledInterview(priorMessages)
+			state.turnCompletion === null &&
+			!pinnedFinishReturn &&
+			turn.message.stopReason === "stop" &&
+			!endedOnCancelledInterview(priorMessages)
 				? noAnswerReprompt(classifyTurnEnding([...priorMessages, turn.message]), state.turnCallsDone)
 				: null;
 		const repromptBudget: ToolMarkupRepromptBudget | null =
@@ -198,94 +196,60 @@ export function createContinuation(scope: AgentBuildScope) {
 		context.flushReconciledSnapshot();
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;
-		const finishAttached = scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish);
+		// An unwatched turn that did work and ended undeclared gets one round pinned to finish only when host facts raise a doubt.
 		const locked = state.synthesisToolLock || state.toolBudgetLock;
-		const unattended = unattendedTurn({
+		const turnKind = {
 			headless: deps.headless === true,
 			origin: state.currentTurnOrigin?.origin,
 			promptOrigin: state.promptOrigin,
-		});
+		};
+		const finishRoundFor = (calledWork: boolean): boolean =>
+			finishRoundDue({
+				...turnKind,
+				replied: state.turnReplied,
+				declared: state.turnCompletion !== null,
+				calledWork,
+				spent: state.finishRoundSpent,
+				toolsLocked: locked,
+				endedOnTerminalTool: terminal !== null,
+				finishAttached: scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish),
+				facts: state.turnSealedCompletion?.facts ?? [],
+			});
 		let stalledYield = false;
 		try {
 			stalledYield = await middleware.fireTurnEnd(
 				scope.localRuntime,
 				scope.localRuntime.agent.state.messages,
 				terminal ?? undefined,
-				() => unattended && !state.finishRoundSpent && !locked && finishAttached && state.turnReplied && !terminal,
+				() => finishRoundFor(true),
 			);
 		} finally {
 			scope.stallSuspendDepth -= 1;
 			scope.lastActivityAt = performance.now();
 		}
-		if (!scope.currentRun() || state.activeInterruptReason !== null || abortedOrErrored) return undefined;
-		if (state.continuation.requested) {
+		if (!scope.currentRun() || state.activeInterruptReason !== null) return undefined;
+		if (abortedOrErrored) return undefined;
+		// After the one return for a doubt, the turn ends in any case (even if a sibling tasks call failed).
+		if (pinnedFinishReturn) return { action: "end" };
+		if (!state.continuation.requested) {
+			const doubts = state.turnSealedCompletion?.doubts ?? [];
+			const obs = state.turnSealedCompletion?.facts.includes("observation_budget") === true;
+			const worked = state.turnCalledWork || stalledYield;
+			if (!unattendedTurn(turnKind) || state.finishRoundSpent || locked || !doubts.length || !worked || obs)
+				return undefined;
 			if (stopAtBoundary(false)) return { action: "end" };
-			state.continuation.carryIntoRun();
+			const pin = finishRoundFor(worked);
+			state.finishRoundSpent = true;
+			if (pin) {
+				state.pinnedFinishInFlight = true;
+				middlewareToolChoice.apply([{ kind: "require_tool", toolName: ToolNames.Finish }]);
+			} else state.turnCompletion = null;
+			scope.requiredToolReminder = formatDoubtReturnMessage(doubts, pin ? "finish" : "return");
 			return { action: "continue" };
 		}
-		const entries = deps.readSessionEntries?.() ?? [];
-		const branch = activePath(entries, state.lastTurnId ?? undefined);
-		const claimState = state.turnCompletion?.state ?? null;
-		const spent = state.finishRoundSpent || branchDoubtSpent(branch, scope.rt.callFacts.revision());
-		if (!unattended || claimState === "partly_done" || claimState === "not_done" || spent) return undefined;
-		const cwd = deps.sessionCwd?.() ?? process.cwd();
-		const seal = turnAuthoredChecks(branch, cwd, state.activeUserTurnId ?? undefined);
-		const observed = turnCallFacts(entries, state.activeUserTurnId, state.lastTurnId);
-		const facts = state.turnSealedCompletion?.facts ?? observed.facts;
-		const needsReview = seal.allPassingSelfWritten && !facts.includes("failed_check") && !state.turnReview;
-		if (needsReview && state.turnCalledWork && deps.reviewSelfWrittenChecks) {
-			const sigs = [state.submitOwner?.signal, scope.localRuntime.agent.signal].filter((s): s is AbortSignal => !!s);
-			const signal = sigs.length ? AbortSignal.any(sigs) : undefined;
-			const msgs = scope.localRuntime.agent.state.messages;
-			const request = extractText([...msgs].reverse().find((m) => m.role === "user") as AgentMessage);
-			const reply = lastTurnReply(msgs)?.text ?? extractText(turn.message);
-			const start = Math.max(
-				0,
-				branch.findIndex((r) => r.turnId === state.activeUserTurnId),
-			);
-			const checks = [...callFactsIn(branch.slice(start))].flatMap((f) =>
-				f.check ? [`${f.check.name}: ${f.outcome}`] : [],
-			);
-			const basePaths = observed.effects.kind !== "none" ? (observed.effects.paths ?? []) : [];
-			const changedPaths = [...basePaths, ...seal.files.map((f) => path.resolve(cwd, f))];
-			const claim = `${state.turnCompletion ? `Declared: ${state.turnCompletion.state}` : "Undeclared"}${reply ? `\n${reply}` : ""}`;
-			scope.stallSuspendDepth += 1;
-			try {
-				state.turnReview = await deps.reviewSelfWrittenChecks({
-					cwd,
-					request,
-					claim,
-					facts: [...(state.turnSealedCompletion?.doubts ?? []), ...checks],
-					changedPaths,
-					authorConnection: scope.localRuntime.connectionId,
-					authorModel: scope.localRuntime.wireModelId,
-					...(signal ? { signal } : {}),
-				});
-			} finally {
-				scope.stallSuspendDepth -= 1;
-				scope.lastActivityAt = performance.now();
-			}
-			const st = state.turnReview.status;
-			if (!scope.currentRun() || state.activeInterruptReason || signal?.aborted || (st !== "passed" && st !== "failed"))
-				return { action: "end" };
-		}
-		const rev = state.turnReview;
-		const doubts = rev
-			? standingDoubtFacts({
-					claim: claimState,
-					facts,
-					missingOutputs: deps.missingOutputs?.(),
-					authoredChecks: rev.status === "passed" ? null : seal,
-					review: rev,
-				})
-			: (state.turnSealedCompletion?.doubts ?? []);
-		if (!doubts.length || !(state.turnCalledWork || stalledYield) || locked || facts.includes("observation_budget"))
-			return undefined;
+		if (state.turnCompletion !== null) return undefined;
 		if (stopAtBoundary(false)) return { action: "end" };
-		state.finishRoundSpent = true;
-		state.turnCompletion = null;
-		scope.requiredToolRule = "doubt-return";
-		scope.requiredToolReminder = formatDoubtReturnMessage(doubts, finishAttached && !claimState ? "finish" : "return");
+		state.continuation.carryIntoRun();
 		return { action: "continue" };
 	};
 	// What the post-settle resubmit did between runs, done inside this one:

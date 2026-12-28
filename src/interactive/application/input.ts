@@ -10,8 +10,9 @@ import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { deriveTurnEndLabel, formatDoubtReturnMessage, formatTurnReviewNote } from "../../core/turn-end.js";
+import { formatDoubtReturnMessage, formatTurnEndRecord } from "../../core/turn-end.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
+import { activePath } from "../../domains/session/tree/active-path.js";
 import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
@@ -904,16 +905,8 @@ export function createAppInput(scope: ApplicationScope) {
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	const openTurnRecord = (): void => {
 		const e = deps.chat.lastTurnEnd?.();
-		const text = e
-			? [
-					`Turn ${e.id} (${deriveTurnEndLabel(e)}) · ${e.terminal.kind}${e.terminal.cause ? `: ${e.terminal.cause}` : ""}`,
-					`claim: ${e.claim.kind === "declared" ? e.claim.state : e.claim.reason} · assessed: ${e.assessment.verdict} · facts: ${e.assessment.facts.join(", ") || "none"}${e.doubtReturned ? " · returned" : ""}`,
-					...(e.effects.kind !== "none" && e.effects.paths?.length ? [`effects: ${e.effects.paths.join(", ")}`] : []),
-					...(e.review ? [`review: ${formatTurnReviewNote(e.review)}`] : []),
-					...(e.doubts?.length ? [`doubts: ${e.doubts.join("; ")}`] : []),
-				].join("\n")
-			: "No turn record yet.";
-		appendNotice("info", text, scope.appPresentation.busNoticeSink);
+		const rows = e ? activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? []) : [];
+		appendNotice("info", e ? formatTurnEndRecord(e, rows) : "No turn record yet.", scope.appPresentation.busNoticeSink);
 	};
 	const sendBackDoubt = (): boolean => {
 		const facts = deps.chat.lastTurnDoubts?.() ?? [];

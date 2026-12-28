@@ -128,9 +128,11 @@ export function createPresentationPanels(scope: PresentationScope) {
 		getTurnDoubt: () => {
 			const facts = deps.chat.lastTurnDoubts?.() ?? [];
 			if (!facts.length) return null;
-			const k = [keybindings.actionLabel("pancode.doubt.return"), keybindings.actionLabel("pancode.turn.record")];
-			const hint = [k[0] && `${k[0]} send back`, k[1] && `${k[1]} record`].filter(Boolean).join(` ${GLYPH.sep} `);
-			return `Doubt: ${facts.join("; ")}${hint ? ` ${GLYPH.sep} ${hint}` : ""}`;
+			const a = keybindings.actionLabel("pancode.doubt.return");
+			const b = keybindings.actionLabel("pancode.turn.record");
+			return [`Doubt: ${facts.join("; ")}`, a && `${a} send back`, b && `${b} record`]
+				.filter(Boolean)
+				.join(` ${GLYPH.sep} `);
 		},
 		isCommandRunning: (id) =>
 			deps.backgroundWork?.list().some((shell) => shell.id === id && shell.state === "running") === true,

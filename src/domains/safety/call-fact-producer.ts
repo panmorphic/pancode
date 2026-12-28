@@ -113,19 +113,14 @@ function pathStatFingerprint(target: string): string | null {
 	}
 }
 
-function beforeStatsFor(
-	tool: string,
-	args: Record<string, unknown>,
-	cwd: string,
-	classify: (tool: string, args: Record<string, unknown>) => CallClassification,
-): Map<string, string | null> | undefined {
+function beforeStatsFor(tool: string, args: Record<string, unknown>, cwd: string, paths: () => readonly string[]) {
 	const targets =
 		NON_OPAQUE_WRITERS.has(tool) && typeof args?.path === "string" && args.path.length > 0
 			? [path.resolve(cwd, args.path)]
 			: tool === ToolNames.Bash && typeof args?.command === "string"
-				? classify(tool, args).changedPaths
+				? paths()
 				: [];
-	return targets.length > 0 ? new Map(targets.map((abs) => [abs, pathStatFingerprint(abs)])) : undefined;
+	return targets.length ? new Map(targets.map((abs) => [abs, pathStatFingerprint(abs)])) : undefined;
 }
 
 function checkFactOf(reading: CallClassification, settled: boolean): CallFactCheck | undefined {
@@ -531,7 +526,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				const pkg = parsePackageJson(file, cwd);
 				manifests.set(file, pkg.ok ? pkg.scripts : {});
 			}
-			const beforeStats = beforeStatsFor(tool, args, cwd, classify);
+			const beforeStats = beforeStatsFor(tool, args, cwd, () => classify(tool, args).changedPaths);
 			return {
 				args,
 				startRevision: currentRevision,

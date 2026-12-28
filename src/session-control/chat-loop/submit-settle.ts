@@ -17,7 +17,7 @@ import type { ChatSubmitOptions, StepPipelineEnd } from "../chat-loop.js";
 import { lastToolCallOf } from "../continuation-tool-call.js";
 import type { SubmitEvidence } from "../run-evidence.js";
 import { type StepRun, stepTurnOutcome } from "../step-start.js";
-import { turnCallFacts } from "../turn-middleware/turn-end.js";
+import { turnCallFacts, turnEvidence } from "../turn-middleware/turn-end.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
 import { type AgentRuntime, clearActiveInterrupt, takeInterruptedCall } from "../turn-state.js";
 import { noOutcomeUsage } from "../worker-receipts.js";
@@ -255,11 +255,15 @@ export async function settleSubmittedTurn(
 			const submitMessages = evidence.messages();
 			const finalMessage = findLastEntry(submitMessages, (message) => message.role === "assistant");
 			const entriesAtSettle = deps.readSessionEntries?.() ?? deps.session.readEntries();
-			const seal = turnAuthoredChecks(
-				activePath(entriesAtSettle, lastTurnIdAtSettle ?? undefined),
-				deps.session.current()?.cwd ?? process.cwd(),
-				userTurnId,
-			);
+			const hit = state.turnSealedCompletion ? turnEvidence.get(state.turnSealedCompletion) : undefined;
+			const cachedSeal = hit?.leaf === lastTurnIdAtSettle ? hit : null;
+			const seal =
+				cachedSeal?.seal ??
+				turnAuthoredChecks(
+					activePath(entriesAtSettle, lastTurnIdAtSettle ?? undefined),
+					deps.session.current()?.cwd ?? process.cwd(),
+					userTurnId,
+				);
 			const finalEntry = entriesAtSettle.find((entry) => entry.turnId === lastTurnIdAtSettle);
 			const finalPayload =
 				finalEntry?.kind === "message" && finalEntry.role === "assistant"
@@ -308,7 +312,7 @@ export async function settleSubmittedTurn(
 				return { kind: "completed" };
 			};
 			const end = terminal();
-			const observed = turnCallFacts(entriesAtSettle, userTurnId, lastTurnIdAtSettle);
+			const observed = cachedSeal?.observed ?? turnCallFacts(entriesAtSettle, userTurnId, lastTurnIdAtSettle);
 			const missing = loop.missingOutputs();
 			const settledSealed = sealCompletion(
 				state.turnCompletion,
@@ -320,7 +324,6 @@ export async function settleSubmittedTurn(
 				],
 				missing,
 				seal,
-				state.turnReview,
 			);
 			const external = agentRuntime.runtimeResolution.runtime.externalAgentLoop !== undefined;
 			const attached = agentRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish);
@@ -346,11 +349,11 @@ export async function settleSubmittedTurn(
 					facts: settledSealed.facts,
 					verdict: settledSealed.assessed,
 					...(missing.length ? { missingOutputs: missing } : {}),
+					...(observed.failedChecks.length ? { failedChecks: observed.failedChecks } : {}),
 				},
 				outstanding: turnOutstanding(deps, lastTurnIdAtSettle, userTurnId, submittedAt, workerRunIds, questions),
 				...(settledSealed.doubts?.length ? { doubts: settledSealed.doubts } : {}),
 				...(state.finishRoundSpent ? { doubtReturned: true as const } : {}),
-				...(state.turnReview !== null ? { review: state.turnReview } : {}),
 			};
 			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
 			if (!sameSession()) return true;

@@ -7,6 +7,7 @@ import { relativeWithin } from "../../core/path-containment.js";
 import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
+import { namedRedChecks } from "../../core/turn-end.js";
 import type { RunResultOutput, ToolCallStat } from "../../domains/dispatch/types.js";
 import {
 	AUTONOMOUS_CAP_EXIT_CODE,
@@ -501,6 +502,13 @@ export function resolveHeadlessTerminalVerdict(params: {
 		const failureMessage = `pancode run: ${missing.length > 0 ? missing.join("; ") : "missing output"}`;
 		terminal = failed(failureMessage, "missing_output");
 		appendStderr(failureMessage);
+	}
+	const red =
+		terminal.exitCode === 0 ? namedRedChecks(options.prompt, chat.lastTurnEnd?.()?.assessment.failedChecks) : [];
+	if (red.length > 0) {
+		const msg = `pancode run: named check failed: ${red.join("; ")}`;
+		terminal = failed(msg, "verify_failed");
+		appendStderr(msg);
 	}
 	// An absent claim stays unknown, but it cannot erase a check the host saw fail.
 	const { assessed } = sealedCompletion;
