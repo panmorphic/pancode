@@ -11,6 +11,7 @@ import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-lay
 import type { RouteResolution, RouteTarget } from "../../core/routes.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
+import type { DoubtReviewer } from "../../core/turn-end.js";
 import {
 	OTHER_COMPUTER_RULE_ID,
 	SESSION_CODE_CONSENT_RULE_ID,
@@ -357,6 +358,7 @@ export interface SafetyJudgeSeat {
 	review(subject: SafetyJudgeSubject): SafetyJudgeOutcome | Promise<SafetyJudgeOutcome>;
 	/** An operator approved a parked call; after an escalation that turns review back on. */
 	operatorApproved(): void;
+	readonly reviewDoubt?: DoubtReviewer;
 }
 
 /** One tool-free completion, as System One's one-shot port asks it. */

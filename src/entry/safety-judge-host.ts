@@ -36,7 +36,13 @@ import {
 	ESCAPE_SCOPE_CUSTOM_TYPE,
 	type EscapeScopeLedger,
 } from "../domains/safety/escape-scope.js";
-import { type FlowDestination, type FlowRestrictionSet, resolveModelDestination } from "../domains/safety/index.js";
+import {
+	type FlowDestination,
+	type FlowRestrictionSet,
+	isFlowRestrictionSet,
+	mergeFlowRestrictions,
+	resolveModelDestination,
+} from "../domains/safety/index.js";
 import {
 	createSafetyJudge,
 	resolveSafetyJudgeConfig,
@@ -384,14 +390,15 @@ export function createSafetyJudgeScriptFlow(deps: {
 		restrictionsForPaths(paths: ReadonlyArray<string>, cwd: string): FlowRestrictionSet | null;
 	};
 	cwd?: () => string;
-}): SafetyJudgeScriptFlow {
+}): (input: Parameters<SafetyJudgeScriptFlow>[0] & { inherited?: unknown }) => string | null {
 	return (input) => {
 		const connection = deps.providers.getConnection(input.connectionId);
 		if (connection === null) return `connection '${input.connectionId}' is not configured`;
 		const wireModelId = input.model ?? connection.defaultModel ?? null;
 		if (wireModelId === null) return `connection '${input.connectionId}' names no model to ask`;
 		const cwd = deps.cwd?.() ?? process.cwd();
-		const labels = deps.flow.restrictionsForPaths(input.paths, cwd);
+		const inherited = isFlowRestrictionSet(input.inherited) ? input.inherited : null;
+		const labels = mergeFlowRestrictions(inherited, deps.flow.restrictionsForPaths(input.paths, cwd));
 		const destination = resolveModelDestination({
 			connectionId: connection.id,
 			runtimeId: connection.runtime,
@@ -416,7 +423,7 @@ export function createSafetyJudgeHost(deps: {
 	session: () => SessionContract | undefined;
 	safety: Pick<SafetyContract, "decisions"> | undefined;
 	screen?: SafetyJudgeScreen;
-	admitScriptFlow?: SafetyJudgeScriptFlow;
+	admitScriptFlow?: (input: Parameters<SafetyJudgeScriptFlow>[0] & { inherited?: unknown }) => string | null;
 	/** Time added when the latest probe did not see the judge model loaded. */
 	loadAllowanceMs?: (connectionId: string, model: string | null) => number;
 	/** Either escalation threshold was reached; contained yolo ends its run on it (ob-yolo D4). */
@@ -513,7 +520,10 @@ function createEscapeScopeHost(deps: {
 const DOUBT_REVIEW_SYSTEM =
 	'Review work whose only passing checks were self-written. Read request, claim, host facts, and diff. Reply ONLY with JSON: {"verdict":"pass"|"fail","reason":"one short sentence","findings":["defect"]}.';
 
-function reviewThroughJudge(complete: SafetyJudgeCompletion, admitPaths?: SafetyJudgeScriptFlow): DoubtReviewer {
+function reviewThroughJudge(
+	complete: SafetyJudgeCompletion,
+	admitPaths?: (input: Parameters<SafetyJudgeScriptFlow>[0] & { inherited?: unknown }) => string | null,
+): DoubtReviewer {
 	return (input) =>
 		withJudgeCallCapture(async (): Promise<TurnEndReview> => {
 			const [fid, ctrl] = [`rv_${randomUUID()}`, new AbortController()];
@@ -558,7 +568,7 @@ function reviewThroughJudge(complete: SafetyJudgeCompletion, admitPaths?: Safety
 					return redactSecretString(body);
 				};
 				const prepare = (connectionId: string, model: string) => {
-					flowBlocked = admitPaths?.({ connectionId, model, paths }) ?? null;
+					flowBlocked = admitPaths?.({ connectionId, model, paths, inherited: input.inheritedFlow }) ?? null;
 					if (flowBlocked !== null) throw markRouteRefusal(new Error(flowBlocked));
 					if (!cached) cached = diffPrompt();
 					return cached;

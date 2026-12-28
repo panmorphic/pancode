@@ -75,6 +75,7 @@ export type DoubtReviewer = (input: {
 	facts: readonly string[];
 	changedPaths: readonly string[];
 	author: { connection: string; model: string };
+	inheritedFlow?: unknown;
 	signal?: AbortSignal;
 }) => Promise<TurnEndReview>;
 
