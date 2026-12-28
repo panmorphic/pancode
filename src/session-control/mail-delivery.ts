@@ -40,7 +40,7 @@ import { randomUUID } from "node:crypto";
 import { turnAuthoredChecks } from "../core/call-fact.js";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
-import { factsRaiseDoubt, type TurnEnd } from "../core/turn-end.js";
+import { COMPLETION_FACT_NOTES, type TurnEnd } from "../core/turn-end.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
@@ -346,27 +346,28 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		for (const [task, info] of inRun) if (task !== expired && info.phase === "injected") spared.add(task);
 	};
 	/** Settle a task whose turn ended, or hand a spared one back to the model as still open. */
-	const settle = (
-		owner: MailHost,
-		task: string,
-		end: TurnEnd | null | undefined,
-		ok: boolean,
-		fallback: string,
-	): void => {
+	const settle = (owner: MailHost, task: string, end: TurnEnd | null, ok: boolean, fallback: string): void => {
 		const held = heldNotes.get(task);
 		heldNotes.delete(task);
 		if (!spared.delete(task)) {
-			const own = end?.mailTasks?.includes(task) ? end : null;
+			if (!end?.mailTasks?.includes(task)) {
+				owner.settled(task, "failed", ok ? "missing settled task evidence" : fallback);
+				return;
+			}
+			const { facts, status } = end.assessment;
+			const review = end.review?.status;
 			const done =
 				ok &&
-				own?.terminal.kind === "completed" &&
-				own.assessment.status === "settled" &&
-				!factsRaiseDoubt(own.assessment.facts) &&
-				(own.claim.kind === "none" || own.assessment.verdict === "done") &&
-				!own.doubts?.length &&
-				(!own.review || own.review.status === "passed");
-			const note = own ? `turn_end=${own.id}` : fallback;
-			owner.settled(task, done ? "done" : "failed", done && held ? `${note}\n${held}` : note);
+				end.terminal.kind === "completed" &&
+				status === "settled" &&
+				(end.claim.kind === "none" || end.claim.state === "done") &&
+				!facts.some((fact) => fact === "failed_check" || fact === "missing_output") &&
+				(review !== "failed" || (end.doubtReturned && !facts.includes("unvalidated_mutation")));
+			const notes = [`turn_end=${end.id}`, ...facts.map((fact) => COMPLETION_FACT_NOTES[fact])];
+			if (review) notes.push("checks were self-written");
+			if (review && review !== "passed" && review !== "failed") notes.push(`nobody read it (${review})`);
+			if (done && held) notes.push(held);
+			owner.settled(task, done ? "done" : "failed", notes.join("\n"));
 			return;
 		}
 		pending.push({
@@ -536,7 +537,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		lastEnd = null;
 		if (host === null || deps.sessionId() !== host.sessionId) return;
 		const failure = runFailureNote(event);
-		const end = deps.api().lastTurnEnd?.();
+		const end = deps.api().lastTurnEnd?.() ?? null;
 		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 		const stillQueued = new Set(
 			deps
@@ -744,7 +745,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 						const entries = deps.readEntries();
 						for (let i = entries.length - 1; i >= 0 && !end; i--) end = recordedEnd(entries[i], result.turnId);
 					}
-					for (const task of tasks) settle(current, task, end, result.status === "succeeded", fallback);
+					for (const task of tasks) settle(current, task, end ?? null, result.status === "succeeded", fallback);
 				},
 				() => {
 					refused = true;
