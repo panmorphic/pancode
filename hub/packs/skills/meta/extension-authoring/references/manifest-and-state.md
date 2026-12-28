@@ -70,9 +70,9 @@ replaced it only for a `readOnly` or `idempotent` tool, so declare
 
 A tool result may add `summary` (non-empty, at most 2048 bytes). The model then
 sees the summary and a `detail_ref`; the full `text` and `data` are stored for
-the session and `ledger(action="detail", ref=...)` pages through them. Without a
-saved session the model gets the full result. Promoted tools never reach
-workers.
+the session and `gateway(op="call", capability="detail", args={ref: ...})` pages
+through them. Without a saved session the model gets the full result. Promoted
+tools never reach workers.
 
 Observation names: `session_open`, `session_close`, `turn_start`, `turn_end`,
 `tool_end`, `permission_requested`, `permission_resolved`, `dispatch_started`,

@@ -900,37 +900,24 @@ async function startBash(
 export const bashTool: BuiltinToolSurface = {
 	name: ToolNames.Bash,
 	description:
-		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s. Before a long install or build, set timeout_ms explicitly (1800000 for 30 min) and confirm the remaining run allows that plus time to collect and report. Headless --timeout or the worker wall clock can stop it sooner. If unsure, defer to the operator. background=true returns at once, not extra time. Use panes for long-lived processes. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
+		"Fresh bash at workspace root (or cwd); state does not persist. 16 MiB hard cap that stops the child (run_script streams unbounded output). Before long builds/installs, set timeout_ms and ensure time to collect and report within run/worker deadline; if unsure defer to operator. Use panes for long-lived processes. Networking follows host OS isolation (disabling web_fetch does not isolate bash).",
 	parameters: Type.Object({
-		command: Type.String({ description: "Bash command to execute." }),
-		cwd: Type.Optional(
-			Type.String({
-				description: "Relative subdirectory of the workspace root. Outside the root needs the sandbox.",
-			}),
-		),
+		command: Type.String({ description: 'Shell command; "kill <id>" stops a background command.' }),
+		cwd: Type.Optional(Type.String({ description: "Relative workspace subdir; outside needs sandbox." })),
 		unsandboxed: Type.Optional(
-			Type.Boolean({
-				description:
-					"Leave the sandbox, only after a command failed because of it (credentials, a path outside the writable roots, startup files like .vscode); the operator decides.",
-			}),
+			Type.Boolean({ description: "Retry outside sandbox only after sandbox broke it; operator decides." }),
 		),
 		unsandboxed_reason: Type.Optional(Type.String({ description: UNSANDBOXED_REASON_DESCRIPTION })),
-		timeout_ms: Type.Optional(
-			Type.Number({
-				description:
-					"Command wall time in milliseconds (default 300000). Set a positive value for a long command, including in background. It cannot extend the run or worker deadline.",
-			}),
-		),
+		timeout_ms: Type.Optional(Type.Number({ description: "Wall time ms (default 300000)." })),
 		background: Type.Optional(
 			Type.Boolean({
 				description:
-					'Requires a session collector. After the completion notice use monitor(mode="collect", batch_id="<id>"). If still running, wait or collect again with the same id; do not resubmit the command. Command "kill <id>" stops it.',
+					'Needs session collector. Returns id, not extra time; monitor(mode="collect", batch_id="<id>"). Recollect, never resubmit.',
 			}),
 		),
 		output_policy: Type.Optional(
 			Type.Union([Type.Literal("full"), Type.Literal("bounded"), Type.Literal("summary"), Type.Literal("metadata-only")], {
-				description:
-					"Omit for a bounded head and tail; summary for noisy runs; metadata-only when only the outcome matters; full only for known-small output.",
+				description: "Omit for bounded head+tail; summary for noisy runs; metadata-only for status; full if small.",
 			}),
 		),
 	}),
