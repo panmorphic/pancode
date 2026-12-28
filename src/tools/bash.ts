@@ -30,8 +30,12 @@ import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
 import {
+	type BackgroundShell,
+	type BackgroundShellLimit,
 	type BackgroundShellLiveOutput,
+	backgroundShellDeadlineNote,
 	backgroundShellLabel,
+	formatElapsedSeconds,
 	renderBackgroundShellResult,
 } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
@@ -525,8 +529,15 @@ function bashTimeoutStatus(
 	return status;
 }
 
-/** An abort is the run ending under the command, never its own timeout, and the model has to be able to tell which (#445). */
+const AGENT_STOP_CAUSE = "stopped by the agent";
+
+/**
+ * An abort is the run ending under the command, never its own timeout, and the model has to be able to tell which
+ * (#445). The agent's own `kill <id>` is neither.
+ */
 function bashAbortStatus(elapsedMs: number, timeoutMs: number, cause: string | null): string {
+	if (cause === AGENT_STOP_CAUSE)
+		return `bash: command stopped at the agent's request after ${Math.round(elapsedMs / 1000)}s. Its output may be partial.`;
 	const span = `after ${Math.round(elapsedMs / 1000)}s of its ${limitWords(timeoutMs)} time limit`;
 	return cause === null
 		? `bash: command aborted ${span}. The host ended the run and recorded no cause.`
@@ -562,16 +573,15 @@ const BASH_WAIT_SLICE_TAIL_BYTES = 4 * 1024;
 
 interface LiveBashOutputHolder {
 	read: (() => BackgroundShellLiveOutput) | undefined;
+	/** The limit the executor armed, once it has; a handoff before then states none. */
+	limit?: BackgroundShellLimit;
 }
 
-function formatElapsedSeconds(ms: number): string {
-	return `${Math.round(ms / 100) / 10}s`;
-}
-
-function backgroundedBashResult(id: string, command: string): ToolResult {
+function backgroundedBashResult(shell: BackgroundShell, command: string): ToolResult {
+	const { id } = shell;
 	return {
 		kind: "ok",
-		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output; bash command "kill ${id}" stops it.`,
+		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output; bash command "kill ${id}" stops it.${backgroundShellDeadlineNote(shell)}`,
 		details: { backgroundId: id, outcome: "backgrounded", unresolved: true },
 	};
 }
@@ -589,7 +599,7 @@ async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOpt
 	const unknown = ids.filter((id) => !known.has(id));
 	if (work === undefined || unknown.length > 0)
 		return { kind: "error", message: `bash: no background command ${unknown.join(", ")} here; monitor lists them` };
-	for (const id of ids) work.stop(id, "stopped by the agent");
+	for (const id of ids) work.stop(id, AGENT_STOP_CAUSE);
 	const ended = await Promise.all(
 		ids.map(async (id) => {
 			const shell = await work.wait(id, KILL_BACKGROUND_WAIT_MS, options.signal);
@@ -603,15 +613,16 @@ async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOpt
 }
 
 function waitSlicedBashResult(
-	id: string,
+	shell: BackgroundShell,
 	command: string,
 	elapsedMs: number,
 	waitSliceMs: number,
 	live: BackgroundShellLiveOutput,
 ): ToolResult {
+	const { id } = shell;
 	const lines = [
 		`bash: running in the background as ${id} (${backgroundShellLabel(command)}) after ${formatElapsedSeconds(elapsedMs)}.`,
-		`Waiting yielded at the ${formatElapsedSeconds(waitSliceMs)} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running with its full timeout intact.`,
+		`Waiting yielded at the ${formatElapsedSeconds(waitSliceMs)} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running.${backgroundShellDeadlineNote(shell)}`,
 		`Continue waiting or collect its exit code and output with monitor(mode="collect", batch_id=${JSON.stringify(id)}).`,
 	];
 	if (live.omittedByPolicy === true) {
@@ -688,6 +699,13 @@ async function startBash(
 			cwd,
 			timeoutMs: requested,
 			...(deadlineAt === null ? {} : { deadlineAt }),
+			...(liveOutput === undefined
+				? {}
+				: {
+						onArmed: (limit, endsAt) => {
+							if (limit.by !== "idle") liveOutput.limit = { by: limit.by, ms: limit.ms, endsAt };
+						},
+					}),
 			...(signal === undefined ? {} : { signal }),
 			...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
 			...(options?.bashIdleMs !== undefined && options.bashIdleMs > 0 ? { idleMs: options.bashIdleMs } : {}),
@@ -1054,6 +1072,7 @@ export const bashTool: BuiltinToolSurface = {
 					command,
 					...(typeof args.cwd === "string" && args.cwd.length > 0 ? { cwd: args.cwd } : {}),
 					maxOutputBytes: launchMaxBytes,
+					...(liveOutput?.limit !== undefined ? { limit: liveOutput.limit } : {}),
 					readLiveOutput,
 					abort: (why) => {
 						cause = why;
@@ -1076,8 +1095,7 @@ export const bashTool: BuiltinToolSurface = {
 				return shell;
 			};
 			if (args.background === true) {
-				const shell = moveToBackground();
-				return backgroundedBashResult(shell.id, command);
+				return backgroundedBashResult(moveToBackground(), command);
 			}
 			const requested =
 				typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : BASH_DEFAULT_TIMEOUT_MS;
@@ -1111,7 +1129,7 @@ export const bashTool: BuiltinToolSurface = {
 						// Drop the control before moving so a second press reaches whatever sits behind this shell (#58).
 						release();
 						const shell = moveToBackground();
-						resolveMoved(backgroundedBashResult(shell.id, command));
+						resolveMoved(backgroundedBashResult(shell, command));
 						return { ok: true, message: `${label} moved to the background as ${shell.id}` };
 					},
 				});
@@ -1123,7 +1141,7 @@ export const bashTool: BuiltinToolSurface = {
 					release();
 					const shell = moveToBackground();
 					const elapsedMs = Math.round(performance.now() - startedAt);
-					resolveMoved(waitSlicedBashResult(shell.id, command, elapsedMs, waitSliceMs, readLiveOutput()));
+					resolveMoved(waitSlicedBashResult(shell, command, elapsedMs, waitSliceMs, readLiveOutput()));
 				}, waitSliceMs);
 			}
 			return await Promise.race([settle, movedPromise]);

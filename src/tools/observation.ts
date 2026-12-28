@@ -1017,6 +1017,8 @@ export function observationBudgetExhausted(input: {
 	reservation: ObservationReservation;
 	subject: string;
 	hint: string;
+	/** The refused read was an image: no narrower read exists, so the notice says when a whole read can succeed. */
+	image?: boolean;
 }): ToolResult {
 	const { tool, unit, reservation, subject, hint } = input;
 	const spent = `${poolSpent(reservation)} of ${formatSize(reservation.limitBytes)}${templateBound(reservation)}${reserveClause(reservation)}`;
@@ -1046,9 +1048,17 @@ export function observationBudgetExhausted(input: {
 	}
 	const message = rolled
 		? `observation budget for this turn is spent before ${tool} ${subject} (${spent}), so this call did not run. ` +
-			`${ROLL_NEXT} make this call again there and keep working on the task. Reading more than one budget ` +
-			`takes several batches, so narrow each read (offset/limit) and continue.`
-		: `observation budget exhausted for ${scope} before ${tool} ${subject}: ${spent}. ${hint}`;
+			`${ROLL_NEXT} make this call again there and keep working on the task. ` +
+			(input.image === true
+				? "The image was not delivered."
+				: "Reading more than one budget takes several batches, so narrow each read (offset/limit) and continue.")
+		: `observation budget exhausted for ${scope} before ${tool} ${subject}: ${spent}. ${
+				input.image !== true
+					? hint
+					: scope === "this run"
+						? "The image was not delivered and this run's budget does not refill: report it as unread."
+						: "The image was not delivered. Read it again by itself next turn."
+			}`;
 	const output =
 		input.format === "json"
 			? JSON.stringify({ status: "unavailable", reason: "observation-budget-exhausted", message })

@@ -57,6 +57,7 @@ import { emitClaudeToolPermissionDecision } from "../../src/engine/claude/tool-s
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { type AutonomyLevel, mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
+import { createBackgroundWork } from "../../src/tools/background-work.js";
 import {
 	BASH_DEFAULT_RESULT_DISPOSITION,
 	bashOutputCapResult,
@@ -70,6 +71,7 @@ import { publishFileAtomically, withFileMutationQueue } from "../../src/tools/fi
 import { findTool } from "../../src/tools/find.js";
 import { grepTool } from "../../src/tools/grep.js";
 import { lsTool } from "../../src/tools/ls.js";
+import { collectBackgroundShell } from "../../src/tools/monitor-collect.js";
 import { createReadTool, readTool } from "../../src/tools/read.js";
 import type { ToolRegistry } from "../../src/tools/registry/contract.js";
 import { acpHostReadOnlySource, HOST_READ_ONLY_SOURCES } from "../../src/tools/registry/verdicts.js";
@@ -238,6 +240,28 @@ describe("bash-exec-settlement", () => {
 			if (result.kind !== "error") return;
 			match(result.message, /The host ended the run and recorded no cause\./u);
 			strictEqual(result.details?.abortCause, null);
+		});
+
+		it("states the time limit where a command goes to the background, and a kill reports the agent's own stop", async (t) => {
+			const work = createBackgroundWork();
+			t.after(() => work.abortAll("test cleanup"));
+			const options = { backgroundWork: work, sessionId: "bg-kill" };
+			const handoff = await bashTool.run(
+				{ command: "sleep 30", timeout_ms: 60_000 },
+				{ ...options, promptCacheTtlMs: 250 },
+			);
+			ok(handoff.kind === "ok");
+			const id = String(handoff.details?.backgroundId);
+			const limit = /About (?:5\d(?:\.\d)?|60)s left of its 60s time limit; waiting does not extend it\./u;
+			match(handoff.output, limit);
+			const running = await collectBackgroundShell(work, id, 0, undefined);
+			ok(running.kind === "ok");
+			match(running.output, limit);
+
+			const killed = await bashTool.run({ command: `kill ${id}` }, options);
+			ok(killed.kind === "ok");
+			match(killed.output, /command stopped at the agent's request after \d+s\. Its output may be partial\./u);
+			doesNotMatch(killed.output, /host/iu);
 		});
 
 		it("clamps timeout_ms to the run's remaining --timeout (XR-12)", async () => {

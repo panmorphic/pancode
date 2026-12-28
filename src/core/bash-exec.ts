@@ -115,6 +115,8 @@ interface RunBashCommandOptions {
 	shellSandbox?: MainSandboxPolicy;
 	/** Called with the shell once it is spawned; off Windows its pid is also its process group id. */
 	onSpawn?: (shell: ChildProcess) => void;
+	/** Called once the timeout timer is armed, with the limit that armed it and the monotonic time it fires. */
+	onArmed?: (limit: BashTimeoutLimit, endsAt: number) => void;
 	/**
 	 * Called once when the shell has exited and its process group runs on (`sleep 100 &`), with the result so far. The
 	 * timeout is lifted and the group is the caller's to stop with `signal`; the returned promise settles once it is gone.
@@ -1141,6 +1143,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				killChild();
 			}, limit.ms);
 		}
+		if (limit !== null) options.onArmed?.(limit, performance.now() + limit.ms);
 		const limitField = limit === null ? {} : { timeoutLimit: limit };
 		// The idle stop names itself as the limit that ended the command; otherwise the armed limit stands.
 		const idleMs = clampTimerDelayMs(options.idleMs ?? 0);

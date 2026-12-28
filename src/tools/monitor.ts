@@ -28,7 +28,7 @@ import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import type { BackgroundWork } from "./background-work.js";
-import { BACKGROUND_SHELL_PREFIX, backgroundShellLabel } from "./background-work.js";
+import { BACKGROUND_SHELL_PREFIX, backgroundShellDeadlineNote, backgroundShellLabel } from "./background-work.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import {
@@ -929,7 +929,10 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 				}
 				const shells = deps.backgroundWork?.list(options?.sessionId) ?? [];
 				if (shells.length > 0) {
-					const shellLines = shells.map((shell) => `${shell.id} ${shell.state}  ${backgroundShellLabel(shell.command)}`);
+					const shellLines = shells.map(
+						(shell) =>
+							`${shell.id} ${shell.state}  ${backgroundShellLabel(shell.command)}${backgroundShellDeadlineNote(shell)}`,
+					);
 					listed = {
 						kind: "ok",
 						output: `${listed.output}\n\nbackground commands:\n${shellLines.join("\n")}`,
