@@ -20,6 +20,6 @@ deletes) run after PanCode snapshots the workspace (without a snapshot, reviewed
 Always refused: deleting `/`, home or a system tree; `mkfs` and block-device writes; fork bombs; writes into PanCode's
 config/state; reads of its credential store and secret paths; approved `.pancode/safety.yaml` rules.
 
-{dispatch} A plan-scale dispatch (several tasks, compete, remote host) asks once for the whole plan, except a plain parallel, sequential or pipeline plan whose every task is a local read-only scout with no worktree, write roots, outputs, checks, agent or grant (on its shown route, no failover).
+{dispatch} A plan-scale dispatch (several tasks, compete, remote host) asks once, except plain parallel, sequential or pipeline plans of local read-only scouts with no worktree, write roots, outputs, checks, agent or grant (shown route only, no failover; all other permissions still apply).
 
 Leave blocked steps for your final reply.

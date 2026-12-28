@@ -88,7 +88,7 @@ export function coordinatorDispatchParameters() {
 		agent: Type.Optional(Type.String({ description: "Recipe id from Agents/list." })),
 		task: Type.Optional(
 			Type.String({
-				description: "Self-contained assignment (outcome, constraints); omit with list/tasks/playbook.",
+				description: "Assignment (outcome, constraints); omit with list/tasks/playbook. Checker runs `check: <cmd>` lines.",
 			}),
 		),
 		intent: Type.Optional(intent),
@@ -162,7 +162,7 @@ const DispatchVerificationSchema = Type.Array(
 	Type.Object(
 		{
 			check: Type.String(),
-			timeout_ms: Type.Optional(Type.Integer({ minimum: 1 })),
+			timeout_ms: Type.Optional(Type.Integer({ minimum: 1, description: "Within declared bounds." })),
 		},
 		{ additionalProperties: false },
 	),

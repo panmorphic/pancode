@@ -181,9 +181,8 @@ function normalizeLimitations(value: unknown): unknown {
 
 export const finishTool: BuiltinToolSurface = {
 	name: ToolNames.Finish,
-	// Lead with the work precondition: otherwise models call finish even on greetings (CLI-P49).
 	description:
-		"After tool work, declare done, partly_done or not_done with your complete final answer in reply, in one call (may share its response only with tasks; write no text outside finish). No tool work: just reply.",
+		"Declare done, partly_done (list unmet work in remaining), or not_done (including declines). Only tasks may share the response.",
 	parameters: Type.Object({
 		state: StringEnum(COMPLETION_STATES),
 		reply: Type.String({ description: "Complete final answer for the reader." }),

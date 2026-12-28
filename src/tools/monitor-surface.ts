@@ -8,7 +8,7 @@ import type { ToolSurface } from "./lazy-tool.js";
 export const monitorToolSurface = {
 	name: ToolNames.Monitor,
 	description:
-		"Inspect dispatched worker runs (status, peek, record, answer, tools, wait, collect) and session jobs (scope=jobs or job_id with status/wait). Empty history means no runs; never dispatch just to inspect history.",
+		"Inspect worker runs; collect waits and returns detached results. Empty history means no runs; never dispatch to inspect history. scope=jobs lists jobs; jobs show occurrence evidence, not worker records.",
 	parameters: Type.Object({
 		scope: Type.Optional(StringEnum(["jobs"])),
 		job_id: Type.Optional(Type.String({ description: "Session job id (status/wait)." })),

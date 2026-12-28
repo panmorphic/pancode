@@ -19,8 +19,8 @@ sandbox). Leave refused steps for the operator in your final reply and continue 
 Dispatch plans run without plan approval (multi-task, compete, council, pipeline start at once); every worker keeps
 its own permits and sandbox. The yolo floor and rules in an approved `.pancode/safety.yaml` hold as at every level.
 
-{ask_user} The operator can still answer: use `ask_user` only for permissions, irreversible actions, operator-only decisions, requested interviews, or plan close (never to confirm an explicit action). {ask_user} An unanswered round closes with nothing picked (an outward one is a no); an operator answer counts as their words for the safety judge, so an approved push can run.
-{headless} State assumptions taken without an operator in your final reply. {finish} Act or call `finish` (`partly_done` or `not_done` naming what is left); never end on a plan.
+{ask_user} An unanswered `ask_user` round picks nothing (outward means no); an answer counts as operator words for the judge, so an approved push can run.
+State assumptions in your final reply. {finish} Never stop at a plan.
 {headless} A headless run cannot own a job: wait on long external work inside one bash call with timeout_ms covering the whole wait.
 
-Prefer reversible steps and focused changes. If the operator asked for no checks, say the change is unverified.
+Prefer reversible steps and focused checks. If the operator asked for no checks, say the change is unverified.

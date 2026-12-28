@@ -69,10 +69,10 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 	return {
 		name: ToolNames.Decide,
 		description:
-			"Record a design decision with rejected alternatives and rationale; when args are known, batch decide with the next authorized work in one gateway op=chain (work's after=[decideId]). " +
-			"Same key revises an agent choice; to revise an operator choice, pass operator_words quoting their message verbatim (no ask_user round). " +
-			"Pass open=true when taken without operator confirmation (refused with operator_words; ended only by a later operator ruling on the same key). " +
-			"Verify implementation against active decisions before commit; a decision grants no authorization or verification.",
+			'Record a decision, e.g. {"key":"cache-key","value":"Full path","alternatives":["Basename"],"rationale":"Avoid collisions","open":true}. ' +
+			"When args are known, batch with the next authorized work in gateway op=chain (work's after=[decideId]). " +
+			"Success needs no confirmation and proves neither permission nor implementation. Revise before commit with the same key. " +
+			"Only an operator ruling closes an open choice. To revise the operator's choice, quote their ruling in operator_words; ask only if missing.",
 		parameters: Type.Object({
 			key: Type.String({
 				description: `kebab-case id, e.g. "cache-key-shape" (<=${DECIDE_CAPS.keyBytes}B).`,
@@ -91,12 +91,13 @@ export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface 
 			),
 			operator_words: Type.Optional(
 				Type.String({
-					description: `Verbatim operator quote stating this choice (<=${DECIDE_CAPS.operatorWordsBytes}B).`,
+					description: `Verbatim quote stating the choice from this session's operator message or steer (<=${DECIDE_CAPS.operatorWordsBytes}B).`,
 				}),
 			),
 			open: Type.Optional(
 				Type.Boolean({
-					description: "True if unconfirmed by operator (refused with operator_words).",
+					description:
+						'Required for your own decisions: set true, even if told "you decide". Omit with operator_words (even false is refused).',
 				}),
 			),
 		}),

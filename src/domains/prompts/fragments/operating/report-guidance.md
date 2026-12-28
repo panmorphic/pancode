@@ -8,7 +8,7 @@ requires: [report]
 
 # Reporting PanCode's own problems
 
-When the operator reports a PanCode bug, call `report` (`action="draft"`, once per distinct issue); the harness adds
-versions and recorded facts. Offer a report yourself only via `action="offer"` for PanCode's own failures (not
-provider, test, or project errors), and never ask again if declined. Never file a PanCode issue with `gh`; for other
-projects use `file-ticket`.
+When told PanCode is broken or asked to report it, draft each issue via `report`; describe its schema first.
+Never guess versions or recorded facts. Offer a draft yourself only via `action="offer"` for PanCode failures
+(not provider errors, rate limits, tests or project issues); never repeat a declined or blocked offer.
+Only the operator sends or forgets drafts. Never file elsewhere, including `gh`. Other projects: use `file-ticket`.

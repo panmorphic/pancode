@@ -112,7 +112,7 @@ const EDITS_SHAPE_REFUSAL =
 export const editTool: BuiltinToolSurface = {
 	name: ToolNames.Edit,
 	description:
-		"Edit one UTF-8 file by exact unique text replacements (matches exact text first, then quote/dash/NFKC/indentation; batch non-overlapping edits in one call). Preserves BOM, line endings, symlinks and mode bits. On .ipynb notebooks, cells replaces/inserts/deletes whole cells and clears stale code outputs. Atomic rename; external writers are not locked.",
+		"Edit one UTF-8 file; batch non-overlapping replacements against the original. Matches exact text first, then quote/dash/NFKC/trailing-space and indentation (above 1 MiB: exact only, no diff). Refuses NUL, mixed or bare CR endings. Preserves BOM, line endings, symlinks and mode. On .ipynb, match cell source as read shows it; cells replaces/inserts/deletes cells and clears stale code outputs. Atomic rename, no lock: last writer wins; returned identity records publication, not a check against your read.",
 	parameters: Type.Object({
 		path: Type.String({ description: "File path." }),
 		edits: Type.Optional(Type.Array(editEntrySchema, { description: "Targeted replacements." })),

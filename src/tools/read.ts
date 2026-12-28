@@ -906,15 +906,15 @@ export const readTool: BuiltinToolSurface = {
 	name: ToolNames.Read,
 	description: `Read UTF-8 text, images (PNG/JPEG/GIF/WebP if vision-capable), notebooks, PDFs (pages), or zip/tar (member). Default cap: ${DEFAULT_MAX_LINES} lines or ${
 		DEFAULT_READ_MAX_BYTES / 1024
-	}KB; truncated results show offset/limit. Use paths (up to ${READ_PATHS_MAX}) to batch files in one call. line_numbers=true prefixes "N | " (not file content).`,
+	}KB shared per call; truncation shows offset/limit. Over 32MB, N+ lines is a lower bound. PanCode docs default to ${DEFAULT_DOCS_HEAD_LINES} lines + index; offset=1 requests full text within caps.`,
 	parameters: Type.Object({
 		path: Type.Optional(Type.String({ description: "File path." })),
 		paths: Type.Optional(
 			Type.Array(Type.String(), {
-				description: "Batch file paths instead of path (offset/limit/tail apply to each).",
+				description: `Batch up to ${READ_PATHS_MAX} files instead of path (offset/limit/tail apply to each).`,
 			}),
 		),
-		line_numbers: Type.Optional(Type.Boolean({ description: "Prefix 1-based line numbers." })),
+		line_numbers: Type.Optional(Type.Boolean({ description: 'Prefix 1-based "N | " (not file content).' })),
 		offset: Type.Optional(Type.Number({ description: "1-based start line." })),
 		limit: Type.Optional(Type.Number({ description: "Max lines (>=1)." })),
 		tail: Type.Optional(Type.Number({ description: "Last N lines (>=1; overrides offset/limit)." })),

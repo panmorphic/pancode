@@ -900,10 +900,10 @@ async function startBash(
 export const bashTool: BuiltinToolSurface = {
 	name: ToolNames.Bash,
 	description:
-		"Run a command in a fresh bash child at the workspace root (or cwd); shell state does not persist. 16 MiB hard cap that stops the child (use run_script for unbounded output). Default timeout 300s; set timeout_ms for long builds/installs (cannot extend run/worker deadline). Use terminal for long-lived processes. Networking follows host OS isolation (disabling web_fetch does not isolate bash).",
+		"Fresh bash at workspace root (or cwd); state does not persist. 16 MiB hard cap that stops the child (run_script streams unbounded output). Before long builds/installs, set timeout_ms and ensure time to collect and report within run/worker deadline; if unsure defer to operator. Use panes for long-lived processes. Networking follows host OS isolation (disabling web_fetch does not isolate bash).",
 	parameters: Type.Object({
 		command: Type.String({ description: 'Shell command; "kill <id>" stops a background command.' }),
-		cwd: Type.Optional(Type.String({ description: "Subdirectory of workspace root." })),
+		cwd: Type.Optional(Type.String({ description: "Relative workspace subdir; outside needs sandbox." })),
 		unsandboxed: Type.Optional(
 			Type.Boolean({ description: "Retry outside sandbox only after sandbox broke it; operator decides." }),
 		),
@@ -911,7 +911,8 @@ export const bashTool: BuiltinToolSurface = {
 		timeout_ms: Type.Optional(Type.Number({ description: "Wall time ms (default 300000)." })),
 		background: Type.Optional(
 			Type.Boolean({
-				description: 'Return id immediately; collect via monitor(mode="collect", batch_id="<id>"). Do not resubmit.',
+				description:
+					'Needs session collector. Returns id, not extra time; monitor(mode="collect", batch_id="<id>"). Recollect, never resubmit.',
 			}),
 		),
 		output_policy: Type.Optional(

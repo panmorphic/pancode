@@ -28,7 +28,7 @@ export function createMemoryNoteTool(deps: MemoryNoteDeps): BuiltinToolSurface {
 	return {
 		name: ToolNames.MemoryNote,
 		description:
-			"Save an unverified note for later sessions in this repo (found via memory_recall; unverified until confirmed or approved). Bind evidence with a succeeded command, or a read path plus backtick-quoted text from that read inside note.",
+			"Save what later sessions here need and cannot learn from code. Bind this session's evidence via command or path. memory_recall finds notes; unverified until other sessions confirm or the operator approves.",
 		parameters: Type.Object({
 			note: Type.String({
 				minLength: 1,

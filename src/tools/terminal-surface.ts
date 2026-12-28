@@ -604,12 +604,14 @@ export const terminalToolSurface = {
 		hidden: Type.Optional(Type.Boolean({ description: "open command/view hidden." })),
 		near: Type.Optional(Type.String({ description: "open split/float target (default self)." })),
 		cwd: Type.Optional(Type.String({ description: "open: dir (default workspace)." })),
-		host: Type.Optional(Type.String({ description: "open on fleet host via ssh tmux pc-<name>." })),
+		host: Type.Optional(Type.String({ description: "Fleet via ssh tmux pc-<name>: panos (absolute cwd) or command." })),
 		task: Type.Optional(Type.String({ description: "open panos: initial task via mail." })),
 		run: Type.Optional(Type.String({ description: "worker-view: required; dashboard: id (omit=board)." })),
 		session: Type.Optional(Type.String({ description: "pancode-view: session id." })),
 		command: Type.Optional(Type.String({ description: "open command: shell command." })),
-		[UNSANDBOXED_REASON_ARG]: Type.Optional(Type.String({ description: "open command: required unsandboxed reason." })),
+		[UNSANDBOXED_REASON_ARG]: Type.Optional(
+			Type.String({ description: "command: required reason for operator approval outside sandbox." }),
+		),
 		text: Type.Optional(Type.String({ description: "title: label (empty resets); send: keys (\\r=Enter)." })),
 		ratio: Type.Optional(Type.Number({ description: "open split share 0.1..0.9." })),
 		rect: Type.Optional(

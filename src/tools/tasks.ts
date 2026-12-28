@@ -570,11 +570,7 @@ function fullTasksParameters() {
 				op: StringEnum(TASKS_OPS),
 				title: Type.Optional(Type.String({ description: "Board title (plan)." })),
 				tasks: Type.Optional(Type.Array(Type.String(), { description: "Task titles (plan, add)." })),
-				initialStatus: Type.Optional(
-					StringEnum(["pending", "blocked"], {
-						description: "plan/add: use blocked + note for proposals awaiting a decision.",
-					}),
-				),
+				initialStatus: Type.Optional(StringEnum(["pending", "blocked"])),
 				id: Type.Optional(
 					Type.String({
 						description: 'Task id ("t2"); add: insert after; pick: operator id "u2".',
@@ -582,14 +578,15 @@ function fullTasksParameters() {
 				),
 				note: Type.Optional(
 					Type.String({
-						description: "Observed result and failed/unrun checks (done), or reason (block/drop/blocked).",
+						description: "done: observed result and failed/unrun checks; block/drop/blocked: reason.",
 					}),
 				),
-				scope: Type.Optional(Type.String({ description: "limit: unverified check, one sentence." })),
+				scope: Type.Optional(
+					Type.String({ description: "limit: describe the missing check in one sentence, not a board name." }),
+				),
 				reason: Type.Optional(
 					StringEnum(LIMITATION_REASONS, {
-						description:
-							"limit: no-runner (none applies), blocked (gate/denial), out-of-scope, environment, write-root (outside worker roots), remove (worker unlink), other.",
+						description: `limit: ${LIMITATION_REASON_TEXT.join("; ")}.`,
 					}),
 				),
 				paths: Type.Optional(
@@ -858,11 +855,10 @@ export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 				"Applied in order, all or nothing. Stands in for validation evidence at the finish gate, " +
 				'signals outside-write-root paths (reason="write-root"), or asks the host to unlink exact-file roots (reason="remove").'
 			: 'Session task board and limitation recorder. Pass ops: [...] applied in order, all or nothing. Example: {"ops":[{"op":"plan","title":"Fix bug","tasks":["Reproduce","Fix","Verify"]},{"op":"start","id":"t1"}]}. ' +
-				"plan replaces the board; add appends or inserts after id; start before work; done with an observed note auto-starts the next pending row unless the call starts another; block/drop take a reason note; list re-reads state. " +
-				"limit (scope, reason, paths?) records a check that could not run and stands in at the finish gate. " +
-				"A done note is a claim, not verification; read the returned board to add needed steps or drop moot ones. " +
-				"For operator handoff, pick uN before work (no others), use its linked tN, and confirm both states and the link before reporting. " +
-				'For proposal-only work, pass initialStatus="blocked" with a note naming the decision. ' +
+				"plan replaces the board; add appends or inserts after id. Start before work; mark done once checked (starts next pending row unless you start another); block/drop unfinished work. " +
+				"Read the returned board, add needed steps, drop moot ones; list if stale. A done note is a claim, not verification. limit (scope, reason, paths?) records a gap at the finish gate. " +
+				"For handoff, pick only the intended uN before work (CLI hand does not pick); use its linked tN. Confirm tN completed and uN done on the same session/board link; report IDs and states. " +
+				'Your plan grants no authority. For proposals, plan/add with initialStatus="blocked" and a note naming the pending decision. ' +
 				'scope="thread" reads (ops=[{op:"list"}]) or proposes settling (ops=[{op:"done", note:"..."}]) the session goal (operator confirms).',
 		parameters: limitOnly ? limitOnlyTasksParameters() : fullTasksParameters(),
 		prepareArguments: prepareTasksArgs,

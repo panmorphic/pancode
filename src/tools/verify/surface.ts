@@ -37,15 +37,15 @@ export function isVerifyListing(args: unknown): boolean {
 export const verifyToolSurface: ToolSurface = {
 	name: ToolNames.Verify,
 	description:
-		'Run a declared or build/CI check; omit check ({}) or pass an unknown id to list. check="frontend" validates path.',
+		'Run a declared or build/CI check. Missing or unknown id only lists checks (not evidence). check="frontend" validates HTML/CSS/JS at path.',
 	parameters: Type.Object({
 		check: Type.Optional(
 			Type.String({
-				description: `Check id, script (${VERIFICATION_SCRIPT_FAMILY_HINT}), or "frontend"; omit to list.`,
+				description: `Check id, script (${VERIFICATION_SCRIPT_FAMILY_HINT}), or "frontend".`,
 			}),
 		),
 		path: Type.Optional(Type.String({ description: "frontend: artifact path." })),
-		args: Type.Optional(Type.Array(Type.String(), { description: "Extra args." })),
+		args: Type.Optional(Type.Array(Type.String(), { description: "Appended args (after -- for package scripts)." })),
 		browser: Type.Optional(StringEnum(BROWSER_MODES, { description: "frontend: browser mode." })),
 		cwd: Type.Optional(Type.String({ description: "Script cwd." })),
 		unsandboxed: Type.Optional(

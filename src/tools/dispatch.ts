@@ -162,7 +162,7 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 		name: ToolNames.Dispatch,
 		// Agent recipes live in Catalogs; detailed coordination and evidence discipline live in the role prompt.
 		description:
-			"Delegate bounded tasks to PanCode workers (omitted agent picks by job; recipes in Agents). tasks sends a batch. Waits unless detach:true (collect via monitor). Declare intent; expected_outputs are repo-relative file paths (e.g. src/a.ts), never commit, prose, or '.'. The host commits task worktrees.",
+			"Delegate to PanCode workers (omitted agent picks by job). Waits by default. Declare intent per task; expected_outputs are repo-relative files (e.g. src/a.ts), never commit, prose, or '.'. The host commits task worktrees; workers only edit and report.",
 		// Composed once per session: council, compete, and adaptive-routing fields
 		// are advertised only when the fleet can exercise them (see dispatch-schema.ts).
 		parameters: buildDispatchParameters(deps.getSchemaComposition?.() ?? FULL_DISPATCH_SCHEMA_COMPOSITION),

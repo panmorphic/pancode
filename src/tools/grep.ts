@@ -618,7 +618,7 @@ async function fallbackGrep(input: FallbackSearchInput): Promise<ToolResult> {
 
 export const grepTool: BuiltinToolSurface = {
 	name: ToolNames.Grep,
-	description: `Search file contents with ripgrep (content: path:line matches, files: paths, count: per-file). Respects .gitignore unless include_ignored=true. Default ${DEFAULT_LIMIT} matches.`,
+	description: `Search with ripgrep (content: path:line matches, files: paths, count: per-file). Start in the named path. Skips ignored/generated (fallback: generated only); check skips and truncation before ruling out matches. Default ${DEFAULT_LIMIT} matches.`,
 	parameters: Type.Object({
 		pattern: Type.String({ description: "Regex (or literal if literal=true)." }),
 		path: Type.Optional(Type.String({ description: "Dir or file." })),

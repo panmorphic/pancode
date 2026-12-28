@@ -182,7 +182,7 @@ interface AskUserToolDeps {
 const askUserParameters: TSchema = Type.Object({
 	action: Type.Optional(
 		StringEnum(["ask", "complete"], {
-			description: "ask presents questions; complete closes an interview recording decisions.",
+			description: "ask presents questions; complete records interview decisions once before final prose.",
 		}),
 	),
 	mode: Type.Optional(
@@ -201,16 +201,16 @@ const askUserParameters: TSchema = Type.Object({
 							label: Type.String(),
 							description: Type.Optional(Type.String()),
 						}),
-						{ description: "2-4 choices, recommended first (UI adds Other)." },
+						{ description: "2-4 outcomes, recommended first (UI adds Other)." },
 					),
 				),
 				multi_select: Type.Optional(Type.Boolean()),
 				operator_only: Type.Optional(
-					Type.Boolean({ description: "Operator's own choice (research/hypothesis/hazard): asked alone." }),
+					Type.Boolean({ description: "Research/hypothesis/hazard choice: ask alone; never answer for them." }),
 				),
 			}),
 			{
-				description: "action=ask: 1-4 question objects (exactly 1 in array for single_question).",
+				description: "action=ask: always an array, even for single_question.",
 			},
 		),
 	),
@@ -228,7 +228,7 @@ const askUserParameters: TSchema = Type.Object({
 	summary: Type.Optional(Type.String({ description: "action=complete summary." })),
 	exposure: Type.Optional(
 		StringEnum(["local", "outward"], {
-			description: "local (default) or outward (irreversible publish/push/issue/PR; parks at default).",
+			description: "local (default) or outward for irreversible sends (publish/push/issue/PR/comment).",
 		}),
 	),
 });
@@ -1229,7 +1229,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): BuiltinToolSurfac
 	return {
 		name: ToolNames.AskUser,
 		description:
-			"Ask the operator only what requires them: permissions, irreversible actions, ambiguous or outside-workspace targets, plan approval, or requested interviews (never facts a tool can check, answers already given, greetings, or mid-work design choices). Give context and 2-4 options naming outcomes, recommended first, all executable by this session: never an option granting trust or needing a slash command (an open card blocks the prompt; end the turn naming it instead). action=ask asks; action=complete records interview decisions before final prose. Cancellation ends the turn; never proceed on a guess.",
+			"Ask about operator-only decisions, ambiguous or outside-workspace targets, plan approval or requested interviews; never checkable facts or settled questions. Do not reconfirm explicit, permitted, reversible work. When waiting for input, end with this call, not a prose question. Give context and executable options; never offer trust or a slash command (an open card blocks the prompt; end the turn naming the command instead). Cancellation ends the turn; never proceed on a guess.",
 		parameters: askUserParameters,
 		prepareArguments: prepareAskUserArguments,
 		async run(args, options): Promise<ToolResult> {
