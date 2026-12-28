@@ -112,6 +112,18 @@ function renderMutation(params: {
 	};
 }
 
+function admissionRefusal(
+	tool: "terminal" | "arrange",
+	admission: { kind: string; reason?: string; message?: string } | undefined,
+): ToolResult | null {
+	if (admission === undefined)
+		return { kind: "error", message: `${tool}: this call reached the tool without its admission; call it again` };
+	if (admission.kind === "unavailable")
+		return { kind: "error", message: `terminal unavailable: ${admission.reason}`, details: { available: false } };
+	if (admission.kind === "refused") return { kind: "error", message: `${tool}: ${admission.message}` };
+	return null;
+}
+
 async function runArrange(
 	host: TerminalHost,
 	op: ArrangeOp,
@@ -119,18 +131,22 @@ async function runArrange(
 	sessionId: string | null,
 	runState: WindowMapFacts["runState"],
 ): Promise<ToolResult> {
+	const mutate = (
+		action: string,
+		sentence: string,
+		afterSnapshot: TerminalSnapshot,
+		extra: Omit<
+			Parameters<typeof renderMutation>[0],
+			"action" | "sentence" | "beforeSnapshot" | "afterSnapshot" | "sessionId" | "runState"
+		> = {},
+	) => renderMutation({ action, sentence, beforeSnapshot, afterSnapshot, sessionId, runState, ...extra });
+
 	if (op.action === "move") {
 		const moved = await host.move(op.entry, op.placement);
 		if (!moved.ok) return failed(moved, `move ${op.entry.name}`, "arrange");
 		const where = op.placement.where === "parked" ? "hidden" : op.placement.where;
-		return renderMutation({
-			action: "move",
+		return mutate("move", `arrange: moved ${op.entry.name} to ${where}.`, moved.snapshot, {
 			name: op.entry.name,
-			sentence: `arrange: moved ${op.entry.name} to ${where}.`,
-			beforeSnapshot,
-			afterSnapshot: moved.snapshot,
-			sessionId,
-			runState,
 			targetNames: [op.entry.name],
 			extraDetails: { where },
 			...(moved.confirmed === false ? { confirmed: false as const } : {}),
@@ -150,14 +166,8 @@ async function runArrange(
 		const res = await host.applyLayout(op.entry, op.layout);
 		if (!res.ok) return failed(res, `layout ${op.entry.name}`, "arrange");
 		const named = namedTabLayout(res.layout, res.snapshot);
-		return renderMutation({
-			action: "layout",
+		return mutate("layout", `arrange: applied layout to ${op.entry.name}.`, res.snapshot, {
 			name: op.entry.name,
-			sentence: `arrange: applied layout to ${op.entry.name}.`,
-			beforeSnapshot,
-			afterSnapshot: res.snapshot,
-			sessionId,
-			runState,
 			targetNames: [op.entry.name],
 			extraDetails: { layout: named },
 			extraText: formatLayoutTree(named),
@@ -166,30 +176,16 @@ async function runArrange(
 	if (op.action === "next-waiting") {
 		const res = await host.nextWaiting();
 		if (!res.ok) return failed(res, "next-waiting", "arrange");
-		const found = res.snapshot.entries.find((e) => e.paneId === res.paneId || e.id === res.paneId);
-		const targetName = found?.name;
-		return renderMutation({
-			action: "next-waiting",
-			...(targetName !== undefined ? { name: targetName } : {}),
-			sentence: `arrange: focused ${targetName ?? "the next waiting pane"}.`,
-			beforeSnapshot,
-			afterSnapshot: res.snapshot,
-			sessionId,
-			runState,
-			...(targetName !== undefined ? { targetNames: [targetName] } : {}),
+		const targetName = res.snapshot.entries.find((e) => e.paneId === res.paneId || e.id === res.paneId)?.name;
+		return mutate("next-waiting", `arrange: focused ${targetName ?? "the next waiting pane"}.`, res.snapshot, {
+			...(targetName !== undefined ? { name: targetName, targetNames: [targetName] } : {}),
 		});
 	}
 	if (op.action === "swap") {
 		const res = await host.swap(op.a, op.b);
 		if (!res.ok) return failed(res, `swap ${op.a.name} and ${op.b.name}`, "arrange");
-		return renderMutation({
-			action: "swap",
+		return mutate("swap", `arrange: swapped ${op.a.name} and ${op.b.name}.`, res.snapshot, {
 			name: op.a.name,
-			sentence: `arrange: swapped ${op.a.name} and ${op.b.name}.`,
-			beforeSnapshot,
-			afterSnapshot: res.snapshot,
-			sessionId,
-			runState,
 			targetNames: [op.a.name, op.b.name],
 		});
 	}
@@ -261,14 +257,8 @@ async function runArrange(
 			break;
 	}
 	if (!res.ok) return failed(res, `${op.action} ${op.entry.name}`, "arrange");
-	return renderMutation({
-		action: op.action,
+	return mutate(op.action, sentence, res.snapshot, {
 		name: op.entry.name,
-		sentence,
-		beforeSnapshot,
-		afterSnapshot: res.snapshot,
-		sessionId,
-		runState,
 		targetNames: [op.entry.name],
 		...(res.confirmed === false ? { confirmed: false as const } : {}),
 	});
@@ -282,11 +272,8 @@ export function createArrangeTool(deps: TerminalToolDeps): BuiltinToolSurface {
 		...createArrangeAdmissionHooks(deps),
 		async run(args): Promise<ToolResult> {
 			const admission = admittedArrangeCall(args);
-			if (admission === undefined)
-				return { kind: "error", message: "arrange: this call reached the tool without its admission; call it again" };
-			if (admission.kind === "unavailable")
-				return { kind: "error", message: `terminal unavailable: ${admission.reason}`, details: { available: false } };
-			if (admission.kind === "refused") return { kind: "error", message: `arrange: ${admission.message}` };
+			const denied = admissionRefusal("arrange", admission);
+			if (denied !== null || admission?.kind !== "arrange") return denied as ToolResult;
 			return await runArrange(host, admission.op, admission.snapshot, deps.sessionId(), runState);
 		},
 	};
@@ -300,11 +287,9 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 		...createTerminalAdmissionHooks(deps),
 		async run(args, options): Promise<ToolResult> {
 			const admission = admittedTerminalCall(args);
-			if (admission === undefined)
-				return { kind: "error", message: "terminal: this call reached the tool without its admission; call it again" };
-			if (admission.kind === "unavailable")
-				return { kind: "error", message: `terminal unavailable: ${admission.reason}`, details: { available: false } };
-			if (admission.kind === "refused") return { kind: "error", message: `terminal: ${admission.message}` };
+			const denied = admissionRefusal("terminal", admission);
+			if (denied !== null || !admission || admission.kind === "unavailable" || admission.kind === "refused")
+				return denied as ToolResult;
 			if (admission.kind === "list") {
 				const listed = await host.snapshot();
 				if (!listed.ok) return failed(listed, "list");
