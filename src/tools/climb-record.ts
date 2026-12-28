@@ -11,10 +11,10 @@ import { taskCommitSubject } from "../core/commit-message.js";
 import { parseRouteTarget } from "../core/routes.js";
 import { containsInstructionMarkers } from "../core/untrusted-content.js";
 import type { ContestRoundView, ContestView } from "../domains/agentives/index.js";
+import { git } from "../domains/dispatch/worktree/worktree-git.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { readGains } from "./dispatch-compete.js";
 import { formatGain, gainShortfall } from "./verify/paired-grade.js";
-import { git } from "./worktree-git.js";
 
 const MAX_ATTEMPTS = 12;
 const MAX_BYTES = 3000;

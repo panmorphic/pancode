@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative, resolve as resolvePath } from "node:path";
-import { discardIdleTaskWorktree, recordTaskWorktreeRemote } from "../../tools/task-worktree.js";
-import { LEFT_UNCOMMITTED_LIST_LIMIT } from "../../tools/worktree-commit.js";
 import {
 	type AcceptedWorkerSlates,
 	recordAcceptedWorkerSlates,
@@ -33,6 +31,8 @@ import { idleBuilderOutcome } from "./run-outcome-detail.js";
 import { settleRunResult } from "./run-settlement.js";
 import type { RunEnvelope } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
+import { discardIdleTaskWorktree, recordTaskWorktreeRemote } from "./worktree/task-worktree.js";
+import { LEFT_UNCOMMITTED_LIST_LIMIT } from "./worktree/worktree-commit.js";
 import type { WriteBoundaryAttributionDowngrade } from "./write-boundary.js";
 import { recordedLimitationsFromEntries } from "./write-root-requests.js";
 

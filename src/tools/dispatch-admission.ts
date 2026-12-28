@@ -20,6 +20,7 @@ import { operatorNamedChecks } from "../domains/dispatch/operator-checks.js";
 import { candidateForecastLines } from "../domains/dispatch/route-policy.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
+import { gitCheckoutRoot } from "../domains/dispatch/worktree/task-worktree.js";
 import { type NormalizedArgumentScope, prepareNormalizedArguments } from "./dispatch-admission/prepare.js";
 import {
 	type DispatchRejectedTask,
@@ -33,7 +34,6 @@ import { derivedGrantsNarrow, dispatchInputChangesOnlyIntent, dispatchRewriteNar
 import { type DispatchPlanView, describeDispatchPlan, type ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
 import type { HostEffectCall } from "./registry/contract.js";
-import { gitCheckoutRoot } from "./task-worktree.js";
 import { runnableChecksAtRoot } from "./verify/resolve.js";
 import { judgedFileSha256, readJudgedFile } from "./verify/scripts.js";
 

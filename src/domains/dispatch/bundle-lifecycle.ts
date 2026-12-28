@@ -12,7 +12,6 @@ import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { endpointIdentityHash, toolSignatureOf } from "../../lib/worker-wire/protocol.js";
 import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
-import type { CheckoutRootLookup } from "../../tools/task-worktree.js";
 import { workerHandbookAudience } from "../context/handbook-units.js";
 import {
 	sisterRepositoryNotice,
@@ -91,6 +90,7 @@ import {
 import { type WorkerMcpNetworkWithheld, workerMcpRuntimeRefusal } from "./worker-mcp.js";
 import { prepareWorkerModelListing, prepareWorkerModelMetadata } from "./worker-model-metadata.js";
 import { resolveEffectiveWorkerBudget, workerSandboxForAsync, workerSandboxPromptLine } from "./worker-spec.js";
+import type { CheckoutRootLookup } from "./worktree/task-worktree.js";
 
 /**
  * The default sandbox (auto, worker egress not open) starts admitted MCP servers

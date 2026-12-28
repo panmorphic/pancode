@@ -9,8 +9,7 @@ import { unavailableHostChecks } from "../domains/dispatch/host-verification-not
 import { recordRunLanding } from "../domains/dispatch/run-directory-records.js";
 import { keptTaskRun } from "../domains/dispatch/run-result-facts.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
+import { cleanupCompeteGroup } from "../domains/dispatch/worktree/compete-worktrees.js";
 import {
 	discardTaskLandResult,
 	executeTaskLand,
@@ -19,10 +18,11 @@ import {
 	planTaskLand,
 	type TaskLandMode,
 	withTaskLandLock,
-} from "../tools/task-land.js";
-import { taskWorktreeRemote } from "../tools/task-worktree.js";
-import { enclosingTaskWorktree, pastedPath } from "../tools/task-worktree-claims.js";
-import { allowedWorktreeParents } from "../tools/worktree-root.js";
+} from "../domains/dispatch/worktree/task-land.js";
+import { taskWorktreeRemote } from "../domains/dispatch/worktree/task-worktree.js";
+import { enclosingTaskWorktree, pastedPath } from "../domains/dispatch/worktree/task-worktree-claims.js";
+import { allowedWorktreeParents } from "../domains/dispatch/worktree/worktree-root.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { DETAIL_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
 import { type CommandFlags, readCommand } from "./lib/flags.js";
 import { leafSpec } from "./lib/help.js";

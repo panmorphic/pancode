@@ -27,14 +27,15 @@ import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import { type BodyOf, CONTEST_HINT_MAX_CHARS, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
-import { climbRecord } from "./climb-record.js";
 import {
 	cleanupCompeteGroup,
 	isGitRepository,
 	loadCompeteGroup,
 	settleRecoveredCompeteDecision,
-} from "./compete-worktrees.js";
+} from "../domains/dispatch/worktree/compete-worktrees.js";
+import { git, gitFailureReason } from "../domains/dispatch/worktree/worktree-git.js";
+import { type BodyOf, CONTEST_HINT_MAX_CHARS, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
+import { climbRecord } from "./climb-record.js";
 import { type ContestUnit, resolveContestUnit } from "./contest-unit.js";
 import { competeSelectFromArgs } from "./dispatch-admission/settings.js";
 import { resolveDispatchIntent } from "./dispatch-admission.js";
@@ -51,7 +52,6 @@ import {
 	pairedGain,
 	steadyGainPercent,
 } from "./verify/paired-grade.js";
-import { git, gitFailureReason } from "./worktree-git.js";
 
 type ContestLimits = Pick<ContestSettings, "deadlineAt" | "costCapUsd">;
 
