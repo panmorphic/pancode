@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { callFactRowState, callFactsIn, turnAuthoredChecks } from "../../core/call-fact.js";
+import { escapeRegExp } from "../../core/escape-regexp.js";
+import { operatorNamedChecks } from "../../domains/dispatch/operator-checks.js";
 import { unclassifiedAfterLastCheck } from "../../domains/dispatch/run-findings.js";
+import { validationCheckId } from "../../domains/safety/finish-entries.js";
 import { standingDispatchRuns } from "../../domains/safety/observed-checks.js";
 import type { RunEffects } from "../../domains/safety/run-effects.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import { redactSecretString } from "../../lib/secrets/redaction.js";
 
 interface HeadlessObserved {
 	toolCalls: number;
@@ -12,6 +16,7 @@ interface HeadlessObserved {
 	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	checks: Array<{ name: string; passed: boolean }>;
+	namedFailures?: string;
 	authoredCheck?: string;
 	noChecksDeclared?: boolean;
 	unvalidated?: boolean;
@@ -23,9 +28,23 @@ interface HeadlessObserved {
 const NAME_LIMIT = 80;
 const NAMES_SHOWN = 3;
 
-function standingChecksFromFacts(entries: ReadonlyArray<unknown>): Array<{ name: string; passed: boolean }> {
+function taskNamesCheck(prompt: string, name: string, declared: readonly string[]): boolean {
+	const command = name.replace(/^cwd=.+?: /u, "").trim();
+	const id = validationCheckId(command);
+	const ids = new Set(declared);
+	if (id) ids.add(id);
+	if (operatorNamedChecks(prompt, ids).length) return true;
+	const literal = command.replace(/\s+/gu, " ");
+	if (!literal || literal.length > prompt.length) return false;
+	return new RegExp(`(?:^|[\\s\`'"(:])${escapeRegExp(literal)}(?=$|[\\s\`'",;!?)]|[.:](?!\\w))`, "u").test(
+		prompt.replace(/\s+/gu, " "),
+	);
+}
+
+function standingChecksFromFacts(entries: ReadonlyArray<unknown>, prompt: string) {
 	let revision = 0;
 	const byId = new Map<string, { name: string; passed: boolean }>();
+	const red = new Map<string, string>();
 	for (const fact of callFactsIn(entries)) {
 		const after = fact.revisionAfter ?? fact.revision;
 		if (after > revision) byId.clear();
@@ -35,12 +54,17 @@ function standingChecksFromFacts(entries: ReadonlyArray<unknown>): Array<{ name:
 		// A delayed result cannot replace a newer check. A check after its own write judges the new tree.
 		if (fact.revision < revision && !(fact.changes.kind !== "none" && after === revision)) continue;
 		byId.set(check.identity, { name: check.name, passed: callFactRowState(fact) === "ran" });
+		// A write retires a pass, but only a passing rerun answers a named failure, even across a repair turn.
+		if (fact.outcome === "passed") red.delete(check.identity);
+		else if (prompt && fact.outcome === "failed" && taskNamesCheck(prompt, check.name, check.declared))
+			red.set(check.identity, redactSecretString(check.name));
 	}
-	return [...byId.values()];
+	return { checks: [...byId.values()], namedFailures: [...red.values()] };
 }
 
 export function observeHeadlessRun(input: {
 	entries: ReadonlyArray<unknown>;
+	prompt?: string;
 	start: number;
 	effects: Pick<RunEffects, "unclassifiedAfterLastCheck" | "unclassifiedFailed">;
 	toolCalls: number;
@@ -51,19 +75,11 @@ export function observeHeadlessRun(input: {
 	/** The run's workspace and `safety.scratchRoots`, for the dispatch run records; absent, none is read. */
 	workspaceRoot?: string;
 	scratchRoots?: ReadonlyArray<string>;
-	/** The run's git helper answer at `workspaceRoot`, from its run-effects recorder. */
-	gitHelpers?: boolean;
 }): HeadlessObserved {
 	const own = input.entries.slice(Math.max(0, input.start));
-	const checks = input.toolCalls > 0 ? standingChecksFromFacts(own) : [];
+	const { checks, namedFailures } = standingChecksFromFacts(input.toolCalls > 0 ? own : [], input.prompt ?? "");
 	if (input.toolCalls > 0 && input.workspaceRoot !== undefined)
-		for (const run of standingDispatchRuns(
-			input.entries,
-			input.start,
-			input.workspaceRoot,
-			input.scratchRoots,
-			input.gitHelpers,
-		))
+		for (const run of standingDispatchRuns(input.entries, input.start, input.workspaceRoot, input.scratchRoots))
 			checks.push({ name: run, passed: true });
 	// The receipt's own rule: the recorder lists a call only while an outcome stands, so both surfaces count one list (x6-6).
 	// A red one is listed regardless and named apart, redacted as the receipt redacts it (x8-2).
@@ -79,6 +95,7 @@ export function observeHeadlessRun(input: {
 		...(input.failedWrites !== undefined ? { failedWrites: input.failedWrites } : {}),
 		writes: input.writes,
 		checks,
+		...(namedFailures.length ? { namedFailures: names(namedFailures) } : {}),
 		...(authoredCheck !== null ? { authoredCheck } : {}),
 		...(unclassified > 0 ? { unclassifiedAfterLastCheck: unclassified } : {}),
 		...(failed !== null ? { unclassifiedFailed: failed } : {}),

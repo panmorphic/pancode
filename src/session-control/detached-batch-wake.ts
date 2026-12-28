@@ -266,7 +266,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 }
 
 export interface BackgroundWorkSources {
-	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner" | "getRun" | "assignments">;
+	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner" | "getRun" | "assignments" | "collectives">;
 	fleetRuns?: Pick<FleetRunLauncher, "uncollected" | "markCollected"> | null;
 	backgroundWork?: Pick<BackgroundWork, "views" | "subscribe">;
 	jobs?: Pick<JobOperations, "list">;

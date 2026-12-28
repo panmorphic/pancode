@@ -3,9 +3,11 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { ownerState } from "../core/process-identity.js";
 import { isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { foldLedger, readLedgerSource } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
@@ -13,6 +15,7 @@ import {
 	gateRouteCorrelation,
 	type RouteCorrelationFacts,
 } from "../domains/dispatch/execution-role.js";
+import type { ExecutionStepResult } from "../domains/dispatch/execution-scheduler.js";
 import {
 	decideReviewGate,
 	type GateDecisionCorrelation,
@@ -22,7 +25,6 @@ import {
 	parseCompeteGateResult,
 	preflightPendingGateDecisionMaterialization,
 	preparePendingGateDecisionRecovery,
-	type ReviewerInspection,
 	readGateDecisionArtifacts,
 	resolvePendingGateDecision,
 	reviewerInspectionOf,
@@ -30,6 +32,7 @@ import {
 } from "../domains/dispatch/gate-decisions.js";
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
+import { ABANDONED_RUN_DETAIL } from "../domains/dispatch/run-result-facts.js";
 import type { RunGateSubjectRef, RunResult } from "../domains/dispatch/types.js";
 import {
 	competeCandidateTag,
@@ -73,6 +76,7 @@ export async function consumeGateSensitiveDispatchEvents(
 		const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
 		if (type === "attempt_start" && isRecord(event) && typeof event.runId === "string" && event.runId.length > 0) {
 			summary.terminalAttemptRunId = event.runId;
+			summary.lastAssistantText = "";
 		}
 		const text = durableAssistantTextFromEvent(event);
 		if (text.trim().length > 0) summary.lastAssistantText = text;
@@ -80,6 +84,28 @@ export async function consumeGateSensitiveDispatchEvents(
 		if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });
 	}
 	return summary;
+}
+
+export async function runGateSensitive(
+	deps: RegisteredDispatchToolDeps,
+	handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
+	agentId: string,
+	stage: (summary: EventSummary) => PendingGateDecisionHandle | undefined,
+) {
+	void handle.finalPromise.catch(() => {});
+	try {
+		const summary = await consumeGateSensitiveDispatchEvents(deps, handle.runId, agentId, handle.events);
+		const pendingGate = stage(summary);
+		return { receipt: await handle.finalPromise, summary, ...(pendingGate ? { pendingGate } : {}) };
+	} catch (error) {
+		try {
+			deps.dispatch.abort(handle.runId);
+		} catch {
+			/* Receipt barrier still observes admitted process. */
+		}
+		await Promise.allSettled([handle.finalPromise]);
+		throw error;
+	}
 }
 
 export function subjectRef(receipt: Pick<GateRunFacts, "runId" | "digest">): RunGateSubjectRef {
@@ -117,7 +143,6 @@ type GateRunFacts = Pick<
 > & {
 	exitCode: number | null;
 	host?: { id: string };
-	inspection?: ReviewerInspection;
 	gateWorktreeBranch?: string;
 };
 
@@ -144,24 +169,28 @@ function markDurableCompeteReconciled(key: string): void {
 }
 
 /** A finished run read back from its sealed run scope for gate recovery; null when it has not settled under a verified seal. */
-function readVerifiedGateRun(deps: GateRecoveryDeps, runId: string): GateRunFacts | null {
+export function readVerifiedGateRun(deps: Pick<GateRecoveryDeps, "dispatch">, runId: string, digest?: string) {
 	const runRecord = deps.dispatch.getRun(runId);
 	if (runRecord === null) return null;
-	const run = readVerifiedRun(pancodeStateDir(), runId);
+	const run = readVerifiedRun(pancodeStateDir(), runId, digest);
 	if (run === null) return null;
 	const settled = run.settled;
 	return {
 		runId,
+		row: runRecord,
 		digest: settled.digest,
 		agentId: settled.agentId,
 		connectionId: settled.route.connectionId,
 		wireModelId: settled.route.wireModelId,
 		runtimeId: settled.route.runtimeId,
 		outcome: settled.outcome,
+		outcomeDetail: settled.outcomeDetail,
 		exitCode: settled.exitCode,
 		...(settled.host ? { host: { id: settled.host.id } } : {}),
-		inspection: reviewerInspectionOf({ outcomeCode: settled.outcomeCode, verdict: settled.verdict ?? null }),
+		outcomeCode: settled.outcomeCode,
+		verdict: settled.verdict ?? null,
 		...(runRecord.gate?.worktree?.branch !== undefined ? { gateWorktreeBranch: runRecord.gate.worktree.branch } : {}),
+		record: run,
 	};
 }
 
@@ -171,9 +200,38 @@ function recoveredCorrelation(
 	decider: GateRunFacts,
 ): GateDecisionCorrelation {
 	const first = subjects[0];
-	const subject = first === undefined ? null : readVerifiedGateRun(deps, first.runId);
+	const subject = first === undefined ? null : readVerifiedGateRun(deps, first.runId, first.digest ?? undefined);
 	if (subject === null) throw new Error("recovered gate decision has no verified subject run for correlation");
 	return gateCorrelationOf(subject, decider);
+}
+
+/** Live and staged review outputs must produce the same decision, including a failed citation obligation. */
+export function reviewDecision(
+	input: Omit<Parameters<typeof decideReviewGate>[0], "reviewer" | "decider">,
+	run: GateRunFacts & Parameters<typeof reviewerInspectionOf>[0] & { outcomeDetail?: string | null },
+	failed = isPipelineStepFailure(run),
+) {
+	const reviewer = reviewerInspectionOf(run);
+	const decider = subjectRef(run);
+	if (!failed) return decideReviewGate({ ...input, reviewer, decider });
+	const { group, cycle, subjects, correlation } = input;
+	const reason = pipelineFailureReason(run);
+	const uncited = reviewer.obligationUnmet ? (run.outcomeDetail ?? "obligation cited-evidence unmet") : null;
+	const detail = uncited ?? `reviewer ended ${reason}`;
+	const draft: GateDecisionDraft = {
+		group,
+		cycle,
+		topology: "review",
+		outcome: "exhausted",
+		subjects,
+		decider,
+		correlation,
+		detail,
+	};
+	const needsDecision = uncited
+		? `review gate exhausted in cycle ${cycle}: reviewer run ${run.runId} ${uncited}`
+		: `reviewer run ${run.runId} ended ${reason} in cycle ${cycle}`;
+	return { draft, needsDecision, verdict: null, findings: null };
 }
 
 async function settlePendingCompeteResource(
@@ -234,29 +292,17 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 		const decider = subjectRef(deciderReceipt);
 		let draft: GateDecisionDraft;
 		if (record.topology === "review") {
-			if (isPipelineStepFailure(deciderReceipt)) {
-				draft = {
-					group: record.group,
-					topology: "review",
-					cycle: record.cycle,
-					outcome: "exhausted",
-					subjects: record.subjects,
-					decider,
-					correlation: recoveredCorrelation(deps, record.subjects, deciderReceipt),
-					detail: `reviewer ended ${pipelineFailureReason(deciderReceipt)}`,
-				};
-			} else {
-				draft = decideReviewGate({
+			draft = reviewDecision(
+				{
 					group: record.group,
 					cycle: record.cycle,
 					terminalCycle: record.terminalCycle === true,
 					subjects: record.subjects,
-					decider,
 					correlation: recoveredCorrelation(deps, record.subjects, deciderReceipt),
 					output: record.finalOutput,
-					reviewer: deciderReceipt.inspection ?? { obligationUnmet: false },
-				}).draft;
-			}
+				},
+				deciderReceipt,
+			).draft;
 			resolved.push(resolvePendingGateDecision(handle, draft));
 			continue;
 		}
@@ -314,7 +360,7 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 			};
 		} else {
 			// A judge that left its cited-evidence obligation unmet exhausts the gate; the operator decides (M10).
-			const exhausted = isPipelineStepFailure(deciderReceipt) && deciderReceipt.inspection?.obligationUnmet === true;
+			const exhausted = isPipelineStepFailure(deciderReceipt) && reviewerInspectionOf(deciderReceipt).obligationUnmet;
 			const pickedLabel =
 				parsedBranch !== null ? competeCandidateTag(parsedBranch.index, parsedBranch.member) : String(pick);
 			draft = {
@@ -394,4 +440,79 @@ export function isPipelineStepFailure(receipt: Pick<GateRunFacts, "exitCode" | "
 export function pipelineFailureReason(receipt: Pick<GateRunFacts, "exitCode" | "outcome">): string {
 	if (receipt.outcome !== undefined && receipt.outcome !== "succeeded") return `outcome=${receipt.outcome}`;
 	return `exit=${receipt.exitCode}`;
+}
+
+/** Re-admitting the same review after startup recovery continues only its dead owner's interrupted collective. */
+export function recoverReview(deps: DispatchToolDeps, ledger: string, prefix: string) {
+	const source = readLedgerSource(ledger);
+	if ("damage" in source && source.damage) throw new Error(`review recovery: damaged ledger ${ledger}`);
+	const view = foldLedger(source.entries)
+		.collectives.reverse()
+		.find((v) => v.policy.origin.startsWith(prefix));
+	const last = view?.attempts.filter((a) => a.run).at(-1)?.run ?? view?.policy.resumes?.replayed.at(-1)?.run;
+	if (!view || !last) return;
+	const row = deps.dispatch.getRun(last);
+	if (!row?.owner || ownerState(row.owner) !== "gone") return;
+	if (view.close && (view.close.outcome === "canceled" || view.verdicts.at(-1)?.cycle === row.gate?.cycle)) return;
+	const group = view.policy.origin.slice(prefix.length);
+	const owner = dispatchOwnership(dispatchOwnerOf(deps.dispatch));
+	const decisions = readGateDecisionArtifacts(group);
+	if (view.verdicts.some((v) => !decisions.some((d) => d.artifact.id === v.decision)))
+		throw new Error(`review recovery: missing decision for ${group}`);
+	const runs = new Map<string, NonNullable<ReturnType<typeof readVerifiedGateRun>>>();
+	const replayed = new Map<string, ExecutionStepResult>();
+	const attempts = [
+		...(view.policy.resumes?.replayed ?? []).map(({ run }) => ({ run, end: undefined })),
+		...view.attempts,
+	];
+	for (const { run, end } of attempts) {
+		if (!run) continue;
+		const receipt = readVerifiedGateRun(deps, run, end?.settlement);
+		const gate = receipt?.row.gate;
+		if (!receipt || !gate || gate.group !== group || !owner.ownsRun(receipt.row) || !owner.inProject(receipt.row.cwd))
+			throw new Error(`review recovery: cannot verify ${run} in ${group}`);
+		const succeeded = !isPipelineStepFailure(receipt);
+		if (!succeeded && !decisions.some(({ artifact }) => artifact.decider?.runId === run)) {
+			if (receipt.row.outcomeDetail === ABANDONED_RUN_DETAIL || run !== last) continue;
+			throw new Error(`review recovery: ${run} ended without a decision`);
+		}
+		const stepId = `${gate.role}-${gate.cycle}`;
+		const { result, settled } = receipt.record;
+		const expected = `${runs.size % 2 ? "reviewer" : "builder"}-${Math.floor(runs.size / 2) + 1}`;
+		if (stepId !== expected || (succeeded && result?.state !== "resolved"))
+			throw new Error(`review recovery: invalid result for ${run}`);
+		const predecessor = [...runs.values()].at(-1);
+		if (
+			succeeded &&
+			predecessor &&
+			(gate.subjects?.[0]?.runId !== predecessor.runId ||
+				!settled.hashes.some((h) => h.field === "gate.subjects[0].digest" && h.hash === predecessor.digest))
+		)
+			throw new Error(`review recovery: broken evidence link at ${run}`);
+		runs.set(stepId, receipt);
+		const output = result?.state === "resolved" ? (result.value.output?.text ?? "") : "";
+		replayed.set(stepId, {
+			stepId,
+			assignmentId: run,
+			terminalRunId: run,
+			runDigest: receipt.digest,
+			output,
+			succeeded,
+			integrityValid: true,
+		});
+	}
+	for (const { artifact: d } of decisions) {
+		const builder = runs.get(`builder-${d.cycle}`);
+		const reviewer = runs.get(`reviewer-${d.cycle}`);
+		if (
+			!builder ||
+			!reviewer ||
+			d.subjects[0]?.runId !== builder.runId ||
+			d.subjects[0].digest !== builder.digest ||
+			d.decider?.runId !== reviewer.runId ||
+			d.decider.digest !== reviewer.digest
+		)
+			throw new Error(`review recovery: inconsistent decision ${d.id}`);
+	}
+	return { group, runs, decisions, replayed, resumedFrom: `${ledger}/${view.id}` };
 }

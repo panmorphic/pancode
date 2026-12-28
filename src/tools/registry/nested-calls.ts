@@ -100,9 +100,10 @@ export function nestedBlockedResult(verdict: Extract<RegistryVerdict, { kind: "b
 		...(verdict.denial !== undefined ? { denial: verdict.denial } : {}),
 	};
 	nestedBlockedExecutions.set(marker, recordedExecution(verdict));
-	const result: ToolResult = { kind: "error", message: verdict.reason, details: { [NESTED_BLOCKED_DETAIL]: marker } };
-	const fact = delegatedCallFactOf(verdict);
-	return fact !== undefined ? recordDelegatedCallFact(result, fact) : result;
+	return recordDelegatedCallFact(
+		{ kind: "error", message: verdict.reason, details: { [NESTED_BLOCKED_DETAIL]: marker } },
+		delegatedCallFactOf(verdict),
+	);
 }
 
 export function nestedBlockedVerdict(result: ToolResult): Extract<RegistryVerdict, { kind: "blocked" }> | null {
@@ -119,15 +120,16 @@ export function nestedBlockedVerdict(result: ToolResult): Extract<RegistryVerdic
 	) {
 		return null;
 	}
-	const verdict: Extract<RegistryVerdict, { kind: "blocked" }> = {
-		kind: "blocked",
-		reason,
-		decision,
-		...(deniedPark === true ? { deniedPark: true } : {}),
-		...(redundantRepeat === true ? { redundantRepeat: true } : {}),
-		...(denial !== undefined ? { denial } : {}),
-		...nestedBlockedExecutions.get(marker),
-	};
-	const fact = delegatedCallFactOf(result);
-	return fact !== undefined ? recordDelegatedCallFact(verdict, fact) : verdict;
+	return recordDelegatedCallFact(
+		{
+			kind: "blocked" as const,
+			reason,
+			decision,
+			...(deniedPark === true ? { deniedPark: true as const } : {}),
+			...(redundantRepeat === true ? { redundantRepeat: true as const } : {}),
+			...(denial !== undefined ? { denial } : {}),
+			...nestedBlockedExecutions.get(marker),
+		},
+		delegatedCallFactOf(result),
+	);
 }

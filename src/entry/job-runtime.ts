@@ -77,6 +77,7 @@ interface JobRuntimeDeps {
 	): { kind: "allow" } | { kind: "needs_judge"; reason: string } | { kind: "deny"; reason: string };
 	/** True only while running a registry invocation that the safety judge allowed. */
 	isRegistryJudged?(): boolean;
+	resumeInterruptedPlans?(context: JobExecutionContext, constraints?: TurnConstraints): Promise<string>;
 	notice(text: string): void;
 }
 
@@ -259,6 +260,9 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 				? { outcome: "deferred", summary: admission.reason }
 				: { outcome: "failed", summary: admission.reason, errorClass: "permission" };
 		const constraints = jobTurnConstraints(context.job.spec.constraints, deps.constraints());
+		const recovery = await deps.resumeInterruptedPlans?.(context, constraints);
+		if (context.signal.aborted) return { outcome: "deferred", summary: "Cancelled while resuming interrupted plans." };
+		const text = prompt + (recovery ?? "");
 		const common = {
 			jobId: context.job.id,
 			executionId: context.executionId,
@@ -281,10 +285,10 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					...common,
 					kind: "job",
 					label: `job ${context.job.id} (${phase})`,
-					result: prompt,
+					result: text,
 					displayLine: `job ${context.job.id} ${phase === "delivery" ? "matched" : "ran"}`,
 				})
-			: await chat.submitMachineTurn({ ...common, text: prompt });
+			: await chat.submitMachineTurn({ ...common, text });
 		if (result.status === "refused")
 			return { outcome: "deferred", summary: result.reason ?? "Fresh turn admission deferred." };
 		return {

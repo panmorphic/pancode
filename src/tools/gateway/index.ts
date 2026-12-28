@@ -149,8 +149,7 @@ export function createGatewayTool(deps: GatewayToolDeps): BuiltinToolSurface {
 					),
 				];
 				const chainOutput = changes.length > 0 ? withModelLine(result, changes.join("\n")) : result;
-				const chainFact = delegatedCallFactOf(result);
-				if (chainFact !== undefined && chainOutput !== result) recordDelegatedCallFact(chainOutput, chainFact);
+				if (chainOutput !== result) recordDelegatedCallFact(chainOutput, delegatedCallFactOf(result));
 				return nestedChainResult(chainOutput, executed);
 			}
 			return { kind: "error", message: `gateway: op must be ${GATEWAY_OPS.join(", ")}; got '${op}'` };

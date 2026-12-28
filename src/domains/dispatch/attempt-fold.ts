@@ -4,6 +4,7 @@
 import { relative, resolve as resolvePath } from "node:path";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
+import { sha256Hex } from "../../core/hash.js";
 import { formatCheckCommand, MAX_REFUSED_PACKAGE_CHECKS } from "../../core/host-verification.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
@@ -17,9 +18,11 @@ import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { WORKER_REFUSAL_LIMIT_PREFIX } from "../../lib/worker-wire/spec-contract.js";
 import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv, resolveVerifyJudgment } from "../safety/index.js";
 import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
-import type { SpawnedAttempt } from "./attempt-state.js";
+import type { DriverFoldingAttempt, DriverSpawnedAttempt, DriverStream, SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { createWorkerOutputCapture } from "./event-pump.js";
+import { hostComponentRemedyEvent } from "./failure-classification.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";
 import { compactDiagnosticText, MAX_WORKER_OUTCOME_DETAIL_BYTES } from "./run-outcome-detail.js";
 import {
@@ -30,19 +33,26 @@ import {
 	recordToolStart,
 	resultNotExecuted,
 } from "./tool-stats.js";
-import { isRunOutcomeCode } from "./types.js";
+import {
+	isRunOutcomeCode,
+	type RunResultUpstreamResponse,
+	type RunSteeringProvenance,
+	type SafetyBlockedAttempt,
+	type ToolCallStat,
+} from "./types.js";
 import {
 	appendDispatchFinishContractEntry,
 	createWorkerFactFold,
 	foldAssistantCall,
 	foldModelCallEvent,
 	foldToolDecision,
+	type RunTokenMeter,
 	readStringArrayOrNull,
 	readStringOrNull,
 	recordWorkerRunEffect,
 } from "./worker-event-fold.js";
 
-type WorkerFoldEvent = {
+export type WorkerFoldEvent = {
 	type?: string;
 	message?: {
 		role?: string;
@@ -199,62 +209,160 @@ function captureRefusedPackageCheck(
 	);
 }
 
-export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) {
-	const { context } = rt;
-	const {
-		acceptsOutcomeCodeEvents,
-		acknowledgeSteer,
-		blockedAttempts,
-		callUsage,
-		escalationCounts,
-		finishContractEntries,
-		gatewayFinishes,
-		grantAttempt,
-		guardBlockedAttempts,
-		holdPermission,
-		inFlightCalls,
-		inFlightTools,
-		lifecycle,
-		outputCapture,
-		outputLimitCalls,
-		pendingCapabilities,
-		permissionRequestedAttempts,
-		prefixLeader,
-		reachedTool,
-		req,
-		resolvePermission,
-		runEffects,
-		safetyDecisionCounts,
-		skillActivations,
-		tokenMeter,
-		toolStats,
-		trustedOutcomeCodes,
-		trustedOutcomeDetails,
-		upstreamResponses,
-	} = attempt;
-	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
+export function createAttemptMeters(outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0]) {
+	return {
+		tokenMeter: {} as RunTokenMeter,
+		safetyDecisionCounts: { allowed: 0, blocked: 0, guardBlocked: 0, permissionRequested: 0 },
+		blockedAttempts: [] as SafetyBlockedAttempt[],
+		guardBlockedAttempts: [] as SafetyBlockedAttempt[],
+		permissionRequestedAttempts: [] as SafetyBlockedAttempt[],
+		toolStats: new Map<string, ToolCallStat>(),
+		inFlightTools: new Map<string, number>(),
+		upstreamResponses: [] as RunResultUpstreamResponse[],
+		finishContractEntries: [] as unknown[],
+		outputCapture: createWorkerOutputCapture(outputCaptureOptions),
+	};
+}
 
-	const foldWorkerEvent = (raw: unknown): void => {
-		if (raw !== null && typeof raw === "object" && "type" in raw && raw.type === "pancode_telemetry") {
-			attempt.runJournal?.worker(raw);
-			if (callUsage && !callUsage.observe(raw)) callUsage.gap();
-			if (callUsage) {
-				const usage = callUsage.snapshot();
-				if (usage) {
-					tokenMeter.usage = usage;
-					rt.budget.stopRunsAtCostCeiling();
+export function emitPermissionAudit(
+	bus: DispatchRuntime["context"]["bus"],
+	attempt: DriverSpawnedAttempt,
+	input: {
+		tool: string;
+		actionClass: string;
+		requestId: string | undefined;
+		origin: string | undefined;
+		reason: string;
+		granted: boolean;
+		decidedBy: Extract<Parameters<typeof emitApproval>, [unknown, "approval.resolved", unknown]>[2]["decidedBy"];
+		emitRequest: boolean;
+		fallback?: "deny" | "fail";
+	},
+): void {
+	const common = {
+		tool: input.tool,
+		actionClass: input.actionClass,
+		...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+		...(attempt.req.ownerSessionId ? { sessionId: attempt.req.ownerSessionId } : {}),
+		...(input.origin !== undefined ? { origin: input.origin } : {}),
+		...(attempt.runIdForPermissionAudit !== null ? { requestedBy: attempt.runIdForPermissionAudit } : {}),
+	};
+	if (input.emitRequest && input.requestId !== undefined && input.origin) {
+		emitApproval(bus, "approval.requested", {
+			...common,
+			requestId: input.requestId,
+			origin: input.origin,
+			rejection: { short: input.reason, detail: input.reason, hints: [] },
+		});
+	}
+	emitApproval(bus, "approval.resolved", {
+		...common,
+		status: input.granted ? "granted" : "denied",
+		decidedBy: input.decidedBy,
+		reason: input.reason,
+		...(input.fallback !== undefined ? { fallback: input.fallback } : {}),
+	});
+}
+
+export function createAttemptSteering(send: ((text: string) => number | null) | undefined) {
+	const entries: RunSteeringProvenance[] = [];
+	let closed = false;
+	return {
+		steer: send
+			? (text: string): boolean => {
+					const canonicalText = text.trim();
+					if (closed || canonicalText.length === 0) return false;
+					const sequence = send(canonicalText);
+					if (sequence === null) return false;
+					entries.push({
+						sequence,
+						bytes: Buffer.byteLength(canonicalText, "utf8"),
+						contentHash: sha256Hex(canonicalText),
+						sentAt: new Date().toISOString(),
+						acknowledged: false,
+					});
+					return true;
 				}
-			}
-			return;
+			: undefined,
+		acknowledgeSteer: (sequence: unknown): void => {
+			if (closed || !Number.isSafeInteger(sequence) || Number(sequence) <= 0) return;
+			const pending = entries.find((entry) => entry.sequence === sequence && !entry.acknowledged);
+			if (!pending) return;
+			pending.acknowledged = true;
+			pending.acknowledgedAt = new Date().toISOString();
+		},
+		snapshotSteeringProvenance: (): ReadonlyArray<RunSteeringProvenance> => {
+			closed = true;
+			return entries.map((entry) => ({ ...entry }));
+		},
+	};
+}
+
+export function foldAttemptToolDecision(
+	attempt: DriverSpawnedAttempt,
+	payload: NonNullable<WorkerFoldEvent["payload"]>,
+	tool: string,
+): void {
+	foldToolDecision(
+		payload,
+		tool,
+		attempt.safetyDecisionCounts,
+		attempt.blockedAttempts,
+		attempt.guardBlockedAttempts,
+		attempt.permissionRequestedAttempts,
+	);
+}
+
+export function foldAttemptEvent(rt: DispatchRuntime, attempt: DriverFoldingAttempt, raw: unknown): void {
+	const { stream } = attempt;
+	if (isRecord(raw) && raw.type === "pancode_telemetry") {
+		attempt.runJournal?.worker(raw);
+		if (attempt.callUsage && !attempt.callUsage.observe(raw)) attempt.callUsage.gap();
+		const usage = attempt.callUsage?.snapshot();
+		if (usage) {
+			attempt.tokenMeter.usage = usage;
+			rt.budget.stopRunsAtCostCeiling();
 		}
-		outputCapture.observe(raw);
+		return;
+	}
+	attempt.outputCapture.observe(raw);
+	const event = raw as WorkerFoldEvent;
+	if (event.type === "pancode_steer_received") attempt.acknowledgeSteer(event.payload?.sequence);
+	if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
+		recordToolStart(attempt.inFlightTools, event.payload);
+	}
+	const endedFact = isRecord(event) ? stream.observeFinishFact?.(event) : undefined;
+	if (isRecord(event)) {
+		const finishEntry = appendDispatchFinishContractEntry(attempt.finishContractEntries, event, endedFact);
+		if (finishEntry !== null) {
+			attempt.finishContractAssistantText = finishEntry.assistantText;
+			attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
+		}
+	}
+	foldModelCallEvent(event, attempt.upstreamResponses);
+	if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
+		recordToolCompletion(attempt.inFlightTools, event.payload);
+	}
+	stream.fold(raw, endedFact);
+}
+
+const announcedThinkingWarnings = new Set<string>();
+
+export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedAttempt): DriverStream {
+	const { context } = rt;
+	const { escalationCounts, grantAttempt, lifecycle, req, toolStats } = attempt;
+	const { holdPermission, resolvePermission } = attempt.spawned;
+	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
+	attempt.workerFacts = workerFacts;
+
+	const foldNativeDriverEvent: DriverStream["fold"] = (raw, endedFact) => {
 		if (
 			attempt.refusalLimit === "reached" &&
 			(durableAssistantTextFromEvent(raw).trim().length > 0 || (isRecord(raw) && raw.type === "pancode_helper_result"))
 		)
 			attempt.refusalLimit = "reported";
 		if (
-			prefixLeader &&
+			attempt.prefixLeader &&
 			raw !== null &&
 			typeof raw === "object" &&
 			"type" in raw &&
@@ -263,22 +371,20 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 					"message" in raw &&
 					(raw.message as { role?: unknown } | null)?.role === "assistant"))
 		)
-			prefixLeader.release();
+			attempt.prefixLeader.release();
 		const event = raw as WorkerFoldEvent;
 		if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
-			recordToolStart(inFlightTools, event.payload);
-			recordCallStart(inFlightCalls, event.payload);
-			if (typeof event.payload.toolCallId === "string") reachedTool.add(event.payload.toolCallId);
+			recordCallStart(attempt.inFlightCalls, event.payload);
+			if (typeof event.payload.toolCallId === "string") attempt.reachedTool.add(event.payload.toolCallId);
 			else attempt.startsCarryIds = false;
 		}
 		if (event.type === "message_end" && event.message?.role === "assistant") {
-			for (const id of outputLimitCutOffToolCallIds(event.message)) outputLimitCalls.add(id);
+			for (const id of outputLimitCutOffToolCallIds(event.message)) attempt.outputLimitCalls.add(id);
 		}
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
 			trackPackageCheckStart(attempt, event.toolCallId, event.toolName, event.args);
 		}
 		if (event.type === "pancode_steer_received") {
-			acknowledgeSteer(event.payload?.sequence);
 			const sequence = event.payload?.sequence;
 			if (Number.isSafeInteger(sequence)) attempt.directives?.applied(Number(sequence));
 		}
@@ -288,7 +394,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 				attempt.directives?.rejected(Number(sequence), typeof reason === "string" ? reason : "rejected by the worker");
 		}
 		if (event.type === "pancode_repository_instructions") {
-			// The harness lacked the switch that skips its files, so it read them; any runtime may only lower the claim.
 			const context = lifecycle.projectContext;
 			if (context?.peerInstructions?.delivery === "single-source") {
 				lifecycle.projectContext = {
@@ -297,7 +402,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 				};
 			}
 		}
-		if (event.type === "pancode_flow_restrictions" && acceptsOutcomeCodeEvents) {
+		if (event.type === "pancode_flow_restrictions" && attempt.acceptsOutcomeCodeEvents) {
 			const reported = (event.payload as { set?: unknown } | undefined)?.set;
 			if (isFlowRestrictionSet(reported)) attempt.trustedFlow = mergeFlowRestrictions(attempt.trustedFlow, reported);
 		}
@@ -313,11 +418,15 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			event.payload.outcomeCode !== "host_verification_rejected" &&
 			event.payload.outcomeCode !== "merge_withheld"
 		) {
-			if (acceptsOutcomeCodeEvents) {
-				trustedOutcomeCodes.add(event.payload.outcomeCode);
+			if (attempt.acceptsOutcomeCodeEvents) {
+				attempt.trustedOutcomeCodes.add(event.payload.outcomeCode);
 				const detail = event.payload.detail;
-				if (typeof detail === "string" && detail.trim().length > 0 && !trustedOutcomeDetails.has(event.payload.outcomeCode))
-					trustedOutcomeDetails.set(
+				if (
+					typeof detail === "string" &&
+					detail.trim().length > 0 &&
+					!attempt.trustedOutcomeDetails.has(event.payload.outcomeCode)
+				)
+					attempt.trustedOutcomeDetails.set(
 						event.payload.outcomeCode,
 						compactDiagnosticText(boundedExternalDiagnostic(detail, MAX_WORKER_OUTCOME_DETAIL_BYTES)),
 					);
@@ -330,33 +439,27 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			}
 		}
 		if (isRecord(event)) {
-			const endedFact = acceptsOutcomeCodeEvents ? workerFacts.observe(event, reachedTool, outputLimitCalls) : undefined;
-			const finishEntry = appendDispatchFinishContractEntry(finishContractEntries, event, endedFact);
-			if (finishEntry !== null) {
-				attempt.finishContractAssistantText = finishEntry.assistantText;
-				attempt.finishContractAssistantTurnId = finishEntry.assistantTurnId;
-			}
-			recordWorkerRunEffect(runEffects, event, attempt.spec.helperResult === true, endedFact);
+			recordWorkerRunEffect(attempt.runEffects, event, attempt.spec.helperResult === true, endedFact);
 			if (
 				event.type === "tool_execution_end" &&
 				lifecycle.runtimeKind === "http" &&
 				attempt.startsCarryIds &&
 				event.isError === true &&
 				event.toolCallId &&
-				!reachedTool.has(event.toolCallId) &&
-				!outputLimitCalls.has(event.toolCallId) &&
+				!attempt.reachedTool.has(event.toolCallId) &&
+				!attempt.outputLimitCalls.has(event.toolCallId) &&
 				event.toolName !== INTERNAL_HELPER_RESULT_TOOL
 			) {
 				recordToolFinish(toolStats, {
-					tool: pendingCapabilities.get(event.toolCallId) ?? String(event.toolName),
+					tool: attempt.pendingCapabilities.get(event.toolCallId) ?? String(event.toolName),
 					outcome: "error",
 				});
-				pendingCapabilities.delete(event.toolCallId);
+				attempt.pendingCapabilities.delete(event.toolCallId);
 			}
 			if (event.type === "tool_execution_end") {
 				const children = gatewayChainReceipts(String(event.toolName), event.result);
-				const wrapper = gatewayFinishes.get(event.toolCallId ?? "");
-				gatewayFinishes.delete(event.toolCallId ?? "");
+				const wrapper = attempt.gatewayFinishes.get(event.toolCallId ?? "");
+				attempt.gatewayFinishes.delete(event.toolCallId ?? "");
 				if (wrapper !== undefined && children.length === 0) recordToolFinish(toolStats, wrapper);
 				for (const child of children) {
 					recordToolFinish(toolStats, {
@@ -367,12 +470,17 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 					});
 					const guardBlock = child.admission.decision === "blocked" && child.admission.reasonCode === TOOL_GUARD_REASON_CODE;
 					const asked = child.admission.decision !== "allowed" && child.admission.decision !== "blocked";
-					if (child.admission.decision === "allowed") safetyDecisionCounts.allowed += 1;
-					else if (guardBlock) safetyDecisionCounts.guardBlocked += 1;
-					else if (asked) safetyDecisionCounts.permissionRequested += 1;
-					else safetyDecisionCounts.blocked += 1;
+					if (child.admission.decision === "allowed") attempt.safetyDecisionCounts.allowed += 1;
+					else if (guardBlock) attempt.safetyDecisionCounts.guardBlocked += 1;
+					else if (asked) attempt.safetyDecisionCounts.permissionRequested += 1;
+					else attempt.safetyDecisionCounts.blocked += 1;
 					if (child.admission.outcome === "blocked") {
-						(guardBlock ? guardBlockedAttempts : asked ? permissionRequestedAttempts : blockedAttempts).push({
+						(guardBlock
+							? attempt.guardBlockedAttempts
+							: asked
+								? attempt.permissionRequestedAttempts
+								: attempt.blockedAttempts
+						).push({
 							tool: child.capability,
 							actionClass: child.admission.actionClass,
 							...(child.admission.ruleId ? { ruleId: child.admission.ruleId } : {}),
@@ -470,7 +578,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 				escalation: true,
 			});
 		}
-		foldModelCallEvent(event, upstreamResponses);
 		if (event.type === "message_end" && event.message?.role === "assistant") {
 			if (lifecycle.runtimeKind === "subprocess") {
 				const u = isRecord(event.message.usage) ? event.message.usage : null;
@@ -491,7 +598,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 				};
 			}
 			const { wireModelId } = lifecycle.connection;
-			const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, wireModelId);
+			const errorMessage = foldAssistantCall(event.message, attempt.tokenMeter, attempt.upstreamResponses, wireModelId);
 			foldProviderFailure(attempt, event.message, errorMessage, lifecycle.runtimeKind === "http");
 		}
 		if (event.type === "pancode_permission_resolved" && typeof event.payload?.requestId === "string") {
@@ -583,62 +690,62 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 					: typeof event.payload.reason === "string"
 						? event.payload.reason
 						: `${event.payload.tool} requires approval`;
-			// A remembered answer never raised an escalation card, so it mints
-			// the adjacent request/resolve pair the way policy denials do.
-			if (
-				(decidedBy === "policy:no-operator" || decidedBy === "policy:grant-binding" || source === "remembered") &&
-				requestId &&
-				origin
-			) {
-				emitApproval(context.bus, "approval.requested", {
-					tool: event.payload.tool,
-					actionClass,
-					requestId,
-					...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
-					origin,
-					requestedBy: attempt.runIdForPermissionAudit ?? undefined,
-					rejection: { short: reason, detail: reason, hints: [] },
-				});
-			}
 			if (source === "operator") {
 				if (granted) escalationCounts.approved += 1;
 				else escalationCounts.denied += 1;
 			} else if (source === "timeout") {
 				escalationCounts.timedOut += 1;
 			}
-			emitApproval(context.bus, "approval.resolved", {
-				status: granted ? "granted" : "denied",
+			emitPermissionAudit(context.bus, attempt, {
 				tool: event.payload.tool,
-				...(requestId !== undefined ? { requestId } : {}),
-				...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
-				...(origin !== undefined ? { origin } : {}),
-				decidedBy,
 				actionClass,
+				requestId,
+				origin,
 				reason,
+				granted,
+				decidedBy,
+				emitRequest: decidedBy === "policy:no-operator" || decidedBy === "policy:grant-binding" || source === "remembered",
 				...(source === "timeout" ? { fallback: attempt.spec.escalation?.fallback ?? "deny" } : {}),
-				...(attempt.runIdForPermissionAudit !== null ? { requestedBy: attempt.runIdForPermissionAudit } : {}),
 			});
 		}
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-			recordToolCompletion(inFlightTools, event.payload);
-			recordCallFinish(inFlightCalls, event.payload);
+			recordCallFinish(attempt.inFlightCalls, event.payload);
 			const callId = event.payload.toolCallId ?? "";
-			const tool = pendingCapabilities.get(callId) ?? event.payload.tool;
-			pendingCapabilities.delete(callId);
+			const tool = attempt.pendingCapabilities.get(callId) ?? event.payload.tool;
+			attempt.pendingCapabilities.delete(callId);
 			captureRefusedPackageCheck(attempt, callId, event.payload);
 			if (tool === ToolNames.Gateway && event.payload.toolCallId)
-				gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
+				attempt.gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
 			else recordToolFinish(toolStats, { ...event.payload, tool });
-			if (isSkillActivation(event.payload.skillActivation)) skillActivations.push(event.payload.skillActivation);
-			foldToolDecision(
-				event.payload,
-				tool,
-				safetyDecisionCounts,
-				blockedAttempts,
-				guardBlockedAttempts,
-				permissionRequestedAttempts,
-			);
+			if (isSkillActivation(event.payload.skillActivation)) attempt.skillActivations.push(event.payload.skillActivation);
+			foldAttemptToolDecision(attempt, event.payload, tool);
 		}
 	};
-	return { foldWorkerEvent, workerFacts };
+	const sessionKey = req.ownerSessionId ?? "default";
+	const rawWarnings = [
+		...(lifecycle.connection.routeWarning !== undefined ? [lifecycle.connection.routeWarning] : []),
+		...(lifecycle.connection.resolutionWarnings ?? []),
+	];
+	const routeWarnings = rawWarnings.filter((message) => {
+		if (!/^thinking\s+\S+\s+resolved to\s+/u.test(message)) return true;
+		const key = `${sessionKey}:${message}`;
+		if (announcedThinkingWarnings.has(key)) return false;
+		if (announcedThinkingWarnings.size >= 128) announcedThinkingWarnings.clear();
+		announcedThinkingWarnings.add(key);
+		return true;
+	});
+	const remoteHostId =
+		attempt.placement?.host && attempt.placement.host.kind !== "local" ? attempt.placement.host.id : null;
+	return {
+		events: attempt.worker.events,
+		...(routeWarnings.length > 0
+			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
+			: {}),
+		fold: foldNativeDriverEvent,
+		observeFinishFact: (event) =>
+			attempt.acceptsOutcomeCodeEvents
+				? workerFacts.observe(event, attempt.reachedTool, attempt.outputLimitCalls)
+				: undefined,
+		...(remoteHostId !== null ? { progress: (ev: unknown) => hostComponentRemedyEvent(ev, remoteHostId) } : {}),
+	};
 }

@@ -6,8 +6,6 @@ import { asRecord } from "../../core/type-guards.js";
 import type { FinishContractEvidence } from "./finish-contract.js";
 import { packageScriptRun } from "./validation-check-match.js";
 
-export { asRecord };
-
 /** Recent-window cap (entries since the last user message). */
 export const DEFAULT_RECENT_ENTRY_LIMIT = 80;
 

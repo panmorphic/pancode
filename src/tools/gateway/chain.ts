@@ -293,8 +293,10 @@ export async function runGatewayChain(
 			kind: "error",
 			message: `gateway: invalid chain: ${reason}${hint !== null ? `\n${hint}` : ""}`,
 		};
-		const fact = options?.callFacts?.settlePreExecution(options.toolCallId, ToolNames.Gateway, undefined, "refused");
-		return fact !== undefined ? recordDelegatedCallFact(invalid, fact) : invalid;
+		return recordDelegatedCallFact(
+			invalid,
+			options?.callFacts?.settlePreExecution(options.toolCallId, ToolNames.Gateway, undefined, "refused"),
+		);
 	}
 	const startRevision = options?.callFacts?.revision() ?? 0;
 	const results = new Map<string, ToolResult>();

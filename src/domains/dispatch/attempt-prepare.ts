@@ -28,8 +28,6 @@ import {
 	type OpenWorkerModelRoute,
 	openWorkerModelRoute,
 } from "./model-route-binding.js";
-import { createRunCallUsage } from "./run-call-usage.js";
-import { assertMainGrantRoutable } from "./runtime-enforceability.js";
 import { workerApprovalCeilingMs } from "./worker-approval-window.js";
 import { adoptWorkerModelLoad } from "./worker-model-loads.js";
 import { prelaunchNativeWorker, spawnNativeWorker, type WorkerSpec } from "./worker-spawn.js";
@@ -37,7 +35,7 @@ import { buildDispatchWorkerSpec, hookExtensionIds } from "./worker-spec.js";
 import { restoreTaskWorktreeOverlay } from "./worktree/task-worktree-overlay.js";
 
 export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: AdmittedAttempt) {
-	const { config, firstNotice, middleware, now, safety } = rt.core;
+	const { config, middleware, now, safety } = rt.core;
 	const { options } = rt;
 	let buildSpec: () => WorkerSpec;
 	let modelRoute: OpenWorkerModelRoute | null = null;
@@ -45,8 +43,8 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		grantAttempt,
 		judgeReachable,
 		judgeRouted,
-		launch,
 		lifecycle,
+		narrowPermitToLiveLevel,
 		placed,
 		placement,
 		preparation,
@@ -56,20 +54,14 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	} = attempt;
 
 	try {
-		if (!judgeRouted)
-			assertMainGrantRoutable(req, lifecycle.connection.runtime, lifecycle.permit, placement?.host ?? null);
-		if (grantAttempt !== undefined && placement?.spawn !== undefined && !judgeRouted) {
-			throw new Error(
-				"dispatch: fleet.permissions.mode=main routes worker asks to the main agent, but this placement launches through a remote transport, which cannot carry a bound grant yet; use fleet.permissions.mode escalate or deny for this work",
-			);
-		}
+		// Capacity admission may have waited. Check the current grants and hooks before resolving credentials.
+		attempt.specAutonomySettings = rt.core.withLiveAutonomy(lifecycle.settings);
+		narrowPermitToLiveLevel();
 		const unhooked = rt.preview.assertWorkerHooksCarried(lifecycle.connection.runtime, lifecycle.admission.allowedTools);
 		if (unhooked.length > 0) {
 			const notice = `extension tool hooks of ${hookExtensionIds(unhooked)} do not run for ${lifecycle.connection.runtime.id} workers; their tool calls are unhooked`;
-			if (firstNotice(`unhooked\0${notice}`)) options?.workerHooks?.notify?.(notice);
+			if (rt.core.firstNotice(`unhooked\0${notice}`)) options?.workerHooks?.notify?.(notice);
 		}
-		// Capacity admission may have waited. Resolve the subscription again at
-		// launch so a CLI peer never starts with the queued snapshot's old token.
 		const claudeLaunch = lifecycle.connection.runtime.auth === "claude-cli";
 		const launchCredential = claudeLaunch
 			? await resolveClaudeLaunchCredential(
@@ -154,7 +146,6 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		attempt.spec = buildSpec();
 	} catch (error) {
 		modelRoute?.close();
-		launch.fail();
 		throw error;
 	}
 	// The agent ledger is orchestrator-owned. The worker sends a proposal and
@@ -371,17 +362,6 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		}
 		attempt.peerOverlay = null;
 	};
-	const callUsage = attempt.spec.telemetryContext ? createRunCallUsage(attempt.spec.telemetryContext) : undefined;
-
-	// How the worker loop ended, once known; a failed finalization still settles the run journal with it.
-
-	const closeRunJournal = async () => {
-		try {
-			await attempt.runJournal?.close();
-		} finally {
-			await attempt.parentJournal?.release();
-		}
-	};
 	attempt.buildSpec = buildSpec;
 	attempt.checkoutBaseline = checkoutBaseline;
 	attempt.heldFollower = heldFollower;
@@ -398,7 +378,5 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		onHookRequest,
 		checkoutBaselineTaken,
 		restorePeerOverlay,
-		callUsage,
-		closeRunJournal,
 	};
 }

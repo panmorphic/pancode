@@ -6,17 +6,26 @@
  * the exit screen names, and the input runtime with its notices, shutdown order and input listener.
  */
 
+import { callFactsIn } from "../../core/call-fact.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
+import { deriveTurnEndLabel, formatDoubtReturnMessage, type TurnEnd } from "../../core/turn-end.js";
+import { isRecord } from "../../core/type-guards.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
-import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
+import { activePath } from "../../domains/session/tree/active-path.js";
+import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
+import { redactSecretString } from "../../lib/secrets/redaction.js";
+import type { TurnOutcomeRecord } from "../../lib/turn-control/index.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
+import { resumeDispatchPlan } from "../../tools/dispatch-detach.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dockTop } from "../dock.js";
@@ -28,14 +37,70 @@ import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime, type InteractiveInputRuntimeDeps } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
+import { APPLICATION_DOUBLE_TAP_MS } from "../interrupt-window.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
 import { createPantermShellShortcut } from "../panterm-shell.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
+import { renderNoticeRow } from "../renderers/notice.js";
 import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
+
+function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[] {
+	const { terminal, claim, reply, assessment, effects, outstanding } = end;
+	const lines = [
+		`Turn ${end.id} (${deriveTurnEndLabel(end)}) · ${terminal.kind}${terminal.cause ? `: ${terminal.cause}` : ""}`,
+	];
+	const list = (label: string, items?: readonly string[]) => {
+		if (items?.length) lines.push(`${label}: ${items.join("; ")}`);
+	};
+	const row = reply.kind === "ref" ? branch.find((e) => e.turnId === reply.turnId) : null;
+	const text = row?.kind === "message" && isRecord(row.payload) ? row.payload.text : null;
+	lines.push(
+		`reply: ${reply.kind === "ref" ? reply.turnId : reply.reason}${typeof text === "string" ? ` · ${text.slice(0, 120)}` : ""}`,
+	);
+	lines.push(`claim: ${claim.kind === "declared" ? claim.state : `none (${claim.reason})`}`);
+	if (claim.kind === "declared") {
+		list(
+			"limitations",
+			claim.limitations.map((item) => `${item.what} (${item.why})`),
+		);
+		list("unverified", claim.unverified);
+		list("remaining", claim.remaining);
+	}
+	lines.push(`assessed: ${assessment.verdict} (${assessment.status}) · facts: ${assessment.facts.join(", ") || "none"}`);
+	list("missing", assessment.missingOutputs);
+	lines.push(
+		`effects: ${effects.kind}${effects.kind !== "none" && effects.paths ? ` · ${effects.paths.join(", ")}` : ""}`,
+	);
+	for (const entry of branch) {
+		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
+		const outcome = entry.data as TurnOutcomeRecord | null;
+		if (outcome?.turnEnd?.id !== end.id) continue;
+		const start = branch.findIndex((e) => e.turnId === outcome.turnId);
+		const last = branch.findIndex((e) => e.turnId === entry.parentTurnId);
+		if (start < 0 || last <= start) break;
+		for (const fact of callFactsIn(branch.slice(start + 1, last + 1))) {
+			const check = fact.check;
+			if (check)
+				lines.push(
+					`check: ${check.name}: ${fact.delivery === "ran" ? fact.outcome : fact.delivery}${check.authored.length ? " (self)" : check.independent ? " (independent)" : ""}`,
+				);
+		}
+		break;
+	}
+	list("questions", outstanding.questions);
+	list("approvals", outstanding.approvals);
+	list(
+		"handles",
+		outstanding.handles.map((h) => `${h.kind}:${h.id}${h.dependedOn ? " (waiting)" : ""}`),
+	);
+	list("doubts", end.doubts);
+	if (end.doubtReturned) lines.push("Returned to author once.");
+	return lines.map((line) => sanitizeCallTargetText(redactSecretString(line)));
+}
 
 function availableInteractiveThinkingLevels(deps: InteractiveDeps): ReadonlyArray<ThinkingLevel> {
 	const settings = deps.getSettings?.();
@@ -899,7 +964,42 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
+	let workerStop: { at: number; stop: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+	const clearStop = (stopped = false): false => {
+		if (!workerStop) return false;
+		clearTimeout(workerStop.timer);
+		workerStop = null;
+		scope.workerStopArmed = false;
+		if (stopped) notify("info", "Workers stopped.", "escape-workers");
+		footer.refresh();
+		tui.requestRender();
+		return false;
+	};
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
+	const openTurnRecord = (): void => {
+		const end = deps.chat.lastTurnEnd?.();
+		const lines = end
+			? turnRecordLines(end, activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? []))
+			: ["No turn record yet."];
+		const sink = scope.appPresentation.busNoticeSink;
+		sink.appendReplayBlock((width) =>
+			lines.flatMap((line, index) =>
+				index
+					? wrapTextWithAnsi(line, Math.max(1, width - 2)).map((row) => `  ${row}`)
+					: renderNoticeRow(line, "info", width),
+			),
+		);
+		sink.requestRender();
+	};
+	const sendBackDoubt = (): boolean => {
+		const facts = deps.chat.lastTurnDoubts?.() ?? [];
+		if (!facts.length || deps.chat.turnInFlight?.()) {
+			notify("info", facts.length ? "Wait until the current turn ends." : "No standing doubt on the last turn.", "doubt");
+			return true;
+		}
+		void deps.chat.submit(formatDoubtReturnMessage(facts));
+		return true;
+	};
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
 		onFocusIn: () => {
@@ -988,6 +1088,8 @@ export function createAppInput(scope: ApplicationScope) {
 			copyCommand: () => {
 				void commandClipboard.copyLatest();
 			},
+			sendBackDoubt,
+			openTurnRecord,
 			rotateSuggestion: suggestionActions.rotateSuggestion,
 			dictate: voice.press,
 			isDictationActive: voice.isActive,
@@ -1032,6 +1134,37 @@ export function createAppInput(scope: ApplicationScope) {
 		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
 		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
+		handleEscape: (pressed) => {
+			if (!pressed) return clearStop();
+			if (workerStop && Date.now() - workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
+				const { stop } = workerStop;
+				clearStop(true);
+				stop();
+				if (deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
+				return true;
+			}
+			const stop = deps.backgroundWork?.backgroundDispatch?.();
+			if (!stop) return false;
+			scope.workerStopArmed = `Workers still running ${GLYPH.sep} Esc again stops them`;
+			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
+			workerStop = { at: Date.now(), stop, timer };
+			footer.refresh();
+			tui.requestRender();
+			setTimeout(() => detachedBatchWake.poke(), 150).unref();
+			return true;
+		},
+		continueInterruptedPlan() {
+			const item = scope.resumablePlans?.shift();
+			if (!item || item.record.dispatch.sessionId !== (deps.session?.current()?.id ?? deps.chat.getSessionId()))
+				return false;
+			notify("info", `Continuing ${item.record.fleet} (${item.replayed.size} kept).`, "dispatch:resume");
+			footer.refresh();
+			tui.requestRender();
+			void resumeDispatchPlan(deps.dispatch, item, { bus: deps.bus, onStarted: detachedBatchWake.poke })
+				.then(detachedBatchWake.poke)
+				.catch((e) => notify("error", `Continue failed: ${e instanceof Error ? e.message : String(e)}`, "dispatch:resume"));
+			return true;
+		},
 		editor,
 		editorSubmit,
 		requestRender: () => tui.requestRender(),

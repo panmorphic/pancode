@@ -126,7 +126,7 @@ function offEnumRefusal(text: string): string {
 	return `reason ${JSON.stringify(text)} is not a reason value and nothing was recorded. The reason must be one of: ${values}. Call tasks again with op="limit", reason set to exactly one of these values, and the explanation in scope.`;
 }
 
-export type ValidateLimitationResult =
+type ValidateLimitationResult =
 	| { ok: true; limitation: LimitationRecord }
 	| { ok: false; message: string; refusal?: "tools_open" | "reason_off_enum" };
 

@@ -12,7 +12,11 @@ import { newRunId } from "../domains/dispatch/state.js";
 import type { RunPlanProvenance } from "../domains/dispatch/types.js";
 import { activeDecisionRefs } from "../domains/session/decision-board.js";
 import { describeReadRoots, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { COMPETE_NO_REVIEW_MESSAGE, COMPETE_SINGLE_TASK_MESSAGE } from "./dispatch-admission/settings.js";
+import {
+	COMPETE_NO_REVIEW_MESSAGE,
+	COMPETE_SINGLE_TASK_MESSAGE,
+	REVIEW_SINGLE_TASK_MESSAGE,
+} from "./dispatch-admission/settings.js";
 import type { DispatchAdmissionState } from "./dispatch-admission.js";
 import type { DispatchRejectedTask } from "./dispatch-arguments.js";
 import {
@@ -48,7 +52,7 @@ import {
 	withResolvedPlanTaskPin,
 } from "./dispatch-plan.js";
 import { type PlaybookExecutionSnapshot, runPlaybookCall } from "./dispatch-playbook.js";
-import { REVIEW_SINGLE_TASK_MESSAGE, reviewGateResult, runReviewGated } from "./dispatch-review.js";
+import { runReview } from "./dispatch-review.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-scout.js";
 import {
@@ -604,11 +608,9 @@ export async function runDispatchTool(
 				? "compete holds its judge gate in this turn"
 				: mode === "council"
 					? "council holds its rounds and synthesis in this turn"
-					: review !== undefined
-						? "a review gate holds its cycle state in this turn"
-						: deps.dispatch.detached === undefined
-							? "detached batch records are unavailable in this context"
-							: null;
+					: deps.dispatch.detached === undefined
+						? "detached batch records are unavailable in this context"
+						: null;
 	// Phase D: a worker ask routed to the main agent needs a caller that can
 	// yield. The same topologies that cannot move to the background cannot
 	// yield, and dispatch refuses main routing for them at admission.
@@ -631,12 +633,6 @@ export async function runDispatchTool(
 	if (snapshot.detach && resolvedPlan?.topology !== "fleet") {
 		if (mode !== "parallel" && mode !== "sequential" && mode !== "pipeline") {
 			return { kind: "error", message: `dispatch: detach does not support '${mode}' mode` };
-		}
-		if (review !== undefined) {
-			return {
-				kind: "error",
-				message: "dispatch: detach cannot combine with a review gate; run gated dispatch attached",
-			};
 		}
 	}
 	const background = createBackgroundSwitch();
@@ -661,6 +657,7 @@ export async function runDispatchTool(
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
+		...(!snapshot.detach ? { stop: () => background.stop?.() } : {}),
 	});
 	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
@@ -766,26 +763,32 @@ export async function runDispatchTool(
 		}
 
 		if (review !== undefined) {
-			if (requests.length !== 1 || requests[0] === undefined) {
+			if (requests.length !== 1 || requests[0] === undefined)
 				return { kind: "error", message: REVIEW_SINGLE_TASK_MESSAGE };
-			}
-			if (mode !== "parallel") {
-				return { kind: "error", message: `dispatch: review does not combine with mode=${mode}` };
-			}
+			if (mode !== "parallel") return { kind: "error", message: `dispatch: review does not combine with mode=${mode}` };
 			const recoveryError = await ensureGateEvidenceRecovered(deps);
 			if (recoveryError !== null) return recoveryError;
 			try {
-				const outcome = await runReviewGated(
+				const res = await runReview({
 					deps,
-					requests[0],
+					base: requests[0],
 					review,
 					timeoutMs,
-					options?.signal,
+					signal: options?.signal,
 					gateTelemetry,
 					sessionId,
-				);
-				return await reviewGateResult(deps, outcome, maxOutputBytes, resultForm);
+					reservationOwnerId,
+					background,
+					onUpdate: options?.onUpdate,
+					detach: snapshot.detach,
+					maxOutputBytes,
+					resultForm,
+					operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,
+				});
+				return snapshot.detach ? withApprovalHeaderLines(res, dispatchApprovalLines([], approvedExternal)) : res;
 			} catch (err) {
+				if (err instanceof DispatchBackgroundedError)
+					return await backgroundedDispatchResult(deps, err, "review", options?.sessionId ?? null);
 				return { kind: "error", message: dispatchErrorMessage(err) };
 			}
 		}
@@ -796,11 +799,15 @@ export async function runDispatchTool(
 				requests,
 				mode,
 				sessionId,
+				turnId: options?.turnId,
+				deadlineAt,
 				reservationOwnerId,
 				timeoutMs: effectiveTimeoutMs,
 				writers: snapshot.writers,
 				envelope: snapshot.envelope,
 				select: snapshot.select,
+				turnConstraints: options?.turnConstraints,
+				hostRun: options?.hostRun,
 				onUpdate: options?.onUpdate,
 			} as const;
 			if (snapshot.detach) {
@@ -813,7 +820,6 @@ export async function runDispatchTool(
 			} = await runForegroundPlan({
 				...plan,
 				background,
-				deadlineAt,
 				signal: options?.signal,
 				explicitPreserve: args.apply === "preserve",
 				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,

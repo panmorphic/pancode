@@ -24,9 +24,9 @@ export {
 	normalizeLedgerId,
 	openContestBoard,
 	openCouncilBoard,
-	openReviewBoard,
 	readContest,
 	readContests,
+	renderCollectiveBoard,
 	seatName,
 } from "./contests.js";
 export { createPeerDelivery } from "./delivery.js";
@@ -49,6 +49,7 @@ export {
 	openPeerCollective,
 	recordGrant,
 	recordSubmission,
+	recordVerdict,
 	skipTasks,
 	submissionCheckSummary,
 	submissionGitFacts,

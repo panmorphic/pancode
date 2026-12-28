@@ -26,6 +26,7 @@ interface BackgroundControl {
 	level: BackgroundLevel;
 	/** Operator-facing name of the call, e.g. `bash "pnpm test"` or `dispatch (parallel)`. */
 	label: string;
+	stop?: () => void;
 	convert(): BackgroundOutcome;
 }
 
@@ -78,6 +79,7 @@ export interface BackgroundWork {
 	 * the level acted on and what is still in front.
 	 */
 	backgroundNext(): BackgroundOutcome;
+	backgroundDispatch(): (() => void) | null;
 	/** Label of the call a press would act on, or null when nothing running can be sent back. */
 	foreground(): string | null;
 	/** How many attached dispatches are registered; the interrupt refusal means only dispatch. */
@@ -144,7 +146,7 @@ const runningShellRecords = new WeakMap<ToolResult, BackgroundShell>();
 const killedShellRecords = new WeakMap<ToolResult, ReadonlyArray<KilledShellRecord>>();
 
 /** Trusted in-process record for one shell id targeted by `bash` `kill sh-N`. */
-export interface KilledShellRecord {
+interface KilledShellRecord {
 	readonly id: string;
 	readonly shell: BackgroundShell | null;
 	readonly result: ToolResult | null;
@@ -264,24 +266,20 @@ export function collectedShellRecord(result: ToolResult): CollectedShellRecord |
 	return collectedShellRecords.get(result);
 }
 
-/** Bind a still-running background shell launch or poll result to its trusted in-process shell record. */
 export function markRunningShellResult(result: ToolResult, shell: BackgroundShell): ToolResult {
 	runningShellRecords.set(result, shell);
 	return result;
 }
 
-/** Read the trusted running-shell record attached by `bash` or `monitor`. */
 export function runningShellRecord(result: ToolResult): BackgroundShell | undefined {
 	return runningShellRecords.get(result);
 }
 
-/** Bind a `bash` `kill sh-N` result to the trusted in-process records of the shells it stopped. */
 export function markKilledShellResult(result: ToolResult, killed: ReadonlyArray<KilledShellRecord>): ToolResult {
 	killedShellRecords.set(result, killed);
 	return result;
 }
 
-/** Read the trusted killed-shell records attached by `bash` `killBackground`. */
 export function killedShellRecord(result: ToolResult): ReadonlyArray<KilledShellRecord> | undefined {
 	return killedShellRecords.get(result);
 }
@@ -289,12 +287,12 @@ export function killedShellRecord(result: ToolResult): ReadonlyArray<KilledShell
 /** Carry trusted background-shell records across registry result wrapping/cloning. */
 export function carryBackgroundShellRecords(source: ToolResult, target: ToolResult): void {
 	if (source === target) return;
-	const collected = collectedShellRecords.get(source);
-	if (collected !== undefined) collectedShellRecords.set(target, collected);
-	const running = runningShellRecords.get(source);
-	if (running !== undefined) runningShellRecords.set(target, running);
-	const killed = killedShellRecords.get(source);
-	if (killed !== undefined) killedShellRecords.set(target, killed);
+	for (const map of [collectedShellRecords, runningShellRecords, killedShellRecords] as ReadonlyArray<
+		WeakMap<ToolResult, unknown>
+	>) {
+		const value = map.get(source);
+		if (value !== undefined) map.set(target, value);
+	}
 }
 
 /** Read a fresh masked live-output snapshot for a running background shell, or null once settled or unavailable. */
@@ -359,6 +357,15 @@ export function createBackgroundWork(): BackgroundWork {
 			const next = innermost();
 			if (next === undefined || next === target) return outcome;
 			return { ok: outcome.ok, message: `${outcome.message}; ${next.label} is still in front` };
+		},
+		backgroundDispatch() {
+			const stops: Array<() => void> = [];
+			for (const control of controls.values())
+				if (control.level === "dispatch" && control.stop && control.convert().ok) stops.push(control.stop);
+			if (!stops.length) return null;
+			return () => {
+				for (const stop of stops) stop();
+			};
 		},
 		foreground: () => innermost()?.label ?? null,
 		dispatchCount() {

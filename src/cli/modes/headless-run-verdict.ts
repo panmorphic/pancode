@@ -255,6 +255,7 @@ interface HeadlessResolvedVerdict {
 
 export function resolveHeadlessTerminalVerdict(params: {
 	chat: ChatLoop;
+	namedFailures?: string | undefined;
 	mode: "text" | "json";
 	options: HeadlessMainAgentOptions;
 	result: HeadlessMainAgentResult;
@@ -501,6 +502,11 @@ export function resolveHeadlessTerminalVerdict(params: {
 		const failureMessage = `pancode run: ${missing.length > 0 ? missing.join("; ") : "missing output"}`;
 		terminal = failed(failureMessage, "missing_output");
 		appendStderr(failureMessage);
+	}
+	if (terminal.exitCode === 0 && params.namedFailures) {
+		const msg = `pancode run: named check failed: ${redactUrlCredentials(params.namedFailures)}`;
+		terminal = failed(msg, "verify_failed");
+		appendStderr(msg);
 	}
 	// An absent claim stays unknown, but it cannot erase a check the host saw fail.
 	const { assessed } = sealedCompletion;

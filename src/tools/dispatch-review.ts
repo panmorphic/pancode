@@ -1,441 +1,341 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { join } from "node:path";
+import { sha256Hex } from "../core/hash.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
-import {
-	type ContestIsolation,
-	contestIsolationOf,
-	ledgerOutcomeOf,
-	openReviewBoard,
-} from "../domains/agentives/index.js";
+import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
+import { pancodeStateDir } from "../core/xdg.js";
+import * as agentives from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { buildEvidencePacket, type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { reviewerGateSeat, withRunRole } from "../domains/dispatch/execution-role.js";
-import {
-	decideReviewGate,
-	finalizePendingGateDecision,
-	type GateDecisionArtifact,
-	type GateDecisionDraft,
-	materializePendingGateDecision,
-	type PendingGateDecisionHandle,
-	reviewerInspectionOf,
-	stagePendingGateDecision,
-	stagePendingGateOutput,
-} from "../domains/dispatch/gate-decisions.js";
-import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
+import * as gateDecisions from "../domains/dispatch/gate-decisions.js";
+import { narrowDispatchIntentToReadOnly, withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../domains/dispatch/intent-requirements.js";
-import type { RunGateProvenance, RunResult } from "../domains/dispatch/types.js";
+import type { RunResult } from "../domains/dispatch/types.js";
 import { builderChangeDiff } from "../domains/dispatch/worktree/worktree-branch-diff.js";
-import { createDispatchAbortGuard, newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
+import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
 import {
-	consumeGateSensitiveDispatchEvents,
-	dispatchRoleFacts,
-	gateCorrelationOf,
-	isPipelineStepFailure,
-	judgeIntent,
-	normalizedAssistantText,
-	pipelineFailureReason,
-	subjectRef,
-} from "./dispatch-gate-runs.js";
-import {
-	type CompletedRun,
-	completeRun,
-	dispatchDetails,
-	formatDispatchOutput,
-	withNotRetried,
-} from "./dispatch-output.js";
+	type BackgroundSwitch,
+	type DispatchPlanLaunchInput,
+	launchDispatchPlan,
+	type PlanSeatInfo,
+	runDetached,
+	waitDispatchPlan,
+} from "./dispatch-detach.js";
+import * as gateRuns from "./dispatch-gate-runs.js";
+import { dispatchDetails, formatDispatchOutput, withNotRetried } from "./dispatch-output.js";
 import { withResolvedPlanTaskPin } from "./dispatch-plan.js";
 import type { DispatchResultForm, DispatchReviewSettings, DispatchToolDeps } from "./dispatch-types.js";
+import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import { runResultPath } from "./worker-evidence.js";
 
-type ReviewGateSettings = DispatchReviewSettings;
+type DecisionEntry = { artifact: gateDecisions.GateDecisionArtifact; path: string };
 
-/**
- * The reviewer's evidence packet (M10): the builder's handback, its change as the host recorded it (see
- * {@link builderChangeDiff}), and its host checks.
- */
-function builderEvidencePacket(deps: DispatchToolDeps, builder: CompletedRun): EvidencePacket {
-	const receipt = builder.receipt;
-	const attribution = deps.dispatch.observedRunWriteAttribution?.(receipt.runId) ?? null;
-	const diff = builderChangeDiff({
-		cwd: receipt.cwd,
-		worktree: receipt.worktree,
-		checkoutChanges: receipt.checkoutChanges,
-		recorded: attribution?.complete === true ? attribution.recorded : null,
-	});
-	return buildEvidencePacket([1], [{ ordinal: 1, receipt, resultPath: runResultPath(receipt), diff }]);
+interface ReviewRunInput
+	extends Pick<
+		DispatchPlanLaunchInput,
+		"deps" | "sessionId" | "reservationOwnerId" | "timeoutMs" | "signal" | "onUpdate"
+	> {
+	base: DispatchRequest;
+	review: DispatchReviewSettings;
+	gateTelemetry?: TelemetryContext | undefined;
+	background?: BackgroundSwitch | undefined;
+	operatorMail?: OperatorMailChannel | undefined;
+	detach?: boolean | undefined;
+	maxOutputBytes: number;
+	resultForm: DispatchResultForm;
 }
 
-export const REVIEW_SINGLE_TASK_MESSAGE =
-	"dispatch: review supports exactly one task; run the fan-out without review, then dispatch one integration task with review to gate the combined result";
+const COPY = ["budget", "record", "cwd", "plan", "parentToolCallId", "rootRequestOrigin", "decisionRefs"] as const;
 
-interface GateRunOutcome {
-	runs: CompletedRun[];
-	decisions: Array<{ artifact: GateDecisionArtifact; path: string }>;
-	group: string;
-	verdict: "pass" | "fail" | null;
-	cycles: number;
-	isolation: ContestIsolation;
-	board?: string | null;
-	/** Set when the gate ended without a pass/fail verdict and needs the operator. */
-	needsDecision?: string;
-}
+type Builder = RunResult | NonNullable<ReturnType<typeof gateRuns.readVerifiedGateRun>>;
 
-/**
- * Reviewer-gated dispatch: the builder runs, a read-only reviewer evaluates
- * the workspace against the task, and a revise verdict re-runs the builder
- * with the findings threaded as input data. Bounded by maxCycles; exhaustion
- * (or an unparseable reviewer answer at the last cycle) surfaces as a
- * needs-decision outcome, never a silent failure. Receipts chain backward:
- * each reviewer references the builder it reviewed, each revise builder
- * references the reviewer whose findings it received.
- */
-export async function runReviewGated(
-	deps: RegisteredDispatchToolDeps,
-	base: DispatchRequest,
-	review: ReviewGateSettings,
-	timeoutMs: number | undefined,
-	signal: AbortSignal | undefined,
-	gateTelemetry: TelemetryContext | undefined,
-	sessionId?: string | null,
-): Promise<GateRunOutcome> {
-	const group = newGateGroupId("review");
-	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
-	const board = await openReviewBoard({
-		ledgerId: sessionId ?? base.ownerSessionId ?? group,
-		origin: `review:${group}`,
-		cycles: review.maxCycles,
-		isolation: configuredIsolation,
-		title: base.task,
-		brief: base.task,
-		writes: base.intent?.writeRoots,
-	});
-	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
-	const runs: CompletedRun[] = [];
-	const builderRuns: CompletedRun[] = [];
-	const decisions: Array<{ artifact: GateDecisionArtifact; path: string }> = [];
-	const effectiveIsolation = (): ContestIsolation => {
-		const observed = contestIsolationOf(builderRuns.map((run) => ({ sandbox: run.receipt.safety?.sandbox })));
-		return deps.getSandboxIsolation
-			? configuredIsolation === "enforced" && observed === "enforced"
-				? "enforced"
-				: "unenforced"
-			: observed;
-	};
-	const finishGate = (verdict: GateRunOutcome["verdict"], cycles: number, needsDecision?: string): GateRunOutcome => {
-		const isolation = effectiveIsolation();
-		return {
-			runs,
-			decisions,
-			group,
-			verdict,
-			cycles,
-			isolation,
-			board: board?.renderBoard(isolation) ?? null,
-			...(needsDecision !== undefined ? { needsDecision } : {}),
+function builderPacket(deps: DispatchToolDeps, builder: Builder, intent?: DispatchRequest["intent"]): EvidencePacket {
+	const { runId } = builder;
+	if (builder.exitCode === null) throw new Error(`review: builder ${runId} has no exit status`);
+	const prior = "row" in builder ? builder.record : undefined;
+	const data = prior?.result?.state === "resolved" ? prior.result.value : undefined;
+	const output = data?.output;
+	const host = prior?.settled.hostVerification;
+	const hostVerification = host &&
+		data?.hostVerification && {
+			status: host.status,
+			...(data.hostVerification.reason ? { reason: data.hostVerification.reason } : {}),
+			checks: data.hostVerification.checks.map(
+				({ report: _, tree: _tree, baseComparison, evidenceRunId: _id, ...check }) =>
+					baseComparison ? { ...check, baseComparison } : check,
+			),
 		};
-	};
-	const recordDecision = async (
-		draft: GateDecisionDraft,
-		pending?: PendingGateDecisionHandle,
-	): Promise<{ artifact: GateDecisionArtifact; path: string }> => {
-		const decision = pending
-			? await finalizePendingGateDecision(pending, draft)
-			: await materializePendingGateDecision(
-					stagePendingGateDecision(draft, { ...(gateTelemetry === undefined ? {} : { telemetry: gateTelemetry }) }),
-				);
-		decisions.push(decision);
-		return decision;
-	};
-	let activeRunId: string | null = null;
-	const abortGuard = createDispatchAbortGuard(
-		deps.dispatch,
-		() => (activeRunId === null ? [] : [activeRunId]),
-		timeoutMs,
-		signal,
-	);
-
-	const runOne = async (request: DispatchRequest): Promise<CompletedRun> => {
-		if (abortGuard.isExpired() || signal?.aborted) {
-			throw new Error(
-				`review dispatch stopped after ${runs.length} run(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
-			);
-		}
-		const handle = await deps.dispatch.dispatch(request, undefined, { signal: abortGuard.signal });
-		activeRunId = handle.runId;
-		// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
-		abortGuard.adopt(handle.runId);
-		const summary = await consumeGateSensitiveDispatchEvents(deps, handle.runId, request.agentId, handle.events);
-		let pendingGate: PendingGateDecisionHandle | undefined;
-		if (request.gate?.role === "reviewer") {
-			try {
-				pendingGate = stagePendingGateOutput({
-					...(gateTelemetry === undefined ? {} : { telemetry: gateTelemetry }),
-					group: request.gate.group,
-					topology: "review",
-					cycle: request.gate.cycle,
-					subjects: request.gate.subjects ?? [],
-					deciderRunId: summary.terminalAttemptRunId,
-					finalOutput: normalizedAssistantText(summary),
-					terminalCycle: request.gate.cycle === review.maxCycles,
-				});
-			} catch (error) {
-				try {
-					deps.dispatch.abort(handle.runId);
-				} catch {
-					// The receipt barrier below still observes the admitted process.
-				}
-				await Promise.allSettled([handle.finalPromise]);
-				activeRunId = null;
-				throw error;
-			}
-		}
-		let receipt: RunResult;
-		try {
-			receipt = await handle.finalPromise;
-		} finally {
-			activeRunId = null;
-		}
-		const completed = completeRun(deps, receipt, summary, pendingGate);
-		runs.push(completed);
-		return completed;
-	};
-
-	try {
-		let findings: { reviewer: CompletedRun; text: string } | null = null;
-		for (let cycle = 1; cycle <= review.maxCycles; cycle += 1) {
-			const builderGate: RunGateProvenance = {
-				role: "builder",
-				group,
-				cycle,
-				...(findings !== null ? { subjects: [subjectRef(findings.reviewer.receipt)], verdict: "revise" } : {}),
-			};
-			const builderRequest: DispatchRequest = withRunRole(
-				{
-					...base,
-					gate: builderGate,
-					...(findings !== null
-						? { pipelineInput: { fromRunId: findings.reviewer.receipt.runId, position: cycle, text: findings.text } }
+	const receipt =
+		"row" in builder
+			? {
+					runId,
+					exitCode: builder.exitCode,
+					outcome: builder.outcome,
+					...(intent ? { intent } : {}),
+					...(output
+						? { output: { state: output.state, text: output.text, bytes: output.bytes, truncated: output.truncated } }
 						: {}),
-				},
-				dispatchRoleFacts(deps),
-			);
-			const cycleAttempt = board?.assignCycle(cycle) ?? null;
-			const builder = await runOne(
-				withResolvedPlanTaskPin(
-					builderRequest,
-					review.resolvedTasks?.find((task) => task.role === "builder" && task.position === cycle),
-				),
-			);
-			builderRuns.push(builder);
-			if (board !== null && cycleAttempt !== null) {
-				board.joinBuilder(cycleAttempt, {
-					run: builder.receipt.runId,
-					agent: builder.receipt.agentId,
-					role: "builder",
-					host: builder.receipt.host?.id ?? "local",
-					connection: builder.receipt.connectionId ?? "default",
-					model: builder.receipt.wireModelId ?? "default",
-				});
-				board.endBuilder(cycleAttempt, {
-					run: builder.receipt.runId,
-					outcome: ledgerOutcomeOf(builder.receipt.outcome),
-					...(builder.receipt.outcomeDetail ? { evidence: builder.receipt.outcomeDetail } : {}),
-				});
-			}
-			if (isPipelineStepFailure(builder.receipt)) {
-				const recorded = await recordDecision({
-					group,
-					topology: "review",
-					cycle,
-					outcome: "exhausted",
-					subjects: [subjectRef(builder.receipt)],
-					detail: `builder ended ${pipelineFailureReason(builder.receipt)}`,
-				});
-				board?.recordVerdict({
-					outcome: "exhausted",
-					cycle,
-					decision: recorded.artifact.id,
-					packet: builderEvidencePacket(deps, builder).digest,
-				});
-				return finishGate(
-					null,
-					cycle,
-					`builder run ${builder.receipt.runId} ended ${pipelineFailureReason(builder.receipt)} in cycle ${cycle}`,
-				);
-			}
-			const packet = builderEvidencePacket(deps, builder);
-			const seat = reviewerGateSeat(review.reviewer, deps.getAgentSpecs());
-			const reviewerRequest: DispatchRequest = {
-				agentId: seat.agentId,
-				...(base.budget === undefined ? {} : { budget: base.budget }),
-				...(base.record === undefined ? {} : { record: base.record }),
-				executionRole: "reviewer",
-				task: renderDispatchReviewerTask(base.task, builder.receipt.runId, cycle, base.intent, packet),
-				systemPrompt: seat.systemPrompt,
-				readOnly: true,
-				// The packet names the builder's run result by its absolute state-dir path, and a request with no intent infers
-				// its scope from the task text, which refuses an absolute token (scope_path_absolute). The reviewer takes
-				// the read-only builder scope a compete judge takes (M1).
-				intent: judgeIntent(
-					narrowDispatchIntentToReadOnly(
-						base.intent ?? {
-							version: 2,
-							readRoots: [],
-							writeRoots: [],
-							relevantPaths: [],
-							pathProvenance: [],
-							expectedOutputs: [],
-							verification: [],
-						},
-					),
-				),
-				gate: {
-					role: "reviewer",
-					group,
-					cycle,
-					subjects: [subjectRef(builder.receipt)],
-					packet: packetProvenance(packet),
-				},
-				pipelineInput: {
-					fromRunId: builder.receipt.runId,
-					position: cycle,
-					text: normalizedAssistantText(builder.summary),
-				},
-				...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-				...(review.host !== undefined ? { host: review.host } : {}),
-				...(review.hosts !== undefined ? { hosts: [...review.hosts] } : {}),
-				...(review.route !== undefined ? { route: review.route } : {}),
-				...(base.plan !== undefined ? { plan: base.plan } : {}),
-				...(base.parentToolCallId !== undefined ? { parentToolCallId: base.parentToolCallId } : {}),
-				...(base.rootRequestOrigin !== undefined ? { rootRequestOrigin: base.rootRequestOrigin } : {}),
-				...(base.decisionRefs !== undefined ? { decisionRefs: base.decisionRefs } : {}),
-				...(base.reservation !== undefined
-					? { reservation: { ownerId: base.reservation.ownerId, memberId: base.reservation.memberId } }
-					: {}),
-			};
-			const reviewer = await runOne(
-				withResolvedPlanTaskPin(
-					reviewerRequest,
-					review.resolvedTasks?.find((task) => task.role === "reviewer" && task.position === cycle),
-					{ pinTask: false },
-				),
-			);
-			if (isPipelineStepFailure(reviewer.receipt)) {
-				// A verdict citing none of its evidence packet is not a verdict (M10): the gate says why it is exhausted.
-				const uncited = reviewerInspectionOf(reviewer.receipt).obligationUnmet
-					? (reviewer.receipt.outcomeDetail ?? "obligation cited-evidence unmet")
-					: null;
-				const recorded = await recordDecision(
-					{
-						group,
-						topology: "review",
-						cycle,
-						outcome: "exhausted",
-						subjects: [subjectRef(builder.receipt)],
-						decider: subjectRef(reviewer.receipt),
-						correlation: gateCorrelationOf(builder.receipt, reviewer.receipt),
-						detail: uncited ?? `reviewer ended ${pipelineFailureReason(reviewer.receipt)}`,
-					},
-					reviewer.pendingGate,
-				);
-				board?.recordVerdict({
-					outcome: "exhausted",
-					cycle,
-					decision: recorded.artifact.id,
-					packet: packet.digest,
-				});
-				return finishGate(
-					null,
-					cycle,
-					uncited !== null
-						? `review gate exhausted in cycle ${cycle}: reviewer run ${reviewer.receipt.runId} ${uncited}`
-						: `reviewer run ${reviewer.receipt.runId} ended ${pipelineFailureReason(reviewer.receipt)} in cycle ${cycle}`,
-				);
-			}
-			const decided = decideReviewGate({
-				group,
-				cycle,
-				terminalCycle: cycle === review.maxCycles,
-				subjects: [subjectRef(builder.receipt)],
-				decider: subjectRef(reviewer.receipt),
-				correlation: gateCorrelationOf(builder.receipt, reviewer.receipt),
-				output: normalizedAssistantText(reviewer.summary),
-				reviewer: reviewerInspectionOf(reviewer.receipt),
-			});
-			const recorded = await recordDecision(decided.draft, reviewer.pendingGate);
-			const ledgerVerdictOutcome =
-				decided.verdict === "pass" ? "passed" : decided.draft.outcome === "exhausted" ? "exhausted" : "failed";
-			board?.recordVerdict({
-				outcome: ledgerVerdictOutcome,
-				cycle,
-				decision: recorded.artifact.id,
-				packet: packet.digest,
-			});
-			if (decided.findings === null) {
-				boardCloseOutcome = decided.verdict === "pass" ? "succeeded" : "failed";
-				return finishGate(decided.verdict, cycle, decided.needsDecision ?? undefined);
-			}
-			findings = { reviewer, text: decided.findings };
-		}
-		throw new Error("review gate exhausted without terminal decision evidence");
-	} finally {
-		abortGuard.dispose();
-		await board?.close(boardCloseOutcome, group);
-	}
+					...(data?.refusedPackageChecks ? { refusedPackageChecks: data.refusedPackageChecks } : {}),
+					safety: { blockedAttempts: builder.record.settled.blockedAttempts } as NonNullable<RunResult["safety"]>,
+					...(hostVerification ? { hostVerification } : {}),
+				}
+			: builder;
+	const attr = deps.dispatch.observedRunWriteAttribution?.(runId);
+	const changes = "row" in builder ? data : builder;
+	const diff = builderChangeDiff({
+		cwd: "row" in builder ? builder.row.cwd : builder.cwd,
+		worktree: changes?.worktree ?? undefined,
+		checkoutChanges: changes?.checkoutChanges ?? undefined,
+		recorded: attr?.complete ? attr.recorded : null,
+	});
+	const resultPath =
+		"row" in builder
+			? join(
+					telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), runId)),
+					`${builder.record.settled.result.id}.json`,
+				)
+			: runResultPath(builder);
+	return buildEvidencePacket([1], [{ ordinal: 1, receipt, resultPath, diff }]);
 }
 
-export async function reviewGateResult(
-	deps: DispatchToolDeps,
-	gated: GateRunOutcome,
-	maxOutputBytes: number,
-	form: DispatchResultForm,
-): Promise<ToolResult> {
-	const outcome = { ...gated, runs: await withNotRetried(deps, gated.runs) };
-	const body = formatDispatchOutput(
-		"review",
-		outcome.runs,
-		maxOutputBytes,
-		null,
-		form,
-		deps.dispatch.agentTraits?.bind(deps.dispatch),
-	);
-	const details: ToolResultDetails = {
-		...dispatchDetails(deps, "review", outcome.runs),
-		gate: {
-			group: outcome.group,
-			verdict: outcome.verdict,
-			cycles: outcome.cycles,
-			isolation: outcome.isolation,
-			...(outcome.board ? { board: outcome.board } : {}),
-			decisions: outcome.decisions.map(({ artifact, path }) => ({
-				id: artifact.id,
-				outcome: artifact.outcome,
-				path,
-				digest: artifact.integrity.digest,
-			})),
-			...(outcome.needsDecision !== undefined ? { needsDecision: outcome.needsDecision } : {}),
+/** Reviewer-gated dispatch on the plan engine: foreground, detached, live-editable, and recoverable after a kill. */
+export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
+	const { deps, base, review, gateTelemetry, sessionId } = input;
+	// Approval text includes live route forecasts. Match the actual requested work, not those changing estimates.
+	const prefix = `review:${sha256Hex(
+		JSON.stringify([
+			base.cwd ?? process.cwd(),
+			base.agentId,
+			base.task,
+			base.intent,
+			base.briefing,
+			base.contextSeed?.provenance.contentHash,
+			base.worktree,
+			base.apply,
+			base.decisionRefs,
+			review.maxCycles,
+			review.reviewer,
+			review.resolvedTasks?.map((t) => [t.agent, t.host, t.connection, t.model, t.resolvedVerification]),
+		]),
+	)}:`;
+	const prior = sessionId ? gateRuns.recoverReview(deps, sessionLedgerId(deps.dispatch, sessionId), prefix) : undefined;
+	const group = prior?.group ?? newGateGroupId("review");
+	const ownerId = input.reservationOwnerId ?? base.reservation?.ownerId ?? "";
+	const roleFacts = gateRuns.dispatchRoleFacts(deps);
+	const seat = reviewerGateSeat(review.reviewer, deps.getAgentSpecs());
+	// Packet names builder run result by absolute state-dir path; take read-only builder scope like compete judge (M1).
+	const reviewerBase = {
+		agentId: seat.agentId,
+		executionRole: "reviewer" as const,
+		systemPrompt: seat.systemPrompt,
+		readOnly: true as const,
+		intent: gateRuns.judgeIntent(
+			narrowDispatchIntentToReadOnly(base.intent ?? withDispatchIntentWriteRoots(undefined, [])),
+		),
+		...Object.fromEntries(COPY.filter((k) => base[k] !== undefined).map((k) => [k, base[k]])),
+		...(review.host ? { host: review.host } : {}),
+		...(review.hosts ? { hosts: [...review.hosts] } : {}),
+		...(review.route ? { route: review.route } : {}),
+	};
+	const pin = (role: "builder" | "reviewer", c: number) =>
+		review.resolvedTasks?.find((t) => t.role === role && t.position === c);
+	const requests: DispatchRequest[] = [];
+	const checkStepIds: string[] = [];
+	const repairStepIds: string[] = [];
+	for (let c = 1; c <= review.maxCycles; c += 1) {
+		const [bId, rId] = [`builder-${c}`, `reviewer-${c}`];
+		checkStepIds.push(rId);
+		if (c > 1) repairStepIds.push(bId);
+		const bGate = { role: "builder" as const, group, cycle: c };
+		const bReq = withRunRole({ ...base, reservation: { ownerId, memberId: bId }, gate: bGate }, roleFacts);
+		const rTask = renderDispatchReviewerTask(base.task, `plan-builder-${c}`, c, base.intent);
+		const rGate = {
+			role: "reviewer" as const,
+			group,
+			cycle: c,
+			subjects: [{ runId: `plan-builder-${c}`, digest: null }],
+		};
+		const rReq: DispatchRequest = { ...reviewerBase, task: rTask, reservation: { ownerId, memberId: rId }, gate: rGate };
+		requests.push(withResolvedPlanTaskPin(bReq, pin("builder", c)));
+		requests.push(withResolvedPlanTaskPin(rReq, pin("reviewer", c), { pinTask: false }));
+	}
+	const decisions: DecisionEntry[] = [];
+	let needsDecision: string | undefined;
+	const telemetry = gateTelemetry ? { telemetry: gateTelemetry } : {};
+	const save = async (
+		draft: gateDecisions.GateDecisionDraft,
+		packet: string,
+		seat: PlanSeatInfo,
+		pending?: gateDecisions.PendingGateDecisionHandle,
+	) => {
+		const existing = prior?.decisions.find(({ artifact }) => artifact.cycle === draft.cycle);
+		if (existing && (pending || existing.artifact.outcome !== draft.outcome))
+			throw new Error(`review recovery: decision conflict in cycle ${draft.cycle}`);
+		const saved =
+			existing ??
+			(pending
+				? await gateDecisions.finalizePendingGateDecision(pending, draft)
+				: await gateDecisions.materializePendingGateDecision(gateDecisions.stagePendingGateDecision(draft, telemetry)));
+		decisions.push(saved);
+		if (!existing && seat) {
+			const outcome = draft.outcome === "pass" ? "passed" : draft.outcome === "exhausted" ? "exhausted" : "failed";
+			agentives.recordVerdict(seat, { outcome, cycle: draft.cycle, decision: saved.artifact.id, packet });
+		}
+	};
+	const decide: NonNullable<DispatchPlanLaunchInput["hooks"]>["decideLoop"] = async (
+		{ step, result, attempt: cycle, terminalAttempt },
+		done,
+		seat,
+	) => {
+		const reviewer = done.get(step.id);
+		const builderId = `builder-${cycle}`;
+		const subject = done.get(builderId)?.receipt ?? prior?.runs.get(builderId);
+		const decider = reviewer?.receipt ?? prior?.runs.get(step.id);
+		const packet = decider && ("row" in decider ? decider.row : decider).gate?.packet;
+		if (!subject || !decider || !packet) throw new Error(`review gate cycle ${cycle} has no evidence packet`);
+		const decision = gateRuns.reviewDecision(
+			{
+				group,
+				cycle,
+				terminalCycle: terminalAttempt,
+				subjects: [gateRuns.subjectRef(subject)],
+				correlation: gateRuns.gateCorrelationOf(subject, decider),
+				output: reviewer ? gateRuns.normalizedAssistantText(reviewer.summary) : result.output.trim(),
+			},
+			decider,
+			!result.succeeded,
+		);
+		await save(decision.draft, packet.digest, seat, reviewer?.pendingGate);
+		needsDecision = decision.needsDecision ?? undefined;
+		return { resolved: decision.verdict === "pass", findings: decision.findings, needsDecision: decision.needsDecision };
+	};
+	const launchInput: DispatchPlanLaunchInput = {
+		deps,
+		requests,
+		mode: "review",
+		sessionId: input.sessionId,
+		origin: prefix + group,
+		writers: 1,
+		loops: [{ id: "review", checkKind: "agent", maxAttempts: review.maxCycles, checkStepIds, repairStepIds }],
+		reservationOwnerId: ownerId || undefined,
+		timeoutMs: input.timeoutMs,
+		signal: input.signal,
+		onUpdate: input.onUpdate,
+		resume: prior && { replayed: prior.replayed, resumedFrom: prior.resumedFrom },
+		hooks: {
+			prepareStep(step, req, handoffs, done) {
+				if (!step.loop || !req.gate) return handoffs.length ? { ...req, predecessorHandoffs: handoffs } : req;
+				const [prev] = handoffs;
+				if (!prev) throw new Error(`review: missing predecessor for ${step.id}`);
+				const { cycle } = req.gate;
+				const subjects = [{ runId: prev.terminalRunId, digest: prev.runDigest }];
+				const pipelineInput = { fromRunId: prev.terminalRunId, position: cycle, text: prev.output };
+				if (step.loop.role === "repair")
+					return { ...req, gate: { ...req.gate, subjects, verdict: "revise" }, pipelineInput };
+				const live = done.get(prev.stepId);
+				const builder = live?.receipt ?? prior?.runs.get(prev.stepId);
+				if (!builder || builder.runId !== prev.terminalRunId) throw new Error(`review: missing builder for ${step.id}`);
+				const packet = builderPacket(deps, builder, base.intent);
+				const brief = "row" in builder ? builder.row.task : builder.task;
+				const original = requests.find((r) => r.reservation?.memberId === step.id);
+				const task = renderDispatchReviewerTask(brief, builder.runId, cycle, base.intent, packet);
+				if (live) pipelineInput.text = gateRuns.normalizedAssistantText(live.summary);
+				return {
+					...req,
+					task: req.task === original?.task ? task : `${task}\n\n${req.task}`,
+					gate: { ...req.gate, subjects, packet: packetProvenance(packet) },
+					pipelineInput,
+				};
+			},
+			stageOutput(req, sum) {
+				if (req.gate?.role !== "reviewer") return undefined;
+				const { group: g, cycle, subjects = [] } = req.gate;
+				const finalOutput = gateRuns.normalizedAssistantText(sum);
+				return gateDecisions.stagePendingGateOutput({
+					...telemetry,
+					group: g,
+					topology: "review",
+					cycle,
+					subjects,
+					deciderRunId: sum.terminalAttemptRunId,
+					finalOutput,
+					terminalCycle: cycle === review.maxCycles,
+				});
+			},
+			decideLoop: decide,
+			async onStepSettled(_step, { receipt }, seat) {
+				if (receipt.gate?.role !== "builder" || !gateRuns.isPipelineStepFailure(receipt)) return;
+				const { cycle } = receipt.gate;
+				const why = gateRuns.pipelineFailureReason(receipt);
+				const draft: gateDecisions.GateDecisionDraft = {
+					group,
+					topology: "review",
+					cycle,
+					outcome: "exhausted",
+					subjects: [gateRuns.subjectRef(receipt)],
+					detail: `builder ended ${why}`,
+				};
+				await save(draft, builderPacket(deps, receipt).digest, seat);
+				needsDecision = `builder run ${receipt.runId} ended ${why} in cycle ${cycle}`;
+			},
 		},
 	};
-	const isolationNotice =
-		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
-	if (outcome.verdict === "pass") {
-		return {
-			kind: "ok",
-			output: `review gate passed after ${outcome.cycles} cycle(s)${isolationNotice}\n\n${body}`,
-			details,
-		};
+	if (input.detach) return runDetached(launchInput);
+	const configured: agentives.ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
+	const launch = launchDispatchPlan(launchInput, false);
+	await waitDispatchPlan(deps, launch, { background: input.background, operatorMail: input.operatorMail });
+	const rawRuns = launch.runs();
+	const terminal = decisions.at(-1)?.artifact;
+	if (!terminal || terminal.outcome === "revise") {
+		if (launch.expired() || input.signal?.aborted) {
+			const why = input.signal?.aborted ? "aborted" : `timed out after ${input.timeoutMs}ms`;
+			throw new Error(`review dispatch stopped after ${rawRuns.length} run(s): ${why}`);
+		}
+		throw new Error("review gate exhausted without terminal decision evidence");
 	}
-	if (outcome.verdict === "fail") {
-		return {
-			kind: "error",
-			message: `dispatch: review gate failed (reviewer verdict fail)${isolationNotice}\n\n${body}`,
-			details,
-		};
-	}
-	return {
-		kind: "error",
-		message: `dispatch: review gate needs an operator decision: ${outcome.needsDecision ?? "no verdict"}${isolationNotice}\n\n${body}`,
-		details,
+	const verdict = terminal.outcome === "pass" || terminal.outcome === "fail" ? terminal.outcome : null;
+	const builders = rawRuns.filter(({ receipt }) => receipt.gate?.role === "builder");
+	const observed =
+		prior &&
+		[...prior.runs.values()].some(
+			(r) => r.row.gate?.role === "builder" && !r.record.settled.envelope?.sandbox?.confinesWrites,
+		)
+			? "unenforced"
+			: agentives.contestIsolationOf(builders.map(({ receipt }) => ({ sandbox: receipt.safety?.sandbox })));
+	const isolation = deps.getSandboxIsolation && configured !== "enforced" ? "unenforced" : observed;
+	const boardRef = launch.collective();
+	const view = boardRef ? agentives.readCollective(boardRef.ledger, boardRef.collective) : undefined;
+	const board = view ? agentives.renderCollectiveBoard(view, isolation) : null;
+	const runs = await withNotRetried(deps, rawRuns);
+	const traits = deps.dispatch.agentTraits?.bind(deps.dispatch);
+	const body = formatDispatchOutput("review", runs, input.maxOutputBytes, null, input.resultForm, traits);
+	const decisionRows = decisions.map(({ artifact: a, path }) => ({
+		id: a.id,
+		outcome: a.outcome,
+		path,
+		digest: a.integrity.digest,
+	}));
+	const details: ToolResultDetails = {
+		...dispatchDetails(deps, "review", runs),
+		gate: {
+			group,
+			verdict,
+			cycles: terminal.cycle,
+			isolation,
+			...(board ? { board } : {}),
+			decisions: decisionRows,
+			...(needsDecision ? { needsDecision } : {}),
+		},
 	};
+	const notice = isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
+	if (verdict === "pass")
+		return { kind: "ok", output: `review gate passed after ${terminal.cycle} cycle(s)${notice}\n\n${body}`, details };
+	const head =
+		verdict === "fail"
+			? "dispatch: review gate failed (reviewer verdict fail)"
+			: `dispatch: review gate needs an operator decision: ${needsDecision ?? "no verdict"}`;
+	return { kind: "error", message: `${head}${notice}\n\n${body}`, details };
 }

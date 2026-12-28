@@ -10,9 +10,11 @@
 import { performance } from "node:perf_hooks";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
+import { turnAllowsContinuation } from "../../core/turn-constraints.js";
+import { formatDoubtReturnMessage } from "../../core/turn-end.js";
 import type { HostInsertSource, TurnCollection } from "../../domains/session/entries.js";
 import type { AgentMessage } from "../../engine/types.js";
-import { FINISH_DECLARATION_REMINDER, finishRoundDue } from "../../tools/finish.js";
+import { finishRoundDue, unattendedTurn } from "../../tools/finish.js";
 import {
 	claimToolMarkupReprompt,
 	classifyTurnEnding,
@@ -196,19 +198,25 @@ export function createContinuation(scope: AgentBuildScope) {
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;
 		// An unwatched turn that did work and ended undeclared gets one round pinned to finish only when host facts raise a doubt.
+		const locked =
+			state.synthesisToolLock || state.toolBudgetLock || !turnAllowsContinuation(state.currentTurnConstraints);
+		const turnKind = {
+			headless: deps.headless === true,
+			origin: state.currentTurnOrigin?.origin,
+			promptOrigin: state.promptOrigin,
+		};
 		const finishRoundFor = (calledWork: boolean): boolean =>
 			finishRoundDue({
-				headless: deps.headless === true,
-				origin: state.currentTurnOrigin?.origin,
-				promptOrigin: state.promptOrigin,
+				...turnKind,
 				replied: state.turnReplied,
 				declared: state.turnCompletion !== null,
 				calledWork,
 				spent: state.finishRoundSpent,
-				toolsLocked: state.synthesisToolLock || state.toolBudgetLock,
+				toolsLocked: locked,
 				endedOnTerminalTool: terminal !== null,
 				finishAttached: scope.localRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish),
 				facts: state.turnSealedCompletion?.facts ?? [],
+				allPassingSelfWritten: state.turnSealedCompletion?.observed?.seal.allPassingSelfWritten === true,
 			});
 		let stalledYield = false;
 		try {
@@ -226,17 +234,26 @@ export function createContinuation(scope: AgentBuildScope) {
 		if (abortedOrErrored) return undefined;
 		// After the one return for a doubt, the turn ends in any case (even if a sibling tasks call failed).
 		if (pinnedFinishReturn) return { action: "end" };
-		// `finish` is turn-terminal (fleet design 4.3): a declared turn takes no further round, whatever asked.
-		if (state.turnCompletion !== null) return undefined;
 		if (!state.continuation.requested) {
-			if (!finishRoundFor(state.turnCalledWork || stalledYield)) return undefined;
+			const doubts = state.turnSealedCompletion?.doubts ?? [];
+			if (!unattendedTurn(turnKind) || state.finishRoundSpent || locked || !doubts.length) return undefined;
+			if (
+				state.turnSealedCompletion?.facts.includes("observation_budget") ||
+				scope.localRuntime.agent.hasQueuedMessages?.()
+			)
+				return undefined;
+			const pin = finishRoundFor(state.turnCalledWork || stalledYield);
+			if (!pin && !state.turnCompletion && (terminal || !state.turnCalledWork || !state.turnReplied)) return undefined;
 			if (stopAtBoundary(false)) return { action: "end" };
 			state.finishRoundSpent = true;
-			state.pinnedFinishInFlight = true;
-			middlewareToolChoice.apply([{ kind: "require_tool", toolName: ToolNames.Finish }]);
-			scope.requiredToolReminder = FINISH_DECLARATION_REMINDER;
+			if (pin) {
+				state.pinnedFinishInFlight = true;
+				middlewareToolChoice.apply([{ kind: "require_tool", toolName: ToolNames.Finish }]);
+			} else state.turnCompletion = null;
+			scope.requiredToolReminder = formatDoubtReturnMessage(doubts, pin ? "finish" : "return");
 			return { action: "continue" };
 		}
+		if (state.turnCompletion !== null) return undefined;
 		if (stopAtBoundary(false)) return { action: "end" };
 		state.continuation.carryIntoRun();
 		return { action: "continue" };

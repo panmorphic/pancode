@@ -99,7 +99,6 @@ import {
 	renderToolSubline,
 	resolvedPairs,
 	resolveRow,
-	type StatusMeta,
 	settledStatus,
 	UNATTENDED_REFUSAL,
 } from "./tool-subline.js";
@@ -139,16 +138,9 @@ export function renderToolExecution(
 	if (isChainCall(finished)) return renderChainExecution(finished, width, opts);
 	const status = settledStatus(finished);
 	const errorTone = status === "error";
-	const statusMeta: StatusMeta = {
-		durationMs: finished.durationMs,
-		parkedMs: finished.parkedMs,
-		hookMs: finished.hookMs,
-		outcome: finished.outcome,
-		blockReason: finished.blockReason,
-	};
 	const row = resolveRow(finished);
 	const out: string[] = [];
-	out.push(...cardHead(headerLine(finished, status, statusMeta, width), "", width));
+	out.push(...cardHead(headerLine(finished, status, width), "", width));
 	out.push(...approvalReceiptRows(finished, width, errorTone));
 
 	// A mutation (or settings preview/apply) produces a structured DiffDocument on
@@ -207,15 +199,8 @@ export function renderToolResultOnly(
 	if (isChainCall(finished)) return renderChainExecution(finished, width, opts);
 	const status = settledStatus(finished);
 	const errorTone = status === "error";
-	const statusMeta: StatusMeta = {
-		durationMs: finished.durationMs,
-		parkedMs: finished.parkedMs,
-		hookMs: finished.hookMs,
-		outcome: finished.outcome,
-		blockReason: finished.blockReason,
-	};
 	const out: string[] = [];
-	out.push(...cardHead(headerLine({ ...finished, args: undefined }, status, statusMeta, width), "", width));
+	out.push(...cardHead(headerLine({ ...finished, args: undefined }, status, width), "", width));
 	out.push(...approvalReceiptRows(finished, width, errorTone));
 	out.push(...renderOutputMeta(finished, width, errorTone));
 	out.push(...renderResultBlock(finished.result, errorTone, width, opts, finished.fact, finished.toolName));

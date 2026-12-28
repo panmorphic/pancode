@@ -590,6 +590,7 @@ export interface ChatLoop {
 	/** How the last turn ended as the host sealed it (fleet design 4.3); null before a turn ends. */
 	lastTurnCompletion?(): SealedCompletion | null;
 	lastTurnAuthoredChecks?(): TurnAuthoredCheckSummary;
+	lastTurnDoubts?(): readonly string[];
 	/** The last settled TurnEnd record on the active branch (live or resumed); null before a turn ends. */
 	lastTurnEnd?(): TurnEnd | null;
 	/** One-word label derived on demand from {@link lastTurnEnd}; never stored. */
@@ -1165,6 +1166,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 				activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined),
 				deps.session?.current()?.cwd ?? process.cwd(),
 			),
+		lastTurnDoubts: () => (state.turnSealedCompletion ?? api.lastTurnEnd?.())?.doubts ?? [],
 		lastTurnEnd: () => {
 			// A cancelled submit waiting for worker receipts can append its sidecar after its successor's.
 			const entries = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
