@@ -30,8 +30,9 @@ import {
 	relativizeWorkspaceAbsoluteTokens,
 	resolveDispatchPathScope,
 } from "../domains/dispatch/path-scope.js";
+import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
-import { dispatchTaskArgs, takeWorkspacePathRepairs } from "./dispatch-arguments.js";
+import { dispatchTaskArgs, takeBriefingRepair, takeWorkspacePathRepairs } from "./dispatch-arguments.js";
 import type { DispatchMode } from "./dispatch-types.js";
 
 const NOTICE_PREFIX = "[dispatch normalize]";
@@ -137,6 +138,12 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 
 	for (const [index, request] of requests.entries()) {
 		const pathRepairs = takeWorkspacePathRepairs(request);
+		const briefingRepair = takeBriefingRepair(request);
+		if (briefingRepair !== null) {
+			notices.push(
+				`${NOTICE_PREFIX} ${label(index)}: wrote oversized briefing (${briefingRepair.originalBytes} bytes > ${DISPATCH_BRIEFING_MAX_BYTES}) to ${briefingRepair.filePath} for the worker to read; keep inline briefings within ${DISPATCH_BRIEFING_MAX_BYTES} bytes.`,
+			);
+		}
 		const cwd = request.cwd ?? process.cwd();
 		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd);
 		// Briefing prose only enters scope inference when no typed intent is declared.

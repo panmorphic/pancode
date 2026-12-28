@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { resolve } from "node:path";
+import { rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { sha256Hex } from "../core/hash.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
+import { pancodeStateDir } from "../core/xdg.js";
 import { isReadOnlyShadow } from "../domains/agents/index.js";
 import { isReadOnlyExplorer } from "../domains/agents/spec.js";
 import type {
@@ -12,14 +17,16 @@ import type {
 	DispatchPlanTaskResolution,
 	DispatchPreviewWave,
 	DispatchRequest,
+	DispatchSnapshot,
 } from "../domains/dispatch/contract.js";
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import { normalizeDispatchIntent } from "../domains/dispatch/intent.js";
 import { operatorNamedChecks } from "../domains/dispatch/operator-checks.js";
+import { DISPATCH_BRIEFINGS_SUBDIR } from "../domains/dispatch/path-scope.js";
 import { candidateForecastLines } from "../domains/dispatch/route-policy.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
-import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
+import { DISPATCH_BRIEFING_MAX_BYTES, type DispatchFailoverMode } from "../domains/dispatch/validation.js";
 import { type NormalizedArgumentScope, prepareNormalizedArguments } from "./dispatch-admission/prepare.js";
 import {
 	type DispatchRejectedTask,
@@ -65,6 +72,92 @@ export type ResolvedPlanTask = ResolvedDispatchPlanArtifact["tasks"][number];
 
 function worktreeDestination(root: string | null): { worktreeDestination?: string } {
 	return root === null ? {} : { worktreeDestination: root };
+}
+
+/** Live reference counts for offloaded briefing files so identical briefings stay safe across concurrent runs. */
+const briefingFileRefs = new Map<string, number>();
+let briefingExitCleanupRegistered = false;
+
+function removeBriefingFile(filePath: string): void {
+	try {
+		rmSync(filePath, { force: true });
+	} catch {
+		// Best-effort cleanup; the scratch retention sweep removes leftovers after a crash.
+	}
+}
+
+function registerBriefingExitCleanup(): void {
+	if (briefingExitCleanupRegistered) return;
+	briefingExitCleanupRegistered = true;
+	process.once("exit", () => {
+		for (const filePath of briefingFileRefs.keys()) removeBriefingFile(filePath);
+		briefingFileRefs.clear();
+	});
+}
+
+function retainBriefingFiles(files: Iterable<string>): void {
+	registerBriefingExitCleanup();
+	for (const filePath of files) {
+		briefingFileRefs.set(filePath, (briefingFileRefs.get(filePath) ?? 0) + 1);
+	}
+}
+
+function releaseBriefingFiles(files: Iterable<string>): void {
+	for (const filePath of files) {
+		const next = (briefingFileRefs.get(filePath) ?? 0) - 1;
+		if (next > 0) {
+			briefingFileRefs.set(filePath, next);
+		} else {
+			briefingFileRefs.delete(filePath);
+			removeBriefingFile(filePath);
+		}
+	}
+}
+
+function writeOffloadedBriefing(
+	briefing: string,
+	bytes: number,
+): { ok: true; briefing: string; filePath: string } | { ok: false; message: string } {
+	try {
+		const dir = join(pancodeStateDir(), "scratch", DISPATCH_BRIEFINGS_SUBDIR);
+		makeDirectorySync(dir, 0o700);
+		const filePath = join(dir, `${sha256Hex(briefing).slice(0, 24)}.md`);
+		safeResourceWrite(filePath, briefing, { encoding: "utf8", mode: 0o600 });
+		return {
+			ok: true,
+			filePath,
+			briefing: `Full briefing (${bytes} UTF-8 bytes, over the ${DISPATCH_BRIEFING_MAX_BYTES}-byte inline limit) was written to ${filePath}. Read that file with the read tool before starting.`,
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			message: `briefing must be ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes or fewer (could not write briefing file: ${error instanceof Error ? error.message : String(error)})`,
+		};
+	}
+}
+
+function matchingActiveRunIds(snapshot: DispatchSnapshot, requests: ReadonlyArray<DispatchRequest>): Set<string> {
+	const wanted = new Set(requests.map((request) => `${request.agentId}\0${request.task}`));
+	const agents = new Set(requests.map((request) => request.agentId));
+	const active = new Set<string>();
+	for (const entry of snapshot.running) {
+		if (entry.task !== undefined ? wanted.has(`${entry.agentId}\0${entry.task}`) : agents.has(entry.agentId)) {
+			active.add(entry.runId);
+		}
+	}
+	for (const entry of snapshot.retrying) {
+		if (entry.task !== undefined ? wanted.has(`${entry.agentId}\0${entry.task}`) : agents.has(entry.agentId)) {
+			active.add(entry.runId);
+		}
+	}
+	return active;
+}
+
+function anyRunStillActive(snapshot: DispatchSnapshot, runIds: ReadonlySet<string>): boolean {
+	return (
+		snapshot.running.some((entry) => runIds.has(entry.runId) || runIds.has(entry.lineage.rootRunId)) ||
+		snapshot.retrying.some((entry) => runIds.has(entry.runId))
+	);
 }
 
 /** Raw intent objects already announced, so the plan preview and the run parse one call but warn once. */
@@ -244,6 +337,10 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	 * edit a nested task in place, so the rewrite check reads this copy (WX3).
 	 */
 	const preparedInputs = new WeakMap<Record<string, unknown>, Readonly<Record<string, unknown>>>();
+	/** Offloaded briefing files owned by one prepared call, released when its runs end or when disposed. */
+	const preparedBriefingFiles = new WeakMap<Record<string, unknown>, ReadonlySet<string>>();
+	/** Files written during the currently running `prepareAdmissionArguments` call (filePath -> replacement briefing). */
+	let currentPreparationOffloads: Map<string, string> | null = null;
 
 	/** Null when the domain cannot derive them or refuses the request, which refuses a carry. */
 	const derivedGrants = (request: DispatchRequest): DispatchDerivedGrants | null => {
@@ -286,6 +383,11 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				},
 				resolveIntent: (rawIntent, cwd, externalReadRoot) =>
 					resolveDispatchIntent(deps, rawIntent, { sessionWorkspace, cwd, externalReadRoot }),
+				offloadBriefing: (briefing, bytes) => {
+					const written = writeOffloadedBriefing(briefing, bytes);
+					if (written.ok) currentPreparationOffloads?.set(written.filePath, written.briefing);
+					return written;
+				},
 			},
 			refused,
 		);
@@ -351,6 +453,16 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		if (resolution === undefined) throw new Error("dispatch preview is unavailable");
 		if (request.resolvedVerification?.length && resolution.runtimeId === "claude-code") {
 			throw new Error("verification_unsupported_runtime: claude-code subprocess dispatch cannot run host verification");
+		}
+		if (
+			resolution.host.kind === "ssh" &&
+			request.briefing !== undefined &&
+			currentPreparationOffloads !== null &&
+			[...currentPreparationOffloads.values()].includes(request.briefing)
+		) {
+			throw new Error(
+				`briefing must be ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes or fewer for remote host '${resolution.host.id}'`,
+			);
 		}
 		const singleRoutePin =
 			typeof request.route === "string" || (Array.isArray(request.route) && request.route.length === 1);
@@ -506,7 +618,41 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	const prepareAdmissionArguments = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
 		const args = { ...prepareDispatchArguments(rawArgs) };
 		const input = deepFreeze(structuredClone(args));
-		const prepared = prepareNormalizedArguments(preparation, args);
+		const offloads = new Map<string, string>();
+		const previousOffloads = currentPreparationOffloads;
+		currentPreparationOffloads = offloads;
+		let prepared: Record<string, unknown>;
+		try {
+			prepared = prepareNormalizedArguments(preparation, args);
+		} catch (error) {
+			for (const filePath of offloads.keys()) {
+				if ((briefingFileRefs.get(filePath) ?? 0) === 0) removeBriefingFile(filePath);
+			}
+			throw error;
+		} finally {
+			currentPreparationOffloads = previousOffloads;
+		}
+		if (offloads.size > 0) {
+			const snapshot = state.trustedExecutionSnapshots.get(prepared);
+			const admittedBriefings = new Set<string>();
+			if (snapshot?.kind === "dispatch" || snapshot?.kind === "collective-add") {
+				for (const request of snapshot.requests) {
+					if (request.briefing !== undefined) admittedBriefings.add(request.briefing);
+				}
+			}
+			const kept = new Set<string>();
+			for (const [filePath, replacement] of offloads) {
+				if (admittedBriefings.has(replacement)) {
+					kept.add(filePath);
+				} else if ((briefingFileRefs.get(filePath) ?? 0) === 0) {
+					removeBriefingFile(filePath);
+				}
+			}
+			if (kept.size > 0) {
+				retainBriefingFiles(kept);
+				preparedBriefingFiles.set(prepared, kept);
+			}
+		}
 		preparedInputs.set(prepared, input);
 		return prepared;
 	};
@@ -514,12 +660,42 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	const prepareArguments = (args: Record<string, unknown>): Record<string, unknown> =>
 		state.trustedExecutionSnapshots.has(args) ? args : prepareAdmissionArguments(args);
 
+	const disposeBriefingFiles = (args: Record<string, unknown>): void => {
+		const files = preparedBriefingFiles.get(args);
+		if (files === undefined) return;
+		preparedBriefingFiles.delete(args);
+		const snapshot = state.trustedExecutionSnapshots.get(args);
+		if (snapshot?.kind !== "dispatch" && snapshot?.kind !== "collective-add") {
+			releaseBriefingFiles(files);
+			return;
+		}
+		const activeIds = matchingActiveRunIds(deps.dispatch.snapshot(), snapshot.requests);
+		if (activeIds.size === 0) {
+			releaseBriefingFiles(files);
+			return;
+		}
+		const bus = deps.bus;
+		if (bus === undefined) return;
+		let released = false;
+		const unsubs: Array<() => void> = [];
+		const settle = (): void => {
+			if (released || anyRunStillActive(deps.dispatch.snapshot(), activeIds)) return;
+			released = true;
+			for (const unsub of unsubs) unsub();
+			releaseBriefingFiles(files);
+		};
+		unsubs.push(bus.subscribe("run.completed", settle));
+		unsubs.push(bus.subscribe("run.failed", settle));
+		settle();
+	};
+
 	return {
 		state,
 		prepareAdmissionArguments,
 		disposeAdmissionArguments(args) {
 			const ownerId = state.trustedReservationOwners.get(args);
 			if (ownerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(ownerId);
+			disposeBriefingFiles(args);
 		},
 		prepareArguments,
 		describeDispatchPlan(args) {

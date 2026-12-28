@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Dirent, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	normalizePathBoundaryEntry,
 	PathBoundaryError,
@@ -12,7 +12,7 @@ import {
 } from "../../core/path-boundary.js";
 import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { defaultPancodePrivateDirs, resolvePancodeDirs } from "../../core/xdg.js";
+import { defaultPancodePrivateDirs, pancodeStateDir, resolvePancodeDirs } from "../../core/xdg.js";
 import {
 	HOME_AGENT_SECRET_RELATIVE_PATHS,
 	HOME_SECRET_RELATIVE_PATHS,
@@ -191,6 +191,36 @@ type InferredPathToken =
 	| { kind: "anchored"; token: string; resolved: string }
 	| { kind: "dropped"; token: string };
 
+/** Subdirectory under `<state>/scratch/` where oversized dispatch briefings are written for the run. */
+export const DISPATCH_BRIEFINGS_SUBDIR = "dispatch-briefings";
+const DISPATCH_BRIEFING_FILE_RE = /^[0-9a-f]{24}\.md$/u;
+
+/** Blank harness-written briefing offload paths so prose inference never treats them as user-authored absolute paths. */
+function blankDispatchBriefingPaths(text: string): string {
+	if (!text.includes(DISPATCH_BRIEFINGS_SUBDIR)) return text;
+	let briefingDir: string;
+	try {
+		briefingDir = canonicalizeExistingPath(join(pancodeStateDir(), "scratch", DISPATCH_BRIEFINGS_SUBDIR));
+	} catch {
+		// An unresolvable state dir has no harness briefing offload directory to exempt.
+		return text;
+	}
+	return text.replace(POSIX_ABSOLUTE_TOKEN_RE, (match: string, raw: string, slash: string) => {
+		const token = raw.replace(TRAILING_SENTENCE_DOTS_RE, "");
+		const canonical = canonicalizeRawPath(token, briefingDir);
+		if (
+			canonical === null ||
+			dirname(canonical) !== briefingDir ||
+			!DISPATCH_BRIEFING_FILE_RE.test(basename(canonical))
+		) {
+			return match;
+		}
+		const prefix = match.slice(0, match.length - raw.length - slash.length);
+		const trailing = raw.slice(token.length);
+		return `${prefix}${" ".repeat(token.length)}${trailing}${slash}`;
+	});
+}
+
 function inferredPaths(
 	req: Pick<DispatchRequest, "task" | "briefing">,
 	root: string,
@@ -198,7 +228,7 @@ function inferredPaths(
 	const paths = new Set<string>();
 	const droppedTokens = new Set<string>();
 	const text = withoutMemberCalls(
-		`${req.task}\n${req.briefing ?? ""}`
+		blankDispatchBriefingPaths(`${req.task}\n${req.briefing ?? ""}`)
 			.replace(/^```json[^\n]*\n[\s\S]*?^```[ \t]*$/gmu, "")
 			.replace(SCHEME_URI_RE, "")
 			.replace(HOME_PATH_RE, ""),
@@ -503,7 +533,7 @@ function blankForbiddenAbsoluteTokens(text: string): string {
 
 // Rule tokens go first, so a URL or home path inside a rule's gap still reads as a token, not as blank words.
 function withoutNonWorkspaceTokens(text: string): string {
-	return blankForbiddenAbsoluteTokens(text)
+	return blankDispatchBriefingPaths(blankForbiddenAbsoluteTokens(text))
 		.replace(SCHEME_URI_RE, (url) => " ".repeat(url.length))
 		.replace(HOME_PATH_RE, (path) => " ".repeat(path.length));
 }

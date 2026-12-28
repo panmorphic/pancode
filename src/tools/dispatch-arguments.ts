@@ -42,6 +42,20 @@ export function takeWorkspacePathRepairs(request: DispatchRequest): ReadonlyArra
 	return repairs;
 }
 
+interface DispatchBriefingRepair {
+	readonly originalBytes: number;
+	readonly filePath: string;
+}
+
+/** Oversized briefing offloads performed during argument parsing, read once by `normalizeDispatchAdmission`. */
+const parsedBriefingRepairs = new WeakMap<DispatchRequest, DispatchBriefingRepair>();
+
+export function takeBriefingRepair(request: DispatchRequest): DispatchBriefingRepair | null {
+	const repair = parsedBriefingRepairs.get(request) ?? null;
+	if (repair !== null) parsedBriefingRepairs.delete(request);
+	return repair;
+}
+
 /**
  * The agent a council seats when the caller names none. Council admission pins
  * every member to the `council-read-only` tool profile, and `coder` requires a
@@ -224,6 +238,14 @@ interface DispatchArgumentParserOptions {
 	 * the merge gate enforces it even when the coordinator left it out.
 	 */
 	operatorNamedChecks?: (cwd: string | undefined) => ReadonlyArray<string>;
+	/**
+	 * Offload an oversized briefing (> DISPATCH_BRIEFING_MAX_BYTES) to a run-scoped
+	 * readable file under PanCode's state scratch directory and return the short reference text.
+	 */
+	offloadBriefing?: (
+		briefing: string,
+		bytes: number,
+	) => { ok: true; briefing: string; filePath: string } | { ok: false; message: string };
 }
 
 export interface DispatchRejectedTask {
@@ -379,13 +401,22 @@ function dispatchRequestFromArgs(
 			return { ok: false, message: error instanceof Error ? error.message : String(error) };
 		}
 	}
+	let briefingRepair: DispatchBriefingRepair | null = null;
 	if ("briefing" in args && args.briefing !== undefined) {
 		if (typeof args.briefing !== "string") return { ok: false, message: "briefing must be a string" };
 		const briefing = args.briefing.trim();
-		if (Buffer.byteLength(briefing, "utf8") > DISPATCH_BRIEFING_MAX_BYTES) {
-			return { ok: false, message: `briefing must be ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes or fewer` };
+		const briefingBytes = Buffer.byteLength(briefing, "utf8");
+		if (briefingBytes > DISPATCH_BRIEFING_MAX_BYTES) {
+			if (options.offloadBriefing === undefined) {
+				return { ok: false, message: `briefing must be ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes or fewer` };
+			}
+			const offloaded = options.offloadBriefing(briefing, briefingBytes);
+			if (!offloaded.ok) return offloaded;
+			request.briefing = offloaded.briefing;
+			briefingRepair = { originalBytes: briefingBytes, filePath: offloaded.filePath };
+		} else if (briefing.length > 0) {
+			request.briefing = briefing;
 		}
-		if (briefing.length > 0) request.briefing = briefing;
 	}
 	const routeArg = parseDispatchRouteArg(args.route);
 	if (!routeArg.ok) return routeArg;
@@ -557,6 +588,9 @@ function dispatchRequestFromArgs(
 	const finalized = withRunRole(request, options.resolveFacts);
 	if (workspace.repairs !== undefined && workspace.repairs.length > 0) {
 		parsedWorkspaceRepairs.set(finalized, workspace.repairs);
+	}
+	if (briefingRepair !== null) {
+		parsedBriefingRepairs.set(finalized, briefingRepair);
 	}
 	return { ok: true, request: finalized };
 }
