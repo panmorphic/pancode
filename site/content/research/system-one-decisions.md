@@ -2,7 +2,7 @@ A small model can answer a narrow question fast: which of these files defines th
 
 ## What PanCode offers
 
-System One is experimental and off by default in PanCode 0.9.18. You turn it on by naming a decision model in `routes.decide`. It then does up to three things:
+System One is experimental and off by default in PanCode 0.9.20. You turn it on by naming a decision model in `routes.decide`. It then does up to three things:
 
 - Panos gets the `consult` tool. It asks typed questions, or scores a long list of files so that Panos reads only the ones that match. The model answers; Panos decides.
 - A screen beside the safety judge reads web and remote tool results and asks whether they try to give an agent orders. It can turn an approval into a question for you. It can never allow anything.
@@ -30,7 +30,7 @@ pancode run --systemone local "Find where the parser drops empty fields"
 pancode run --systemone off "Find where the parser drops empty fields"
 ```
 
-Check the answer against the source yourself. `pancode usage report` shows whether the decision model was called at all. A filter that returns nothing proves nothing: the file may just have been scored low.
+Check the answer against the source yourself. `pancode telemetry calls <session> --role system-one` lists the decision model's calls, if there were any. A filter that returns nothing proves nothing: the file may just have been scored low.
 
 ## Where this lives in the source
 

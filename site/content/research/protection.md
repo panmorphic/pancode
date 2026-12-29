@@ -2,7 +2,7 @@ Approval prompts protect you only while you read them. PanCode tries to need few
 
 ## Who decides about a call
 
-This page describes PanCode 0.9.18, read from its source. A call goes through up to four stages, in this order:
+This page describes PanCode 0.9.20, read from its source. A call goes through up to four stages, in this order:
 
 1. **Fixed blocks.** A short list of actions is refused whatever anyone says, such as wiping your home folder or changing PanCode's own credentials.
 2. **The sandbox.** On Linux and WSL 2, a shell command can write to the project and the temporary folders, and little else. The usual places for keys and logins are hidden from it. PanCode's proxy asks you before it reaches a new address. What runs in here needs no approval.
@@ -22,7 +22,7 @@ In a Git project, PanCode also takes a snapshot before a turn first changes some
 | Network from inside it | [proxy.ts](../../../src/core/sandbox/egress/proxy.ts) | Through the proxy; off for workers | `safety.egress` |
 | Safety judge | [safety-judge.ts](../../../src/domains/safety/safety-judge.ts) | Yes | `safety.judge.enabled` |
 | Text handed to a program | [heredoc-scan.ts](../../../src/domains/safety/heredoc-scan.ts) | Yes | None |
-| Snapshots | [trigger.ts](../../../src/domains/workspace-snapshots/trigger.ts), [rewind.ts](../../../src/domains/workspace-snapshots/rewind.ts) | Yes | `safety.snapshots` |
+| Snapshots | [trigger.ts](../../../src/domains/session/workspace-snapshots/trigger.ts), [rewind.ts](../../../src/domains/session/workspace-snapshots/rewind.ts) | Yes | `safety.snapshots` |
 | Models you pay for by the token | [metered-approval.ts](../../../src/domains/scheduling/metered-approval.ts) | Asks first | `safety.meteredCalls` |
 | Where project content may go | [information-flow.ts](../../../src/domains/safety/information-flow.ts) | No, needs a project policy | [The guide](/docs/guide/information-flow.html) |
 | Signed package index | [hub-trust.ts](../../../src/domains/hub/hub-trust.ts) | Yes | None |
@@ -49,7 +49,7 @@ We have not measured how often the judge agrees with the person at the keyboard.
 ## Check your own machine
 
 ```sh
-pancode doctor
+pancode doctor --verbose
 ```
 
 Read the `shell sandbox` line. `WARN` means commands can run without containment.

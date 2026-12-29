@@ -2,7 +2,7 @@ A reviewer can agree with a coder for the wrong reason. If both rely on a test t
 
 ## How PanCode runs other agents
 
-This page describes PanCode 0.9.18, read from its source.
+This page describes PanCode 0.9.20, read from its source.
 
 A piece of work handed to another agent is a run. Its role fixes what it owes before it starts. A coder owes a change, or a stated reason for none. A checker owes commands that ran. A reviewer owes a verdict that cites evidence.
 
@@ -10,7 +10,7 @@ PanCode grades each run against facts it observed itself, not against how the re
 
 With `review: true` on a [dispatch](/docs/guide/fleet-dispatch.html), a read-only reviewer gets the coder's reply, the diff and the results of the checks PanCode ran. A pass that cites none of it does not count. A fail sends the patch back, a limited number of times.
 
-A worker with its own copy of the project returns its change as a branch. PanCode holds the merge back when a check failed, and when the diff removes existing tests, unless you asked for that.
+A worker with its own copy of the project returns its change as a branch. PanCode holds the merge back when a check failed, and when the diff removes existing tests, unless you asked for that. If the only passing tests are ones the worker wrote itself, a second reader compares them with the task. When they miss a requirement, the change is not merged.
 
 ## Source map
 
@@ -23,6 +23,7 @@ A worker with its own copy of the project returns its change as a branch. PanCod
 | Review | [evidence-packet.ts](../../../src/domains/dispatch/evidence-packet.ts), [gate-decisions.ts](../../../src/domains/dispatch/gate-decisions.ts) | When you ask | `review` on a dispatch |
 | Checks PanCode runs itself | [host-verification.ts](../../../src/domains/dispatch/host-verification.ts) | When checks are declared | `.pancode/verifiers.yaml` |
 | A failed check tried on the code before the change | [host-verification-replay.ts](../../../src/domains/dispatch/host-verification-replay.ts) | With bubblewrap, for work in its own copy | None |
+| Second look at tests a worker wrote itself | [attempt-verify.ts](../../../src/domains/dispatch/attempt-verify.ts) | Yes | None |
 | Merge or hold | [merge-gate.ts](../../../src/domains/dispatch/merge-gate.ts) | Yes | None |
 | One group of writers in a checkout | [writer-set.ts](../../../src/domains/dispatch/writer-set.ts) | Yes | None |
 | Slots per machine and model | [capacity-lease.ts](../../../src/domains/dispatch/capacity-lease.ts) | Yes | `fleet.concurrency` |
@@ -34,7 +35,7 @@ A worker with its own copy of the project returns its change as a branch. PanCod
 
 - A reviewer may run on the same model as the coder. PanCode does not require a different one.
 - Whether a worker's claim matches a command that ran is a comparison of text. It is generous on purpose, so an odd spelling is not called a lie.
-- The built-in reviewer has no shell. It reads and cites; it does not run your tests.
+- The built-in reviewer has no shell. It can run the checks your project declares, and no other command.
 - Other coding agents run under the nearest limits their own command line offers. Those can be weaker than PanCode's.
 
 ## Review an existing patch

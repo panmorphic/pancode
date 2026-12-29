@@ -2,7 +2,7 @@ Panos learns that the tests need a build first. Next week another session starts
 
 ## How a note becomes a lesson
 
-This page describes PanCode 0.9.18, read from its source.
+This page describes PanCode 0.9.20, read from its source.
 
 A **note** is a claim tied to something PanCode saw: a command that succeeded, a failed command and the one that then worked, or a quote from a file. A note is unverified. Panos can look it up, but it stays out of the prompt. One exception: a known fix can appear beside the same failed command, marked unverified.
 

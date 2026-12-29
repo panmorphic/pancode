@@ -1,4 +1,4 @@
-Suppose Panos changes the order in which a solver adds its values. The code is right, and the answer still moves a little, from rounding alone. A test that wants equal digits fails for no reason. A test that ignores small changes may miss a real bug. PanCode 0.9.18 lets you say in advance how much drift is allowed, and checks it.
+Suppose Panos changes the order in which a solver adds its values. The code is right, and the answer still moves a little, from rounding alone. A test that wants equal digits fails for no reason. A test that ignores small changes may miss a real bug. PanCode 0.9.20 lets you say in advance how much drift is allowed, and checks it.
 
 ## Decide before the edit
 

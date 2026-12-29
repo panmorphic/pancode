@@ -2,7 +2,7 @@ Panos runs the tests, then edits the parser once more and says it is done. The t
 
 ## What PanCode keeps count of
 
-This page describes PanCode 0.9.18, read from its source.
+This page describes PanCode 0.9.20, read from its source.
 
 Every tool call is sorted by what it does to the project: a check, an inspection, a change, or unknown. A change sets aside the passes that came before it. So the question is never just whether a test passed, but whether anything changed since.
 
@@ -24,7 +24,7 @@ A check that compares numbers leaves a **claim** behind: these results agreed wi
 | What a worker says it ran | [validation-grounding.ts](../../../src/domains/dispatch/validation-grounding.ts) | Yes | None |
 | One record per run | [run-settlement.ts](../../../src/domains/dispatch/run-settlement.ts) | Yes | None |
 | Seal over the record | [seal.ts](../../../src/domains/telemetry/seal.ts) | Yes | None |
-| Comparison of numbers | [numeric.ts](../../../src/tools/verify/numeric.ts), [reproduce.ts](../../../src/tools/verify/reproduce.ts) | When you declare one | `.pancode/verifiers.yaml` |
+| Comparison of numbers | [numeric.ts](../../../src/domains/safety/checks/numeric.ts), [reproduce.ts](../../../src/domains/safety/checks/reproduce.ts) | When you declare one | `.pancode/verifiers.yaml` |
 | Claims and contradictions | [edges.ts](../../../src/domains/claims/edges.ts) | With such a check | None |
 | Spending limit | [budget.ts](../../../src/domains/scheduling/budget.ts) | Yes | `safety.limits.sessionCostUsd` |
 :::

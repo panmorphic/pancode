@@ -2,7 +2,7 @@ Suppose Panos is waiting for your test suite. If the provider drops the prompt f
 
 ## How PanCode shapes a request
 
-This page describes PanCode 0.9.18, read from its source.
+This page describes PanCode 0.9.20, read from its source.
 
 The parts of the prompt that never change come first: who Panos is, the rules, the tools, your project files. Guidance that changes comes last. A provider that caches prompts can then reuse the long, stable beginning.
 
