@@ -808,7 +808,13 @@ function toolTurnsWithoutDeclaredReasoning(context: Context, resolved: ResolvedM
 
 function withStrippedPartial<TEvent extends AssistantMessageEvent>(event: TEvent): TEvent {
 	if (!("partial" in event)) return event;
-	return { ...event, partial: stripThinkingFromMessage(event.partial as AssistantMessage, false) };
+	const partial = stripThinkingFromMessage(event.partial, false);
+	if (!("contentIndex" in event)) return { ...event, partial };
+	let contentIndex = event.contentIndex;
+	for (let i = 0; i < event.contentIndex; i++) {
+		if (event.partial.content[i]?.type === "thinking") contentIndex--;
+	}
+	return { ...event, partial, contentIndex };
 }
 
 function isLmStudioModel(model: Model<Api>): boolean {
