@@ -101,7 +101,7 @@ const EXPLICIT_READ_ONLY_DIAGNOSIS =
 /** Standalone dispatch operations that do not take a single top-level `task` lifted into `tasks`. */
 const STANDALONE_DISPATCH_OPERATIONS = ["list", "playbook", "from_scout", "apply_winner", "land", "discard"] as const;
 
-function hasStandaloneOperation(args: Record<string, unknown>): boolean {
+export function hasStandaloneOperation(args: Record<string, unknown>): boolean {
 	return STANDALONE_DISPATCH_OPERATIONS.some((key) => (key === "list" ? args.list === true : args[key] !== undefined));
 }
 

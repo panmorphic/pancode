@@ -1,63 +1,72 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { parseRouteTarget } from "../../core/routes.js";
 import { isRecord } from "../../core/type-guards.js";
 import { admissionDiagnostic } from "../../domains/dispatch/admission-diagnostic.js";
-import type { DispatchRequest } from "../../domains/dispatch/contract.js";
-import { parseJsonStringArg } from "../dispatch-arguments.js";
+import type { CheckoutRootLookup } from "../../domains/dispatch/worktree/task-worktree.js";
+import { dispatchTaskArgs, parseJsonStringArg } from "../dispatch-arguments.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 
 type Operator = NonNullable<ToolInvokeOptions["dispatchOperator"]>;
+type Pins = { host?: string; route?: string };
+type Mention = { at: number; field: keyof Pins; value: string };
 
-// A host id embedded in a filename, path, or model name is not a placement instruction.
-function namedHosts(operator: Operator, routes: ReadonlySet<string>): Map<string, string> {
+const NEGATION =
+	/\b(?:not|no|never|without|avoid|skip|don['’]?t|instead of|rather than|nicht|ohne|kein(?:e|en|em|er|es)?)\b/iu;
+const WORKTREE =
+	/(?<![\w./\\-])(?:(?:in|use|using|create|give each)\s+(?:(?:a|an|its|their|own|separate|isolated|task)\s+)*|(?:isolated|own|separate|eigen\w*|isoliert\w*)\s+(?:task[ -])?)worktrees?(?![\w/\\-]|\.\w)/iu;
+const PATH =
+	/(?<![\p{L}\p{N}_.:/\\-])(?:\.\/)?(?:[\p{L}\p{N}_.+-]+\/)+[\p{L}\p{N}_.+-]+|(?<![\p{L}\p{N}_.:/\\-])[\p{L}\p{N}_+-]+\.[\p{L}\p{N}_.+-]+/gu;
+const LOCAL = /(?<![\w./\\-])(?:here|hier|on this machine|auf diesem rechner|auf dieser maschine)(?![\w/\\-]|\.\w)/iu;
+const FIELDS = ["host", "route"] as const;
+
+function pathKey(token: string): string {
+	return token.replace(/^\.\//u, "").replace(/[./]+$/u, "");
+}
+
+// Keep offsets: the same route can belong to several different files. A host
+// inside a path, route or filename is not a separate placement instruction.
+function mentions(operator: Operator): Mention[] {
 	const { text } = operator.message;
-	const hosts = new Map<string, string>();
+	const found: Mention[] = [];
 	const word = /[`"']?([\w.-]+)[`"']?(?=$|[\s,;:!?)\]])/uy;
 	const separator = /(?:\s*,\s*(?:(?:and|und)\s+)?|\s+(?:and|und)\s+)/iuy;
 	for (const cue of text.matchAll(/(?<![\p{L}\p{N}_./\\-])(hosts?|on|auf|sur|en)\s+/giu)) {
 		word.lastIndex = cue.index + cue[0].length;
 		for (;;) {
 			const id = word.exec(text)?.[1]?.replace(/\.$/u, "");
-			if (!id || !operator.knownHost(id)) break;
-			// Echo explicit pairs, never guess which item should get a particular host.
-			const paired = /^\s+with\s+model\s+[`"']?([\w.:/@+-]+)/iu
-				.exec(text.slice(word.lastIndex))?.[1]
-				?.replace(/[.:]+$/u, "");
-			hosts.set(id, paired && routes.has(paired) ? `${id} with model ${paired}` : id);
+			if (!id || (id !== "local" && !operator.knownHost(id))) break;
+			found.push({ at: cue.index, field: "host", value: id });
 			if (cue[1]?.toLowerCase() !== "hosts") break;
 			separator.lastIndex = word.lastIndex;
 			if (!separator.test(text)) break;
 			word.lastIndex = separator.lastIndex;
 		}
 	}
-	return hosts;
-}
-
-function namedRoutes(operator: Operator): Set<string> {
-	const routes = new Set<string>();
-	for (const [token] of operator.message.text.matchAll(/(?<![\p{L}\p{N}_.:/\\-])[\w.-]+\/[\w.:/@+-]+/gu)) {
-		const target = parseRouteTarget(token.replace(/[.:]+$/u, ""));
+	for (const match of text.matchAll(/(?<![\p{L}\p{N}_.:/\\-])[\w.-]+\/[\w.:/@+-]+/gu)) {
+		const value = match[0].replace(/[.:]+$/u, "");
+		const target = parseRouteTarget(value);
 		if (target?.model && operator.knownRoute(target.connection, target.model))
-			routes.add(`${target.connection}/${target.model}`);
+			found.push({ at: match.index, field: "route", value });
 	}
-	return routes;
+	return found.sort((a, b) => a.at - b.at);
 }
 
-function asksForWorktree(text: string): boolean {
-	for (const clause of text.split(/[;!?\n]|[.,](?=\s|$)/u)) {
-		if (/\b(?:not|no|never|without|avoid|skip|don['’]?t|instead of|rather than)\b/iu.test(clause)) continue;
-		if (
-			/(?<![\w./\\-])(?:(?:in|use|using|create|give each)\s+(?:(?:a|an|its|their|own|separate|isolated|task)\s+)*|(?:isolated|own|separate)\s+(?:task\s+)?)worktrees?(?![\w/\\-]|\.\w)/iu.test(
-				clause,
-			)
-		)
-			return true;
+function taskPaths(item: Record<string, unknown>): Set<string> {
+	const paths = new Set<string>();
+	if (typeof item.task === "string") for (const match of item.task.matchAll(PATH)) paths.add(pathKey(match[0]));
+	if (isRecord(item.intent)) {
+		for (const key of ["read_roots", "write_roots", "relevant_paths", "expected_outputs"]) {
+			const values = item.intent[key];
+			if (Array.isArray(values)) for (const value of values) if (typeof value === "string") paths.add(pathKey(value));
+		}
 	}
-	return false;
+	return paths;
 }
 
-function strings(raw: unknown): string[] {
+function values(raw: unknown): string[] {
 	const value = parseJsonStringArg(raw);
 	return Array.isArray(value)
 		? value.filter((entry): entry is string => typeof entry === "string")
@@ -66,48 +75,161 @@ function strings(raw: unknown): string[] {
 			: [];
 }
 
-/** Warn, never infer a placement or grant a worktree from prose. */
-export function unusedOperatorTargets(
+function matches(field: keyof Pins, actual: string, wanted: string): boolean {
+	if (actual.trim() === wanted) return true;
+	if (field === "host") return false;
+	const a = parseRouteTarget(actual);
+	const b = parseRouteTarget(wanted);
+	return (
+		!!a &&
+		!!b &&
+		a.connection === b.connection &&
+		a.model === b.model &&
+		(b.thinkingLevel === null || a.thinkingLevel === b.thinkingLevel)
+	);
+}
+
+/** Change only the fresh argument container. A single ambiguous or contradictory
+ * assignment leaves the entire batch untouched, including worktree placement. */
+export function normalizeOperatorTargets(
 	operator: Operator,
 	args: Record<string, unknown>,
-	requests: readonly DispatchRequest[],
-	positions: readonly number[],
-): string | null {
-	const routes = namedRoutes(operator);
-	const hosts = namedHosts(operator, routes);
-	const worktree =
-		args.worktree !== true && !requests.some((request) => request.worktree) && asksForWorktree(operator.message.text);
-	if (!hosts.size && !routes.size && !worktree) return null;
-	const use = (host: unknown, route: unknown) => {
-		for (const id of strings(host)) hosts.delete(id.trim());
-		for (const item of strings(route)) {
-			const target = parseRouteTarget(item);
-			if (target?.model) routes.delete(`${target.connection}/${target.model}`);
-		}
-	};
-	use(args.host, args.route);
-	for (const request of requests) use(request.hosts ?? request.host, request.route);
-	if (isRecord(args.review)) use(args.review.host, args.review.route);
-	if (args.mode === "compete") {
-		if (isRecord(args.judge)) use(args.judge.host, args.judge.route);
-		if (Array.isArray(args.candidates))
-			for (const candidate of args.candidates) {
-				if (isRecord(candidate)) use(candidate.host, candidate.route);
-				else use(undefined, candidate);
-			}
+	workspace: string,
+	checkoutRoot: CheckoutRootLookup,
+): { notices: string[] } | { refusal: string } {
+	const tasks = args.tasks;
+	if (!Array.isArray(tasks) || !tasks.length || args.mode === "council") return { notices: [] };
+	const text = operator.message.text;
+	const targets = mentions(operator);
+	if (!targets.length && !LOCAL.test(text) && !WORKTREE.test(text)) return { notices: [] };
+	const items = tasks.map((_, index) => dispatchTaskArgs(args, index) ?? {});
+	const owners = new Map<string, number | null>();
+	for (const [index, item] of items.entries()) {
+		for (const path of taskPaths(item)) owners.set(path, owners.has(path) ? null : index);
 	}
-	if (!hosts.size && !routes.size && !worktree) return null;
-	const missing = [
-		...(hosts.size ? [`tasks[i].host (worker machine): ${[...hosts.values()].join(", ")}`] : []),
-		...(routes.size ? [`tasks[i].route (model): ${[...routes].join(", ")}`] : []),
-		...(worktree ? ["worktree: true (each writer in its own task worktree)"] : []),
-	];
-	const items = requests.map((request, index) => {
-		const first = request.task.slice(0, 120).trim().split(/\s+/u).slice(0, 10).join(" ");
-		return `tasks[${(positions[index] ?? index + 1) - 1}] ${JSON.stringify(first)}`;
+	const wanted = { host: new Set<string>(), route: new Set<string>() };
+	// An assignment to a named file cannot also satisfy an unanchored mention
+	// of the same host/model in a different clause.
+	const unbound = { host: new Set<string>(), route: new Set<string>() };
+	const pins = items.map((): Pins => ({}));
+	let uncertain = false;
+	let worktree = false;
+	let cursor = 0;
+	let start = 0;
+	for (const boundary of text.matchAll(/[,;\n]|[.!?](?=\s|$)|\s+(?:and|und)\s+|$/giu)) {
+		const clause = text.slice(start, boundary.index);
+		const offset = start;
+		start = boundary.index + boundary[0].length;
+		const group = { host: new Set<string>(), route: new Set<string>() };
+		const routeOffsets = new Set<number>();
+		while (cursor < targets.length) {
+			const target = targets[cursor];
+			if (!target || target.at >= boundary.index) break;
+			group[target.field].add(target.value);
+			if (target.field === "route") routeOffsets.add(target.at - offset);
+			cursor++;
+		}
+		const negated = NEGATION.test(clause);
+		if (!negated && WORKTREE.test(clause)) worktree = true;
+		const here = LOCAL.test(clause);
+		if (!here && !group.host.size && !group.route.size) continue;
+		const paths = new Set<string>();
+		for (const match of clause.matchAll(PATH)) {
+			const path = pathKey(match[0]);
+			if (!path || path.split("/").includes("..") || routeOffsets.has(match.index)) continue;
+			if (owners.has(path) || existsSync(join(workspace, path))) paths.add(path);
+		}
+		// "Its result comes back here" describes landing, not a worker placement.
+		if (here && (paths.size || group.route.size)) group.host.add("local");
+		if (!group.host.size && !group.route.size) continue;
+		const ambiguous = negated || group.host.size > 1 || group.route.size > 1 || paths.size !== 1;
+		for (const field of FIELDS) {
+			for (const value of group[field]) {
+				wanted[field].add(value);
+				if (ambiguous) unbound[field].add(value);
+			}
+		}
+		if (ambiguous) continue;
+		const index = owners.get([...paths][0] ?? "");
+		const pin = index == null ? undefined : pins[index];
+		if (!pin) {
+			uncertain = true;
+			continue;
+		}
+		for (const field of FIELDS) {
+			const [value] = group[field];
+			if (!value) continue;
+			if (pin[field] !== undefined && pin[field] !== value) {
+				pin[field] = "?";
+				uncertain = true;
+			} else pin[field] = value;
+		}
+	}
+
+	const account = (entry: Record<string, unknown>) => {
+		for (const field of FIELDS)
+			for (const value of values(entry[field]))
+				for (const named of unbound[field]) if (matches(field, value, named)) unbound[field].delete(named);
+	};
+	account(args);
+	if (isRecord(args.review)) account(args.review);
+	if (args.mode === "compete") {
+		if (isRecord(args.judge)) account(args.judge);
+		if (Array.isArray(args.candidates))
+			for (const candidate of args.candidates) account(isRecord(candidate) ? candidate : { route: candidate });
+	}
+	const notices: string[] = [];
+	const placed = tasks.map((task: unknown, index) => {
+		const item = items[index];
+		const pin = pins[index];
+		if (!item || !pin) return task;
+		account(item);
+		const patch: Pins = {};
+		const fields: string[] = [];
+		for (const field of FIELDS) {
+			const value = pin[field];
+			if (value === undefined || value === "?") continue;
+			if (Object.hasOwn(item, field)) {
+				const sent = values(item[field]);
+				if (sent.length !== 1 || !matches(field, sent[0] ?? "", value)) uncertain = true;
+				continue;
+			}
+			patch[field] = value;
+			fields.push(`${field} ${value}`);
+		}
+		if (!fields.length) return task;
+		notices.push(`[dispatch normalize] tasks[${index}] ${fields.join(", ")}: from the operator's message.`);
+		return { ...(isRecord(task) ? task : { task }), ...patch };
 	});
-	return admissionDiagnostic(
-		`dispatch: nothing started. The operator named targets missing from this call: ${missing.join("; ")}. ` +
-			`Resubmit the batch with the operator's assignments on the corresponding items, not just in task text. ${items.join("; ")}`,
-	);
+	const needsTree = worktree && args.worktree !== true && !items.some((item) => item.worktree === true);
+	const addTree =
+		needsTree && !items.some((item) => Object.hasOwn(item, "worktree")) && checkoutRoot(workspace) !== null;
+	if (uncertain || unbound.host.size || unbound.route.size || (needsTree && !addTree)) {
+		const named = [
+			...(wanted.host.size ? [`tasks[i].host: ${[...wanted.host].join(", ")}`] : []),
+			...(wanted.route.size ? [`tasks[i].route: ${[...wanted.route].join(", ")}`] : []),
+			...(needsTree ? ["worktree: true"] : []),
+		];
+		const hints = items.map((item, index) => {
+			const task =
+				typeof item.task === "string" ? item.task.slice(0, 120).trim().split(/\s+/u).slice(0, 10).join(" ") : "";
+			const fields = {
+				...(wanted.host.size ? { host: pins[index]?.host ?? item.host ?? "?" } : {}),
+				...(wanted.route.size ? { route: pins[index]?.route ?? item.route ?? "?" } : {}),
+				...(needsTree ? { worktree: true } : {}),
+			};
+			return `tasks[${index}] ${JSON.stringify(task)}: ${JSON.stringify(fields)}`;
+		});
+		return {
+			refusal: admissionDiagnostic(
+				`dispatch: nothing started. The operator's targets are missing, ambiguous or contradicted: ${named.join("; ")}. Resubmit with these fields on each item, replacing "?" from the operator's message: ${hints.join("; ")}`,
+			),
+		};
+	}
+	if (notices.length) args.tasks = placed;
+	if (addTree) {
+		args.worktree = true;
+		notices.push("[dispatch normalize] worktree: true from the operator's message.");
+	}
+	return { notices };
 }

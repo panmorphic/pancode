@@ -22,11 +22,12 @@ import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
 import { checkoutRootLookup } from "../domains/dispatch/worktree/task-worktree.js";
 import { judgedFileSha256, readJudgedFile } from "../domains/safety/checks/judge.js";
 import { declaredCheckRoot, runnableChecksAtRoot } from "../domains/safety/checks/resolve.js";
-import { unusedOperatorTargets } from "./dispatch-admission/operator-targets.js";
+import { normalizeOperatorTargets } from "./dispatch-admission/operator-targets.js";
 import { type NormalizedArgumentScope, prepareNormalizedArguments } from "./dispatch-admission/prepare.js";
 import {
 	type DispatchRejectedTask,
 	dispatchRequestsFromArgs,
+	hasStandaloneOperation,
 	maxOutputBytesArg,
 	prepareDispatchArguments,
 	timeoutMsArg,
@@ -246,7 +247,7 @@ export function resolveDispatchIntent(
 function admissionScope(
 	source: DispatchToolDeps,
 	state: DispatchAdmissionState,
-	checkTargets: (args: Record<string, unknown>, requests: DispatchRequest[], positions: number[]) => string | null,
+	operatorNotices: string[],
 ): NormalizedArgumentScope {
 	let specs: ReturnType<DispatchToolDeps["getAgentSpecs"]> | undefined;
 	let parent: ReturnType<NonNullable<DispatchToolDeps["captureWorkerContext"]>> | undefined;
@@ -278,7 +279,7 @@ function admissionScope(
 		};
 		let mentions: string[] | undefined;
 		const named = new Map<string | undefined, string[]>();
-		const parsed = dispatchRequestsFromArgs(
+		return dispatchRequestsFromArgs(
 			args,
 			{
 				workspaceRoot: sessionWorkspace,
@@ -309,13 +310,10 @@ function admissionScope(
 			},
 			refused,
 		);
-		if (parsed.ok && refused.length === 0 && args.mode !== "council") {
-			const message = checkTargets(args, parsed.requests, parsed.positions);
-			if (message) return { ok: false as const, message };
-		}
-		return parsed;
 	};
 	const trustExecution = (args: Record<string, unknown>, snapshot: DispatchExecutionSnapshot) => {
+		if (operatorNotices.length && (snapshot.kind === "dispatch" || snapshot.kind === "collective-add"))
+			snapshot = { ...snapshot, notices: [...operatorNotices, ...(snapshot.notices ?? [])] };
 		state.trustedExecutionSnapshots.set(args, deepFreeze(structuredClone(snapshot)));
 		return args;
 	};
@@ -548,13 +546,18 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		operator?: ToolInvokeOptions["dispatchOperator"],
 	): Record<string, unknown> => {
 		const args = prepareDispatchArguments(rawArgs);
+		const notices: string[] = [];
+		const scope = admissionScope(deps, state, notices);
+		if (operator && !checkedMessages.has(operator.message) && !hasStandaloneOperation(args)) {
+			const workspace = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
+			const targets = normalizeOperatorTargets(operator, args, workspace, scope.checkoutRoot);
+			if ("refusal" in targets) {
+				checkedMessages.add(operator.message);
+				return scope.fail(args, targets.refusal);
+			}
+			notices.push(...targets.notices);
+		}
 		const input = deepFreeze(structuredClone(args));
-		const scope = admissionScope(deps, state, (call, requests, positions) => {
-			if (!operator || checkedMessages.has(operator.message)) return null;
-			const refusal = unusedOperatorTargets(operator, call, requests, positions);
-			if (refusal) checkedMessages.add(operator.message);
-			return refusal;
-		});
 		const prepared = prepareNormalizedArguments(scope, args);
 		const snapshot = state.trustedExecutionSnapshots.get(prepared);
 		if (
