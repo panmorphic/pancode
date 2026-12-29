@@ -1,5 +1,37 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isRecord } from "../../core/type-guards.js";
+
+/**
+ * Adapters already accumulate the open block. Keep the closed blocks as a prefix instead of flattening the
+ * growing answer with Array.join on every delta (#27). Compare prior values, not the mutable partial object:
+ * a filter can replace a block and a provider can advance the partial ahead of its delta.
+ */
+export function streamedBlocks<T>(kind: "text" | "thinking", fallback?: (message: T) => string) {
+	const prior: string[] = [];
+	let prefix = "";
+	const value = (block: unknown): string =>
+		isRecord(block) && block.type === kind && typeof block[kind] === "string" ? block[kind] : "";
+	return (message: T, index: number | undefined): string => {
+		if (!isRecord(message) || message.role !== "assistant" || !Array.isArray(message.content)) return "";
+		const blocks = message.content;
+		if (index === undefined || index < 0 || index !== blocks.length - 1)
+			return fallback ? fallback(message) : blocks.map(value).join("");
+		let changed = prior.length !== index;
+		for (let i = 0; i < index; i++) {
+			const part = value(blocks[i]);
+			if (prior[i] !== part) {
+				prior[i] = part;
+				changed = true;
+			}
+		}
+		if (changed) {
+			prior.length = index;
+			prefix = prior.join("");
+		}
+		return prefix + value(blocks[index]);
+	};
+}
 
 /**
  * Degenerate generation: a stream that repeats the same sentences instead of
@@ -33,14 +65,14 @@ export function assessRepetition(text: string): RepetitionAssessment {
 	const offset = Math.max(0, text.length - WINDOW_CHARS);
 	const window = text.slice(offset);
 	// Keep offsets into the original, not the normalized text: a worker may already have written its result.
-	const counts = new Map<string, { count: number; first: number }>();
+	const counts = new Map<string, number>();
+	const units: Array<{ unit: string; start: number }> = [];
 	let from = 0;
 	for (const boundary of window.matchAll(/(?<=[.!?])\s+|\n+|$/gu)) {
 		const unit = window.slice(from, boundary.index).toLowerCase().replace(/\s+/gu, " ").trim();
-		if (unit.length >= MIN_UNIT_CHARS) {
-			const seen = counts.get(unit);
-			if (seen) seen.count++;
-			else counts.set(unit, { count: 1, first: offset + from });
+		if (unit.length > 0) {
+			units.push({ unit, start: offset + from });
+			counts.set(unit, (counts.get(unit) ?? 0) + 1);
 		}
 		from = boundary.index + boundary[0].length;
 	}
@@ -48,21 +80,27 @@ export function assessRepetition(text: string): RepetitionAssessment {
 	let topCount = 0;
 	let total = 0;
 	let repeated = 0;
-	let start = text.length;
-	for (const [unit, { count, first }] of counts) {
+	for (const [unit, count] of counts) {
+		if (unit.length < MIN_UNIT_CHARS) continue;
 		total += unit.length * count;
-		if (count >= 3) {
-			repeated += unit.length * count;
-			start = Math.min(start, first);
-		}
+		if (count >= 3) repeated += unit.length * count;
 		if (count > topCount) {
 			top = unit;
 			topCount = count;
 		}
 	}
-	return topCount >= MIN_REPEATS && repeated / total >= MIN_COVERAGE
-		? { kind: "repeating", unit: top, repeats: topCount, start }
-		: { kind: "ok" };
+	if (topCount < MIN_REPEATS || repeated / total < MIN_COVERAGE) return { kind: "ok" };
+	// Short sentences never trigger a stop, but a repeated lead-in ("No further action remains.")
+	// belongs to the cycle too, not to the result before it.
+	let start = text.length;
+	for (const { unit, start: at } of units) {
+		if ((counts.get(unit) ?? 0) < 3) start = text.length;
+		else {
+			start = Math.min(start, at);
+			if (unit.length >= MIN_UNIT_CHARS) break;
+		}
+	}
+	return { kind: "repeating", unit: top, repeats: topCount, start };
 }
 
 /**
@@ -94,7 +132,19 @@ export function assessDraftLoop(thinking: string): RepetitionAssessment {
 /** One check per streamed message, not per partial object: prose filters can replace it on every delta. */
 export function createRepetitionCheck() {
 	const assessed = { text: 0, thinking: 0 };
-	return (streamed: string, thinking: boolean): RepetitionAssessment | null => {
+	let hiddenThinking = "";
+	return (streamed: string, thinking: boolean, delta?: string): RepetitionAssessment | null => {
+		// Some adapters deliberately strip thinking from partial messages but still emit its deltas.
+		// Retain only the detector window and never copy those deltas into the assistant's reply.
+		if (thinking && !streamed && delta) {
+			hiddenThinking += delta;
+			const dropped = Math.max(0, hiddenThinking.length - DRAFT_WINDOW_CHARS);
+			if (dropped) {
+				hiddenThinking = hiddenThinking.slice(dropped);
+				assessed.thinking = Math.max(0, assessed.thinking - dropped);
+			}
+			streamed = hiddenThinking;
+		}
 		const key = thinking ? "thinking" : "text";
 		// Replacement frames can shrink. Measure growth from what the frame now holds.
 		assessed[key] = Math.min(assessed[key], streamed.length);

@@ -244,6 +244,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 	let helperProtocolInPrefix: boolean | undefined;
 
 	const streamFn: NonNullable<EngineAgentOptions["streamFn"]> = (currentModel, transcript, streamOptions) => {
+		scope.repetitionReason = undefined;
 		if (scope.resultContractRepairsQueued > scope.resultContractRepairsStarted) {
 			scope.resultContractRepairsStarted += 1;
 			emit({ type: "pancode_repair_rounds_started", payload: { started: scope.resultContractRepairsStarted } });
@@ -592,6 +593,9 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 										? input.limits.time.responseMs / 1000
 										: workerSettings.safety.limits.workerResponseTimeoutMs / 1000,
 								round,
+								onRepetition: (reason) => {
+									scope.repetitionReason = reason;
+								},
 								onLimit: (outcomeCode, detail) => {
 									phase.seal(detail);
 									emit({ type: "pancode_run_outcome", payload: { outcomeCode, detail } });

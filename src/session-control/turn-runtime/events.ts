@@ -38,17 +38,17 @@ import { readDiffusionFrame } from "../../engine/apis/diffusion-frames.js";
 import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
 import { sanitizeLockedSynthesisMessage } from "../../engine/loop-guard-synthesis.js";
 import type { AgentEvent, AgentMessage, Usage } from "../../engine/types.js";
-import { createRepetitionCheck } from "../../lib/turn-control/repetition.js";
+import { createRepetitionCheck, streamedBlocks } from "../../lib/turn-control/repetition.js";
 import { closeAskUserInterviewOnAssistantTurn } from "../../tools/ask-user.js";
 import { completionOfToolResult, missingFinishReply } from "../../tools/finish.js";
 import {
 	type AssistantCallTiming,
 	estimatedUsageForInterruptedTurn,
+	extractText,
 	HOST_STATUS_NOTICE_KEY,
 	hasStructuredToolCall,
 	isEmptyAbortedAssistantMessage,
 	noteWrittenCalls,
-	streamedBlocks,
 	sumRunUsage,
 	terminalFailureFromAssistantMessage,
 	toolCallLabel,
@@ -261,7 +261,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 	const { clearStallTimer, armStallTimer, noteFirstOutput, firstOutputMs } = watchdog;
 
 	let repetitionCheck = createRepetitionCheck();
-	let text = streamedBlocks("text");
+	let text = streamedBlocks("text", extractText);
 	let thinkingText = streamedBlocks("thinking");
 	let streamedReply = "";
 	const callPreparation = createCallPreparation(scope);
@@ -542,7 +542,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 		}
 		if (enrichedEvent.type === "message_start") {
 			callPreparation.messageStarted();
-			text = streamedBlocks("text");
+			text = streamedBlocks("text", extractText);
 			thinkingText = streamedBlocks("thinking");
 			streamedReply = "";
 			repetitionCheck = createRepetitionCheck();

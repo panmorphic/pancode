@@ -75,7 +75,11 @@ import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.j
 import { fixtureEnvelope } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
-type Round = Array<{ name: string; arguments: string }> | { text: string } | { status: number; error: string };
+type Round =
+	| Array<{ name: string; arguments: string }>
+	| { text: string }
+	| { repeat: string; prefix?: string; thinking?: boolean }
+	| { status: number; error: string };
 
 /** A scripted OpenAI-compatible model: request n gets round n (the last repeats) and every request body is recorded. */
 async function startScriptedModel(rounds: Round[], onBody: (body: unknown) => void = () => {}) {
@@ -90,6 +94,20 @@ async function startScriptedModel(rounds: Round[], onBody: (body: unknown) => vo
 			res.end(JSON.stringify({ error: { message: round.error, type: "invalid_request_error" } }));
 			return;
 		}
+		res.setHeader("content-type", "text/event-stream");
+		if ("repeat" in round) {
+			const send = (delta: Record<string, string>) =>
+				res.write(`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
+			send({ role: "assistant", content: round.prefix ?? "" });
+			// No terminal event: only a client abort should close this response. Bound a broken test as well.
+			const timer = setInterval(() => send({ [round.thinking ? "reasoning_content" : "content"]: round.repeat }), 5);
+			const limit = setTimeout(() => res.destroy(), 5_000);
+			res.once("close", () => {
+				clearInterval(timer);
+				clearTimeout(limit);
+			});
+			return;
+		}
 		const calls = Array.isArray(round);
 		const delta = calls
 			? {
@@ -102,7 +120,6 @@ async function startScriptedModel(rounds: Round[], onBody: (body: unknown) => vo
 					})),
 				}
 			: { role: "assistant", content: round.text };
-		res.setHeader("content-type", "text/event-stream");
 		res.end(
 			`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta, finish_reason: calls ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`,
 		);
@@ -1669,6 +1686,50 @@ describe("worker result contract enforcement", () => {
 		const outcome = outcomes.at(-1) as { payload?: { outcomeCode?: string; detail?: string } } | undefined;
 		strictEqual(outcome?.payload?.outcomeCode, "worker_final_output_missing");
 		ok(outcome?.payload?.detail?.includes("only tool-call markup"), outcome?.payload?.detail);
+	});
+
+	const repeat = "No further action remains. The task is complete: all requested changes and checks are finished.\n";
+
+	test("a valid result before endless prose settles in the same worker repair round", { timeout: 15_000 }, async () => {
+		const { result, bodies, events } = await runReviewer(
+			[read, { text: MARKDOWN_REVIEW }, { prefix: `${REPORT}\n\n`, repeat }],
+			"json-schema",
+		);
+		strictEqual(result.exitCode, 0);
+		strictEqual(bodies.length, 3);
+		const last = result.messages.at(-1);
+		ok(last?.role === "assistant");
+		deepStrictEqual(last.content, [{ type: "text", text: REPORT }]);
+		const streamed = events.filter(
+			(event) => event.type === "message_update" && event.assistantMessageEvent.type === "text_delta",
+		);
+		ok(streamed.length > 1 && streamed.length * repeat.length <= 12_000, `${streamed.length} text deltas`);
+	});
+
+	test("repetition without a result uses the ordinary repair once, then explains the stop", {
+		timeout: 15_000,
+	}, async () => {
+		const { result, bodies, events } = await runReviewer([read, { repeat, thinking: true }, { repeat }], "none");
+		strictEqual(result.exitCode, 1);
+		strictEqual(bodies.length, 3);
+		match(JSON.stringify(bodies.at(-1)), /the model repeated itself/u);
+		const outcome = events.find((event) => event.type === "pancode_run_outcome");
+		ok(outcome?.type === "pancode_run_outcome");
+		strictEqual(outcome.payload.outcomeCode, "result_contract_exhausted");
+		match(outcome.payload.detail ?? "", /the model repeated itself/u);
+	});
+
+	test("a worker keeps the entire table and diff when similar lines differ", async () => {
+		const text = Array.from(
+			{ length: 140 },
+			(_, i) =>
+				`| request ${i} | worker ${i % 8} finished its checks in ${i * 17} ms |\n+export const result_${i} = inspect(${i});`,
+		).join("\n");
+		const { result } = await runReviewer([{ text }], "none", { toolCalls: 18, hardCap: 150, contract: false });
+		strictEqual(result.exitCode, 0);
+		const last = result.messages.at(-1);
+		ok(last?.role === "assistant");
+		strictEqual(last.content[0]?.type === "text" && last.content[0].text, text);
 	});
 });
 

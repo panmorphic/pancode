@@ -270,6 +270,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		reason: string,
 		opts?: { reopenWork?: boolean; keepOpen?: boolean; steer?: boolean },
 	): void => {
+		if (scope.repetitionReason) reason = `${scope.repetitionReason}: ${reason}`;
 		const workOpen = handoffFromOpenWork || (!phase.toolsLocked && !phase.resultForced);
 		handoffFromOpenWork = false;
 		if (

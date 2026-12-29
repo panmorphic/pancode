@@ -36,7 +36,7 @@ export interface RelayControl {
 	readonly settled: boolean;
 	/**
 	 * End the call now with this message (idle, tool-argument, worker-limit and malformed-tool stops). Stages outside
-	 * the calling one still see it as an error event; stages inside it and the source see nothing more, and the source
+	 * the calling one still see its terminal event; stages inside it and the source see nothing more, and the source
 	 * is aborted after the message is delivered.
 	 */
 	settle(message: AssistantMessage): void;
@@ -233,7 +233,10 @@ export function relayStream<O extends StreamOptions>(
 				}
 				if (finished) return;
 			}
-			deliver(settled, index - 1);
+			if (settled.stopReason === "stop") {
+				pass([{ type: "done", reason: "stop", message: settled }], index - 1);
+				end(settled);
+			} else deliver(settled, index - 1);
 			controller.abort(new Error(settled.errorMessage ?? "stream settled"));
 		},
 	});
