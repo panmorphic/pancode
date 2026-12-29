@@ -48,9 +48,9 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 			return Object.assign(prepared, await spawnAttemptWorker(rt, prepared)).spawned;
 		},
 		stream: (attempt) => createNativeAttemptStream(rt, attempt as SpawnedAttempt),
-		steer(attempt, state, text) {
+		steer(attempt, _state, text) {
 			// A rejected write still consumed a directive number in the native ledger.
-			const sequence = ++state.steerSequence;
+			const sequence = attempt.nextSteerSequence();
 			attempt.directives?.record(sequence, text);
 			if (!attempt.sendToWorker?.({ type: "steer", text, sequence })) {
 				attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");

@@ -29,6 +29,7 @@ import {
 	budgetExemptRoute,
 	conservativeRouteAdmissionEstimateUsd,
 	fleetBoardFields,
+	LOCAL_RUN_HOST,
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -319,7 +320,6 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 	const req = admission.req;
 	attempt.req = req;
 	attempt.host = admission.host;
-	attempt.routeResolution = admission.routeResolution;
 	await rt.capacity.rebindReservationSlot(
 		req,
 		admission.host.id,
@@ -639,7 +639,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	if (placement?.reroutes !== undefined && placement.reroutes.length > 0) {
 		req = { ...req, reroutes: [...placement.reroutes] };
 	}
-	const placed = placement?.host ?? { id: "local", kind: "local" };
+	const placed = placement?.host ?? LOCAL_RUN_HOST;
 	const carriedSummaryMatches =
 		req.routeResolution !== undefined &&
 		req.routeResolution.target.connection === lifecycle.connection.connection.id &&
@@ -746,11 +746,9 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		},
 	};
 
-	attempt.req = req;
 	attempt.remoteReturn = remoteReturn;
 	return {
 		admission: driverAdmission,
-		steerSequence: 0,
 		lifecycle,
 		placement,
 		sharedStoreGrant,

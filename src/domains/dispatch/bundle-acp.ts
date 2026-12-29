@@ -71,7 +71,6 @@ interface AcpDriverState {
 	continuation: ReturnType<typeof resolveAcpContinuation> | null;
 	askPeerQuestion: (question: AcpPeerQuestion, signal: AbortSignal) => Promise<string | null>;
 	peerQuestions: { open: number };
-	steerSequence: number;
 	acp?: AcpDelegationRunHandle;
 }
 
@@ -223,7 +222,7 @@ async function admitAcp(
 			budgetExempt: true,
 			stallTimeoutMs: lifecycle.agentConfig.stallTimeoutMs ?? DEFAULT_ACP_STALL_TIMEOUT_MS,
 		},
-		state: { lifecycle, continuation, askPeerQuestion, peerQuestions, steerSequence: 0 },
+		state: { lifecycle, continuation, askPeerQuestion, peerQuestions },
 	};
 }
 
@@ -560,7 +559,7 @@ export function createAcpDelegation(rt: DispatchRuntime): AttemptDriver<AcpDrive
 		admit: (attempt) => admitAcp(rt, attempt),
 		spawn: (attempt, state) => spawnAcp(rt, attempt, state),
 		stream: (attempt, state) => streamAcp(rt, attempt, state),
-		steer: (_attempt, state, text) => (state.acp?.steer?.(text) ? ++state.steerSequence : null),
+		steer: (attempt, state, text) => (state.acp?.steer?.(text) ? attempt.nextSteerSequence() : null),
 		settle: (attempt, state, exited) => settleAcp(rt, attempt, state, exited),
 	};
 }

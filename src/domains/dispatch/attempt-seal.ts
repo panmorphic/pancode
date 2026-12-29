@@ -402,7 +402,7 @@ export async function sealAttemptReceipt(
 		const receipt = await settleRunResult(
 			runRegistryRef,
 			envelope.id,
-			sealRouteResolution(receiptDraft, attempt.routeResolution),
+			sealRouteResolution(receiptDraft, admission.routeResolution),
 			ledgerPatch,
 			attempt.runJournal,
 			settlement.journalMeta(terminal),

@@ -22,7 +22,6 @@ import { workerHasNetworkPosture } from "./admission-scope.js";
 import { type AttemptLedgerSeat, followSeat } from "./attempt-ledger.js";
 import type { DriverSpawned, PreparedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { LOCAL_RUN_HOST } from "./bundle-support.js";
 import { connectionToolCapability } from "./connection-resolution.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -214,9 +213,8 @@ function openNativeRunSeat(
 export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedAttempt) {
 	const { context } = rt;
 	const { monotonicNow, now, spawnWorker } = rt.core;
-	let checkoutBaseline = attempt.checkoutBaseline;
 	let worker: SpawnedWorker;
-	let heldFollower = attempt.heldFollower;
+	let heldFollower = false;
 	let prefixLeader: DispatchPrefixGroup | undefined;
 	const {
 		abortSubmit,
@@ -245,10 +243,9 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	let gitHelpers: boolean;
 
 	try {
-		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
+		attempt.checkoutBaseline = checkoutBaselineTaken === null ? null : await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
-		attempt.host = placement?.host ?? LOCAL_RUN_HOST;
-		const sshDeliveryContext = buildSshDeliveryContext(rt, attempt, checkoutBaseline);
+		const sshDeliveryContext = buildSshDeliveryContext(rt, attempt, attempt.checkoutBaseline);
 		const spawnOptions = {
 			cwd: lifecycle.cwd,
 			now,
@@ -636,9 +633,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		...(holdPermission ? { holdPermission } : {}),
 		outputCaptureOptions,
 	};
-	attempt.checkoutBaseline = checkoutBaseline;
 	attempt.worker = worker;
-	attempt.heldFollower = heldFollower;
 	attempt.prefixLeader = prefixLeader;
 	return {
 		spawned,

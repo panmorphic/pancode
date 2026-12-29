@@ -82,7 +82,6 @@ export interface NativeAttemptState {
 	checkoutRoot: CheckoutRootLookup;
 	/** FIFO admission ticket reserved synchronously when `dispatchRequest` started (265c). */
 	admissionTicket: AdmissionOrderTicket | undefined;
-	routeResolution: RouteResolutionSummary;
 	remoteReturn: FleetChangeReturn | undefined;
 	remoteImport: FleetChangeImport | undefined;
 	specAutonomySettings: EffectiveSettings | undefined;
@@ -101,7 +100,6 @@ export interface NativeAttemptState {
 	worker: SpawnedWorker;
 	/** The worker process launched ahead of its spec, for a local run; taken at the spawn or killed. */
 	prelaunched?: PrelaunchedWorker;
-	heldFollower: boolean;
 	onFollowerStarted: ((started: SpawnedWorker) => void) | null;
 	followerWorker: SpawnedWorker | null;
 	subscribeHeldBoard: (() => void) | null;
