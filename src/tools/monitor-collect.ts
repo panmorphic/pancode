@@ -14,11 +14,10 @@ import {
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	type CollectiveView,
-	foldLedger,
 	type GraphProposalView,
 	heldLedger,
 	pendingGraphProposals,
-	readLedgerSource,
+	readCollective,
 } from "../domains/agentives/index.js";
 import {
 	agentLedgerFlows,
@@ -198,15 +197,19 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 	return lines;
 }
 
-function resolveCollectRow(deps: MonitorToolDeps, originalRunId: string, agentId: string): CollectRow {
-	const original = deps.dispatch.getRun(originalRunId);
-	const assignment = deps.dispatch.assignments?.getStored(originalRunId) ?? null;
-	const runId = assignment?.terminalRunId ?? originalRunId;
-	const run = deps.dispatch.getRun(runId) ?? original;
+/** A pruned terminal attempt is missing, never the first attempt's answer under the terminal id. */
+export function resolveMonitorRun(dispatch: DispatchContract, id: string, firstRunId = id) {
+	const assignment = dispatch.assignments?.getStored(id) ?? null;
+	const runId = assignment?.terminalRunId ?? firstRunId;
+	return { assignment, runId, run: dispatch.getRun(runId) };
+}
+
+function resolveCollectRow(deps: MonitorToolDeps, id: string, agentId: string, firstRunId = id): CollectRow {
+	const { assignment, runId, run } = resolveMonitorRun(deps.dispatch, id, firstRunId);
 	return {
 		runId,
 		assignmentId: assignment?.assignmentId ?? null,
-		attemptRunIds: assignment?.attempts ?? [originalRunId],
+		attemptRunIds: assignment?.attempts ?? [firstRunId],
 		assignmentStatus: assignment?.status ?? null,
 		agentId: run?.agentId ?? agentId,
 		run,
@@ -227,9 +230,7 @@ export function readCollectiveView(ref: LedgerBoardRef | null): CollectiveView |
 	const live = heldLedger(ref.ledger)?.collective(ref.collective);
 	if (live !== undefined) return live;
 	try {
-		const source = readLedgerSource(ref.ledger);
-		if (source.entries.length === 0) return null;
-		return foldLedger(source.entries).collectives.find((candidate) => candidate.id === ref.collective) ?? null;
+		return readCollective(ref.ledger, ref.collective) ?? null;
 	} catch {
 		return null;
 	}
@@ -553,13 +554,17 @@ export async function collectRuns(
 			);
 		ledgerBoard = record.board ?? null;
 		collectiveRef = collectiveRefForBatch(record.id, ledgerBoard);
-		rows = record.runs.map((e) => resolveCollectRow(deps, e.assignmentId, e.agentId));
+		rows = record.runs.map((e) => resolveCollectRow(deps, e.assignmentId, e.agentId, e.runId));
 		const by =
 			record.collectedBy && record.collectedBy !== ownership.owner.sessionId ? ` by session ${record.collectedBy}` : "";
 		scope = `batch ${batchId}${record.collectedAt !== null ? ` (already collected${by})` : ""}`;
 	} else {
 		rows = runIds.map((id) => resolveCollectRow(deps, id, "unknown"));
-		const foreign = rows.find((row) => row.run !== null && !ownership.readsRun(row.run));
+		const foreign = rows.find((row, index) => {
+			const requested = runIds[index];
+			const source = row.run ?? (requested && requested !== row.runId ? deps.dispatch.getRun(requested) : null);
+			return source !== null && !ownership.readsRun(source);
+		});
 		if (foreign)
 			return monitorErr(
 				`run '${foreign.assignmentId ?? foreign.runId}' belongs to another session; collect only runs this session dispatched`,

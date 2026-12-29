@@ -62,6 +62,7 @@ import {
 	monitorErr as err,
 	pendingProposalLines,
 	readCollectiveView,
+	resolveMonitorRun,
 	runShellMonitor,
 	waitUntil,
 	waitYieldResult,
@@ -152,12 +153,10 @@ function listRuns(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined)
 }
 
 function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwnership): ToolResult {
-	const requested = deps.dispatch.getRun(runId);
-	const assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
-	const rootRunId = assignment?.assignmentId ?? requested?.lineage?.rootRunId ?? runId;
-	const run = deps.dispatch.getRun(assignment?.terminalRunId ?? runId) ?? requested;
+	const { assignment, run } = resolveMonitorRun(deps.dispatch, runId);
 	if (!run && !assignment) return err(`unknown run or assignment '${runId}'`);
 	if (!run) return err(`assignment '${runId}' has no available attempt`);
+	const rootRunId = assignment?.assignmentId ?? run.lineage?.rootRunId ?? runId;
 	const unseen = unseenRunError(ownership, runId, run);
 	if (unseen) return unseen;
 	const live =
@@ -312,11 +311,8 @@ function settledToolLines(facts: FinishedRun["facts"]): string[] {
 }
 
 function runTools(deps: MonitorToolDeps, runId: string, ownership: DispatchOwnership): ToolResult {
-	const requested = deps.dispatch.getRun(runId);
-	const assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
-	const resolvedRunId = assignment?.terminalRunId ?? runId;
-	const run = deps.dispatch.getRun(resolvedRunId) ?? requested ?? null;
-	if (!run && !assignment) return err(`unknown run '${runId}'`);
+	const { runId: resolvedRunId, run } = resolveMonitorRun(deps.dispatch, runId);
+	if (!run) return err(`unknown run '${resolvedRunId}'`);
 	const unseen = unseenRunError(ownership, runId, run);
 	if (unseen) return unseen;
 	const tail = deps.runEvents?.eventTail(resolvedRunId) ?? null;
@@ -328,7 +324,7 @@ function runTools(deps: MonitorToolDeps, runId: string, ownership: DispatchOwner
 	const shown = callLines.length > TOOLS_MAX_CALL_LINES ? callLines.slice(-TOOLS_MAX_CALL_LINES) : callLines;
 	const omitted = callLines.length - shown.length;
 	const lines = [
-		`tool calls for run ${resolvedRunId}${run ? ` (${run.agentId})` : ""}:`,
+		`tool calls for run ${resolvedRunId} (${run.agentId}):`,
 		...(shown.length
 			? [
 					`executed calls from this process's event buffer (newest last, ${shown.length} of ${callLines.length}${omitted ? `, ${omitted} older omitted` : ""}):`,
@@ -495,8 +491,7 @@ async function runWait(
 	let awaiting: ReturnType<typeof requestsAwaitingMain> = [];
 	const stop = await waitUntil({
 		done: () => {
-			assignment = deps.dispatch.assignments?.getStored(rootRunId) ?? null;
-			run = deps.dispatch.getRun(assignment?.terminalRunId ?? runId) ?? run;
+			({ assignment, run } = resolveMonitorRun(deps.dispatch, rootRunId, runId));
 			if (!run || !(assignment?.status === "running" || (assignment === null && !runRecordEnded(run)))) return true;
 			awaiting = requestsAwaitingMain(deps.dispatch, [runId, rootRunId, run.id]);
 			return awaiting.length > 0;
@@ -900,10 +895,13 @@ function resolveTarget(raw: string, deps: MonitorToolDeps): MonitorTarget {
 	if (kind === "peer")
 		return raw.startsWith("task:") ? { kind: "peer-task", taskId: raw.slice(5).trim() } : { kind, address: raw };
 	if (isFleetRootId(raw)) return { kind: "fleet", rootId: raw };
+	if (raw.includes("/") || raw.startsWith("batch-")) return { kind: "plan", batchId: raw };
+	// A detached lookup for a worker id would scan every agent ledger on the machine.
+	if (deps.dispatch.getRun(raw)) return { kind: "run", runId: raw };
 	if (deps.dispatch.detached?.get(raw)) return { kind: "plan", batchId: raw };
 	const live = deps.dispatch.collectives?.get(raw);
 	if (live) return { kind: "plan", batchId: `${live.ledgerId}/${live.collectiveId}` };
-	if (raw.includes("/") || /^c[1-9]\d*$/u.test(raw) || raw.startsWith("batch-")) return { kind: "plan", batchId: raw };
+	if (/^c[1-9]\d*$/u.test(raw)) return { kind: "plan", batchId: raw };
 	return { kind: "run", runId: raw };
 }
 
@@ -956,7 +954,7 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 			)
 				return err("only collect takes an array of non-empty run ids");
 			const single =
-				typeof args.target === "string" ? args.target.trim() : rawTargets?.length === 1 ? (rawTargets[0] ?? "") : "";
+				typeof args.target === "string" ? args.target.trim() : rawTargets?.length === 1 ? rawTargets[0].trim() : "";
 			const action = typeof args.action === "string" ? args.action : single || rawTargets?.length ? "status" : "list";
 			if (!Object.hasOwn(MONITOR_ACTION_POLICY, action))
 				return err(`action must be one of ${Object.keys(MONITOR_ACTION_POLICY).join(", ")}; got '${action}'`);
@@ -964,7 +962,7 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 			const ownership = ownershipFor(deps, options);
 			const waitTimeout = (fallback: number) => effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs);
 			if (rawTargets && rawTargets.length > 1) {
-				const ids = rawTargets.map((id: string) => id.trim());
+				const ids = [...new Set(rawTargets.map((id: string) => id.trim()))];
 				if (ids.some((id) => resolveTarget(id, deps).kind !== "run")) return err("collect arrays take worker run ids only");
 				const { timeoutMs, waitSliceMs } = waitTimeout(COLLECT_DEFAULT_TIMEOUT_MS);
 				return runCollect(deps, "", ids, timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);

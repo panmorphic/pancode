@@ -11,6 +11,7 @@ import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
+import { createMonitorTool } from "../../src/tools/monitor.js";
 import { fleetEndAnswer } from "../../src/tools/monitor-fleet.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
@@ -124,6 +125,36 @@ describe("monitor and steer tools", () => {
 			scratch = await isolatePancodeEnv("pancode-monitor-tool-");
 		});
 		afterEach(() => scratch.restore());
+
+		it("does not present a prior attempt's sealed answer or calls as a pruned terminal retry", async () => {
+			const f = await fixture(scratch);
+			try {
+				const { runId, finalPromise } = await f.contract.dispatch(f.request);
+				f.workers[0]?.finish();
+				strictEqual((await finalPromise).outcome, "succeeded");
+				const monitor = createMonitorTool({
+					dispatch: {
+						...f.contract,
+						assignments: {
+							get: () => null,
+							getStored: () => ({
+								assignmentId: runId,
+								attempts: [runId, "pruned"],
+								terminalRunId: "pruned",
+								status: "failed",
+							}),
+						},
+					},
+				});
+				const collect = okResult(await monitor.run({ action: "collect", target: [runId] }, {}));
+				match(collect.output, /pruned agent=unknown state=missing/);
+				doesNotMatch(collect.output, /provenance-report|confirmedFacts/);
+				match(errorMessage(await monitor.run({ action: "tools", target: runId }, {})), /unknown run 'pruned'/);
+				match(errorMessage(await monitor.run({ target: runId }, {})), /no available attempt/);
+			} finally {
+				await f.stop();
+			}
+		});
 
 		it("answers a fleet root from its durable record and collects its sealed fleet_end facts", async () => {
 			const f = await fixture(scratch);
