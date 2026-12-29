@@ -43,7 +43,7 @@
 
 ### Checks and evidence
 
-- In a green `a && b && npm test` every check counts by its own name, and so do the checks after a harmless setup step. `npm test; echo EXIT=$?` is read by the exit code of the test.
+- In a green `a && b && npm test` every check counts by its own name, and so do the checks after a harmless setup step. `npm test; echo EXIT=$?` is read by the exit code of the test. A green one also answers an earlier red run of the same test.
 - `--help`, `--version` and commands that only list tests prove nothing.
 - A green run of one test file no longer hides that the whole suite was red.
 - A reviewer that opens a playbook may report a test that is red before the work starts, when PanCode saw that red itself.
@@ -101,7 +101,8 @@
 
 ### The window
 
-- The PanCode window is unchanged at 0.5.32-23. Macs keep 0.5.32-21.
+- With the dark theme, the window has a gunmetal frame around the black chat: title bar, sidebar, tab strip and menus. The light window looks as before.
+- The window is now 0.5.32-24. Macs keep 0.5.32-21.
 
 ## 0.9.18 - 2026-12-27
 

@@ -318,6 +318,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const statusAttributable = echoed !== null || reading.shell?.statusAttributable !== false;
 		const verdictReached = outcome === "passed" || outcome === "failed";
 		let check = checkFactOf(reading, verdictReached && settlement.settled && statusAttributable);
+		if (check && echoed !== null && reading.shell) check = { ...check, ...reading.shell.echoedCheck() };
 		if (
 			check?.settled &&
 			outcome === "passed" &&
