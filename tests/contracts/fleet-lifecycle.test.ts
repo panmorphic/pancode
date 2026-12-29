@@ -7,11 +7,18 @@ import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { telemetryJournalPath, telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { openPeerCollective, readCollective } from "../../src/domains/agentives/index.js";
+import {
+	assignSeat,
+	closeCollective,
+	hostLedger,
+	openPeerCollective,
+	readCollective,
+} from "../../src/domains/agentives/index.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
-import { newRunId } from "../../src/domains/dispatch/state.js";
+import { recoverAgentLedgers } from "../../src/domains/dispatch/ledger-recovery.js";
+import { newRunId, openRunRegistry } from "../../src/domains/dispatch/state.js";
 import {
 	isolateDispatchState,
 	makeDispatchBundle,
@@ -20,6 +27,14 @@ import {
 } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
+
+function orphanRoot(rootId: string, pid = 2_147_483_647): void {
+	const record = writeFleetRootRecord({ rootId, playbook: "test", cwd: process.cwd() });
+	writeFileSync(
+		join(pancodeStateDir(), "fleet-runs", "owners", `${rootId}.json`),
+		JSON.stringify({ ...record, pid, owner: { ...record.owner, pid } }),
+	);
+}
 
 describe("fleet lifecycle boundary", () => {
 	it("reserves each preflighted route once and starts dependents before unrelated playbook peers settle", async (t) => {
@@ -133,6 +148,49 @@ describe("fleet lifecycle boundary", () => {
 		}
 	});
 
+	it("leaves a reclaimed sessionless collective and its pending seat untouched after orphan discovery", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const rootId = "fleet-reclaimed";
+		const board = await openPeerCollective({
+			ledger: rootId,
+			root: rootId,
+			origin: "fleet",
+			tasks: [{ title: "work", brief: "work" }],
+		});
+		try {
+			const ledger = await hostLedger(rootId);
+			assignSeat(ledger, { id: rootId, collective: board.collective, task: board.tasks[0] ?? "t1" });
+			const before = ledger.source.entries.length;
+			const views = ledger.collectiveViews.bind(ledger);
+			for (const when of ["yield", "writer"]) {
+				orphanRoot(rootId);
+				if (when === "writer") {
+					// The replacement can itself die while the writer opens. Its identity must still differ.
+					t.mock.method(
+						ledger,
+						"collectiveViews",
+						() => {
+							orphanRoot(rootId, 2_147_483_646);
+							return views();
+						},
+						{ times: 1 },
+					);
+				}
+				const recovery = recoverAgentLedgers(openRunRegistry(), pancodeStateDir(), {
+					reservedRunIds: new Set(),
+					repaired: new Set(),
+				});
+				// The scan is synchronous up to the yield before opening the ledger.
+				if (when === "yield") writeFleetRootRecord({ rootId, playbook: "test", cwd: process.cwd() });
+				strictEqual(await recovery, 0);
+				strictEqual(ledger.source.entries.length, before);
+				strictEqual(readFleetResult(rootId), null);
+			}
+		} finally {
+			await closeCollective(board.ledger, board.collective);
+		}
+	});
+
 	it("keeps an orphan recoverable when its journal cannot seal without stranding other roots", async () => {
 		await isolateDispatchState();
 		const bundle = makeDispatchBundle(dispatchStubContext());
@@ -140,14 +198,7 @@ describe("fleet lifecycle boundary", () => {
 			const stateDir = pancodeStateDir();
 			const broken = "fleet-broken";
 			const ready = "fleet-ready";
-			for (const rootId of [broken, ready]) {
-				const record = writeFleetRootRecord({ rootId, playbook: "test", cwd: process.cwd() });
-				const pid = 2_147_483_647;
-				writeFileSync(
-					join(stateDir, "fleet-runs", "owners", `${rootId}.json`),
-					JSON.stringify({ ...record, pid, owner: { ...record.owner, pid } }),
-				);
-			}
+			for (const rootId of [broken, ready]) orphanRoot(rootId);
 			const directory = telemetryRunDirectory(stateDir, broken);
 			mkdirSync(directory, { recursive: true });
 			writeFileSync(telemetryJournalPath(directory), "torn journal");
