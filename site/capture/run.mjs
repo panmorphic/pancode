@@ -55,7 +55,7 @@ import { parseArgs } from "node:util";
 import { altCheck, printAltCheck } from "./alt-check.mjs";
 import { compactEvents } from "./compact.mjs";
 import { LOCAL_MODELS, startLocalAiProxy } from "./local-proxy.mjs";
-import { PantermSession, resolvePantermBinary, resolveX11LibDir } from "./panterm.mjs";
+import { APPROVE, approveKey, PantermSession, resolvePantermBinary, resolveX11LibDir } from "./panterm.mjs";
 import { plain, privacyHits, scanChunks } from "./privacy.mjs";
 import { quoteCheck } from "./quote-check.mjs";
 import { renderStills } from "./stills.mjs";
@@ -717,20 +717,20 @@ class Session {
 		if (step.until !== undefined) {
 			const deadline = Date.now() + (step.timeout ?? 300) * 1000;
 			const done = new RegExp(step.until, "m");
-			const ask = step.approve && new RegExp(step.approve, "m");
+			const ask = step.approve === true ? APPROVE : step.approve ? new RegExp(step.approve, "m") : null;
 			for (;;) {
 				const screen = this.screen() ?? "";
 				if (done.test(screen)) break;
 				if (Date.now() > deadline || !this.alive())
 					throw new Error(`${this.id}: timed out waiting for /${step.until}/; screen:\n${screen || "(ended)"}`);
-				if (ask?.test(screen)) {
+				const asked = ask?.exec(screen)?.[0];
+				if (asked) {
 					await sleep((step.read ?? 1.5) * 1000);
 					if (step.approveShot && !this.markers.some((marker) => marker.shot === step.approveShot))
 						await this.step({ shot: step.approveShot, rows: step.approveRows });
-					const key = !step.answer && /\[y\]\s+allow/.test(screen) ? "y" : (step.answer ?? "Enter");
-					this.tmux("send-keys", "-t", "cap", key);
+					this.tmux("send-keys", "-t", "cap", approveKey(screen, step.answer));
 					const left = Date.now() + 10000;
-					while (ask.test(this.screen() ?? "") && Date.now() < left) await sleep(150);
+					while (ask.exec(this.screen() ?? "")?.[0] === asked && Date.now() < left) await sleep(150);
 				}
 				await sleep(150);
 			}

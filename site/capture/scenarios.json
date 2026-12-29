@@ -133,7 +133,7 @@
 				},
 				{
 					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 90
 				},
 				{
@@ -389,7 +389,7 @@
 				},
 				{
 					"until": "checked test\\s+(?:·\\s+)?exit 0|✓ Done\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 240
 				},
 				{
@@ -400,7 +400,7 @@
 				},
 				{
 					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 240
 				},
 				{
@@ -455,7 +455,7 @@
 				},
 				{
 					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 240
 				},
 				{
@@ -540,7 +540,7 @@
 				},
 				{
 					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 240
 				},
 				{
@@ -1355,7 +1355,7 @@
 				},
 				{
 					"until": "delegating to coder|worker.*running|started.*coder",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 120
 				},
 				{
@@ -2162,7 +2162,7 @@
 				},
 				{
 					"until": "secret_path_bash|✓ (?:Done\\s·\\s)?\\d",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 240,
 					"pause": 1.5
 				},
@@ -2171,7 +2171,7 @@
 				},
 				{
 					"until": "(?:✓ (?:Done\\s·\\s)?\\d|! Partly done\\s·)",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"read": 3,
 					"timeout": 240,
 					"pause": 2
@@ -2273,7 +2273,7 @@
 				},
 				{
 					"until": "(?:✓ (?:Done\\s·\\s)?\\d|! Partly done\\s·)",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"approve": true,
 					"timeout": 240,
 					"pause": 2
 				},
