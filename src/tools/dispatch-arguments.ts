@@ -18,17 +18,24 @@ import type { AgentAutomationAuthority, AgentSpec } from "../domains/agents/spec
 import { parseWorkerContextPolicy } from "../domains/context/worker/contract.js";
 import { classifyAgentTask } from "../domains/dispatch/agent-candidates.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { type AgentRoleFactsResolver, withRunRole } from "../domains/dispatch/execution-role.js";
-import { COUNCIL_ADVISER_PROMPT, COUNCIL_VOTER_PROMPT } from "../domains/dispatch/gate-role-prompts.js";
+import { type AgentRoleFactsResolver, councilJudgeAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
+import {
+	COUNCIL_ADVISER_PROMPT,
+	COUNCIL_JUDGE_PROMPT,
+	COUNCIL_VOTER_PROMPT,
+	councilBallotContract,
+	renderCouncilVoteMemberTask,
+} from "../domains/dispatch/gate-role-prompts.js";
 import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import {
 	type DispatchIntent,
+	declaredScopeIntent,
 	narrowDispatchIntentToReadOnly,
 	withDispatchIntentWriteRoots,
 } from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
-import { DispatchPathWalk } from "../domains/dispatch/path-scope.js";
+import { DispatchPathWalk, resolveDispatchPathScope } from "../domains/dispatch/path-scope.js";
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
@@ -93,14 +100,61 @@ export function gateDeciderScope(
 	};
 }
 
-/** A council's judge stays with the coordinator unless the judge itself names a host. */
-export function councilJudgeScope(
+function councilScopeIntent(base: DispatchRequest): DispatchIntent {
+	if (base.intent) return narrowDispatchIntentToReadOnly(base.intent);
+	const declared = declaredScopeIntent({ relevantPaths: resolveDispatchPathScope(base).workingContextPaths });
+	if (declared.ok) return declared.intent;
+	const empty = declaredScopeIntent({});
+	if (!empty.ok) throw new Error(`dispatch: council scope: ${empty.message}`);
+	return empty.intent;
+}
+
+/** Admission and launch must agree on the member recipe, placement and scope, including the judge's local default. */
+export function councilSeatRequests(
 	base: DispatchRequest,
-	judge: DispatchCouncilSettings["judge"],
-	scope?: DispatchIntent,
+	{ judge, synthesis, rounds }: DispatchCouncilSettings,
+	group: string,
+	specs: readonly AgentSpec[],
 ) {
-	const seat = judge?.host || judge?.hosts?.length ? judge : { ...judge, host: "local" };
-	return { ...gateDeciderScope(base, seat, scope), toolProfile: "council-read-only" as const };
+	const { resolvedVerification: _checks, ...seatBase } = base;
+	const byId = new Map(specs.map((spec) => [spec.id, spec]));
+	let scope: DispatchIntent | undefined;
+	const intent = () => (scope ??= councilScopeIntent(base));
+	return {
+		member(m: DispatchCouncilSettings["members"][number], round: number): DispatchRequest {
+			const agentId = m.agent ?? base.agentId;
+			return {
+				...withGateSeatRoute(seatBase, m),
+				...councilMemberPersona(byId.get(agentId), synthesis, base.systemPrompt),
+				agentId,
+				readOnly: true,
+				toolProfile: "council-read-only",
+				executionRole: "seat",
+				...(round > 1 || base.intent ? { intent: intent() } : {}),
+				...(synthesis === "vote"
+					? {
+							task: renderCouncilVoteMemberTask(base.task),
+							resultContractOverride: councilBallotContract(base.task),
+						}
+					: {}),
+				gate: { role: "member", group, cycle: round },
+				council: { group, label: m.label, ...(m.color ? { color: m.color } : {}), round },
+			};
+		},
+		judge(task: string, subjects?: Array<{ runId: string; digest: null }>): DispatchRequest {
+			const seat = judge?.host || judge?.hosts?.length ? judge : { ...judge, host: "local" };
+			return {
+				...gateDeciderScope(base, seat, intent()),
+				agentId: councilJudgeAgentId(judge?.agent, base.agentId),
+				toolProfile: "council-read-only",
+				executionRole: "judge",
+				task,
+				systemPrompt: COUNCIL_JUDGE_PROMPT,
+				gate: { role: "synthesis", group, cycle: rounds, ...(subjects ? { subjects } : {}) },
+				council: { group, label: "synthesis", round: rounds },
+			};
+		},
+	};
 }
 
 /**
@@ -111,7 +165,7 @@ export function councilJudgeScope(
  * any other recipe keeps its body, and a caller's persona goes on to admission,
  * which refuses it where it cannot be used.
  */
-export function councilMemberPersona(
+function councilMemberPersona(
 	spec: Pick<AgentSpec, "id" | "resultContract"> | undefined,
 	synthesis: DispatchCouncilSettings["synthesis"],
 	callerPersona: string | undefined,

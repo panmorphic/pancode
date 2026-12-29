@@ -10,13 +10,12 @@ import * as rc from "../domains/agents/result-contract-council.js";
 import type { BuiltBriefing } from "../domains/context/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import * as cs from "../domains/dispatch/council-synthesis.js";
-import { councilJudgeAgentId } from "../domains/dispatch/execution-role.js";
 import { lostHostReason } from "../domains/dispatch/fleet-host-failure.js";
 import * as prompts from "../domains/dispatch/gate-role-prompts.js";
 import type { CouncilPlanResumeState } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { councilSeatDownReason } from "./dispatch-admission/settings.js";
-import { councilJudgeScope, councilMemberPersona, withGateSeatRoute } from "./dispatch-arguments.js";
+import { councilSeatRequests } from "./dispatch-arguments.js";
 import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
 import type * as detach from "./dispatch-detach.js";
 import * as gatePlan from "./dispatch-gate-plan.js";
@@ -317,10 +316,7 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 		: undefined;
 	const group = prior?.group ?? newGateGroupId(councilWord(base.task));
 	const ownerId = input.reservationOwnerId ?? base.reservation?.ownerId ?? "";
-	let scope: ReturnType<typeof cs.councilScopeIntent> | undefined;
-	const intent = () => (scope ??= cs.councilScopeIntent(base));
-	const { resolvedVerification: _v, ...seatBase } = base;
-	const specs = new Map(deps.getAgentSpecs().map((s) => [s.id, s]));
+	const seats = councilSeatRequests(base, council, group, deps.getAgentSpecs());
 	const requests: DispatchRequest[] = [];
 	const stepDependencies = new Map<string, ReadonlyArray<string>>();
 	const pinOpts = { pinTask: false, pinBriefing: false } as const;
@@ -331,38 +327,13 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 		const pinned = resolvedTasks?.find((t) => t.role === "member" && t.position === position);
 		if (!pinned && resolvedTasks)
 			throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
-		const agentId = m.agent ?? base.agentId;
-		const req: DispatchRequest = {
-			...withGateSeatRoute(seatBase, m),
-			...RO,
-			...councilMemberPersona(specs.get(agentId), council.synthesis, base.systemPrompt),
-			agentId,
-			...(round > 1 || base.intent ? { intent: intent() } : {}),
-			executionRole: "seat",
-			reservation: { ownerId, memberId: id },
-			gate: { role: "member", group, cycle: round },
-			council: { group, label, ...(m.color ? { color: m.color } : {}), round },
-		};
-		if (council.synthesis === "vote") {
-			req.task = pinned?.task ?? prompts.renderCouncilVoteMemberTask(base.task);
-			req.resultContractOverride = prompts.councilBallotContract(base.task);
-		}
-		requests.push(withResolvedPlanTaskPin(req, pinned, pinOpts));
+		const req = { ...seats.member(m, round), reservation: { ownerId, memberId: id } };
+		requests.push(withResolvedPlanTaskPin(req, pinned, { pinBriefing: false }));
 	}
 	stepDependencies.set("synthesis-1", roundIds(council.rounds));
 	const reservation = { ownerId, memberId: "synthesis-1" };
 	if (council.synthesis === "judge") {
-		const j = council.judge;
-		const req: DispatchRequest = {
-			...councilJudgeScope(base, j, intent()),
-			agentId: councilJudgeAgentId(j?.agent, base.agentId),
-			executionRole: "judge",
-			task: `Synthesize the council answers for this task:\n\n${base.task}`,
-			systemPrompt: prompts.COUNCIL_JUDGE_PROMPT,
-			reservation,
-			gate: { role: "synthesis", group, cycle: council.rounds },
-			council: { group, label: "synthesis", round: council.rounds },
-		};
+		const req = { ...seats.judge(`Synthesize the council answers for this task:\n\n${base.task}`), reservation };
 		const pin = resolvedTasks?.find((t) => t.role === "synthesis");
 		if (resolvedTasks && !pin) throw new Error("dispatch: resolved council plan has no judge task");
 		requests.push(withResolvedPlanTaskPin(req, pin, pinOpts));

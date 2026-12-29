@@ -16,10 +16,7 @@ import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
 import { COUNCIL_SEAT_NOT_RUN_WORDS, type CouncilReport, isCouncilSeatNotRun } from "../agents/index.js";
 import { type BriefingNotice, type BriefingPart, type BuiltBriefing, buildBriefing } from "../context/index.js";
 import { telemetryRunDirectory } from "../telemetry/index.js";
-import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { type DispatchIntent, declaredScopeIntent, narrowDispatchIntentToReadOnly } from "./intent.js";
-import { resolveDispatchPathScope } from "./path-scope.js";
 import type { collectReproducibilityMetadata } from "./reproducibility.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import { createRunResultQuality } from "./run-findings.js";
@@ -213,15 +210,6 @@ const COUNCIL_FRAMING =
 	"[council] You are advising a council read-only: read and search the code, then answer the question. Do not edit files, run builds or commit; no write tool is available in this seat.";
 const COUNCIL_PROSE = "Your recipe's own result shape does not apply to this run: reply in plain prose, never JSON.";
 const clipNotice: BriefingNotice = (o, t) => `\n[pancode: ${o} of ${t} bytes omitted from this excerpt]\n`;
-
-export function councilScopeIntent(base: DispatchRequest): DispatchIntent {
-	if (base.intent) return narrowDispatchIntentToReadOnly(base.intent);
-	const declared = declaredScopeIntent({ relevantPaths: resolveDispatchPathScope(base).workingContextPaths });
-	if (declared.ok) return declared.intent;
-	const empty = declaredScopeIntent({});
-	if (!empty.ok) throw new Error(`dispatch: council scope: ${empty.message}`);
-	return empty.intent;
-}
 
 export function councilAnswerFields(raw: string) {
 	const parsed = raw.includes("{") ? parseJsonObjectPayload(raw) : undefined;

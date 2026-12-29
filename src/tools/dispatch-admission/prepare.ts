@@ -8,21 +8,16 @@ import { selectWorkerContext } from "../../domains/context/worker/select.js";
 import type { DispatchPreviewWave, DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
-	councilJudgeAgentId,
 	gateDeciderAgentId,
 	reviewerGateSeat,
 	withRunRole,
 } from "../../domains/dispatch/execution-role.js";
 import {
-	COUNCIL_JUDGE_PROMPT,
 	COUNCIL_MIN_MEMBERS,
-	councilBallotContract,
 	councilTooFewLiveSeats,
 	JUDGE_GATE_PROMPT,
 	renderCompeteTeamMemberTask,
-	renderCouncilVoteMemberTask,
 } from "../../domains/dispatch/gate-role-prompts.js";
-import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { parseCompeteBranch } from "../../domains/dispatch/worktree/compete-worktrees.js";
@@ -34,8 +29,7 @@ import {
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
-	councilJudgeScope,
-	councilMemberPersona,
+	councilSeatRequests,
 	type DispatchRejectedTask,
 	type dispatchRequestsFromArgs,
 	gateDeciderScope,
@@ -237,6 +231,7 @@ function resolveCouncilBatchTasks(input: {
 	| { ok: true; tasks: ResolvedDispatchPlanArtifact["tasks"]; downSeats: Array<{ label: string; reason: string }> }
 	| { ok: false; rejected: Record<string, unknown> } {
 	const { args, base, council, deps, openWave, resolveTask, shapeRejection } = input;
+	const seats = councilSeatRequests(base, council, "plan-preview", deps.getAgentSpecs());
 	const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
 	const subjects: Array<{ runId: string; digest: null }> = [];
 	// A seat whose connection is down in round 1 sits out every round as a failed seat (FL-4).
@@ -245,26 +240,7 @@ function resolveCouncilBatchTasks(input: {
 		const roundWave = openWave(council.members.length - downSeats.length);
 		for (const [index, member] of council.members.entries()) {
 			if (downSeats.some((seat) => seat.label === member.label)) continue;
-			const memberRequest: DispatchRequest = {
-				...withGateSeatRoute(base, member),
-				...(member.agent !== undefined ? { agentId: member.agent } : {}),
-				executionRole: "seat",
-				readOnly: true,
-				toolProfile: "council-read-only",
-				...(base.intent === undefined ? {} : { intent: narrowDispatchIntentToReadOnly(base.intent) }),
-				...councilMemberPersona(
-					deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId)),
-					council.synthesis,
-					base.systemPrompt,
-				),
-				...(council.synthesis === "vote"
-					? {
-							task: renderCouncilVoteMemberTask(base.task),
-							resultContractOverride: councilBallotContract(base.task),
-						}
-					: {}),
-				gate: { role: "member", group: "plan-preview", cycle: round },
-			};
+			const memberRequest = seats.member(member, round);
 			let task: ResolvedPlanTask;
 			try {
 				task = resolveTask(memberRequest, "member", (round - 1) * council.members.length + index + 1, roundWave);
@@ -289,14 +265,7 @@ function resolveCouncilBatchTasks(input: {
 		}
 	}
 	if (council.synthesis === "judge") {
-		const judgeRequest: DispatchRequest = {
-			...councilJudgeScope(base, council.judge),
-			agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
-			executionRole: "judge",
-			task: "Plan-time capability check for council synthesis.",
-			systemPrompt: COUNCIL_JUDGE_PROMPT,
-			gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
-		};
+		const judgeRequest = seats.judge("Plan-time capability check for council synthesis.", subjects);
 		const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
 		judgeTask.council = {
 			label: "synthesis",
