@@ -62,17 +62,20 @@ export function terminalContractViolation(
 	) {
 		return "the response announced further work instead of stating the final result";
 	}
-	const validation = validateResultContract({
-		contract,
-		output: text,
-		cwd,
-		...(observedReadRanges !== undefined ? { observedReadRanges } : {}),
-		...(observedRunEffects !== undefined ? { observedRunEffects } : {}),
-		// Repair rounds judge shape and grounding only. Network posture belongs to
-		// the orchestrator's sealed validation, which runs again on the receipt.
-		networkAllowed: true,
-		filesystem: nodeResultContractFilesystem(),
-	});
+	const validation = validateResultContract(
+		{
+			contract,
+			output: text,
+			cwd,
+			...(observedReadRanges !== undefined ? { observedReadRanges } : {}),
+			...(observedRunEffects !== undefined ? { observedRunEffects } : {}),
+			// Repair rounds judge shape and grounding only. Network posture belongs to
+			// the orchestrator's sealed validation, which runs again on the receipt.
+			networkAllowed: true,
+			filesystem: nodeResultContractFilesystem(),
+		},
+		"shape",
+	);
 	return validation.conformance === "pass" ? null : (validation.reason ?? "invalid result");
 }
 

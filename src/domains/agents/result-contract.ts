@@ -428,7 +428,10 @@ function validateArchitect(
 	});
 }
 
-export function validateResultContract(input: ResultContractValidationInput): ResultContractValidation {
+export function validateResultContract(
+	input: ResultContractValidationInput,
+	reviewBaseline?: "shape" | ((name: string) => boolean),
+): ResultContractValidation {
 	const maxBytes = input.contract.kind === "mutation-report" ? null : resultContractOutputBytes(input.contract);
 	if (maxBytes !== null) {
 		const quality =
@@ -469,11 +472,11 @@ export function validateResultContract(input: ResultContractValidationInput): Re
 				: failure(input.contract, "fail", citations.reason);
 		}
 		case "verifier-report":
-			return validateVerifier(input.contract, input.output, true, input.observedRunEffects?.proofs);
+			return validateVerifier(input.contract, input.output, true, input.observedRunEffects?.proofs, reviewBaseline);
 		case "judge-verdict":
 			return validateJudgeVerdict(input.contract, input.output);
 		case "review-verdict":
-			return validateVerifier(input.contract, input.output);
+			return validateVerifier(input.contract, input.output, false, undefined, reviewBaseline);
 		case "council-report": {
 			const report = parseCouncilReport(input.output);
 			return report === null
@@ -518,7 +521,10 @@ export function validateResultContract(input: ResultContractValidationInput): Re
 }
 
 /** Validate a recipe's final result and project it into receipt-safe facts. */
-export function validateRecipeResult(input: ValidateRecipeResultInput): RecipeResultOutcome | null {
+export function validateRecipeResult(
+	input: ValidateRecipeResultInput,
+	reviewBaseline?: (name: string) => boolean,
+): RecipeResultOutcome | null {
 	if (input.contract === null) return null;
 	if (!input.reachedTerminalResult) {
 		return {
@@ -531,15 +537,18 @@ export function validateRecipeResult(input: ValidateRecipeResultInput): RecipeRe
 			},
 		};
 	}
-	const validation = validateResultContract({
-		contract: input.contract,
-		output: input.output,
-		cwd: input.cwd,
-		networkAllowed: input.networkAllowed,
-		filesystem: input.filesystem,
-		...(input.observedRunEffects !== undefined ? { observedRunEffects: input.observedRunEffects } : {}),
-		...(input.outputTruncated !== undefined ? { outputTruncated: input.outputTruncated } : {}),
-	});
+	const validation = validateResultContract(
+		{
+			contract: input.contract,
+			output: input.output,
+			cwd: input.cwd,
+			networkAllowed: input.networkAllowed,
+			filesystem: input.filesystem,
+			...(input.observedRunEffects !== undefined ? { observedRunEffects: input.observedRunEffects } : {}),
+			...(input.outputTruncated !== undefined ? { outputTruncated: input.outputTruncated } : {}),
+		},
+		reviewBaseline,
+	);
 	return {
 		applicable: true,
 		validation,

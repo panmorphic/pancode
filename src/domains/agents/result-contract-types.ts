@@ -311,6 +311,8 @@ export interface VerifierCheck {
 	name: string;
 	passed: boolean;
 	evidence: string;
+	/** A pre-change red run, not a check of the subject. The host must confirm it. */
+	baseline?: boolean;
 	obligation?: HoareObligation;
 	/** A gate verdict's references to its evidence packet's ids (M10); only review-verdict and judge-verdict carry them. */
 	cites?: string[];

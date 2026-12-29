@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { gateCheckSchema } from "./result-contract-gate.js";
+import { REVIEW_FAILURE_RULE } from "./result-contract-gate.js";
 import type { ResultContract } from "./result-contract-types.js";
 import { AGENT_AUTOMATION_AUTHORITIES } from "./spec.js";
 
@@ -47,7 +47,21 @@ const COMPLETION_SCHEMA: Record<string, unknown> = {
  */
 export const MUTATION_FAILURE_RULE =
 	'List in validations only checks run against your final tree (plus optional baseline:true pre-change red runs); put fixed intermediate retries in observations or summary. Every passed:false entry must carry "baseline": true for a deliberate run before the change, such as a red test-first baseline, e.g. {"name":"npm test","passed":false,"evidence":"exit 1 before the fix","baseline":true}; false for a failure still standing on the final tree, e.g. {"name":"npm test","passed":false,"evidence":"exit 1","baseline":false}. Report the run after the change as its own entry.';
-const BASELINE_SCHEMA = { type: "boolean", description: MUTATION_FAILURE_RULE };
+const BASELINE_SCHEMA = { type: "boolean", description: "True only for a deliberate run before the change." };
+
+/** A packet judges an existing subject. Only a standalone inspection can report a pre-change baseline. */
+function gateCheckSchema(packet: ReadonlyArray<string> | undefined): Record<string, unknown> {
+	const text = { type: "string", minLength: 1 };
+	const properties: Record<string, unknown> = { name: text, passed: { type: "boolean" }, evidence: text };
+	const required = Object.keys(properties);
+	if (packet?.length) {
+		properties.cites = { type: "array", items: { type: "string", enum: [...packet] } };
+		required.push("cites");
+	} else {
+		properties.baseline = { ...BASELINE_SCHEMA, description: REVIEW_FAILURE_RULE };
+	}
+	return { type: "object", properties, required, additionalProperties: false };
+}
 
 /** Generation schemas guide serialization; the semantic validators below remain authoritative. */
 export function internalHelperResultSchema(contract: ResultContract): Record<string, unknown> | null {
@@ -76,7 +90,12 @@ export function internalHelperResultSchema(contract: ResultContract): Record<str
 									baseline: { type: "boolean" },
 								},
 							},
-							object({ name: text, passed: { type: "boolean", enum: [false] }, evidence: text, baseline: BASELINE_SCHEMA }),
+							object({
+								name: text,
+								passed: { type: "boolean", enum: [false] },
+								evidence: text,
+								baseline: { ...BASELINE_SCHEMA, description: MUTATION_FAILURE_RULE },
+							}),
 						],
 					}),
 					observations: strings,
