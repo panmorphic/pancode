@@ -32,7 +32,7 @@ export function turnCallFacts(
 	cwd: string,
 ) {
 	const branch = activePath(entries, leaf ?? undefined);
-	const start = branch.findIndex((row) => row.turnId === userTurnId);
+	const start = branch.findLastIndex((row) => row.turnId === userTurnId);
 	const calls: CallFact[] = [];
 	if (start >= 0) {
 		for (let index = start + 1; index < branch.length; index++) {

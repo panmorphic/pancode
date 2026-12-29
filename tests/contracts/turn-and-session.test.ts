@@ -87,6 +87,7 @@ import {
 	resumeSessionState,
 	startSession,
 } from "../../src/domains/session/manager.js";
+import { openPointsCounts } from "../../src/domains/session/open-points.js";
 import {
 	reconcilePendingProtectedArtifacts,
 	stagePendingProtectedArtifact,
@@ -143,6 +144,7 @@ import { classifyTurnEnding } from "../../src/session-control/chat-loop/messages
 import type { CreateChatLoopDeps, PromptSubmitInput } from "../../src/session-control/chat-loop.js";
 import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
 import { createTurnOutcomeCollector } from "../../src/session-control/turn-outcome-collector.js";
+import { visibleTurnRecord } from "../../src/session-control/turn-record.js";
 import { createTurnRecovery, type TurnRecoveryDeps } from "../../src/session-control/turn-recovery.js";
 import {
 	type AgentRuntime,
@@ -227,6 +229,58 @@ function scriptedAgent(
 }
 
 describe("turn-outcome-settlement", () => {
+	it("a late cancelled outcome and a sibling's answer cannot replace the selected branch's open question", () => {
+		const timestamp = new Date().toISOString();
+		const end = (id: string) => ({
+			id,
+			terminal: { kind: "completed" },
+			reply: { kind: "ref", turnId: "reply" },
+			effects: { kind: "none" },
+			claim: { kind: "none", reason: "watched" },
+			assessment: { status: "settled", facts: [], verdict: "unknown" },
+			outstanding: { questions: ["Guess?"], approvals: [], handles: [] },
+		});
+		const points = (parentTurnId: string, status: "open" | "answered"): SessionEntry => ({
+			kind: "openPoints",
+			turnId: status,
+			timestamp,
+			parentTurnId,
+			turnEndId: "end",
+			userTurnId: "user",
+			items: [{ id: "q", kind: "question", quote: "Ready?", summary: "Ready?", status }],
+		});
+		const entries: readonly SessionEntry[] = Object.freeze<SessionEntry[]>([
+			{ kind: "message", role: "user", turnId: "user", timestamp, parentTurnId: null, payload: {} },
+			{ kind: "message", role: "assistant", turnId: "reply", timestamp, parentTurnId: "user", payload: {} },
+			{
+				kind: "custom",
+				customType: "turnOutcome",
+				turnId: "result",
+				timestamp,
+				parentTurnId: "reply",
+				data: { turnId: "user", turnEnd: end("end") },
+			},
+			points("reply", "open"),
+			{ kind: "message", role: "user", turnId: "left", timestamp, parentTurnId: "reply", payload: {} },
+			points("left", "answered"),
+			{ kind: "message", role: "user", turnId: "right", timestamp, parentTurnId: "reply", payload: {} },
+			{
+				kind: "custom",
+				customType: "turnOutcome",
+				turnId: "late",
+				timestamp,
+				parentTurnId: "user",
+				data: { turnId: "old", turnEnd: { ...end("old"), terminal: { kind: "cancelled" } } },
+			},
+		]);
+		const left = activePath(entries, "left");
+		const right = activePath(entries, "right");
+		strictEqual(visibleTurnRecord(left)?.label, "answered");
+		deepStrictEqual(visibleTurnRecord(right)?.questions, ["Ready?"]);
+		strictEqual(openPointsCounts(left).questions, 0);
+		strictEqual(openPointsCounts(right).questions, 1);
+		strictEqual(visibleTurnRecord(activePath(entries, "reply"))?.label, "asking");
+	});
 	for (const continuation of [false, true])
 		it(
 			continuation

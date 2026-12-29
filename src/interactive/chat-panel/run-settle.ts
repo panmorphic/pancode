@@ -201,9 +201,9 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				// A done the host's seal lowered reads as what it assessed, as the footer says it (FX-38). The seal is live only:
 				// a live settle takes it and journals what it lowered beside the timing, and a replay reads that journal, never
 				// the seal, so a resumed receipt states the end state the live one did.
-				const lowered =
-					replayed === undefined ? loweredCompletion(options.getTurnCompletion?.()) : (replayed.assessed ?? null);
-				const doubt = replayed === undefined ? (options.getTurnDoubt?.() ?? null) : (replayed.doubt ?? null);
+				const completion = replayed === undefined ? options.getTurnCompletion?.() : null;
+				const lowered = replayed === undefined ? loweredCompletion(completion) : (replayed.assessed ?? null);
+				const doubt = completion?.doubts ? options.formatTurnDoubt?.(completion.doubts) : replayed?.doubt;
 				const openPoints = replayed?.openPoints ?? null;
 				const commandsLeft =
 					replayed !== undefined
@@ -237,7 +237,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					...(scope.runMovedTo !== undefined ? { movedTo: scope.runMovedTo } : {}),
 					...(ending === null ? {} : { ending }),
 					...(commandsLeft > 0 ? { commandsLeft } : {}),
-					...(doubt !== null && doubt.length > 0 ? { doubt } : {}),
+					...(doubt ? { doubt } : {}),
 					...(openPoints !== null && openPoints.length > 0 ? { openPoints } : {}),
 					outcome:
 						run.outcome ??

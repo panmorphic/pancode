@@ -28,6 +28,7 @@ import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
 import { sessionCeilingReached } from "../../domains/scheduling/budget.js";
 import type { MeteredRuntimeSummary, MeteredTarget } from "../../domains/scheduling/index.js";
 import type { SessionContract } from "../../domains/session/contract.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
 import { foldTaskBoard } from "../../domains/session/index.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { turnSettlementFromCalls } from "../../domains/telemetry/call-facts.js";
@@ -54,6 +55,7 @@ export function turnOutstanding(
 	submittedAt: number,
 	workerRunIds: readonly string[],
 	questions: string[],
+	entries?: readonly SessionEntry[],
 ): TurnEndOutstanding {
 	const sessionId = deps.session?.current()?.id ?? null;
 	const handles: TurnEndRunningHandle[] = [];
@@ -82,14 +84,16 @@ export function turnOutstanding(
 		}
 	}
 	if (dispatch && runs.size) {
-		const board = foldTaskBoard(activePath(deps.readSessionEntries?.() ?? [], leaf ?? undefined));
+		const board = foldTaskBoard(activePath(entries ?? deps.readSessionEntries?.() ?? [], leaf ?? undefined));
+		const linked = new Set<string>();
+		for (const task of board?.tasks ?? []) {
+			if (task.status !== "active" && task.status !== "pending") continue;
+			for (const run of task.runs ?? []) linked.add(run.id);
+		}
 		for (const id of runs) {
 			const run = dispatch.getRun(id);
 			if (run?.status !== "running" && run?.status !== "queued") continue;
-			const linked = board?.tasks.some(
-				(task) => (task.status === "active" || task.status === "pending") && task.runs?.some((r) => r.id === id),
-			);
-			handles.push({ kind: "dispatch", id, dependedOn: !!linked || !detached.has(id) || deps.headless === true });
+			handles.push({ kind: "dispatch", id, dependedOn: linked.has(id) || !detached.has(id) || deps.headless === true });
 		}
 	}
 	const approvals = dispatch?.grants?.list({ sessionId, pendingOnly: true }).map((grant) => grant.requestId) ?? [];

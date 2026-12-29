@@ -31,6 +31,7 @@ import {
 } from "../../domains/session/index.js";
 import { operatorTypedText } from "../../domains/session/listing-scan.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
+import { recordedTurn } from "../../session-control/turn-record.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
 import { readAwaySummary, renderAwayBlock } from "../away-summary.js";
 import { appendNotice } from "../command-output.js";
@@ -75,12 +76,12 @@ function extractTurnForReader(active: readonly SessionEntry[], turnId: string) {
 	const recentTools: string[] = [];
 	for (let i = active.length - 1; i >= 0; i -= 1) {
 		const entry = active[i];
-		if (entry?.kind === "custom" && entry.customType === "turnOutcome") {
-			const data = entry.data as { turnId?: string; turnEnd?: TurnEnd } | null;
-			if (data?.turnId !== turnId) continue;
-			end = data.turnEnd;
-			if (!end?.id || end.terminal.kind !== "completed" || end.reply.kind !== "ref") return null;
-			parentTurnId = entry.parentTurnId;
+		if (!end) {
+			const record = recordedTurn(entry);
+			if (record?.turnId !== turnId) continue;
+			end = record.end;
+			if (end.terminal.kind !== "completed" || end.reply.kind !== "ref") return null;
+			parentTurnId = record.parentTurnId;
 		}
 		if (entry?.kind !== "message" || !isRecord(entry.payload)) continue;
 		const payload = entry.payload;
@@ -173,6 +174,7 @@ export function createAppProjection(scope: ApplicationScope) {
 				aborted: false,
 			};
 			scope.suggestionController?.onTurnStart();
+			let entries: readonly SessionEntry[] | undefined;
 			if (start.synthetic !== true) {
 				sessionTranscript.recordCommittedTurn(turnId ?? undefined);
 				if (turnId !== null && turnId !== lastAwayTurnId) {
@@ -180,7 +182,8 @@ export function createAppProjection(scope: ApplicationScope) {
 					const sessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? null;
 					if (sessionId !== null) {
 						try {
-							const summary = readAwaySummary(sessionTranscript.readStructuredEntries(sessionId), turnId);
+							entries = sessionTranscript.readStructuredEntries(sessionId);
+							const summary = readAwaySummary(entries, turnId);
 							if (summary !== null) {
 								const cwd = deps.session?.current()?.cwd ?? process.cwd();
 								chatRenderer.mutate(() => chatPanel.appendReplayBlock((width) => renderAwayBlock(summary, width, cwd)));
@@ -191,11 +194,9 @@ export function createAppProjection(scope: ApplicationScope) {
 					}
 				}
 			}
-			sessionTranscript.refreshTurnCount();
+			sessionTranscript.refreshTurnCount(entries);
 		} else if (event.type === "queued_user_turn") {
 			if (inRun && event.kind !== "interrupt") sessionTranscript.recordCommittedTurn();
-		} else if (event.type === "message_start" && event.message.role === "assistant") {
-			sessionTranscript.refreshTurnCount();
 		} else if (event.type === "agent_end") {
 			inRun = false;
 			sessionTranscript.refreshTurnCount();
@@ -405,7 +406,7 @@ export function createAppProjection(scope: ApplicationScope) {
 								});
 								const keyLabel = keybindings.actionLabel("pancode.openpoints.open");
 								const line = formatOpenPointsLine(items, keyLabel);
-								if (line !== null) scope.appPresentation.chatPanel.setTurnOpenPoints(turnId, line);
+								scope.appPresentation.chatPanel.setTurnOpenPoints(turnId, line);
 								sessionFile.refreshOpenPoints();
 								scope.appPresentation.attachController.notifyOpenPoints(
 									result.spoken,

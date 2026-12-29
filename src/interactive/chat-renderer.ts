@@ -68,10 +68,12 @@ import {
 	toolResultContent,
 	truncateReplayText,
 } from "../session-control/session-replay-messages.js";
+import { recordedTurn } from "../session-control/turn-record.js";
 import { readWorkerRunResultFactsForReplay } from "../session-control/worker-run-results.js";
 import { readAwaySummary, renderAwayBlock } from "./away-summary.js";
 import { budgetAlertNotice } from "./bus-notices.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";
+import { turnDoubtLine } from "./chat-turn-receipt.js";
 import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
 import { showsContextResult } from "./context-operation-view.js";
 import { actionKeyLabel } from "./keybinding-manager.js";
@@ -693,21 +695,29 @@ function replayEntries(
 	// a failover replays as the one run it was rather than as two.
 	// What a settled run's live stream knew and its receipt does not.
 	const settledRuns = new Map<string, WorkerSettledFields>();
+	const workerRuns: WorkerRunEntry[] = [];
+	const turnDoubts = new Map<string, string>();
 	for (const entry of selected) {
+		if (entry.kind === "workerRun") workerRuns.push(entry);
+		const record = recordedTurn(entry);
+		if (record) {
+			const doubt = turnDoubtLine(record.end.doubts);
+			if (doubt !== null) turnDoubts.set(record.turnId, doubt);
+			else turnDoubts.delete(record.turnId);
+		}
 		if (entry.kind !== "custom" || entry.customType !== WORKER_SETTLED_ENTRY) continue;
 		const settled = workerSettledFromData(entry.data);
 		if (settled !== null) settledRuns.set(settled.runId, settled);
 	}
 	const workerStates = workerEntriesFromRunEntries(
-		selected.filter((entry): entry is WorkerRunEntry => entry.kind === "workerRun"),
+		workerRuns,
 		options.readWorkerRunResult ?? readWorkerRunResultFactsForReplay,
 		settledRuns,
 	);
 	// When each worker ended, from its start entry and its receipt's duration, so a replayed turn end can say which ran past
 	// it as the live one did. A run whose receipt states no duration is left out rather than guessed.
 	const workerEnds = new Map<string, number>();
-	for (const entry of selected) {
-		if (entry.kind !== "workerRun") continue;
+	for (const entry of workerRuns) {
 		const state = workerStates.get(entry.assignmentId);
 		const startedAtMs = Date.parse(entry.timestamp);
 		// The receipt is the assignment's last attempt's, so only that attempt's start dates it.
@@ -719,14 +729,6 @@ function replayEntries(
 	const placedAssignments = new Set<string>();
 	// A settled run's duration and operator wait as the live clocks measured them, which ledger rows only approximate.
 	const turnTimings = recordedTurnTimings(selected);
-	const turnDoubts = new Map<string, string>();
-	for (const entry of selected) {
-		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
-		const data = payloadObject(entry.data);
-		const doubts = payloadObject(data?.turnEnd)?.doubts;
-		if (typeof data?.turnId === "string" && Array.isArray(doubts) && doubts.length)
-			turnDoubts.set(data.turnId, `Doubt: ${doubts.join("; ")}`);
-	}
 	const turnOpenPoints = new Map<string, string>();
 	const openPointsKey = actionKeyLabel("pancode.openpoints.open") ?? undefined;
 	for (const row of foldOpenPoints(selected)) {

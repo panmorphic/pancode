@@ -11,16 +11,11 @@ import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { deriveTurnEndLabel, formatDoubtReturnMessage, type TurnEnd } from "../../core/turn-end.js";
+import { formatDoubtReturnMessage } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import type { OpenPointsEntry, SessionEntry } from "../../domains/session/entries.js";
-import {
-	foldOpenPoints,
-	formatOpenPointsLine,
-	openPointsForTurnEnd,
-	visibleQuestions,
-} from "../../domains/session/open-points.js";
+import { foldOpenPoints, formatOpenPointsLine, openPointsForTurnEnd } from "../../domains/session/open-points.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
@@ -29,8 +24,8 @@ import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import type { TurnOutcomeRecord } from "../../lib/turn-control/index.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
+import { visibleTurnRecord } from "../../session-control/turn-record.js";
 import { resumeDispatchPlan } from "../../tools/dispatch-detach.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
@@ -55,16 +50,16 @@ import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
 
-function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[] {
+function turnRecordLines(branch: readonly SessionEntry[]): string[] {
+	const record = visibleTurnRecord(branch);
+	if (!record) return ["No turn record yet."];
+	const { end, points, questions, label } = record;
 	const { terminal, claim, reply, assessment, effects, outstanding } = end;
-	const points = openPointsForTurnEnd(branch, end.id);
-	const effectiveQuestions = visibleQuestions(end, points);
-	const label = deriveTurnEndLabel({ ...end, outstanding: { ...outstanding, questions: effectiveQuestions } });
 	const lines = [`Turn ${end.id} (${label}) · ${terminal.kind}${terminal.cause ? `: ${terminal.cause}` : ""}`];
 	const list = (label: string, items?: readonly string[]) => {
 		if (items?.length) lines.push(`${label}: ${items.join("; ")}`);
 	};
-	const row = reply.kind === "ref" ? branch.find((e) => e.turnId === reply.turnId) : null;
+	const row = reply.kind === "ref" ? branch.findLast((e) => e.turnId === reply.turnId) : null;
 	const text = row?.kind === "message" && isRecord(row.payload) ? row.payload.text : null;
 	lines.push(
 		`reply: ${reply.kind === "ref" ? reply.turnId : reply.reason}${typeof text === "string" ? ` · ${text.slice(0, 120)}` : ""}`,
@@ -83,13 +78,9 @@ function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[
 	lines.push(
 		`effects: ${effects.kind}${effects.kind !== "none" && effects.paths ? ` · ${effects.paths.join(", ")}` : ""}`,
 	);
-	for (const entry of branch) {
-		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
-		const outcome = entry.data as TurnOutcomeRecord | null;
-		if (outcome?.turnEnd?.id !== end.id) continue;
-		const start = branch.findIndex((e) => e.turnId === outcome.turnId);
-		const last = branch.findIndex((e) => e.turnId === entry.parentTurnId);
-		if (start < 0 || last <= start) break;
+	const start = branch.findLastIndex((e) => e.turnId === record.turnId);
+	const last = branch.findLastIndex((e) => e.turnId === record.parentTurnId);
+	if (start >= 0 && last > start) {
 		for (const fact of callFactsIn(branch.slice(start + 1, last + 1))) {
 			const check = fact.check;
 			if (check)
@@ -97,9 +88,8 @@ function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[
 					`check: ${check.name}: ${fact.delivery === "ran" ? fact.outcome : fact.delivery}${check.authored.length ? " (self)" : check.independent ? " (independent)" : ""}`,
 				);
 		}
-		break;
 	}
-	list("questions", effectiveQuestions);
+	list("questions", questions);
 	if (points !== null) {
 		const decisions = points.items
 			.filter((item) => item.kind === "decision")
@@ -820,12 +810,10 @@ function createOpenPointsOpener(
 ): () => void {
 	const { deps, tui } = scope;
 	const { footer, keybindings } = scope.appPresentation;
-	const readBranchOpenPoints = (): OpenPointsEntry[] => {
-		if (!deps.session?.current()) return [];
-		return foldOpenPoints(
-			activePath(deps.readSessionEntries?.() ?? deps.session.readEntries(), deps.session.leafId() ?? undefined),
-		);
-	};
+	const readBranch = () =>
+		deps.session?.current()
+			? activePath(deps.readSessionEntries?.() ?? deps.session.readEntries(), deps.session.leafId() ?? undefined)
+			: [];
 	const commitResolution = (
 		{ entry, item }: OpenPointTarget,
 		status: "answered" | "kept" | "changed",
@@ -834,7 +822,7 @@ function createOpenPointsOpener(
 		if (!deps.session || !deps.recordOperatorDecision) {
 			throw new Error("decision board is unavailable in this session");
 		}
-		const latest = readBranchOpenPoints().find((row) => row.turnEndId === entry.turnEndId);
+		const latest = openPointsForTurnEnd(readBranch(), entry.turnEndId);
 		const current = latest?.items.find((point) => point.id === item.id);
 		if (!latest || current?.status !== "open" || current.quote !== item.quote) {
 			throw new Error("This point is no longer open on this branch.");
@@ -858,10 +846,16 @@ function createOpenPointsOpener(
 		tui.requestRender();
 	};
 	return () => {
-		if (!readBranchOpenPoints().some((row) => row.items.length > 0)) {
+		let initial: OpenPointsEntry[] | undefined = foldOpenPoints(readBranch());
+		if (!initial.some((row) => row.items.length > 0)) {
 			notify("info", "No open questions or unconfirmed decisions on this branch.", "openpoints");
 			return;
 		}
+		const readBranchOpenPoints = () => {
+			const rows = initial ?? foldOpenPoints(readBranch());
+			initial = undefined;
+			return rows;
+		};
 		scope.overlayLifecycle.openOpenPointsOverlayState(() =>
 			openOpenPointsOverlay(tui, readBranchOpenPoints, {
 				onAnswer: (target, answer) => commitResolution(target, "answered", answer),
@@ -1050,13 +1044,9 @@ export function createAppInput(scope: ApplicationScope) {
 	};
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	const openTurnRecord = (): void => {
-		const end = deps.chat.lastTurnEnd?.();
-		const lines = end
-			? turnRecordLines(
-					end,
-					activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
-				)
-			: ["No turn record yet."];
+		const lines = turnRecordLines(
+			activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
+		);
 		const sink = scope.appPresentation.busNoticeSink;
 		sink.appendReplayBlock((width) =>
 			lines.flatMap((line, index) =>

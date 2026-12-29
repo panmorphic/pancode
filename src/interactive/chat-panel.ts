@@ -178,8 +178,8 @@ export interface ChatPanelOptions {
 	fleetOwnsLiveProgress?: () => boolean;
 	/** The host's seal of the turn that just ended: what `finish` claimed beside what the turn's facts assessed. */
 	getTurnCompletion?: () => SealedCompletion | null;
-	/** Standing doubt line from the host's turn seal, or null when nothing stood. */
-	getTurnDoubt?: () => string | null;
+	/** Format only this turn's standing doubt, never the previous turn's while waiting for a seal. */
+	formatTurnDoubt?: (doubts: readonly string[]) => string | null;
 	/** Whether a command that went to the background, by its `sh-<n>` id, is still running. */
 	isCommandRunning?: (id: string) => boolean;
 	/** The telemetry read model's live view, whose turn quantities each turn's receipt reads (#434 §11.3). */

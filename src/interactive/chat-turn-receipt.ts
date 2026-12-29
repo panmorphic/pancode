@@ -23,6 +23,17 @@ import { modelNickname } from "./theme/labels.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 import { turnWorkersFact } from "./turn-spend.js";
 
+export function turnDoubtLine(
+	doubts?: readonly string[],
+	sendBack?: string | null,
+	record?: string | null,
+): string | null {
+	if (!doubts?.length) return null;
+	return [`Doubt: ${doubts.join("; ")}`, sendBack && `${sendBack} send back`, record && `${record} record`]
+		.filter(Boolean)
+		.join(` ${GLYPH.sep} `);
+}
+
 /** True while a live turn's receipt glyph is within its one-shot 220 ms OKLCH settle window. */
 export function isReceiptSettling(usage: ChatPanelTurnUsage | undefined, nowMs: number): boolean {
 	if (

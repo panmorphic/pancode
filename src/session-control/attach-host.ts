@@ -63,7 +63,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
-import { activePath, findLastEntry, foldOpenPoints } from "../domains/session/index.js";
+import { activePath, foldOpenPoints, openPointsForTurnEnd } from "../domains/session/index.js";
 import { userRowOrigin } from "../domains/session/listing-scan.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
@@ -72,6 +72,7 @@ import type { JobOperations } from "../tools/job-types.js";
 import type { ApprovalRequestView } from "./approval-request-view.js";
 import type { ChatLoop } from "./chat-loop.js";
 import type { TurnSummary } from "./status-types.js";
+import { latestTurnRecord } from "./turn-record.js";
 
 /** Backstop for blocks recorded between status changes; status changes are the fast path. */
 const REFRESH_MS = 1_000;
@@ -351,19 +352,15 @@ function composeControllerBrief(input: {
 		? activePath(input.session.readEntries(), input.session.leafId() ?? undefined)
 		: [];
 	const foldedPoints = foldOpenPoints(branchEntries);
-	const openQuestions = foldedPoints.flatMap((row) =>
-		row.items.filter((item) => item.kind === "question" && item.status === "open").map((item) => item.summary),
-	);
-	const openDecisions = foldedPoints.flatMap((row) =>
-		row.items.filter((item) => item.kind === "decision" && item.status === "open").map((item) => item.summary),
-	);
-	const lastOutcome = findLastEntry(
-		branchEntries,
-		(entry) => entry.kind === "custom" && entry.customType === "turnOutcome",
-	);
-	const lastId =
-		lastOutcome?.kind === "custom" ? (lastOutcome.data as { turnEnd?: { id?: string } } | null)?.turnEnd?.id : undefined;
-	const latestSpoken = foldedPoints.find((row) => row.turnEndId === lastId)?.spoken;
+	const openQuestions: string[] = [];
+	const openDecisions: string[] = [];
+	for (const row of foldedPoints) {
+		for (const item of row.items) {
+			if (item.status === "open") (item.kind === "question" ? openQuestions : openDecisions).push(item.summary);
+		}
+	}
+	const lastId = latestTurnRecord(branchEntries)?.end.id;
+	const latestSpoken = lastId === undefined ? undefined : openPointsForTurnEnd(branchEntries, lastId)?.spoken;
 	const openPoints =
 		openQuestions.length > 0 || openDecisions.length > 0 || latestSpoken !== undefined
 			? {

@@ -12,6 +12,7 @@ import type { TUI } from "../../engine/tui.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { createChatPanel } from "../chat-panel.js";
+import { turnDoubtLine } from "../chat-turn-receipt.js";
 import { createContextActivityStore } from "../context-activity.js";
 import { createDispatchBoardStore } from "../dispatch-board-store.js";
 import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
@@ -119,15 +120,12 @@ export function createPresentationPanels(scope: PresentationScope) {
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		getTurnCompletion: () => deps.chat.lastTurnCompletion?.() ?? null,
-		getTurnDoubt: () => {
-			const facts = deps.chat.lastTurnDoubts?.() ?? [];
-			if (!facts.length) return null;
-			const a = keybindings.actionLabel("pancode.doubt.return");
-			const b = keybindings.actionLabel("pancode.turn.record");
-			return [`Doubt: ${facts.join("; ")}`, a && `${a} send back`, b && `${b} record`]
-				.filter(Boolean)
-				.join(` ${GLYPH.sep} `);
-		},
+		formatTurnDoubt: (doubts) =>
+			turnDoubtLine(
+				doubts,
+				keybindings.actionLabel("pancode.doubt.return"),
+				keybindings.actionLabel("pancode.turn.record"),
+			),
 		isCommandRunning: (id) =>
 			deps.backgroundWork?.list().some((shell) => shell.id === id && shell.state === "running") === true,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
