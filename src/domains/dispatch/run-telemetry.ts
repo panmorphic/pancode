@@ -10,6 +10,7 @@ import {
 	type SandboxLaunchTally,
 	tallySandboxLaunch,
 } from "../../core/sandbox/launch-record.js";
+import { listStateDirectorySync, readStateFileSync } from "../../core/state-boundary.js";
 import { StateFileLockTimeoutError, stateLockIsAbandoned } from "../../core/state-file-lock.js";
 import type { RunOwnerTelemetryContext, TelemetryContext } from "../../core/telemetry/context.js";
 import { isRunOwnerTelemetryContext, mainAgent, workerAgent } from "../../core/telemetry/context.js";
@@ -17,8 +18,15 @@ import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { readWorkerTelemetryFrame } from "../../core/telemetry/forwarder.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
+import {
+	TELEMETRY_BUNDLE_FILE,
+	TELEMETRY_JOURNAL_FILE,
+	TELEMETRY_SEAL_MARKER_FILE,
+	telemetryJournalFiles,
+} from "../../core/telemetry/paths.js";
 import type { StructuralRunFeedBody } from "../../core/telemetry/run-schemas.js";
 import { RUN_FEED_EVENTS, RUN_FEED_OUTCOMES } from "../../core/telemetry/run-schemas.js";
+import { scanTelemetrySegment } from "../../core/telemetry/segment.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { RunAssessmentContext } from "../evidence/assessment.js";
 import type { CallJournal } from "../telemetry/call-journal.js";
@@ -136,8 +144,30 @@ export function sealTerminalRunJournal(
 	directory: string,
 	settlement: RunSettlement | null,
 	source?: RunEnvelope | FleetRootRecord,
-): Promise<void> {
+): Promise<"torn-header" | undefined> {
 	return completeRunJournal(directory, settlement, true, source);
+}
+
+/** Only a torn first line with no prior segment or seal is irrecoverable. The journal writer repairs a
+ * torn event after a good header itself; an unknown format, another writer, or conflicting evidence must wait.
+ */
+function tornWorkerLine(directory: string): "header" | "event" | null {
+	const stateDir = pancodeStateDir();
+	const names = listStateDirectorySync(stateDir, directory);
+	const files = telemetryJournalFiles(names);
+	if (
+		files.length !== 1 ||
+		files[0] !== TELEMETRY_JOURNAL_FILE ||
+		names.includes(TELEMETRY_BUNDLE_FILE) ||
+		names.includes(TELEMETRY_SEAL_MARKER_FILE)
+	)
+		return null;
+	const path = telemetryJournalPath(directory);
+	if (names.includes(`${TELEMETRY_JOURNAL_FILE}.lock`) && !stateLockIsAbandoned(`${path}.lock`)) return null;
+	const scan = scanTelemetrySegment(readStateFileSync(stateDir, path));
+	if (scan.tornTailBytes === 0 || scan.corruptOffset !== null || scan.rows.some((row) => row.kind !== "header"))
+		return null;
+	return scan.rows.length === 0 ? "header" : "event";
 }
 
 /** The fleet root is the coordinator driving its steps; its own records act for it (#434). */
@@ -185,7 +215,7 @@ async function completeRunJournal(
 	settlement: RunSettlement | null,
 	ownerMayLive = false,
 	source?: RunEnvelope | FleetRootRecord,
-): Promise<void> {
+): Promise<"torn-header" | undefined> {
 	const { openCallJournal, readCallJournal } = await import("../telemetry/call-journal.js");
 	const read = await readCallJournal(directory);
 	const settledRecords = read.records.filter(({ record }) => record.k === "run.settled");
@@ -202,13 +232,18 @@ async function completeRunJournal(
 		}
 	}
 	const contexts = read.records.map(({ record }) => record.ctx);
+	const torn =
+		source && !("rootId" in source) && settlement && contexts.length === 0 && read.skipped === 0 && read.damaged === 1
+			? tornWorkerLine(directory)
+			: null;
+	if (torn === "header") return "torn-header";
 	// Never interpret damaged or unknown records as an empty journal. Only a worker settlement can
 	// create a missing scope; a fleet root with no events must at least have a readable header.
 	if (
 		source &&
 		contexts.length === 0 &&
 		read.skipped === 0 &&
-		read.damaged === 0 &&
+		(read.damaged === 0 || torn === "event") &&
 		("rootId" in source ? read.writer !== undefined && settlement === null : settlement !== null)
 	) {
 		contexts.push(emptyJournalOwner(directory, source));
@@ -256,6 +291,7 @@ async function completeRunJournal(
 		);
 	// The recovered terminal is the run's terminal, so it seals the run scope (#434).
 	await sealAndClose(writer);
+	return undefined;
 }
 
 // The result must be durable before its reference, and the reference before any listener or ledger sees it (#434).
