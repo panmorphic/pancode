@@ -34,7 +34,7 @@ import { sealTerminalRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 
 type RecoveryScope =
-	| { reservedRunIds: ReadonlySet<string>; repaired: ReadonlySet<string> }
+	| { reservedRunIds: ReadonlySet<string>; repaired: ReadonlySet<string>; tornHeaders?: ReadonlySet<string> }
 	| { runId: string; fleetRoot: string | null };
 
 interface LedgerRecovery {
@@ -117,7 +117,7 @@ export async function recoverAgentLedgers(runs: RunRegistry, stateDir: string, s
 			if (existsSync(ledgerDir(ledgerId))) {
 				// A session may have been resumed since the first check. A second writer would fence its owner.
 				if (busy() || [...target.roots.values()].some((root) => !sameOrphan(root))) continue;
-				await recoverCollectives(ledgerId, target, runs, stateDir);
+				await recoverCollectives(ledgerId, target, runs, stateDir, "runId" in scope ? undefined : scope.tornHeaders);
 			}
 		} catch (error) {
 			// Publishing a result would permanently hide the unfinished ledger from the next start.
@@ -145,6 +145,7 @@ async function recoverCollectives(
 	target: LedgerRecovery,
 	runs: RunRegistry,
 	stateDir: string,
+	tornHeaders: ReadonlySet<string> | undefined,
 ): Promise<void> {
 	// The last attempt.end can be durable while collective.close is not. Only the close ends recovery.
 	const needsClose = (view: CollectiveView) => view.close === undefined && target.collectives.has(view.id);
@@ -177,7 +178,7 @@ async function recoverCollectives(
 					if (state === "running" || state === "orphaned") continue;
 				}
 			}
-			if (endSettledAttempts(ledger, view, runs, stateDir)) {
+			if (endSettledAttempts(ledger, view, runs, stateDir, tornHeaders)) {
 				if (root) deferred.add(root.rootId);
 				continue;
 			}
@@ -202,9 +203,16 @@ async function recoverCollectives(
 
 /**
  * A joined worker's attempt.end is immutable, so a failed or still-pending seal must defer both that end and
- * collective.close. A code step records on its root instead and has no worker settlement to cite.
+ * collective.close. A torn first line has no recoverable history: abandon the seat without citing a
+ * settlement, never passing the row's outcome off as verified. Code steps record on their root instead.
  */
-function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: RunRegistry, stateDir: string): boolean {
+function endSettledAttempts(
+	ledger: AgentLedger,
+	view: CollectiveView,
+	runs: RunRegistry,
+	stateDir: string,
+	tornHeaders: ReadonlySet<string> | undefined,
+): boolean {
 	let live = false;
 	for (const attempt of view.attempts) {
 		if (attempt.end !== undefined) continue;
@@ -225,7 +233,8 @@ function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: Run
 		}
 		const code = view.members.some((member) => member.join?.role === "code" && member.join.run === attempt.run);
 		const settled = code ? undefined : readVerifiedRun(stateDir, attempt.run)?.settled;
-		if (!code && (!settled || !SETTLEMENT_DIGEST.test(settled.digest))) {
+		const unrecoverable = tornHeaders?.has(attempt.run) && row?.owner !== undefined && ownerState(row.owner) === "gone";
+		if (!code && (settled ? !SETTLEMENT_DIGEST.test(settled.digest) : !unrecoverable)) {
 			live = true;
 			continue;
 		}

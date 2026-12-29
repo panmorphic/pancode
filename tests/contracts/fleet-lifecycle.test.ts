@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { telemetryJournalPath, telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
@@ -44,11 +45,13 @@ function orphanRoot(rootId: string, pid = 2_147_483_647, session: string | null 
 	);
 }
 
-async function orphanedWorkerSeat() {
+async function orphanedWorkerSeat(rootId?: string) {
 	const sessionId = "recovery-session";
+	if (rootId) orphanRoot(rootId, 2_147_483_647, sessionId);
 	const { collective, tasks } = await openPeerCollective({
 		ledger: sessionId,
 		origin: "dispatch parallel",
+		...(rootId ? { root: rootId } : {}),
 		tasks: [{ title: "work", brief: "work" }],
 	});
 	const ledger = await hostLedger(sessionId);
@@ -132,11 +135,57 @@ describe("fleet lifecycle boundary", () => {
 		);
 	});
 
-	for (const stage of ["before opening the journal", "after only the header"]) {
+	it("retries a missing worker scope after a failed first write persisted a stalled row", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const rootId = "fleet-first-write";
+		const { row, directory, view } = await orphanedWorkerSeat(rootId);
+		mkdirSync(dirname(directory), { recursive: true });
+		writeFileSync(directory, "blocks journal creation");
+		await restartDispatch();
+		strictEqual(openRunRegistry().get(row.id)?.outcome, "stalled");
+		strictEqual(view()?.attempts[0]?.end, undefined);
+		strictEqual(readFleetResult(rootId), null);
+		unlinkSync(directory);
+		await restartDispatch();
+		const verified = readVerifiedRun(pancodeStateDir(), row.id);
+		ok(verified);
+		strictEqual(verified.settled.outcome, "stalled");
+		strictEqual(view()?.attempts[0]?.end?.settlement, verified.settled.digest);
+		ok(view()?.close);
+		ok(readFleetResult(rootId));
+	});
+
+	it("abandons a torn worker header only after the writer leaves, preserving its bytes and ending its root", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const rootId = "fleet-torn-worker";
+		const { row, directory, view } = await orphanedWorkerSeat(rootId);
+		const journal = telemetryJournalPath(directory);
+		mkdirSync(directory, { recursive: true });
+		const torn = '{"v":1,"k":"segment.op';
+		writeFileSync(journal, torn);
+		await withStateFileLock(journal, async () => {
+			await restartDispatch();
+			strictEqual(view()?.attempts[0]?.end, undefined);
+			strictEqual(readFleetResult(rootId), null);
+		});
+		await restartDispatch();
+		const end = view()?.attempts[0]?.end;
+		strictEqual(end?.outcome, "abandoned");
+		strictEqual(end?.settlement, undefined);
+		ok(view()?.close);
+		deepStrictEqual(readFleetResult(rootId)?.completion, { state: "stopped", stopReason: "owner_gone" });
+		await restartDispatch();
+		deepStrictEqual(view()?.attempts[0]?.end, end);
+		strictEqual(readVerifiedRun(pancodeStateDir(), row.id), null);
+		strictEqual(readFileSync(journal, "utf8"), torn);
+	});
+
+	for (const stage of ["before opening the journal", "after only the header", "during its first event"]) {
 		it(`recovers a joined worker killed ${stage} with one verified stalled settlement`, async (t) => {
 			await isolatePancodeEnvForTest(t);
 			const { row, context, directory, view } = await orphanedWorkerSeat();
-			if (stage === "after only the header") await (await openRunTelemetry(context, directory)).close();
+			if (stage !== "before opening the journal") await (await openRunTelemetry(context, directory)).close();
+			if (stage === "during its first event") appendFileSync(telemetryJournalPath(directory), '{"v":1');
 			await restartDispatch();
 			const settled = readVerifiedRun(pancodeStateDir(), row.id)?.settled;
 			ok(settled);

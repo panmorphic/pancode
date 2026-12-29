@@ -4,13 +4,16 @@
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
+import { ownerState } from "../../core/process-identity.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
+import { runRecordEnded } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import type { DispatchBundleOptions } from "./bundle-types.js";
 import { discoverRecoverableDeliveryRunIds, recoverPendingDeliveries } from "./delivery-recovery.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { gateDecisionsDirectory } from "./gate-decisions.js";
+import { ledgerCollective } from "./ledger-assignment.js";
 import { recoverAgentLedgers } from "./ledger-recovery.js";
 import { findLocalOrphans, reapLocalOrphan, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sweepDispatchReservationsAtStartup } from "./reservation-store.js";
@@ -48,20 +51,37 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 		);
 		const recovery = recoverAbandonedRuns(ledger, {
 			...scope,
-			journalUnsealed: (runId) => {
+			journalUnsealed: (runId, row) => {
 				const directory = telemetryRunDirectory(stateDir, runId);
-				return !existsSync(telemetryBundlePath(directory)) && existsSync(telemetryJournalPath(directory));
+				if (existsSync(telemetryBundlePath(directory))) return false;
+				if (existsSync(telemetryJournalPath(directory))) return true;
+				// A failed first write can leave a terminal row but no scope. Retry only while the seat
+				// still needs its settlement: never recreate intentionally pruned history from runs.json.
+				if (!runRecordEnded(row) || !row.ledgerLocator || !row.owner || ownerState(row.owner) !== "gone") return false;
+				try {
+					const view = ledgerCollective(row.ledgerLocator);
+					return view !== undefined && !view.close && view.attempts.some((attempt) => attempt.run === runId && !attempt.end);
+				} catch (error) {
+					reportDispatchDiagnostic(`check pending seat of run ${runId}`, error);
+					return false;
+				}
 			},
 		});
 		// Each abandoned run's record lands before its terminal row does, as a live run's does.
+		const tornHeaders = new Set<string>();
 		const sealing = Promise.all(
-			recovery.unsealed.map(({ runId, settlement, row }) =>
-				trackDurableWrite(sealTerminalRunJournal(telemetryRunDirectory(stateDir, runId), settlement, row)).catch((error) =>
-					reportDispatchDiagnostic(`seal the journal of run ${runId}`, error),
-				),
-			),
+			recovery.unsealed.map(async ({ runId, settlement, row }) => {
+				try {
+					const result = await trackDurableWrite(
+						sealTerminalRunJournal(telemetryRunDirectory(stateDir, runId), settlement, row),
+					);
+					if (result === "torn-header") tornHeaders.add(runId);
+				} catch (error) {
+					reportDispatchDiagnostic(`seal the journal of run ${runId}`, error);
+				}
+			}),
 		);
-		return { ...recovery, reservedRunIds, sealing };
+		return { ...recovery, reservedRunIds, sealing, tornHeaders };
 	}
 
 	/**
@@ -133,7 +153,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			// Failures here are reported without blocking `runLedger.persist()` below.
 			const repaired = new Set(recovery.unsealed.map(({ runId }) => runId));
 			await trackDurableWrite(
-				recoverAgentLedgers(runLedger, stateDir, { reservedRunIds, repaired })
+				recoverAgentLedgers(runLedger, stateDir, { reservedRunIds, repaired, tornHeaders: recovery.tornHeaders })
 					.then((sealed) => {
 						if (sealed > 0 && process.env.PANCODE_INTERACTIVE !== "1")
 							process.stderr.write(`[dispatch] fleet recovery: sealed=${sealed} orphaned root(s)\n`);

@@ -64,8 +64,8 @@ interface RunRecoverySummary {
 
 interface RunRecoveryOptions {
 	stateDir?: string;
-	/** Whether a run's journal exists without its sealed bundle; without it no terminal row is offered. */
-	journalUnsealed?: (runId: string) => boolean;
+	/** Whether the journal still needs a seal, including an open seat whose first journal write failed. */
+	journalUnsealed?: (runId: string, row: Readonly<RunEnvelope>) => boolean;
 	/** Run IDs owned by durable v1 SSH delivery recovery (`runs/<runId>/delivery.json`); never abandoned or reaped (#41). */
 	reservedRunIds?: ReadonlySet<string>;
 	/** Which open rows to look at; all of them without it. */
@@ -259,7 +259,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			row.owner !== undefined
 				? ownerInSameEnvironment(row.owner)
 				: row.identity === undefined || row.identity.host === localHost;
-		return sameHost && options.journalUnsealed(row.id);
+		return sameHost && options.journalUnsealed(row.id, row);
 	};
 	// Select before copying: a finished row with its seal needs no work. A row restored from run.settled
 	// already has its record in hand; queue its missing seal here rather than visiting it again as terminal.
