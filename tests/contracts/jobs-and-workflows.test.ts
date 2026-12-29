@@ -80,6 +80,7 @@ import { loopTransitionNotices, reportLoopChanges, runLoopCommand } from "../../
 import { bashTool } from "../../src/tools/bash.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { registerCoreTools } from "../../src/tools/core-bootstrap.js";
+import { expandInlineFileReferencesAsync } from "../../src/tools/file-references.js";
 import type { McpCapabilitySource } from "../../src/tools/gateway/mcp-capability-types.js";
 import { createJobTool, type JobToolDeps } from "../../src/tools/job.js";
 import {
@@ -1632,10 +1633,11 @@ describe("template turnPolicy when", () => {
 			});
 			deepStrictEqual(byName.get("advance")?.turnPolicy, { mode: "step", stepTool: STEP, when: ["small", "uncached"] });
 			for (const [name, , msg] of bad) ok(byName.get(name)?.unavailable?.includes(msg));
-			deepStrictEqual((await expandSubmitText("/advance", resources, scratch.dir)).constraints?.turnPolicy?.when, [
-				"small",
-				"uncached",
-			]);
+			deepStrictEqual(
+				(await expandSubmitText("/advance", resources, scratch.dir, { expandFiles: expandInlineFileReferencesAsync }))
+					.constraints?.turnPolicy?.when,
+				["small", "uncached"],
+			);
 		} finally {
 			scratch.restore();
 		}
@@ -1874,7 +1876,10 @@ describe("template turnPolicy step", () => {
 		deepStrictEqual(byName.get("advance")?.turnPolicy, { mode: "step", stepTool: STEP });
 		deepStrictEqual(byName.get("advance")?.budget, { toolCalls: 3, observationBytes: 4096 });
 		for (const [name, , msg] of invalid) ok(byName.get(name)?.unavailable?.includes(msg));
-		const constraints = snapshotTurnConstraints((await expandSubmitText("/advance now", resources, env.dir)).constraints);
+		const constraints = snapshotTurnConstraints(
+			(await expandSubmitText("/advance now", resources, env.dir, { expandFiles: expandInlineFileReferencesAsync }))
+				.constraints,
+		);
 		deepStrictEqual(constraints?.turnPolicy, { mode: "step", stepTool: STEP, template: "advance" });
 		deepStrictEqual(constraints?.budget, { toolCalls: 3, observationBytes: 4096, template: "advance" });
 		ok(turnScopeGuidance(constraints).includes(`Call ${STEP} at most once per turn`));
@@ -1885,7 +1890,12 @@ describe("template turnPolicy step", () => {
 			observationBytes: 4096,
 			template: "advance",
 		});
-		strictEqual((await expandSubmitText("/bare", resources, env.dir)).promptRefusal?.includes("cannot run"), true);
+		strictEqual(
+			(
+				await expandSubmitText("/bare", resources, env.dir, { expandFiles: expandInlineFileReferencesAsync })
+			).promptRefusal?.includes("cannot run"),
+			true,
+		);
 	});
 
 	it("refuses the second step-tool call with the step text and locks the turn", async () => {
