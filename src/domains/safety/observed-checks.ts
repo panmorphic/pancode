@@ -116,7 +116,11 @@ function plainCheck(entry: StandingEntry): { plainCommand?: string } {
 		if (join === "|" || join === "|&") {
 			if (!entry.passed) return {};
 			if (!/^(?:cat|tee|head|tail|grep|cut|tr|wc|jq)$/u.test(tool) && !READ_ONLY_FILTERS.get(tool)?.(step.args)) return {};
-		} else if ((tool !== "echo" && tool !== "printf") || !(join === ";" ? echoed : join === "&&")) return {};
+		} else if (
+			(tool !== "echo" && tool !== "printf") ||
+			!(join === ";" ? echoed : join === "&&" && (entry.passed || echoed))
+		)
+			return {};
 		join = step.joinedBy;
 	}
 	return { plainCommand: observedValidationCommand(command) };

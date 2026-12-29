@@ -1909,6 +1909,7 @@ describe("worker result contract enforcement", () => {
 			[`${focused} 2>&1; echo "exit=$?"`, 1],
 			[focused, 0],
 			[`${focused} | cat missing`, 1],
+			[`${focused} && printf '%d' nope`, 1],
 			["node --test", 0],
 			['node --test 2>&1; echo "exit=$?"', 1],
 		] as const) {
