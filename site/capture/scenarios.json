@@ -49,7 +49,7 @@
 			"settings": ["interface: { mode: fullscreen }"],
 			"steps": [
 				{
-					"wait": "Ask Panos",
+					"wait": "Show me around[\\s\\S]*asks first",
 					"timeout": 30
 				},
 				{
@@ -59,7 +59,15 @@
 					"shot": "tui-boot"
 				},
 				{
+					"type": "Show me around PanCode",
+					"pause": 0.6
+				},
+				{
 					"shot": "panterm-home"
+				},
+				{
+					"keys": ["C-u"],
+					"pause": 0.4
 				},
 				{
 					"panterm": {
@@ -95,7 +103,7 @@
 				},
 				"panterm-home": {
 					"label": "Home window",
-					"alt": "PanCode 0.9.19 opens at home with the project sidebar and an empty Ask Panos prompt.",
+					"alt": "PanCode 0.9.19 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.",
 					"caption": "Open a folder from the project sidebar or type a request in Ask Panos."
 				},
 				"panterm-tabs-panes": {
@@ -139,9 +147,7 @@
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Remembered for",
-					"timeout": 20,
-					"pause": 0.8
+					"pause": 2
 				},
 				{
 					"type": "/memory"
@@ -2742,7 +2748,7 @@
 		{
 			"id": "city-context",
 			"summary": "Open /context after the finished calibration fix from cast-first-task",
-			"city": { "wall": { "name": "context-t", "crop": "795x332+512+310" } },
+			"city": { "wall": { "name": "context-t", "crop": "1054x440+524+196", "size": "795x332" } },
 			"repo": "calibration-lab",
 			"fixture": "calibration-cli",
 			"historyFrom": "cast-first-task",
@@ -2766,7 +2772,8 @@
 					"type": "Remember for this repo: run the tests with npm test, never with vitest.",
 					"keys": ["Enter"]
 				},
-				{ "wait": "Remembered for|✓ Done\\s·", "pause": 0.8, "type": "/memory", "keys": ["Enter"] },
+				{ "pause": 2 },
+				{ "pause": 0.8, "type": "/memory", "keys": ["Enter"] },
 				{ "wait": "❯\\s+Lessons\\s+1\\b(?!/)", "pause": 0.6, "shot": "memory" }
 			]
 		},
