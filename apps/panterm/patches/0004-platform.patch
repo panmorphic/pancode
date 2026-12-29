@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: platform hooks for menus, option keys, window identity and Wayland chrome
 
 diff --git a/frontends/rioterm/src/router/window.rs b/frontends/rioterm/src/router/window.rs
-index 043535d..ccb2c99 100644
+index df5cf69ef65491328bbbb4c6d3bdec98a054e4eb..e7eeb029502c3a4a13415c9b5554602dcd1bd716 100644
 --- a/frontends/rioterm/src/router/window.rs
 +++ b/frontends/rioterm/src/router/window.rs
 @@ -1,10 +1,8 @@
@@ -15,7 +15,7 @@ index 043535d..ccb2c99 100644
 -    CursorIcon, Fullscreen, Icon, ImePurpose, Window, WindowAttributes,
 -};
 +use rio_window::window::{CursorIcon, Icon, ImePurpose, Window, WindowAttributes};
- 
+
 -pub const LOGO_ICON: &[u8; 410598] = include_bytes!("./resources/images/rio-logo.ico");
 +pub const LOGO_ICON: &[u8] = include_bytes!("./resources/images/panterm-logo.ico");
  // Terminal W/H constraints
@@ -27,7 +27,7 @@ index 043535d..ccb2c99 100644
  ))]
 -pub const APPLICATION_ID: &str = "Rio";
 +pub const APPLICATION_ID: &str = env!("PANTERM_APP_ID");
- 
+
  pub fn create_window_builder(
      title: &str,
 @@ -73,14 +71,22 @@ pub fn create_window_builder(
@@ -37,7 +37,7 @@ index 043535d..ccb2c99 100644
 -        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
 +        window_builder = window_builder.with_name(app_name, app_name);
      }
- 
+
      #[cfg(all(feature = "wayland", not(any(target_os = "macos", windows))))]
      {
          use rio_window::platform::wayland::WindowAttributesExtWayland;
@@ -53,12 +53,12 @@ index 043535d..ccb2c99 100644
 +            window_builder = window_builder.with_integrated_csd();
 +        }
      }
- 
+
      #[cfg(target_os = "windows")]
 @@ -150,27 +156,9 @@ pub fn create_window_builder(
          window_builder = window_builder.with_cloaked(true);
      }
- 
+
 -    // The quake window ignores `window.mode`: a fullscreen or
 -    // maximized mode would defeat the dropdown, and its geometry is
 -    // recomputed from the target monitor on every show anyway.
@@ -83,7 +83,7 @@ index 043535d..ccb2c99 100644
 +    // Non-quake startup geometry (first-launch maximized + persisted
 +    // size/position/maximized restore) is applied in `RouteWindow::from_target`
 +    // via `panterm_geometry::apply_startup_geometry`.
- 
+
      window_builder
  }
 @@ -208,6 +196,7 @@ pub fn configure_window(winit_window: &Window, config: &Config) {
@@ -93,207 +93,9 @@ index 043535d..ccb2c99 100644
 +            "auto" => winit_window.set_option_as_alt(OptionAsAlt::Auto),
              _ => {}
          }
- 
-diff --git a/rio-notifier/src/lib.rs b/rio-notifier/src/lib.rs
-index c4fd813..2596853 100644
---- a/rio-notifier/src/lib.rs
-+++ b/rio-notifier/src/lib.rs
-@@ -1,3 +1,5 @@
-+mod panterm;
-+
- /// Request notification authorization from the OS.
- /// On macOS this triggers the permission prompt on first call.
- /// No-op on other platforms.
-@@ -14,12 +16,9 @@ pub fn request_authorization() {
- ///
- /// Spawns a background thread so the caller is never blocked.
- pub fn send_notification(title: &str, body: &str) {
--    let title = if title.is_empty() {
--        "Rio".to_string()
--    } else {
--        title.to_string()
-+    let Some((title, body)) = panterm::normalize_notification(title, body) else {
-+        return;
-     };
--    let body = body.to_string();
- 
-     std::thread::spawn(move || {
-         platform::notify(&title, &body);
-@@ -79,7 +78,8 @@ mod platform {
-             content.setTitle(&NSString::from_str(title));
-             content.setBody(&NSString::from_str(body));
- 
--            let identifier = NSString::from_str("rio-notification");
-+            let id_str = crate::panterm::next_notification_id();
-+            let identifier = NSString::from_str(&id_str);
-             let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-                 &identifier,
-                 &content,
-@@ -107,13 +107,17 @@ mod platform {
-         ) else {
-             return;
-         };
--        let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
-+        let mut hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
-+        hints.insert(
-+            "desktop-entry",
-+            zbus::zvariant::Value::from(env!("PANTERM_APP_ID")),
-+        );
-         let _: Result<u32, _> = proxy.call(
-             "Notify",
-             &(
--                "Rio",          // app_name
--                0u32,           // replaces_id
--                "rio",          // app_icon
-+                env!("PANTERM_WINDOW_TITLE"), // app_name
-+                0u32,                         // replaces_id
-+                env!("PANTERM_APP_ID"),       // app_icon
-                 title,          // summary
-                 body,           // body
-                 &[] as &[&str], // actions
-@@ -134,10 +138,7 @@ mod platform {
-         let Ok(xml) = XmlDocument::new() else {
-             return;
-         };
--        let toast_xml = format!(
--            r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
--            title, body,
--        );
-+        let toast_xml = crate::panterm::build_windows_toast_xml(title, body);
-         if xml.LoadXml(&HSTRING::from(&toast_xml)).is_err() {
-             return;
-         }
-@@ -145,7 +146,9 @@ mod platform {
-             return;
-         };
-         let Ok(notifier) =
--            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("Rio"))
-+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(env!(
-+                "PANTERM_APP_ID"
-+            )))
-         else {
-             return;
-         };
-diff --git a/rio-notifier/src/panterm.rs b/rio-notifier/src/panterm.rs
-new file mode 100644
-index 0000000..4d60e30
---- /dev/null
-+++ b/rio-notifier/src/panterm.rs
-@@ -0,0 +1,112 @@
-+//! PanTerm notification normalization, XML escaping, and platform identifiers.
-+
-+use std::sync::atomic::{AtomicU64, Ordering};
-+
-+static NEXT_NOTIFICATION_ID: AtomicU64 = AtomicU64::new(1);
-+
-+/// Normalize notification title/body from OSC 9 or OSC 777:
-+/// - Drop notifications whose title and body are both blank so stray sequences
-+///   never pop empty toasts.
-+/// - Default an empty title (e.g. OSC 9) to `[panterm].window_title` (`PanCode`).
-+pub(crate) fn normalize_notification(title: &str, body: &str) -> Option<(String, String)> {
-+    let title = title.trim();
-+    let body = body.trim();
-+    if title.is_empty() && body.is_empty() {
-+        return None;
-+    }
-+    let resolved_title = if title.is_empty() {
-+        env!("PANTERM_WINDOW_TITLE").to_string()
-+    } else {
-+        title.to_string()
-+    };
-+    Some((resolved_title, body.to_string()))
-+}
-+
-+/// Strip characters forbidden in XML 1.0 and escape XML special characters so
-+/// arbitrary terminal text (`&`, `<`, `>`, `"`, `'`, control chars) never
-+/// causes Windows `XmlDocument::LoadXml` to reject the toast payload.
-+#[allow(dead_code)]
-+pub(crate) fn escape_xml_text(input: &str) -> String {
-+    let mut out = String::with_capacity(input.len());
-+    for ch in input.chars() {
-+        match ch {
-+            '&' => out.push_str("&amp;"),
-+            '<' => out.push_str("&lt;"),
-+            '>' => out.push_str("&gt;"),
-+            '"' => out.push_str("&quot;"),
-+            '\'' => out.push_str("&apos;"),
-+            '\t' | '\n' | '\r' => out.push(ch),
-+            c if c < '\u{20}' || c == '\u{7f}' => {}
-+            c => out.push(c),
-+        }
-+    }
-+    out
-+}
-+
-+/// Build a valid Windows `ToastGeneric` XML payload with escaped text elements.
-+#[allow(dead_code)]
-+pub(crate) fn build_windows_toast_xml(title: &str, body: &str) -> String {
-+    let escaped_title = escape_xml_text(title);
-+    let escaped_body = escape_xml_text(body);
-+    if escaped_body.is_empty() {
-+        format!(
-+            r#"<toast><visual><binding template="ToastGeneric"><text>{escaped_title}</text></binding></visual></toast>"#
-+        )
-+    } else {
-+        format!(
-+            r#"<toast><visual><binding template="ToastGeneric"><text>{escaped_title}</text><text>{escaped_body}</text></binding></visual></toast>"#
-+        )
-+    }
-+}
-+
-+/// Unique per-notification identifier for macOS `UNNotificationRequest` so
-+/// consecutive notifications do not overwrite one another.
-+#[allow(dead_code)]
-+pub(crate) fn next_notification_id() -> String {
-+    let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
-+    format!("panterm-notification-{id}")
-+}
-+
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
-+
-+    #[test]
-+    fn normalize_drops_blank_and_defaults_empty_title() {
-+        assert_eq!(normalize_notification("", ""), None);
-+        assert_eq!(normalize_notification("  ", "\n\t"), None);
-+        assert_eq!(
-+            normalize_notification("", "Turn complete"),
-+            Some((
-+                env!("PANTERM_WINDOW_TITLE").to_string(),
-+                "Turn complete".to_string()
-+            ))
-+        );
-+        assert_eq!(
-+            normalize_notification("  Attention ", " Needs approval "),
-+            Some(("Attention".to_string(), "Needs approval".to_string()))
-+        );
-+    }
-+
-+    #[test]
-+    fn windows_toast_xml_escapes_special_and_control_chars() {
-+        let xml = build_windows_toast_xml("PanCode <ask>", "a && b > \"c\" 'd'\x00\x07");
-+        assert_eq!(
-+            xml,
-+            r#"<toast><visual><binding template="ToastGeneric"><text>PanCode &lt;ask&gt;</text><text>a &amp;&amp; b &gt; &quot;c&quot; &apos;d&apos;</text></binding></visual></toast>"#
-+        );
-+        let title_only = build_windows_toast_xml("Ready", "");
-+        assert_eq!(
-+            title_only,
-+            r#"<toast><visual><binding template="ToastGeneric"><text>Ready</text></binding></visual></toast>"#
-+        );
-+    }
-+
-+    #[test]
-+    fn notification_ids_are_monotonic() {
-+        let first = next_notification_id();
-+        let second = next_notification_id();
-+        assert_ne!(first, second);
-+        assert!(first.starts_with("panterm-notification-"));
-+    }
-+}
+
 diff --git a/rio-window/examples/window.rs b/rio-window/examples/window.rs
-index eef29be..9665925 100644
+index 9228183386ce670f261d20c26346990d5553bced..80930239785f5a55948aa2b82a99035f5cd7a775 100644
 --- a/rio-window/examples/window.rs
 +++ b/rio-window/examples/window.rs
 @@ -683,7 +683,7 @@ impl WindowState {
@@ -306,22 +108,22 @@ index eef29be..9665925 100644
          info!("Setting option as alt {:?}", self.option_as_alt);
          self.window.set_option_as_alt(self.option_as_alt);
 diff --git a/rio-window/src/application.rs b/rio-window/src/application.rs
-index da7fe8e..da095b4 100644
+index da7fe8efdddb6a783d5fa6f2974356563a1364d9..da095b4ae135f9f518e3a3e3776b1cb750faf5fe 100644
 --- a/rio-window/src/application.rs
 +++ b/rio-window/src/application.rs
 @@ -1,7 +1,6 @@
  //! End user application handling.
- 
+
 -use crate::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 -use crate::event::{KeyEvent, Modifiers};
 +use crate::event::{DeviceEvent, DeviceId, MenuAction, StartCause, WindowEvent};
  use crate::event_loop::ActiveEventLoop;
  use crate::window::WindowId;
- 
+
 @@ -232,12 +231,7 @@ pub trait ApplicationHandler<T: 'static = ()> {
          let _ = event_loop;
      }
- 
+
 -    fn hook_event(
 -        &mut self,
 -        event_loop: &ActiveEventLoop,
@@ -334,12 +136,12 @@ index da7fe8e..da095b4 100644
      }
  }
 diff --git a/rio-window/src/event.rs b/rio-window/src/event.rs
-index 288b0c3..6253ae6 100644
+index 288b0c3c87365fa4e73f9df4fae5154070f8843d..6253ae605b9a88d919464391d9dc44765beaa690 100644
 --- a/rio-window/src/event.rs
 +++ b/rio-window/src/event.rs
 @@ -113,7 +113,17 @@ pub enum Event<T: 'static> {
      },
- 
+
      OpenConfig,
 -    HookEvent(KeyEvent, Modifiers),
 +    MenuAction(MenuAction),
@@ -354,7 +156,7 @@ index 288b0c3..6253ae6 100644
 +    SplitRight,
 +    SplitDown,
  }
- 
+
  impl<T> Event<T> {
 @@ -132,7 +142,7 @@ impl<T> Event<T> {
              MemoryWarning => Ok(MemoryWarning),
@@ -366,10 +168,10 @@ index 288b0c3..6253ae6 100644
      }
  }
 diff --git a/rio-window/src/event_loop.rs b/rio-window/src/event_loop.rs
-index d45de4e..3a30940 100644
+index 2026cc5907bb4f1e3c8219c7e3f349a4a915b97b..a71967fb2e83e328ae1b2a87b7e94a1251f9a64b 100644
 --- a/rio-window/src/event_loop.rs
 +++ b/rio-window/src/event_loop.rs
-@@ -703,9 +703,7 @@ pub(crate) fn dispatch_event_for_app<T: 'static, A: ApplicationHandler<T>>(
+@@ -659,9 +659,7 @@ pub(crate) fn dispatch_event_for_app<T: 'static, A: ApplicationHandler<T>>(
          Event::LoopExiting => app.exiting(event_loop),
          Event::MemoryWarning => app.memory_warning(event_loop),
          Event::Opened { urls } => app.open_urls(event_loop, urls),
@@ -380,8 +182,55 @@ index d45de4e..3a30940 100644
          Event::OpenConfig => app.open_config(event_loop),
      }
  }
+diff --git a/rio-window/src/notification.rs b/rio-window/src/notification.rs
+index d3045df2cb5227c4689e13694bcbcd6735e9860f..b6bdd3426b492f77f4984666771fdedf3c0839af 100644
+--- a/rio-window/src/notification.rs
++++ b/rio-window/src/notification.rs
+@@ -26,6 +26,18 @@
+ //! notification the platform refuses (no permission, no notification daemon,
+ //! no bundle identifier) is dropped silently.
+
++use std::sync::atomic::{AtomicU64, Ordering};
++
++static NEXT_NOTIFICATION_ID: AtomicU64 = AtomicU64::new(1);
++
++/// Unique per-notification identifier for macOS `UNNotificationRequest` so
++/// consecutive notifications do not overwrite one another.
++#[allow(dead_code)]
++pub(crate) fn next_notification_id() -> String {
++    let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
++    format!("panterm-notification-{id}")
++}
++
+ /// Ask the user for permission to post notifications.
+ ///
+ /// On macOS this shows the system permission prompt the first time it is
+@@ -120,7 +132,7 @@ impl Notification {
+         #[cfg(any(macos_platform, windows_platform, x11_platform, wayland_platform))]
+         {
+             let spawned = std::thread::Builder::new()
+-                .name("rio-notification".into())
++                .name("panterm-notification".into())
+                 .spawn(move || crate::platform_impl::notification::show(&self));
+
+             if let Err(err) = spawned {
+@@ -134,6 +146,14 @@ impl Notification {
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn notification_ids_are_monotonic() {
++        let first = next_notification_id();
++        let second = next_notification_id();
++        assert_ne!(first, second);
++        assert!(first.starts_with("panterm-notification-"));
++    }
++
+     #[test]
+     fn new_has_only_a_title() {
+         let notification = Notification::new("title");
 diff --git a/rio-window/src/platform/macos.rs b/rio-window/src/platform/macos.rs
-index 77de346..7951c40 100644
+index 77de346984fd7e05eadee268bd441c520b46c0a2..7951c40159cf8c5a7ab4af8ba2ee5bc66a58192c 100644
 --- a/rio-window/src/platform/macos.rs
 +++ b/rio-window/src/platform/macos.rs
 @@ -593,7 +593,7 @@ impl ActiveEventLoopExtMacOS for ActiveEventLoop {
@@ -414,10 +263,10 @@ index 77de346..7951c40 100644
 +    }
  }
 diff --git a/rio-window/src/platform/wayland.rs b/rio-window/src/platform/wayland.rs
-index aa75bb2..7219b42 100644
+index aa75bb268583a9bd846a0a2dffb8becd6ab52200..7219b420ae229e9564265e81adbb446a54a7307a 100644
 --- a/rio-window/src/platform/wayland.rs
 +++ b/rio-window/src/platform/wayland.rs
-@@ -66,6 +66,9 @@
+@@ -66,6 +66,9 @@ impl WindowExtWayland for Window {}
 
  /// Additional methods on [`WindowAttributes`] that are specific to Wayland.
  pub trait WindowAttributesExtWayland {
@@ -427,7 +276,7 @@ index aa75bb2..7219b42 100644
      /// Build window with the given name.
      ///
      /// The `general` name sets an application ID, which should match the `.desktop`
-@@ -77,6 +80,11 @@
+@@ -77,6 +80,11 @@ pub trait WindowAttributesExtWayland {
  }
 
  impl WindowAttributesExtWayland for WindowAttributes {
@@ -439,11 +288,27 @@ index aa75bb2..7219b42 100644
      #[inline]
      fn with_name(
          mut self,
+diff --git a/rio-window/src/platform_impl/linux/common/notification.rs b/rio-window/src/platform_impl/linux/common/notification.rs
+index edf745e088b08e97b9919f53c1cd4ff950fb3ef0..2a2470bfc654d563aa621bb2091c22ed7d5ab595 100644
+--- a/rio-window/src/platform_impl/linux/common/notification.rs
++++ b/rio-window/src/platform_impl/linux/common/notification.rs
+@@ -30,7 +30,10 @@ pub(crate) fn show(notification: &Notification) {
+     } else {
+         Cow::Borrowed(notification.body.as_str())
+     };
+-    let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
++    let mut hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
++    if let Some(id) = notification.icon.as_deref() {
++        hints.insert("desktop-entry", zbus::zvariant::Value::from(id));
++    }
+     let _: Result<u32, _> = proxy.call(
+         "Notify",
+         &(
 diff --git a/rio-window/src/platform_impl/linux/mod.rs b/rio-window/src/platform_impl/linux/mod.rs
-index 4b05714..90825a7 100644
+index c892ae977c6ef6b601d9f48bce405d441ecc0b63..d3c1665a27a1e0586153b13e5bbe596eb5ae6e4a 100644
 --- a/rio-window/src/platform_impl/linux/mod.rs
 +++ b/rio-window/src/platform_impl/linux/mod.rs
-@@ -75,6 +75,8 @@
+@@ -75,6 +75,8 @@ impl ApplicationName {
 
  #[derive(Clone, Debug)]
  pub struct PlatformSpecificWindowAttributes {
@@ -452,7 +317,7 @@ index 4b05714..90825a7 100644
      pub name: Option<ApplicationName>,
      pub activation_token: Option<ActivationToken>,
      #[cfg(x11_platform)]
-@@ -98,6 +100,8 @@
+@@ -98,6 +100,8 @@ pub struct X11WindowAttributes {
  impl Default for PlatformSpecificWindowAttributes {
      fn default() -> Self {
          Self {
@@ -462,10 +327,10 @@ index 4b05714..90825a7 100644
              activation_token: None,
              #[cfg(x11_platform)]
 diff --git a/rio-window/src/platform_impl/linux/wayland/window/mod.rs b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
-index 61a96fa..d388e1b 100644
+index 64eab28003374dd75c33555b450cfa4dc6f39861..a0332513e186b4f5e64d971bf9a5225c4aca9eed 100644
 --- a/rio-window/src/platform_impl/linux/wayland/window/mod.rs
 +++ b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
-@@ -119,6 +119,7 @@
+@@ -119,6 +119,7 @@ impl Window {
              size,
              window.clone(),
              attributes.preferred_theme,
@@ -473,10 +338,11 @@ index 61a96fa..d388e1b 100644
          );
 
          // Set transparency hint.
-@@ -442,6 +443,20 @@
+@@ -441,6 +442,20 @@ impl Window {
+         self.window_state.lock().unwrap().set_decorate(decorate)
      }
 
-     #[inline]
++    #[inline]
 +    pub fn uses_integrated_csd(&self) -> bool {
 +        self.window_state.lock().unwrap().uses_integrated_csd()
 +    }
@@ -490,15 +356,14 @@ index 61a96fa..d388e1b 100644
 +            .is_some_and(|configure| configure.is_tiled())
 +    }
 +
-+    #[inline]
+     #[inline]
      pub fn is_decorated(&self) -> bool {
          self.window_state.lock().unwrap().is_decorated()
-     }
 diff --git a/rio-window/src/platform_impl/linux/wayland/window/state.rs b/rio-window/src/platform_impl/linux/wayland/window/state.rs
-index 9294c71..24cfe9a 100644
+index 66943f4f0710c3f98e6e8cac3feaa9ec0b5e5b69..8f158e19f2e049f4c9364af9eaab487decec42b4 100644
 --- a/rio-window/src/platform_impl/linux/wayland/window/state.rs
 +++ b/rio-window/src/platform_impl/linux/wayland/window/state.rs
-@@ -125,6 +125,8 @@
+@@ -125,6 +125,8 @@ pub struct WindowState {
 
      /// Whether we should decorate the frame.
      decorate: bool,
@@ -507,7 +372,7 @@ index 9294c71..24cfe9a 100644
 
      /// Min size.
      min_inner_size: LogicalSize<u32>,
-@@ -174,6 +176,7 @@
+@@ -174,6 +176,7 @@ impl WindowState {
          initial_size: Size,
          window: Window,
          theme: Option<Theme>,
@@ -515,7 +380,7 @@ index 9294c71..24cfe9a 100644
      ) -> Self {
          let compositor = winit_state.compositor_state.clone();
          let pointer_constraints = winit_state.pointer_constraints.clone();
-@@ -200,6 +203,7 @@
+@@ -200,6 +203,7 @@ impl WindowState {
              selected_cursor: Default::default(),
              cursor_visible: true,
              decorate: true,
@@ -523,7 +388,7 @@ index 9294c71..24cfe9a 100644
              fractional_scale,
              frame: None,
              frame_callback_state: FrameCallbackState::None,
-@@ -286,6 +290,7 @@
+@@ -286,6 +290,7 @@ impl WindowState {
 
          if let Some(subcompositor) = subcompositor.as_ref().filter(|_| {
              configure.decoration_mode == DecorationMode::Client
@@ -531,7 +396,7 @@ index 9294c71..24cfe9a 100644
                  && self.frame.is_none()
                  && !self.csd_fails
          }) {
-@@ -355,6 +360,11 @@
+@@ -355,6 +360,11 @@ impl WindowState {
                  .unwrap_or(new_size.height);
          }
 
@@ -543,7 +408,7 @@ index 9294c71..24cfe9a 100644
          let new_state = configure.state;
          let old_state = self
              .last_configure
-@@ -374,7 +384,7 @@
+@@ -374,7 +384,7 @@ impl WindowState {
          // NOTE: Set the configure before doing a resize, since we query it during it.
          self.last_configure = Some(configure);
 
@@ -552,7 +417,7 @@ index 9294c71..24cfe9a 100644
              self.resize(new_size);
              true
          } else {
-@@ -572,8 +582,19 @@
+@@ -572,8 +582,19 @@ impl WindowState {
          self.last_configure.is_some()
      }
 
@@ -573,7 +438,7 @@ index 9294c71..24cfe9a 100644
              .last_configure
              .as_ref()
 diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
-index 201dbfc..31e2965 100644
+index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b3f5cce87 100644
 --- a/rio-window/src/platform_impl/macos/app_delegate.rs
 +++ b/rio-window/src/platform_impl/macos/app_delegate.rs
 @@ -1,5 +1,3 @@
@@ -593,7 +458,7 @@ index 201dbfc..31e2965 100644
  use crate::window::WindowId as RootWindowId;
 @@ -113,7 +111,7 @@ declare_class!(
                  let panel: *mut Object = msg_send![class!(NSAlert), new];
- 
+
                  let prompt = "All sessions will be closed";
 -                let title = "Quit Rio terminal?";
 +                let title = "Quit PanCode?";
@@ -639,7 +504,7 @@ index 201dbfc..31e2965 100644
 +                self.dispatch_menu_action(MenuAction::Copy);
              }
          }
- 
+
          #[method(paste:)]
          fn paste(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -654,7 +519,7 @@ index 201dbfc..31e2965 100644
 +                self.dispatch_menu_action(MenuAction::Paste);
              }
          }
- 
+
          #[method(rioCreateTab:)]
          fn create_tab(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -669,7 +534,7 @@ index 201dbfc..31e2965 100644
 +                self.dispatch_menu_action(MenuAction::CreateTab);
              }
          }
- 
+
          #[method(rioClose:)]
          fn close_tab(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -684,7 +549,7 @@ index 201dbfc..31e2965 100644
 +                self.dispatch_menu_action(MenuAction::CloseTab);
              }
          }
- 
+
          #[method(rioSplitRight:)]
          fn split_right(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -699,7 +564,7 @@ index 201dbfc..31e2965 100644
 +                self.dispatch_menu_action(MenuAction::SplitRight);
              }
          }
- 
+
          #[method(rioSplitDown:)]
          fn split_down(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -714,11 +579,11 @@ index 201dbfc..31e2965 100644
 +                self.dispatch_menu_action(MenuAction::SplitDown);
              }
          }
- 
+
 @@ -614,40 +561,8 @@ impl ApplicationDelegate {
          self.handle_event(Event::NewEvents(StartCause::CreateWindow));
      }
- 
+
 -    pub fn dispatch_hook(&self, key: KeyEvent, modifiers: Modifiers) {
 -        self.handle_event(Event::HookEvent(key, modifiers));
 -    }
@@ -756,10 +621,10 @@ index 201dbfc..31e2965 100644
 +    pub fn dispatch_menu_action(&self, action: MenuAction) {
 +        self.handle_event(Event::MenuAction(action));
      }
- 
+
      pub fn dispatch_open_configuration(&self) {
 diff --git a/rio-window/src/platform_impl/macos/event.rs b/rio-window/src/platform_impl/macos/event.rs
-index dc6f84b..4baa025 100644
+index a54519224be5ea4ed442626e65503763a4531b47..3b6c0b81679d3d1cad7031a5b1230323c78c9aa8 100644
 --- a/rio-window/src/platform_impl/macos/event.rs
 +++ b/rio-window/src/platform_impl/macos/event.rs
 @@ -12,12 +12,14 @@ use crate::keyboard::{
@@ -768,16 +633,16 @@ index dc6f84b..4baa025 100644
  };
 +use crate::platform::macos::OptionAsAlt;
  use crate::platform_impl::platform::ffi;
- 
+
  #[derive(Debug, Clone, PartialEq, Eq, Hash)]
  pub struct KeyEventExtra {
      pub text_with_all_modifiers: Option<SmolStr>,
      pub key_without_modifiers: Key,
 +    pub option_as_alt: OptionAsAlt,
  }
- 
+
  /// Ignores ALL modifiers.
-@@ -117,6 +119,7 @@ pub(crate) fn create_key_event(
+@@ -115,6 +117,7 @@ pub(crate) fn create_key_event(
      is_press: bool,
      is_repeat: bool,
      key_override: Option<PhysicalKey>,
@@ -785,7 +650,7 @@ index dc6f84b..4baa025 100644
  ) -> KeyEvent {
      use ElementState::{Pressed, Released};
      let state = if is_press { Pressed } else { Released };
-@@ -204,6 +207,7 @@ pub(crate) fn create_key_event(
+@@ -202,6 +205,7 @@ pub(crate) fn create_key_event(
          platform_specific: KeyEventExtra {
              text_with_all_modifiers,
              key_without_modifiers,
@@ -794,12 +659,12 @@ index dc6f84b..4baa025 100644
      }
  }
 diff --git a/rio-window/src/platform_impl/macos/menu.rs b/rio-window/src/platform_impl/macos/menu.rs
-index c399c05..7ffe3de 100644
+index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a671f024f34 100644
 --- a/rio-window/src/platform_impl/macos/menu.rs
 +++ b/rio-window/src/platform_impl/macos/menu.rs
 @@ -14,14 +14,14 @@ pub fn initialize(app: &NSApplication) {
      let menubar = NSMenu::new(mtm);
- 
+
      let app_menu_item = NSMenuItem::new(mtm);
 -    let shell_menu_item = NSMenuItem::new(mtm);
 +    let tab_menu_item = NSMenuItem::new(mtm);
@@ -807,7 +672,7 @@ index c399c05..7ffe3de 100644
      let view_menu_item = NSMenuItem::new(mtm);
      let help_menu_item = NSMenuItem::new(mtm);
      let window_menu_item = NSMenuItem::new(mtm);
- 
+
      menubar.addItem(&app_menu_item);
 -    menubar.addItem(&shell_menu_item);
 +    menubar.addItem(&tab_menu_item);
@@ -817,7 +682,7 @@ index c399c05..7ffe3de 100644
 @@ -47,28 +47,9 @@ pub fn initialize(app: &NSApplication) {
      // Separator menu item
      let sep_first = NSMenuItem::separatorItem(mtm);
- 
+
 -    let open_config_title = ns_string!("Edit Configuration");
 -    let open_config = menu_item(
 -        mtm,
@@ -841,7 +706,7 @@ index c399c05..7ffe3de 100644
 -        }),
 -    );
 +    let hide_item = menu_item(mtm, &hide_item_title, Some(sel!(hide:)), None);
- 
+
      // Hide other applications menu item
      let hide_others_item_title = ns_string!("Hide Others");
 @@ -76,13 +57,7 @@ pub fn initialize(app: &NSApplication) {
@@ -857,10 +722,10 @@ index c399c05..7ffe3de 100644
 -        }),
 +        None,
      );
- 
+
      // Show applications menu item
 @@ -99,27 +74,7 @@ pub fn initialize(app: &NSApplication) {
- 
+
      // Quit application menu item
      let quit_item_title = ns_string!("Quit ").stringByAppendingString(&process_name);
 -    let quit_item = menu_item(
@@ -885,13 +750,13 @@ index c399c05..7ffe3de 100644
 -        }),
 -    );
 +    let quit_item = menu_item(mtm, &quit_item_title, Some(sel!(terminate:)), None);
- 
+
      let create_tab_item_title = ns_string!("New Tab");
      let create_tab_item = menu_item(
 @@ -132,7 +87,7 @@ pub fn initialize(app: &NSApplication) {
          }),
      );
- 
+
 -    let close_item_title = ns_string!("Close");
 +    let close_item_title = ns_string!("Close Tab");
      let close_item = menu_item(
@@ -907,7 +772,7 @@ index c399c05..7ffe3de 100644
 -        }),
 +        None,
      );
- 
+
      let create_split_vertical_item_title = ns_string!("Split Down");
 @@ -159,13 +111,7 @@ pub fn initialize(app: &NSApplication) {
          mtm,
@@ -922,12 +787,12 @@ index c399c05..7ffe3de 100644
 -        }),
 +        None,
      );
- 
+
      let copy_title = ns_string!("Copy");
 @@ -189,7 +135,7 @@ pub fn initialize(app: &NSApplication) {
          }),
      );
- 
+
 -    let shell_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Shell")) };
 +    let tab_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Tab")) };
      let edit_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Edit")) };
@@ -959,7 +824,7 @@ index c399c05..7ffe3de 100644
      edit_menu.addItem(&paste_item);
      edit_menu_item.setSubmenu(Some(&edit_menu));
 diff --git a/rio-window/src/platform_impl/macos/mod.rs b/rio-window/src/platform_impl/macos/mod.rs
-index b718231..59e4202 100644
+index b718231a39d94a95ea29c7342cb3fa8e0d2ea570..59e42028fdafd54c77eb0af5d1b6ef837a8e4a7e 100644
 --- a/rio-window/src/platform_impl/macos/mod.rs
 +++ b/rio-window/src/platform_impl/macos/mod.rs
 @@ -14,6 +14,7 @@ mod glass;
@@ -970,9 +835,22 @@ index b718231..59e4202 100644
  mod view;
  mod window;
  mod window_delegate;
+diff --git a/rio-window/src/platform_impl/macos/notification.rs b/rio-window/src/platform_impl/macos/notification.rs
+index 733b179be06cd830340b1c54831c0567f7f54942..d5f3724133a2baec17ec71bc78aeb173402a18cc 100644
+--- a/rio-window/src/platform_impl/macos/notification.rs
++++ b/rio-window/src/platform_impl/macos/notification.rs
+@@ -55,7 +55,7 @@ pub(crate) fn show(notification: &Notification) {
+         content.setTitle(&NSString::from_str(&notification.title));
+         content.setBody(&NSString::from_str(&notification.body));
+
+-        let identifier = NSString::from_str("rio-notification");
++        let identifier = NSString::from_str(&crate::notification::next_notification_id());
+         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+             &identifier,
+             &content,
 diff --git a/rio-window/src/platform_impl/macos/panterm_option.rs b/rio-window/src/platform_impl/macos/panterm_option.rs
 new file mode 100644
-index 0000000..a71344f
+index 0000000000000000000000000000000000000000..82b2b4c51e3cf71a8adf28a67bd115a3d9dc953e
 --- /dev/null
 +++ b/rio-window/src/platform_impl/macos/panterm_option.rs
 @@ -0,0 +1,149 @@
@@ -1040,7 +918,7 @@ index 0000000..a71344f
 +            return self
 +                .fallback((id, keyboard_type), "the layout has no Unicode key data");
 +        };
-+        tracing::info!("option-as-alt auto: {id} (keyboard type {keyboard_type}) resolves to {resolved:?}");
++        log::info!("option-as-alt auto: {id} (keyboard type {keyboard_type}) resolves to {resolved:?}");
 +        self.key = Some((id, keyboard_type));
 +        self.resolved = resolved;
 +        resolved
@@ -1049,7 +927,7 @@ index 0000000..a71344f
 +    /// Text wins when the layout cannot be read; warns once per source.
 +    fn fallback(&mut self, key: (String, u8), reason: &str) -> OptionAsAlt {
 +        if self.key.as_ref() != Some(&key) {
-+            tracing::warn!(
++            log::warn!(
 +                "option-as-alt auto: {reason}; right Option types the layout's text and left Option is Alt"
 +            );
 +        }
@@ -1126,7 +1004,7 @@ index 0000000..a71344f
 +    }
 +}
 diff --git a/rio-window/src/platform_impl/macos/view.rs b/rio-window/src/platform_impl/macos/view.rs
-index dd3b3d1..83fb9bb 100644
+index b3d701db1c1d4fcceb1aa9707d283b66af6793f4..6a35b6deeafbfb8010e33dc6006dbb511a5a332a 100644
 --- a/rio-window/src/platform_impl/macos/view.rs
 +++ b/rio-window/src/platform_impl/macos/view.rs
 @@ -22,6 +22,7 @@ use super::event::{
@@ -1138,12 +1016,12 @@ index dd3b3d1..83fb9bb 100644
  use super::window_delegate::WindowDelegate;
  use super::DEVICE_ID;
 @@ -154,6 +155,8 @@ pub struct ViewState {
- 
+
      /// The state of the `Option` as `Alt`.
      option_as_alt: Cell<OptionAsAlt>,
 +    /// PanTerm: `OptionAsAlt::Auto` resolved for the active layout.
 +    option_as_alt_auto: RefCell<AutoOptionAsAlt>,
- 
+
      /// Modifier mask deciding when a key event is forwarded to the IME.
      /// A key event is forwarded when no modifier is pressed, or when the
 @@ -533,7 +536,8 @@ declare_class!(
@@ -1153,7 +1031,7 @@ index dd3b3d1..83fb9bb 100644
 -            let event = replace_event(event, self.option_as_alt());
 +            let option_as_alt = self.effective_option_as_alt();
 +            let event = replace_event(event, option_as_alt);
- 
+
              // Snapshot the NSEvent characters so `insertText:` can tell IME
              // direct commits (e.g. SKK hiragana mode) from raw key pass-through.
 @@ -616,7 +620,13 @@ declare_class!(
@@ -1174,12 +1052,12 @@ index dd3b3d1..83fb9bb 100644
 @@ -636,7 +646,8 @@ declare_class!(
              // Set flag to indicate we're in a key event
              self.ivars().in_key_event.set(true);
- 
+
 -            let event = replace_event(event, self.option_as_alt());
 +            let option_as_alt = self.effective_option_as_alt();
 +            let event = replace_event(event, option_as_alt);
              self.update_modifiers(&event, false);
- 
+
              // We want to send keyboard input when we are currently in the ground state.
 @@ -646,7 +657,7 @@ declare_class!(
              ) {
@@ -1192,7 +1070,7 @@ index dd3b3d1..83fb9bb 100644
              }
 @@ -696,7 +707,13 @@ declare_class!(
                  .expect("could not find current event");
- 
+
              self.update_modifiers(&event, false);
 -            let event = create_key_event(&event, true, unsafe { event.isARepeat() }, None);
 +            let event = create_key_event(
@@ -1202,7 +1080,7 @@ index dd3b3d1..83fb9bb 100644
 +                None,
 +                self.effective_option_as_alt(),
 +            );
- 
+
              self.queue_event(WindowEvent::KeyboardInput {
                  device_id: DEVICE_ID,
 @@ -959,6 +976,7 @@ impl WinitView {
@@ -1216,7 +1094,7 @@ index dd3b3d1..83fb9bb 100644
 @@ -1127,6 +1145,14 @@ impl WinitView {
          self.ivars().option_as_alt.get()
      }
- 
+
 +    /// PanTerm: the behavior a key event gets now, with `Auto` resolved for the active layout.
 +    fn effective_option_as_alt(&self) -> OptionAsAlt {
 +        match self.option_as_alt() {
@@ -1230,7 +1108,7 @@ index dd3b3d1..83fb9bb 100644
      }
 @@ -1157,8 +1183,13 @@ impl WinitView {
                  let physical_key = scancode_to_physicalkey(scancode as u32);
- 
+
                  // We'll correct the `is_press` later.
 -                let mut event =
 -                    create_key_event(ns_event, false, false, Some(physical_key));
@@ -1241,27 +1119,80 @@ index dd3b3d1..83fb9bb 100644
 +                    Some(physical_key),
 +                    self.effective_option_as_alt(),
 +                );
- 
+
                  let key = code_to_key(physical_key, scancode);
                  // Ignore processing of unknown modifiers because we can't determine whether
 diff --git a/rio-window/src/platform_impl/windows/event_loop.rs b/rio-window/src/platform_impl/windows/event_loop.rs
-index fd9d615..35ddcd8 100644
+index dde9f638ebc6a4170db3ea850b76374ab29cff48..783c012751404eed8b2a9733efbfdb993a005810 100644
 --- a/rio-window/src/platform_impl/windows/event_loop.rs
 +++ b/rio-window/src/platform_impl/windows/event_loop.rs
 @@ -2931,7 +2931,7 @@ unsafe fn confirm_close_native(hwnd: HWND) -> bool {
      use std::iter::once;
      use std::os::windows::ffi::OsStrExt;
- 
+
 -    let title: Vec<u16> = OsStr::new("Close Rio terminal?")
 +    let title: Vec<u16> = OsStr::new("Close PanCode?")
          .encode_wide()
          .chain(once(0))
          .collect();
+diff --git a/rio-window/src/platform_impl/windows/notification.rs b/rio-window/src/platform_impl/windows/notification.rs
+index 2c4fcc79189c4461dfddf6fcd25e2b43cbb88c52..d4e3a31a3862c06d35388198cf9442fca16a0ecf 100644
+--- a/rio-window/src/platform_impl/windows/notification.rs
++++ b/rio-window/src/platform_impl/windows/notification.rs
+@@ -34,10 +34,17 @@ pub(crate) fn show(notification: &Notification) {
+ }
+
+ fn toast_xml(title: &str, body: &str) -> String {
++    let body = escape_xml(body);
++    if body.is_empty() {
++        return format!(
++            r#"<toast><visual><binding template="ToastGeneric"><text>{}</text></binding></visual></toast>"#,
++            escape_xml(title),
++        );
++    }
+     format!(
+         r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
+         escape_xml(title),
+-        escape_xml(body),
++        body,
+     )
+ }
+
+@@ -56,7 +63,7 @@ fn escape_xml(text: &str) -> String {
+             '"' => escaped.push_str("&quot;"),
+             '\'' => escaped.push_str("&apos;"),
+             '\t' | '\n' | '\r' => escaped.push(c),
+-            c if c < ' ' || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
++            c if c < ' ' || c == '\u{7f}' || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
+             c => escaped.push(c),
+         }
+     }
+@@ -67,6 +74,20 @@ fn escape_xml(text: &str) -> String {
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn windows_toast_xml_escapes_special_and_control_chars() {
++        let xml = toast_xml("PanCode <ask>", "a && b > \"c\" 'd'\x00\x07");
++        assert_eq!(
++            xml,
++            r#"<toast><visual><binding template="ToastGeneric"><text>PanCode &lt;ask&gt;</text><text>a &amp;&amp; b &gt; &quot;c&quot; &apos;d&apos;</text></binding></visual></toast>"#
++        );
++        let title_only = toast_xml("Ready", "");
++        assert_eq!(
++            title_only,
++            r#"<toast><visual><binding template="ToastGeneric"><text>Ready</text></binding></visual></toast>"#
++        );
++    }
++
+     #[test]
+     fn escapes_markup() {
+         assert_eq!(
 diff --git a/rio-window/src/window.rs b/rio-window/src/window.rs
-index b19897a..383c429 100644
+index f5d03ca2199e651a2f54e00a050816c187225363..86450f8a08ed883a1b7ccb6dc9c38166defb533b 100644
 --- a/rio-window/src/window.rs
 +++ b/rio-window/src/window.rs
-@@ -1206,6 +1206,30 @@
+@@ -1126,6 +1126,30 @@ impl Window {
              .maybe_wait_on_main(|w| w.fullscreen().map(|f| f.into()))
      }
 

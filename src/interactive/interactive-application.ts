@@ -8,6 +8,7 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { formatOpenPointsCounts, openPointsCounts } from "../domains/session/open-points.js";
 import { activePath } from "../domains/session/tree/active-path.js";
 import { TuiAltScreen } from "../engine/tui.js";
+import type { LiveSessionActivity } from "../lib/heartbeat/heartbeat.js";
 import { updateSessionLiveActivity } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
@@ -158,6 +159,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		},
 	});
 	let waitingSessionId: string | null = null;
+	let reportActivity: ((activity: LiveSessionActivity) => void) | undefined;
 	const sessionFile = createSessionFileRecorder({
 		...(deps.sessionFile ? { path: deps.sessionFile } : {}),
 		snapshot: () => exitSummary.snapshot(),
@@ -173,6 +175,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			}
 		},
 		onLiveChange: (activity, sessionName) => {
+			reportActivity?.(activity);
 			// The exit summary names no session until its first model turn ends; the live record needs it from the start (#103).
 			const sessionId = deps.session?.current()?.id ?? null;
 			if (sessionId !== null) updateSessionLiveActivity(sessionId, activity, sessionName);
@@ -336,6 +339,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				})
 			: null;
 	const appPresentation = createAppPresentation(scope);
+	reportActivity = appPresentation.programStatus.activity;
 	const { presentation, keybindings, chatPanel, notifications, notify, editor, chatRenderer } = appPresentation;
 	const appProjection = createAppProjection(scope);
 	const { interactiveRestart } = appProjection;

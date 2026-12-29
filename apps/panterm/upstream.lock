@@ -4,7 +4,7 @@
 # Rust toolchain version is NOT restated here: build.sh reads upstream's rust-toolchain.toml.
 
 [panterm]
-version = "0.5.32-24"
+version = "0.6.0-1"
 product_name = "PanTerm"
 window_title = "PanCode"
 company_name = "PanCode"
@@ -13,8 +13,8 @@ bundle_identifier = "dev.pancode.PanCode"
 
 [upstream]
 repo = "https://github.com/raphamorim/rio.git"
-tag = "v0.5.32"
-sha = "54f7f9257ba84af84cccfc087fe4be50da6f1ded"
+tag = "v0.6.0"
+sha = "b45c5cfb38baebb1ac65f6645c65a35e0b8ae4a0"
 
 [tools.rust]
 # Rust toolchain version is NOT restated here: build.sh reads upstream's rust-toolchain.toml.
@@ -23,7 +23,7 @@ sha = "54f7f9257ba84af84cccfc087fe4be50da6f1ded"
 # build.sh verifies the manifest and required component tarballs, then runs rustup against that
 # verified local file:// mirror.
 dist_server = "https://static.rust-lang.org"
-dist_manifest_sha256 = "fb152be80975c194aa5fc684b2aec3a6e14e2b855efe2faa4e5f8ae6e590f463"
+dist_manifest_sha256 = "3051e859570f64a8c5acb9d09e87425db52c7d97287c67e8f6d57d7d34ef9258"
 
 [tools.cargo_xwin]
 version = "0.24.2"

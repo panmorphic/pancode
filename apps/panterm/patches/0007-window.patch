@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: startup, tray handover, geometry, refresh and router h
 
 diff --git a/frontends/rioterm/src/application/panterm.rs b/frontends/rioterm/src/application/panterm.rs
 new file mode 100644
-index 0000000..5fb8994
+index 0000000000000000000000000000000000000000..78450613d5e5abf4a2111d5960b9b14e7b10ee9b
 --- /dev/null
 +++ b/frontends/rioterm/src/application/panterm.rs
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,228 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, PROGRESS_STALE_AFTER};
 +use rio_backend::event::WindowId;
@@ -197,9 +197,49 @@ index 0000000..5fb8994
 +        }
 +    }
 +}
++
++/// Normalize notification title/body from OSC 9 or OSC 777:
++/// - Drop notifications whose title and body are both blank so stray sequences
++///   never pop empty toasts.
++/// - Default an empty title (e.g. OSC 9) to `[panterm].window_title` (`PanCode`).
++pub(crate) fn normalize_notification(title: &str, body: &str) -> Option<(String, String)> {
++    let title = title.trim();
++    let body = body.trim();
++    if title.is_empty() && body.is_empty() {
++        return None;
++    }
++    let resolved_title = if title.is_empty() {
++        env!("PANTERM_WINDOW_TITLE").to_string()
++    } else {
++        title.to_string()
++    };
++    Some((resolved_title, body.to_string()))
++}
++
++#[cfg(test)]
++mod notification_tests {
++    use super::*;
++
++    #[test]
++    fn normalize_drops_blank_and_defaults_empty_title() {
++        assert_eq!(normalize_notification("", ""), None);
++        assert_eq!(normalize_notification("  ", "\n\t"), None);
++        assert_eq!(
++            normalize_notification("", "Turn complete"),
++            Some((
++                env!("PANTERM_WINDOW_TITLE").to_string(),
++                "Turn complete".to_string()
++            ))
++        );
++        assert_eq!(
++            normalize_notification("  Attention ", " Needs approval "),
++            Some(("Attention".to_string(), "Needs approval".to_string()))
++        );
++    }
++}
 diff --git a/frontends/rioterm/src/panterm_geometry.rs b/frontends/rioterm/src/panterm_geometry.rs
 new file mode 100644
-index 0000000..a2e99bd
+index 0000000000000000000000000000000000000000..5c555339519bb48f6511fea54a8cf1975dedd006
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_geometry.rs
 @@ -0,0 +1,660 @@
@@ -545,13 +585,13 @@ index 0000000..a2e99bd
 +        Ok(c) => c,
 +        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
 +        Err(err) => {
-+            tracing::warn!("panterm geometry: failed to read {}: {err}", path.display());
++            log::warn!("panterm geometry: failed to read {}: {err}", path.display());
 +            return None;
 +        }
 +    };
 +    let parsed = WindowGeometryState::parse_toml(&content);
 +    if parsed.is_none() {
-+        tracing::warn!(
++        log::warn!(
 +            "panterm geometry: ignoring malformed state file {}",
 +            path.display()
 +        );
@@ -685,7 +725,7 @@ index 0000000..a2e99bd
 +                self.last_saved = Some(self.state.clone());
 +            }
 +            Err(err) => {
-+                tracing::warn!(
++                log::warn!(
 +                    "panterm geometry: failed to save {}: {err}",
 +                    state_file_path(&self.config_dir).display()
 +                );
@@ -865,7 +905,7 @@ index 0000000..a2e99bd
 +}
 diff --git a/frontends/rioterm/src/panterm_refresh.rs b/frontends/rioterm/src/panterm_refresh.rs
 new file mode 100644
-index 0000000..8b2410a
+index 0000000000000000000000000000000000000000..8b2410ae2177437e1daf622b9793d383ec65a5a5
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_refresh.rs
 @@ -0,0 +1,101 @@
@@ -972,7 +1012,7 @@ index 0000000..8b2410a
 +}
 diff --git a/frontends/rioterm/src/panterm_startup.rs b/frontends/rioterm/src/panterm_startup.rs
 new file mode 100644
-index 0000000..b6be607
+index 0000000000000000000000000000000000000000..b6be607cb86798de71bdf7a537f82d0bd9ed9ec7
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_startup.rs
 @@ -0,0 +1,120 @@
@@ -1098,7 +1138,7 @@ index 0000000..b6be607
 +}
 diff --git a/frontends/rioterm/src/panterm_tray.rs b/frontends/rioterm/src/panterm_tray.rs
 new file mode 100644
-index 0000000..1ddc2b7
+index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd32f0562e
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_tray.rs
 @@ -0,0 +1,500 @@
@@ -1604,10 +1644,10 @@ index 0000000..1ddc2b7
 +}
 diff --git a/frontends/rioterm/src/router/panterm.rs b/frontends/rioterm/src/router/panterm.rs
 new file mode 100644
-index 0000000..88773aa
+index 0000000000000000000000000000000000000000..07da9e84829c176e014226817515ce5312126b81
 --- /dev/null
 +++ b/frontends/rioterm/src/router/panterm.rs
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,64 @@
 +use super::*;
 +
 +impl RouteWindow<'_> {
@@ -1623,15 +1663,7 @@ index 0000000..88773aa
 +        }
 +        let report = crate::panterm_refresh::format_refresh_report(current);
 +        if let Some(item) = self.screen.context_manager.get_by_route_id(route_id) {
-+            let subscribed = item
-+                .val
-+                .terminal
-+                .lock()
-+                .mode()
-+                .contains(rio_backend::crosswords::Mode::REFRESH_RATE_REPORT);
-+            if subscribed {
-+                item.val.messenger.send_bytes(report.into_bytes());
-+            }
++            item.val.messenger.send_reply(report.into_bytes());
 +        }
 +    }
 +
@@ -1674,7 +1706,7 @@ index 0000000..88773aa
 +                    .mode()
 +                    .contains(rio_backend::crosswords::Mode::REFRESH_RATE_REPORT);
 +                if subscribed {
-+                    item.val.messenger.send_bytes(report.as_bytes().to_vec());
++                    item.val.messenger.send_write(report.as_bytes().to_vec());
 +                }
 +            }
 +        }

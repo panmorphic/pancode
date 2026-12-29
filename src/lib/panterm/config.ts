@@ -91,7 +91,7 @@ const ANSI_SLOTS: ReadonlyArray<readonly [hue: string, normal: PaletteColor, bri
 	["cyan", "cyanReading", "cyanStrong"],
 ];
 
-const DARK_FRAME_PAPER: Hex = "#2a3439";
+const DARK_FRAME_PAPER: Hex = "#14181b";
 
 /**
  * PanTerm #86 status strip fills: Waiting (`warning`), Done (`orangeFocal`), and Failed (`error`) composite over
@@ -333,6 +333,8 @@ function renderPantermConfigToml(
 		"confirm-before-quit = false",
 		"# PanTerm launches PanCode, not an interactive shell; skip shell-integration hook extraction.",
 		"shell-integration = false",
+		"# PanCode takes pastes bracketed; the window's own paste question would draw in colours that are not the theme's.",
+		"paste-protection = false",
 		"# PanCode renders its own fullscreen TUI and scroll state; hide terminal scrollbar chrome.",
 		"enable-scroll-bar = false",
 		"# Preset DEC mode 2027 grapheme clustering so multi-codepoint emoji and PanCode glyphs align on first paint.",

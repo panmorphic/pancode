@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: tab/pane model, grouping, window api, workspace restor
 
 diff --git a/frontends/rioterm/src/context/launch.rs b/frontends/rioterm/src/context/launch.rs
 new file mode 100644
-index 0000000..663e1f8
+index 0000000000000000000000000000000000000000..948803f9c776ded6e832d87eb58105676bb5bc82
 --- /dev/null
 +++ b/frontends/rioterm/src/context/launch.rs
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,126 @@
 +use super::*;
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
@@ -72,10 +72,6 @@ index 0000000..663e1f8
 +            .into());
 +        }
 +        let context = Self::create_context(
-+            (
-+                &pane.cursor_from_ref(),
-+                pane.renderable_content.has_blinking_enabled,
-+            ),
 +            self.event_proxy.clone(),
 +            self.window_id,
 +            next_rich_text_id(),
@@ -110,20 +106,17 @@ index 0000000..663e1f8
 +                self.contexts.insert(index, grid);
 +                self.index_tab(index);
 +            }
-+            Err(err) => tracing::error!("cannot create terminal: {err}"),
++            Err(err) => log::error!("cannot create terminal: {err}"),
 +        }
 +    }
 +
 +    pub(crate) fn new_grid(&self, rich_text_id: usize) -> Result<ContextGrid<T>, String> {
 +        let config = self.spawn_config(self.current());
-+        let current = self.current();
-+        let cursor = current.cursor_from_ref();
 +        // Even a lone pane's dimensions exclude the sidebar after reflow.
 +        // A new grid needs the full window plus its separate scaled margin.
 +        let dimension = self.current_grid().grid_dimension();
 +
 +        let new_context = ContextManager::create_context(
-+            (&cursor, current.renderable_content.has_blinking_enabled),
 +            self.event_proxy.clone(),
 +            self.window_id,
 +            rich_text_id,
@@ -144,10 +137,10 @@ index 0000000..663e1f8
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000..c5ee971
+index 0000000..6ea15bd
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,312 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -221,6 +214,7 @@ index 0000000..c5ee971
 +            pane.release_views();
 +            let exit = crate::panterm_exit::ChildExitStatus::from_raw(raw_status);
 +            pane.exit_status = Some(exit);
++            pane.waiting_on = None;
 +            if !pane.exited {
 +                pane.status = if exit == crate::panterm_exit::ChildExitStatus::Success {
 +                    crate::panterm_tab::TabStatus::Done
@@ -259,6 +253,7 @@ index 0000000..c5ee971
 +        use crate::panterm_tab::TabStatus;
 +        if !other_live {
 +            grid.style.status = TabStatus::Idle;
++            grid.waiting_on = None;
 +        }
 +        let pane = grid.get_mut(node)?.context_mut();
 +        if let Binding::Opening(target) = &pane.workspace {
@@ -405,7 +400,7 @@ index 0000000..c5ee971
 +        };
 +        if grid.len() > 1 {
 +            if !grid.destroy_pane(node, sugarloaf) {
-+                tracing::error!("failed to remove pane {route_id}");
++                log::error!("failed to remove pane {route_id}");
 +                return false;
 +            }
 +            self.routes.remove(&route_id);
@@ -460,10 +455,10 @@ index 0000000..c5ee971
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000..9c24f68
+index 0000000..5fea2ab
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,975 @@
+@@ -0,0 +1,978 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -816,13 +811,12 @@ index 0000000..9c24f68
 +                }
 +                .ok_or_else(|| format!("no visible surface {id}"))?;
 +                let prev_index = tabs.current_index();
-+                tabs.select_tab(at);
 +                if let Some(node) = node {
-+                    let grid = tabs.current_grid_mut();
++                    let grid = &mut tabs.contexts[at];
 +                    grid.current = node;
 +                    grid.raise_float(node);
-+                    tabs.select_route_from_current_grid();
 +                }
++                tabs.select_tab(at);
 +                let new_index = tabs.current_index();
 +                tabs.current_grid_mut().settle_zoom(&mut self.sugarloaf);
 +                if prev_index != new_index {
@@ -852,7 +846,11 @@ index 0000000..9c24f68
 +                    if style.pinned {
 +                        return Err("show the tab before pinning it".into());
 +                    }
-+                    tabs.grid_mut(tab).ok_or("no tab")?.style = style;
++                    let grid = tabs.grid_mut(tab).ok_or("no tab")?;
++                    grid.style = style;
++                    if style.status != TabStatus::Waiting {
++                        grid.waiting_on = None;
++                    }
 +                } else {
 +                    tabs.set_tab_style(index(tab)?, style);
 +                }
@@ -1441,7 +1439,7 @@ index 0000000..9c24f68
 +}
 diff --git a/frontends/rioterm/src/context/panterm_api.rs b/frontends/rioterm/src/context/panterm_api.rs
 new file mode 100644
-index 0000000..7127be5
+index 0000000000000000000000000000000000000000..7127be5b64253c95af14996b41ebcc72339e853f
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm_api.rs
 @@ -0,0 +1,288 @@
@@ -1735,10 +1733,10 @@ index 0000000..7127be5
 +}
 diff --git a/frontends/rioterm/src/context/placement.rs b/frontends/rioterm/src/context/placement.rs
 new file mode 100644
-index 0000000..99acfb6
+index 0000000000000000000000000000000000000000..e601d092d67bab52d6ce585cbeb663e489c6194d
 --- /dev/null
 +++ b/frontends/rioterm/src/context/placement.rs
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,320 @@
 +use super::panterm::{PaneId, Placement, TabId};
 +use super::*;
 +use taffy::NodeId;
@@ -1842,8 +1840,8 @@ index 0000000..99acfb6
 +        if parked {
 +            self.park_with_origin(grid, origin);
 +        } else {
-+            if let Some(sugarloaf) = sugarloaf {
-+                grid.resize(width, height, sugarloaf);
++            if sugarloaf.is_some() {
++                grid.resize(width, height);
 +            } else {
 +                grid.width = width;
 +                grid.height = height;
@@ -1874,12 +1872,7 @@ index 0000000..99acfb6
 +        let grid = dest
 +            .and_then(|tab| self.grid(tab))
 +            .unwrap_or_else(|| self.current_grid());
-+        let current = grid.current();
 +        let mut pane = Self::create_context(
-+            (
-+                &current.cursor_from_ref(),
-+                current.renderable_content.has_blinking_enabled,
-+            ),
 +            self.event_proxy.clone(),
 +            self.window_id,
 +            next_rich_text_id(),
@@ -2044,7 +2037,7 @@ index 0000000..99acfb6
 +            if let Some(sugarloaf) = sugarloaf {
 +                grid.update_dimensions(sugarloaf);
 +            } else {
-+                grid.apply_taffy_layout_no_surface();
++                grid.apply_taffy_layout(false);
 +            }
 +            self.routes.insert(id, (tab, target));
 +            tab
@@ -2066,22 +2059,23 @@ index 0000000..99acfb6
 +}
 diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
 new file mode 100644
-index 0000000..5d00326
+index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b64a63fc96
 --- /dev/null
 +++ b/frontends/rioterm/src/context/recovery.rs
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,341 @@
 +use super::*;
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
 +    pub(super) fn configured_launcher_config(
 +        &self,
-+    ) -> Result<(ContextManagerConfig, bool), String> {
++    ) -> Result<ContextManagerConfig, String> {
 +        let mut configured = rio_backend::config::Config::try_load()
 +            .map_err(|err| format!("cannot load the PanCode launcher: {err:?}"))?;
 +        configured.overwrite_based_on_platform();
-+        let blinking = configured.cursor.blinking;
 +        let config = ContextManagerConfig {
 +            shell: configured.shell,
++            cursor_blinking: configured.cursor.blinking,
++            cursor_shape: configured.cursor.shape,
 +            cwd: false,
 +            working_dir: None,
 +            launch_env: Vec::new(),
@@ -2089,7 +2083,7 @@ index 0000000..5d00326
 +            use_fork: false,
 +            ..self.config.clone()
 +        };
-+        Ok((config, blinking))
++        Ok(config)
 +    }
 +
 +    fn build_dead_pane(
@@ -2097,7 +2091,6 @@ index 0000000..5d00326
 +        target: &SavedPaneTarget,
 +        tab_id: usize,
 +        dimension: ContextDimension,
-+        cursor: Cursor,
 +    ) -> Result<Context<T>, String> {
 +        let route_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
 +        let rich_text_id = next_rich_text_id();
@@ -2162,7 +2155,6 @@ index 0000000..5d00326
 +            }
 +        };
 +        pane.tab_id = tab_id;
-+        pane.renderable_content.cursor = cursor;
 +        pane.terminal
 +            .lock()
 +            .unset_private_mode(PrivateMode::Named(NamedPrivateMode::ShowCursor));
@@ -2176,7 +2168,6 @@ index 0000000..5d00326
 +        saved: &SavedNode,
 +        tab_id: usize,
 +        dimension: ContextDimension,
-+        cursor: &Cursor,
 +    ) -> Result<(), String> {
 +        let SavedNode::Split {
 +            direction,
@@ -2191,21 +2182,19 @@ index 0000000..5d00326
 +            second.first_leaf(),
 +            tab_id,
 +            dimension,
-+            cursor.clone(),
 +        )?;
 +        let down = matches!(direction, SavedSplitDirection::Down);
 +        let share = (f32::from(*ratio_milli) / 1000.0).clamp(0.1, 0.9);
 +        let second_node = grid
 +            .attach_tile(node_id, down, share, second_pane, None)
 +            .map_err(|(message, _)| format!("cannot restore split layout: {message}"))?;
-+        self.populate_saved_node(grid, node_id, first, tab_id, dimension, cursor)?;
++        self.populate_saved_node(grid, node_id, first, tab_id, dimension)?;
 +        self.populate_saved_node(
 +            grid,
 +            second_node,
 +            second,
 +            tab_id,
 +            dimension,
-+            cursor,
 +        )
 +    }
 +
@@ -2215,7 +2204,6 @@ index 0000000..5d00326
 +        }
 +        let dimension = self.current_grid().grid_dimension();
 +        let margin = self.current_grid().scaled_margin;
-+        let cursor = self.current().cursor_from_ref();
 +        let mut restored = Vec::with_capacity(saved.len());
 +        for tab in saved {
 +            let tab_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -2223,7 +2211,6 @@ index 0000000..5d00326
 +                tab.layout.first_leaf(),
 +                tab_id,
 +                dimension,
-+                cursor.clone(),
 +            )?;
 +            let mut grid = ContextGrid::new(
 +                first_pane,
@@ -2239,14 +2226,12 @@ index 0000000..5d00326
 +                &tab.layout,
 +                tab_id,
 +                dimension,
-+                &cursor,
 +            )?;
 +            for float in &tab.floats {
 +                let pane = self.build_dead_pane(
 +                    &float.target,
 +                    tab_id,
 +                    dimension,
-+                    cursor.clone(),
 +                )?;
 +                grid.attach_float(pane, float.rect, None)
 +                    .map_err(|(message, _)| {
@@ -2275,7 +2260,6 @@ index 0000000..5d00326
 +        &mut self,
 +        index: usize,
 +        config: &ContextManagerConfig,
-+        blinking: bool,
 +        sugarloaf: Option<&mut Sugarloaf>,
 +    ) -> Result<bool, String> {
 +        let keys = self.contexts[index].drawable_panes();
@@ -2295,7 +2279,6 @@ index 0000000..5d00326
 +                Binding::Unbound
 +            };
 +            let pane = Self::create_context(
-+                (&old.cursor_from_ref(), blinking),
 +                self.event_proxy.clone(),
 +                self.window_id,
 +                next_rich_text_id(),
@@ -2316,7 +2299,7 @@ index 0000000..5d00326
 +            if let Some(sugarloaf) = sugarloaf {
 +                self.contexts[index].update_dimensions(sugarloaf);
 +            } else {
-+                self.contexts[index].apply_taffy_layout_no_surface();
++                self.contexts[index].apply_taffy_layout(false);
 +            }
 +        }
 +        Ok(any)
@@ -2325,11 +2308,10 @@ index 0000000..5d00326
 +    /// Activate the current saved tab using the managed launcher, never the
 +    /// window's `-e` override or a saved shell command.
 +    pub fn resume_tab(&mut self, sugarloaf: &mut Sugarloaf) -> Result<(), String> {
-+        let (config, blinking) = self.configured_launcher_config()?;
++        let config = self.configured_launcher_config()?;
 +        let any = self.resume_tab_at_with_config(
 +            self.current_index,
 +            &config,
-+            blinking,
 +            Some(sugarloaf),
 +        )?;
 +        if !any {
@@ -2348,10 +2330,10 @@ index 0000000..5d00326
 +        active_tab: Option<usize>,
 +        sugarloaf: Option<&mut Sugarloaf>,
 +    ) {
-+        let (config, blinking) = match self.configured_launcher_config() {
++        let config = match self.configured_launcher_config() {
 +            Ok(cfg) => cfg,
 +            Err(err) => {
-+                tracing::warn!("auto-restore could not load PanCode launcher: {err}");
++                log::warn!("auto-restore could not load PanCode launcher: {err}");
 +                return;
 +            }
 +        };
@@ -2359,7 +2341,6 @@ index 0000000..5d00326
 +            restored_count,
 +            active_tab,
 +            &config,
-+            blinking,
 +            sugarloaf,
 +        );
 +    }
@@ -2369,7 +2350,6 @@ index 0000000..5d00326
 +        restored_count: usize,
 +        active_tab: Option<usize>,
 +        config: &ContextManagerConfig,
-+        blinking: bool,
 +        mut sugarloaf: Option<&mut Sugarloaf>,
 +    ) -> usize {
 +        let limit = restored_count.min(self.contexts.len());
@@ -2378,13 +2358,12 @@ index 0000000..5d00326
 +            match self.resume_tab_at_with_config(
 +                index,
 +                config,
-+                blinking,
 +                sugarloaf.as_deref_mut(),
 +            ) {
 +                Ok(true) => activated += 1,
 +                Ok(false) => {}
 +                Err(err) => {
-+                    tracing::warn!(
++                    log::warn!(
 +                        "auto-restore could not start saved tab {index}: {err}"
 +                    );
 +                    for item in self.contexts[index].contexts_mut().values_mut() {
@@ -2427,10 +2406,10 @@ index 0000000..5d00326
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000..25c8dbd
+index 0000000..b4320ee
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,904 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2686,7 +2665,7 @@ index 0000000..25c8dbd
 +        }
 +        let mut grid = self.contexts.remove(index);
 +        if grid.zoomed.take().is_some() {
-+            grid.apply_taffy_layout_no_surface();
++            grid.apply_taffy_layout(false);
 +            grid.mark_all_panes_for_zoom_change_opt(sugarloaf.as_deref_mut());
 +        }
 +        if let Some(sugarloaf) = sugarloaf {
@@ -2766,7 +2745,7 @@ index 0000000..25c8dbd
 +                                    if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
 +                                        dest_grid.update_dimensions(sugarloaf);
 +                                    } else {
-+                                        dest_grid.apply_taffy_layout_no_surface();
++                                        dest_grid.apply_taffy_layout(false);
 +                                    }
 +                                    self.routes.insert(pane_id, (origin.tab, new_node));
 +                                    self.render_tab_title(origin.tab);
@@ -2864,6 +2843,9 @@ index 0000000..25c8dbd
 +            self.pinned_count() - usize::from(was_pinned)
 +        };
 +        self.contexts[index].style = style;
++        if style.status != crate::panterm_tab::TabStatus::Waiting {
++            self.contexts[index].waiting_on = None;
++        }
 +        if index != target {
 +            self.reorder_tab(index, target);
 +        }
@@ -3143,6 +3125,7 @@ index 0000000..25c8dbd
 +            Some(pane) if !pane.exited => {
 +                let changed = std::mem::replace(&mut pane.status, status) != status;
 +                if changed {
++                    pane.waiting_on = None;
 +                    crate::panterm_control::changed();
 +                }
 +                changed
@@ -3333,7 +3316,7 @@ index 0000000..25c8dbd
 +}
 diff --git a/frontends/rioterm/src/panterm_exit.rs b/frontends/rioterm/src/panterm_exit.rs
 new file mode 100644
-index 0000000..a878674
+index 0000000000000000000000000000000000000000..a87867481a9dfe0bc0bc939785af186e17230065
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_exit.rs
 @@ -0,0 +1,201 @@
@@ -3540,10 +3523,10 @@ index 0000000..a878674
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000..c56a253
+index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710aa72426c
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,1034 @@
+@@ -0,0 +1,1033 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume. The file is data, never a launch command, ticket, or
 +//! environment.
@@ -4304,7 +4287,7 @@ index 0000000..c56a253
 +        if let Err(err) = saved {
 +            // In PanCode's words: the person reads this in the window.
 +            let message = format!("PanCode could not save this window's layout:\n{err}");
-+            tracing::warn!("{message}");
++            log::warn!("{message}");
 +            if let Some((_, first)) = windows.first_mut() {
 +                first.report_error(&RioError {
 +                    report: RioErrorType::Notice(message),
@@ -4527,7 +4510,6 @@ index 0000000..c56a253
 +            saved.tabs.len(),
 +            saved.active_tab,
 +            &test_cfg,
-+            false,
 +            None,
 +        );
 +        assert_eq!(activated, 2);
@@ -4580,7 +4562,7 @@ index 0000000..c56a253
 +}
 diff --git a/frontends/rioterm/src/sidebar_state.rs b/frontends/rioterm/src/sidebar_state.rs
 new file mode 100644
-index 0000000..843eb31
+index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207daa71afa47
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_state.rs
 @@ -0,0 +1,480 @@
@@ -4882,7 +4864,7 @@ index 0000000..843eb31
 +            Ok(state) => state,
 +            Err(e) if e.kind() == io::ErrorKind::NotFound => SidebarState::default(),
 +            Err(e) => {
-+                tracing::warn!("Not overwriting unreadable sidebar.json: {e}");
++                log::warn!("Not overwriting unreadable sidebar.json: {e}");
 +                return Self::default();
 +            }
 +        };
@@ -4920,7 +4902,7 @@ index 0000000..843eb31
 +                None
 +            }
 +            Err(e) => {
-+                tracing::warn!("Cannot write sidebar.json: {e}");
++                log::warn!("Cannot write sidebar.json: {e}");
 +                self.dirty = Some((now, now));
 +                Some(now + quiet)
 +            }
@@ -5066,13 +5048,14 @@ index 0000000..843eb31
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..d1d9c58
+index 0000000..7a88ae9
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1136 @@
+@@ -0,0 +1,1212 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
-+use crate::context::{panterm::TabId, Context, ContextManager};
++use crate::context::panterm::{PaneId, TabId};
++use crate::context::{Context, ContextGrid, ContextManager};
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::sidebar_state::{Accent, IslandIcon, ProjectKey, SidebarState, UNASSIGNED};
 +use rio_backend::event::EventListener;
@@ -5107,6 +5090,13 @@ index 0000000..d1d9c58
 +
 +#[derive(Clone)]
 +pub enum SidebarRow {
++    NeedsHeader {
++        count: usize,
++    },
++    HiddenHeader {
++        count: usize,
++    },
++    Shortcut(TabShortcut),
 +    Island {
 +        island_id: String,
 +        name: String,
@@ -5149,6 +5139,74 @@ index 0000000..d1d9c58
 +        grouped: bool,
 +        offered: bool,
 +    },
++}
++
++#[derive(Clone)]
++pub struct TabShortcut {
++    pub tab_id: TabId,
++    pub pane: PaneId,
++    pub title: String,
++    pub style: TabStyle,
++    pub detail: Option<String>,
++}
++
++impl TabShortcut {
++    // Compare borrowed inputs before copying any titles or private lines.
++    pub fn sync<T: EventListener + Clone + Send + 'static>(
++        rows: &mut Vec<Self>,
++        index: usize,
++        grid: &ContextGrid<T>,
++        title: &str,
++        status: TabStatus,
++        attention: bool,
++    ) -> bool {
++        let target = if attention {
++            grid.contexts()
++                .values()
++                .map(|item| &item.val)
++                .filter(|pane| pane.status == status)
++                .min_by_key(|pane| (pane.waiting_on.is_none(), pane.route_id))
++        } else {
++            None
++        };
++        let pane = target.unwrap_or_else(|| grid.current()).route_id;
++        let detail = attention.then(|| {
++            if status == TabStatus::Failed {
++                "Review the error"
++            } else {
++                target
++                    .and_then(|p| p.waiting_on.as_deref())
++                    .or(grid.waiting_on.as_deref())
++                    .unwrap_or("Respond to the prompt")
++            }
++        });
++        let style = TabStyle {
++            status,
++            ..grid.style
++        };
++        if rows.get(index).is_some_and(|r| {
++            r.tab_id == grid.tab_id
++                && r.pane == pane
++                && r.title == title
++                && r.detail.as_deref() == detail
++                && tab_style_eq(r.style, style)
++        }) {
++            return false;
++        }
++        let row = Self {
++            tab_id: grid.tab_id,
++            pane,
++            title: title.to_owned(),
++            style,
++            detail: detail.map(str::to_owned),
++        };
++        if index == rows.len() {
++            rows.push(row);
++        } else {
++            rows[index] = row;
++        }
++        true
++    }
 +}
 +
 +pub fn tab_style_eq(a: TabStyle, b: TabStyle) -> bool {

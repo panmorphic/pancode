@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: graphics backend selection, shared pipelines and clipped pane layers
 
 diff --git a/sugarloaf/src/context/mod.rs b/sugarloaf/src/context/mod.rs
-index 408f03d..69af9b9 100644
+index 408f03de1edf497777b893213e6663c92f6c547b..69af9b9154dc6a5295d5be81b42a570d039a50f8 100644
 --- a/sugarloaf/src/context/mod.rs
 +++ b/sugarloaf/src/context/mod.rs
 @@ -4,6 +4,8 @@ pub mod metal;
@@ -18,7 +18,7 @@ index 408f03d..69af9b9 100644
  use crate::sugarloaf::{SugarloafBackend, SugarloafWindow};
 diff --git a/sugarloaf/src/context/panterm_backend.rs b/sugarloaf/src/context/panterm_backend.rs
 new file mode 100644
-index 0000000..5e7e652
+index 0000000000000000000000000000000000000000..73aee918a684211ccd49fd0589128b53aab04bc9
 --- /dev/null
 +++ b/sugarloaf/src/context/panterm_backend.rs
 @@ -0,0 +1,103 @@
@@ -79,7 +79,7 @@ index 0000000..5e7e652
 +    let surface = match instance.create_surface(window) {
 +        Ok(surface) => surface,
 +        Err(err) => {
-+            tracing::warn!(
++            log::warn!(
 +                "DX12 surface creation failed ({err}); falling back to {default_backends:?}"
 +            );
 +            return None;
@@ -96,7 +96,7 @@ index 0000000..5e7e652
 +    )) {
 +        Ok(adapter) => adapter,
 +        Err(err) => {
-+            tracing::warn!(
++            log::warn!(
 +                "no DX12 adapter available ({err}); falling back to {default_backends:?}"
 +            );
 +            return None;
@@ -105,11 +105,11 @@ index 0000000..5e7e652
 +
 +    match request_device(&adapter) {
 +        Ok((device, queue)) => {
-+            tracing::info!("selected DX12-first adapter: {:?}", adapter.get_info());
++            log::info!("selected DX12-first adapter: {:?}", adapter.get_info());
 +            Some((surface, adapter, device, queue))
 +        }
 +        Err(err) => {
-+            tracing::warn!(
++            log::warn!(
 +                "DX12 device creation failed ({err}); falling back to {default_backends:?}"
 +            );
 +            None
@@ -126,7 +126,7 @@ index 0000000..5e7e652
 +    None
 +}
 diff --git a/sugarloaf/src/context/vulkan.rs b/sugarloaf/src/context/vulkan.rs
-index 6b3be34..35f2dee 100644
+index 97e959b0aedef98494a101f8338d71fb1efc8169..ec46fe1bc32854fd5fd8408af59435addbd924a4 100644
 --- a/sugarloaf/src/context/vulkan.rs
 +++ b/sugarloaf/src/context/vulkan.rs
 @@ -1047,19 +1047,20 @@ impl Drop for VulkanContext {
@@ -163,7 +163,7 @@ index 6b3be34..35f2dee 100644
 
  fn create_pipeline_cache(device: &Device) -> vk::PipelineCache {
 diff --git a/sugarloaf/src/context/webgpu.rs b/sugarloaf/src/context/webgpu.rs
-index 1e37f44..16c134d 100644
+index 753c74ea1bf39b91c5fd8c38a45b84a025764125..0dc80e1357a5433ba292b898ebaff43ece35825c 100644
 --- a/sugarloaf/src/context/webgpu.rs
 +++ b/sugarloaf/src/context/webgpu.rs
 @@ -14,6 +14,8 @@ pub struct WgpuContext<'a> {
@@ -217,7 +217,7 @@ index 1e37f44..16c134d 100644
 +        queue: wgpu::Queue,
 +    ) -> WgpuContext<'a> {
          let adapter_info = adapter.get_info();
-         tracing::info!("Selected adapter: {:?}", adapter_info);
+         log::info!("Selected adapter: {:?}", adapter_info);
 
 @@ -251,6 +283,7 @@ impl<'a> WgpuContext<'a> {
              supports_f16: false,
@@ -228,10 +228,10 @@ index 1e37f44..16c134d 100644
      }
 
 diff --git a/sugarloaf/src/grid/cpu.rs b/sugarloaf/src/grid/cpu.rs
-index 4e53f99..5a7c23d 100644
+index 2055770769d5b2eb53078118194d32693a655f4f..5a8412bb9ef04f8eea4f8717846d11f6d0ee9935 100644
 --- a/sugarloaf/src/grid/cpu.rs
 +++ b/sugarloaf/src/grid/cpu.rs
-@@ -372,6 +372,7 @@ impl CpuGridRenderer {
+@@ -384,6 +384,7 @@ impl CpuGridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -239,7 +239,7 @@ index 4e53f99..5a7c23d 100644
      ) {
          let cell_w = uniforms.cell_size[0];
          let cell_h = uniforms.cell_size[1];
-@@ -411,7 +412,16 @@ impl CpuGridRenderer {
+@@ -423,7 +424,16 @@ impl CpuGridRenderer {
                  let y0 = (pad_top + (row as f32) * cell_h).round() as i32;
                  let x1 = (pad_left + ((col + 1) as f32) * cell_w).round() as i32;
                  let y1 = (pad_top + ((row + 1) as f32) * cell_h).round() as i32;
@@ -257,7 +257,7 @@ index 4e53f99..5a7c23d 100644
              }
          }
      }
-@@ -425,6 +435,7 @@ impl CpuGridRenderer {
+@@ -437,6 +447,7 @@ impl CpuGridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -265,7 +265,7 @@ index 4e53f99..5a7c23d 100644
      ) {
          let cell_w = uniforms.cell_size[0];
          let cell_h = uniforms.cell_size[1];
-@@ -473,8 +484,17 @@ impl CpuGridRenderer {
+@@ -485,8 +496,17 @@ impl CpuGridRenderer {
                      color = cursor_fg;
                  }
 
@@ -286,7 +286,7 @@ index 4e53f99..5a7c23d 100644
                  if glyph.atlas == CellText::ATLAS_COLOR {
                      blit_color(
 diff --git a/sugarloaf/src/grid/mod.rs b/sugarloaf/src/grid/mod.rs
-index bdf28ac..46fed93 100644
+index c418657b034870c668dfec24ef7bd7fbd9b0d374..e94ad953611230003a521d78e929f2c87a82fab1 100644
 --- a/sugarloaf/src/grid/mod.rs
 +++ b/sugarloaf/src/grid/mod.rs
 @@ -34,6 +34,33 @@ use crate::context::{Context, ContextType};
@@ -323,7 +323,7 @@ index bdf28ac..46fed93 100644
  /// Backend-dispatching grid renderer. One of these lives per terminal
  /// panel; it owns the per-panel cell buffers and submits grid draw
  /// calls to the sugarloaf context's encoder / render pass.
-@@ -270,9 +297,10 @@ impl GridRenderer {
+@@ -287,9 +314,10 @@ impl GridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -335,7 +335,7 @@ index bdf28ac..46fed93 100644
          }
      }
 
-@@ -283,9 +311,10 @@ impl GridRenderer {
+@@ -300,9 +328,10 @@ impl GridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -348,7 +348,7 @@ index bdf28ac..46fed93 100644
      }
 
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
-index 23b7493..00e1e13 100644
+index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237a705ee10 100644
 --- a/sugarloaf/src/grid/vulkan.rs
 +++ b/sugarloaf/src/grid/vulkan.rs
 @@ -28,16 +28,14 @@ const TEXT_FRAG_SPV: &[u8] =
@@ -857,7 +857,7 @@ index 23b7493..00e1e13 100644
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -1009,12 +974,12 @@ impl VulkanGridRenderer {
+@@ -1026,12 +991,12 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -872,7 +872,7 @@ index 23b7493..00e1e13 100644
                  0,
                  &[self.bg_descriptor_sets[slot]],
                  &[],
-@@ -1097,13 +1062,13 @@ impl VulkanGridRenderer {
+@@ -1114,13 +1079,13 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -888,7 +888,7 @@ index 23b7493..00e1e13 100644
                  0,
                  &[self.text_uniform_descriptor_sets[slot]],
                  &[],
-@@ -1124,7 +1089,7 @@ impl VulkanGridRenderer {
+@@ -1141,7 +1106,7 @@ impl VulkanGridRenderer {
                  self.shared.cmd_bind_descriptor_sets(
                      cmd,
                      vk::PipelineBindPoint::GRAPHICS,
@@ -897,7 +897,7 @@ index 23b7493..00e1e13 100644
                      1,
                      &[set],
                      &[],
-@@ -1136,7 +1101,7 @@ impl VulkanGridRenderer {
+@@ -1153,7 +1118,7 @@ impl VulkanGridRenderer {
                  };
                  self.shared.cmd_push_constants(
                      cmd,
@@ -906,7 +906,7 @@ index 23b7493..00e1e13 100644
                      vk::ShaderStageFlags::FRAGMENT,
                      0,
                      &is_color.to_ne_bytes(),
-@@ -1251,29 +1216,12 @@ impl Drop for VulkanGridRenderer {
+@@ -1268,29 +1233,12 @@ impl Drop for VulkanGridRenderer {
              // underlying device alive across this whole Drop —
              // `vkDestroyDevice` runs only after every clone is gone.
              let _ = self.shared.device_wait_idle();
@@ -939,7 +939,7 @@ index 23b7493..00e1e13 100644
      }
  }
 diff --git a/sugarloaf/src/grid/webgpu.rs b/sugarloaf/src/grid/webgpu.rs
-index 91a3c13..2ccbcfd 100644
+index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1cf599cce 100644
 --- a/sugarloaf/src/grid/webgpu.rs
 +++ b/sugarloaf/src/grid/webgpu.rs
 @@ -10,15 +10,62 @@
@@ -1295,7 +1295,16 @@ index 91a3c13..2ccbcfd 100644
          cpu[row_start..row_start + row_len].copy_from_slice(&bg[..row_len]);
          for slot in &mut cpu[row_start + row_len..row_start + self.cols as usize] {
              *slot = CellBg::TRANSPARENT;
-@@ -370,7 +417,7 @@ impl WgpuGridRenderer {
+@@ -360,7 +407,7 @@ impl WgpuGridRenderer {
+
+     pub fn scroll_rows(&mut self, start: u32, end: u32, delta: i32) -> bool {
+         let moved = super::scroll_cpu_rows(
+-            &mut self.bg_cpu[0],
++            &mut self.bg_cpu,
+             &mut self.fg_rows,
+             self.cols,
+             self.rows,
+@@ -387,7 +434,7 @@ impl WgpuGridRenderer {
              return;
          }
          let row_start = (row as usize) * (self.cols as usize);
@@ -1304,7 +1313,7 @@ index 91a3c13..2ccbcfd 100644
          for slot in &mut cpu[row_start..row_start + self.cols as usize] {
              *slot = CellBg::TRANSPARENT;
          }
-@@ -419,20 +466,12 @@ impl WgpuGridRenderer {
+@@ -436,20 +483,12 @@ impl WgpuGridRenderer {
          self.bg_dirty = true;
      }
 
@@ -1326,7 +1335,7 @@ index 91a3c13..2ccbcfd 100644
      }
 
      pub fn insert_glyph_color(
-@@ -440,13 +479,45 @@ impl WgpuGridRenderer {
+@@ -457,13 +496,45 @@ impl WgpuGridRenderer {
          key: GlyphKey,
          glyph: RasterizedGlyph<'_>,
      ) -> Option<AtlasSlot> {
@@ -1378,7 +1387,7 @@ index 91a3c13..2ccbcfd 100644
      }
 
      /// Record the cell-bg pass. Uploads the uniform buffer (cheap; the
-@@ -464,20 +535,20 @@ impl WgpuGridRenderer {
+@@ -481,20 +552,20 @@ impl WgpuGridRenderer {
 
          if self.bg_dirty {
              self.queue.write_buffer(
@@ -1403,7 +1412,7 @@ index 91a3c13..2ccbcfd 100644
      /// 32 B) of memcpy on Noop/CursorOnly damage frames.
      pub fn render_text(
          &mut self,
-@@ -490,13 +561,13 @@ impl WgpuGridRenderer {
+@@ -507,13 +578,13 @@ impl WgpuGridRenderer {
                  self.fg_staging.extend_from_slice(row);
              }
 
@@ -1421,7 +1430,7 @@ index 91a3c13..2ccbcfd 100644
                  0,
                  bytemuck::cast_slice(&self.fg_staging),
              );
-@@ -509,10 +580,10 @@ impl WgpuGridRenderer {
+@@ -526,10 +597,10 @@ impl WgpuGridRenderer {
              return;
          }
 
@@ -1435,7 +1444,7 @@ index 91a3c13..2ccbcfd 100644
      }
  }
 diff --git a/sugarloaf/src/renderer/batch.rs b/sugarloaf/src/renderer/batch.rs
-index 584bfb9..ccdd93b 100644
+index 584bfb935e220f4c9750a918373e207e8345960a..ccdd93b0607e272231ed133ec98c1339f4d90d2f 100644
 --- a/sugarloaf/src/renderer/batch.rs
 +++ b/sugarloaf/src/renderer/batch.rs
 @@ -234,6 +234,7 @@ impl Batch {
@@ -1628,7 +1637,7 @@ index 584bfb9..ccdd93b 100644
 +    }
 +}
 diff --git a/sugarloaf/src/renderer/cpu.rs b/sugarloaf/src/renderer/cpu.rs
-index f20b4bb..a1286bf 100644
+index 51232d07dbb572d589c9546ba7d164ef7158031a..a73717e6bfcced5b3b00450a86b833d0d5e40406 100644
 --- a/sugarloaf/src/renderer/cpu.rs
 +++ b/sugarloaf/src/renderer/cpu.rs
 @@ -288,18 +288,16 @@ pub fn render_cpu(
@@ -1753,7 +1762,7 @@ index f20b4bb..a1286bf 100644
      // QuadInstance pass: split borders, panel rects, scrollbar, dim
 diff --git a/sugarloaf/src/renderer/grid_pass.rs b/sugarloaf/src/renderer/grid_pass.rs
 new file mode 100644
-index 0000000..b73a336
+index 0000000000000000000000000000000000000000..b73a336131aafd507ea35c14cb26977f9119b854
 --- /dev/null
 +++ b/sugarloaf/src/renderer/grid_pass.rs
 @@ -0,0 +1,88 @@
@@ -1846,7 +1855,7 @@ index 0000000..b73a336
 +    true
 +}
 diff --git a/sugarloaf/src/renderer/image_cache/atlas.rs b/sugarloaf/src/renderer/image_cache/atlas.rs
-index 09352a7..6b1b5dc 100644
+index 09352a70eadf7815aba356ad480b3e277896094d..6b1b5dcf459c8559271cda74ca16fed2d951ca46 100644
 --- a/sugarloaf/src/renderer/image_cache/atlas.rs
 +++ b/sugarloaf/src/renderer/image_cache/atlas.rs
 @@ -155,6 +155,9 @@ impl AtlasAllocator {
@@ -1878,7 +1887,7 @@ index 09352a7..6b1b5dc 100644
      fn test_clear() {
          let mut atlas = AtlasAllocator::new(100, 100);
 diff --git a/sugarloaf/src/renderer/mod.rs b/sugarloaf/src/renderer/mod.rs
-index 898ccb7..27a752a 100644
+index fdc0a2c0f332b32feb304fcee4e8241a5c6f469d..c177e03829eaf51981f3b59b25df46f5f26611e9 100644
 --- a/sugarloaf/src/renderer/mod.rs
 +++ b/sugarloaf/src/renderer/mod.rs
 @@ -1,6 +1,7 @@
@@ -2138,7 +2147,7 @@ index 898ccb7..27a752a 100644
 -                // (one per placeholder cell with its own source rect).
 -                const MAX_IMAGE_INSTANCES: usize = 1024;
 -                if image_draws.len() > MAX_IMAGE_INSTANCES {
--                    tracing::warn!(
+-                    log::warn!(
 -                        "image_draws ({}) exceeds vertex buffer capacity ({}); \
 -                         extra placements will not render this frame",
 -                        image_draws.len(),
@@ -2353,9 +2362,9 @@ index 898ccb7..27a752a 100644
 
              let ok = (|| {
                  // Always draw the window bg fill. With the grid
-@@ -2273,78 +2306,55 @@ impl Renderer {
-                 }
-                 true
+@@ -2270,78 +2303,55 @@ impl Renderer {
+                     &globals,
+                 )
              })();
 -            // Three-bucket image z-ordering:
 -            //
@@ -2480,7 +2489,7 @@ index 898ccb7..27a752a 100644
                      if !brush.render(
                          &self.instances,
                          &self.vertices,
-@@ -2465,22 +2475,7 @@ impl Renderer {
+@@ -2462,22 +2472,7 @@ impl Renderer {
          });
      }
 
@@ -2504,7 +2513,7 @@ index 898ccb7..27a752a 100644
      // `if let ImageTexture::Vulkan(...)` is irrefutable on Linux+no-wgpu
      // because that's the only variant compiled in (Wgpu / Metal arms
      // are cfg'd out). Keeping the `if let` form so the same code stays
-@@ -2489,9 +2484,12 @@ impl Renderer {
+@@ -2486,9 +2481,12 @@ impl Renderer {
      #[cfg(target_os = "linux")]
      pub fn render_vulkan(
          &mut self,
@@ -2518,7 +2527,7 @@ index 898ccb7..27a752a 100644
          let viewport = [frame.extent.width as f32, frame.extent.height as f32];
          let slot = frame.slot;
 
-@@ -2500,30 +2498,13 @@ impl Renderer {
+@@ -2497,30 +2495,13 @@ impl Renderer {
          // texture lookup needs an immutable borrow on
          // `self.image_textures` which would conflict with the
          // brush's `&mut self`.
@@ -2554,7 +2563,7 @@ index 898ccb7..27a752a 100644
              })
              .collect();
 
-@@ -2539,10 +2520,63 @@ impl Renderer {
+@@ -2536,10 +2517,63 @@ impl Renderer {
                  }
              }
 
@@ -2620,7 +2629,7 @@ index 898ccb7..27a752a 100644
              brush.draw_bootstrap(cmd);
          }
      }
-@@ -3038,7 +3072,6 @@ impl WgpuRenderer {
+@@ -3035,7 +3069,6 @@ impl WgpuRenderer {
 
          let image_vertex_buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
              label: Some("image instance buffer"),
@@ -2628,7 +2637,7 @@ index 898ccb7..27a752a 100644
              size: mem::size_of::<ImageInstance>() as u64 * 1024,
              usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
              mapped_at_creation: false,
-@@ -3401,3 +3434,119 @@ mod texture_budget_tests {
+@@ -3398,3 +3431,119 @@ mod texture_budget_tests {
          assert_eq!(evict, vec![1], "freeing 400 reaches the budget");
      }
  }
@@ -2749,7 +2758,7 @@ index 898ccb7..27a752a 100644
 +    }
 +}
 diff --git a/sugarloaf/src/renderer/vulkan.rs b/sugarloaf/src/renderer/vulkan.rs
-index 65928ed..26f4455 100644
+index e9237220f41008ac981de3c14829745ef80a16f7..bcab4fbb642cd47931faf6ecbfa7bb0071e8729e 100644
 --- a/sugarloaf/src/renderer/vulkan.rs
 +++ b/sugarloaf/src/renderer/vulkan.rs
 @@ -383,20 +383,10 @@ impl VulkanRenderer {
@@ -2829,10 +2838,10 @@ index 65928ed..26f4455 100644
              }
          }
 diff --git a/sugarloaf/src/sugarloaf.rs b/sugarloaf/src/sugarloaf.rs
-index 4b5a21d..b9503f3 100644
+index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec12ffdaf93 100644
 --- a/sugarloaf/src/sugarloaf.rs
 +++ b/sugarloaf/src/sugarloaf.rs
-@@ -92,6 +92,7 @@ pub struct SugarloafWindowSize {
+@@ -91,6 +91,7 @@ pub struct SugarloafWindowSize {
      pub height: f32,
  }
 
@@ -2840,7 +2849,7 @@ index 4b5a21d..b9503f3 100644
  pub struct SugarloafWindow {
      pub handle: raw_window_handle::RawWindowHandle,
      pub display: raw_window_handle::RawDisplayHandle,
-@@ -697,6 +698,13 @@ impl Sugarloaf<'_> {
+@@ -698,6 +699,13 @@ impl Sugarloaf<'_> {
          );
      }
 
@@ -2854,7 +2863,7 @@ index 4b5a21d..b9503f3 100644
      /// Draw an anti-aliased polygon from a list of points.
      /// Coordinates are in logical pixels (scaled internally).
      #[inline]
-@@ -819,9 +827,7 @@ impl Sugarloaf<'_> {
+@@ -820,9 +828,7 @@ impl Sugarloaf<'_> {
      /// placements are removed or the kitty graphics cache clears.
      #[inline]
      pub fn clear_image_overlays_for(&mut self, panel_id: usize) {
@@ -2865,7 +2874,7 @@ index 4b5a21d..b9503f3 100644
      }
 
      #[inline]
-@@ -881,6 +887,17 @@ impl Sugarloaf<'_> {
+@@ -882,6 +888,17 @@ impl Sugarloaf<'_> {
          self.renderer.evict_route_textures(route_id);
      }
 
@@ -2883,7 +2892,7 @@ index 4b5a21d..b9503f3 100644
      /// Drop everything this frame's immediate-mode producers pushed
      /// without submitting a draw. Callers use this when they
      /// decided mid-frame to skip `render` / `render_with_grids`
-@@ -921,6 +938,19 @@ impl Sugarloaf<'_> {
+@@ -922,6 +939,19 @@ impl Sugarloaf<'_> {
          &mut self,
          grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
      ) {
@@ -2903,7 +2912,7 @@ index 4b5a21d..b9503f3 100644
          self.state.compute_dimensions();
          self.state.compute_updates(
              &mut self.renderer,
-@@ -952,10 +982,7 @@ impl Sugarloaf<'_> {
+@@ -953,10 +983,7 @@ impl Sugarloaf<'_> {
      }
 
      #[inline]
@@ -2915,7 +2924,7 @@ index 4b5a21d..b9503f3 100644
          let bg = self.background_color;
          let cpu_ctx = match &mut self.ctx.inner {
              crate::context::ContextType::Cpu(c) => c,
-@@ -984,10 +1011,7 @@ impl Sugarloaf<'_> {
+@@ -985,10 +1012,7 @@ impl Sugarloaf<'_> {
      /// overflow loop can see them all (mirrors zed's `MetalRenderer::draw`).
      #[inline]
      #[cfg(target_os = "macos")]
@@ -2927,7 +2936,7 @@ index 4b5a21d..b9503f3 100644
          let ctx = match &mut self.ctx.inner {
              crate::context::ContextType::Metal(metal) => metal,
              _ => return,
-@@ -1018,10 +1042,7 @@ impl Sugarloaf<'_> {
+@@ -1019,10 +1043,7 @@ impl Sugarloaf<'_> {
      ///   8. `present_frame` (queue submit + present)
      #[inline]
      #[cfg(target_os = "linux")]
@@ -2939,7 +2948,7 @@ index 4b5a21d..b9503f3 100644
          use crate::renderer::vulkan as vkr;
 
          let ctx = match &mut self.ctx.inner {
-@@ -1051,8 +1072,8 @@ impl Sugarloaf<'_> {
+@@ -1052,8 +1073,8 @@ impl Sugarloaf<'_> {
          // atlas uploads. MUST happen before `cmd_begin_rendering` —
          // `vkCmdCopyBufferToImage` is invalid inside a render pass.
          self.text.init_vulkan(ctx);
@@ -2950,7 +2959,7 @@ index 4b5a21d..b9503f3 100644
          }
          self.text.prepare_vulkan(ctx, cmd, frame.slot);
 
-@@ -1092,21 +1113,7 @@ impl Sugarloaf<'_> {
+@@ -1093,21 +1114,7 @@ impl Sugarloaf<'_> {
              device.cmd_set_scissor(cmd, 0, &[scissor]);
          }
 
@@ -2973,7 +2982,7 @@ index 4b5a21d..b9503f3 100644
 
          // UI text overlay (tab titles, search overlay labels,
          // command palette items, etc.). Drawn last so labels sit on
-@@ -1129,10 +1136,7 @@ impl Sugarloaf<'_> {
+@@ -1130,10 +1137,7 @@ impl Sugarloaf<'_> {
 
      #[inline]
      #[cfg(feature = "wgpu")]
@@ -2985,7 +2994,7 @@ index 4b5a21d..b9503f3 100644
          let ctx = match &mut self.ctx.inner {
              crate::context::ContextType::Wgpu(wgpu) => wgpu,
              _ => return,
-@@ -1202,23 +1206,12 @@ impl Sugarloaf<'_> {
+@@ -1203,23 +1207,12 @@ impl Sugarloaf<'_> {
                  multiview_mask: None,
              });
 

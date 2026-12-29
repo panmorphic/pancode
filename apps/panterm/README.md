@@ -1,6 +1,6 @@
 # PanTerm (`apps/panterm/`)
 
-PanTerm (version in `upstream.lock`) is PanCode's single-purpose desktop window, maintained as an ordered patch queue in `patches/` over a pinned upstream [Rio](https://github.com/raphamorim/rio) release (`v0.5.32`, commit `54f7f9257ba84af84cccfc087fe4be50da6f1ded`). Rust never enters PanCode's own TypeScript build. Linux x64 and Windows x64 binaries are built via `apps/panterm/build.sh` and packaged as deterministic release archives via `apps/panterm/scripts/pack-archive.py`.
+PanTerm (version in `upstream.lock`) is PanCode's single-purpose desktop window, maintained as an ordered patch queue in `patches/` over a pinned upstream [Rio](https://github.com/raphamorim/rio) release (`v0.6.0`, commit `b45c5cfb38baebb1ac65f6645c65a35e0b8ae4a0`). Rust never enters PanCode's own TypeScript build. Linux x64 and Windows x64 binaries are built via `apps/panterm/build.sh` and packaged as deterministic release archives via `apps/panterm/scripts/pack-archive.py`.
 
 ## Layout
 
@@ -19,7 +19,7 @@ Each source path belongs to one patch (`0001`–`0013`, with the window control 
 1. **`0001-identity.patch`**: Build the `panterm` binary, wire up dependencies and derive PanCode identity and Windows resources from the staged lock and icon.
 2. **`0002-lock.patch`**: Require the managed configuration directory and filter bindings and native events through `panterm_policy.rs`. The exhaustive action match makes new Rio actions a compile-time decision.
 3. **`0003-fonts.patch`**: Embed JetBrains Mono Nerd Font and DejaVu and use DirectWrite for Windows fallback.
-4. **`0004-platform.patch`**: Adapt `rio-window` and `rio-notifier` for native menus, layout-aware macOS Option, window identity and desktop notifications.
+4. **`0004-platform.patch`**: Adapt `rio-window` for native menus, layout-aware macOS Option, window identity and desktop notifications.
 5. **`0005-terminal.patch`**: Route VT progress and refresh reports by pane, collect child exit status and grow the PTY read buffer on demand.
 6. **`0006-graphics.patch`**: Select the Windows GPU backend, share Vulkan pipelines, grow WebGPU glyph textures on demand and composite clipped pane layers in Sugarloaf.
 7. **`0007-window.patch`**: Handle startup, Windows tray handover, `window-state.toml`, monitor refresh and native events in PanTerm modules.

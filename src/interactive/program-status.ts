@@ -17,6 +17,7 @@ import { selfStateFor } from "../core/agent-self-state.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
 import type { Terminal } from "../engine/tui.js";
+import type { LiveSessionActivity } from "../lib/heartbeat/heartbeat.js";
 import { isPantermControlAvailable, PANTERM_PANE_ENV, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
 import type { PantermTabStatus } from "../lib/panterm/control-types.js";
 import { createTabMarkPump } from "../lib/panterm/tab-mark-pump.js";
@@ -28,9 +29,14 @@ const IDLE_SETTLE_MS = 250;
 interface ProgramStatusReportDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	terminal: Pick<Terminal, "setProgramStatus">;
-	/** The session name is the only text a status carries; never prompt or output text. */
+	/** The session name is the only text sent through OSC 7501. */
 	sessionName: () => string | undefined;
 	env?: NodeJS.ProcessEnv;
+}
+
+interface ProgramStatusReport {
+	activity?(activity: LiveSessionActivity): void;
+	dispose(): void;
 }
 
 /** The tab this PanCode marks: its own in the PanCode window, when the control channel reaches it and status is on. */
@@ -84,26 +90,39 @@ function createWindowTabReport(
 	bus: ProgramStatusReportDeps["bus"],
 	tabId: string,
 	env: NodeJS.ProcessEnv,
-): { dispose(): void } {
+): ProgramStatusReport {
 	const target = env[PANTERM_PANE_ENV]?.trim() || tabId;
 	let wanted: PantermTabStatus = "idle";
-	const pump = createTabMarkPump(target, env);
+	let waitingOn: string | undefined;
+	const pump = createTabMarkPump(target, env, { reassertAfterUncertain: true });
+	const publish = (): void => pump.set(waitingOn !== undefined ? "waiting" : wanted, waitingOn);
 	pump.set("idle");
-	return subscribeStatus(
+	const subscription = subscribeStatus(
 		bus,
 		(payload) => payload.phase === "idle",
 		(payload) => {
 			const next = tabStatusFor(payload, wanted);
 			if (next === wanted) return;
 			wanted = next;
-			pump.set(next);
+			publish();
 		},
 		// The shell PanCode was started from can live on in this tab.
 		() => pump.drain("idle"),
 	);
+	return {
+		...subscription,
+		activity(activity) {
+			const line = activity.waitingOn?.text;
+			if (line === waitingOn) return;
+			waitingOn = line;
+			// The live card and agent status arrive independently, in either order.
+			if (line === undefined && wanted === "waiting") wanted = activity.state === "working" ? "working" : "idle";
+			publish();
+		},
+	};
 }
 
-export function createProgramStatusReport(deps: ProgramStatusReportDeps): { dispose(): void } {
+export function createProgramStatusReport(deps: ProgramStatusReportDeps): ProgramStatusReport {
 	const tabId = windowTab(deps.env);
 	if (tabId !== undefined) return createWindowTabReport(deps.bus, tabId, deps.env ?? process.env);
 	if (programStatusMode(deps.env) === "off") return { dispose: () => undefined };

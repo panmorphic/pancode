@@ -4,28 +4,28 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: require managed config and filter actions through panterm_policy
 
 diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
-index 4c99c3b..332e6dc 100644
+index 5c605c8a14ba8c7daa86ab2626ecddb299d2d5dc..d52a8c40b25f1e3f33e5bda06340598a158651a0 100644
 --- a/frontends/rioterm/src/bindings/mod.rs
 +++ b/frontends/rioterm/src/bindings/mod.rs
-@@ -239,6 +239,7 @@
-             "togglequake" => Some(Action::ToggleQuake),
+@@ -240,6 +240,7 @@ impl From<String> for Action {
              "scrolltoprevprompt" => Some(Action::ScrollToPrevPrompt),
              "scrolltonextprompt" => Some(Action::ScrollToNextPrompt),
+             "copylastcommandoutput" => Some(Action::CopyLastCommandOutput),
 +            "togglesidebar" => Some(Action::ToggleSidebar),
              "createtab" => Some(Action::TabCreateNew),
              "movecurrenttabtoprev" => Some(Action::MoveCurrentTabToPrev),
              "movecurrenttabtonext" => Some(Action::MoveCurrentTabToNext),
-@@ -422,6 +423,7 @@
- 
+@@ -423,6 +424,7 @@ pub enum Action {
+
      /// Create a new Rio tab.
      TabCreateNew,
 +    ToggleSidebar,
- 
+
      /// Move current tab to previous slot.
      MoveCurrentTabToPrev,
-@@ -630,12 +632,14 @@ macro_rules! trigger {
+@@ -635,12 +637,14 @@ macro_rules! trigger {
  }
- 
+
  pub fn default_mouse_bindings() -> Vec<MouseBinding> {
 -    bindings!(
 +    let mut bindings = bindings!(
@@ -38,26 +38,26 @@ index 4c99c3b..332e6dc 100644
 +    bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 +    bindings
  }
- 
+
  pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBinding> {
-@@ -764,7 +768,10 @@ pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBind
+@@ -769,7 +773,10 @@ pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBind
      // Add hint bindings
      bindings.extend(create_hint_bindings(&config.hints.rules));
- 
+
 -    config_key_bindings(config.bindings.keys.to_owned(), bindings)
 +    bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 +    let mut resolved = config_key_bindings(config.bindings.keys.to_owned(), bindings);
 +    resolved.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 +    resolved
  }
- 
+
  #[derive(Clone, Debug, PartialEq, Eq)]
-@@ -1010,6 +1017,13 @@ pub fn config_key_bindings(
+@@ -1015,6 +1022,13 @@ pub fn config_key_bindings(
      for ckb in config_key_bindings {
          match convert(ckb) {
              Ok(key_binding) => {
 +                if !crate::panterm_policy::is_action_allowed(&key_binding.action) {
-+                    tracing::debug!(
++                    log::debug!(
 +                        "PanTerm lock: refused config key binding action {:?}",
 +                        key_binding.action
 +                    );
@@ -66,7 +66,7 @@ index 4c99c3b..332e6dc 100644
                  // Remove any default binding that would conflict with this user binding
                  // This ensures user bindings always take precedence and prevents conflicts
                  bindings.retain(|b| !b.triggers_match(&key_binding));
-@@ -1168,6 +1182,8 @@ pub fn platform_key_bindings(
+@@ -1170,6 +1184,8 @@ pub fn platform_key_bindings(
              "7", ModifiersState::SUPER; Action::SelectTab(6);
              "8", ModifiersState::SUPER; Action::SelectTab(7);
              "9", ModifiersState::SUPER; Action::SelectLastTab;
@@ -74,16 +74,16 @@ index 4c99c3b..332e6dc 100644
 +            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
          ));
      }
- 
-@@ -1195,6 +1211,7 @@ pub fn platform_key_bindings(
+
+@@ -1197,6 +1213,7 @@ pub fn platform_key_bindings(
          ));
      }
- 
+
 +    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
      key_bindings
  }
- 
-@@ -1202,7 +1219,7 @@ pub fn platform_key_bindings(
+
+@@ -1204,7 +1221,7 @@ pub fn platform_key_bindings(
  #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
  pub fn platform_key_bindings(
      use_navigation_key_bindings: bool,
@@ -92,7 +92,7 @@ index 4c99c3b..332e6dc 100644
      _: ConfigKeyboard,
  ) -> Vec<KeyBinding> {
      let mut key_bindings = bindings!(
-@@ -1241,23 +1258,12 @@ pub fn platform_key_bindings(
+@@ -1243,23 +1260,12 @@ pub fn platform_key_bindings(
              "[", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPrevTab;
              "]", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectNextTab;
              "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CloseCurrentSplitOrTab;
@@ -100,7 +100,7 @@ index 4c99c3b..332e6dc 100644
 +            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
          ));
      }
- 
+
 -    if use_splits {
 -        key_bindings.extend(bindings!(
 -            KeyBinding;
@@ -118,8 +118,8 @@ index 4c99c3b..332e6dc 100644
 +    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
      key_bindings
  }
- 
-@@ -1265,12 +1271,13 @@ pub fn platform_key_bindings(
+
+@@ -1267,12 +1273,13 @@ pub fn platform_key_bindings(
  #[cfg(all(target_os = "windows", not(test)))]
  pub fn platform_key_bindings(
      use_navigation_key_bindings: bool,
@@ -134,7 +134,7 @@ index 4c99c3b..332e6dc 100644
          "c", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::Copy;
          "c", ModifiersState::CONTROL | ModifiersState::SHIFT, +BindingMode::VI; Action::ClearSelection;
          Key::Named(Insert), ModifiersState::SHIFT, ~BindingMode::VI; Action::PasteSelection;
-@@ -1309,25 +1316,14 @@ pub fn platform_key_bindings(
+@@ -1311,25 +1318,14 @@ pub fn platform_key_bindings(
              "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CloseCurrentSplitOrTab;
              "[", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPrevTab;
              "]", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectNextTab;
@@ -156,14 +156,14 @@ index 4c99c3b..332e6dc 100644
 +            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
          ));
      }
- 
+
      // Note: Hint bindings are added separately in Screen::new() based on config
- 
+
 +    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
      key_bindings
  }
- 
-@@ -1771,7 +1767,7 @@ mod tests {
+
+@@ -1773,7 +1769,7 @@ mod tests {
          }
          assert_eq!(
              triggered(BindingMode::SEARCH, none, KeyLocation::Numpad),
@@ -171,8 +171,8 @@ index 4c99c3b..332e6dc 100644
 +            Vec::new(), // panterm_policy refuses search
          );
      }
- 
-@@ -1785,7 +1781,7 @@ mod tests {
+
+@@ -1787,7 +1783,7 @@ mod tests {
                  none,
                  KeyLocation::Numpad
              ),
@@ -180,14 +180,14 @@ index 4c99c3b..332e6dc 100644
 +            Vec::new()
          );
      }
- 
+
 diff --git a/frontends/rioterm/src/cli.rs b/frontends/rioterm/src/cli.rs
-index e6742a9..cae20e9 100644
+index 0649af42f8e7a930e30acbab811226f8c79aafd7..55dc2e82df4219b53189fe842b44ae7d81205f94 100644
 --- a/frontends/rioterm/src/cli.rs
 +++ b/frontends/rioterm/src/cli.rs
 @@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
  use std::path::PathBuf;
- 
+
  #[derive(Parser, Default, Debug)]
 -#[clap(author, about, version)]
 +#[clap(name = "panterm", version = env!("PANTERM_VERSION"), about = "PanCode terminal window")]
@@ -195,7 +195,7 @@ index e6742a9..cae20e9 100644
      /// Options which can be passed via IPC.
      #[clap(flatten)]
 @@ -23,6 +23,10 @@ pub struct WindowOptions {
- 
+
  #[derive(Serialize, Deserialize, Args, Default, Debug, Clone, PartialEq, Eq)]
  pub struct TerminalOptions {
 +    /// Configuration directory containing config.toml (the only config source PanCode reads).
@@ -208,7 +208,7 @@ index e6742a9..cae20e9 100644
 @@ -31,10 +35,6 @@ pub struct TerminalOptions {
      #[clap(short, long, value_hint = ValueHint::FilePath)]
      pub working_dir: Option<String>,
- 
+
 -    /// Writes the config to a given path or the default location.
 -    #[clap(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
 -    pub write_config: Option<Option<PathBuf>>,
@@ -226,14 +226,14 @@ index e6742a9..cae20e9 100644
 +    #[clap(long)]
 +    pub hidden: bool,
  }
- 
+
  impl TerminalOptions {
 diff --git a/frontends/rioterm/src/panterm_policy.rs b/frontends/rioterm/src/panterm_policy.rs
 new file mode 100644
-index 0000000..5013f76
+index 0000000000000000000000000000000000000000..5a766f867c4dbf558b2eab0b983b37db7e15b804
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_policy.rs
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,158 @@
 +//! Single-purpose PanTerm action policy and fatal startup reporting.
 +//!
 +//! PanTerm exists solely as PanCode's window: PanTerm's own tabs and splits are
@@ -344,7 +344,8 @@ index 0000000..5013f76
 +        | Action::MoveDividerRight => true,
 +
 +        // Refused: Rio's own interfaces (palette, search, vi, hints, theme/notice UI)
-+        Action::OpenCommandPalette
++        Action::CopyLastCommandOutput
++        | Action::OpenCommandPalette
 +        | Action::Hint(_)
 +        | Action::ViMotion(_)
 +        | Action::Vi(_)
@@ -392,17 +393,17 @@ index 0000000..5013f76
 +    std::process::exit(1);
 +}
 diff --git a/rio-backend/src/config/defaults.rs b/rio-backend/src/config/defaults.rs
-index 7ac50ad..f55de44 100644
+index 7ac50ad3a35776fd0423a8d6809b485f6977d0d7..f55de445488e532db36716b7166d8e72d3d125d5 100644
 --- a/rio-backend/src/config/defaults.rs
 +++ b/rio-backend/src/config/defaults.rs
 @@ -22,16 +22,12 @@ pub fn default_scrollback_history_limit() -> usize {
- 
+
  #[inline]
  pub fn default_title_placeholder() -> Option<String> {
 -    Some(String::from("▲"))
 +    Some(String::from("PanCode"))
  }
- 
+
  #[inline]
  pub fn default_title_content() -> String {
 -    #[cfg(unix)]
@@ -412,10 +413,10 @@ index 7ac50ad..f55de44 100644
 -    return String::from("{{ TITLE || PROGRAM }}");
 +    String::from("{{ TITLE }}")
  }
- 
+
  #[inline]
 @@ -41,20 +37,9 @@ pub fn default_margin() -> crate::config::layout::Margin {
- 
+
  #[inline]
  pub fn default_shell() -> crate::config::Shell {
 -    #[cfg(not(target_os = "windows"))]
@@ -437,10 +438,10 @@ index 7ac50ad..f55de44 100644
 +        args: vec![],
      }
  }
- 
+
 @@ -159,7 +144,5 @@ pub fn default_forward_to_ime_modifier_mask() -> Vec<String> {
  }
- 
+
  pub fn default_config_file_content() -> String {
 -    String::from(
 -        "# See the full configuration reference: https://rioterm.com/docs/config\n",
@@ -448,13 +449,13 @@ index 7ac50ad..f55de44 100644
 +    String::from("# PanCode terminal configuration\n")
  }
 diff --git a/rio-backend/src/config/mod.rs b/rio-backend/src/config/mod.rs
-index e790a80..e863ac2 100644
+index 8a83ccb169ded03af57134b75e230499fd430f77..32d04c07b778dbedaaac27a2c91b4e1349878ba1 100644
 --- a/rio-backend/src/config/mod.rs
 +++ b/rio-backend/src/config/mod.rs
-@@ -270,39 +270,19 @@ pub struct CursorConfig {
+@@ -292,39 +292,19 @@ pub struct CursorConfig {
      pub blinking_interval: u64,
  }
- 
+
 -#[cfg(target_os = "macos")]
 -#[inline]
 -pub fn config_dir_path() -> PathBuf {
@@ -463,7 +464,7 @@ index e790a80..e863ac2 100644
 -        .unwrap_or(dirs::home_dir().unwrap().join(".config").join("rio"))
 -}
 +static CONFIG_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
- 
+
 -#[cfg(target_os = "windows")]
 -#[inline]
 -pub fn config_dir_path() -> PathBuf {
@@ -480,7 +481,7 @@ index e790a80..e863ac2 100644
 +pub fn set_config_dir(path: PathBuf) {
 +    let _ = CONFIG_DIR.set(path);
  }
- 
+
 -#[cfg(not(any(target_os = "windows", target_os = "macos")))]
  #[inline]
  pub fn config_dir_path() -> PathBuf {
@@ -497,5 +498,5 @@ index e790a80..e863ac2 100644
 +        .cloned()
 +        .expect("PanCode requires --config-dir to be set before reading configuration")
  }
- 
+
  #[inline]

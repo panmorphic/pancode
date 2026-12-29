@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: split shares, floating panes, docking, clipping and po
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000..16f2047
+index 0000000000000000000000000000000000000000..d0c938fc548e2d402e44f1ff4b75735abec59f46
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,366 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -43,41 +43,12 @@ index 0000000..16f2047
 +            && !mode.contains(Mode::VI)
 +    }
 +
-+    pub(super) fn apply_size(&mut self) {
-+        let [_, _, width, height] = self.content_rect();
-+        let dim = &mut self.val.dimension;
-+        let target = [
-+            width,
-+            height,
-+            dim.cell.cell_width as f32,
-+            dim.cell.cell_height as f32,
-+            dim.dimension.scale,
-+        ];
-+        let resized = dim.width != width || dim.height != height;
-+        if !resized && self.applied_size == Some(target) {
-+            return;
-+        }
-+        self.applied_size = Some(target);
-+        dim.margin = Margin::all(0.0);
-+        dim.update_width(width);
-+        dim.update_height(height);
-+        let mut terminal = self.val.terminal.lock();
-+        if resized {
-+            terminal.end_sync_update();
-+        }
-+        terminal.resize::<ContextDimension>(*dim);
-+        drop(terminal);
-+        self.val
-+            .messenger
-+            .send_resize(crate::renderer::utils::terminal_dimensions(dim));
-+        self.val.renderable_content.pending_update.set_dirty();
-+    }
 +}
 +
 +impl<T: EventListener> ContextGrid<T> {
 +    pub(crate) fn destroy_pane(&mut self, node: NodeId, sugarloaf: &mut Sugarloaf) -> bool {
 +        if self.inner.len() <= 1 {
-+            tracing::warn!("Cannot remove the last remaining context");
++            log::warn!("Cannot remove the last remaining context");
 +            return false;
 +        }
 +        match self.extract_pane(node, sugarloaf) {
@@ -89,7 +60,7 @@ index 0000000..16f2047
 +                true
 +            }
 +            Err(err) => {
-+                tracing::error!("Cannot remove pane: {err}");
++                log::error!("Cannot remove pane: {err}");
 +                false
 +            }
 +        }
@@ -163,7 +134,7 @@ index 0000000..16f2047
 +                self.reset_panel_styles_to_flexible();
 +            }
 +            if self.root.is_some() {
-+                self.apply_taffy_layout_no_surface();
++                self.apply_taffy_layout(false);
 +            }
 +        }
 +        if unzoomed {
@@ -232,7 +203,7 @@ index 0000000..16f2047
 +        if let Some(sugarloaf) = sugarloaf {
 +            self.remember_focus();
 +            self.current = node;
-+            self.apply_taffy_layout(sugarloaf);
++            self.apply_taffy_layout(false);
 +            if unzoomed {
 +                self.mark_all_panes_for_zoom_change(sugarloaf);
 +            }
@@ -271,7 +242,7 @@ index 0000000..16f2047
 +            // Only record this node when the model actually focuses it.
 +            self.remember_focus();
 +            self.current = node;
-+            self.inner.get_mut(&node).unwrap().apply_size();
++            self.inner.get_mut(&node).unwrap().push_layout(false);
 +        }
 +        Ok(node)
 +    }
@@ -295,7 +266,7 @@ index 0000000..16f2047
 +        self.layout_floats();
 +        let item = self.inner.get_mut(&node).unwrap();
 +        if old[2..] != item.layout_rect[2..] {
-+            item.apply_size();
++            item.push_layout(false);
 +        } else if old != item.layout_rect {
 +            item.val.renderable_content.pending_update.set_dirty();
 +        }
@@ -406,7 +377,7 @@ index 0000000..16f2047
 +}
 diff --git a/frontends/rioterm/src/layout/panterm_api.rs b/frontends/rioterm/src/layout/panterm_api.rs
 new file mode 100644
-index 0000000..19fdfde
+index 0000000000000000000000000000000000000000..28655d392d3dd5756fb97713c80e1ed267b96089
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_api.rs
 @@ -0,0 +1,650 @@
@@ -858,7 +829,7 @@ index 0000000..19fdfde
 +                self.current = z;
 +            }
 +        }
-+        self.apply_taffy_layout(sugarloaf);
++        self.apply_taffy_layout(false);
 +        self.mark_all_panes_for_zoom_change(sugarloaf);
 +        Ok(())
 +    }
@@ -951,7 +922,7 @@ index 0000000..19fdfde
 +        } else {
 +            self.zoomed = None;
 +        }
-+        self.apply_taffy_layout(sugarloaf);
++        self.apply_taffy_layout(false);
 +        self.mark_all_panes_for_zoom_change(sugarloaf);
 +        Ok(self
 +            .zoomed
@@ -977,7 +948,7 @@ index 0000000..19fdfde
 +            return false;
 +        }
 +        self.zoomed = None;
-+        self.apply_taffy_layout(sugarloaf);
++        self.apply_taffy_layout(false);
 +        self.mark_all_panes_for_zoom_change(sugarloaf);
 +        true
 +    }
@@ -1062,10 +1033,10 @@ index 0000000..19fdfde
 +}
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
 new file mode 100644
-index 0000000..f4b5889
+index 0000000000000000000000000000000000000000..0d5efe2521b6c968fa870e35fd5403cdd368e18c
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_share.rs
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,284 @@
 +//! PanTerm control: split share adjustments and workspace split-tree snapshots.
 +
 +use super::ContextGrid;
@@ -1075,7 +1046,6 @@ index 0000000..f4b5889
 +
 +pub(crate) const MAX_SPLIT_DEPTH: usize = 8;
 +use rio_backend::event::EventListener;
-+use rio_backend::sugarloaf::Sugarloaf;
 +use taffy::{
 +    geometry, style_helpers::length, Display, FlexDirection, NodeId, Style, TaffyError,
 +};
@@ -1088,16 +1058,19 @@ index 0000000..f4b5889
 +        other: NodeId,
 +        share: f32,
 +    ) -> Result<(), TaffyError> {
-+        self.set_panel_size(node, Some(share), None)?;
-+        self.set_panel_size(other, Some(1.0 - share), None)
++        // Control and workspace shares are fractions, not the physical
++        // border-box lengths that Rio's divider drag passes to set_panel_size.
++        for (child, weight) in [(node, share), (other, 1.0 - share)] {
++            let mut style = self.tree.style(child)?.clone();
++            style.flex_basis = length(0.0_f32);
++            style.flex_grow = weight;
++            style.flex_shrink = 1.0;
++            self.tree.set_style(child, style)?;
++        }
++        Ok(())
 +    }
 +
-+    pub fn set_share(
-+        &mut self,
-+        node: NodeId,
-+        share: f32,
-+        sugarloaf: &mut Sugarloaf,
-+    ) -> Result<(), String> {
++    pub fn set_share(&mut self, node: NodeId, share: f32) -> Result<(), String> {
 +        let parent = self
 +            .tree
 +            .parent(node)
@@ -1109,7 +1082,7 @@ index 0000000..f4b5889
 +        };
 +        self.set_split_weights(node, if *a == node { *b } else { *a }, share)
 +            .map_err(|err| err.to_string())?;
-+        self.apply_taffy_layout(sugarloaf);
++        self.apply_taffy_layout(false);
 +        Ok(())
 +    }
 +
@@ -1350,7 +1323,7 @@ index 0000000..f4b5889
 +}
 diff --git a/frontends/rioterm/src/renderer/panterm.rs b/frontends/rioterm/src/renderer/panterm.rs
 new file mode 100644
-index 0000000..19ad320
+index 0000000000000000000000000000000000000000..19ad3205b39b156bdcd803b2b1a9486e864186f7
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/panterm.rs
 @@ -0,0 +1,458 @@
@@ -1814,7 +1787,7 @@ index 0000000..19ad320
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000..c366f43
+index 0000000000000000000000000000000000000000..5206df1e883593ea0d31fb4ed33aad7329e7c5ae
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
 @@ -0,0 +1,435 @@
@@ -1879,7 +1852,7 @@ index 0000000..c366f43
 +
 +    pub(super) fn resume_saved_tab(&mut self) {
 +        if let Err(err) = self.context_manager.resume_tab(&mut self.sugarloaf) {
-+            tracing::error!("{err}");
++            log::error!("{err}");
 +            let pane = self.context_manager.current_mut();
 +            if let Some(target) = pane.workspace.offer() {
 +                pane.workspace =
@@ -1922,7 +1895,7 @@ index 0000000..c366f43
 +                | WindowEvent::MouseInput { .. }
 +                | WindowEvent::CursorLeft { .. }
 +        ) || self.float_drag.is_some()
-+            || self.resize_state.is_some()
++            || self.context_manager.dragging_border()
 +            || self.renderer.scrollbar.is_dragging()
 +            || self.window_overlay_active()
 +            || self.mouse.left_button_state == ElementState::Pressed
@@ -2068,7 +2041,7 @@ index 0000000..c366f43
 +        let chrome_band_reserved = self.renderer.navigation.chrome_band_reserved(num_tabs);
 +        let suppressed = self.window_overlay_active()
 +            || self.float_drag.is_some()
-+            || self.resize_state.is_some()
++            || self.context_manager.dragging_border()
 +            || self.renderer.scrollbar.is_dragging()
 +            || self.mouse.left_button_state == ElementState::Pressed
 +            || self.mouse.middle_button_state == ElementState::Pressed
@@ -2118,7 +2091,7 @@ index 0000000..c366f43
 +            if let Err(err) =
 +                self.window_op(crate::context::panterm::WindowOp::Focus(tab))
 +            {
-+                tracing::error!("{err}");
++                log::error!("{err}");
 +            }
 +        }
 +    }
@@ -2255,7 +2228,7 @@ index 0000000..c366f43
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
 new file mode 100644
-index 0000000..6fcaa4b
+index 0000000000000000000000000000000000000000..bb3e3e626415ae6933f29eb45c095860a7984eb3
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/commands.rs
 @@ -0,0 +1,75 @@
@@ -2304,7 +2277,7 @@ index 0000000..6fcaa4b
 +        let index = tabs.current_index();
 +        let node = tabs.current_grid().current;
 +        if let Err(err) = tabs.split_at(index, node, down, 0.5, &mut self.sugarloaf) {
-+            tracing::error!("cannot split pane: {err}");
++            log::error!("cannot split pane: {err}");
 +            return;
 +        }
 +        self.refresh_titles();
@@ -2336,7 +2309,7 @@ index 0000000..6fcaa4b
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000..8bbfa43
+index 0000000000000000000000000000000000000000..c39ecffe84cde0f5a1d017bb5fd83ee86bab1317
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
 @@ -0,0 +1,581 @@
@@ -2496,7 +2469,7 @@ index 0000000..8bbfa43
 +                .island
 +                .as_ref()
 +                .is_some_and(|i| i.captured_button.is_some() || i.is_dragging())
-+            || self.resize_state.is_some()
++            || self.context_manager.dragging_border()
 +            || self.renderer.scrollbar.is_dragging()
 +        {
 +            return false;
@@ -2681,7 +2654,7 @@ index 0000000..8bbfa43
 +                            .current_grid_mut()
 +                            .set_float_rect(node, rect, &mut self.sugarloaf)
 +                        {
-+                            tracing::error!("Cannot update floating pane: {err}");
++                            log::error!("Cannot update floating pane: {err}");
 +                            self.float_drag = None;
 +                        }
 +                        self.renderer.trail_cursor.snap();
@@ -2717,7 +2690,7 @@ index 0000000..8bbfa43
 +                        }) {
 +                            Ok(()) => mutated = true,
 +                            Err(err) => {
-+                                tracing::error!("Cannot dock floating pane: {err}");
++                                log::error!("Cannot dock floating pane: {err}");
 +                            }
 +                        }
 +                    }
@@ -2923,10 +2896,10 @@ index 0000000..8bbfa43
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000..026c0b7
+index 0000000000000000000000000000000000000000..79176073e6606526c2a61ad451f76e09ad9351b0
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,109 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -2978,7 +2951,7 @@ index 0000000..026c0b7
 +    pub(crate) fn on_window_blur(&mut self) -> bool {
 +        let dragged = self.end_sidebar_capture(true)
 +            | self.float_drag.take().is_some()
-+            | self.resize_state.take().is_some();
++            | self.context_manager.end_border_drag();
 +        if let Some(island) = &mut self.renderer.island {
 +            if island.is_dragging() {
 +                island.cancel_drag();
@@ -3005,11 +2978,8 @@ index 0000000..026c0b7
 +                cancelled_drag = true;
 +            }
 +        }
-+        if let Some(state) = self.resize_state {
-+            if grid.tab_id != state.tab_id || !grid.has_border(&state.border) {
-+                self.resize_state = None;
-+                cancelled_drag = true;
-+            }
++        if self.context_manager.cancel_stale_border_drag() {
++            cancelled_drag = true;
 +        }
 +        if let Some(island) = &mut self.renderer.island {
 +            island.reconcile_interactive(&self.context_manager);
@@ -3041,7 +3011,7 @@ index 0000000..026c0b7
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/wheel.rs b/frontends/rioterm/src/screen/panterm/wheel.rs
 new file mode 100644
-index 0000000..392d26d
+index 0000000000000000000000000000000000000000..0cffc90b89cf80164702bbab287a74f9e797de63
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/wheel.rs
 @@ -0,0 +1,206 @@
@@ -3056,7 +3026,7 @@ index 0000000..392d26d
 +            return current;
 +        }
 +
-+        if self.resize_state.is_some()
++        if self.context_manager.dragging_border()
 +            || self.renderer.scrollbar.is_dragging()
 +            || self
 +                .renderer
