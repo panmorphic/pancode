@@ -329,8 +329,6 @@ export type ToolSegment = {
 	 * a live call is never evicted while it is still being rendered.
 	 */
 	evictedReason?: string | undefined;
-	/** View-only marker: historical calls render mutation diffs without live color. */
-	replayed?: true;
 	/**
 	 * Admission's action class, from the end event (live) or the persisted
 	 * result (replay). An unknown dynamic tool is classified by it.

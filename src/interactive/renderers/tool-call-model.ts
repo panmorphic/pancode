@@ -166,8 +166,6 @@ export interface ToolBodyRenderOptions {
 	 * the complete tool output the model actually received.
 	 */
 	unbounded?: boolean;
-	/** Live rows color mutation diffs; replay and export deliberately use plain text. */
-	diffStyle?: "color" | "plain";
 	detail?: TranscriptDetailPolicy;
 	terminalRows?: number;
 }

@@ -356,7 +356,6 @@ export interface RenderMutationDiffOptions {
 export function renderMutationDiffBlock(
 	diffOrDoc: DiffDocument | string,
 	width: number,
-	color: boolean,
 	options: RenderMutationDiffOptions = {},
 ): string[] {
 	const doc = typeof diffOrDoc === "string" ? fromPlainTextDiff(diffOrDoc) : diffOrDoc;
@@ -365,32 +364,20 @@ export function renderMutationDiffBlock(
 	if (maxRows === 0 && style !== "compact") return [];
 	const view = projectDiff(doc, style, maxRows !== undefined && maxRows > 0 ? { maxRows } : undefined);
 	const bodyWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
-	const rendered = renderDiffViewModel(view, bodyWidth, { color });
+	const rendered = renderDiffViewModel(view, bodyWidth);
 	if (maxRows !== undefined && maxRows > 0 && rendered.length > maxRows) {
 		const safeWidth = Math.max(1, width);
 		if (maxRows === 1) {
 			const hidden = rendered.length;
 			const marker = `${GLYPH.ellipsis} ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
-			return [
-				truncateToWidth(
-					`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`,
-					safeWidth,
-					GLYPH.ellipsis,
-					false,
-				),
-			];
+			return [truncateToWidth(`${RAIL_NORMAL()}${theme.fg("foldedHint", marker)}`, safeWidth, GLYPH.ellipsis, false)];
 		}
 		const kept = rendered.slice(0, maxRows - 1);
 		const hidden = rendered.length - kept.length;
 		const marker = `${GLYPH.ellipsis} ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
 		return [
 			...kept.map((line) => `${RAIL_NORMAL()}${line}`),
-			truncateToWidth(
-				`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`,
-				safeWidth,
-				GLYPH.ellipsis,
-				false,
-			),
+			truncateToWidth(`${RAIL_NORMAL()}${theme.fg("foldedHint", marker)}`, safeWidth, GLYPH.ellipsis, false),
 		];
 	}
 	return rendered.map((line) => `${RAIL_NORMAL()}${line}`);

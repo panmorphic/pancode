@@ -144,13 +144,12 @@ export function renderToolExecution(
 	out.push(...approvalReceiptRows(finished, width, errorTone));
 
 	// A mutation (or settings preview/apply) produces a structured DiffDocument on
-	// result.details.diffDoc (or falls back to plain-text details.diff). Live rows
-	// receive syntax + non-color word-level styling; replay/export request plain rows.
+	// result.details.diffDoc (or falls back to plain-text details.diff).
 	const diffDoc = status === "ok" ? resultDiffDoc(finished.result) : null;
 	if (diffDoc !== null) {
 		out.push(...renderToolArguments(finished.args, width, false));
 		out.push(...renderOutputMeta(finished, width, false, row.spec.class === "mutate" ? "change" : "output"));
-		out.push(...renderMutationDiffBlock(diffDoc, width, opts.diffStyle !== "plain", { style: "detailed" }));
+		out.push(...renderMutationDiffBlock(diffDoc, width, { style: "detailed" }));
 		const showResultAlongDiff =
 			row.toolName === ToolNames.ConfigurePancode
 				? isConfigurePancodeStatusAction(finished.args, finished.result)
@@ -528,7 +527,7 @@ export function renderToolPreview(
 			const budget = previewBudget(detail.diffRows, options.terminalRows);
 			if (budget > 0) {
 				rows.push(
-					...renderMutationDiffBlock(redactSecretString(options.previewDiff), width, options.diffStyle !== "plain", {
+					...renderMutationDiffBlock(redactSecretString(options.previewDiff), width, {
 						style: detail.diffRows > 8 || detail.style === "detailed" ? "detailed" : "standard",
 						maxRows: Math.max(1, budget),
 					}),
@@ -601,12 +600,11 @@ export function renderToolPreview(
 		if (detail.diffRows === 0) {
 			const compactView = projectDiff(diffDoc, "compact");
 			const bodyWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
-			const color = options.diffStyle !== "plain";
 			const compactLines = [compactView.headline, ...(compactView.subline ? [compactView.subline] : [])]
 				.slice(0, 2)
 				.map((line) => {
 					const cut = truncateToWidth(line, bodyWidth, GLYPH.ellipsis);
-					return `${RAIL_NORMAL()}${color ? theme.fg("toolMetadata", cut) : cut}`;
+					return `${RAIL_NORMAL()}${theme.fg("toolMetadata", cut)}`;
 				});
 			rows.push(...compactLines);
 		} else {
@@ -614,7 +612,7 @@ export function renderToolPreview(
 			if (budget > 0) {
 				const style: OutputStyle = detail.diffRows > 8 || detail.style === "detailed" ? "detailed" : "standard";
 				rows.push(
-					...renderMutationDiffBlock(diffDoc, width, options.diffStyle !== "plain", {
+					...renderMutationDiffBlock(diffDoc, width, {
 						style,
 						maxRows: budget,
 					}),
