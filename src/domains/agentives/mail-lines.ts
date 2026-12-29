@@ -355,6 +355,8 @@ export interface MailState {
 	outMeta: Map<string, OutEnvelopeMeta>;
 	/** First terminal decision for each outgoing envelope, including refused staged launches. */
 	outDecisions: Map<string, "accepted" | "refused">;
+	/** The durable local terminal out record doubles as its publication intent until the assigner answers. */
+	pendingLocalReceipts: Map<string, Extract<Envelope, { kind: "task.status" }>>;
 	/** Received mail its sender took back before this session's model read it, by envelope id. */
 	withdrawn: Set<string>;
 	held: Map<string, HeldTask>;
@@ -394,6 +396,7 @@ function emptyMailState(): MailState {
 		received: new Map(),
 		outMeta: new Map(),
 		outDecisions: new Map(),
+		pendingLocalReceipts: new Map(),
 		withdrawn: new Set(),
 		held: new Map(),
 		assigned: new Map(),
@@ -473,14 +476,29 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				});
 			else if (rec.env.kind === "routes")
 				state.teamSent.set(rec.env.to, { id: rec.env.id, rev: rec.env.body.rev, at: Date.parse(at) });
+			else if (
+				rec.env.kind === "task.status" &&
+				rec.via === undefined &&
+				state.creatorVia === null &&
+				rec.env.to === state.creator &&
+				rec.env.body.assigner === rec.env.to &&
+				TASK_TERMINAL_STATES.has(rec.env.body.state) &&
+				!state.outDecisions.has(rec.env.id)
+			) {
+				const held = state.held.get(taskKey(rec.env.to, rec.env.body.taskId));
+				if (held?.state === rec.env.body.state && !held.routed && held.def.notifyOn.includes(rec.env.body.state))
+					state.pendingLocalReceipts.set(rec.env.id, rec.env);
+			}
 			return;
 		}
 		case "accepted":
+			state.pendingLocalReceipts.delete(rec.id);
 			if (!state.outDecisions.has(rec.id)) state.outDecisions.set(rec.id, "accepted");
 			return;
 		case "refused": {
 			if (state.outDecisions.has(rec.id)) return;
 			state.outDecisions.set(rec.id, "refused");
+			state.pendingLocalReceipts.delete(rec.id);
 			state.pendingRemoteFirsts.delete(rec.id);
 			const meta = state.outMeta.get(rec.id);
 			if (meta?.kind === "routes") {

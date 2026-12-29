@@ -8,7 +8,13 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import type { TurnEnd } from "../../src/core/turn-end.js";
-import { heldLedger, type MailHost, openMailHost, prepareSessionLaunch } from "../../src/domains/agentives/index.js";
+import {
+	heldLedger,
+	type MailHost,
+	openMailHost,
+	prepareSessionLaunch,
+	readAgentLedgerFiles,
+} from "../../src/domains/agentives/index.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
@@ -271,6 +277,39 @@ describe("mailed task settlement", () => {
 		}
 		await child.close();
 		strictEqual(readReceipt("child", id)?.status, "accepted");
+	});
+
+	it("replays a flushed terminal receipt under its original UUID until the assigner accepts it", async (t) => {
+		const result = await lead.assign({ to: "session:child", taskId: "cut", title: "cut", note: "work" });
+		strictEqual(result.status, "accepted");
+		const owner = join(mailboxRoot(), "lead", "owner.json");
+		renameSync(owner, `${owner}.saved`);
+		let id: string;
+		try {
+			await child.close();
+			const out = readAgentLedgerFiles("child").mail.flatMap(({ rec }) =>
+				rec.kind === "out" && rec.env.kind === "task.status" ? [rec.env.id] : [],
+			);
+			strictEqual(out.length, 1);
+			id = out[0] as string;
+			strictEqual(readReceipt("lead", id), null);
+			child = await openMailHost({ sessionId: "child", deliver: () => undefined, wake: { pollMs: 50 } });
+			strictEqual(lead.tasks().assigned[0]?.state, "waiting");
+		} finally {
+			renameSync(`${owner}.saved`, owner);
+		}
+		await t.waitFor(() => strictEqual(lead.tasks().assigned[0]?.state, "failed"));
+		await t.waitFor(() =>
+			strictEqual(
+				heldLedger("child")?.mail.some(({ rec }) => rec.kind === "accepted" && rec.id === id),
+				true,
+			),
+		);
+		strictEqual(readReceipt("lead", id)?.status, "accepted");
+		await child.close();
+		child = await openMailHost({ sessionId: "child", deliver: () => undefined });
+		const sent = readAgentLedgerFiles("child").mail.filter(({ rec }) => rec.kind === "out");
+		strictEqual(sent.length, 1);
 	});
 
 	it("does not transmit mail that was settled before its durable attempt mark", () => {

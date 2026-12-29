@@ -1365,6 +1365,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const receipts = createReceiptWatcher({
 		sessionId: options.sessionId,
 		mailRoot,
+		pendingLocalReceipts: state.pendingLocalReceipts,
+		retryLocalReceipt: (id) => ops.retryLocalReceipt(id),
 		pollMs: Math.min(LATE_RECEIPT_POLL_MS, Math.max(50, options.wake?.pollMs ?? LATE_RECEIPT_POLL_MS)),
 		isClosed: () => closed || closing,
 		onAccepted: (id) => serial(() => recordDecision(id, null, false)),
