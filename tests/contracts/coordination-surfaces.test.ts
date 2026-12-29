@@ -511,14 +511,14 @@ describe("monitor and steer tools", () => {
 				await t.waitFor(() => strictEqual(f.workers.length, 1), { timeout: 5_000 });
 				strictEqual(backgroundWork.backgroundDispatch("other"), null);
 				// The first arm expires unused. The tool call returns, but the scheduler is still live.
-				ok(backgroundWork.backgroundDispatch(SESSION_ID));
+				strictEqual(backgroundWork.backgroundDispatch(SESSION_ID)?.converted, true);
 				okResult(await running);
 				strictEqual(backgroundWork.dispatchCount(), 0);
 				strictEqual(backgroundWork.backgroundDispatch("other"), null);
-				const stop = backgroundWork.backgroundDispatch(SESSION_ID);
-				ok(stop);
+				const armed = backgroundWork.backgroundDispatch(SESSION_ID);
+				strictEqual(armed?.converted, false);
 				strictEqual(f.workers[0]?.aborts(), 0);
-				stop();
+				armed.stop();
 				await t.waitFor(() => strictEqual(f.workers[0]?.aborts(), 1));
 				await t.waitFor(() => strictEqual(backgroundWork.backgroundDispatch(SESSION_ID), null));
 			} finally {
@@ -550,10 +550,10 @@ describe("monitor and steer tools", () => {
 				);
 				await t.waitFor(() => ok(f.workers.length || notices.length), { timeout: 5_000 });
 				strictEqual(f.workers.length, 1, notices.join("\n"));
-				const stop = work.backgroundDispatch(SESSION_ID);
-				ok(stop);
+				const armed = work.backgroundDispatch(SESSION_ID);
+				strictEqual(armed?.converted, false);
 				strictEqual(f.workers[0]?.aborts(), 0);
-				stop();
+				armed.stop();
 				await run;
 				strictEqual(f.workers[0]?.aborts(), 1);
 				strictEqual(work.backgroundDispatch(SESSION_ID), null);

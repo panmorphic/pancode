@@ -83,7 +83,7 @@ export interface BackgroundWork {
 	/** A worker already in the background stays stoppable until its owner releases it at settlement. */
 	trackWorkerStop(sessionId: string | null, stop: () => void): () => void;
 	/** Release attached waits and arm only the workers present in this session on the first Esc. */
-	backgroundDispatch(sessionId: string | null): (() => void) | null;
+	backgroundDispatch(sessionId: string | null): { converted: boolean; stop(): void } | null;
 	/** Label of the call a press would act on, or null when nothing running can be sent back. */
 	foreground(): string | null;
 	/** How many attached dispatches are registered; the interrupt refusal means only dispatch. */
@@ -376,13 +376,19 @@ export function createBackgroundWork(): BackgroundWork {
 					if (workerStops.get(stop) === sessionId) stop();
 				});
 			}
+			let converted = false;
 			for (const control of controls.values()) {
 				if (control.level !== "dispatch" || control.sessionId !== sessionId || !control.stop) continue;
-				if (control.convert().ok) stops.push(control.stop);
+				if (!control.convert().ok) continue;
+				converted = true;
+				stops.push(control.stop);
 			}
 			if (!stops.length) return null;
-			return () => {
-				for (const stop of stops) stop();
+			return {
+				converted,
+				stop() {
+					for (const stop of stops) stop();
+				},
 			};
 		},
 		foreground: () => innermost()?.label ?? null,
