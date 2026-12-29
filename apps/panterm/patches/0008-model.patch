@@ -5076,10 +5076,10 @@ index 0000000..843eb31
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..f6e0b74
+index 0000000..7a88ae9
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1193 @@
+@@ -0,0 +1,1212 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::panterm::{PaneId, TabId};
@@ -5118,8 +5118,12 @@ index 0000000..f6e0b74
 +
 +#[derive(Clone)]
 +pub enum SidebarRow {
-+    NeedsHeader { count: usize },
-+    HiddenHeader { count: usize },
++    NeedsHeader {
++        count: usize,
++    },
++    HiddenHeader {
++        count: usize,
++    },
 +    Shortcut(TabShortcut),
 +    Island {
 +        island_id: String,
@@ -5184,21 +5188,36 @@ index 0000000..f6e0b74
 +        status: TabStatus,
 +        attention: bool,
 +    ) -> bool {
-+        let target = attention.then(|| grid.contexts().values().map(|item| &item.val)
-+            .filter(|pane| pane.status == status)
-+            .min_by_key(|pane| (pane.waiting_on.is_none(), pane.route_id))).flatten();
-+        let pane = target.unwrap_or_else(|| grid.current()).route_id;
-+        let detail = attention.then(|| if status == TabStatus::Failed {
-+            "Review the error"
++        let target = if attention {
++            grid.contexts()
++                .values()
++                .map(|item| &item.val)
++                .filter(|pane| pane.status == status)
++                .min_by_key(|pane| (pane.waiting_on.is_none(), pane.route_id))
 +        } else {
-+            target.and_then(|p| p.waiting_on.as_deref())
-+                .or(grid.waiting_on.as_deref())
-+                .unwrap_or("Respond to the prompt")
++            None
++        };
++        let pane = target.unwrap_or_else(|| grid.current()).route_id;
++        let detail = attention.then(|| {
++            if status == TabStatus::Failed {
++                "Review the error"
++            } else {
++                target
++                    .and_then(|p| p.waiting_on.as_deref())
++                    .or(grid.waiting_on.as_deref())
++                    .unwrap_or("Respond to the prompt")
++            }
 +        });
-+        let style = TabStyle { status, ..grid.style };
++        let style = TabStyle {
++            status,
++            ..grid.style
++        };
 +        if rows.get(index).is_some_and(|r| {
-+            r.tab_id == grid.tab_id && r.pane == pane && r.title == title
-+                && r.detail.as_deref() == detail && tab_style_eq(r.style, style)
++            r.tab_id == grid.tab_id
++                && r.pane == pane
++                && r.title == title
++                && r.detail.as_deref() == detail
++                && tab_style_eq(r.style, style)
 +        }) {
 +            return false;
 +        }
