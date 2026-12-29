@@ -528,6 +528,7 @@ function gitEnv() {
 function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 	const launcher = join(pancodeBin ?? "/home/researcher/.local/bin", "pancode");
 	const pathEntries = [
+		...(scenario.nestedSandbox ? ["/kit"] : []),
 		...(pancodeBin ? [pancodeBin] : []),
 		"/home/researcher/.local/bin",
 		"/opt/pancode/bin",
@@ -570,11 +571,37 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 		...(scenario.env ?? {}),
 	};
 	const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
+	// Host root shows up as nobody in a rootless capture. Give the nested launcher
+	// a private, read-only root and map only the recorder's uid to namespace root.
+	// Linux requires SETFCAP to map uid 0 again; drop it in the inner sandbox.
+	const root = scenario.nestedSandbox
+		? [
+				"--unshare-user",
+				"--uid",
+				"0",
+				"--gid",
+				"0",
+				"--cap-add",
+				"CAP_SETFCAP",
+				"--unshare-pid",
+				"--proc",
+				"/proc",
+				"--dev",
+				"/dev",
+				...["/usr", "/etc", "/bin", "/lib", "/lib64"].flatMap((path) => ["--ro-bind-try", path, path]),
+				"--perms",
+				"0555",
+				"--ro-bind-data",
+				"3",
+				"/kit/bwrap",
+			]
+		: ["--dev-bind", "/", "/"];
+	const nestedLauncher = scenario.nestedSandbox
+		? `exec 3<<'EOF'\n#!/bin/sh\nexec /usr/bin/bwrap --unshare-user --cap-drop ALL "$@"\nEOF\n`
+		: "";
 	const args = [
 		"bwrap",
-		"--dev-bind",
-		"/",
-		"/",
+		...root,
 		"--tmpfs",
 		"/home",
 		"--bind",
@@ -599,6 +626,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 		stampedPackagePath,
 		sandboxPackagePath,
 		...stampedGuiBinds,
+		...(scenario.nestedSandbox ? ["--remount-ro", "/"] : []),
 		...(scenario.privateNet ? ["--unshare-net", "--unshare-pid"] : []),
 		...[...(scenario.peers ?? []), ...(scenario.hostTools ?? [])].flatMap((name) => [
 			"--ro-bind",
@@ -622,7 +650,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 	const script = join(dir, "sandbox.sh");
 	const quoted = args.map((arg) => (arg === "$PT_TAB" || arg === "$PT_PANE" ? `"${arg}"` : quote(arg)));
 	const prefix = pantermCfgDir ? `PT_TAB="$` + `{PANTERM_TAB:-1}"\nPT_PANE="$` + `{PANTERM_PANE:-1}"\n` : "";
-	writeFileSync(script, `#!/bin/sh\n${prefix}exec ${quoted.join(" ")}\n`, { mode: 0o700 });
+	writeFileSync(script, `#!/bin/sh\n${prefix}${nestedLauncher}exec ${quoted.join(" ")}\n`, { mode: 0o700 });
 	if (pantermCfgDir) {
 		// Tab/pane launcher invoked by PanTerm when PanCode opens a project tab or worker lane via control.sock.
 		const chdirIdx = args.indexOf("--chdir");
@@ -634,6 +662,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 			[
 				"#!/bin/sh",
 				prefix.trimEnd(),
+				nestedLauncher.trimEnd(),
 				`TARGET_DIR="$` + `{1:-/home/researcher}"`,
 				'if [ "$#" -gt 0 ]; then shift; fi',
 				`exec ${tabQuoted.join(" ")} --chdir "$TARGET_DIR" ${launcher} "$@"`,

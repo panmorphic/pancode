@@ -2560,7 +2560,8 @@
 							"keys": ["Enter"]
 						},
 						{
-							"wait": "Carry out this plan\\?[\\s\\S]*[Pp]roceed[\\s\\S]*[Ss]kip\\s+(?:the\\s+)?reviewer[\\s\\S]*[Rr]evise",
+							"until": "Carry out this plan\\?[\\s\\S]*[Pp]roceed[\\s\\S]*[Ss]kip\\s+(?:the\\s+)?reviewer[\\s\\S]*[Rr]evise",
+							"approve": true,
 							"timeout": 180
 						}
 					]
@@ -2687,12 +2688,13 @@
 			"city": { "wall": { "name": "sandbox-t", "crop": "1000x418+0+272" } },
 			"repo": "bookshelf-api",
 			"fixture": "bookshelf-api-export",
+			"nestedSandbox": true,
 			"window": { "sidebar": false },
 			"live": true,
 			"steps": [
 				{ "wait": "Ask Panos", "type": "Run npm run export.", "keys": ["Enter"] },
 				{
-					"wait": "outside the sandbox[\\s\\S]*npm run export[\\s\\S]*↵\\s+(?:[Aa]llow|[Rr]eview)\\b",
+					"wait": "Panos wants to run a command\\s+outside the sandbox[\\s\\S]*npm run export[\\s\\S]*↵\\s+(?:[Aa]llow|[Rr]eview)\\b",
 					"timeout": 120,
 					"shot": "sandbox"
 				}
