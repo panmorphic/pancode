@@ -7,7 +7,6 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import * as ag from "../domains/agentives/index.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { DispatchPreparationOptions, DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
-import { packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import type { ExecutionStepResult } from "../domains/dispatch/execution-scheduler.js";
 import type { ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
@@ -134,6 +133,7 @@ type JudgePrep = {
 type Candidate = wt.CandidateWorktree & { id: string; run: Cand; outside: string[]; commit?: string };
 type RoundState = Omit<CompeteOutcome, "runs" | "isolation" | "board"> & {
 	input: CompeteInput;
+	journal: ReturnType<typeof gr.gateDecisionJournal>;
 	root: string;
 	baseline: string;
 	prot: string[];
@@ -484,9 +484,7 @@ async function applyWinnerBranch(
 			confirmation: { id: winDec.artifact.id, digest: winDec.artifact.integrity.digest },
 			detail,
 		};
-		return gd.materializePendingGateDecision(
-			gd.stagePendingGateDecision(draft, { ...(tel ? { telemetry: tel } : {}), resourceRoot: root }),
-		);
+		return gr.gateDecisionJournal({ topology: "compete", root, gateTelemetry: tel }).save(draft);
 	};
 	let conf = existing;
 	if (auth.outcome === "operator-confirmed" && !conf) {
@@ -655,10 +653,7 @@ async function saveVerdict(
 		...(wRef ? { winner: wRef } : {}),
 		detail,
 	};
-	const tel = st.input.gateTelemetry ? { telemetry: st.input.gateTelemetry } : {};
-	const rec = judge?.pending
-		? await gd.finalizePendingGateDecision(judge.pending, draft)
-		: await gd.materializePendingGateDecision(gd.stagePendingGateDecision(draft, { ...tel, resourceRoot: st.root }));
+	const rec = await st.journal.save(draft, judge?.pending);
 	st.decisions.push(rec);
 	const vid = ag.recordCompeteVerdict(st.colRef, {
 		outcome,
@@ -964,6 +959,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 	let teams = new Map<number, ag.PeerCollective>();
 	const st: RoundState = {
 		input,
+		journal: gr.gateDecisionJournal({ topology: "compete", root, gateTelemetry, signal }),
 		group,
 		root,
 		baseline,
@@ -1074,18 +1070,8 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 				prepareStep: (s, req) => {
 					if (s.id === "judge-1") {
 						if (!st.prepJudge) throw new Error(`compete: judge packet not ready for ${group}`);
-						const task = req.task === JUDGE_STUB ? st.prepJudge.task : `${st.prepJudge.task}\n\n${req.task}`;
-						return {
-							...req,
-							task,
-							gate: {
-								role: "judge",
-								group,
-								cycle: 1,
-								subjects: st.prepJudge.subjects,
-								packet: packetProvenance(st.prepJudge.pkt),
-							},
-						};
+						const { task, subjects, pkt } = st.prepJudge;
+						return gatePlan.withGatePacket(req, JUDGE_STUB, task, subjects, pkt);
 					}
 					const w = byStep.get(s.id);
 					const tm = w?.member !== undefined ? teams.get(w.index) : undefined;
@@ -1094,19 +1080,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 						? { ...req, ledger: { id: tm.ledger, collective: tm.collective, task: t, slot: w.index } }
 						: req;
 				},
-				stageOutput: (req, sum) =>
-					req.gate?.role === "judge" && !signal?.aborted
-						? gd.stagePendingGateOutput({
-								...(gateTelemetry ? { telemetry: gateTelemetry } : {}),
-								group,
-								topology: "compete",
-								cycle: 1,
-								subjects: req.gate.subjects ?? [],
-								deciderRunId: sum.terminalAttemptRunId,
-								finalOutput: gr.normalizedAssistantText(sum),
-								resourceRoot: root,
-							})
-						: undefined,
+				stageOutput: st.journal.stageOutput,
 				async onStepSettled(s, run) {
 					if (!run) return;
 					if (byStep.has(s.id)) st.completed.set(s.id, run);
@@ -1232,16 +1206,9 @@ export function competeResult(
 	maxOutputBytes: number,
 	form: dt.DispatchResultForm,
 ): ToolResult {
-	const body = out.formatDispatchOutput(
-		"compete",
-		outcome.runs,
-		maxOutputBytes,
-		null,
-		form,
-		deps.dispatch.agentTraits?.bind(deps.dispatch),
-	);
+	const { output: body, details: projected } = out.dispatchResult(deps, "compete", outcome.runs, maxOutputBytes, form);
 	const details: ToolResultDetails = {
-		...out.dispatchDetails(deps, "compete", outcome.runs),
+		...projected,
 		compete: {
 			group: outcome.group,
 			winner: outcome.winner,

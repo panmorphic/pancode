@@ -4,12 +4,13 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ownerState } from "../core/process-identity.js";
+import type { TelemetryContext } from "../core/telemetry/context.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type CollectiveView, foldLedger, readLedgerSource } from "../domains/agentives/index.js";
-import type { DispatchContract } from "../domains/dispatch/contract.js";
+import type { DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
 	agentRoleFactsResolver,
@@ -19,6 +20,7 @@ import {
 import type { ExecutionStepResult } from "../domains/dispatch/execution-scheduler.js";
 import {
 	decideReviewGate,
+	finalizePendingGateDecision,
 	type GateDecisionCorrelation,
 	type GateDecisionDraft,
 	materializePendingGateDecision,
@@ -29,6 +31,8 @@ import {
 	readGateDecisionArtifacts,
 	resolvePendingGateDecision,
 	reviewerInspectionOf,
+	stagePendingGateDecision,
+	stagePendingGateOutput,
 	verdictCitesDetail,
 } from "../domains/dispatch/gate-decisions.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
@@ -57,6 +61,42 @@ export function dispatchRoleFacts(
 
 export function normalizedAssistantText(summary: EventSummary): string {
 	return summary.lastAssistantText.trim();
+}
+
+type GateJournalOptions = { gateTelemetry?: TelemetryContext | undefined } & (
+	| { topology: "review"; maxCycles: number }
+	| { topology: "compete"; root: string; signal?: AbortSignal | undefined }
+);
+
+/** Stage the terminal attempt before awaiting its receipt; only host decisions can skip the output stage. */
+export function gateDecisionJournal(options: GateJournalOptions) {
+	const context = {
+		...(options.gateTelemetry ? { telemetry: options.gateTelemetry } : {}),
+		...(options.topology === "compete" ? { resourceRoot: options.root } : {}),
+	};
+	return {
+		stageOutput({ gate }: DispatchRequest, summary: EventSummary) {
+			if (gate?.role !== (options.topology === "review" ? "reviewer" : "judge")) return undefined;
+			if (options.topology === "compete" && options.signal?.aborted) return undefined;
+			const { group, cycle, subjects = [] } = gate;
+			return stagePendingGateOutput({
+				...context,
+				group,
+				cycle,
+				subjects,
+				topology: options.topology,
+				deciderRunId: summary.terminalAttemptRunId,
+				finalOutput: normalizedAssistantText(summary),
+				...(options.topology === "review" ? { terminalCycle: cycle === options.maxCycles } : {}),
+			});
+		},
+		save(draft: GateDecisionDraft, pending?: PendingGateDecisionHandle) {
+			if (draft.topology !== options.topology) throw new Error("decision does not match the gate journal");
+			return pending
+				? finalizePendingGateDecision(pending, draft)
+				: materializePendingGateDecision(stagePendingGateDecision(draft, context));
+		},
+	};
 }
 
 /**

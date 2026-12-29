@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import * as agentives from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import type { GateDecisionArtifact } from "../domains/dispatch/gate-decisions.js";
 import { narrowDispatchIntentToReadOnly, withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
+import type { RunGateSubjectRef } from "../domains/dispatch/types.js";
 import {
 	type BackgroundSwitch,
 	type DispatchPlanLaunchInput,
@@ -46,6 +48,22 @@ export function gateDeciderScope(
 		...(seat?.route !== undefined ? { route: seat.route } : {}),
 		...(seat?.host ? { host: seat.host } : {}),
 		...(seat?.hosts ? { hosts: [...seat.hosts] } : {}),
+	};
+}
+
+/** Replace only the preview stub: a live revision is still part of the decider's task. */
+export function withGatePacket(
+	request: DispatchRequest,
+	preview: string | undefined,
+	task: string,
+	subjects: RunGateSubjectRef[],
+	packet: EvidencePacket,
+): DispatchRequest {
+	if (!request.gate) throw new Error("gate decider has no gate provenance");
+	return {
+		...request,
+		task: request.task === preview ? task : `${task}\n\n${request.task}`,
+		gate: { ...request.gate, subjects, packet: packetProvenance(packet) },
 	};
 }
 

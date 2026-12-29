@@ -4,9 +4,9 @@ import { sha256Hex } from "../core/hash.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import * as agentives from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { buildEvidencePacket, type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
+import { buildEvidencePacket, type EvidencePacket } from "../domains/dispatch/evidence-packet.js";
 import { reviewerGateSeat, withRunRole } from "../domains/dispatch/execution-role.js";
-import * as gateDecisions from "../domains/dispatch/gate-decisions.js";
+import type * as gateDecisions from "../domains/dispatch/gate-decisions.js";
 import { renderDispatchReviewerTask } from "../domains/dispatch/intent-requirements.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { builderChangeDiff } from "../domains/dispatch/worktree/worktree-branch-diff.js";
@@ -14,7 +14,7 @@ import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
 import type { DispatchPlanLaunchInput, PlanSeatInfo } from "./dispatch-detach.js";
 import * as gatePlan from "./dispatch-gate-plan.js";
 import * as gateRuns from "./dispatch-gate-runs.js";
-import { dispatchDetails, formatDispatchOutput, withNotRetried } from "./dispatch-output.js";
+import { dispatchResult, withNotRetried } from "./dispatch-output.js";
 import { withResolvedPlanTaskPin } from "./dispatch-plan.js";
 import type { DispatchResultForm, DispatchReviewSettings, DispatchToolDeps } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
@@ -130,7 +130,7 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 	}
 	const decisions: gatePlan.GateDecisionEntry[] = [];
 	let needsDecision: string | undefined;
-	const telemetry = gateTelemetry ? { telemetry: gateTelemetry } : {};
+	const journal = gateRuns.gateDecisionJournal({ topology: "review", maxCycles: review.maxCycles, gateTelemetry });
 	const save = async (
 		draft: gateDecisions.GateDecisionDraft,
 		packet: string,
@@ -140,11 +140,7 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 		const existing = prior?.decisions.find(({ artifact }) => artifact.cycle === draft.cycle);
 		if (existing && (pending || existing.artifact.outcome !== draft.outcome))
 			throw new Error(`review recovery: decision conflict in cycle ${draft.cycle}`);
-		const saved =
-			existing ??
-			(pending
-				? await gateDecisions.finalizePendingGateDecision(pending, draft)
-				: await gateDecisions.materializePendingGateDecision(gateDecisions.stagePendingGateDecision(draft, telemetry)));
+		const saved = existing ?? (await journal.save(draft, pending));
 		decisions.push(saved);
 		if (!existing && seat) {
 			const outcome = draft.outcome === "pass" ? "passed" : draft.outcome === "exhausted" ? "exhausted" : "failed";
@@ -209,28 +205,9 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 				const original = requests.find((r) => r.reservation?.memberId === step.id);
 				const task = renderDispatchReviewerTask(brief, builder.runId, cycle, base.intent, packet);
 				if (live) pipelineInput.text = gateRuns.normalizedAssistantText(live.summary);
-				return {
-					...req,
-					task: req.task === original?.task ? task : `${task}\n\n${req.task}`,
-					gate: { ...req.gate, subjects, packet: packetProvenance(packet) },
-					pipelineInput,
-				};
+				return { ...gatePlan.withGatePacket(req, original?.task, task, subjects, packet), pipelineInput };
 			},
-			stageOutput(req, sum) {
-				if (req.gate?.role !== "reviewer") return undefined;
-				const { group: g, cycle, subjects = [] } = req.gate;
-				const finalOutput = gateRuns.normalizedAssistantText(sum);
-				return gateDecisions.stagePendingGateOutput({
-					...telemetry,
-					group: g,
-					topology: "review",
-					cycle,
-					subjects,
-					deciderRunId: sum.terminalAttemptRunId,
-					finalOutput,
-					terminalCycle: cycle === review.maxCycles,
-				});
-			},
+			stageOutput: journal.stageOutput,
 			decideLoop: decide,
 			async onStepSettled(_step, run, seat) {
 				const gate = run?.receipt.gate;
@@ -264,10 +241,15 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 	}
 	const verdict = terminal.outcome === "pass" || terminal.outcome === "fail" ? terminal.outcome : null;
 	const runs = await withNotRetried(deps, rawRuns);
-	const traits = deps.dispatch.agentTraits?.bind(deps.dispatch);
-	const body = formatDispatchOutput("review", runs, input.maxOutputBytes, null, input.resultForm, traits);
+	const { output: body, details: projected } = dispatchResult(
+		deps,
+		"review",
+		runs,
+		input.maxOutputBytes,
+		input.resultForm,
+	);
 	const details: ToolResultDetails = {
-		...dispatchDetails(deps, "review", runs),
+		...projected,
 		gate: {
 			group,
 			verdict,
