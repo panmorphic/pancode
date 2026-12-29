@@ -64,6 +64,21 @@ function extractNode(archive, target, into) {
 	renameSync(join(into, "LICENSE"), join(into, "NODE-LICENSE"));
 }
 
+/** Lays this package out in `into` with the lockfile's production dependencies as plain folders, the way npm would. */
+export function deployProduction(into) {
+	const { name } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+	const [command, args] = pnpmArgv([
+		"--filter",
+		name,
+		"deploy",
+		"--prod",
+		"--legacy",
+		"--config.node-linker=hoisted",
+		into,
+	]);
+	execFileSync(command, args, { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+}
+
 /** The package tree every bundle shares: the tarball's files with the lockfile's production dependencies inside. */
 function packageTree(tarball, work) {
 	const tree = join(work, "package");
@@ -75,16 +90,7 @@ function packageTree(tarball, work) {
 	// The installers of 0.9.14 and older refuse a bundle under any other name (src/core/package-root.ts).
 	writeFileSync(packageJson, `${JSON.stringify({ ...manifest, name: "@panstudio/pancode" }, null, "\t")}\n`);
 	const deploy = join(work, "deploy");
-	const [command, args] = pnpmArgv([
-		"--filter",
-		manifest.name,
-		"deploy",
-		"--prod",
-		"--legacy",
-		"--config.node-linker=hoisted",
-		deploy,
-	]);
-	execFileSync(command, args, { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+	deployProduction(deploy);
 	renameSync(join(deploy, "node_modules"), join(pkg, "node_modules"));
 	rmSync(deploy, { recursive: true });
 	// pnpm's bookkeeping and command links; nothing at runtime reads them.
