@@ -71,6 +71,7 @@
 		"scripts/install.ps1",
 		"scripts/install.cmd",
 		"scripts/native-install.cjs",
+		"scripts/upgrade-packages.cjs",
 		"!assets/README.md",
 		"!scripts/README.md",
 		"src/**",

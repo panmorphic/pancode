@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { relaunchPancodeProcessEnv } from "../core/agent-environment.js";
 import { initializePancodeHome } from "../core/init.js";
 import type { ReleaseSource } from "../core/release-version.js";
 import {
@@ -385,6 +386,35 @@ async function runPostInstallUpgrade(
 	for (const item of report.advice ?? []) presenter.commandAdvice(item.lead, item.command);
 }
 
+/**
+ * Runs the script that brings this user's installed packages to the installed version. In a terminal it asks and
+ * prints for itself; otherwise its lines are shown here. It never fails an upgrade.
+ */
+async function runPackageUpgrade(installation: Installation, presenter: InstallPresenter, ask: boolean): Promise<void> {
+	const node = nodeFor(installation);
+	const script = join(installation.root, "scripts", "upgrade-packages.cjs");
+	const args = [script, installation.entry, resolvePancodeDirs().config];
+	// This process marks its children as an agent's; the packages are changed for whoever ran the upgrade.
+	const env = relaunchPancodeProcessEnv(childEnv());
+	try {
+		if (ask) {
+			await new Promise((resolve, reject) => {
+				spawn(node, args, { stdio: "inherit", env }).once("error", reject).once("close", resolve);
+			});
+			return;
+		}
+		const report = JSON.parse(await runChild(node, [...args, "--json"], "upgrade-packages.cjs", env)) as Array<{
+			note: string;
+			command?: string;
+		}>;
+		for (const { note, command } of report)
+			if (command === undefined) presenter.completedStep(note);
+			else presenter.commandAdvice(note, command);
+	} catch (error) {
+		presenter.warn(`Installed packages were not checked: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
 /** Whether the default background directory holds an app; a path that cannot be looked at says why. */
 function defaultBackground(owner: string): "present" | "absent" | { error: string } {
 	try {
@@ -508,6 +538,7 @@ export interface UpgradeDependencies {
 	runDoctorFixAfterInstall: typeof runDoctorFixAfterInstall;
 	runPostInstallUpgrade: typeof runPostInstallUpgrade;
 	restoreRuntimeComponents: typeof restoreConfiguredRuntimeComponents;
+	runPackageUpgrade: typeof runPackageUpgrade;
 	runBackgroundRestart: typeof runBackgroundRestart;
 	runRestart: typeof runRestart;
 	isInteractive: () => boolean;
@@ -521,6 +552,7 @@ const DEFAULT_DEPENDENCIES: UpgradeDependencies = {
 	runDoctorFixAfterInstall,
 	runPostInstallUpgrade,
 	restoreRuntimeComponents: restoreConfiguredRuntimeComponents,
+	runPackageUpgrade,
 	runBackgroundRestart,
 	runRestart,
 	isInteractive: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -1065,6 +1097,8 @@ export async function runUpgradeCommand(
 	// A bundle install makes no network call, so its post-install names the missing components instead of fetching them.
 	const offline = opts.postInstall && Boolean(process.env.PANCODE_BUNDLE?.trim());
 	await deps.restoreRuntimeComponents(presenter, { dryRun: false, ...(offline ? { offline } : {}) });
+	if (opts.postInstall && method !== "source")
+		await deps.runPackageUpgrade(installation, presenter, !opts.json && deps.isInteractive());
 	if (!opts.postInstall && method === "source") sourceAdvice();
 
 	const after = getVersionInfo().pancode;

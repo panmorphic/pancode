@@ -1,9 +1,10 @@
 # Repository tooling
 
 These tools build the checkout, check source and package contents, maintain
-catalogs, install PanCode, and build, test and publish a release. The four
+catalogs, install PanCode, and build, test and publish a release. The five
 shipped installer scripts named in `release/release-manifest.json` stay at the
-`scripts/` root (`install.sh`, `install.ps1`, `install.cmd`, `native-install.cjs`);
+`scripts/` root (`install.sh`, `install.ps1`, `install.cmd`, `native-install.cjs`,
+`upgrade-packages.cjs`);
 checkout-only scripts live under `build/`, `ci/`, `hygiene/`, `hub/`, `evals/`,
 `maint/`, and `release/`. The release flow itself is described in
 [release/README.md](release/README.md).
@@ -122,6 +123,7 @@ Shipped installers (root):
 
 - `install.sh`, `install.ps1`, `install.cmd`: the installers for Unix, PowerShell and CMD. They are release assets, the website serves them, and they ship in the package, where `pancode upgrade` runs them.
 - `native-install.cjs`: the installers' step inside the installed package that writes the launcher and install record and switches versions.
+- `upgrade-packages.cjs`: brings the user's installed packages to the new version through its `pancode hub`. `pancode upgrade --post-install` runs it, and `native-install.cjs` does after a background update.
 
 `release/` (release; see [release/README.md](release/README.md)):
 
