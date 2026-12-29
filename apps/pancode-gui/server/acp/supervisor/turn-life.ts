@@ -66,7 +66,7 @@ export function heldTurn(turn: TurnLife, turnId: string | null): OpenTurn | unde
  *   queued     a job's, this behind refused    running  refused   refused    idle
  *   running    a job's, this behind refused    refused  queued    running    idle
  *   crossed    a job's, this behind refused    refused  queued    crossed    idle
- *   scheduled  refused              refused    refused  scheduled scheduled  the one behind it, else idle
+ *   scheduled  queue behind if free refused    refused  scheduled scheduled  the one behind it, else idle
  *
  * `put-back` and `end` reach the turn behind a job's as well, and leave the job's turn as it is. A message that
  * carries `stop` must never be sent again, so its `put-back` is refused and it ends.
@@ -75,6 +75,8 @@ export function nextTurn(turn: TurnLife, event: TurnEvent): TurnLife {
 	switch (event.kind) {
 		case "begin":
 			if (turn.kind === "idle") return event.turn;
+			if (turn.kind === "scheduled" && !turn.behind && event.turn.kind === "queued")
+				return { ...turn, behind: event.turn };
 			if (event.turn.kind !== "scheduled" || turn.kind === "replaying" || turn.kind === "scheduled") return turn;
 			return { ...event.turn, behind: turn.kind === "running" ? { ...turn, kind: "crossed" } : turn };
 		case "record":

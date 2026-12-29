@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Context, Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
+import { STEER_TEXT_MAX_BYTES } from "../../contracts/steering.js";
 import type { Moved } from "../acp/supervisor/occupancy.js";
 import type { ClientRecord } from "../services/clients.js";
 import type { Commands } from "../services/commands.js";
@@ -24,6 +25,16 @@ export function sessionRoutes(
 	bindStream?: (client: ClientRecord, end: () => void) => () => void,
 ) {
 	const { supervisor, workspaces } = sessions;
+	// The same draft may be retried after the page learned that a turn started or ended. Both routes must
+	// consult the same command record before deciding which kind to send, including while a request is in flight.
+	const plainSend = (id: string, text: string, context: Context) => {
+		if (/^\s*[!/]/u.test(text) || Buffer.byteLength(text) > STEER_TEXT_MAX_BYTES) return null;
+		const steering = supervisor.capabilities(id).steering;
+		if (!steering?.main || !steering.modes.includes("next-slot")) return null;
+		return commands.run(`turn:${id}`, idempotencyKey(context), { text }, () =>
+			supervisor.sendText(id, text, requestControlGrant(context)),
+		);
+	};
 	register(app, hub, routes.sessionInterview, ({ params }) => supervisor.interview(params.id));
 	register(app, hub, routes.answerInterview, ({ params, body }, context) =>
 		commands.run(`interview:${params.id}:${params.roundId}`, idempotencyKey(context), body, async () =>
@@ -50,11 +61,16 @@ export function sessionRoutes(
 	// Steering, interrupt and command invocation all mutate one live turn, so
 	// each is keyed per session in the command ledger: a double-submitted steer
 	// must queue once, not twice. The queue read is a plain GET.
-	register(app, hub, routes.steerSession, ({ params, body }, context) =>
-		commands.run(`steer:${params.id}`, idempotencyKey(context), body, () =>
+	register(app, hub, routes.steerSession, async ({ params, body }, context) => {
+		const sent = body.mode === "next-slot" && plainSend(params.id, body.text, context);
+		if (sent) {
+			await sent;
+			return { accepted: true, queue: "steer" as const };
+		}
+		return commands.run(`steer:${params.id}`, idempotencyKey(context), body, () =>
 			supervisor.steer(params.id, body, requestControlGrant(context)),
-		),
-	);
+		);
+	});
 	register(app, hub, routes.sessionQueue, ({ params }) => supervisor.queue(params.id));
 	register(app, hub, routes.clearSessionQueue, ({ params }, context) =>
 		commands.run(`queue.clear:${params.id}`, idempotencyKey(context), {}, () =>
@@ -315,11 +331,15 @@ export function sessionRoutes(
 		return snapshot;
 	});
 	register(app, hub, routes.sessionPresence, ({ params }) => ({ open: supervisor.knows(params.id) }));
-	register(app, hub, routes.turn, ({ params, body }, context) =>
-		commands.run(`turn:${params.id}`, idempotencyKey(context), body, async () =>
+	register(app, hub, routes.turn, ({ params, body }, context) => {
+		if (!body.images && !body.files) {
+			const sent = plainSend(params.id, body.text, context);
+			if (sent) return sent;
+		}
+		return commands.run(`turn:${params.id}`, idempotencyKey(context), body, async () =>
 			supervisor.startTurn(params.id, body.text, body.images, body.files, requestControlGrant(context)),
-		),
-	);
+		);
+	});
 	register(app, hub, routes.closeSession, ({ params }, context) =>
 		commands.run(`session.close:${params.id}`, idempotencyKey(context), {}, async () => {
 			const owned = supervisor.activeChild(params.id);
