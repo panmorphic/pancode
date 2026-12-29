@@ -11,7 +11,7 @@ import { mainAgent } from "../../src/core/telemetry/context.js";
 import { newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { readApplyIntent, returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
+import { readApplyIntent, returnStagedWork, verifyReturnedCommit } from "../../src/domains/dispatch/delivery-return.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { readRunLanding, recordRunLanding } from "../../src/domains/dispatch/run-directory-records.js";
 import { attemptChain, keptTaskRun } from "../../src/domains/dispatch/run-result-facts.js";
@@ -180,6 +180,24 @@ test("ignored work arriving after the host commit survives both immediate cleanu
 	deepStrictEqual(cleanupAccountedTaskWorktree(worktree, accounted)?.paths, ["result.dat"]);
 	deepStrictEqual(await pruneMergedTaskWorktrees(root), []);
 	strictEqual(readFileSync(result, "utf8"), "late work\n");
+});
+
+test("a returned branch cannot hide an out-of-root write by reverting it before handback", async () => {
+	const worktree = await createTaskWorktree(repository(), "run-returned");
+	writeFileSync(join(worktree.path, "a.txt"), "outside\n");
+	git(worktree.path, "commit", "-qam", "outside");
+	writeFileSync(join(worktree.path, "a.txt"), "one\n");
+	git(worktree.path, "commit", "-qam", "revert");
+	await rejects(
+		verifyReturnedCommit({
+			worktree,
+			ref: `refs/heads/${worktree.branch}`,
+			tip: git(worktree.path, "rev-parse", "HEAD"),
+			writeRoots: [join(worktree.path, "allowed")],
+			protectedPaths: [],
+		}),
+		/outside write permit: a.txt/u,
+	);
 });
 
 async function filesOnlyDelivery() {

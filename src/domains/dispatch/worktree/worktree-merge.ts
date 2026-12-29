@@ -12,6 +12,8 @@ import {
 	type WikiLandingCapture,
 	type WikiLandingExpected,
 } from "../../context/index.js";
+import type { TaskWorktree } from "./task-worktree.js";
+import { checkTaskWorktreeHead } from "./task-worktree-ownership.js";
 import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
 import { hostCommitIdentity, nullDelimitedPaths } from "./worktree-commit.js";
 import { git, gitBytes, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
@@ -34,7 +36,19 @@ function onDisk(path: string): boolean {
  * which every later landing refuses over. Call this before the merge. The step it returns puts exactly those files
  * back and answers "", or a clause naming the ones it could not.
  */
-function undoHalfMerge(top: string, head: string, target: string): () => string {
+function prepareCheckoutMerge(top: string, head: string, target: string, options: string[]) {
+	const args = [
+		"merge",
+		// An autostash merges over the operator's WIP, exits 0 and leaves the restore conflicted; refuse instead.
+		"--no-autostash",
+		"--no-overwrite-ignore",
+		"--no-squash",
+		"--commit",
+		"--no-edit",
+		"--no-verify",
+		...options,
+		target,
+	];
 	const changed = (range: string): string[] =>
 		nullDelimitedPaths(
 			gitBytes(top, ["diff", "--name-only", "--no-renames", "-z", range], { maxBuffer: 64 * 1024 * 1024 }),
@@ -50,7 +64,7 @@ function undoHalfMerge(top: string, head: string, target: string): () => string 
 		added.add(path);
 	}
 	const replaced = (): string[] => changed(head).filter((entry) => incoming.has(entry) && !edited.has(entry));
-	return () => {
+	const undo = () => {
 		try {
 			if (git(top, ["rev-parse", "HEAD"]) !== head) return "";
 			for (const path of added) rmSync(join(top, path), { recursive: true, force: true });
@@ -65,6 +79,31 @@ function undoHalfMerge(top: string, head: string, target: string): () => string 
 		if (left.length === 0) return "";
 		return `Git stopped halfway and could not put back ${left.slice(0, 10).join(", ")}${left.length > 10 ? ` and ${left.length - 10} more` : ""} in ${top}, which hold the branch's version`;
 	};
+	return { args, undo };
+}
+
+/**
+ * Both SSH transports return into the owned task tree, never the operator's checkout.
+ * Leave the final landing, wiki notification and receipt to the normal task merge.
+ */
+export async function fastForwardReturnedWork(
+	worktree: TaskWorktree,
+	target: string,
+	run: (cwd: string, args: string[]) => Promise<string>,
+): Promise<void> {
+	const head = checkTaskWorktreeHead(worktree);
+	if (!head.ok) throw new Error(head.detail);
+	if (head.commit !== worktree.base) throw new Error("SSH work return: task branch moved before import; preserved");
+	const busy = gitOperationInProgress(git(worktree.path, ["rev-parse", "--absolute-git-dir"]));
+	if (busy !== null) throw new Error(`SSH work return: a ${busy} is in progress; preserved`);
+	const { args, undo } = prepareCheckoutMerge(worktree.path, head.commit, target, ["--ff-only"]);
+	try {
+		await run(worktree.path, args);
+	} catch (error) {
+		const left = undo();
+		if (left) throw new Error(`${error instanceof Error ? error.message : String(error)}; ${left}`);
+		throw error;
+	}
 }
 
 /**
@@ -186,25 +225,15 @@ export function landWorktreeCommit(root: string, target: string, operation: Land
 			const landing = landingReceipt(root, operation.source, headBefore, headBefore);
 			return { ok: true, ...(landing !== undefined ? { landing } : {}) };
 		}
-		undo = undoHalfMerge(top, headBefore, targetCommit);
-		mergeAttempted = true;
-		git(
-			root,
-			[
-				...(planned ? [] : operation.config),
-				"merge",
-				// An autostash merges over the operator's WIP, exits 0 and leaves the restore conflicted; refuse instead.
-				"--no-autostash",
-				"--no-overwrite-ignore",
-				"--no-squash",
-				"--commit",
-				"--no-edit",
-				"--no-verify",
-				...(planned ? ["--ff-only", "--quiet"] : operation.message !== undefined ? ["-m", operation.message] : []),
-				targetCommit,
-			],
-			{ env: mergeEnv },
+		const prepared = prepareCheckoutMerge(
+			top,
+			headBefore,
+			targetCommit,
+			planned ? ["--ff-only", "--quiet"] : operation.message !== undefined ? ["-m", operation.message] : [],
 		);
+		undo = prepared.undo;
+		mergeAttempted = true;
+		git(root, planned ? prepared.args : [...operation.config, ...prepared.args], { env: mergeEnv });
 		const expected: WikiLandingExpected = planned ? operation.expected : { kind: "ff-or-merge", target: targetCommit };
 		const wikiLanding = captureWikiLandingAfter(root, landingBefore, expected);
 		if (!planned || !operation.deferWikiOffer) scheduleWikiLandingOffer(wikiLanding);

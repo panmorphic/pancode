@@ -51,7 +51,9 @@ import {
 	writeAtomicHomeFileSync,
 } from "./delivery-state.js";
 import type { TaskWorktree } from "./worktree/task-worktree.js";
-import { assertOwnership } from "./worktree/task-worktree-ownership.js";
+import { assertOwnership, taskWorktreeHeadSteps } from "./worktree/task-worktree-ownership.js";
+import { runGitStepsAsync } from "./worktree/worktree-git.js";
+import { fastForwardReturnedWork } from "./worktree/worktree-merge.js";
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
@@ -166,6 +168,7 @@ async function defaultDeliveryGitRunner(cwd: string, args: ReadonlyArray<string>
 		timeoutMs: 60_000,
 		maxOutputBytes: 4 * 1024 * 1024,
 	});
+	if (result.stdoutRetained === false) throw new Error("SSH work return: incomplete Git output; preserved");
 	return {
 		exitCode: result.exitCode ?? 1,
 		stdout: result.stdout,
@@ -663,6 +666,47 @@ function writeAtomicWorktreeFileSync(
 	}
 }
 
+/** A live fetch and a staged bundle must both prove the whole history, not just the final diff. */
+export async function verifyReturnedCommit(input: {
+	worktree: TaskWorktree;
+	ref: string;
+	tip: string;
+	writeRoots: ReadonlyArray<string>;
+	protectedPaths: ReadonlyArray<string>;
+	policy?: WorkReturnPolicy;
+	runGit?: DeliveryGitRunner;
+}): Promise<Set<string>> {
+	const { worktree, ref, tip } = input;
+	const read = (args: string[], label: string) =>
+		requireGit(input.runGit ?? defaultDeliveryGitRunner, worktree.root, args, label);
+	const range = `${worktree.base}..${tip}`;
+	const [refOid, mergeBase, merges] = await Promise.all([
+		read(["rev-parse", "--verify", ref], "ref-verify"),
+		read(["merge-base", worktree.base, tip], "merge-base"),
+		read(["rev-list", "--merges", "-1", range], "no-merges"),
+	]);
+	if (refOid.trim() !== tip) throw new Error("SSH work return: imported ref does not match expected tip");
+	if (mergeBase.trim() !== worktree.base)
+		throw new Error("SSH work return: returned commit does not descend from approved baseline");
+	if (merges.trim()) throw new Error("SSH work return: merge commits are not supported; preserved");
+	const [diff, history] = await Promise.all([
+		read(["diff", "--no-renames", "--name-only", "-z", worktree.base, tip], "diff-names"),
+		read(["log", "--format=", "--name-only", "-z", "--no-renames", range], "history-names"),
+	]);
+	const net = new Set(diff.split("\0").filter(Boolean));
+	const normalizedProtected = normalizeProtectedBoundaries(worktree, input.protectedPaths);
+	for (const relPath of new Set([...net, ...history.split("\0").filter(Boolean)])) {
+		assertPathAllowedInWorktree({
+			relPath,
+			worktreePath: worktree.path,
+			...(input.policy !== undefined ? { policy: input.policy } : {}),
+			writeRoots: input.writeRoots,
+			normalizedProtected,
+		});
+	}
+	return net;
+}
+
 /**
  * Verify and import a locally assembled Git bundle into `refs/pancode/remote/<runId>`
  * and stage verified non-Git `declaredOutputs` into `<stateDir>/runs/<runId>/returned-files/`.
@@ -678,7 +722,6 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 	const io = resolveHomeDeliveryIo(input.io);
 	const runGit = input.runGit ?? defaultDeliveryGitRunner;
 	const { worktree } = input;
-	assertOwnership(worktree);
 	if (policy.worktreePath !== worktree.path)
 		throw new Error("SSH work return: local worktree disagrees with frozen work-return policy");
 
@@ -703,26 +746,23 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 		});
 	}
 
-	// Verify local repository has the prerequisite base commit.
-	const verifiedBase = (
-		await requireGit(runGit, worktree.root, ["rev-parse", "--verify", `${worktree.base}^{commit}`], "base-verify")
-	).trim();
-	if (verifiedBase !== worktree.base) {
+	// This is a pre-import screen, not a substitute for the guard beside the later checkout write.
+	const [verifiedBase, local, localPorcelain] = await Promise.all([
+		requireGit(runGit, worktree.root, ["rev-parse", "--verify", `${worktree.base}^{commit}`], "base-verify"),
+		runGitStepsAsync(taskWorktreeHeadSteps(worktree)),
+		requireGit(runGit, worktree.path, STATUS_ARGS, "local-status"),
+	]);
+	if (verifiedBase.trim() !== worktree.base) {
 		throw new Error("SSH work return: local repository missing approved baseline commit");
 	}
 
-	// Verify local task worktree identity & cleanliness (allowing HEAD === tip on idempotent restart).
-	const localSymRef = (await requireGit(runGit, worktree.path, ["symbolic-ref", "HEAD"], "local-branch")).trim();
-	if (localSymRef !== `refs/heads/${worktree.branch}`) {
-		throw new Error("SSH work return: local task worktree branch changed; preserved");
-	}
-	const localHead = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD"], "local-head")).trim();
+	if (!local.ok) throw new Error(local.detail);
+	const localHead = local.commit;
 	const expectedTip = manifest.tip ?? worktree.base;
 	const alreadyAtTip = manifest.tip !== null && localHead === manifest.tip;
 	if (localHead !== worktree.base && !alreadyAtTip) {
 		throw new Error("SSH work return: local task worktree HEAD moved from approved baseline; preserved");
 	}
-	const localPorcelain = await requireGit(runGit, worktree.path, STATUS_ARGS, "local-status");
 	const allowedOutputPaths = new Set(
 		manifest.entries.filter((entry) => entry.source === "files").map((entry) => entry.path),
 	);
@@ -802,64 +842,13 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 			}
 		}
 
-		// 3. Re-verify ALL fleet-change-return.ts security & history invariants locally.
-		const refOid = (await requireGit(runGit, worktree.root, ["rev-parse", fetchedRef], "ref-verify")).trim();
-		if (refOid !== manifest.tip) {
-			throw new Error("SSH work return: imported ref does not match manifest tip");
-		}
-		const mergeBase = (
-			await requireGit(runGit, worktree.root, ["merge-base", worktree.base, manifest.tip], "merge-base")
-		).trim();
-		if (mergeBase !== worktree.base) {
-			throw new Error("SSH work return: returned commit does not descend from approved baseline");
-		}
-		const merges = (
-			await requireGit(runGit, worktree.root, ["rev-list", "--merges", `${worktree.base}..${manifest.tip}`], "no-merges")
-		).trim();
-		if (merges.length > 0) {
-			throw new Error("SSH work return: merge commits are not supported; preserved");
-		}
-
-		const netChanged = (
-			await requireGit(
-				runGit,
-				worktree.root,
-				["diff", "--no-renames", "--name-only", "-z", worktree.base, manifest.tip],
-				"diff-names",
-			)
-		)
-			.split("\0")
-			.filter(Boolean);
-		const allHistoryChanged = (
-			await requireGit(
-				runGit,
-				worktree.root,
-				["log", "--format=", "--name-only", "-z", "--no-renames", `${worktree.base}..${manifest.tip}`],
-				"history-names",
-			)
-		)
-			.split("\0")
-			.filter(Boolean);
-
-		const checkedHistoryPaths = new Set<string>();
-		for (const rawPath of [...netChanged, ...allHistoryChanged]) {
-			if (checkedHistoryPaths.has(rawPath)) continue;
-			checkedHistoryPaths.add(rawPath);
-			assertPathAllowedInWorktree({
-				relPath: rawPath,
-				worktreePath: worktree.path,
-				policy,
-				writeRoots: input.writeRoots,
-				normalizedProtected,
-			});
-		}
+		const netSet = await verifyReturnedCommit({ ...input, policy, ref: fetchedRef, tip: manifest.tip });
 
 		// Cross-check net git diff against `source === "git"` manifest entries (and verify tree object types/hashes).
 		const gitManifestByPath = new Map<string, WorkManifestEntry>();
 		for (const entry of manifest.entries) {
 			if (entry.source === "git") gitManifestByPath.set(entry.path, entry);
 		}
-		const netSet = new Set(netChanged);
 		for (const path of netSet) {
 			if (!gitManifestByPath.has(path)) {
 				throw new Error(`SSH work return: git diff path '${path}' is absent from WorkManifest`);
@@ -1196,12 +1185,7 @@ async function applyOrReconcileStagedWork(
 		);
 		if (tip !== base) {
 			input.fault?.("apply.ff", { runId: input.runId, tip });
-			await requireGit(
-				runGit,
-				worktree.path,
-				["merge", "--no-autostash", "--no-overwrite-ignore", "--ff-only", "--no-edit", tip],
-				"ff-only-merge",
-			);
+			await fastForwardReturnedWork(worktree, tip, (cwd, args) => requireGit(runGit, cwd, args, "ff-only-merge"));
 		}
 	}
 	publishRemainingFiles();
