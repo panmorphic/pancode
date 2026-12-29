@@ -16,10 +16,9 @@
  * canonical command identity the finish-contract gate and `run-effects` use, so
  * a claim and an execution are compared under one notion of "the same check".
  *
- * Grounding is deliberately generous, twice over. A claim counts as executed
- * when the canonical form of either string appears in the other, because a
- * worker writes `"npm test (12 passing)"` for a command it genuinely ran. And
- * an unmatched claim only becomes a correctness downgrade when the run executed
+ * A remark such as "(12 passing)" is not part of a command. Its arguments
+ * are: a file selection never answers for the whole suite, or vice versa.
+ * An unmatched claim only becomes a correctness downgrade when the run executed
  * no checking call at all; a run that ran commands the canonical detector does
  * not recognize gets `unmatched-command`, which is reported and never used to
  * take a quality label away. That distinction was bought live: a coder verified
@@ -39,13 +38,16 @@
  */
 
 import { parseVerifierPayload } from "../../core/json-payload.js";
+import { withoutLeadingCdTo } from "../../core/leading-cd.js";
 import type { ValidationGroundingBasis } from "../../core/telemetry/run-vocabulary.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { parseVerifierResult } from "../agents/result-contract-gate.js";
+import { parseVerifierResult } from "../agents/index.js";
+import { stripTrailingValidationProse } from "../agents/result-contract-builder-report.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
+import { packageScriptId } from "../safety/finish-entries.js";
 import { typedValidationSummary } from "../safety/finish-validation-evidence.js";
-import { checkWritesTree } from "../safety/index.js";
-import { detectValidationCommand } from "../safety/protected-artifacts.js";
+import { checkWritesTree, prepareVerifyArguments } from "../safety/index.js";
+import { checkIdentity, detectValidationCommand, observedValidationCommand } from "../safety/protected-artifacts.js";
 import type { RunEffectsRecorder } from "../safety/run-effects.js";
 
 /** Contract kinds whose terminal payload carries a correctness claim to ground. */
@@ -85,6 +87,7 @@ interface ValidationGrounding {
 }
 
 export interface ValidationGroundingInput {
+	cwd?: string;
 	contractKind: ResultContract["kind"] | null;
 	/** The run's terminal assistant text, or null when none was captured. */
 	output: string | null;
@@ -113,6 +116,99 @@ export interface ValidationGroundingInput {
 interface ClaimedValidation {
 	name: string;
 	evidence?: string;
+}
+
+type CurrentCheck = NonNullable<ValidationGroundingInput["currentChecks"]>[number];
+
+/** Only an unqualified verify call ran the check as declared. Its resolved argv always stands for itself. */
+function observedNames(call: CurrentCheck, gates: ValidationGroundingInput["taskGates"]): string[] {
+	const [first, resolved] = call.keys;
+	if (!first) return [];
+	const verify = call.tool === ToolNames.Verify;
+	const extra = verify && prepareVerifyArguments(call.args ?? {}).args;
+	if (Array.isArray(extra) && extra.length) return resolved ? [resolved] : [];
+	const names = [...call.keys];
+	const ids = verify ? [first] : call.declared.map((check) => check.id);
+	const script = packageScriptId(first);
+	if (script) ids.push(script);
+	for (const id of ids) {
+		names.push(id, `verify ${id}`);
+		const gate = gates?.find((candidate) => candidate.id === id);
+		if (gate) names.push(gate.text);
+	}
+	return names;
+}
+
+/** Remove report notation only. In `verify test (npm test -- file)` the command specifies the selection. */
+export function validationClaimCommand(name: string, cwd?: string): string {
+	const label = name.trim().replace(/:\s+\d+(?:\/\d+)?\s+(?:pass(?:ed|ing)?|tests? passed)\b.*$/iu, "");
+	const bare = stripTrailingValidationProse(label);
+	const annotation = label.slice(bare.length).trim();
+	const inner = annotation.startsWith("(") && annotation.endsWith(")") ? annotation.slice(1, -1).trim() : "";
+	const command = inner && /^(?:verify\b|[\w.:-]+(?: check)?$)/iu.test(bare) && namesCommand(inner) ? inner : bare;
+	const unquoted = command.replace(/^verify:\s*/u, "").replace(/^`([^`]+)`$/u, "$1");
+	const id = /^verify check(?:=|\s+)['"`]?([\w.:-]+)['"`]?$/iu.exec(unquoted)?.[1];
+	return id ? `verify ${id}` : withoutLeadingCdTo(unquoted, cwd);
+}
+
+const identity = (command: string) => checkIdentity(observedValidationCommand(command));
+
+function namesCommand(label: string): boolean {
+	return (
+		detectValidationCommand(label, "grounding").kind === "validation" || /^(?:npm|pnpm|yarn|verify)\s+/u.test(label)
+	);
+}
+
+/** The detector labels entire families ("node --test", "pytest"). Only the settled calls retain their selectors. */
+function currentMatcher(input: ValidationGroundingInput) {
+	const calls = (input.toolLaneObserved === false ? [] : (input.currentChecks ?? [])).map((call) => {
+		const names = observedNames(call, input.taskGates);
+		const [check = "", command = ""] = call.keys;
+		return {
+			check: names[0] ?? check,
+			passed: call.passed,
+			identities: new Set(names.map(identity)),
+			verify: call.tool === ToolNames.Verify && names.includes(check) ? [{ check, command }] : [],
+		};
+	});
+	return (claim: ClaimedValidation) => {
+		const label = validationClaimCommand(claim.name, input.cwd);
+		const command = namesCommand(label);
+		const key = identity(label);
+		const exact = calls.filter((call) => call.identities.has(key));
+		const matching = command || exact.length ? exact : calls.filter((call) => groundedByVerifyRun(claim, call.verify));
+		const failed = matching.find((call) => !call.passed);
+		if (failed) return { command: command || exact.length > 0, passed: false, refuted: failed.check };
+		if (matching.length) return { command, passed: true };
+		// Inspection-only calls have no settled check. Never fall back from a real check to a runner label.
+		const inspection = /^(?:git (?:diff|status)|node -e)\b/u.test(label) || /^(?:tool:)?verify$/iu.test(label);
+		if (inspection) return { command, passed: isExecuted(label, input.executedCommands) };
+		if (input.currentChecks) return { command, passed: false };
+		const passed =
+			[...input.executedCommands].some((ran) => identity(ran) === key) ||
+			(input.verifyRuns ?? []).some((run) => identity(run.command) === key);
+		return { command, passed };
+	};
+}
+
+/** Failed declarations to report, not work the builder is authorized to fix. */
+export function missingFailedChecks(output: string, calls: readonly CurrentCheck[]): string[] {
+	const parsed = parseVerifierPayload(output);
+	if (!parsed.ok) return [];
+	const entries = parsed.value.validations;
+	const reported = new Set<string>();
+	if (Array.isArray(entries))
+		for (const entry of entries) {
+			if (entry?.passed === false && entry.baseline !== true && typeof entry.name === "string")
+				reported.add(identity(validationClaimCommand(entry.name)));
+		}
+	const missing = new Set<string>();
+	for (const call of calls) {
+		if (call.passed || (call.tool !== ToolNames.Verify && !call.declared.length)) continue;
+		const names = observedNames(call, undefined);
+		if (names[0] && !names.some((name) => reported.has(identity(name)))) missing.add(names[0]);
+	}
+	return [...missing].slice(0, UNGROUNDED_NAME_LIMIT);
 }
 
 /**
@@ -366,27 +462,15 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 	// Hoare machine claims use exact native proof records, while argued obligations claim no command execution.
 	if (input.contractKind === "verifier-report" && parseVerifierResult(input.output)?.assurance !== undefined)
 		return null;
-	const executed = withTypedCheckNames(input.executedCommands, input.taskGates ?? []);
-	const matched = (claim: ClaimedValidation): boolean =>
-		isExecuted(claim.name, executed) || groundedByVerifyRun(claim, input.verifyRuns ?? []);
+	const match = currentMatcher(input);
 	// A claim an execution matches named that execution, whatever its wording.
 	const readsInspection = readsInspectionProse(input);
-	const claims = claimedValidations(input.output).filter(
-		(claim) => !readsInspection || matched(claim) || !isInspectionProse(claim.name),
-	);
+	const claims = claimedValidations(input.output)
+		.map((claim) => ({ ...claim, ...match(claim) }))
+		.filter((claim) => !readsInspection || claim.passed || claim.command || !isInspectionProse(claim.name));
 	if (claims.length === 0) return null;
 	const ungrounded: string[] = [];
 	const refuted: Array<{ name: string; check: string }> = [];
-	const failures = (input.toolLaneObserved === false ? [] : (input.currentChecks ?? []))
-		.filter((call) => !call.passed && call.keys.length > 0)
-		.map((call) => {
-			const [check = "", command = ""] = call.keys;
-			return {
-				check,
-				commands: withTypedCheckNames(new Set(call.keys), input.taskGates ?? []),
-				verify: call.tool === ToolNames.Verify ? [{ check, command }] : [],
-			};
-		});
 	const staleEdited: string[] = [];
 	const recordEdited = (paths: ReadonlyArray<string>): void => {
 		for (const editedPath of paths) if (!staleEdited.includes(editedPath)) staleEdited.push(editedPath);
@@ -395,16 +479,14 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 	let allStale = true;
 	let unattributable = false;
 	for (const claim of claims) {
-		if (matched(claim)) {
+		if (claim.passed) {
 			grounded += 1;
 			continue;
 		}
 		if (!ungrounded.includes(claim.name)) {
 			ungrounded.push(claim.name);
-			const failed = failures.find(
-				(run) => isExecuted(claim.name, run.commands) || groundedByVerifyRun(claim, run.verify),
-			);
-			if (failed && ungrounded.length <= UNGROUNDED_NAME_LIMIT) refuted.push({ name: claim.name, check: failed.check });
+			if (claim.refuted && ungrounded.length <= UNGROUNDED_NAME_LIMIT)
+				refuted.push({ name: claim.name, check: claim.refuted });
 		}
 		let claimStale = false;
 		for (const run of input.staleVerifyRuns ?? []) {
@@ -453,14 +535,12 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
  * grounds it, under the same matching as the claims above. Unattributable runs ground nothing.
  */
 export function groundGateCheck(
-	input: Pick<ValidationGroundingInput, "executedCommands" | "verifyRuns" | "taskGates">,
+	input: ValidationGroundingInput,
 	claim: ClaimedValidation,
 ): { command: boolean; ran: boolean } {
-	const command =
-		detectValidationCommand(claim.name, "grounding").kind === "validation" || namedVerifyChecks(claim.name).length > 0;
-	if (!command) return { command, ran: false };
-	const executed = withTypedCheckNames(input.executedCommands, input.taskGates ?? []);
-	return { command, ran: isExecuted(claim.name, executed) || groundedByVerifyRun(claim, input.verifyRuns ?? []) };
+	const match = currentMatcher(input)(claim);
+	const command = match.command || namedVerifyChecks(claim.name).length > 0;
+	return { command, ran: command && match.passed };
 }
 
 /**
