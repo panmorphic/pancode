@@ -99,7 +99,7 @@
 
 ### PanHub
 
-- PanWrite 1.5.1.
+- PanWrite 1.5.1. Its roles that plan, write, research and polish name a tool that is gone from this version, so they do not start. PanWrite 1.5.2 brings them back: as soon as it is in PanHub, `pancode hub update plugin:panwrite` fetches it.
 
 ### The window
 
