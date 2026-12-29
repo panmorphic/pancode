@@ -45,7 +45,6 @@ import {
 	removedTestCases,
 	taskRequestsTestRemoval,
 } from "./merge-gate.js";
-import { verificationWithHostVerdict } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
 import type { RunHostVerification, RunHostVerificationCheck } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
@@ -443,16 +442,15 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [graded.detail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
-	const { checks, typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
+	const verificationFacts = attempt.workerVerification(baselineFailures, hostVerification);
+	const { checks, typedValidations, verification } = verificationFacts;
+	const receiptGrounding = validationGrounding === null ? null : cloneValidationGrounding(validationGrounding);
 	const assuranceQuality = { typedValidations, resultContract: sealedResultContractFact };
 	const assurance = receiptAssurance({
 		quality: assuranceQuality,
-		validationGrounding: validationGrounding === null ? null : cloneValidationGrounding(validationGrounding),
+		validationGrounding: receiptGrounding,
 		...(hostVerification !== undefined ? { hostVerification } : {}),
-		verification:
-			hostVerification === undefined
-				? assuranceVerification
-				: verificationWithHostVerdict(assuranceVerification, hostVerification),
+		verification,
 	});
 	// What lowered it, in the merge gate's words: the checks this run executed that failed on its final tree.
 	const failedChecks = assuranceQuality.typedValidations
@@ -556,6 +554,8 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 
 	return {
 		hypothesisBindings,
+		verificationFacts,
+		receiptGrounding,
 		hostVerification,
 		refusedPackageChecks,
 		checkoutDelta,

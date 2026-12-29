@@ -31,7 +31,6 @@ import {
 } from "./fleet-change-return.js";
 import { resolveRunTerminalReason, runStatusForOutcome } from "./outcome.js";
 import { flushRunFeed } from "./run-feed.js";
-import { verificationWithHostVerdict } from "./run-findings.js";
 import {
 	emitTerminalDispatchEvent,
 	type FinalizingRun,
@@ -41,7 +40,6 @@ import {
 import { idleBuilderOutcome } from "./run-outcome-detail.js";
 import { receiptAssurance, settleRunResult } from "./run-settlement.js";
 import type { RunEnvelope, RunResultDraft } from "./types.js";
-import { cloneValidationGrounding } from "./validation-grounding.js";
 import { discardIdleTaskWorktree, recordTaskWorktreeRemote } from "./worktree/task-worktree.js";
 import { LEFT_UNCOMMITTED_LIST_LIMIT } from "./worktree/worktree-commit.js";
 import type { WriteBoundaryAttributionDowngrade } from "./write-boundary.js";
@@ -171,14 +169,13 @@ export function prepareNativeSettlement(
 				graded.detail,
 				settling.capturedOutput,
 				settling.sealedResultContractFact,
-				settling.validationGrounding === null ? null : cloneValidationGrounding(settling.validationGrounding),
+				settling.receiptGrounding,
 				observedRunEffects,
+				settling.toolTelemetry,
+				settling.verificationFacts,
 			);
 			return {
 				...payload,
-				...(hostVerification !== undefined
-					? { verification: verificationWithHostVerdict(payload.verification, hostVerification) }
-					: {}),
 				extras: {
 					...payload.extras,
 					...(recordedLimitationCalls.length > 0 ? { recordedLimitations: recordedLimitationCalls } : {}),

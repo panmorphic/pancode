@@ -49,7 +49,6 @@ import {
 	blockedWriteAttempts,
 	executedCalls,
 	observationCalls,
-	snapshotUnfinishedTools,
 	summarizeToolActivity,
 } from "./tool-stats.js";
 import type { RunResultContractFact } from "./types.js";
@@ -176,16 +175,13 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		escalationCounts,
 		finishContractEntries,
 		grantAttempt,
-		inFlightTools,
 		lifecycle,
 		placed,
 		remoteReturn,
 		req,
 		runEffects,
-		telemetryIngestionErrorsOf,
 		tokenMeter,
 		toolStats,
-		toolTelemetryCoverageOf,
 		trustedOutcomeCodes,
 		trustedOutcomeDetails,
 	} = attempt;
@@ -251,11 +247,8 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 	// untracked file instead of dropping the worker's own. The remote
 	// commit of an independent SSH checkout and the local task commit
 	// both take this one answer.
-	let authoredPaths =
-		toolTelemetryCoverageOf(telemetryIngestionErrorsOf(result), snapshotUnfinishedTools(inFlightTools).length) ===
-		"complete"
-			? observedRunEffects.mutatedPaths
-			: null;
+	const toolTelemetry = attempt.toolTelemetryAtExit(lostCallFrames);
+	let authoredPaths = toolTelemetry.coverage === "complete" ? observedRunEffects.mutatedPaths : null;
 	let changeReturnFailure: string | null = null;
 	let stagedUnaccountedWorkNote: string | null = null;
 	if (remoteReturn && outcome === "succeeded") {
@@ -352,7 +345,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		resolvedOutcomeCode.code === "worker_run_timeout"
 			? wallHandbackOutcomeDetail({
 					reported: hasDurableFinalOutput(capturedOutput),
-					unfinishedTools: snapshotUnfinishedTools(inFlightTools),
+					unfinishedTools: toolTelemetry.unfinished,
 					runningAtStop: attempt.callsAtAbort,
 					hostStopped: evidence.abortCause === "timeout",
 					hostSignals: result.hostSignals ?? [],
@@ -564,6 +557,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		sealedResultContractFact,
 		result,
 		verifiedDelivery,
+		toolTelemetry,
 		finalCallUsage,
 		evidence,
 		observedRunEffects,
