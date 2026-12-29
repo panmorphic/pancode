@@ -373,7 +373,7 @@ export interface WorkerProcessOptions {
 	 * clock is read once; later heartbeat instants add a monotonic span to it.
 	 */
 	now?: () => number;
-	/** Monotonic clock used for heartbeat spans, defaulting to `performance.now`. */
+	/** Monotonic clock for heartbeat spans and drain progress, defaulting to `performance.now`. */
 	monotonicNow?: () => number;
 	/**
 	 * Optional fail-closed barrier awaited strictly BEFORE sending `admit` once
@@ -412,9 +412,11 @@ export interface WorkerProcessOptions {
  * initiated cancel with output flush) pass `shutdownGraceMs` explicitly.
  */
 const DEFAULT_SHUTDOWN_GRACE_MS = 500;
-/** Existing escalation and pipe bounds, conservatively allowed in sequence. */
+const WORKER_DRAIN_IDLE_MS = 2_000;
+const WORKER_DRAIN_MAX_MS = 10_000;
+/** Escalation and the longest possible pipe drain, conservatively allowed in sequence. */
 export const WORKER_PROCESS_CLEANUP_BOUND_MS =
-	DEFAULT_SHUTDOWN_GRACE_MS + SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS + SAFE_EXEC_PIPE_DRAIN_BOUND_MS;
+	DEFAULT_SHUTDOWN_GRACE_MS + SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS + WORKER_DRAIN_MAX_MS;
 const STDERR_TAIL_BYTES = 4096;
 /** Evidence-incomplete reason wording that failure classification reads (#425). */
 export const ORCHESTRATOR_STDOUT_UNREAD_REASON = "orchestrator did not read worker stdout within";
@@ -426,6 +428,36 @@ export const WORKER_REPORTED_EVIDENCE_PREFIX = "the worker reported ";
  * source that keeps delivering after the pause can pass it.
  */
 const BULK_HELD_MAX_BYTES = 2 * WORKER_BULK_FRAME_MAX_BYTES;
+
+/**
+ * SSH can exit with several chunks still waiting to be authenticated and staged. Allow a fresh idle
+ * window after each read, but a descendant holding a pipe or trickling bytes cannot keep a run alive.
+ * A stop or forced teardown keeps the short cleanup bound even if a writer is still active.
+ */
+function startPipeDrain(scope: WorkerChannelScope, now: () => number, expire: (reason: string) => void): () => void {
+	const cleanup = scope.abortStarted || scope.leaderExit?.signal !== null;
+	const maxMs = cleanup ? SAFE_EXEC_PIPE_DRAIN_BOUND_MS : WORKER_DRAIN_MAX_MS;
+	// The absolute stop is independent of both the progress clock and the rate of incoming bytes.
+	const limit = setTimeout(() => expire(`${maxMs} ms after exit`), maxMs);
+	if (cleanup) return () => clearTimeout(limit);
+
+	let idleAt = now() + WORKER_DRAIN_IDLE_MS;
+	// Move the deadline, not the timer, on every frame pulled out of a backed-up queue.
+	scope.onDrainProgress = () => {
+		idleAt = now() + WORKER_DRAIN_IDLE_MS;
+	};
+	const checkIdle = () => {
+		const remaining = idleAt - now();
+		if (remaining > 0) idle = setTimeout(checkIdle, Math.ceil(remaining));
+		else expire(`${WORKER_DRAIN_IDLE_MS} ms of inactivity after exit`);
+	};
+	let idle = setTimeout(checkIdle, WORKER_DRAIN_IDLE_MS);
+	return () => {
+		delete scope.onDrainProgress;
+		clearTimeout(idle);
+		clearTimeout(limit);
+	};
+}
 
 /** Start the worker process itself. The spec, and with it the approved identity, comes later. */
 function launchWorkerChild(
@@ -848,6 +880,7 @@ function attachWorkerChannel(
 	if (child.stdout) {
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdoutReader.write(chunk);
+			scope.onDrainProgress?.();
 			if (stdoutReader.heldBytes() > bulkHeldMaxBytes) {
 				overflowBulkLane(`the bulk lane kept delivering past its ${bulkHeldMaxBytes} byte pause bound`);
 			}
@@ -888,7 +921,10 @@ function attachWorkerChannel(
 			},
 			() => appendStderr("[worker] dropped an oversized stderr line\n"),
 		);
-		child.stderr.on("data", (chunk: Buffer) => stderrReader.write(chunk));
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderrReader.write(chunk);
+			scope.onDrainProgress?.();
+		});
 		flushStderr = (): void => {
 			const remainder = stderrReader.takeRemainder();
 			// EOF completes ordinary diagnostics, never the control protocol or detach markers.
@@ -908,7 +944,7 @@ function attachWorkerChannel(
 	let cleanupStatus: ProcessGroupCleanupStatus | null = null;
 	let pipeDrainIncomplete = false;
 	let pipeDrainFinished = false;
-	let drainTimer: ReturnType<typeof setTimeout> | null = null;
+	let cancelPipeDrain: (() => void) | undefined;
 	let resolveResult!: (result: SpawnedWorkerResult) => void;
 	const promise = new Promise<SpawnedWorkerResult>((resolve) => {
 		resolveResult = resolve;
@@ -967,8 +1003,7 @@ function attachWorkerChannel(
 		}
 		flushStderr();
 		scope.settled = true;
-		if (drainTimer !== null) clearTimeout(drainTimer);
-		drainTimer = null;
+		cancelPipeDrain?.();
 		clearTimers();
 		try {
 			child.stdin?.end();
@@ -1011,9 +1046,9 @@ function attachWorkerChannel(
 	}
 
 	function boundPipeDrain(): void {
-		if (scope.closed || drainTimer !== null) return;
-		drainTimer = setTimeout(() => {
-			drainTimer = null;
+		if (scope.closed || cancelPipeDrain !== undefined) return;
+		cancelPipeDrain = startPipeDrain(scope, monotonicNow, (reason) => {
+			cancelPipeDrain?.();
 			pipeDrainFinished = true;
 			pipeDrainIncomplete = Boolean(
 				(child.stdout && !child.stdout.readableEnded) || (child.stderr && !child.stderr.readableEnded),
@@ -1021,12 +1056,12 @@ function attachWorkerChannel(
 			// #425: the worker drained before its clean exit, so frames still unread
 			// here are lost on this side and the trail cannot seal as whole.
 			if (scope.leaderExit?.code === 0 && child.stdout && !child.stdout.readableEnded) {
-				markEvidenceIncomplete(`${ORCHESTRATOR_STDOUT_UNREAD_REASON} ${SAFE_EXEC_PIPE_DRAIN_BOUND_MS} ms after exit`);
+				markEvidenceIncomplete(`${ORCHESTRATOR_STDOUT_UNREAD_REASON} ${reason}`);
 			}
 			child.stdout?.destroy();
 			child.stderr?.destroy();
 			finish();
-		}, SAFE_EXEC_PIPE_DRAIN_BOUND_MS);
+		});
 	}
 
 	const processOwner = createProcessGroupCleanup({
