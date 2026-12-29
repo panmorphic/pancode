@@ -956,7 +956,7 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 			const ownership = ownershipFor(deps, options);
 			const waitTimeout = (fallback: number) => effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs);
 			if (rawTargets && rawTargets.length > 1) {
-				const ids = [...new Set(rawTargets.map((id: string) => id.trim()))];
+				const ids = rawTargets.map((id: string) => id.trim());
 				if (ids.some((id) => resolveTarget(id, deps).kind !== "run")) return err("collect arrays take worker run ids only");
 				const { timeoutMs, waitSliceMs } = waitTimeout(COLLECT_DEFAULT_TIMEOUT_MS);
 				return runCollect(deps, "", ids, timeoutMs, options?.signal, ownership, options?.operatorMail, waitSliceMs);
