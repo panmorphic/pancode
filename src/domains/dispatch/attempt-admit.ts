@@ -39,6 +39,7 @@ import { dispatchResultContract } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
 import type { BatchVerificationGate } from "./host-verification.js";
+import { dispatchProjectRoot } from "./placement.js";
 import { routeAroundCoolingConnection } from "./retry-route-plan.js";
 import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import { createRunCallUsage } from "./run-call-usage.js";
@@ -615,14 +616,19 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		if (!host) throw new Error("dispatch: host configuration disappeared before project verification");
 		const project = await verifyFleetProject(
 			host,
-			req.taskWorktree?.root ?? req.cwd ?? process.cwd(),
+			dispatchProjectRoot(req),
 			true,
 			lifecycle.readOnly,
 			undefined,
-			req.taskWorktreeBase === undefined ? undefined : req.taskWorktree?.base,
+			req.fleetWorktree?.base ?? (req.taskWorktreeBase === undefined ? undefined : req.taskWorktree?.base),
 		);
 		assertFleetProjectAuthority(project, lifecycle.readOnly, req.taskWorktree !== undefined);
-		if (project.kind === "independent" && req.taskWorktree) remoteReturn = { host, worktree: req.taskWorktree };
+		if (project.kind === "independent" && req.taskWorktree)
+			remoteReturn = {
+				host,
+				worktree: req.taskWorktree,
+				...(req.fleetWorktree ? { fleetWorktree: req.fleetWorktree } : {}),
+			};
 	}
 	const effectiveRoute = {
 		agentId: req.agentId,

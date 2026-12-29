@@ -94,6 +94,11 @@ export function resolveDispatchHosts(
 	return { hosts: [], placedBy: null };
 }
 
+/** Preflight and live SSH verification are both scoped to the checkout, not a temporary step directory. */
+export function dispatchProjectRoot(req: DispatchRequest): string {
+	return req.fleetWorktree?.root ?? req.taskWorktree?.root ?? req.cwd ?? process.cwd();
+}
+
 /**
  * Resolve which host (local or a preflighted online SSH entry) a request maps to, walking the candidate host list and
  * skipping every host in `excludedHostIds` so host failover moves to the next declared host rather than local-only.
@@ -115,7 +120,7 @@ function selectFleetHost(
 		throw admissionError(`no eligible fleet host remains after excluding ${[...excludedHostIds].join(", ")}`);
 	}
 	if (remaining.length > 0) {
-		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
+		const projectRoot = dispatchProjectRoot(req);
 		let records: ReturnType<typeof readFleetPreflightRecords> | undefined;
 		let firstError: Error | undefined;
 		for (const requested of remaining) {

@@ -86,7 +86,7 @@ async function importAttemptRemoteChanges(input: {
 }> {
 	const { remoteReturn, placedId, sshDelivery, verifiedDelivery } = input;
 	const mappedProtectedPaths = input.protectedArtifactPaths.map((artifactPath) => {
-		const rel = relative(remoteReturn.worktree.root, artifactPath);
+		const rel = relative(remoteReturn.fleetWorktree?.root ?? remoteReturn.worktree.root, artifactPath);
 		return relativePathEscapes(rel) ? artifactPath : resolvePath(remoteReturn.worktree.path, rel);
 	});
 	try {
@@ -251,7 +251,13 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 	let authoredPaths = toolTelemetry.coverage === "complete" ? observedRunEffects.mutatedPaths : null;
 	let changeReturnFailure: string | null = null;
 	let stagedUnaccountedWorkNote: string | null = null;
-	if (remoteReturn && outcome === "succeeded") {
+	// A read-only step still needs the preceding fleet files on its host, but has no work-return sidecar.
+	const readOnlyStep =
+		remoteReturn?.fleetWorktree &&
+		lifecycle.readOnly &&
+		attempt.spec.envelope.write.mode === "none" &&
+		verifiedDelivery?.workManifest === null;
+	if (remoteReturn && outcome === "succeeded" && !readOnlyStep) {
 		const importedResult = await importAttemptRemoteChanges({
 			remoteReturn,
 			placedId: placed.id,

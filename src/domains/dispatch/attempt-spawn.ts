@@ -319,7 +319,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			req.runIdHint ?? "",
 		);
 		if (prefixClaim?.role === "leader") prefixLeader = prefixClaim.group;
-		if (remoteReturn) await prepareFleetChangeReturn(remoteReturn.host, remoteReturn.worktree);
+		if (remoteReturn)
+			await prepareFleetChangeReturn(remoteReturn.host, remoteReturn.worktree, remoteReturn.fleetWorktree);
 		gitHelpers = await gitHelpersAnswer;
 		preparation?.signal?.throwIfAborted();
 		// Each live worker of one head takes its own provider session id on its capacity lease, so every process on this

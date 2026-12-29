@@ -17,6 +17,7 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { placedInWorktree } from "./envelope.js";
 import { writeModeInput } from "./envelope-stage.js";
 import { agentRoleFactsResolver, requestRunRole } from "./execution-role.js";
+import { fleetStepBase } from "./fleet-task-worktree.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import { requestedWriteNone } from "./obligation.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
@@ -147,6 +148,11 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		await rt.recovery.awaitStartupRecovery();
 		// A ledger that does not read refuses here, before any board shows the run as queued.
 		rt.runs.requireLedger();
+		// The playbook owns its tree until fleet land. Give an SSH step its own ordinary dispatch return
+		// transaction, with the playbook tree (not the operator's checkout) as its sole merge destination.
+		if (req.fleetWorktree && !req.taskWorktree && previewHost(req).host.kind === "ssh") {
+			req = { ...req, worktree: true, taskWorktreeDestination: req.fleetWorktree.path };
+		}
 		// Every stage of this admission, the attempt's included, reads the checkout once (async pre-warm, 265c). A run
 		// that writes nothing takes no writer lease and no worktree, so no stage of its admission asks. A workspace-edit
 		// agent joins the writer set even when it runs read-only, so its admission does.
@@ -354,10 +360,11 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));
 				}
+				const stepBase = req.fleetWorktree ? await fleetStepBase(req.fleetWorktree) : req.taskWorktreeBase;
 				const taskWorktree = await createTaskWorktree(
 					root,
 					runId,
-					req.taskWorktreeBase,
+					stepBase,
 					req.apply ?? "merge",
 					worktreeRoot.parent,
 					req.taskWorktreeLandBase,
@@ -375,7 +382,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					runIdHint: runId,
 					taskWorktree,
 					cwd: workerCwd,
-					protectedArtifactRemap: { sourceRoot: root, workerRoot: taskWorktree.path },
+					protectedArtifactRemap: { sourceRoot: req.fleetWorktree?.root ?? root, workerRoot: taskWorktree.path },
 					...(resolvedVerification === undefined ? {} : { resolvedVerification }),
 				};
 				if (controlRoot === undefined) {

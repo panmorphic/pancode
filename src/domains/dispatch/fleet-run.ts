@@ -52,7 +52,7 @@ import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
 import { type FleetRunRecord, writeFleetRun } from "./state.js";
 import type { RunResult } from "./types.js";
-import { gitCheckoutRootAsync } from "./worktree/task-worktree.js";
+import { gitCheckoutRootAsync, type TaskWorktree } from "./worktree/task-worktree.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
 import { createWriteBoundaryEnforcer } from "./write-boundary-enforcer.js";
 import { joinWriterSet } from "./writer-set.js";
@@ -169,7 +169,11 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 	};
 	let completedClean = false;
 	try {
-		const outcome = await executeFleetRunIn(input, { root: worktree.path, source: worktree.root, taskWorktree: keptRun });
+		const outcome = await executeFleetRunIn(input, {
+			root: worktree.path,
+			fleetWorktree: worktree,
+			taskWorktree: keptRun,
+		});
 		completedClean = outcome.cleanRun;
 		return outcome;
 	} finally {
@@ -198,8 +202,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 /** Where a run executes: the checkout it was started in, or its task worktree. */
 interface FleetRunPlace {
 	root: string;
-	/** The checkout a task worktree was cut from. */
-	source?: string;
+	fleetWorktree?: TaskWorktree;
 	/** State needed to keep the worktree even when the run throws. */
 	taskWorktree?: { runId: string; recordWritten: boolean; commitMessage: string; agentId?: string };
 }
@@ -645,13 +648,10 @@ async function runFleetHoldingWorkspace(
 			validationFresh = value;
 		},
 		workspaceRoot,
-		worktreeSource: place.source,
+		fleetWorktree: place.fleetWorktree,
 		writeManifest,
 	};
-	const starts =
-		place.taskWorktree !== undefined && place.source !== undefined
-			? fleetStepStarts({ root: place.source, path: place.root, runId: place.taskWorktree.runId }, notice)
-			: undefined;
+	const starts = place.fleetWorktree ? fleetStepStarts(place.fleetWorktree, notice) : undefined;
 	try {
 		result = await launchDispatchPlan<Awaited<ReturnType<typeof registerFleetAgent>>>({
 			plan: livePlan,

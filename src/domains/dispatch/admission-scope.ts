@@ -242,7 +242,12 @@ export function resolveDispatchAdmissionStage(
 	// remap's source root, with cwd set to its own worktree.
 	const mcpInput = {
 		agentId: req.agentId,
-		projectCwd: req.taskWorktree?.root ?? req.protectedArtifactRemap?.sourceRoot ?? req.cwd ?? process.cwd(),
+		projectCwd:
+			req.fleetWorktree?.root ??
+			req.taskWorktree?.root ??
+			req.protectedArtifactRemap?.sourceRoot ??
+			req.cwd ??
+			process.cwd(),
 		tools: allowedTools,
 		...(recipe.boundMcpSkills !== undefined && req.noSkills !== true && !run.noMcp
 			? { skills: recipe.boundMcpSkills }

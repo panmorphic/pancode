@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, match, strictEqual } from "node:assert/strict";
+import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { runFleetHosts } from "../../src/cli/fleet-hosts.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
 import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
+import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { prepareFleetChangeReturn } from "../../src/domains/dispatch/fleet-change-return.js";
 import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
 import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
+import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import {
+	createFleetPlacementPreviewResolver,
+	createFleetPlacementResolver,
+} from "../../src/domains/dispatch/placement.js";
+import { newRunId } from "../../src/domains/dispatch/state.js";
+import type { WorkerTransport } from "../../src/domains/dispatch/transport.js";
 import { buildWorkReturnPolicy } from "../../src/domains/dispatch/worker-spec.js";
 import {
 	applyTaskWorktree,
@@ -24,7 +33,10 @@ import {
 	settleTaskWorktree,
 } from "../../src/domains/dispatch/worktree/task-worktree.js";
 import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
+import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
+import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 test("a confirmed spool receipt does not release the host of a held worktree", async () => {
@@ -123,6 +135,7 @@ const fs = require("node:fs"), cp = require("node:child_process");
 const [host, command] = process.argv.slice(-2);
 const root = ${JSON.stringify(root)}, remote = ${JSON.stringify(dir)} + "/" + host;
 const mapped = command.replaceAll(root, remote);
+if (command.startsWith("git-upload-pack ")) process.exit(cp.spawnSync("git", ["upload-pack", remote], {stdio:"inherit"}).status ?? 1);
 let input;
 if (command.startsWith("node -e ")) {
   const bytes = fs.readFileSync(0), boundary = bytes.indexOf(10);
@@ -141,6 +154,138 @@ process.exit(result.status ?? 1);
 	};
 	return { dir, root, base, ssh, clone };
 }
+
+test("SSH playbook steps use the project preflight and carry their changes through a local code step", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { dir, root, clone } = independentCheckouts();
+	process.env.PATH = `${dir}:${process.env.PATH}`;
+	writeFileSync(join(root, "target.txt"), "original");
+	git(root, "add", "target.txt");
+	git(root, "commit", "-qm", "fixture");
+	const { host, path } = clone("mini");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.autonomy = "yolo";
+	settings.safety.sandbox = "off";
+	settings.fleet.retry.maxRetries = 0;
+	settings.fleet.hosts = [{ ...host, maxWorkers: 2 }];
+	settings.connections = [{ id: "fixture", runtime: "openai", defaultModel: "model" }];
+	settings.routes = { coder: { to: "fixture/model", host: ["mini"] } };
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	const ctx = dispatchStubContext({ settings, scheduling: { fleet } });
+	const agents = ctx.getContract("agents");
+	ok(agents);
+	const starts: string[] = [];
+	const transport: WorkerTransport = {
+		kind: "ssh",
+		host: { ...host, kind: "ssh" },
+		spawn(spec) {
+			const tree = spec.taskWorktree;
+			ok(tree);
+			const remote = tree.path.replace(root, path);
+			const file = join(remote, "target.txt");
+			starts.push(readFileSync(file, "utf8"));
+			writeFileSync(file, starts.length === 1 ? "draft" : "fixed");
+			return {
+				pid: null,
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				events: (async function* () {
+					yield* observedReadEvents("target.txt");
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								completion: { state: "done", limitations: [], unverified: [] },
+								mutatedPaths: ["target.txt"],
+								validations: [],
+							}),
+						},
+					};
+				})(),
+				abort() {},
+			};
+		},
+	};
+	const placement = {
+		getSettings: () => settings,
+		fleet,
+		transportForHost: () => transport,
+		preflightVerdict: (_host: unknown, project: string) => ({
+			ok: project === root,
+			current: true,
+			reason: `not preflighted: ${project}`,
+		}),
+	};
+	const bundle = makeDispatchBundle(ctx, {
+		previewHost: createFleetPlacementPreviewResolver(placement),
+		resolveHost: createFleetPlacementResolver(placement),
+	});
+	const agent = (id: string, dependencies: string[]) =>
+		({
+			id,
+			task: id,
+			dependencies,
+			agentId: "coder",
+			scope: "workspace",
+			executionRole: "builder",
+			expectedResultContract: "mutation-report",
+			requestedAuthority: "workspace-edit",
+			approvedAuthority: "workspace-edit",
+		}) as const;
+	const plan = compileExecutionPlan({
+		topology: "fleet",
+		isolation: "worktree",
+		rootTask: "edit",
+		maxWorkers: 1,
+		onFailure: "stop",
+		steps: [
+			agent("build", []),
+			{ kind: "code", id: "stamp", commandId: "stamp", scope: "workspace", dependencies: ["build"] },
+			agent("repair", ["stamp"]),
+		],
+	});
+	const stamp = {
+		id: "stamp",
+		argv: [process.execPath, "-e", `require('node:fs').appendFileSync('target.txt',' stamped')`],
+		cwd: "",
+		timeoutMs: 10000,
+		env: [],
+		description: "stamp",
+	};
+	let kept = "";
+	const notes: string[] = [];
+	await bundle.extension.start();
+	try {
+		const outcome = await executeFleetRun({
+			plan,
+			workspaceRoot: root,
+			fleetRootId: newRunId(),
+			playbookName: "remote",
+			agents,
+			settings,
+			commands: { version: 1, path: join(root, "commands.yaml"), commands: new Map([["stamp", stamp]]) },
+			attributionEnabled: false,
+			dispatch: bundle.contract,
+			onWorktreeKept: (tree) => {
+				kept = tree.path;
+			},
+			onNotice: (text) => notes.push(text),
+			onStepSettled: (step) => notes.push(step.failureReason ?? step.run?.outcomeDetail ?? step.stepId),
+		});
+		strictEqual(outcome.cleanRun, true, notes.join("\n"));
+		strictEqual(starts.join(","), "original,draft stamped");
+		strictEqual(readFileSync(join(kept, "target.txt"), "utf8"), "fixed");
+		strictEqual(readFileSync(join(root, "target.txt"), "utf8"), "original");
+		strictEqual(readFileSync(join(path, "target.txt"), "utf8"), "original");
+	} finally {
+		await bundle.extension.stop?.();
+	}
+});
 
 test("three isolated hosts receive the predecessor tip and return only their own stage", {
 	skip: process.platform === "win32",
