@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
+import { runningBuildAt } from "../../core/build-id.js";
 import { readSettings, updateSettings } from "../../core/config.js";
 import { discoveryScore } from "../../core/harness-discovery.js";
 import { type LifecycleContext, recordLifecycleReceipt } from "../../core/hub-receipts.js";
@@ -92,9 +93,9 @@ function parseCatalog(filePath: string, diagnostics: string[], required = false)
 
 function defaultCatalogEntries(cwd: string | undefined, diagnostics: string[]): HubEntry[] {
 	const bundled = bundledPluginCatalog(diagnostics);
+	const remote = remoteIndexRows(diagnostics, { packsRoot: path.join(resolvePackageRoot(), "hub") });
 	return [
-		...bundled,
-		...offeredRemoteRows(bundled, diagnostics),
+		...offeredIndexRows(bundled, remote, runningBuildAt, diagnostics),
 		...parseCatalog(catalogPath(), diagnostics),
 		...parseCatalog(projectCatalogPath(cwd), diagnostics),
 	];
@@ -109,15 +110,23 @@ export function hubEntryRef(entry: Pick<HubEntry, "kind" | "name">): HubRequirem
  * `hub/packs/`, so it is offered only when this release ships the same tree; otherwise the operator needs a newer
  * PanCode, and the bundled row stays.
  */
-function offeredRemoteRows(bundled: ReadonlyArray<HubEntry>, diagnostics: string[]): HubEntry[] {
-	const { rows } = remoteIndexRows(diagnostics, { packsRoot: path.join(resolvePackageRoot(), "hub") });
-	return rows.filter((row) => {
+export function offeredIndexRows(
+	bundled: ReadonlyArray<HubEntry>,
+	remote: ReturnType<typeof remoteIndexRows>,
+	builtAt: string | null,
+	diagnostics: string[],
+): HubEntry[] {
+	// The bundled snapshot has no sequence. Only a signature at least as recent as the build can retire its repo pins.
+	const authoritative =
+		remote.status === "current" && builtAt !== null && Date.parse(remote.state?.generatedAt ?? "") >= Date.parse(builtAt);
+	const offered = remote.rows.filter((row) => {
 		if (row.source) return true;
 		const shipped = bundled.find((entry) => entry.kind === row.kind && entry.name === row.name);
 		if (shipped?.sha256 === row.sha256) return true;
 		diagnostics.push(`update PanCode for ${row.name} ${row.version ?? ""}`.trimEnd());
 		return false;
 	});
+	return [...(authoritative ? bundled.filter((row) => !row.source) : bundled), ...offered];
 }
 
 /** Who answers for a package: the row's publisher, else the GitHub owner of its source, else local. */

@@ -530,6 +530,13 @@ export function bundledPluginBehindNotice(entry: {
 	const ref: HubRequirementRef = `${entry.kind}:${entry.name}`;
 	const key = `${ref}@${entry.version}`;
 	if (notifiedBehindBundled.has(key)) return undefined;
+	if (
+		bundledCatalogEntries().get(ref)?.source &&
+		!discoverHub({ cwd: entry.cwd ?? process.cwd(), includeInstalled: false }).entries.some(
+			(row) => row.kind === entry.kind && row.name === entry.name,
+		)
+	)
+		return undefined;
 	notifiedBehindBundled.add(key);
 	let canHubUpdate = true;
 	if (entry.scope !== undefined) {
@@ -574,7 +581,7 @@ function copyAvailableUpdate(
 		const update = catalogCopyUpdate(copy, entry);
 		if (update) return update;
 	}
-	if (namedCatalog) return undefined;
+	if (namedCatalog || !entry || entry.origin === "installed") return undefined;
 	const bundled = bundledPluginBehindVersion(copy.kind, copy.name, copy.version);
 	if (!bundled) return undefined;
 	return { version: bundled, reason: fromCatalog ? "newer-version" : "behind-bundled" };
