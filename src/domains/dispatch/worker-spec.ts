@@ -246,7 +246,11 @@ export async function workerSandboxForAsync(input: {
 						}
 					: undefined))
 			: undefined;
-	const isolatedTarget = input.req.taskWorktree ?? competeWorktreeTarget ?? input.req.fleetWorktree;
+	const taskWorktree =
+		input.req.taskWorktree && input.req.fleetWorktree
+			? { ...input.req.taskWorktree, root: input.req.fleetWorktree.root }
+			: input.req.taskWorktree;
+	const isolatedTarget = taskWorktree ?? competeWorktreeTarget ?? input.req.fleetWorktree;
 	const sharedDeps =
 		isolatedTarget !== undefined && mode !== "off" && input.envelope.sandbox.backend !== "none"
 			? await shareWorktreeDependencies(isolatedTarget)
@@ -261,7 +265,7 @@ export async function workerSandboxForAsync(input: {
 		readOnly: hoare || input.envelope.write.mode === "none",
 		cwd: input.req.cwd ?? process.cwd(),
 		writeBoundaries: input.pathScope.writeBoundaries,
-		...(input.req.taskWorktree !== undefined ? { taskWorktree: input.req.taskWorktree } : {}),
+		...(taskWorktree !== undefined ? { taskWorktree } : {}),
 		...(competeWorktreeTarget !== undefined ? { competeWorktree: { path: competeWorktreeTarget.path } } : {}),
 		// An auto fallback has host egress. If the worker recovers its backend, keep the original network restriction.
 		network: input.envelope.network.shell && (input.envelope.sandbox.backend !== "none" || egress !== "off"),

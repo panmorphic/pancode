@@ -9,7 +9,14 @@ import { type FleetRunScope, stepRequestOrigin } from "./scope.js";
 export function withFleetProposals(
 	fleet: Pick<
 		FleetRunScope,
-		"workspaceRoot" | "input" | "decisionRefs" | "fleetRootId" | "agents" | "dispatch" | "proposalMembers"
+		| "workspaceRoot"
+		| "fleetWorktree"
+		| "input"
+		| "decisionRefs"
+		| "fleetRootId"
+		| "agents"
+		| "dispatch"
+		| "proposalMembers"
 	>,
 	reservedPlan: ExecutionPlan,
 	steps: ReadonlyArray<ExecutionPlanAgentStep>,
@@ -34,6 +41,7 @@ export function withFleetProposals(
 						agentId,
 						task: step.task,
 						cwd: workspaceRoot,
+						...(fleet.fleetWorktree ? { fleetWorktree: fleet.fleetWorktree } : {}),
 						...stepRequestOrigin(input),
 						...fleetStepIntent(step.writes, input.intent),
 						...(decisionRefs.length > 0 ? { decisionRefs } : {}),

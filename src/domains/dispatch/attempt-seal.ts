@@ -249,8 +249,13 @@ export function prepareNativeSettlement(
 					stepId: null,
 				});
 			}
+			const recordedWrites = new Set(observedRunEffects.mutatedPaths);
+			// The playbook's write boundary watches its own tree, not the temporary SSH step tree.
+			if (req.fleetWorktree && sealedWorktree?.applied) {
+				for (const path of sealedWorktree.changedPaths ?? []) recordedWrites.add(resolvePath(req.fleetWorktree.path, path));
+			}
 			rt.runs.recordRunWriteAttribution(envelope.id, {
-				recorded: [...observedRunEffects.mutatedPaths],
+				recorded: [...recordedWrites],
 				complete: toolTelemetryComplete && observedRunEffects.writeRecordComplete,
 				downgrades,
 			});

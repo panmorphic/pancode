@@ -20,11 +20,11 @@ import { type FleetRunScope, stepRequestOrigin, verifyDispatchStepRoute } from "
 export function fleetAgentRequest(
 	fleet: Pick<
 		FleetRunScope,
-		"workspaceRoot" | "worktreeSource" | "input" | "decisionRefs" | "fleetRootId" | "receiptsByStep"
+		"workspaceRoot" | "fleetWorktree" | "input" | "decisionRefs" | "fleetRootId" | "receiptsByStep"
 	>,
 	step: ExecutionPlanAgentStep,
 ): DispatchRequest {
-	const { receiptsByStep, workspaceRoot, worktreeSource, input, decisionRefs, fleetRootId } = fleet;
+	const { receiptsByStep, workspaceRoot, fleetWorktree, input, decisionRefs, fleetRootId } = fleet;
 	// A loop repair is attempt n of the same logical work, so it enters
 	// the run ledger as one: recovery evidence, not a fresh observation.
 	const attempt = step.loop?.role === "repair" ? step.loop.attempt : 0;
@@ -48,7 +48,7 @@ export function fleetAgentRequest(
 		executionRole: step.executionRole,
 		task: step.task,
 		cwd: workspaceRoot,
-		...(worktreeSource !== undefined ? { fleetWorktree: { root: worktreeSource, path: workspaceRoot } } : {}),
+		...(fleetWorktree !== undefined ? { fleetWorktree } : {}),
 		...fleetStepIntent(step.writes, input.intent),
 		...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
 		...stepRequestOrigin(input),

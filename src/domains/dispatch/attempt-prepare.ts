@@ -102,7 +102,17 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			buildDispatchWorkerSpec(
 				{
 					// An independent host returns only this stage's delta. The home claim keeps the chain's landing base.
-					req: remoteTree?.startCommit ? { ...req, taskWorktree: { ...remoteTree, base: remoteTree.startCommit } } : req,
+					req:
+						remoteTree && (remoteTree.startCommit || req.fleetWorktree)
+							? {
+									...req,
+									taskWorktree: {
+										...remoteTree,
+										root: req.fleetWorktree?.root ?? remoteTree.root,
+										base: remoteTree.startCommit ?? remoteTree.base,
+									},
+								}
+							: req,
 					...(sharedStoreGrant !== null ? { sharedStoreGrant } : {}),
 					...(ledgerMember !== undefined ? { ledgerMember } : {}),
 					role: lifecycle.runRole,
@@ -309,7 +319,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 				runId: attempt.runIdForPermissionAudit,
 				sessionId: req.ownerSessionId ?? null,
 				// A task worktree stands for the checkout it was cut from; any other worker for its dispatch cwd.
-				sourceRoot: req.taskWorktree?.root ?? lifecycle.cwd,
+				sourceRoot: req.fleetWorktree?.root ?? req.taskWorktree?.root ?? lifecycle.cwd,
 			})
 			// evaluate never rejects by contract; if it does, the call still gets an
 			// answer by the stricter of the dispatched hook's policies, as the

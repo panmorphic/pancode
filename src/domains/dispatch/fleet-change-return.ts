@@ -99,6 +99,19 @@ try {
 export interface FleetChangeReturn {
 	host: SshHostEndpoint;
 	worktree: TaskWorktree;
+	fleetWorktree?: TaskWorktree;
+}
+
+/** A step's home destination is the fleet tree; only its underlying project exists on the host. */
+function hostWorktree({ worktree, fleetWorktree }: FleetChangeReturn): TaskWorktree {
+	return fleetWorktree
+		? {
+				...worktree,
+				root: fleetWorktree.root,
+				base: fleetWorktree.base,
+				startCommit: worktree.startCommit ?? worktree.base,
+			}
+		: worktree;
 }
 
 /** What the remote commit produced: the commit to import and the untracked files it left on the host. */
@@ -182,7 +195,7 @@ interface RemoteResponse {
 }
 
 async function remote(input: FleetChangeReturn, request: RemoteRequest, pack?: Buffer): Promise<RemoteResponse> {
-	const header = `${JSON.stringify({ ...request, worktree: input.worktree })}\n`;
+	const header = `${JSON.stringify({ ...request, worktree: hostWorktree(input) })}\n`;
 	const result = await runCommandVector("ssh", buildSshArgs(input.host, `node -e ${shellQuote(REMOTE_OPERATION)}`), {
 		input: pack ? Buffer.concat([Buffer.from(header), pack]) : header,
 		timeoutMs: 60_000,
@@ -231,11 +244,19 @@ async function remoteCommit(
 export async function prepareFleetChangeReturn(
 	host: SshHostEndpoint,
 	worktree: TaskWorktree,
+	fleetWorktree?: TaskWorktree,
 ): Promise<FleetChangeReturn> {
-	const input = { host, worktree };
-	const { base, startCommit, root } = worktree;
+	const input = { host, worktree, ...(fleetWorktree ? { fleetWorktree } : {}) };
+	// A playbook step lands at home in the fleet's tree, but its host has only the original project checkout.
+	// Send the fleet's preceding commits exactly as for a chained dispatch, without moving the host's HEAD.
+	const { base, root, startCommit = base } = hostWorktree(input);
+	if (fleetWorktree) {
+		if (worktree.root !== fleetWorktree.path) throw new Error("SSH step does not belong to this playbook worktree");
+		const parent = checkTaskWorktreeHead(fleetWorktree);
+		if (!parent.ok) throw new Error(parent.detail);
+	}
 	let pack: Buffer | undefined;
-	if (startCommit !== undefined) {
+	if (startCommit !== base) {
 		// Send only the pinned predecessor range on the existing SSH pipe. No host checkout or ref moves.
 		const head = checkTaskWorktreeHead(worktree);
 		if (!head.ok) throw new Error(head.detail);
@@ -248,7 +269,7 @@ export async function prepareFleetChangeReturn(
 		});
 	}
 	const prepared = await remote(input, { op: "prepare", projectIgnore: PROJECT_IGNORE }, pack);
-	if (prepared.commit !== (startCommit ?? base)) throw new Error("SSH worktree did not start at the admitted commit");
+	if (prepared.commit !== startCommit) throw new Error("SSH worktree did not start at the admitted commit");
 	return input;
 }
 
@@ -280,7 +301,7 @@ export async function importFleetChanges(
 	const { commit } = imported;
 	// Drops the host, `--` and the empty command: git supplies its own host and remote command to GIT_SSH_COMMAND.
 	const sshOptions = buildSshArgs(host, "").slice(0, -3);
-	const endpoint = `${host.user ? `${host.user}@` : ""}${host.host.includes(":") ? `[${host.host}]` : host.host}:${w.root}`;
+	const endpoint = `${host.user ? `${host.user}@` : ""}${host.host.includes(":") ? `[${host.host}]` : host.host}:${hostWorktree(input).root}`;
 	const fetchedRef = `refs/pancode/remote/${w.runId}`;
 	await git(
 		w.root,
