@@ -7,6 +7,7 @@ import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-lay
 import { terminalHost as detectTerminalHost, outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
+import { sourceWorkerUrl } from "../../domains/context/source-worker-url.js";
 import {
 	createBackgroundCallJournal,
 	createTurnReaderService,
@@ -196,6 +197,9 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						create: createRoutedSession,
 					},
 					deliverHostWarning,
+					import.meta.url.endsWith(".ts")
+						? sourceWorkerUrl(new URL("../../domains/session/panterm-thread-rows.ts", import.meta.url))
+						: new URL("./session/thread-rows.js", import.meta.url),
 				);
 				return startTabLists(lists.signal, deliverHostWarning, threads);
 			})

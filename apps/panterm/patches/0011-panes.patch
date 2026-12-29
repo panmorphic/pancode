@@ -3020,10 +3020,10 @@ index 0000000000000000000000000000000000000000..b1a15ce5eb066c522688a82c59833787
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ae9609026358867977feea2cc647394a6da98f9
+index 0000000000000000000000000000000000000000..29d0f85cec8e375893dcad7f562238f2a41f0e0c
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,114 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -3073,10 +3073,11 @@ index 0000000000000000000000000000000000000000..4ae9609026358867977feea2cc647394
 +
 +    /// Cancel active drags, pointer capture and open strip menus when the window loses focus.
 +    pub(crate) fn on_window_blur(&mut self) -> bool {
-+        let dragged = self.end_sidebar_capture(true)
++        let mut dragged = self.end_sidebar_capture(true)
 +            | self.float_drag.take().is_some()
 +            | self.context_manager.end_border_drag();
 +        if let Some(island) = &mut self.renderer.island {
++            dragged |= island.files.blur();
 +            if island.is_dragging() {
 +                island.cancel_drag();
 +            }

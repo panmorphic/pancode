@@ -2261,7 +2261,7 @@ index 0000000000000000000000000000000000000000..3385b40047937553439b66453ad7964f
 +}
 diff --git a/frontends/rioterm/src/panterm_control/lists.rs b/frontends/rioterm/src/panterm_control/lists.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d32a8be6d11ba2df9da24ff7bb1935d6f0bc5732
+index 0000000000000000000000000000000000000000..f65c922a955055fd22db38494d2da55cf9fe9943
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control/lists.rs
 @@ -0,0 +1,218 @@
@@ -2363,12 +2363,12 @@ index 0000000000000000000000000000000000000000..d32a8be6d11ba2df9da24ff7bb1935d6
 +    lock(&SOURCES).iter().any(|s| s.pane == Some(pane))
 +}
 +
-+pub(crate) fn owner_action(pane: usize, action: &str) -> bool {
++pub(crate) fn owner_action(pane: Option<usize>, action: &str) -> bool {
 +    let frame = encode(&["list-action".into(), "0".into(), action.into()]);
 +    lock(&SOURCES)
 +        .iter()
 +        .rev()
-+        .find(|s| s.pane == Some(pane))
++        .find(|s| pane.is_none() || s.pane == pane)
 +        .is_some_and(|s| s.tx.try_send(frame).is_ok())
 +}
 +
@@ -2424,20 +2424,20 @@ index 0000000000000000000000000000000000000000..d32a8be6d11ba2df9da24ff7bb1935d6
 +        let Some(strip) = route.window.screen.renderer.island.as_mut() else {
 +            continue;
 +        };
-+        let threads = &mut strip.sidebar.threads;
-+        if let Some((seq, json)) = answer {
-+            if threads.question.accepts(seq) {
++        if let Some(question) = strip.sidebar.threads.question.as_mut() {
++            if let Some((_, json)) = answer.filter(|(seq, _)| question.accepts(seq)) {
 +                let Some(rows) = parse(json) else {
 +                    return error("invalid thread rows");
 +                };
-+                strip.sidebar.replace_threads(rows);
++                strip.replace_threads(rows);
 +                route.request_overlay_redraw();
 +                continue;
 +            }
-+        } else if threads.question.changed() {
-+            threads.question.ask("threads", "{}".into());
-+            strip.sidebar.replace_threads(Vec::new());
-+            route.request_overlay_redraw();
++            if answer.is_none() && question.changed() {
++                question.ask("threads", "{}".into());
++                strip.replace_threads(Vec::new());
++                route.request_overlay_redraw();
++            }
 +        }
 +        let Some(strip) = route.window.screen.renderer.island.as_mut() else {
 +            continue;
