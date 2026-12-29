@@ -16,6 +16,7 @@ import type {
 	SDKUserMessage,
 	ThinkingConfig,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { CallFact, CallFactStartToken } from "../../core/call-fact.js";
 import { withClaudeCredential } from "../../core/claude-environment.js";
 import { watchCredentialExpiry } from "../../core/credential-expiry.js";
 import { readPancodeVersion } from "../../core/package-root.js";
@@ -30,13 +31,15 @@ import { resolveClaudeLaunchCredential } from "../../domains/providers/auth/inde
 import { getCatalogModelForRuntime } from "../../domains/providers/catalog.js";
 import { resolveModelRuntimeCapabilitiesForModel } from "../../domains/providers/model-runtime-capabilities.js";
 import { isMutatingToolCall } from "../../domains/safety/mutating-call.js";
+import { createRunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
+import { createToolCallFacts } from "../../domains/safety/tool-call-facts.js";
 import { mainGrantsUnavailable } from "../../domains/safety/worker-permit.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import type { AgentLedgerPort } from "../../lib/worker-wire/protocol.js";
 import { WORKER_EXIT_PERMISSION_REQUIRED, type WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
-import { toolCallFacts } from "../../tools/agent-tools.js";
+import { type ToolFinishEvent, toolCallFacts } from "../../tools/agent-tools.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
 import { MUTATION_HOLD_MESSAGE, MutationHoldTracker } from "../mutation-hold.js";
 import type { AgentEvent, AgentMessage } from "../types.js";
@@ -47,6 +50,7 @@ import {
 	workerRefusalLimitReason,
 } from "../worker-refusals.js";
 import { finalOnlyContractRepairs } from "../worker-result-contract.js";
+import { workerCheckRepair } from "../worker-run/evidence.js";
 import { workerSafetyOptions } from "../worker-run/spec.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
 import { createWorkerSafety } from "../worker-tools.js";
@@ -345,7 +349,8 @@ interface PermissionGateInput {
 	telemetryContext?: WorkerTelemetryContext;
 	workerExecuteAutonomy?: "yolo";
 	readOnly?: boolean;
-	repairLocked?: boolean; // a result-contract repair round is final-only, as on the native worker
+	repairLocked?: boolean;
+	evidence: ReturnType<typeof createSdkEvidence>;
 	safety: ReturnType<typeof createWorkerSafety>;
 	cwd: string;
 	onPermission: "deny" | "fail";
@@ -474,8 +479,9 @@ function decideToolUse(
 	toolName: string,
 	toolInput: unknown,
 ): ClaudeToolPermissionDecision {
-	const decide = () =>
-		emitClaudeToolPermissionDecision({
+	const decide = () => {
+		let admitted: ToolFinishEvent | undefined;
+		const decision = emitClaudeToolPermissionDecision({
 			toolName,
 			...(toolCallId !== undefined ? { toolCallId } : {}),
 			input: coerceToolInput(toolInput),
@@ -485,13 +491,20 @@ function decideToolUse(
 			...(input.readOnly === true ? { readOnly: true } : {}),
 			onPermission: input.onPermission,
 			...(input.mainGrantsUnavailable === true ? { mainGrantsUnavailable: true } : {}),
-			emit: input.emit,
+			emit(event) {
+				// Permission is not execution. An allowed preset's actual outcome comes from its post hook.
+				if (toolCallId && event.type === "pancode_tool_finish" && event.payload.outcome === "ok") admitted = event.payload;
+				else input.emit(event);
+			},
 			executeRefusals: input.executeRefusals,
 			...(input.refusalLimit !== undefined ? { refusalLimit: input.refusalLimit } : {}),
 			allowedTools: input.allowedTools,
 			...(input.budgetGate ? { budgetGate: input.budgetGate } : {}),
 			...(input.pendingSkillPolicy ? { pendingSkillPolicy: input.pendingSkillPolicy } : {}),
 		});
+		if (admitted && toolCallId) input.evidence.startPreset(toolCallId, decision.mapped, admitted);
+		return decision;
+	};
 	// SDK callbacks run outside the native worker's async scope; bind the actual tool use before recording it (#434).
 	return input.telemetryContext
 		? withTelemetryContext({ ...input.telemetryContext, ...(toolCallId !== undefined ? { toolCallId } : {}) }, decide)
@@ -506,11 +519,71 @@ function isClaudeCallMutating(toolName: string, toolInput: unknown, cwd: string)
 	return isMappedClaudeCallMutating(mapClaudeToolCall(toolName, coerceToolInput(toolInput), cwd));
 }
 
+/** Preset edits and checks and PanCode's bridged verify calls share one revision and evidence ledger. */
+function createSdkEvidence(cwd: string, emit: WorkerEventEmit) {
+	const effects = createRunEffectsRecorder(cwd);
+	const callFacts = createToolCallFacts(cwd);
+	const pending = new Map<string, { token: CallFactStartToken; admitted: ToolFinishEvent }>();
+	const settled = new Map<string, CallFact>();
+	const observe: WorkerEventEmit = (event) => {
+		if (event.type === "tool_execution_start") recordToolExecutionEffects(effects, event);
+		if (event.type === "pancode_tool_finish" && event.payload.toolCallId && event.payload.fact)
+			settled.set(event.payload.toolCallId, event.payload.fact);
+		if (event.type === "tool_execution_end") {
+			recordToolExecutionEffects(effects, { ...event, fact: settled.get(event.toolCallId) });
+			settled.delete(event.toolCallId);
+		}
+		emit(event);
+	};
+	return {
+		effects,
+		callFacts,
+		observe,
+		startPreset(toolCallId: string, mapped: MappedClaudeToolCall, admitted: ToolFinishEvent) {
+			const { pancodeToolName: toolName, args } = mapped;
+			if (toolName !== ToolNames.Bash && !isMappedClaudeCallMutating(mapped)) {
+				emit({ type: "pancode_tool_finish", payload: admitted });
+				return;
+			}
+			pending.set(toolCallId, { token: callFacts.start(toolName, args), admitted });
+			observe({ type: "tool_execution_start", toolCallId, toolName, args });
+		},
+		finishPreset(
+			toolCallId: string,
+			toolName: string,
+			failed: boolean,
+			response: Record<string, unknown>,
+			durationMs: number,
+		) {
+			const call = pending.get(toolCallId);
+			if (!call || call.admitted.tool !== toolName) return;
+			pending.delete(toolCallId);
+			const { token, admitted } = call;
+			const exitCode = response.exitCode ?? response.exit_code;
+			const unresolved =
+				response.interrupted === true || !!response.backgroundTaskId || token.args.run_in_background === true;
+			const isError = failed || response.is_error === true || (typeof exitCode === "number" && exitCode !== 0);
+			const outcome = isError ? "error" : "ok";
+			const details = { ...(typeof exitCode === "number" ? { exitCode } : {}), ...(unresolved ? { unresolved } : {}) };
+			const fact = callFacts.settle(token, {
+				toolCallId,
+				tool: toolName,
+				args: token.args,
+				verdictOutcome: outcome,
+				result: { kind: outcome, details },
+			});
+			observe({ type: "pancode_tool_finish", payload: { ...admitted, outcome, durationMs, fact } });
+			observe({ type: "tool_execution_end", toolCallId, toolName, result: { details }, isError });
+		},
+	};
+}
+
 function buildPostToolUseHook(
 	emit: WorkerEventEmit,
 	cwd: string,
 	mutationHold: MutationHoldTracker,
 	handledToolDecisions: ReadonlyMap<string, ClaudeToolPermissionDecision>,
+	evidence: ReturnType<typeof createSdkEvidence>,
 ): HookCallback {
 	return async (hookInput) => {
 		if (hookInput.hook_event_name !== "PostToolUse" && hookInput.hook_event_name !== "PostToolUseFailure")
@@ -520,6 +593,8 @@ function buildPostToolUseHook(
 		if (mapped.bridged === true) return { continue: true };
 		const callFacts = toolCallFacts(mapped.pancodeToolName, mapped.args);
 		const failed = hookInput.hook_event_name === "PostToolUseFailure";
+		const response = failed ? {} : coerceToolInput(hookInput.tool_response);
+		evidence.finishPreset(hookInput.tool_use_id, mapped.pancodeToolName, failed, response, hookInput.duration_ms ?? 0);
 		if (failed) {
 			const decision = hookInput.tool_use_id ? handledToolDecisions.get(hookInput.tool_use_id) : undefined;
 			mutationHold.recordOutcome({
@@ -529,7 +604,6 @@ function buildPostToolUseHook(
 			});
 		}
 		if (!failed && callFacts) {
-			const response = coerceToolInput(hookInput.tool_response);
 			const file = coerceToolInput(response.file);
 			if (typeof file.content === "string") callFacts.returnedBytes = Buffer.byteLength(file.content);
 			if (typeof file.startLine === "number" && typeof file.numLines === "number" && file.numLines > 0) {
@@ -722,7 +796,9 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 				)
 			: undefined;
 	const mutationHold = new MutationHoldTracker();
+	const evidence = createSdkEvidence(input.cwd ?? process.cwd(), emit);
 	const permissionGate: PermissionGateInput = {
+		evidence,
 		...(input.telemetryContext !== undefined ? { telemetryContext: input.telemetryContext } : {}),
 		...(input.permitAllowance?.executeAutonomy !== undefined
 			? { workerExecuteAutonomy: input.permitAllowance.executeAutonomy }
@@ -756,10 +832,18 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 	};
 	const canUseTool = buildCanUseTool(permissionGate);
 	const preToolUseHook = buildPreToolUseHook(permissionGate);
-	const postToolUseHook = buildPostToolUseHook(emit, process.cwd(), mutationHold, permissionGate.handledToolDecisions);
+	const postToolUseHook = buildPostToolUseHook(
+		emit,
+		process.cwd(),
+		mutationHold,
+		permissionGate.handledToolDecisions,
+		evidence,
+	);
 	const repairs =
 		input.resultContract && !input.budget.returnSpent
-			? finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd())
+			? finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd(), (text) =>
+					workerCheckRepair(input, text, evidence.effects),
+				)
 			: undefined;
 
 	const postToolBatchHook: HookCallback = async (hookInput) => {
@@ -891,7 +975,8 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 				const bridge = createPancodeToolBridge(createSdkMcpServer, {
 					allowedTools: allowedToolSet,
 					safety,
-					emit,
+					emit: evidence.observe,
+					callFacts: evidence.callFacts,
 					...(agentLedger !== undefined ? { agentLedger } : {}),
 					budgetEconomics: async () => workerEconomicsView(input.limits),
 					agentId: input.agentId,
@@ -996,7 +1081,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 					if (verdict && "repair" in verdict && prompt.push(sdkUserTextMessage(verdict.repair, true))) {
 						emit({ type: "pancode_repair_rounds_started", payload: { started: 1 } });
 						pendingTurns++;
-						permissionGate.repairLocked = true;
+						permissionGate.repairLocked = !verdict.toolsAvailable || budgetGate?.phaseReached() === true;
 						streamState.text = "";
 						continue;
 					}

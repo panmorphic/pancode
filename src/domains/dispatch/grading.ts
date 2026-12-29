@@ -350,7 +350,7 @@ function checkExecutedChecks(facts: WorkFacts, contract: GradeContract): RuleChe
 	return {
 		status: "fail",
 		code: "obligation_unmet",
-		detail: `obligation executed-checks unmet: the report claims checks this run never executed on the final tree (${facts.ungroundedChecks.join(", ")})`,
+		detail: `obligation executed-checks unmet: the reported checks have no matching pass on the final tree (${facts.ungroundedChecks.join(", ")})`,
 		retry: true,
 		qualityGate: true,
 		qualityFail: true,

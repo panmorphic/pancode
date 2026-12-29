@@ -278,13 +278,13 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 		// locked-synthesis directive like any locked round (M3).
 		const shapeRound = () => {
 			scope.helperTerminalRequest = phase.toolsLocked || phase.resultForced;
-			scope.helperExposedThisRound =
+			const helperExposedThisRound =
 				helperToolAvailable &&
 				((!mutationResult && !codexToolChanges) || phase.toolsLocked || phase.resultForced) &&
 				(!(phase.toolsLocked || phase.resultForced) || helperForcedChoiceAvailable);
 			// Native additions hide the helper until handoff without rewriting the
-			// initial schemas. Older Anthropic models declare it early; the host
-			// still rejects premature submission during the work phase (#423).
+			// initial schemas. Fixed-list APIs can declare it early to preserve
+			// the prefix (#423); admission of a submission is independent of that layout.
 			// A locked round that cannot name the helper keeps it declared when the work phase declared it: the
 			// Copilot SDK keeps a locked round's tools, so dropping it alone changed the session's tool set and missed
 			// the cached prefix (M-31). An API that can name it already exposes it here, so only such rounds change.
@@ -295,7 +295,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 					: (resolvedContext.tools ?? []).filter(
 							(tool) =>
 								tool.name !== INTERNAL_HELPER_RESULT_TOOL ||
-								scope.helperExposedThisRound ||
+								helperExposedThisRound ||
 								helperDeclaredFromStart ||
 								helperDeclaredInWork,
 						);
@@ -303,7 +303,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 				...resolvedContext,
 				tools: wireTools,
 			};
-			const helperOnRequest = scope.helperExposedThisRound || helperDeclaredFromStart;
+			const helperOnRequest = helperExposedThisRound || helperDeclaredFromStart;
 			const helperLockedNote =
 				!helperDeclaredFromStart && (phase.toolsLocked || phase.resultForced)
 					? "Work tools are disabled. Earlier tool-use instructions apply only to the completed work phase; only the terminal handoff remains available. Do not invent missing evidence."

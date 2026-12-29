@@ -459,6 +459,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		// Only checks on the final tree ground a passing claim; earlier checks stay in snapshot().verificationCommands
 		// for history readers and surface as stale-after-edit when a later mutation invalidated them (264, 264b).
 		executedCommands: freshness.verificationCommands,
+		currentChecks: runEffects.currentCheckCalls(),
 		unattributableCommands: observedRunEffects.unattributableVerificationCommands,
 		// Only verify runs on the final tree ground a claim by check id or resolved command (bt-9, bt-27c).
 		verifyRuns: freshness.verifyRuns,
