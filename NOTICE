@@ -89,7 +89,7 @@ flows delegate to the @earendil-works/pi-ai library; the library's
 CredentialStore and Models.getAuth are not used for stored OAuth.
 
 Subscription-backed connections are used solely at the operator's discretion
-and subject to each provider's terms of service. PanCode and PanStudio are not
+and subject to each provider's terms of service. PanCode and Panmorphic are not
 responsible for account restrictions, suspensions, or bans imposed by any
 vendor.
 
