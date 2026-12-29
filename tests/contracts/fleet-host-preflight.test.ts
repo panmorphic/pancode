@@ -45,6 +45,7 @@ import { addFleetHost, inspectFleetHosts } from "../../src/domains/dispatch/flee
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
 import {
 	assertFleetProjectAuthority,
+	REMOTE_CHECKOUT_GUARD,
 	verifyFleetProject,
 } from "../../src/domains/dispatch/fleet-project-verification.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
@@ -1216,6 +1217,35 @@ test("a single doctor sweep admits two aliases that exchanged machines", {
 	const after = await sweep();
 	strictEqual(after.get("away"), before.get("ready"));
 	strictEqual(after.get("ready"), before.get("away"));
+});
+
+test("remote checkout admits repeated stock LFS filters but no custom commands", {
+	skip: process.platform === "win32",
+}, () => {
+	const cwd = mkdtempSync(join(tmpdir(), "fleet-lfs-"));
+	const config = join(cwd, "system");
+	const env = { ...process.env, GIT_CONFIG_SYSTEM: config, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "0" };
+	execFileSync("git", ["init", "-q"], { cwd, env });
+	const check = () => execFileSync("sh", ["-c", REMOTE_CHECKOUT_GUARD], { cwd, env, stdio: "pipe" });
+	const stock =
+		'[Filter "lfs"]\nClean = git-lfs clean -- %f\nSmudge = git-lfs smudge -- %f\nProcess = git-lfs filter-process\n';
+	writeFileSync(config, stock);
+	execFileSync("git", ["config", "filter.lfs.clean", "git-lfs clean -- %f"], { cwd, env });
+	check();
+	for (const bad of [
+		stock.replace("lfs", "other"),
+		stock.replace("%f", "%f extra"),
+		stock.replace("%f", "%f\\nfilter.lfs.process git-lfs filter-process"),
+		`${stock}CLEAN = cat`,
+		`${stock}smudge = cat`,
+		`${stock}[lfs "Extension.custom"]\npriority = 1`,
+		`${stock}[lfs "customTransfer.agent"]\npath = cat`,
+		`${stock}[lfs]\nstandaloneTransferAgent = custom`,
+		`${stock}[invalid`,
+	]) {
+		writeFileSync(config, bad);
+		throws(check);
+	}
 });
 
 test("project verification ignores login banners, checks filters before shared storage and removes its marker", {

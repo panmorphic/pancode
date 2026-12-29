@@ -28,11 +28,22 @@ export function remoteGit(args: ReadonlyArray<string>): string {
 
 // Unlike fsmonitor, configured clean/process filters cannot be neutralized by
 // the shared fixed flags. Inspect the remote effective config, not our own.
-const REMOTE_FILTER_CHECK = [
-	`${remoteGit(["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"])} >/dev/null 2>&1`,
-	"config_status=$?",
-	'[ "$config_status" -eq 1 ] || exit 1',
-].join("; ");
+// Stock LFS can itself run extensions and transfer agents. Only NUL may start a new record;
+// fold embedded newlines to "=" so they cannot manufacture another record.
+const filterConfig = remoteGit([
+	"config",
+	"--null",
+	"--get-regexp",
+	"^(filter\\..*\\.(clean|smudge|process)|lfs\\..*)$",
+]);
+const REMOTE_FILTER_CHECK = `{ LC_ALL=C ${filterConfig} 2>/dev/null; printf 'status=%s\\000' "$?"; } | LC_ALL=C tr '\\000\\n' '\\n=' | LC_ALL=C awk '
+	$0 == "filter.lfs.clean=git-lfs clean -- %f" { next }
+	$0 == "filter.lfs.smudge=git-lfs smudge -- %f" { next }
+	$0 == "filter.lfs.process=git-lfs filter-process" { next }
+	/^lfs[.]/ && tolower($0) !~ /^lfs[.]((customtransfer|extension)[.]|standalonetransferagent(=|$))/ { next }
+	{ ok = (NR == 1 && $0 == "status=1") || (NR > 1 && $0 == "status=0"); exit }
+	END { exit !ok }
+'`;
 
 export const REMOTE_CHECKOUT_GUARD = `if ! ( ${REMOTE_FILTER_CHECK} ) || ! ${remoteGit(["submodule", "foreach", "--quiet", "--recursive", REMOTE_FILTER_CHECK])}; then echo refused=executable-config; exit 3; fi`;
 export const REMOTE_CHECKOUT_STATUS = `if ! status=$(${remoteGit(["status", "--porcelain", "--untracked-files=all"])} 2>/dev/null); then echo refused=status; exit 3; fi`;

@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { stringify as stringifyYaml } from "yaml";
 import { sha256Hex } from "../../src/core/hash.js";
+import { offeredIndexRows } from "../../src/domains/hub/hub.js";
 import {
 	type CertifiedKey,
 	HUB_KEYS_PAYLOAD_TYPE,
@@ -530,6 +531,18 @@ test("hub refresh recovers interrupted pending promotions and same-index-bytes r
 	strictEqual(preRecoveryRows.status, "current");
 	deepStrictEqual(preRecoveryDiags, []);
 	strictEqual(preRecoveryRows.rows.find((r) => r.kind === "plugin")?.version, "1.1.0");
+	const repo = preRecoveryRows.rows.find((row) => row.source);
+	const pack = preRecoveryRows.rows.find((row) => !row.source);
+	ok(repo && pack && preRecoveryRows.state);
+	const bundled = [pack, { ...repo, name: "retired" }];
+	const offered = (builtAt: string | null) => offeredIndexRows(bundled, preRecoveryRows, builtAt, []);
+	const current = offered(preRecoveryRows.state.generatedAt);
+	ok(current.includes(pack) && current.includes(repo));
+	strictEqual(
+		current.some((row) => row.name === "retired"),
+		false,
+	);
+	for (const later of [NOW.toISOString(), null]) ok(offered(later).some((row) => row.name === "retired"));
 
 	// Refreshing with the same committed generation promotes directly and removes .pending.
 	const recoveryAt = new Date(NOW.getTime() + 60_000);
