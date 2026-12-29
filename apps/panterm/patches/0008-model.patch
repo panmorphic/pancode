@@ -5076,10 +5076,10 @@ index 0000000..843eb31
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..9ab86e3
+index 0000000..f6e0b74
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1191 @@
+@@ -0,0 +1,1193 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::panterm::{PaneId, TabId};
@@ -5119,6 +5119,7 @@ index 0000000..9ab86e3
 +#[derive(Clone)]
 +pub enum SidebarRow {
 +    NeedsHeader { count: usize },
++    HiddenHeader { count: usize },
 +    Shortcut(TabShortcut),
 +    Island {
 +        island_id: String,
@@ -5170,7 +5171,7 @@ index 0000000..9ab86e3
 +    pub pane: PaneId,
 +    pub title: String,
 +    pub style: TabStyle,
-+    pub detail: String,
++    pub detail: Option<String>,
 +}
 +
 +impl TabShortcut {
@@ -5181,22 +5182,23 @@ index 0000000..9ab86e3
 +        grid: &ContextGrid<T>,
 +        title: &str,
 +        status: TabStatus,
++        attention: bool,
 +    ) -> bool {
-+        let target = grid.contexts().values().map(|item| &item.val)
++        let target = attention.then(|| grid.contexts().values().map(|item| &item.val)
 +            .filter(|pane| pane.status == status)
-+            .min_by_key(|pane| (pane.waiting_on.is_none(), pane.route_id));
++            .min_by_key(|pane| (pane.waiting_on.is_none(), pane.route_id))).flatten();
 +        let pane = target.unwrap_or_else(|| grid.current()).route_id;
-+        let detail = if status == TabStatus::Failed {
++        let detail = attention.then(|| if status == TabStatus::Failed {
 +            "Review the error"
 +        } else {
 +            target.and_then(|p| p.waiting_on.as_deref())
 +                .or(grid.waiting_on.as_deref())
 +                .unwrap_or("Respond to the prompt")
-+        };
++        });
 +        let style = TabStyle { status, ..grid.style };
 +        if rows.get(index).is_some_and(|r| {
 +            r.tab_id == grid.tab_id && r.pane == pane && r.title == title
-+                && r.detail == detail && tab_style_eq(r.style, style)
++                && r.detail.as_deref() == detail && tab_style_eq(r.style, style)
 +        }) {
 +            return false;
 +        }
@@ -5205,7 +5207,7 @@ index 0000000..9ab86e3
 +            pane,
 +            title: title.to_owned(),
 +            style,
-+            detail: detail.to_owned(),
++            detail: detail.map(str::to_owned),
 +        };
 +        if index == rows.len() {
 +            rows.push(row);

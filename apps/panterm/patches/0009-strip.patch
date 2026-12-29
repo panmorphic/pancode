@@ -544,7 +544,7 @@ index 0000000..f70192a
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 new file mode 100644
-index 0000000..231313c
+index 0000000..847868a
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 @@ -0,0 +1,1061 @@
@@ -763,7 +763,7 @@ index 0000000..231313c
 +        // Suppress the hidden badge whenever its complete width cannot fit
 +        // cleanly between left/right insets.
 +        let (hidden_rect, hidden_x, right_anchor) =
-+            if hidden && avail_after_toggle >= HIDDEN_COUNT_WIDTH {
++            if hidden && !effective_expanded && avail_after_toggle >= HIDDEN_COUNT_WIDTH {
 +                let hx = right_bound - HIDDEN_COUNT_WIDTH;
 +                let anchor = (hx - HIDDEN_COUNT_GAP).max(content_left);
 +                (
@@ -1494,7 +1494,7 @@ index 0000000..231313c
 +                        let avail_after_toggle = (avail - toggle_w).max(0.0);
 +
 +                        // Hidden badge suppressed whenever its complete width cannot fit.
-+                        if avail_after_toggle < HIDDEN_COUNT_WIDTH {
++                        if geo.header.expanded || avail_after_toggle < HIDDEN_COUNT_WIDTH {
 +                            assert!(
 +                                geo.header.hidden.is_none(),
 +                                "hidden must be suppressed on {name} w={width} s={scale}"
@@ -2283,10 +2283,10 @@ index 0000000..d937728
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000..e04ee9a
+index 0000000..a0e78b2
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,3036 @@
+@@ -0,0 +1,3016 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -4146,26 +4146,6 @@ index 0000000..e04ee9a
 +                    self.header_control_hover(HeaderHover::NewTab, header_pointer, rect);
 +                self.draw_expanded_new_tab(sugarloaf, rect, hover, scale_factor, palette);
 +            }
-+            let hidden = context_manager.hidden_tabs();
-+            if !hidden.is_empty() {
-+                if let Some(rect) = geometry.header.hidden {
-+                    let hover = self.header_control_hover(
-+                        HeaderHover::Hidden,
-+                        header_pointer,
-+                        rect,
-+                    );
-+                    self.draw_hidden_count(
-+                        sugarloaf,
-+                        hidden.len(),
-+                        context_manager.hidden_status(),
-+                        rect,
-+                        scale_factor,
-+                        hover,
-+                        palette,
-+                    );
-+                }
-+            }
-+
 +            self.window_chrome
 +                .draw(sugarloaf, dimensions, bg_color, self.window_hover);
 +            if self.color_picker_tab.is_some() && self.menu.is_none() {
@@ -5807,10 +5787,10 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..01af672
+index 0000000..b2e8892
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,4956 @@
+@@ -0,0 +1,4984 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -5827,7 +5807,7 @@ index 0000000..01af672
 +use rio_backend::event::EventListener;
 +use std::ops::Range;
 +use SidebarRow::{
-+    EmptyIslandDrop, GroupSubheader, Island, IslandsHeader, NeedsHeader, Project,
++    EmptyIslandDrop, GroupSubheader, HiddenHeader, Island, IslandsHeader, NeedsHeader, Project,
 +    Shortcut, Tab, UngroupedHeader,
 +};
 +
@@ -6098,14 +6078,14 @@ index 0000000..01af672
 +                badges_right: (width - 10.0).max(28.0),
 +                interactive: false,
 +            },
-+            Shortcut(_) => Self {
++            Shortcut(row) => Self {
 +                hover_rect: Some(hover_rect),
 +                add_rect: None,
-+                label_left: 29.0,
++                label_left: if row.detail.is_some() { 29.0 } else { 34.0 },
 +                badges_right: width - 16.0,
 +                interactive: true,
 +            },
-+            NeedsHeader { .. } | UngroupedHeader { .. } | IslandsHeader { .. } => Self {
++            HiddenHeader { .. } | NeedsHeader { .. } | UngroupedHeader { .. } | IslandsHeader { .. } => Self {
 +                hover_rect: None,
 +                add_rect: None,
 +                label_left: 12.0,
@@ -6148,7 +6128,7 @@ index 0000000..01af672
 +    Project(ProjectKey),
 +    Group(ProjectKey, String),
 +    Tab(TabId),
-+    Shortcut(TabId),
++    Shortcut(TabId, bool),
 +}
 +
 +impl HoverTarget {
@@ -6169,11 +6149,12 @@ index 0000000..01af672
 +                }),
 +            ) => pa == pb && ga == gb,
 +            (Self::Tab(a), SidebarHit::Row(Tab { tab_id: b, .. })) => a == b,
-+            (Self::Shortcut(a), SidebarHit::Row(Shortcut(b))) => *a == b.tab_id,
++            (Self::Shortcut(a, detail), SidebarHit::Row(Shortcut(b))) =>
++                *a == b.tab_id && *detail == b.detail.is_some(),
 +            (
 +                Self::None,
 +                SidebarHit::Row(
-+                    NeedsHeader { .. } | UngroupedHeader { .. }
++                    HiddenHeader { .. } | NeedsHeader { .. } | UngroupedHeader { .. }
 +                    | IslandsHeader { .. }
 +                    | EmptyIslandDrop { .. },
 +                ),
@@ -6197,8 +6178,8 @@ index 0000000..01af672
 +                    ..
 +                } => Self::Group(project_key.clone(), group_key.clone()),
 +                Tab { tab_id, .. } => Self::Tab(*tab_id),
-+                Shortcut(row) => Self::Shortcut(row.tab_id),
-+                NeedsHeader { .. } | UngroupedHeader { .. }
++                Shortcut(row) => Self::Shortcut(row.tab_id, row.detail.is_some()),
++                HiddenHeader { .. } | NeedsHeader { .. } | UngroupedHeader { .. }
 +                | IslandsHeader { .. }
 +                | EmptyIslandDrop { .. } => Self::None,
 +            },
@@ -6308,6 +6289,7 @@ index 0000000..01af672
 +#[derive(Default)]
 +pub(crate) struct Sidebar {
 +    needs: Vec<TabShortcut>,
++    hidden: Vec<TabShortcut>,
 +    states: std::collections::HashMap<TabId, (TabStatus, Instant)>,
 +    age_deadline: Option<Instant>,
 +    last_age_redraw: Option<Instant>,
@@ -6688,6 +6670,7 @@ index 0000000..01af672
 +                r.row,
 +                Project { .. }
 +                    | NeedsHeader { .. }
++                    | HiddenHeader { .. }
 +                    | Island { .. }
 +                    | IslandsHeader { .. }
 +                    | UngroupedHeader { .. }
@@ -6914,7 +6897,7 @@ index 0000000..01af672
 +                };
 +                let at_content = *y + self.scroll;
 +                match &target.row {
-+                    IslandsHeader { .. } | NeedsHeader { .. } | Shortcut(_) => None,
++                    IslandsHeader { .. } | NeedsHeader { .. } | HiddenHeader { .. } | Shortcut(_) => None,
 +                    UngroupedHeader { .. } => {
 +                        if source_island.is_none()
 +                            && self.last_project_in_container(None)
@@ -7310,12 +7293,13 @@ index 0000000..01af672
 +            let h = match row {
 +                Island { .. } => ISLAND_ROW,
 +                Project { .. } => PROJECT_ROW,
-+                NeedsHeader { .. } | UngroupedHeader { .. } | IslandsHeader { .. } => SECTION_ROW,
-+                Shortcut(_) => NEEDS_ROW,
++                HiddenHeader { .. } | NeedsHeader { .. } | UngroupedHeader { .. } | IslandsHeader { .. } => SECTION_ROW,
++                Shortcut(ref row) if row.detail.is_some() => NEEDS_ROW,
++                Shortcut(_) => TAB_ROW,
 +                GroupSubheader { .. } | Tab { .. } | EmptyIslandDrop { .. } => TAB_ROW,
 +            };
 +            let starts_section = match &row {
-+                NeedsHeader { .. } => Some(SectionKind::Shortcuts),
++                HiddenHeader { .. } | NeedsHeader { .. } => Some(SectionKind::Shortcuts),
 +                UngroupedHeader { .. } => Some(SectionKind::Direct),
 +                IslandsHeader { .. } => Some(SectionKind::IslandsHeading),
 +                Island { accent, .. } => Some(SectionKind::Island { accent: *accent }),
@@ -7387,7 +7371,7 @@ index 0000000..01af672
 +        let mut needs_count = 0;
 +        let mut shortcuts_changed = false;
 +        // The clock follows the tab even while folded, parked or in strip mode.
-+        for grid in tabs.tabs().iter().chain(tabs.hidden_tabs()) {
++        for (i, grid) in tabs.tabs().iter().chain(tabs.hidden_tabs()).enumerate() {
 +            let status = grid.status();
 +            if expanded && matches!(status, TabStatus::Waiting | TabStatus::Failed) {
 +                shortcuts_changed |= TabShortcut::sync(
@@ -7396,8 +7380,19 @@ index 0000000..01af672
 +                    grid,
 +                    tabs.grid_title_ref(grid),
 +                    status,
++                    true,
 +                );
 +                needs_count += 1;
++            }
++            if expanded && i >= tabs.tabs().len() {
++                shortcuts_changed |= TabShortcut::sync(
++                    &mut self.hidden,
++                    i - tabs.tabs().len(),
++                    grid,
++                    tabs.grid_title_ref(grid),
++                    status,
++                    false,
++                );
 +            }
 +            let state = self.states.entry(grid.tab_id).or_insert((status, now));
 +            if state.0 != status {
@@ -7406,6 +7401,11 @@ index 0000000..01af672
 +        }
 +        if self.needs.len() != needs_count {
 +            self.needs.truncate(needs_count);
++            shortcuts_changed = true;
++        }
++        let hidden_count = if expanded { tabs.hidden_tabs().len() } else { 0 };
++        if self.hidden.len() != hidden_count {
++            self.hidden.truncate(hidden_count);
 +            shortcuts_changed = true;
 +        }
 +        if self.states.len() > tabs.tabs().len() + tabs.hidden_tabs().len() {
@@ -7468,6 +7468,10 @@ index 0000000..01af672
 +                rows.extend(self.needs.iter().cloned().map(Shortcut));
 +            }
 +            rows.extend(built_rows);
++            if !self.hidden.is_empty() {
++                rows.push(HiddenHeader { count: self.hidden.len() });
++                rows.extend(self.hidden.iter().cloned().map(Shortcut));
++            }
 +            self.layout(rows, height);
 +            self.layout_key = Some(key);
 +            self.cached_breadcrumb = breadcrumb;
@@ -7618,7 +7622,7 @@ index 0000000..01af672
 +                    placed.cache.label_budget = title_budget;
 +                    placed.cache.badge_key = Some(bkey);
 +                }
-+                NeedsHeader { count } | IslandsHeader { count } => {
++                HiddenHeader { count } | NeedsHeader { count } | IslandsHeader { count } => {
 +                    let bkey = BadgePlanKey {
 +                        font_gen,
 +                        scale_bits: scale.to_bits(),
@@ -7655,7 +7659,11 @@ index 0000000..01af672
 +                        count_w + 8.0,
 +                    );
 +                    placed.cache.label.fit_with(
-+                        if matches!(placed.row, NeedsHeader { .. }) { "Needs you" } else { "Islands" },
++                        match placed.row {
++                            NeedsHeader { .. } => "Needs you",
++                            HiddenHeader { .. } => "Hidden",
++                            _ => "Islands",
++                        },
 +                        title_key,
 +                        title_budget,
 +                        scratch,
@@ -7807,11 +7815,11 @@ index 0000000..01af672
 +                | Shortcut(TabShortcut { tab_id, title, style, .. }) => {
 +                    let offered = matches!(placed.row, Tab { offered: true, .. });
 +                    let mut selected = active == Some(*tab_id);
-+                    if let Shortcut(row) = &placed.row {
++                    if let Shortcut(TabShortcut { detail: Some(line), .. }) = &placed.row {
 +                        selected = true;
 +                        let budget = layout.badges_right - layout.label_left;
 +                        let key = FitKey::new(font_gen, DETAIL_FONT, false, budget, scale, 0.0);
-+                        placed.cache.secondary.fit_with(&row.detail, key, budget, scratch, |s| {
++                        placed.cache.secondary.fit_with(line, key, budget, scratch, |s| {
 +                            measure(s, DETAIL_FONT, false)
 +                        });
 +                    }
@@ -7843,10 +7851,11 @@ index 0000000..01af672
 +                            layout.label_left,
 +                            MIN_TAB_LABEL,
 +                        );
-+                        if style.color.is_some() && matches!(placed.row, Tab { .. }) {
++                        let decorated = placed.height == TAB_ROW;
++                        if style.color.is_some() && decorated {
 +                            badges.reserve_gutter(8.0);
 +                        }
-+                        if style.pinned && matches!(placed.row, Tab { .. }) {
++                        if style.pinned && decorated {
 +                            badges.reserve_gutter(12.0);
 +                        }
 +                        badges.plan_tab(*style, offered, age, |s| {
@@ -8523,8 +8532,8 @@ index 0000000..01af672
 +                    && matches!(self.sidebar.hover, HoverTarget::Tab(id) if id == *tab_id),
 +                false,
 +            ),
-+            Shortcut(row) => (self.sidebar.hover == HoverTarget::Shortcut(row.tab_id), false),
-+            NeedsHeader { .. } | UngroupedHeader { .. } | IslandsHeader { .. } | EmptyIslandDrop { .. } => {
++            Shortcut(row) => (self.sidebar.hover == HoverTarget::Shortcut(row.tab_id, row.detail.is_some()), false),
++            HiddenHeader { .. } | NeedsHeader { .. } | UngroupedHeader { .. } | IslandsHeader { .. } | EmptyIslandDrop { .. } => {
 +                (false, false)
 +            }
 +        };
@@ -8579,7 +8588,7 @@ index 0000000..01af672
 +                    }
 +                }
 +            }
-+            NeedsHeader { .. } | IslandsHeader { .. } => {
++            HiddenHeader { .. } | NeedsHeader { .. } | IslandsHeader { .. } => {
 +                if idx > 0 {
 +                    sl.rect(
 +                        None,
@@ -8628,7 +8637,7 @@ index 0000000..01af672
 +                    }
 +                }
 +            }
-+            Shortcut(row) => {
++            Shortcut(row) if row.detail.is_some() => {
 +                let status = row.style.status;
 +                let tint = palette.status(status);
 +                let fill = palette.status_soft(status).unwrap_or(palette.paper);
@@ -8843,11 +8852,7 @@ index 0000000..01af672
 +                    }
 +                }
 +            }
-+            Tab {
-+                tab_id,
-+                style,
-+                ..
-+            } => {
++            Tab { tab_id, style, .. } | Shortcut(TabShortcut { tab_id, style, .. }) => {
 +                let selected = self.sidebar.active == Some(*tab_id);
 +                let x = layout.label_left - 22.0;
 +                let row_fill = if selected {
@@ -9667,21 +9672,24 @@ index 0000000..01af672
 +        assert!(matches!(
 +            sidebar.hit_target(60.0, LIST_TOP + SECTION_ROW + 12.0, 248.0),
 +            SidebarTarget::Row(Shortcut(row)) if row.pane == route
-+                && row.tab_id == id && row.detail == "Allow install?"
++                && row.tab_id == id && row.detail.as_deref() == Some("Allow install?")
 +        ));
 +        assert!(!sidebar.rows.iter().any(|r| matches!(
 +            r.row, Tab { tab_id, .. } if tab_id == id
 +        )));
 +        cm.grid_mut(id).unwrap().current_mut().waiting_on = Some("Retry?".into());
 +        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
-+        assert_eq!(sidebar.needs[0].detail, "Retry?");
++        assert_eq!(sidebar.needs[0].detail.as_deref(), Some("Retry?"));
 +        cm.set_progress_status(route, TabStatus::Failed);
 +        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
-+        assert_eq!(sidebar.needs[0].detail, "Review the error");
++        assert_eq!(sidebar.needs[0].detail.as_deref(), Some("Review the error"));
 +        assert!(cm.grid(id).unwrap().current().waiting_on.is_none());
 +        cm.set_progress_status(route, TabStatus::Done);
 +        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
 +        assert!(!sidebar.rows.iter().any(|r| matches!(r.row, NeedsHeader { .. })));
++        assert!(matches!(sidebar.rows[sidebar.rows.len()-2].row, HiddenHeader { count: 1 }));
++        assert!(matches!(&sidebar.rows.last().unwrap().row, Shortcut(row)
++            if row.tab_id == id && row.pane == route && row.detail.is_none()));
 +    }
 +
 +    #[test]
