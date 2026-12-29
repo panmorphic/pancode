@@ -45,7 +45,8 @@ import { join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { type SessionOwner, sessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import { isSafeId } from "../../core/safe-id.js";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
+import { tryWithStateFileLockSync, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { sessionOwnerRuns } from "../heartbeat/heartbeat.js";
@@ -339,10 +340,6 @@ export function openMailbox(
 ): OpenMailbox {
 	ownerOnlyDir(root);
 	const dir = mailboxDir(sessionId, root);
-	ownerOnlyDir(dir);
-	for (const part of ["incoming", "claimed", "receipts", "control", join("control", "req"), join("control", "res")]) {
-		ownerOnlyDir(join(dir, part));
-	}
 	const owner: MailboxOwner = {
 		...sessionOwner(),
 		v: 1,
@@ -350,7 +347,19 @@ export function openMailbox(
 		openedAt: new Date().toISOString(),
 		token: randomBytes(8).toString("hex"),
 	};
-	safeResourceWrite(join(dir, "owner.json"), `${JSON.stringify(owner)}\n`, { mode: 0o600, durable: false });
+	// Fence a concurrent sweep until the new owner is visible. A restart may itself be the first
+	// process to observe that the old owner's recovery window has closed.
+	withStateFileLockSync(ownerLock(root, sessionId), () => {
+		ownerOnlyDir(dir);
+		const prior = readOwnerFromDir(dir);
+		if (prior !== null && sessionOwnerState(prior) === "gone" && expiredOwner(dir, Date.now())) {
+			if (!expireUnread(dir, sessionId)) throw new Error(`could not settle expired mail for session ${sessionId}`);
+		}
+		for (const part of ["incoming", "claimed", "receipts", "control", join("control", "req"), join("control", "res")]) {
+			ownerOnlyDir(join(dir, part));
+		}
+		safeResourceWrite(join(dir, "owner.json"), `${JSON.stringify(owner)}\n`, { mode: 0o600, durable: false });
+	});
 	const isCurrentOwner = (): boolean => {
 		const current = readOwnerFromDir(dir);
 		return (
@@ -415,6 +424,11 @@ export function openMailbox(
 			const id = ENVELOPE_FILE.exec(name)?.[1];
 			if (id === undefined) continue;
 			const full = join(claimed, name);
+			// A crash can leave a file after its first-wins refusal landed but before unlink.
+			if (readReceipt(sessionId, id, root)?.status === "refused") {
+				removeQuietly(full);
+				continue;
+			}
 			const raw = readBoundedJsonFile(full, WRAPPED_ENVELOPE_MAX_BYTES);
 			const { value, relayed, order } = unpackClaimedFile(id, raw);
 			let mtimeMs = 0;
@@ -485,16 +499,10 @@ export function openMailbox(
 			removeQuietly(join(dir, "owner.json"));
 			const at = new Date().toISOString();
 			const reason = `session ${sessionId} closed before admitting the envelope`;
-			for (const folder of ["claimed", "incoming"]) {
-				for (const name of entryNames(join(dir, folder))) {
-					const id = ENVELOPE_FILE.exec(name)?.[1];
-					if (id === undefined) continue;
-					// A prior admission survives a failed receipt write and a restart before the next wake.
-					const decision = unanswered.get(id) ?? recorded?.(id) ?? { v: 1, id, status: "refused", reason, at };
-					if (answer(decision)) removeQuietly(join(dir, folder, name));
-				}
-				if (!entryNames(join(dir, folder)).length) removeQuietly(join(dir, folder));
-			}
+			// A prior admission survives a failed receipt write and a restart before the next wake.
+			answerUnread(dir, (id) =>
+				answer(unanswered.get(id) ?? recorded?.(id) ?? { v: 1, id, status: "refused", reason, at }),
+			);
 			removeQuietly(join(dir, "control"));
 			// Keep receipts/ for senders and cross-host replay until RECEIPT_TTL_MS expires.
 			if (!unanswered.size && entryNames(join(dir, "receipts")).length === 0) removeQuietly(dir);
@@ -705,12 +713,15 @@ export function enqueueRoutedEnvelope(
 /** The receiver's recorded receipt for one envelope, or null when no receipt file is present. */
 export function readReceipt(sessionId: string, id: string, root: string = mailboxRoot()): MailReceipt | null {
 	try {
-		const path = join(mailboxDir(sessionId, root), "receipts", `${id}.json`);
-		const receipt = parseMailReceipt(readBoundedJsonFile(path, 4096));
-		return receipt !== null && receipt.id === id ? receipt : null;
+		return readReceiptFile(join(mailboxDir(sessionId, root), "receipts"), id);
 	} catch {
 		return null;
 	}
+}
+
+function readReceiptFile(receipts: string, id: string): MailReceipt | null {
+	const receipt = parseMailReceipt(readBoundedJsonFile(join(receipts, `${id}.json`), 4096));
+	return receipt?.id === id ? receipt : null;
 }
 
 function outboxPairHasEnvelope(pairBase: string, id: string): boolean {
@@ -799,9 +810,15 @@ export async function awaitReceipt(
 			const receipt = readReceipt(sessionId, id, root);
 			if (receipt !== null) return receipt;
 			const owner = readOwnerFromDir(dir);
-			// A dead owner can restart and execute the original UUID. Only a clean close removes
-			// owner.json and answers unread files; never infer a terminal refusal from a dead pid.
-			if (!background && owner !== null && sessionOwnerState(owner) === "gone") return readReceipt(sessionId, id, root);
+			// A dead owner can restart and execute the original UUID until a durable refusal wins.
+			// A long-running sender may be the only process left to expire an abandoned mailbox.
+			const now = Date.now();
+			const expired = owner !== null && expiredOwner(dir, now);
+			if (owner?.sessionId === sessionId && (!background || expired) && sessionOwnerState(owner) === "gone") {
+				if (expired) sweepDeadMailbox(root, sessionId, owner, now);
+				const late = readReceipt(sessionId, id, root);
+				if (late || !background) return late;
+			}
 			if (
 				owner === null &&
 				!outboxHasEnvelope(sessionId, id, root, senderId) &&
@@ -1473,6 +1490,68 @@ function hasUnreadMail(dir: string): boolean {
 	);
 }
 
+function ownerLock(root: string, sessionId: string): string {
+	return join(root, `.owner-${sessionId}`);
+}
+
+function expiredOwner(dir: string, now: number): boolean {
+	const owner = lstatSync(join(dir, "owner.json"), { throwIfNoEntry: false });
+	return owner !== undefined && owner.mtimeMs <= now - LAUNCH_TTL_MS;
+}
+
+function answerUnread(dir: string, answer: (id: string) => boolean): boolean {
+	let complete = true;
+	for (const folder of ["claimed", "incoming"]) {
+		const path = join(dir, folder);
+		for (const name of entryNames(path)) {
+			const id = ENVELOPE_FILE.exec(name)?.[1];
+			if (id === undefined) continue;
+			if (answer(id)) removeQuietly(join(path, name));
+			else complete = false;
+		}
+		if (!entryNames(path).length) removeQuietly(path);
+	}
+	return complete && !hasUnreadMail(dir);
+}
+
+function expireUnread(dir: string, sessionId: string): boolean {
+	const receipts = join(dir, "receipts");
+	const reason = `session ${sessionId} exited before admitting the envelope; its 24 h recovery window expired`;
+	return answerUnread(dir, (id) => {
+		if (!writeFirstWinsReceipt(receipts, refusedReceipt(id, reason))) return false;
+		if (readReceiptFile(receipts, id) === null) return false;
+		fsyncDirectory(receipts);
+		return true;
+	});
+}
+
+function sweepDeadMailbox(root: string, sessionId: string, owner: MailboxOwner, now: number): void {
+	const dir = mailboxDir(sessionId, root);
+	tryWithStateFileLockSync(ownerLock(root, sessionId), () => {
+		if (readOwnerFromDir(dir)?.token !== owner.token) return;
+		if (process.platform !== "win32") removeQuietly(join(root, `${sessionId}.sock`));
+		if (hasUnreadMail(dir) && (!expiredOwner(dir, now) || !expireUnread(dir, sessionId))) return;
+		// Keep receipts/ when dead owner still has fresh routed receipts within 48 h!
+		if (hasFreshReceipts(dir, now - RECEIPT_TTL_MS)) {
+			removeQuietly(join(dir, "owner.json"));
+			removeQuietly(join(dir, "incoming"));
+			removeQuietly(join(dir, "claimed"));
+			removeQuietly(join(dir, "control"));
+		} else removeQuietly(dir);
+	});
+}
+
+function hasFreshReceipts(dir: string, cutoff: number): boolean {
+	const receipts = join(dir, "receipts");
+	return entryNames(receipts).some((file) => {
+		try {
+			return statSync(join(receipts, file)).mtimeMs >= cutoff;
+		} catch {
+			return false;
+		}
+	});
+}
+
 /**
  * Remove expired dead mailboxes, nudge sockets, and launches while retaining receipts for RECEIPT_TTL_MS (48 h).
  */
@@ -1481,46 +1560,23 @@ export function sweepMailboxes(root: string = mailboxRoot()): void {
 	const launchCutoff = now - LAUNCH_TTL_MS;
 	const receiptCutoff = now - RECEIPT_TTL_MS;
 	for (const name of entryNames(root)) {
-		if (name.startsWith(".") || name.endsWith(".sock")) continue;
+		if (!isSafeMailboxId(name) || name.endsWith(".sock")) continue;
 		const dir = join(root, name);
 		const owner = readOwnerFromDir(dir);
 		if (owner === null) {
 			if (hasUnreadMail(dir)) continue;
 			try {
-				const receipts = join(dir, "receipts");
-				const fresh = entryNames(receipts).some((file) => {
-					try {
-						return statSync(join(receipts, file)).mtimeMs >= receiptCutoff;
-					} catch {
-						return false;
-					}
-				});
-				if (!fresh && statSync(dir).mtimeMs < receiptCutoff) removeQuietly(dir);
+				if (statSync(dir).mtimeMs < receiptCutoff && !hasFreshReceipts(dir, receiptCutoff)) {
+					tryWithStateFileLockSync(ownerLock(root, name), () => {
+						if (readOwnerFromDir(dir) === null && statSync(dir).mtimeMs < receiptCutoff) removeQuietly(dir);
+					});
+				}
 			} catch {
 				// Gone concurrently.
 			}
 			continue;
 		}
-		if (sessionOwnerState(owner) !== "gone") continue;
-		if (process.platform !== "win32") removeQuietly(join(root, `${name}.sock`));
-		if (hasUnreadMail(dir)) continue;
-		// Keep receipts/ when dead owner still has fresh routed receipts within 48 h!
-		const receipts = join(dir, "receipts");
-		const freshReceipts = entryNames(receipts).some((file) => {
-			try {
-				return statSync(join(receipts, file)).mtimeMs >= receiptCutoff;
-			} catch {
-				return false;
-			}
-		});
-		if (freshReceipts) {
-			removeQuietly(join(dir, "owner.json"));
-			removeQuietly(join(dir, "incoming"));
-			removeQuietly(join(dir, "claimed"));
-			removeQuietly(join(dir, "control"));
-			continue;
-		}
-		removeQuietly(dir);
+		if (owner.sessionId === name && sessionOwnerState(owner) === "gone") sweepDeadMailbox(root, name, owner, now);
 	}
 	for (const name of entryNames(launchDir(root))) {
 		try {

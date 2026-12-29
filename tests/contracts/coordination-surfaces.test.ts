@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { renameSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -33,6 +33,8 @@ import { createRelayPump } from "../../src/lib/mailbox/relay.js";
 import {
 	awaitReceipt,
 	enqueueRoutedEnvelope,
+	LAUNCH_TTL_MS,
+	localEnvelopePending,
 	type MailRoute,
 	mailboxRoot,
 	openMailbox,
@@ -283,6 +285,88 @@ describe("mailed task settlement", () => {
 		} finally {
 			box.close(false);
 		}
+	});
+
+	it("expires abandoned incoming and claimed mail only after a durable first-wins answer", async () => {
+		const root = mailboxRoot();
+		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+		const post = () => {
+			const id = randomUUID();
+			strictEqual(
+				postLocalEnvelope({
+					v: 1,
+					id,
+					kind: "message",
+					from: "session:lead",
+					to: "session:lost",
+					createdAt: new Date().toISOString(),
+					body: { text: "work" },
+				}),
+				null,
+			);
+			return id;
+		};
+		const claimed = post();
+		const accepted = post();
+		strictEqual(box.take().length, 2);
+		strictEqual(box.answer({ v: 1, id: accepted, status: "accepted", at: new Date().toISOString() }), true);
+		const incoming = post();
+		box.close(false);
+		const owner = join(root, "lost", "owner.json");
+		writeFileSync(owner, JSON.stringify({ ...readMailboxOwner("lost"), pid: 2147483647 }));
+		const old = new Date(Date.now() - LAUNCH_TTL_MS - 1000);
+		utimesSync(owner, old, old);
+		const receipts = join(root, "lost", "receipts");
+		renameSync(receipts, `${receipts}.saved`);
+		writeFileSync(receipts, "not a directory");
+		try {
+			sweepMailboxes(root);
+			for (const id of [claimed, incoming]) strictEqual(localEnvelopePending("lost", id, root), true);
+		} finally {
+			unlinkSync(receipts);
+			renameSync(`${receipts}.saved`, receipts);
+		}
+		sweepMailboxes(root);
+		strictEqual(readMailboxOwner("lost"), null);
+		strictEqual(readReceipt("lost", accepted)?.status, "accepted");
+		for (const id of [claimed, incoming]) {
+			strictEqual(localEnvelopePending("lost", id, root), false);
+			strictEqual(readReceipt("lost", id)?.status, "refused");
+			match((await awaitReceipt("lost", id, 0))?.reason ?? "", /expired/);
+		}
+		const resumed = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+		try {
+			deepStrictEqual(resumed.take(), []);
+		} finally {
+			resumed.close(true);
+		}
+	});
+
+	it("lets a waiting sender expire a dead receiver without another boot or global sweep", async () => {
+		const root = mailboxRoot();
+		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+		const id = randomUUID();
+		strictEqual(
+			postLocalEnvelope({
+				v: 1,
+				id,
+				kind: "message",
+				from: "session:lead",
+				to: "session:lost",
+				createdAt: new Date().toISOString(),
+				body: { text: "work" },
+			}),
+			null,
+		);
+		box.close(false);
+		const owner = join(root, "lost", "owner.json");
+		writeFileSync(owner, JSON.stringify({ ...readMailboxOwner("lost"), pid: 2147483647 }));
+		const old = new Date(Date.now() - LAUNCH_TTL_MS - 1000);
+		utimesSync(owner, old, old);
+		const receipt = await awaitReceipt("lost", id, 0, root, "lead", new AbortController().signal);
+		strictEqual(receipt?.status, "refused");
+		deepStrictEqual(readReceipt("lost", id), receipt);
+		strictEqual(localEnvelopePending("lost", id, root), false);
 	});
 
 	it("retries the admitted decision on close after a receipt write failure", async (t) => {

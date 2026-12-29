@@ -62,6 +62,7 @@ import {
 	openMailbox,
 	publishLaunchClaim,
 	RETURN_ROUTE_HOST_ID,
+	readReceipt,
 	returnRouteHash,
 	routedLaunches,
 	stageLaunch,
@@ -1084,8 +1085,14 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 		deliver(envelope, taskKey(task.assigner, task.taskId));
 	};
 
-	const recover = async (): Promise<void> => {
+	const recover = async (refused: (id: string) => boolean): Promise<void> => {
 		for (const task of state.held.values()) {
+			if (TASK_TERMINAL_STATES.has(task.state)) continue;
+			// A crash between ledger admission and the receipt can leave the same task in claimed/.
+			if (refused(task.envelope)) {
+				await move(task, "failed", "mailbox recovery expired before admission was confirmed");
+				continue;
+			}
 			if (task.state === "claimed") {
 				await move(task, "failed", "the assignee process ended before the task finished");
 				continue;
@@ -1670,8 +1677,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	hostMailRoots.set(host, mailRoot);
 	sweepMailboxesOnce(mailRoot);
 	const init = serial(async () => {
-		await recover();
-		for (const envelope of unreadMail(state, me, options.readMail)) deliver(envelope, undefined, "peer");
+		const refused = (id: string) => readReceipt(options.sessionId, id, mailRoot)?.status === "refused";
+		await recover(refused);
+		for (const envelope of unreadMail(state, me, options.readMail)) {
+			if (!refused(envelope.id)) deliver(envelope, undefined, "peer");
+		}
 		await claimOwnLaunchNow({
 			me,
 			sessionId: options.sessionId,
