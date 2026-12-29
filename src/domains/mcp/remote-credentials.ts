@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The header credentials a remote MCP server is sent, kept in PanCode's
  * credential store and never in a config file. Each value is stored for the

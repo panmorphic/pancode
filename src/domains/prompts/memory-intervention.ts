@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The trajectory this prompt ships with is a JSON list of the action agent's own
  * tool calls, and a small local model reliably answers in the shape it was just

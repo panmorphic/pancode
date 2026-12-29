@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pure view state for the web model picker, matching the terminal picker's short/all toggle, filter, row thinking
  * control and Enter selection over the shared `PickerRow` list (#61).

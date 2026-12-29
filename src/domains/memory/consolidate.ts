@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Memory hygiene: the model-free policy over the durable store (DESIGN 4.4 and 4.11, decision D1). The idle guardian
  * runs it unasked in attended sessions, and `pancode memory consolidate` runs it now. Every removal is a

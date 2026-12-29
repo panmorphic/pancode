@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isIP, type Server } from "node:net";
 import { isLoopbackUrl } from "../../core/project-connection-urls.js";
 import type { ModelRouteBinding } from "../../core/sandbox/egress/model-route-client.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The presentation tier contract: one table of named budgets per tier, the process-wide current tier and its change
  * signal. Surfaces read budgets from here and never compare the tier to a literal. The tier bounds how much evidence a

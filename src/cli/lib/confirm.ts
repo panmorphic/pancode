@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Confirmation for commands that act (CLI convention C8). `--yes`/`-y` skips
  * the question. Without a terminal and without `--yes` the command does not

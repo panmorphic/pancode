@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ActionClass } from "../domains/safety/action-classifier.js";
 import type { MainCallReach } from "../domains/safety/call-consequence.js";
 import type { AutonomyExposure } from "../lib/autonomy/autonomy.js";

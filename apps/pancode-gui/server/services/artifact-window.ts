@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { MAX_SERVED_ARTIFACT_IDS } from "../../contracts/common.js";
 import { AppProblem } from "./problem.js";
 

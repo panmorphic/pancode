@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Which failed workers still need the operator: what a retry or a clean turn settled, and what nobody has read yet. */
 
 import type { RunValidation } from "../../core/run-row.js";

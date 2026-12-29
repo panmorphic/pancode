@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PROJECT_TRUST_SURFACES } from "../../core/views/trust-words.js";
 import { defineCommandSpec, leafSpec } from "../lib/help.js";
 

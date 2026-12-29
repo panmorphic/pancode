@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { bindHubActivitySink } from "../core/hub-activity.js";
 import type { SessionContract } from "../domains/session/index.js";
 

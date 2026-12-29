@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The terminal engine's Markdown renderer, apart from ./tui.ts. Loading it evaluates the marked parser, its CJK
  * extension and the LaTeX tables; the instant shell's first frame draws no Markdown, so only the surfaces that do

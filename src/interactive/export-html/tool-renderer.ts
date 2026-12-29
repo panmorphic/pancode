@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Adapt PanCode's shared TUI transcript projection to semantic HTML tool rows.
  * pi-coding-agent 0.84.0 uses the same TUI-render-then-ANSI-convert pattern in

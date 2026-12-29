@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { REPORT_AREAS, REPORT_KINDS, REPORT_TITLE_MAX, REPORT_TITLE_MIN } from "../domains/report/vocabulary.js";

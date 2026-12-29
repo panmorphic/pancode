@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { tierRevision } from "../../../core/presentation-tier.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../../engine/tui.js";
 import { Markdown } from "../../../engine/tui-markdown.js";

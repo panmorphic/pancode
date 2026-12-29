@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 export { readBoardImage } from "../../server/pancode/adapters/board-views.js";
 export { pinnedFetcher } from "../../server/pancode/adapters/programs.js";

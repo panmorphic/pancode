@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Model-authored text reaches the terminal as rows. Every C0 control except
  * newline, tab and carriage return (which the renderers lay out), DEL and C1

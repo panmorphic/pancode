@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Prose for one expected-cold prompt-cache reason. The wire values are stamped
  * by `noteColdReason` in turn-context.ts and persisted on the assistant entry's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 AND MIT
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Derived from pi-coding-agent packages/coding-agent/src/core/tools/truncate.ts at v1.0.0 (MIT license).
 // biome-ignore-all lint/style/noNonNullAssertion: Preserve upstream indexing under the existing bounds checks.
 /**

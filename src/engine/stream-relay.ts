@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One relay for every model call (#39). A call used to pass through a nest of wrappers that each made a new stream,
  * started their own pump, copied every event and turned a throw into an error of their own. The relay runs one pump

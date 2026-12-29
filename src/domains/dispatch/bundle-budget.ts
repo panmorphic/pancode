@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { renderUsdEstimate, renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";

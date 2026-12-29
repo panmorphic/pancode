@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Hosted prompt-cache keepalive: which requests can be replayed to refresh their cache entry, how long that entry
  * lives, what a refresh costs against the miss it prevents, and the replay itself (#423). Scheduling and admission

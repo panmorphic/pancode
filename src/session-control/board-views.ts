@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Every board view a session offers, and the `/views` provider that lists them. The in-process Board panel, `/views` and the GUI
  * read this one list, so a view shows the same document on every surface.

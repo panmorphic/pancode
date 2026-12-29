@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The handbook a repository without PANCODE.md gets: compiled from its own
  * checkers, the verified rules of other harnesses' handbooks, its verification

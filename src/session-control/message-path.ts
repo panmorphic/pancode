@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The journal of what became of each operator message: submitted or queued, held, handed to the engine at which
  * slot, carried by which provider call, or removed and why. Recording only, and host-side only: the id never enters

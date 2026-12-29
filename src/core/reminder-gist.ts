@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a reminder said, as one line: its first line, up to the end of its first
  * sentence or the colon that introduces a list. A reminder is written to the

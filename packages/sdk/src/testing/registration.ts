@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ExtensionApiV2 } from "../extension/public-api-v2.js";
 import type { ExtensionRuntimeDeclarationV2 } from "../pack/manifest-v2.js";
 

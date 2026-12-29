@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { AcpArtifactPage, AcpArtifactReadRequest, AcpArtifactRow } from "./types-views.js";
 import { ACP_ARTIFACT_PAGE_BYTES } from "./types-views.js";
 

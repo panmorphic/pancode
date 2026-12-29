@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The closed vocabularies a run's assessment is written in: its trust axes and their states, who may attribute them,
  * and the finding tags. Free of schema imports, so the evidence domain and the journal schema share one list (#434).

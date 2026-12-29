@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Run envelope and result draft fixtures for settlement (#434). */
 
 import type { PricedBy } from "../../src/core/telemetry/pricing.js";

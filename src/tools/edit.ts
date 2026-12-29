@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFile, stat } from "node:fs/promises";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { Type } from "typebox";

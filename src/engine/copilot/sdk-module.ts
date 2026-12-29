@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Lazy loader for the optional `@microsoft/copilot-sdk` component. Nothing imports it at module scope:
  * boot, `doctor` and every other runtime work on an install that never fetched it, and a missing package

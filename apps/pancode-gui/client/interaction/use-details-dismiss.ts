@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // A `<details>` used as a small menu closes the way a menu does: on a press anywhere outside it, and
 // on Escape pressed inside it, which also hands focus back to its summary. Session tools and the
 // composer's route picker share this, so the two disclosures cannot drift apart.

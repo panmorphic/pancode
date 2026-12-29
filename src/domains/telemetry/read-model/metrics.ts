@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { FactMetric } from "../../../core/telemetry/dto-refs.js";
 import type { Fact, FactSum } from "../../../core/telemetry/fact.js";
 import { type FreeRule, sumFactSums, sumFacts } from "../../../core/telemetry/pricing.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Explicit scalar repairs splice parsed source ranges so comments, key order,
  * blank lines and flow style stay byte for byte what the operator wrote.

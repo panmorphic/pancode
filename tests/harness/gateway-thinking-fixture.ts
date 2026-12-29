@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { closeServer } from "./openai-compat-fixture.js";

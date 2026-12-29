@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { artifactDefaultPath } from "../core/artifact-paths.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 import { resolveMutationTarget, resolveReadTarget } from "../core/path-utils.js";

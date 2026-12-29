@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The grader (fleet design 4.8, slice M9). A run's outcome is a pure function of its contract and of facts the host
  * observed: `grade(contract, facts)` evaluates one rule table in layer order, the first failing rule sets the outcome,

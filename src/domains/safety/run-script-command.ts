@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { shellJoin } from "../../core/shell-quote.js";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;

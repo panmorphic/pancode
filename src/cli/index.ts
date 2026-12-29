@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The process table is the only place an integrator can identify a running PanCode
 // without sniffing script paths, and the bin name never reaches it because
 // the entry is a node script. Set it before anything can fail so `--version` and

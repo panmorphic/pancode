@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { TSchema } from "typebox";
 import { normalizePromptHint } from "../core/prompt-hint.js";
 import type { ToolResultDisposition } from "../core/result-disposition.js";

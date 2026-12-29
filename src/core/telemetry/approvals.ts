@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ownerTelemetryContext, workerAgent } from "./context.js";
 import type { TelemetryHub } from "./hub.js";
 import type { PermissionRequestedPayload, PermissionResolvedPayload } from "./live-events.js";

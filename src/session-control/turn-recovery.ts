@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Turn recovery: the transient retry chain, overflow compact-and-retry, and
  * the retry countdown. The interrupt/cancel semantics these paths respect

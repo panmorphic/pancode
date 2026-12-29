@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the app says about a saved task another process holds open. Pure, so it is testable without a browser.
 
 import { surfaceStateWords } from "../../../../src/core/views/surface-state.js";

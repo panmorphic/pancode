@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Pure task classification into dispatch jobs for automatic recipe selection and mismatch hints. */
 
 import type { DispatchJob } from "../agents/dispatch-jobs.js";

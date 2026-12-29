@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Project a canonical brand kit with Pillow 12.1.0, libwebp 1.6.0 and pngquant 2.18.0.
 
 node site/export-brand.mjs --out tmp/brand-kit

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode session history|show|export|prompts|artifacts|rename|fork|remove|compact`: persisted sessions from the shell (SPEC L3, L3c).
  * `session list` and `terminate` stay in session.ts and are untouched; session.ts answers `--help` for these leaves

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Value } from "typebox/value";
 import { validateSettingsFile } from "../../../../../src/core/config.js";
 import { cwdHash } from "../../../../../src/core/cwd-hash.js";

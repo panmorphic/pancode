@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { parseEgressAllowEntry } from "../core/sandbox/egress/policy.js";

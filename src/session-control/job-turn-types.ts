@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { FactSum } from "../core/telemetry/fact.js";
 import type { PricingSum } from "../core/telemetry/pricing.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";

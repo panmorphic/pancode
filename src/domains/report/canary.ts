@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFileSync } from "node:fs";
 import { escapeRegExp } from "../../core/escape-regexp.js";
 import { telemetryInstallPath, unpackTelemetryArchive } from "../telemetry/index.js";

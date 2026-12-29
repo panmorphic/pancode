@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";

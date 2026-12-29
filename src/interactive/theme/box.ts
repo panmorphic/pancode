@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { terminalBackground } from "../../core/terminal-background.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
 import { mixRgb } from "../../core/theme-contrast.js";

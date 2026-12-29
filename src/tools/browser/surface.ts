@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { shellQuote } from "../../core/shell-quote.js";

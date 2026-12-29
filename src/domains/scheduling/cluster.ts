@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Fleet host registry: N machines become one addressable, pinnable capacity
  * pool. Host configuration comes from `fleet.hosts` in settings (read fresh

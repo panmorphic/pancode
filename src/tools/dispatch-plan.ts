@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import type { WorkerContextPolicy, WorkerContextProvenance } from "../domains/context/worker/contract.js";
 

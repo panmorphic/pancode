@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Whether the right sidebar is expanded on a wide screen. It is a per-browser preference like the
 // left rail's, shared by the shell (which lays out the column) and the pages that fill it.
 

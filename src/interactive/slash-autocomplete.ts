@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { quotedFileArg } from "../core/quoted-file-arg.js";
 import { SETTINGS_AREAS } from "../core/settings-areas.js";
 import { lettersInOrder, listedPrompts, promptRowWords, renderArgsSpec } from "../core/views/slash-words.js";

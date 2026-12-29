@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The permission card, in its two surfaces. Every decision it makes lives in ./approval-model.ts; this
 // file is the declarative half plus the four side effects that reach outside React: the tab title
 // marker, the screen-reader announcement, the escalation announcement and the desktop notification.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** The dispatch board store: telemetry runs and fleet plans folded into ordered board rows. */
 import { factRef } from "../core/telemetry/dto-refs.js";

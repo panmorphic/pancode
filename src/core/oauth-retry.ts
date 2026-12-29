@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { CallFailureRecord } from "./call-failure.js";
 import { isProviderAuthRejection } from "./provider-auth-error.js";
 

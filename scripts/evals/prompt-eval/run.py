@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Run the prompt-profile matrix for one model and print the report.
 
   pnpm eval:prompts -- --seed-home <home> --connection <connection> --model <model> [--profiles v1,v2] [--runs 5]

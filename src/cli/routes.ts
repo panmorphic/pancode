@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** `pancode routes`: inspect, explain, edit, switch sets, and plan model-role routes across scopes. */
 
 import { loadDomains } from "../core/domain-loader.js";

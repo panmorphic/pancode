@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Declarative model picker list for the composer's route panel (#61). Every state transition and formatting rule lives
  * in `model-list-model.ts`; this component binds the filter input, keyboard navigation and row rendering.

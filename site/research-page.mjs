@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The Research pages as HTML: the topics, each a part of the mark, and the front page from content/research.json.
 
 // Each topic is one subsystem and one part of the mark: a facet, or the sign between the facets.

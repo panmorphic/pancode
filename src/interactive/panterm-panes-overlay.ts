@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Docked Panes & Tabs manager overlay (`Alt+I` / `Ctrl+G i` / footer `Panes` chip):
  * live window tree via `watchPantermWindow` (with legacy `listPantermWindow` + `subscribePantermEvents` fallback),

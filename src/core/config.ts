@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Settings read/validate/write. The config domain wraps this module with
  * watcher, hot-reload, and event emission. Kept in core/ because multiple

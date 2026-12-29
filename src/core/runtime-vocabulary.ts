@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Runtime descriptor vocabularies the provider registry, settings validation and the worker spec all read.
  * Import-free, so the worker value-imports them without loading the provider domain.

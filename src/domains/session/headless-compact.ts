@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode session compact` (SPEC L3c, M-09): the headless compaction entry. The CLI boots a headless session on
  * the resumed session with `headless.compact` set, and the composition root hands its chat loop here instead of

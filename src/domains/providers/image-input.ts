@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Runtime ids the image sidecar (`src/tools/vision-sidecar.ts`) can call:
  * OpenAI-compatible `/v1/chat/completions` servers whose URL is the connection

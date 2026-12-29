@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Program } from "../../contracts/programs.js";
 import type { WorkerHost } from "../worker/host.js";
 import type { RawProgram } from "../worker/protocol.js";

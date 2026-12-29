@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Secret redaction by value shape. An evidence bundle applies it at the export
  * boundary, where previews, transcript text, and receipt payloads are scrubbed

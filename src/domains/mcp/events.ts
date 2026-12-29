@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The wire shapes of the MCP Events extension (`io.modelcontextprotocol/events`,
  * SEP-3415, Beta, specification 2026-07-28): what a server advertises, what

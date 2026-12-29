@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The composer's draft store and its session storage. It sits apart from `composer-model.ts` so the model stays
  * free of storage, listeners and key minting.

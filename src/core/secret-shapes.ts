@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Credential shapes every redactor and the sandbox env scrub share, so a shape one of them hides is never shown by
  * another. A pattern with `keepsHead` keeps group 1 (the command or header naming the secret) and hides group 2; the

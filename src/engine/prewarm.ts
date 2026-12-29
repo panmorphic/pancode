@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { trackCallFetch } from "../core/call-failure.js";
 import { requestedThinking } from "../core/telemetry/call-effort.js";
 import type { RoutedModel } from "../domains/providers/types/model-route.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Self-caps of the gateway-plane observation envelopes. Kept in a module with
  * no imports so the bootstrap policy assertion and the catalog can read them

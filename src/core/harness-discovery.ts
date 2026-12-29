@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Local discovery must work without a second model or a phrase-perfect query. */
 const STOP_WORDS = new Set(
 	"a an and are as at be by can could for from how i in is it me of on or please the this to tool tools use with you".split(

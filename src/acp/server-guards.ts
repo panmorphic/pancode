@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The request guards and session lookups every ACP server method shares. */
 
 import { isAbsolute, resolve as resolvePath } from "node:path";

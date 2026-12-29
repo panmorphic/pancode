@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Everything the permission card decides, kept out of the component because this app has no DOM
 // test environment: the taxonomy, the escalation clock, the action set and the preview of the
 // concrete thing being approved all have to be exercisable by node:test.

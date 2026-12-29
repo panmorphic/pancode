@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The home entries model shared by the pre-boot home screen and the in-session HOME side rail:
  * whether a launch opens on the pre-boot home screen, the sections it lists (Recent projects / Projects,

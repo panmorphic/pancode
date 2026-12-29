@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Program status: the terminal tab PanCode's TUI owns shows whether PanCode is working, idle, or blocked on a
  * permission. The PanCode window is told over its control channel and marks the tab itself, adding how the last turn

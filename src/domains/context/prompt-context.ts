@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFileSync, statSync } from "node:fs";
 import { pancodeUserHandbookPath, USER_HANDBOOK_MAX_BYTES } from "../../core/user-handbook.js";
 import { detectProjectTypeHint } from "../session/workspace/project-type.js";

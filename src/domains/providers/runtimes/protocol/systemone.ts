@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A `systemone` protocol server: any hosted or self-hosted endpoint that answers
  * `POST /v1/systemone`, such as `laya-serve`, `clm-serve`, or a hosted typed

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Static, TSchema } from "typebox";
 import type { JobChangedPayload } from "../job-types.js";
 import type { CaptureFlag } from "./capture.js";

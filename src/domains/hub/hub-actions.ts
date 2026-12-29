@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The hub lifecycle: one reviewed plan per operation, applied per package above
  * the atomic package writers. Planning stages sources and writes nothing; apply

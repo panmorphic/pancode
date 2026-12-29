@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """`gzip -n -9` on every core: pgzip.py <in >out. gzip itself needs 23 s for one bundle.
 
 As pigz does, each block is compressed apart, primed with the 32 KiB before it, and the blocks join into one ordinary

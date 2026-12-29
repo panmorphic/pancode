@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A session's board in the desktop app: the views the terminal's Board panel and `/views` list, each loaded as one
  * `pancode.board.view/v1` document, plus the pictures and dataset previews the terminal cannot draw. The document

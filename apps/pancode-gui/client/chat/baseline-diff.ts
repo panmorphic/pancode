@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The line diff behind a whole-file write's proposal: the file now against the proposed text. A lazy chunk, loaded
 // only when such a write is read for approval, so the session route does not carry it.
 

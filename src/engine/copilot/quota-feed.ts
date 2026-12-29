@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Copilot account quota observations as the live stream delivers them. They are account evidence, not step output:
  * each is published the moment it arrives, so an observation after `session.idle` reaches its listeners without

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Deterministic placement through the shared route table: call `host` / `hosts`, session `routes.agents.host`,
  * `routes.<agent>.host`, `routes.agents.<want>.host`, `routes.agents.host`, then local. Registration alone never moves

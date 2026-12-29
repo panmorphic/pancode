@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { readSettings } from "../../../../../src/core/config.js";

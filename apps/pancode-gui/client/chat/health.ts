@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The session-health taxonomy. `SessionSnapshot.health` is a bounded 32-entry strip of the five
 // facts that describe this conversation rather than a dispatched run: the context window was cut,
 // it is close to full, the loop guard stopped a turn on call volume, a connection changed state, and a

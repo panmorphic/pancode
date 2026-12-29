@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { codemapPath } from "../../domains/context/codewiki/artifact.js";

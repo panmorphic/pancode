@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What an MCP server says about its tools and what a tool call returns, read
  * into PanCode's shapes: tool descriptors, content blocks, the bounded plain

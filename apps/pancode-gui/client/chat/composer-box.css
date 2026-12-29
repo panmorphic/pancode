@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The composer's box: the raised sheet, the field that grows inside it, the one row of controls
    under the field, and Send. The conversation composer (Composer.tsx) and the new-task screen
    (pages/home.tsx) are the same object, so both take it from here; everything a conversation adds

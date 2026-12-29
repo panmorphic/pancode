@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The `runtime` block of an extension manifest at `api: 2`. Everything an
  * extension may do is declared here, so discovery and review stay code-free:

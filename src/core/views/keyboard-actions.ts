@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The keyboard facts the terminal and the GUI share: the operator's macOS Option preference and the user intents both
  * bind, keyed by the action ID `interface.keybindings` already uses. Pure and browser-safe: the GUI client imports this

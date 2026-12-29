@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { getTerminationCoordinator } from "../core/termination.js";

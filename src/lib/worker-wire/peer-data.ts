@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Addressed messages as peer data (spec 5.3, D2). The host selects the messages addressed to one recipient and sends
  * them in `ledger_delta.deliver[]` (a worker) or hands them to the session's turn runtime (main). The recipient holds

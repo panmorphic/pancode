@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the conversation composer and the new-task screen share about their field: what Enter does,
 // the stored Enter preference, and how the field grows. It is kept apart from `composer-model.ts`
 // because the shell loads that module lazily with the task screen, and the new-task screen needs

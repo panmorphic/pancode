@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 const SHELL_ARGS =
 	/^(?:[ \t]+(?:--?[A-Za-z0-9][\w:./=-]*|"[^"\n]*"|'[^'\n]*'|(?!(?:and|or|then|but|not|if|when|while|before|after|until|pnpm|npm|yarn|bun)(?:[ \t]|$))[A-Za-z0-9_./~][\w:./@~=-]*))*/u;

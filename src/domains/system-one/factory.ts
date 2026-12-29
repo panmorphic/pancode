@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The System One instance a composition root builds once: settings in, role `decide` (or `triage` for typed steering
  * triage) resolved per ask through `resolveSideRoute`, engines memoized, every ask through the runner.

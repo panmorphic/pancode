@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { gitExecFileSync } from "../../../core/internal-git-run.js";
 import type { WikiMeta } from "./meta.js";
 

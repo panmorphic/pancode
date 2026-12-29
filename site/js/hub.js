@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // PanHub's shop: search and filters over the cards, the view of one package at its own address, and what the scene hears of both.
 import { drawing } from "./hub-mark.js";
 import { stage } from "./hub-stage.js";

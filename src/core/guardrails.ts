@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Guardrail policy values: the numeric backstops that bound runaway agent
  * behavior (tool-call budgets, tool output byte caps, dispatch ledger size).

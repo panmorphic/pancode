@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Operator syntax in a submitted request, expanded the same way on every surface that submits one:
  * `/skill` requests become pending skill loads, a prompt template's name becomes its body, and

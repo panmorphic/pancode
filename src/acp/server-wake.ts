@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { randomUUID } from "node:crypto";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import { createBackgroundWorkWake, type DetachedBatchWake } from "../session-control/detached-batch-wake.js";

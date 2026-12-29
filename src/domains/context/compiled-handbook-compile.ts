@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The compile behind `refreshCompiledHandbook`, run on its worker thread: list
  * the tree, fingerprint what the compile reads, and rewrite the cache under

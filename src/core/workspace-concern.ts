@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pure, zero-I/O startup and navigation workspace classification shared by the pre-boot CLI,
  * the home screen, and in-session project navigation.

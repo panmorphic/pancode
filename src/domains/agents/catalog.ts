@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { DISPATCH_JOB_TABLE_TEXT } from "./dispatch-jobs.js";
 import type { AgentSpec } from "./spec.js";
 import { isUserVisibleAgent, SHADOW_AGENT_OPERATOR_STAND_IN } from "./spec.js";

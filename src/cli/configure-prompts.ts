@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createInterface, type Interface } from "node:readline/promises";
 import { railPrefix } from "./configure-connection.js";
 import { readHiddenLine, supportsHiddenInput } from "./hidden-input.js";

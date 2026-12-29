@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Whether the server has refused this browser's launch token. A refused token never recovers on its
 // own, so the shell stops retrying and asks for a fresh link instead of reading "Reconnecting…" forever.
 

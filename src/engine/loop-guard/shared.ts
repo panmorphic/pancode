@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
 import type { MiddlewareHookInput } from "../../domains/middleware/types.js";
 

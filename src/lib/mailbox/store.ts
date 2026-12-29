@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The session mailbox: durable local transport and isolated per-pair cross-host outbox.
  * Policy (who may send, what an envelope means) belongs to each session's mail host; this module

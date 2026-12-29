@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { levenshtein } from "./settings-issues.js";
 import { ALL_TOOL_NAMES, isHarnessExtensionToolName, isMcpToolName } from "./tool-names.js";
 import type { ToolSurfaceSource } from "./turn-constraints.js";

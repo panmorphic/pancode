@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Member names in code prose (`m.add(1,1)`, `x.name()`, `cache.update`). A dot followed by a name reads, to the
  * task readers here, as a clause break before a verb or as a file extension, so "verify m.add(1,1)==2" read as a

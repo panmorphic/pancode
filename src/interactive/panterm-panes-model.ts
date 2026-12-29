@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pure data model for the Panes & Tabs manager overlay: builds the visible and hidden
  * surface tree, resolves session/run/side metadata, and guards hide, move, rename, and close actions.

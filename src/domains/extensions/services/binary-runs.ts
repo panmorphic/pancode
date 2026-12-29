@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One call to an extension's pinned program, through `ctx.binaries`: who may ask, read on every call,
  * and the record each run or refusal leaves. Only a command, an action or an admitted tool call may start a program,

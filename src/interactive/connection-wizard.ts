@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ConfigureWizardHost, HostedConnectionOptions } from "../cli/configure-host.js";
 import type { SelectOptions, SelectResult, TextPromptOptions, TextResult } from "../cli/select.js";
 import { openBrowser } from "../core/open-browser.js";

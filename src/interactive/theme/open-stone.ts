@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The opened footer's drawing: the bar of `stone.ts` grown into the whole stone. What runs stands on the left and what
  * it runs on stands on the right; both fill towards the middle, where the amber point says whose turn it is.

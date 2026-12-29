@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What may ride a request as images or text files, decided before any of it is sent. The agent
 // judges each image by its bytes and resizes it again; these rules only keep a request inside the one
 // stdio line the agent reads it from, and say why when an attachment cannot come along.

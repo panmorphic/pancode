@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Intake for the models dispatched workers load (#379). A worker pins every
  * Ollama model it loads with `keep_alive: -1` and exits without releasing it,

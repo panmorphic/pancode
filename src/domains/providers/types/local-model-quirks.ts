@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Engine-visible quirks extracted from a knowledge-base entry. The catalog YAML
  * keeps free-form `quirks` (gpu tiers, runtime preferences, serving notes), so

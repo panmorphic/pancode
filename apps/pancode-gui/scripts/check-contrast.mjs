@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Makes the token contract executable. A design document that nothing checks
 // drifts from its own stylesheet, which is how a 2.86:1 focus ring shipped.
 import { readFile } from "node:fs/promises";

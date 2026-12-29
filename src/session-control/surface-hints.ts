@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Commands a session-control notice names as the way on. The TUI and ACP take slash commands; a headless
  * `pancode run` takes none, so its notices name the CLI verb or flag that does the same thing.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one reading of a `gateway` tool envelope. The gateway executes what this
  * returns, so every other reader of raw gateway arguments (required-tool

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Aligns high-frequency narrative and reasoning deltas with the browser's paint
  * cadence. Control events are never held for a later frame: they flush any

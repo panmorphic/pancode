@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Where a stdio MCP server's process runs (P8, D11). In a worker it runs
  * under the worker's sandbox when one applies. In the orchestrator it runs

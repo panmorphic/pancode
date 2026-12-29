@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Static, TSchema } from "typebox";
 import { type EvidenceOperationResult, type EvidenceRequest, RunRecordVerification } from "../../contracts/evidence.js";
 import type { WorkerHost } from "../worker/host.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * MCP resources and prompts at the gateway. A launch-trusted server that
  * declares `resources` serves two read-class capabilities beside its tools,

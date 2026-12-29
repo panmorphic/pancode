@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * PanCode's authored prose uses words, not decorative emoji. This projection is
  * deliberately separate from terminal sanitization: user input, tool evidence,

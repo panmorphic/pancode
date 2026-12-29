@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Wording and grouping for the settings write surface. Pure, so it is testable without a browser.
 
 import { numberInRange, numberRangeWords } from "../../../../src/core/views/number-range.js";

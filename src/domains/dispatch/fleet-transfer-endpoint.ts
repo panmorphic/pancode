@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { LOCAL_HOST_ID } from "./transport.js";
 
 /** One side of a transfer: `local` is this machine, any other id a registered fleet host. */

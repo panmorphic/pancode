@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Transparent PTY tap for PanTerm captures.
 
 Runs between PanTerm and the sandboxed command without touching TERM_PROGRAM or

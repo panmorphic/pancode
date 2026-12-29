@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { deepStrictEqual } from "node:assert/strict";
 import { it } from "node:test";
 import { type TabularSource, tabularSelect, tabularStats, textCell } from "../src/tabular.js";

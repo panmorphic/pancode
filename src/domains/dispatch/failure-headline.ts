@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one line a person reads about a finished worker. Receipts keep the whole
  * detail for `/views`; these sentences are what notices, board rows and cards

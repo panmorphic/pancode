@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The privacy scan for everything the capture harness publishes: operator
 // names, private addresses, credential shapes, and machine-local patterns such
 // as host names and gateway model ids. Nothing that matches is written to the

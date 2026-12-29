@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Synthetic valid-format reply for tests of unrelated compaction mechanics. */
 export function syntheticCompactionSummary(detail: string): string {
 	return `## Goal

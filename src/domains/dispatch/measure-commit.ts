@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Measure a committed tree in a clean, detached, sandboxed worktree with the check's own files and baseline tooling
  * held to the baseline commit (item 227, "Score on base tooling"). Shared by compete score selection, batch

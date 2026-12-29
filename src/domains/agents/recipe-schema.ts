@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { errorText } from "../../core/type-guards.js";
 import { parseWorkerPermissionDeclaration } from "../safety/worker-permit.js";
 import { type AgentRecipe, type AgentToolRequirement, parseAgentBudget } from "./recipe.js";

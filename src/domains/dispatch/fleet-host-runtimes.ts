@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a host's own worker needs to run a route: the runtime component this release pins, and the host user's sign-in
  * to that runtime. The fleet check records both, `ready for this project` promises them for the project's worker

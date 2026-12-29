@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { formatElapsed } from "../core/format-time.js";
 /** The board's items: council member folding, earlier-session grouping, and the selectable rows. */

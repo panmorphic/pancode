@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { embeddingCanaryFingerprint } from "./profile.js";
 import type { EmbeddingProfile, EmbeddingService } from "./types.js";
 import { EmbeddingError } from "./types.js";

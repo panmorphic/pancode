@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Explicit hub import: one plan/apply/release seam shared by the CLI and a
  * later TUI. A plan retains the fetched source until apply or release; apply

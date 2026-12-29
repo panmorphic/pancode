@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The conversation. Colour comes only from client/design/tokens.css; every status also carries a
    glyph and a word through StatusMark, so meaning survives a greyscale screenshot. */
 

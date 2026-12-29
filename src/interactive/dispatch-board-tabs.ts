@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The window's tabs as the Agents hub reaches them: `o` on a run opens or goes to its tab (#68), `h` hides it, and the
  * hidden tabs (#63) are one list under the runs whose rows take the hub's own keys. Only a PanCode window with tab

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Harmony failure codes and recovery observations for gpt-oss (#435). A leaf
  * module on purpose: `src/engine/ai.ts` re-exports the classification for the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { shellJoin } from "../../../core/shell-quote.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import type { ClassifierCall } from "../action-classifier.js";

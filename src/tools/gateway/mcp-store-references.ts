@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Store references in an MCP server's declared path arguments. A value
  * `store:<tag>:<blob>` names a blob instead of a file: on a read argument the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The agent ledger a session (or a sessionless fleet root) owns: the store, the fold over it, and the two ways an entry
  * gets in. `record` appends what a host authority already decided. `propose` admits a member's or main's coordination

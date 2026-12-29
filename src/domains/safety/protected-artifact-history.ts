@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The protected-artifact state a session's `protectedArtifact` entries fold to, taken by timestamp, then turn, then position. */
 
 import type { ProtectedArtifactEntry, ProtectedArtifactEntryArtifact, SessionEntry } from "../session/entries.js";

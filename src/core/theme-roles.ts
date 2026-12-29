@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type Hex, type PaletteColor, paletteProjection, type ThemeBackground } from "./theme-token-hex.js";
 
 type TextIntensity = "subdued" | "supporting" | "reading" | "focal" | "strong";

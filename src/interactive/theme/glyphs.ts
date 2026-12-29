@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { GLYPH, SURFACE_GLYPH } from "../../core/glyphs.js";
 import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
 import type { SurfaceState } from "../../core/views/surface-state.js";

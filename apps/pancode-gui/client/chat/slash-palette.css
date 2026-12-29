@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The composer's slash palette: a list anchored above the field, read like the command palette
    (`client/interaction/interaction.css`) and sized like the composer's options panel. Colours are
    tokens only; the active row is marked by a rule and a tint, never by colour alone. */

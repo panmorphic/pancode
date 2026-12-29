@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Builds the WorkerSpec a dispatched worker is launched with: its effective budget, protected-artifact state, OS
  * sandbox, session hooks it runs with or without, and the spec itself.

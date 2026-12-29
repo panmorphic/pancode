@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ExtensionTestHost, ExtensionTestOptions, ExtensionTestServices } from "@pancode/sdk/testing";
 import { createExtensionTestHost as createSdkTestHost } from "@pancode/sdk/testing";
 import type { ToolName } from "../../../core/tool-names.js";

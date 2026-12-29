@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Dialog } from "../interaction/Dialog.js";
 import { MarkdownContent } from "../render/Markdown.js";
 import type { WhatsNewSection } from "./whats-new-model.js";

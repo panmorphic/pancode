@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Store ids (evidence ids, session ids) are identifiers, not
  * filesystem paths. A store resolves them by joining under a fixed root, so an

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Path recognition shared by the merge gate and the finish contract. */
 
 const TEST_DIR = /(?:^|\/)(?:[Tt]ests?|__tests__|specs?)\//u;

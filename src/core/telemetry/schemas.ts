@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Telemetry record schemas for provider calls and their economics: usage, pricing, quota windows, call records and
  * captures, and the primitives every record family shares (#434).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one set of states a tab, pane, session or run shows (#65). The window's tab strip, the side rail and a worker
  * tab each used their own names for the same five things; every reader now takes the state from here and keeps only

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createInterface } from "node:readline";
 import { type CliCommand, commandPlan } from "../cli-commands.js";
 import { runPancodeCommand, stopPancodeCommand } from "../process-policy.js";

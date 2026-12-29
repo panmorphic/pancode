@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** How many failed checks a watchdog notice names before it counts the rest. */
 const WATCHDOG_NOTICE_CHECK_LIMIT = 3;
 

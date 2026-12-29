@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The project trust review, decided without React: what the verdict says, how a cut file is named,
  * when Trust may be pressed and what the dialog says after it. File text is untrusted project

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { STREAM_QUOTA_TTL_MS } from "./observed.js";
 import type { UsageSnapshot } from "./types.js";
 

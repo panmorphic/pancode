@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Whether this window runs a bundle built for another build (or version, when no build id was stamped)
  * than the server it talks to: an open tab keeps its old bundle across an upgrade, and an old bundle

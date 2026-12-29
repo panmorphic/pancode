@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { formatCount, formatCountdown, formatWaitClock } from "../core/format-time.js";
 import { UNICODE_GLYPH } from "../core/glyphs.js";

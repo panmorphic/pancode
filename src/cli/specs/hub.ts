@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { HUB_COMPONENT_KINDS, HUB_DOMAINS, HUB_LINEAGE_KINDS } from "../../core/views/hub-words.js";
 import { defineCommandSpec, defineLeaf } from "../lib/help.js";
 

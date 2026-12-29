@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Another agent's MCP server declaration mapped onto PanCode's strict `mcp.yaml`
  * (domains/mcp/config.ts). A server whose launch cannot be stated

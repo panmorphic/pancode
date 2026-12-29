@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a `safety.validationWrappers` entry may name (FX-44). A declared wrapper only lets a check behind it count, so
  * no entry may name a command that writes or removes files, runs a shell or an interpreter, or runs no check of its own

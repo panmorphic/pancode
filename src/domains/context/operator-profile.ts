@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Operator profile: a small, structured, budgeted set of cross-repo preferences
  * an operator authors explicitly, rendered as one capped prompt section. It is

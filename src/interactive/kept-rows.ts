@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a row producer knows, without comparing, about the rows it returns: how many leading rows are the very
  * strings of the rows it returned before. A streaming reply changes only its last rows, yet each layer between the

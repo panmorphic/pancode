@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the conversation's branches say, before any of it is drawn. The terminal's /tree lists every
 // turn; a person choosing where to continue reads requests and replies, so tool steps are folded into
 // the exchange they belong to and counted. Pure, so wording, depth and permitted actions are testable

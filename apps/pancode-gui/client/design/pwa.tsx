@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { backgroundCapability } from "../../contracts/launch-capability.js";
 import { forgetBrowser, storageAvailable } from "../api/token.js";

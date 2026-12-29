@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Candidate names for drafts and asides, in the order the rounds were started. Browser-safe. */
 export const DRAFT_LABELS = ["A", "B", "C", "D"] as const;
 export type DraftLabel = (typeof DRAFT_LABELS)[number];

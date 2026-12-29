@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * User-owned saved words, corrections, and phrase expansions for final dictation.
  * Stored under `resolvePancodeDirs().data/voice/words.json` (mode 0600, atomic locked writes),

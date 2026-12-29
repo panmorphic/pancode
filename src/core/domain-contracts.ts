@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one map from a loaded domain's name to the contract it publishes.
  * `DomainModule<N>` makes a module named N return `DomainContractMap[N]`, and

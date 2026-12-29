@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The segments one worker's run reads as. `src/domains/dispatch/run-feed-fold.ts` builds them from the run's feed, and
  * the Agents view, the worker tab and `pancode fleet view` draw them.

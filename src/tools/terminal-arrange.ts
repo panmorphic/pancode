@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Admission and validation for the fifteen window-arrangement actions of the `arrange` tool:
  * `move`, `resize`, `hide`, `show`, `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `stack`, `zoom`, `swap`,

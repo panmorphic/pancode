@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { join } from "node:path";
 import { listStateDirectorySync, statStatePathSync, withinStateRoot } from "../core/state-boundary.js";
 import type { TelemetryRecord } from "../core/telemetry/envelope.js";

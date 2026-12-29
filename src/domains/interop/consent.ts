@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { stringify as stringifyYaml } from "yaml";
 import { type PancodeSettings, readSettings, type SettingsMutator, updateSettings } from "../../core/config.js";
 import type { DelegationAgentConfig } from "../../core/defaults.js";

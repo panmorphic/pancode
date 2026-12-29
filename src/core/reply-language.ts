@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Validation, canonicalization and English display names for `chat.replyLanguage`
  * (BCP 47 language tags such as `el`, `en`, or `pt-BR`).

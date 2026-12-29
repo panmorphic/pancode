@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The agent ledger's one writer (spec 7.1, 7.2). It is owned by the process that owns the session (or the fleet root),
  * and that ownership is the caller's `owned` probe. Inside the ledger the writer adds a generation, the epoch: the first

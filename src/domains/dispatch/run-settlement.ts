@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A finished run's one persisted record (#434): the structural facts run.settled carries and the `run-result` object
  * it names, built together so the journal and the object never disagree.

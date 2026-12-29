@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Field validation and the fixed inspection argv for the typed git tool. Pure,
  * so the loop guard can key a git call on the argv it will run. A field an op

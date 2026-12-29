@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** A Copilot `session.send` adds user input and cannot cap output. Replay only an isolated transcript prefix. */
 
 import { randomUUID } from "node:crypto";

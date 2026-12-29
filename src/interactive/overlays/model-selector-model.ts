@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The model picker's terminal rows: `PickerRow` from the providers cache plus the terminal-only facts the detail pane
  * reads, the summary over them, and the residency words (#61). The table and detail modules draw these rows; the

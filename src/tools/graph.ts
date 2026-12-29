@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Live collective graph edits (`graph`, behind the gateway). Calls the plan engine's `LiveCollectiveHandle`. */
 import { isRecord } from "../core/type-guards.js";
 import { heldLedger } from "../domains/agentives/index.js";

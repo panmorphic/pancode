@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Harness-computed read-only views for `context` scopes `plan`, `review`, and `keys`. */
 
 import type { PancodeSettings } from "../../core/config.js";

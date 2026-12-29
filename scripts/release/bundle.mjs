@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /*
  * Builds the standalone bundles: one archive per target holding the pinned Node.js and the packed PanCode
  * package with the production dependencies the lockfile names. An install unpacks one archive and runs it;

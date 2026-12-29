@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { stripDeadToolCallMarkup } from "../../core/tool-call-markup.js";
 import { modelEndpointKey, resolveSideRoute, walkSideRouteChain } from "../../domains/providers/index.js";
 import { engineLiveTurnRequest } from "../../engine/agent.js";

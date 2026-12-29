@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A compiled prompt as the units it is made of (#115). The units cut the compiled text itself, so together they are
  * the whole prompt: text no fragment, rule or catalog accounts for is listed by its heading, never left out.

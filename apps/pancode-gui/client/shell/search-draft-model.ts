@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A URL-bound search box keeps its own draft. React Router commits search-param navigations inside a transition, so
  * the URL value a render sees can lag several keystrokes behind the input. The draft is what the operator typed; the

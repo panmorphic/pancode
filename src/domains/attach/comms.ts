@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The attach comms manager: Panos on the phone. A voice client is ears and
  * mouth only, so the operator's words arrive here as `talk` and one streamed

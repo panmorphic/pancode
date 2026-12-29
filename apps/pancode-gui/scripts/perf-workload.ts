@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Measure streamed Markdown, code, tools and diagrams in a private production client.
 // Reports observed frame intervals, input and paint latency, long tasks, DOM and heap
 // growth; checks that streaming preserves the draft and scroll position. With --check it

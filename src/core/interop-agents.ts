@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import path from "node:path";
 import type { InteropAgentId, InteropAgentKind, InteropInventoryLayout } from "../domains/interop/types.js";
 import { relativePathEscapes } from "./path-containment.js";

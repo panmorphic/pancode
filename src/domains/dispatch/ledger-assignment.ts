@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A logical dispatch read from the agent ledger (agentives D3, spec 10 R13). The assignment is the chain of attempts
  * one task took under one id: the first attempt's run, which every retry names as its `member.join.alias`. A retry

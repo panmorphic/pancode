@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One `plugins/state.json` per scope for plugins, skills, and extensions (`extension:<id>`).
  * A state file stays readable when one of its records is invalid: the reader

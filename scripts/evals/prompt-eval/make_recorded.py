@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Build tests/fixtures/prompt-eval/<id>/{pass,fail}.json for selftest.py.
 
 Real runs come first: the first row in the given results files that its scorer classifies as pass (or fail).

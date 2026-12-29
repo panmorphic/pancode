@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { recognizedImageProtocolOverride } from "../../core/terminal-background.js";
 import { hostImageProtocol } from "../../core/terminal-host.js";
 import { getCapabilities } from "../../engine/tui.js";

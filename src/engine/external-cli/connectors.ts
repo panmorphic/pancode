@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** PanCode's supported managed CLI connectors. Each peer owns its wire parser and permissions. */
 
 import { startClaudeCodeWorkerRun } from "../claude/subprocess-runtime.js";

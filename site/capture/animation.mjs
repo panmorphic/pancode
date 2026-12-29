@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Turns a hand-driven asciicast v2 take into the site's recording, its stills and
 // a README GIF. Scenarios with `"animation": true` in scenarios.json describe
 // them: run.mjs does not drive these, because they need the maintainer's own

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Read-only Collectives views (spec 8, 13 V3) rendered beside the session's live Agents graph
  * (`WorkerGraph.tsx`) and on the standalone `/fleet` inspection page (`pages/fleet.tsx`).

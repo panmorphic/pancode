@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What dispatch adds to the agent ledger's board: the run records' side of it. Assignments come from runs, never
  * from posts, and render above the posts the kernel board shows (`renderLedgerBoard`).

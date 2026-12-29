@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The job host's MCP Events subscriptions (`io.modelcontextprotocol/events`,
  * specification 2026-07-28). An active mcp_event job this host owns holds one

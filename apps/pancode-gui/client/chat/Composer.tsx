@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The composer. Every decision it makes lives in `composer-model.ts`; this file is
  * the wiring and the markup. Its stateless pieces of markup live beside it in

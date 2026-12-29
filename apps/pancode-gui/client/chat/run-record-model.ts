@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { RunResultFacts } from "../../contracts/run-result-facts.js";
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { formatDuration } from "../api/clock.js";

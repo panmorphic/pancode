@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Bounds of the view vocabulary and of each surface that draws one. The
  * validator and every renderer read the same numbers, so a view accepted at

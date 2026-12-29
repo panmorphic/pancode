@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Each app isolate denies ambient fetch. Only pinned tool downloads retain the capability. */
 export function restrictNetwork() {
 	const download = globalThis.fetch;

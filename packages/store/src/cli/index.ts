@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The store's command line: argument parsing, the verbs, their text and `--json` output and exit codes. A host
  * runs it with a context naming what only the host knows: the roots, the cache directory, the project and the

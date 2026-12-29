@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useMemo, useState } from "react";
 import { Icon } from "../design/icons.js";
 import { changeLine, extensionBadge, type FileChange, summarizeChanges, touchedFiles } from "./changes-model.js";

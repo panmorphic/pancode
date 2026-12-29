@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* One row per sealed fact: label, state, then what it means and who said so. Rows divide by hairline,
    not by card, because they are one instrument reading, not six widgets. */
 .run-record-checks {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, lstat, open, realpath, rename, stat, unlink } from "node:fs/promises";

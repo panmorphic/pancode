@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /*
  * Writes scripts/release/node-runtime.json: the one Node.js release every bundle carries, with the URL and
  * SHA-256 of its archive for each target. Run by hand when the bundled Node moves:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Sealed-result reader for worker transcript blocks. The projection lives in
  * the dispatch domain (`src/domains/dispatch/run-result-facts.ts`) so ACP terminal

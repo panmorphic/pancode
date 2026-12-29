@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What stands between a model request and the provider, as the code doing the waiting observed it. A reconciler reports
  * each step on the request's own reporter, so a probe or a background memory step can never paint another request's

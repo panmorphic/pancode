@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The types an extension runtime is written against. Type-only: PanCode injects the API at run time. */
 export type * from "../pack/manifest-v2.js";
 export type * from "./public-api-v2.js";

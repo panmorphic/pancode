@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { RunIntegrity } from "../../src/domains/evidence/trust-status.js";
 import { adaptRunTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { fixtureEnvelope } from "./receipt.js";

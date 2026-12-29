@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Projections behind `context(scope="budget")`'s economics view (S16). Pure: the host reads the held quota readings
  * and the spend admission counts, and these shape what the caller may see. Nothing here reads a file or the network.

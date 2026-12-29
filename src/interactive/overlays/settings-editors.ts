@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { clockLocal } from "../../core/format-time.js";
 /** The editors a setting row opens: text, connection, model, enum-list and scoped-model submenus, draft keeping, and connection actions. */

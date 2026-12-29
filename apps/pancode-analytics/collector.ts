@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { closeSync, constants, fchmodSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isMeasurementDay, isProductMeasurement, type ProductMeasurement } from "../../src/core/product-analytics.ts";

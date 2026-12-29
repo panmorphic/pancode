@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useId, useState } from "react";
 import { originFromLaunchInput, ticketFromLaunchInput } from "../api/auth-state.js";
 import { adoptLaunchSecret, refusalReason } from "../api/token.js";

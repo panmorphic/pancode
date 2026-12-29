@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Shared command types; this leaf never loads the interactive runtime. */
 import type { OperatorReloadSummary } from "../domains/extensions/operator-extensions.js";
 

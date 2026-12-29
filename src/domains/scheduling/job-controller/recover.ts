@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ownerState } from "../../../core/process-identity.js";
 import { registeredLiveOwner } from "../../../lib/heartbeat/live-owner.js";
 import {

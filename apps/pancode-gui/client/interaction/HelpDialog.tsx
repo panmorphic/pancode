@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The body of Help and shortcuts. The dialog around it is eager (`LazyDialogs.tsx`), so the keys typed
 // while this chunk loads land in the search field rather than the message box behind it.
 

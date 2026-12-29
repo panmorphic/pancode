@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The few S3 calls the s3 backend makes, signed with AWS Signature Version 4 over `fetch`: object GET, HEAD,
  * PUT (conditional on `If-None-Match: *` or `If-Match`), DELETE and ListObjectsV2. Every failure is a

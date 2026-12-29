@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type BoxIslandOptions, boxIsland, type PancodeTheme, widthClass } from "./theme/index.js";
 
 /** Short docks and narrow pages keep their compact, uninterrupted reading order. */

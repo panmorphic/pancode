@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { buildCustomizationGraph, CustomizationEntry } from "./config-inspect.js";
 import { readCommand } from "./lib/flags.js";
 import { helpRequested, leafSpec } from "./lib/help.js";

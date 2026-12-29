@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The board as text: what a worker's prompt and `ledger read` show, and what main gets back from a peers batch. It
  * renders the entries a reader can already see and nothing else, so every caller passes its own view.

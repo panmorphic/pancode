@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ceilChars } from "../session/context-accounting.js";
 import type { TaskMemoryEntry, TaskMemorySnapshot } from "./task-bank.js";
 import { collapseWhitespace, statesWholeWords } from "./util.js";

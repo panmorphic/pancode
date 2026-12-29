@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Ecosystem-agnostic discovery and tiering of operational repository files
  * (manifests, CI/CD workflows, release automation, root docs, and tooling

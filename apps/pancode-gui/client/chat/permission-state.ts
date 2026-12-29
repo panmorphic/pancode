@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Permission } from "../../contracts/permissions.js";
 
 // Kept apart from approval-model.ts so the app shell can ask "is anything waiting" without loading the

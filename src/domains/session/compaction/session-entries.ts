@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { basename, dirname } from "node:path";
 import { UnreadableSessionError } from "../../../engine/session.js";
 import { isSessionEntry, SESSION_ENTRY_KINDS, type SessionEntry } from "../entries.js";

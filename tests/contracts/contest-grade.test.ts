@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { gainImproves, gainMoves, pairedGain } from "../../src/tools/verify/paired-grade.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Process-wide registration switch for the RETRIEVE tool plane (web_fetch).
  * This removes retrieval tools from main and worker registries. It does not

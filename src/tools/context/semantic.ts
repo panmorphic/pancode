@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { SemanticFilters, SemanticSearchResult, SemanticSourceKind } from "../../domains/semantic/index.js";

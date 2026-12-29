@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { AppProblem } from "../services/problem.js";
 
 /** A busy agent can take a while to confirm a stop; past this the stop is reported as unconfirmed, not failed. */

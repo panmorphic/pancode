@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Check generated pages, metadata, assets, and the internal link graph."""
 import base64
 import hashlib
@@ -33,7 +33,7 @@ for private in ('content/docs', 'content/doc-summaries', 'content/tutorials', 'c
 for private in ('assets/brand/provenance.json', 'assets/banner.webp'):
     if (root / private).exists():
         errors.append(f'Private or legacy brand asset entered the public output: {private}')
-public_copyright = '© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a>'
+public_copyright = '© 2026 <a href="https://panmorphic.io/">Panmorphic</a>'
 
 
 def png_size(path):

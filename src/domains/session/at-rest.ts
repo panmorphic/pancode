@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Session verbs for a process that holds no session open: `pancode session rename|rm` (SPEC L3, 6.7). A fresh
  * CLI process cannot see another process's open session through the session domain, so every mutation checks the

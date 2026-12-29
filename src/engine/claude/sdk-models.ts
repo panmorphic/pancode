@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Query, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { withClaudeCredential } from "../../core/claude-environment.js";
 import { resolveClaudeLaunchCredential } from "../../domains/providers/auth/index.js";

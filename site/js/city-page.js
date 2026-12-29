@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createCity, jobsAt, light, screensFor, WALL_OF } from "./city.js";
 import { AT, blend, cameraAt, LAST, stopCam, TALL, WIDE } from "./city-path.js";
 

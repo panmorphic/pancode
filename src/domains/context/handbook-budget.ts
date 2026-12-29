@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { BootstrapStructuredOutput } from "./bootstrap-types.js";
 import { HANDBOOK_TARGETS, type PancodeMdSection, serializePancodeMd } from "./pancode-md.js";
 

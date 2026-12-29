@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Build step: run the package's own YAML loaders once and write what they parsed to
  * dist/assets/preparsed-yaml.json (Astra r8-3), so a CLI start or a worker start skips the YAML parser for

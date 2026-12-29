@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Encrypted remote spool lifecycle, `pancode worker --attach` (attach / status /
  * receipt), and v1-fenced `pancode worker --reap` for Single-Host SSH Recovery v1 (#41).

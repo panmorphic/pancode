@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { pruneWorkerObservations } from "../domains/context/worker/observation-retention.js";
 import { pruneWorkerContextSeeds } from "../domains/context/worker/store.js";
 import { readContextSeedEnds, readRunEnds } from "../domains/dispatch/state.js";

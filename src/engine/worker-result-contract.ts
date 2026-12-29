@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { assistantMessageNeverSent } from "../core/assistant-model.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { systemReminderBlock } from "../core/reminder-framing.js";

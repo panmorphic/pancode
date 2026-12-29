@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Every hub `SKILL.md` meets the Agent Skills specification and every hub
  * `plugin.json` the Agent Plugins 1.0.0 manifest schema, so a hub pack loads

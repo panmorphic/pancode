@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createHash } from "node:crypto";
 import { crc32 as crc32Of } from "node:zlib";
 import type { RecordRead, SegmentHeader, TelemetryRecord } from "./envelope.js";

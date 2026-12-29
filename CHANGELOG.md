@@ -31,6 +31,7 @@
 - `fleet.concurrency: auto` counts the places on your SSH hosts on top of those on this machine.
 - If you go back to 0.9.18, your extensions from before work there as they did. One that got a newer version in the upgrade needs `pancode hub update extension:<name> --force` there. Enable extensions you disabled in this version before you go back, because 0.9.18 loads no plugin while one is listed as disabled. It also cannot read some of the newer run results.
 - We did not try this version on a Mac before the release. If something breaks there, `/report` reaches us.
+- Panmorphic LLC is now the licensor. The terms are unchanged.
 
 ### Safety
 

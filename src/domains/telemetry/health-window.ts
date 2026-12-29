@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createHistogram } from "node:perf_hooks";
 import { takeLongestBlockingSpan } from "../../core/blocking-span.js";
 import type { EventPayload } from "../../core/telemetry/events.js";

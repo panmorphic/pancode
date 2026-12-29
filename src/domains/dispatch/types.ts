@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { RunRefusedPackageCheck } from "../../core/host-verification.js";
 import type { GrantExecution } from "../../core/telemetry/session-vocabulary.js";
 import type { ToolRoundRecord } from "../../engine/types.js";

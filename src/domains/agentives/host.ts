@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A collective's life on the host writer (`writer-registry.ts`): dispatch opens a collective, admits each attempt as a
  * seat, records how the attempt ended and the broker outcomes for it, and closes the collective. Every fact here is

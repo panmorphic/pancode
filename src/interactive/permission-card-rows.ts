@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The approval island's rows: the identity and target rows the reading views keep, the island face (verdict, exact
  * call, reason, facts, buttons), and the back of the island the terms key turns to.

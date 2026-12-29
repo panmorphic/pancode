@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The host's hold on the ledgers this process writes: one `AgentLedger` per ledger id and root per process, opened
  * once, followed by the live view services, and released once it holds no open collective. A surface in another

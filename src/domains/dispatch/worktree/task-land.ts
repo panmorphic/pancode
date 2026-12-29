@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `fleet land`: put a finished run's task branch onto the branch it was
  * dispatched from, after the run itself kept it (a withheld merge, apply mode

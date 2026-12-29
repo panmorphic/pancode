@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { GLYPH } from "../../core/glyphs.js";
 import { onPresentationTierChange, tierPolicy } from "../../core/presentation-tier.js";
 import type { ExtensionCommandRow } from "../../domains/extensions/operator-commands.js";

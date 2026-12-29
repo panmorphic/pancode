@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ReportSessionFacts } from "./environment.js";
 import type { IdentitySettings } from "./scrub.js";
 import type { ReportTextDeps, ReportTextHost } from "./text-flow.js";

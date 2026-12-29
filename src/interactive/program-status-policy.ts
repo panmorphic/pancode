@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pure environment policy for terminal program status (OSC 7501 and PanCode window tab marks).
  * Kept separate from `program-status.ts` so Stage 0 configures `PI_PROGRAM_STATUS` before

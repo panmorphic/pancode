@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ReloadReport, ReloadTarget } from "../session-control/reload-report.js";
 import { parseSlashCommand } from "../session-control/slash-commands.js";
 import { noteSteerV2 } from "./run-failure.js";

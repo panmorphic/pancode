@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DomainContract } from "../../core/domain-loader.js";
 import type { AcceptProposalResult } from "./bootstrap-proposals.js";
 import type { RunBootstrapInput, RunBootstrapResult } from "./bootstrap-types.js";

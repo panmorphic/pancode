@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Host values the extension API carries across the runtime boundary, in the
  * shape PanCode sends them. PanCode holds its own definitions and checks at

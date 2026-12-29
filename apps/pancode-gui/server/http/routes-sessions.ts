@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Context, Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
 import { STEER_TEXT_MAX_BYTES } from "../../contracts/steering.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Build and cache the shared model picker rows for every surface (terminal picker, ACP, web app) in one fixed order
  * (#61). Interactive-only presentation (theme tokens, health colours, residency prose) stays in `src/interactive/`.

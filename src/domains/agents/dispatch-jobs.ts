@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The job-to-recipe table: the one source for which recipe does which kind of
  * work. The dispatch list text and the dispatch tool description lead with it,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { AcpSessionBoard } from "./types-views.js";
 
 export { ACP_BOARD_META_KEY, ACP_BOARD_METHOD } from "./types.js";

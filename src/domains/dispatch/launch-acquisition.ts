@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { CapacityAdmissionController } from "./admission.js";
 import { createLeaseSlotGuard } from "./admission.js";
 import type { CapacityLease } from "./capacity-lease.js";

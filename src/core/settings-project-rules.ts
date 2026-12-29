@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a project's settings files may do, read from the `project`, `strictness`, `limitless`, `userKeys` and
  * `entryRules` facts of the schema. A repository may ask for more care than the user's own settings and never for less, and it cannot

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Audiences (spec 3, D7). The host assigns an entry's audience from its subject, the collective's policy and the round,
  * never from who wrote it. Every read path (snapshot, deltas, delivery, the spawn prompt, tool output) goes through

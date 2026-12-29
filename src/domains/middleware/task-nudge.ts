@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isDeepStrictEqual } from "node:util";
 import { ToolNames } from "../../core/tool-names.js";
 import { type TaskBoardSnapshot, type TaskBoardTask, taskBoardCounts, taskRunsSummary } from "../session/task-board.js";

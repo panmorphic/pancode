@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Watches detached batches, fleet roots, background shells, and worker permission asks; feeds the shared wake queue. */
 import { countNoun } from "../core/views/count-words.js";
 import { shortBatchId } from "../core/views/notice-words.js";

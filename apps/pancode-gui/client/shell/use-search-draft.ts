@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useState } from "react";
 import type { SearchDraft } from "./search-draft-model.js";
 import { observed, startDraft, typed } from "./search-draft-model.js";

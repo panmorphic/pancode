@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The launch record of a host launcher (P8): one `details.sandbox` record and one `sandbox.launched` journal entry per
  * launch, the planner's facts when a sandbox planner decided it, else the label's own. An unconfined or host launch

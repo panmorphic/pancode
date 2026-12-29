@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Rows for `hub/index.yaml`: the shared row builder for first-party hub entries and
  * community hub entries, and the community row files under `hub/community/`.

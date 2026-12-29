@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The desktop board: which document to draw, how its rows read, when a view reruns, and which figures belong to
  * which turn. Pure: the panel and the conversation render what this returns and decide nothing.

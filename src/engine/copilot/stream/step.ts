@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One model step on a Copilot conversation: the SDK session events of one PanCode call, translated into Pi's
  * assistant message stream, with the step's billing and the tool calls it ends on.

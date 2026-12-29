@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode schema <name>` (SPEC 6.3, 6.6, 6.15): print the JSON Schema of one machine-readable document. The
  * schemas ship in the package as `schemas/<name>.json`, so the printed text is the file a consumer can pin.

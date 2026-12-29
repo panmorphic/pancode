@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The ACP server's session configuration: modes, trust, config options, models, safe settings, and connections. */
 
 import { Value } from "typebox/value";

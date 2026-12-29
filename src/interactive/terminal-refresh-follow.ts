@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PANTERM_REFRESH_MODE, reportRefreshRate, terminalHost } from "../core/terminal-host.js";
 import type { ApplicationInputTui } from "../engine/tui.js";
 

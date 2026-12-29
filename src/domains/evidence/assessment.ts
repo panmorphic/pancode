@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A finished run's assessment (#434): its trust status, findings, gate verdicts and provenance, judged once by the
  * run's journal owner after run.settled and journaled as `evidence.assessed` before the seal, so the sealed run scope

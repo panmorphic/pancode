@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Stage 0 modules import this file, so it imports nothing.
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

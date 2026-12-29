@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { CheckpointDefect, CompactionFailureCause } from "../../../core/telemetry/context-schemas.js";
 
 /** Why a compaction failed and, for a refused checkpoint, what the validator refused (FX-6). */

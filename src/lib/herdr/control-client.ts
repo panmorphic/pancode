@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Herdr 0.9.5 (protocol 22) multiplexer adapter implementing the polling
  * `PantermClient` contract over Herdr's local JSON-RPC socket.

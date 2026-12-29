@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The tree-sitter wasm files the codewiki indexer loads, and the package each
  * one is copied from at build time. scripts/build/tsup.config.ts vendors exactly the

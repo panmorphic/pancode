@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionApiV2, ExtensionContextV2, ExtensionOutputV2 } from "pancode/sdk/extension";

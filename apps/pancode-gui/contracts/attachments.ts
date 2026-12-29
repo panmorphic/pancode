@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { TURN_FILE_MAX_BYTES, TURN_IMAGES_MAX_BASE64 } from "./runtime.js";
 
 export {

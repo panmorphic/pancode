@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Declared local MCP servers. Two optional YAML files name them: the user's
  * `<config>/mcp.yaml`, trusted by authorship, and the project's

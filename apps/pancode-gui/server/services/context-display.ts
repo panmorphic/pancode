@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { CONTEXT_SEGMENTS, type ContextLedger, type WireContextLedger } from "../../contracts/context-ledger.js";
 import { renderCompactCount, renderCount, renderFact } from "../pancode/http-shims.js";
 

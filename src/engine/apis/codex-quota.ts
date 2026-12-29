@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { codexAccountScope } from "../../core/codex-account.js";
 import { asRecord } from "../../core/type-guards.js";
 import type { CodexQuotaObservation } from "../types.js";

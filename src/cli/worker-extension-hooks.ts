@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DomainModule, LoadResult } from "../core/domain-loader.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchBundleOptions } from "../domains/dispatch/extension.js";

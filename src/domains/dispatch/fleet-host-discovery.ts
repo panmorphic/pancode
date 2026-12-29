@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { FleetHostSettings } from "../../core/defaults.js";
 import { sshHostAliases } from "../../core/ssh-hosts.js";
 import type { TailscalePeerSnapshotResult } from "../../core/tailscale.js";

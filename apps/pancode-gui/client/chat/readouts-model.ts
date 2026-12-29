@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The top bar's readout strip, from the engine's last readouts frame. Every text is the engine's own display, shown
 // verbatim: the strip maps tones and decides what to show, and never adds, rounds or rewords a figure.
 

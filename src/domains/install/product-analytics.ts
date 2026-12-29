@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { startedUnderPancodeAgent } from "../../core/agent-environment.js";

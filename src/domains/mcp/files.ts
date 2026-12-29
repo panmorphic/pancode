@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The experimental MCP files extension (`io.modelcontextprotocol/files`,
  * specification draft of 2026-11-09): every wire name it defines lives here,

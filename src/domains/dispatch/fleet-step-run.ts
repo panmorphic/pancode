@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { freeClaim, type PricingSum, sumFacts, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";

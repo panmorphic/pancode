@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { batchOutgrowsRoom } from "../../domains/context/fold/pressure.js";

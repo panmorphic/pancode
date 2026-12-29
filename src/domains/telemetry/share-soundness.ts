@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { JournalEventName } from "../../core/telemetry/events.js";
 import { journalDefinition } from "../../core/telemetry/events.js";
 import { PromptStructureObjectSchema } from "./objects.js";

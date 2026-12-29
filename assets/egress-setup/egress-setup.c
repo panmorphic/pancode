@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
- * SPDX-FileCopyrightText: 2026 Anthony Kougkas
+ * SPDX-FileCopyrightText: 2026 Panmorphic
  *
  * PanCode's egress setup helper. It runs inside a proxied bwrap launch's own
  * network namespace on the IPC descriptor the host opened (NODE_CHANNEL_FD):

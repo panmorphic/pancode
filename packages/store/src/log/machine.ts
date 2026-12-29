@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The state machine over a log medium: resolve the tip, finish a decision its claimant left pending, and commit
  * one transition. Correctness rests on the slots alone: each proposal is built against the decided root of the

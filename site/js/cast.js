@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Recorded captures: the page shows the poster still, a download, and the
 // transcript. Play loads the terminal player and its styles on first press only;
 // nothing plays on its own, and with reduced motion the player opens paused.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Generate PanTerm brand icon files deterministically from site/assets/brand/pancode-mark.png.
 
 Uses the canonical PanCode mark on a transparent ground (matching the favicon

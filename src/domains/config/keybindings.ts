@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * PanCode app keybinding schema. Merges pi-tui's editor/select defaults (in
  * TUI_KEYBINDINGS) with the PanCode-specific action ids so `KeybindingsManager`

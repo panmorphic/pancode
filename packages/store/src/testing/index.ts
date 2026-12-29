@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The contract every store backend must pass, through the `StoreBackend` interface alone: no assertion about
  * a backend's facts and no look at how it lays the store out. A backend's own layout tests live beside it.

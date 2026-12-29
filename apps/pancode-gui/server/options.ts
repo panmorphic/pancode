@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { parseArgs } from "node:util";
 import { MAX_TIMER_DELAY_MS, parseDuration } from "./pancode/http-shims.js";
 

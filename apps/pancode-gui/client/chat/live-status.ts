@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The live status chip. The whole liveness signal today is the string " · PanCode is working…"
 // appended to a status line, which tells the operator nothing during a silent five-minute run. Nine
 // states are derivable from facts already on the wire, and the running tool's own PanCode-reported

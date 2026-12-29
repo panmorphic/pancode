@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The two durable-write helpers the local backend needs, mirroring
  * `fsyncDirectoryAsync` and the plain path of `safeResourceWriteAsync` in the

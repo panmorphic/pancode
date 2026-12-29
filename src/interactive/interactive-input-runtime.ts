@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { getTerminationCoordinator } from "../core/termination.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { PANCODE_APP_KEYBINDING_IDS } from "../domains/config/keybindings.js";

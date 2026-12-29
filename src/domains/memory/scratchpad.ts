@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Panos-owned per-repository working scratchpad, separate from the operator's
  * durable memory store (`records.json`). Lives under the XDG state root at

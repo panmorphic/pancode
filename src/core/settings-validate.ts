@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * There is exactly one schema (`settings-schema.ts`): the file on disk and the in-memory shape use the same
  * version-2 key names. Validation walks it strictly: unknown keys and type violations are errors carrying the exact

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { assertSafeId } from "../../core/safe-id.js";
 import { readSessionMeta } from "../../engine/session.js";
 import { readCallJournalSync } from "../telemetry/call-journal.js";

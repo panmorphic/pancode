@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Credential masking for command output: what bash, run_script, the operator shell and a pane read print. A value is hidden
  * when it is a credential the environment holds ({@link redactKnownSecrets}) or when its shape alone says it is one

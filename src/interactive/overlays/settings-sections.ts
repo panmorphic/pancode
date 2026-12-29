@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForPath } from "../../core/settings-areas.js";
 /** buildSettingsSections: suggested and shortcut rows, row placement, and the in-place refresh of built items. */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `run --output-schema` (SPEC 6.8): the host's structured finish. The schema is checked at preflight, the final
  * answer is parsed and validated by the host with no prose mining, and the main agent gets one repair turn that may

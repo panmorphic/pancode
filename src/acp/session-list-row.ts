@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One saved session as ACP `session/list` describes it. The desktop app reads the same ledger without an engine and
  * projects each row through here too, so both answers bound, redact and pick the current route alike.

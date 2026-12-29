@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type Static, Type } from "typebox";
 
 /** The desktop report dialog (R-24): the host plans and sends; the client shows `plan.rendered` and nothing it composed. */

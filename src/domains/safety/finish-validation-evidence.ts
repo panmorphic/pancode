@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { resolve } from "node:path";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { scanShellLike } from "../../core/shell-scan.js";

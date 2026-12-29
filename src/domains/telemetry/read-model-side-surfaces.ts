@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { SIDE_SURFACES, type SurfaceId } from "../../core/side-surfaces.js";
 import { telemetryOwner } from "../../core/telemetry/context.js";
 import type { AgentRole } from "../../core/telemetry/enums.js";

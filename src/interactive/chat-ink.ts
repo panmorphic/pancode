@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** Transcript ink and the prose gutter that every chat row renderer shares. */
 import { copyMark, truncateToWidth } from "../engine/tui.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ProviderCheckpointHandle } from "../engine/types.js";
 
 export function isProviderCheckpointHandle(value: unknown): value is ProviderCheckpointHandle {

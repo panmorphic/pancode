@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Engine notices normally belong to the Session column. The few that report a turn's own flow stand in that
  * turn's transcript instead, the way the terminal shows them: today a yolo continuation (`turn.continued`).

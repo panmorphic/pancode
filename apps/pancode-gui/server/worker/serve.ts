@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { parentPort } from "node:worker_threads";
 import { followNamedLinks, leaveLinksUnread } from "../pancode/http-shims.js";
 import { AppProblem, problemOf } from "../services/problem.js";

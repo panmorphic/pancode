@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Skills over MCP (`io.modelcontextprotocol/skills`, Beta): the entry a server
  * lists for each skill, the checks that decide whether PanCode loads it, and

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The live operator inbox: one watcher per interactive process over
  * `.pancode/user-tasks.json`, so a task another terminal adds or hands reaches

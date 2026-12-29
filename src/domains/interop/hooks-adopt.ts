@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Another agent's lifecycle hooks (Claude Code `settings.json` and
  * `hooks/hooks.json`, Codex `hooks/hooks.json`; both use the same

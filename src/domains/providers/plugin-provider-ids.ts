@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Provider ids a runtime plugin brought in. The environment-key fallback that
  * maps a well-known provider id to its variable (`xai` to `XAI_API_KEY`) is

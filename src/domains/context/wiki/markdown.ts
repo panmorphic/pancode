@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { decodeHTMLStrict } from "entities";
 import type { Token, Tokens, TokensList } from "marked";
 import { Lexer, Marked } from "marked";

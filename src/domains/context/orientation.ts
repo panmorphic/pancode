@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Bounded deterministic orientation, stored with lifecycle evidence rather than in another cache. */
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";

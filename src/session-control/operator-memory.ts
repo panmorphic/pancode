@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Hot keywords for memory. The operator's own submitted words ("remember that
  * ...", "don't forget ...", "from now on ...", a leading `# `, `/remember`)

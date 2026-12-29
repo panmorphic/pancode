@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Fact, FactSum } from "./fact.js";
 
 /** The known contribution; unknown and absent facts contribute nothing, without asserting a measured zero (#434). */

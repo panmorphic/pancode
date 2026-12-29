@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The operator memory capture chip's decisions, with no React, CSS or API client.
 
 import type { MemoryCapture } from "../../contracts/session-telemetry.js";

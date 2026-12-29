@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The composer's MCP rows: a trusted server's prompts as `/<id>:<prompt>`
  * beside the templates, its resources after `@<id>:`, and prompt argument

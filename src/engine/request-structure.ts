@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Api, Context, Message, Model, SystemMessage } from "@earendil-works/pi-ai";
 import { getSystemMessageText, normalizeContext, resolveTranscript } from "@earendil-works/pi-ai";
 import type { CacheRequestStructure } from "../core/cache-telemetry.js";

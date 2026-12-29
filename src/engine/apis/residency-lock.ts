@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Cross-process serialization for residency mutations. Workers run as
  * separate processes (dist/worker/entry.js), so the reconciler's in-process

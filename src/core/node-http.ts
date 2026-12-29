@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `node:http` for the modules a start loads. An `import` of it reads every export to build the module's namespace, and
  * three of them (`WebSocket`, `CloseEvent`, `MessageEvent`) load the whole of Node's undici: 12 ms before the first

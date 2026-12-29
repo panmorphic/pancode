@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The hook protocols of other coding agents, spoken by a command hook that
  * declares `dialect`. One table per dialect names the agent's tools as PanCode's,

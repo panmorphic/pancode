@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The Copilot runtime ends a model call that returned nothing with "No response was returned. Send your message
  * again to retry.", which the copilot-sdk adapter relays as `GitHub Copilot query: ...`. Another attempt is the remedy

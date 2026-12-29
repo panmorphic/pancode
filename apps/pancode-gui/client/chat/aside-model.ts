@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What a side question or a set of drafts says before any of it is drawn. Both are the terminal's
 // /btw and /draft: rounds beside the conversation that answer the operator and never become a turn.
 

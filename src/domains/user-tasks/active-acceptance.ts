@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
 import { isSessionEntry } from "../session/entries.js";
 import type { TaskBoardSnapshot } from "../session/task-board.js";

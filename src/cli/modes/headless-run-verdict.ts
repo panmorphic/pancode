@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { EXPLORATION_STALLED_EXIT_CODE } from "../../core/exit-codes.js";
 import { headlessRouteFailureText } from "../../core/model-router-routing.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { requestedThinking } from "../core/telemetry/call-effort.js";
 import type { CallMessageObserver } from "../core/telemetry/producer.js";
 /**

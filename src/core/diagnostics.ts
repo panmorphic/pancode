@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** `info` tells the operator something that is no fault. */
 export type DiagnosticLevel = "info" | "warning" | "error";
 type DiagnosticSink = (text: string, level: DiagnosticLevel) => void;

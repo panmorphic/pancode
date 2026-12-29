@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What an engine kind is. Resolution, status and the runner read this table and
  * never a kind's or a vendor's name, so a new kind is one row here and one module

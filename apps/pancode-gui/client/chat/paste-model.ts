@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { TURN_FILE_MAX_BYTES } from "../../contracts/runtime.js";
 import { type Attachment, decodeTextFile, type FileAttachment } from "./attachments-model.js";
 import { PROMPT_TEXT_MAX_CHARACTERS } from "./composer-model.js";

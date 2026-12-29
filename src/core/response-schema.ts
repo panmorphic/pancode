@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export const RESPONSE_SCHEMA_MAX_SERIALIZED_BYTES = 64 * 1024;
 
 /**

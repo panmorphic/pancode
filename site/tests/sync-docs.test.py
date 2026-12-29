@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Regression checks for tree snapshots and immutable release sources."""
 import importlib.util
 import json

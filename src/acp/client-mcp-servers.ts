@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Parsing and validation of client-declared MCP servers on `session/new`, `session/load`, `session/resume`, and `session/fork`. */
 
 import { isAbsolute } from "node:path";

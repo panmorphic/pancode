@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export { embeddingGemma2Q8Profile, embeddingProfileIdentity } from "./profile.js";
 export { qualifyEmbeddingProfile } from "./qualification.js";
 export { createEmbeddingService } from "./service.js";

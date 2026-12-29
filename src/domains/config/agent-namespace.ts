@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { RESERVED_ROUTE_NAMES } from "../../core/routes.js";
 
 /** Native recipes and ACP delegation agents share the operator-facing id namespace and may not take reserved route names. */

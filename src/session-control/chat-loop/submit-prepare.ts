@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { randomUUID } from "node:crypto";
 import type { AskUserToolPolicy } from "../../core/ask-user.js";
 import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../core/pancode-repo.js";

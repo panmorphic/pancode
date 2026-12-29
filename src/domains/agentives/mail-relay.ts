@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The lead end of the cross-host mail relay v2 (`src/lib/mailbox/relay.ts`): one outbound
  * `ssh -T <host> <pancodeEntry> --mail` pipe per lead session and user-registered fleet host.

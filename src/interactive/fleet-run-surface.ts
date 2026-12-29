@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The terminal's view of every fleet run the session starts: the operator's `/fleet run` and the main agent's
  * `dispatch(playbook=...)` alike reach the board, the footer notices and the settled plan card.

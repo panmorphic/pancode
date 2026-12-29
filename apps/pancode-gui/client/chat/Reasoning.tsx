@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Reported reasoning, behind a disclosure. Thinking is provenance, not prose: collapsed it is one quiet
  * line with its first sentence, and the words "reported by PanCode" travel with it for assistive

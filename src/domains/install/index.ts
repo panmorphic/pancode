@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export { CLAUDE_AGENT_SDK_VERSION } from "./claude-sdk-install.js";
 export { type RuntimeComponentId, runtimeComponentForRuntime } from "./components.js";
 export { COPILOT_SDK_VERSION } from "./copilot-sdk-install.js";

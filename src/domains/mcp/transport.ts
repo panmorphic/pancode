@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The seam between the MCP protocol client and the channel that carries its
  * JSON-RPC messages. The protocol client owns ids, timeouts, the version

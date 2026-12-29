@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A settled run's own report and the gate verdict it carries, read from the fields a live receipt and a run's settled
  * record share, so `run --agent`'s exit and cause and `fleet view` word one run from one reading. A leaf: the headless

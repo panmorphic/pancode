@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Retry and failover route planning: walking an agent's resolved `targets` chain on failure or cooldown, excluding
  * failed route parts (`connection`, `model`), and planning unmet-obligation and context-overflow retries over that

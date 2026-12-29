@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The feed vocabulary of host verification: dispatch publishes it while a run
  * waits for and holds the verification slot, and progress folds and the fleet

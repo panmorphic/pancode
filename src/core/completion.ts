@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one typed completion declaration every role hands back (fleet design 4.3). The main agent declares it through
  * the `finish` tool's arguments; a builder worker declares it as the `completion` field of its mutation or artifact

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetStepOfRun, inspectFleetRootSeal } from "../domains/dispatch/index.js";
 import { readTaskOutcome } from "../domains/dispatch/task-outcome.js";

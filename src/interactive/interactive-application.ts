@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { installDiagnosticSink } from "../core/diagnostics.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { mainRoute } from "../core/route-layers.js";

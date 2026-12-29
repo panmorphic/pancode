@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { renderFactField } from "../core/telemetry/render.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
 import {

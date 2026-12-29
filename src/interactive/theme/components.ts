@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { EditorTheme, MarkdownTheme, SelectListTheme, TuiAltScreenOptions } from "../../engine/tui.js";
 import { stripTerminalSequences } from "../../engine/tui.js";
 import { GLYPH } from "./glyphs.js";

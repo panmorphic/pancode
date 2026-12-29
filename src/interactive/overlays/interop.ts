@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createTwoFilesPatch } from "diff";
 import { readSettings } from "../../core/config.js";
 import { dateLocal } from "../../core/format-time.js";

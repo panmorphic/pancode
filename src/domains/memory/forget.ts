@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The forget primitive, decisions journal, tombstones, expiry, hygiene, and
  * cross-process undo for durable memory records (design sections 4 and 6.1).

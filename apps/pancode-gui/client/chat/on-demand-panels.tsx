@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Panels that open from a slash action, a pane drill-in or a file link, never on a task's first paint. Their code
 // loads apart from the session route, and `preloadPanels` fetches it once the page is idle so a first open
 // rarely waits. Render each inside a `Suspense` placed outside anything that moves focus on mount.

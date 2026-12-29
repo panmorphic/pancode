@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The ACP host's members for the allowlisted commands that need more than a
  * reply: the worker runs `/share` picks from, the record `/oracle` briefs on,

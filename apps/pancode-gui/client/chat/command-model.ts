@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { CommandDescriptor, CommandRequest } from "../../contracts/steering.js";
 
 export type CommandFields = Readonly<Record<string, string | boolean>>;

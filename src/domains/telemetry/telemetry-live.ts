@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { basename } from "node:path";
 import { canonicalJson } from "../../core/canonical-json.js";
 import type { RunTelemetryV1, SessionTelemetryV1, TelemetryUpdateV1 } from "../../core/telemetry/dto.js";

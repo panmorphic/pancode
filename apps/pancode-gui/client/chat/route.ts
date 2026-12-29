@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The route a conversation's next turn takes: the connection and model PanCode reports for this
 // session, with the connection's reported health folded into one glyph. It is shown in the composer's
 // actions row, beside Send, because that is where the next request leaves from. A connection in any

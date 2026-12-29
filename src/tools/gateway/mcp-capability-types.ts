@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { HostLaunchLabel } from "../../core/sandbox/host-launch.js";
 import type { SandboxLaunchRecord } from "../../core/sandbox/launch-record.js";
 import type { DynamicToolName } from "../../core/tool-names.js";

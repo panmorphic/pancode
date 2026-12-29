@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ToolNames } from "../../core/tool-names.js";
 import { INSTRUCTION_SHAPED_WARNING } from "../../core/untrusted-content.js";
 import type { MiddlewareRuleDefinition } from "./runtime.js";

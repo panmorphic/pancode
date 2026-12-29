@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What lets a resumed playbook start a step that failed or was cut off (a kill, a stop, a crash) from clean files. Before
  * writing steps start, every file Git takes in the task worktree is committed beside its branch, under a ref whose

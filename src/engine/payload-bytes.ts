@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { CacheMark } from "../core/telemetry/cache-marks.js";
 import { cacheMarksOf, stampCacheMarks } from "../core/telemetry/cache-marks.js";

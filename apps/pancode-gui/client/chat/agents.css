@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The task pane's Agents drill: a stat line, the run tree under the main conversation, engine
    notices, and the playbook form. It speaks the Session column's language (client/chat/pane.css):
    the rail's muted labels, groups set apart by space, no boxed cards. Mono is kept for what is exact:

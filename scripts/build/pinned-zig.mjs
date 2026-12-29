@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The zig release that builds PanCode's committed native binaries
 // (assets/windows-launcher/ and assets/egress-setup/), pinned by SHA-256 per
 // build host. One pin for both, so the two builds never drift apart.

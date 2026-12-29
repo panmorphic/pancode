@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Session, provider, memory and middleware vocabularies the telemetry schemas share with the code that produces them.
  * Free of schema imports, so domains, the engine and the worker value-import them without loading typebox.

@@ -1,11 +1,11 @@
 PanCode
-Copyright 2026 Anthony Kougkas
+Copyright 2026 Panmorphic LLC
 
 PanCode is licensed under the Panmorphic License 1.0 in the LICENSE file, which
 is the Apache License, Version 2.0 with Additional Conditions, including the
 Commons Clause License Condition v1.0 (Software: PanCode; License: Apache
-License, Version 2.0, with these Additional Conditions; Licensor: Anthony
-Kougkas).
+License, Version 2.0, with these Additional Conditions;
+Licensor: Panmorphic LLC).
 
 The extension API, the source under packages/sdk/ and its build output,
 including the pancode/sdk/<subpath> entry points under dist/sdk/ in the npm
@@ -89,7 +89,7 @@ flows delegate to the @earendil-works/pi-ai library; the library's
 CredentialStore and Models.getAuth are not used for stored OAuth.
 
 Subscription-backed connections are used solely at the operator's discretion
-and subject to each provider's terms of service. PanCode and PanStudio are not
+and subject to each provider's terms of service. PanCode and Panmorphic are not
 responsible for account restrictions, suspensions, or bans imposed by any
 vendor.
 

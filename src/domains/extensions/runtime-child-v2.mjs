@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Private Node IPC bootstrap for operator runtime API v2. Shipped as ordinary JS: no runtime compiler or dependency install. */
 import { pathToFileURL } from "node:url";
 import { createRuntimeRegistration } from "./runtime-registration.mjs";

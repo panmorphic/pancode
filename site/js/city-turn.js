@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The turn off the walk: from the tower's north wall down to the water, once round the outer walls, and up again to where
 // it left. What PanCode enforces is on the walls, and the workers' lights on the water before them do it.
 import { EAST, FRONT, FRONT2, NORTH, on, R, V, WEST } from "./city.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The hub's status words and closed browse taxonomy, said once for the terminal hub, CLI and GUI catalog:
  * installable kinds, component kinds, primary browse domains, editorial lineage, copy states, and byte origin.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { API_VERSION } from "./runtime.js";
 
 export { API_VERSION, APP_TITLE, APP_VERSION } from "./runtime.js";

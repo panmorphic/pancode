@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { processBirthToken, type SessionOwner, sessionOwner, sessionOwnerState } from "../../core/process-identity.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { liveRecordNames } from "../heartbeat/heartbeat.js";

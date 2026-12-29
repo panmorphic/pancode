@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { createExtensionRuntimeHookBridge, type ExtensionsContract } from "../domains/extensions/index.js";
 import type { MiddlewareRegistrar } from "../domains/middleware/index.js";

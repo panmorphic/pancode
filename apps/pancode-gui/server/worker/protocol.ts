@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Static } from "typebox";
 import type { BoardImageQuery } from "../../contracts/board-views.js";
 import type { CollectivesReadRequest } from "../../contracts/collectives.js";

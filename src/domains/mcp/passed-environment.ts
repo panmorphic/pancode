@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The variables a local MCP server may take from the environment PanCode runs
  * in, beyond the fixed tool allowlist: a plugin's `envVars`. An entry is a

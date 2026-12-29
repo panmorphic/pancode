@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The store's host-local index (N8): `<cache>/store/index/<projectKey>.db`, a node:sqlite cache of what listing and
  * lineage display read, so they need not read every record file again. It is only a cache. Before every answer

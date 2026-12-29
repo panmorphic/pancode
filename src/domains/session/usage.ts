@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Session accounting reads linked call-journal facts only, retries included (#434). The ledger is the conversation:
  * it says which calls a branch's turns made, and never what they used or cost, so a call no journal holds is not

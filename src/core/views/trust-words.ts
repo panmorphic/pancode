@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The project surfaces `pancode config trust` reviews and approves, in review order. Browser-safe. */
 export const PROJECT_TRUST_SURFACES = ["safety", "hooks", "settings", "plugins", "handbook"] as const;
 export type ProjectTrustSurface = (typeof PROJECT_TRUST_SURFACES)[number];

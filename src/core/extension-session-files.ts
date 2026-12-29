@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Where extensions keep per-session files under the state directory, and the two lifecycle steps the session domain
  * takes on them: a fork inherits the parent's pinned context blocks, and removing a session removes its pinned blocks

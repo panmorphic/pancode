@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { BlockList, isIP } from "node:net";
 import type { EgressPresetName } from "../types.js";
 import { EGRESS_PRESET_NAMES } from "../types.js";

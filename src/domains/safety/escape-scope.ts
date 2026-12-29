@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Session scopes for sandbox escapes (M-7). An `unsandboxed: true` call whose only ask is leaving the
  * main-session sandbox can be approved for the rest of the session over an explicit scope: the exact

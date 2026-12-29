@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PROVIDER_PROBE_TIMEOUT_MS, type ProvidersContract } from "./contract.js";
 
 /** Cold gateway roles need their own declared model controls before synthesis.

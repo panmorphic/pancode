@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The structured collection editor's rows. Apart from settings-control-model.ts, which the task view's budget banner
 // loads, so the structured-settings table ships only with the settings page.
 import {

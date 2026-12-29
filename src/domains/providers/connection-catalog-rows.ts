@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Each connection's own catalog rows, held in memory for the synchronous pricing and model-synthesis paths,
  * which never touch the filesystem. The connection model snapshot fills it whenever it is read or written, so a

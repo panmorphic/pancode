@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * tmux multiplexer adapter implementing the polling `PantermClient` contract
  * over `runCommandVector("tmux", ["-S", socket, ...])`.

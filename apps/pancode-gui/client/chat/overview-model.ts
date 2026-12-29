@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The numbers at the top of the Progress view: how long the task has run, how much it has used, and
 // how far its plan has come. Pure and defensive, because every field is a reported value that may be
 // absent on a replayed turn.

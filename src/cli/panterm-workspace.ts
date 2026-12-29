@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pre-boot PanTerm workspace recovery resolution for attended interactive launches.
  * Queries `workspace-target` once before project or session selection, validates paths and exact member IDs before

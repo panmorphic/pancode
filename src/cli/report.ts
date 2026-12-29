@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFileSync } from "node:fs";
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";

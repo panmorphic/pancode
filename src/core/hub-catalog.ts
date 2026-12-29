@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { HUB_COMPONENT_KINDS, type HubComponentKind, type HubEntryKind } from "./views/hub-words.js";
 export type HubRequirementRef = `${HubEntryKind}:${string}`;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Deterministic install-method detection for lifecycle verbs. `pancode upgrade`
  * must never offer the npm-global reinstall path to a source-checkout install:

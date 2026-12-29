@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { formatCount } from "../core/format-time.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { type CacheMark, cacheMarksFact } from "../core/telemetry/cache-marks.js";

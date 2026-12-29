@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { loadDomains } from "../../core/domain-loader.js";
 import { ConfigDomainModule } from "../../domains/config/module.js";
 import { ProvidersDomainModule } from "../../domains/providers/module.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Deterministic, provider-free render workloads. Timings exclude terminal emulator painting. */
 import { parseArgs } from "node:util";
 import {

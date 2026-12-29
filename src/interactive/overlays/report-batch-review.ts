@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Batch `/report` review: review, edit, mask, forget, or deselect multiple saved drafts in one frame, then send the
  * selected reports sequentially on an explicit `s` press. Enter never sends, and every host-opened guard matches the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Host-launched tools (P8, D11): every agent-reachable launcher PanCode starts
  * outside a shell call says where it ran. `safety.confine` names the

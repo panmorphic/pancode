@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * PanCode-specific events that ride the same NDJSON IPC channel as
  * the engine loop's `AgentEvent`. The worker subprocess emits these alongside

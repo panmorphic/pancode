@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** A browser fetch whose server issues credentials and stream tickets; every other call goes to `handler`. */
 export function credentialFetch(
 	handler: (url: string, init: RequestInit) => Response | Promise<Response> = () =>

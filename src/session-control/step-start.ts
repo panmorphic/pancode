@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { effectiveToolCall, gatewayChainReceipts } from "../core/tool-surface.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";

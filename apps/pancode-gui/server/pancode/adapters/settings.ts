@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import { keyboardProjection } from "../../../../../src/core/views/keyboard-actions.js";
 import type { TrustSurface } from "../../../contracts/review.js";

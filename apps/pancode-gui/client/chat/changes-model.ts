@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What a task changed on disk, as far as the transcript can honestly say. Every number here comes
 // from the edit and write calls the agent made and the diffs those calls carried. The browser never
 // reads the file system, so a file edited by another process is not listed, a call whose diff was cut

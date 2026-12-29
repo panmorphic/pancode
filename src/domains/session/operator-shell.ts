@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One operator shell line, run the way the terminal's `!cmd` and `!!cmd` run
  * it. The terminal editor and ACP's `_pancode/session/shell` both call this,

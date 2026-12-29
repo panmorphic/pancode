@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Reading a Copilot reply: the narration carried in reasoning blocks, and the Harmony tool-channel markers a
  * model can leak into its text, which a step holds back until they are known to be prose.

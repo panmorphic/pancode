@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { wrappedCommand } from "../../core/command-token.js";
 import { awkOnlyPrints, commandName, pythonOnlyComputes, sedOnlyPrints } from "../../core/command-words.js";
 import type { ShellToken } from "../../core/shell-scan.js";

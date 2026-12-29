@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readSettings } from "../../core/config.js";
 import { mainRoute, type RouteSettingsView } from "../../core/route-layers.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Durable local staging, restart cursor reconstruction, and final-metadata
  * verification for Single-Host SSH Recovery v1 (#41).

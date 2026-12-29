@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { View, ViewBox, ViewTableCell, ViewTone, ViewTreeNode } from "@pancode/sdk/extension";
 import { VIEW_LIMITS } from "@pancode/sdk/pack";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";

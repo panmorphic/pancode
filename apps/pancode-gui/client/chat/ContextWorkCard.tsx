@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { StatusMark } from "../design/status.js";
 import type { ContextWorkView } from "./context-work-model.js";

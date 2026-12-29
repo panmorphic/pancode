@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode fleet wait <fleetRootId>`: block until a fleet root seals, then print the fleet result its owner persisted
  * and exit with that result's own exit code.

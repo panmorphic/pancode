@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { MiddlewareContract, MiddlewareHost, MiddlewareRegistrar } from "../../src/domains/middleware/index.js";
 
 /** A test that composes middleware holds both halves, as the composition root does. */

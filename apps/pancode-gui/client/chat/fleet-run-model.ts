@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What a playbook preview says, before any of it is drawn: the variables a person typed, and
 // the compiled plan as waves of steps. Pure, so parsing and wording are testable without a DOM.
 

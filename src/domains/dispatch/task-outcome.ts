@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What one logical task came to, joined from the records its attempts already hold (#105): every retry of the task is
  * an attempt of it, so a failed attempt and the one that landed are one outcome.

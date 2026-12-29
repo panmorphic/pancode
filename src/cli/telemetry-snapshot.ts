@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { HealthV1, QuotaStateV1, RunRowV1 } from "../core/telemetry/dto.js";
 import { errorText } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";

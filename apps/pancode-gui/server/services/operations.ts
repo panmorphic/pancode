@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createHash, randomUUID } from "node:crypto";
 import type { Operation, OperationResult, Progress } from "../../contracts/operations.js";
 import type { EventHub } from "./event-hub.js";

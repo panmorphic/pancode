@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Restart recovery of the worktrees a hard-killed coordinator left behind:
  * its compete groups (leased workers terminated, then swept) and its task

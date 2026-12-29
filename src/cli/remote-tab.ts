@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Internal lazy CLI seam for host-owned persistent herdr sessions (`pancode remote-tab`), behind `pancode --persist`
  * and `pancode session start|reattach`.

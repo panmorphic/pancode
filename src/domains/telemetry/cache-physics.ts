@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { BackendCompletionTimings, CacheRequestStructure } from "../../core/cache-telemetry.js";
 import { backendCacheVerdict, firstChangedSection, uncachedPrefillTokens } from "../../core/cache-telemetry.js";
 import type { Fact } from "../../core/telemetry/fact.js";

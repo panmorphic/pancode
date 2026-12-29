@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { lastTurnReply } from "../../core/answer-segments.js";
 import type { AskUserToolPolicy } from "../../core/ask-user.js";
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";

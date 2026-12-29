@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { NoticeLevel } from "./command-output.js";
 
 export type CommandNotice = (level: NoticeLevel, text: string) => void;

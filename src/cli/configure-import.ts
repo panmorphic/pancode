@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `configure --import`: a site or lab publishes one setup file and a user is connected with one command. The file
  * names connections in the settings schema, restricted to where prompts go and which model answers; anything that could

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The transcript a Copilot conversation has seen: message fingerprints and the tools signature that decide
  * whether a live session still matches PanCode's history, and the seed prompt that replays the history into

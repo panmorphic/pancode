@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `run --agent <recipe> --review <run>`: review a fleet run's kept task branch. The worker judges the files of the
  * directory it runs in, so a review started from the operator's checkout judged that checkout and not the branch.

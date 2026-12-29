@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { SessionBuffer } from "../../contracts/session-projection.js";
 
 /** Per-session reads answered by the session's agent process, which a load or a resume replaces. */

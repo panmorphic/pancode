@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { PickerDetail } from "../../core/presentation-tier.js";
 import { isRoutingPath } from "../../core/session-routing.js";
 import { settingControl } from "../../core/settings-controls.js";

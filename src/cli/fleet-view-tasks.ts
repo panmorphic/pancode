@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { join } from "node:path";
 import { GLYPH, SURFACE_GLYPH } from "../core/glyphs.js";
 import { sessionSurfaceState, surfaceStateWords } from "../core/views/surface-state.js";

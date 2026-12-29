@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The window map as this session's own views read it (#65): the Agents hub asks it which agent has a
  * tab and which tabs are hidden (#63), and it marks the tabs of commands this session opened, which have no process of

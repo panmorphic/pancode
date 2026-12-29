@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -541,7 +541,7 @@ function head(
 				description: product.description,
 				inLanguage: "en",
 				publisher: { "@id": publisher["@id"] },
-				copyrightHolder: { "@id": founder["@id"] },
+				copyrightHolder: { "@id": publisher["@id"] },
 				copyrightYear: 2026,
 			},
 			{

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { abbreviateHeadTail, shareBytesFairly } from "../context/fold/briefing.js";
 
 export const EXECUTION_HANDOFF_MAX_ITEMS = 16;

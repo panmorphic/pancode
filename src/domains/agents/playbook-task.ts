@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The task a playbook run is started with fills the playbook's `{{task}}`.
  * `pancode fleet run <name> "<task>"` and `/fleet run <name> <task words>`

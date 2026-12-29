@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Diff parsing and bounding for the chat transcript. Pure: no React, no DOM,
  * no network, so `node:test` can exercise every branch.

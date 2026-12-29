@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A finished run's evidence as every surface reads it (#434): the run DTO's seal verdict and, under a seal that
  * verifies, the assessment its producer journaled before sealing. The sealed run scope is the evidence; nothing here

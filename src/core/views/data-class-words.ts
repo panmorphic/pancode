@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Shared data-class words for every surface (terminal, CLI, refusal text and the GUI client).
  * Pure and browser-safe: imports no Node builtins (#50).

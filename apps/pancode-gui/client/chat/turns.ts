@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The conversation projection. `SessionSnapshot.timeline` is a flat, ordered list of items that
 // carry a `turnId`; a reader needs it as turns, and inside a turn as an interleaving of prose,
 // reasoning and *runs* of tool activity, so a turn that ran fourteen tools between two paragraphs

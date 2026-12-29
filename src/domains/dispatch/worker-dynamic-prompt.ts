@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The dynamic half of a dispatched worker's prompt: persona and bound skills, project and sister-project context,
  * the handbook, workspace facts, pipeline input and predecessor handoffs, and the provenance each block records.

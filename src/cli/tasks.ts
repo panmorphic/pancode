@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { acceptanceFromTaskFlags, TaskAcceptanceError } from "../domains/dispatch/task-acceptance.js";
 import { assertHandTarget } from "../domains/user-tasks/hand-target.js";
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Payloads of the forwarded `_pancode/event` frames: dispatch run identity,
  * run result facts, job payloads and the byte bounds each field is held to, and

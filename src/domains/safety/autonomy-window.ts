@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The autonomous window (ob-yolo D6): how far yolo runs on its own before it
  * pauses for the operator. It counts tool calls, active turn time and cap tokens

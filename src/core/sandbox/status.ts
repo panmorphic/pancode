@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { sandboxAvailability, sandboxNetworkIsolation, sandboxUsable, wslKind } from "./availability.js";
 import { hostResourceStatus, type ResourceStatus } from "./resource-limits.js";
 import type {

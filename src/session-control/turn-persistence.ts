@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Session-ledger persistence for the chat loop: assistant, user, tool-call,
  * tool-result, retry-status, and model-change rows, plus the queued-user-echo

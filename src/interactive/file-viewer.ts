@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The `@` picker's read-only viewer: the highlighted file's text, paged inside the composer dock. It reads a bounded
  * prefix of the file once per selection, refuses binaries in one line, and paints only the rows in view with the

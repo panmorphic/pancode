@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { sha256Hex } from "./hash.js";
 import { safeResourceWrite } from "./safe-resource-write.js";

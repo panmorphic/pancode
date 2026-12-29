@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { COMPOSER_NOTES, searchHelp } from "./help-reference.js";
 import type { KeybindingId } from "./keybindings.js";
 import { formatKeybinding, KEYBINDINGS, keybindingNote } from "./keybindings.js";

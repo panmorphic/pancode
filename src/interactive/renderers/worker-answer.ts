@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { AssistantProseProjection, sanitizeAssistantProse } from "../../core/assistant-prose.js";
 import { parseCompletionDeclaration } from "../../core/completion.js";
 import { jsonObject } from "../../core/json-payload.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** External peers receive access tokens, so stop explicitly rather than replaying work after expiry. */
 export function watchCredentialExpiry(expiresAt: number | undefined, expire: () => void): () => void {
 	let timer: ReturnType<typeof setTimeout> | undefined;

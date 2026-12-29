@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `dispatch(playbook={name, vars?, preview?, detach?})`: the main agent starts
  * a playbook the way the operator does with `/fleet run`. The call compiles

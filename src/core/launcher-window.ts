@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Zero-import Stage 0 latch for the parent process's one PanTerm window PATH recovery promise.
  * Kept separate from `window-path.ts` so terminal launches pay zero extra module-load cost before first paint while

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
 import type { RunRowV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";

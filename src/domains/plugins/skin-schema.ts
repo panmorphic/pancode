@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ExtensionSkin } from "@pancode/sdk/extension";
 import { extensionPlainText } from "@pancode/sdk/pack";
 import type { SemanticRole } from "../../core/theme-roles.js";

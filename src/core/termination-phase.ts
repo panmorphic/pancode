@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The shutdown phase lives in a leaf so a domain can read it without the coordinator's render imports. */
 export type TerminationPhase = "idle" | "draining" | "terminating" | "persisting" | "exiting";
 

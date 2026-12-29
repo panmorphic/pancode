@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The operator copy for settings, one entry per leaf path of `settings-schema.ts` (plus the few rows that are not a
  * path). It stays out of the schema module so this text never enters the worker or the `readSettings` closure; a

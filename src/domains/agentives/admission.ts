@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pure admission checks against a collective's folded state. Each returns the refusal text or null. A target the
  * proposer cannot see reads exactly as one that does not exist.

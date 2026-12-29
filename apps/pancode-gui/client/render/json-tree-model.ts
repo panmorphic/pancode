@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Past this size a JSON text stays text: parsing it on the main thread would cost a visible frame. */
 export const JSON_TREE_MAX_CHARS = 1_000_000;
 /** Children an open node shows before it offers the rest in steps of the same size. */

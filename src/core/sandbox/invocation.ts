@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { pdeathsigHelperPath } from "./availability.js";
 import { buildBwrapInvocation, DEFAULT_BWRAP_PATH } from "./bwrap.js";
 import { buildSeatbeltInvocation, SEATBELT_EXECUTABLE } from "./seatbelt.js";

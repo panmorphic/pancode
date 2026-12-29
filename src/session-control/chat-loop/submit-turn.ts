@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
 
 /** Closing notice an operator interrupt leaves in the transcript and the ledger. */

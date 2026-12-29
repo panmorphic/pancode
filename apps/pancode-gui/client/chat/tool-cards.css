@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* Tool cards and the diff grid. Every value comes from client/design/tokens.css;
    a raw hex here is a bug, because a raw hex cannot follow the theme. No new
    tone is introduced, so scripts/check-contrast.mjs has nothing further to

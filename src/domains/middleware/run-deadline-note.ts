@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { clockReserveSeconds, reserveWords } from "../../core/run-stop-line.js";
 import { runDeadlineAt } from "../../core/termination-phase.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";

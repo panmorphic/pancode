@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Signing in to a remote MCP server with OAuth 2.1, run only when the
  * operator asks (`pancode mcp login`, `/mcp login`); a session or worker

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // A read-model quantity reaches the browser as { fact, display, ref } (#434 §11.2). The display is the canonical
 // renderer's wording and the only text a surface shows for it, read through the shared usage words so a figure
 // nothing reported says `not measured`; nothing here formats, rounds or sums a number.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The composer's slash palette and the dialog its session actions open in. Every decision lives in
  * `slash-model.ts`; the keyboard is owned by the composer's textarea, so the

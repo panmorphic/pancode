@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { canonicalizeRawPath, judgeByText } from "../../../core/path-canonical.js";
 import { relativeWithin } from "../../../core/path-containment.js";
 import { expandPath } from "../../../core/path-utils.js";

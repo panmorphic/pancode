@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Early Node 24 releases (e.g. 24.7–24.9) do not install the parent's tsx hooks in Worker entry modules, so the worker
 // registers them before importing either TypeScript entry. Later ones do, and a second registration would compile every
 // module twice.

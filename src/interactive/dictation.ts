@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Terminal dictation: captures mic audio, streams it through transcribe.cpp and inserts the transcript into
  * the composer for review, never sending it. Loaded lazily on first use; the engine installs per user like the SDK

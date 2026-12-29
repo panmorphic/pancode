@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { stdin as input, stdout as output } from "node:process";
 import { readSettings, settingsPath } from "../core/config.js";
 import { mainRoute } from "../core/route-layers.js";

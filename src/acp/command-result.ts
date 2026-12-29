@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The lines an ACP command result holds, shared by the command control that builds a result and the server that
  * drops the result lines a notice already carried: both must cut a long line the same way or the two never match.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The filesystem calls both ends of an SSH delivery write durable files with, replaceable one by one in fault tests. */
 import {
 	closeSync,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { PancodeSettings, updateSettings } from "../core/config.js";

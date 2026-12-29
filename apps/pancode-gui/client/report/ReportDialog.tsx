@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The desktop report dialog (R-24): Review, Attach and Send, over the host's plan. Every decision is in
 // `report-model.ts`; the text shown is the host's `plan.rendered`, exactly what sending posts.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DomainBundle, DomainContext } from "../../core/domain-loader.js";
 import { createAcpDelegation } from "./bundle-acp.js";
 import { createNativeAttempt } from "./bundle-attempt.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode store`: the store's command line (`@pancode/store/cli`) hosted by the harness. This file builds the
  * context only the harness knows: the configured roots, PanCode's cache directory, the project a working directory

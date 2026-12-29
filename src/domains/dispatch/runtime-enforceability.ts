@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Admission checks that a run's runtime can honor what its request and permit ask for: main-agent grants,
  * permission mode, write roots, deny lists, tool and schema support, protected artifacts, flow handoffs and

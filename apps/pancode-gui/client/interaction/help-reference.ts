@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The in-app reference: what each view is, every chord the app binds, the vocabulary the product
 // insists on, and capability-dependent surfaces. The keyboard section
 // is generated from the binding table, so the reference cannot drift from the handlers.

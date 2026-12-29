@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { errorText } from "../../../core/type-guards.js";
 import type { McpClient, McpTeardownOutcome } from "../../../domains/mcp/index.js";
 import { McpError } from "../../../domains/mcp/index.js";

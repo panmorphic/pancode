@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ContextOperation } from "../core/context-operation.js";
 import type { FrameClock } from "../core/frame-clock.js";
 import { GLYPH } from "../core/glyphs.js";

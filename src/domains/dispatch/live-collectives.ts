@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * In-process registry of live open collectives driven by `executePlan` (R3, spec 5.2).
  * `dispatch` adds tasks and `steer` revises, cancels, or admits/refuses `graph.propose` proposals through this handle,

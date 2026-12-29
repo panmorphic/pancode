@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Tool calls and tasks: listing a server's tools and following one call to its
  * end. A call may go through input rounds, a HeaderMismatch re-list, a URL

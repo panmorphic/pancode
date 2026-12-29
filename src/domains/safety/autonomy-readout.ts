@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The yolo mode label and the autonomous window as text, shared by the terminal footer and the ACP readouts.
  * Each surface passes its own separator glyph and resume hint and applies its own colour to the tone.

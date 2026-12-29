@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { RunPersonaOverride, RunPipelineProvenance, RunResult } from "../dispatch/types.js";
 import type { CanonicalTrustStatus } from "./trust-status.js";
 

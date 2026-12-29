@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { parentPort, workerData } from "node:worker_threads";
 import { leaveLinksUnread } from "../../core/unread-links.js";
 import type { HandbookCompileWorkerData, HandbookCompileWorkerMessage } from "./compiled-handbook.js";

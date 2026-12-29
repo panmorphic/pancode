@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Which repository a read-only guardian may observe, and the grant file that says so (#103). */
 
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { jsToolchainUnavailable } from "../../core/js-toolchain.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { collectedNoTests } from "../safety/index.js";

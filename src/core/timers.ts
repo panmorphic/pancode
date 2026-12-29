@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Largest delay Node can schedule without overflowing to an approximately 1 ms timer. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 

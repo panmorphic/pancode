@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DelegationAgentConfig } from "../../core/defaults.js";
 import type { DomainContract } from "../../core/domain-loader.js";
 import type {

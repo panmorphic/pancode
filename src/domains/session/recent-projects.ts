@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Metadata-only recent project discovery shared by the pre-boot home screen and
  * in-session project navigation. Reads only session `meta.json` records (never

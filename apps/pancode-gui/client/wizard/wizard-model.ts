@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the setup wizard shows for each prompt the configure child sends, before any of it is drawn.
 //
 // The transport is the one `pancode configure --gui-host` already speaks: select prompts with a

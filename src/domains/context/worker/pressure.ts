@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { assistantMessageNeverSent } from "../../../core/assistant-model.js";
 import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../../core/defaults.js";
 import type { ContextFoldPayload } from "../../../core/telemetry/live-events.js";

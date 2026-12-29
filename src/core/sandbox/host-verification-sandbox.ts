@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import type { PancodeSettings } from "../config.js";

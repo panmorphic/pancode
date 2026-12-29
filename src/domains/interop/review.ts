@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
 import { interopAgentKind } from "../../core/interop-agents.js";

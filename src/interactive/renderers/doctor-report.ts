@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { OutputStyle } from "../../core/defaults.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import type { DoctorFinding } from "../../domains/install/doctor.js";

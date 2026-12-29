@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFileSync } from "node:fs";
 import { detectProjectType } from "../../session/workspace/project-type.js";
 import { computeFingerprint, type Fingerprint, isStale } from "../fingerprint.js";

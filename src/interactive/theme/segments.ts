@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { GLYPH } from "./glyphs.js";
 import { rule } from "./rules.js";
 import type { PancodeTheme } from "./tokens.js";

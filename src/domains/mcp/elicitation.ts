@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * MCP elicitation, read and judged without any surface: a server's
  * `elicitation/create` params (MCP 2026-07-28 client/elicitation, and the

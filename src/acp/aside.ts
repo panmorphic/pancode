@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { DRAFT_LABELS } from "../core/views/draft-words.js";
 import { redactFinalUrlCredentials, redactUrlCredentials } from "../lib/secrets/redaction.js";

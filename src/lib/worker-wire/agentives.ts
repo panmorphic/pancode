@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The agent ledger's entry shapes. They live on the wire layer because the worker mirror parses the entries it is
  * sent and refuses a bad proposal before it leaves the worker, and `src/worker` may not value-import a domain. The

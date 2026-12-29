@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Comms operations (`list`, `send`, `assign`, `reply`, `withdraw`, `report`, `tasks`, `operatorSend`,
  * `listRemote`, `watchRemote`, `registeredHosts`) and durable send/routing pipeline for one session's mail host.

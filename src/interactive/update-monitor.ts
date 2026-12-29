@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { performance } from "node:perf_hooks";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { inspectInstallation } from "../domains/install/install-method.js";

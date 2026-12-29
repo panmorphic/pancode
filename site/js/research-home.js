@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The mark in front of the title: it closes, comes apart into its five parts, and goes further apart as the page moves on.
 // Every part is a topic; the links beside the picture do the same work without it.
 import { clamp, createEnamel, hex, openMark, outline, TOPICS } from "./research-art.js";

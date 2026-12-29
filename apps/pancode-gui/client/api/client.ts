@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Problem } from "../../contracts/common.js";
 import type { machinePrefix } from "../../contracts/pages.js";
 import { type Input, type Output, type Route, routes } from "../../contracts/runtime-routes.js";

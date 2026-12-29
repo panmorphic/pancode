@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Comparable quota evidence (token economy S5b): which funding pool a reading belongs to, whether the provider says
  * that pool may send, and the binding denial a dispatch admission reads.

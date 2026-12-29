@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { displayToolCall } from "../../core/gateway-display.js";
 import { recordedToolResultNotes } from "../../core/reminder-framing.js";

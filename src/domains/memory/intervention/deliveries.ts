@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { type CommandSegment, commandSegment, receiptVouches } from "../command-evidence.js";
 import { lessonEvidence, readInsideRoot, repositoryRelativePath } from "../lesson-evidence.js";

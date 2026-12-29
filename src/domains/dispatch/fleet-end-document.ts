@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The fleet result document (6.13) one fleet root persists at seal, whichever surface ran it: `pancode fleet run`, the
  * TUI's `/fleet run`, an ACP session, or the main agent's `dispatch(playbook=...)`. `fleet wait` and `monitor` read it.

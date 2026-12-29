@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Shared loop-guard interrupt handling. The backend loop guard
  * (engine/loop-guard.ts) emits `LoopBlocked`/`ToolBudgetExceeded` over the bus;

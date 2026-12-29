@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { TOOL_FILE_KINDS, type ToolFileKind } from "./tool-schemas.js";
 
 /** Spellings that name the same kind of file as one of the recorded kinds. */

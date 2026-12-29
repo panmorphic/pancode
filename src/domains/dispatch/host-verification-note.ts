@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { RunHostVerificationCheck } from "./types.js";
 
 /** Why a host check never started, worded for a reader; its exit code then reports no run. */

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Checks that tutorial quotes of a recording still match it. For each tutorial
 // that embeds (::: capture) or covers a capture made by a scenario in
 // scenarios.json, every line of a ```text fence that the page attributes to a

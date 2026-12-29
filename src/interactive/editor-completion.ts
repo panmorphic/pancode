@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The composer's completion facts: the slice of Pi's suggestion engine PanCode reads, the edits that leave the list
  * behind, how many rows the list and its detail panel may take, and where the cursor stands for the next suggestion.

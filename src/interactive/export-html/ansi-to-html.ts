@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 AND MIT
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Terminal ANSI to HTML conversion adapted from pi-coding-agent 0.84.0's
  * `dist/core/export-html/ansi-to-html.js`.

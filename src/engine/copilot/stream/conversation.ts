@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One Copilot SDK session held for a PanCode transcript: the history it has seen, its parked tool handlers, the
  * step it is running, and the metrics boundaries that split the session's billing totals into per-step shares.

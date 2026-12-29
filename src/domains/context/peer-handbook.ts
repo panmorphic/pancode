@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The handbook compiled for a delegated peer: another harness (Claude Code,
  * Codex, opencode, Pi) running a task as a subprocess worker. The peer also

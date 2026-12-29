@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { COMMAND_EVIDENCE_REF_PREFIX } from "./command-evidence.js";
 import { recordClaim } from "./promotion.js";
 import { memoryTerms, rankMemoryByRelevance } from "./relevance.js";

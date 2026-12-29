@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { incompleteInstallationAcpAdvice } from "../core/incomplete-installation.js";

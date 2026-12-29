@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Build step: pack the TypeScript source PanCode never reads at runtime, under
  * src/ and every packages/<name>/src/, into dist/assets/source.pack and write a

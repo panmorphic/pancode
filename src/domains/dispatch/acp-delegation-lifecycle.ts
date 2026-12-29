@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * ACP delegation admission and prompt staging: the refusals a peer target owes before it starts, and the
  * lifecycle stage (admission, path scope, bounded persona, opted-in project context, prompt hashes) the

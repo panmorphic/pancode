@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* Timeline: one journal entry per row, its mark, title and the server's figures as short label and value pairs.
    A call carries its recorded stages as a thin bar under its title, the trace page's stage colours. */
 .timeline-panel__rows > li {

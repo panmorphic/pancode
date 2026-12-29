@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { QueryClient } from "@tanstack/react-query";
 import type { SessionControl } from "../../contracts/control.js";
 import type { Event } from "../../contracts/events.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Classification, ClassifierCall } from "./action-classifier.js";
 import type { DamageControlMatch } from "./damage-control.js";
 import type { CompletionEvaluationInput, SafetyJudgementInput, ToolDecisionInput } from "./decision-events.js";

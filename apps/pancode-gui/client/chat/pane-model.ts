@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import type { SessionTelemetry } from "../../contracts/session-telemetry.js";
 import type { SessionSnapshot, TimelineItem } from "../../contracts/sessions.js";

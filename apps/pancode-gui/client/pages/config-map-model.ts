@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The Effective PanCode Map, in the order the operator reads it: four figures, then the path from a
 // source through a loaded layer to the moment it changes behavior, then the inventory itself. Pure,
 // so the ordering, the counting and every sentence are testable without a browser.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 (() => {
 	const root = document.documentElement;
 	// A new install paints dark; client/shell/theme.ts holds the same default.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { systemReminderBlock } from "../../core/reminder-framing.js";
 import { loadFragments } from "../../lib/fragments/fragment-loader.js";
 import { stripRowMarkers } from "../../lib/fragments/preconditions.js";

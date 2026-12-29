@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What an extension may do, in words, before anything is installed or loaded.
  * One renderer feeds the dev consent card, the hub review, the CLI plan

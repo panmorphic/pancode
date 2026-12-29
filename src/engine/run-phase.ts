@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A dispatched run's phase (DESIGN 4.5, fleet M8): `work`, then `handback`, then `sealed`. One state holds what four
  * flags held apart: whether work tools are off for the next round, whether that round must call the internal result

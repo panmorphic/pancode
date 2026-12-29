@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** #416: only the leading name identifies a family; version suffixes do not. */
 export function modelFamilyForId(id: string): string | null {
 	const tokens = id.toLowerCase().split(/[-_.:/]+/u);

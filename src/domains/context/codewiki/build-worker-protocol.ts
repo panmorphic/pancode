@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Fingerprint } from "../fingerprint.js";
 import type { ProjectOrientation } from "../orientation.js";
 import type { WikiSnapshot } from "../wiki/reader-types.js";

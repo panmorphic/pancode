@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { claimLeaseCacheLane } from "./capacity-lease.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import type { HeartbeatStamp } from "./heartbeat.js";

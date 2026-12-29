@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `arena --without <unit>`: the one handbook section, rule file or skill that one of a round's two coders does without.
  * It is resolved in a clean checkout of the contest's first commit, with the selection a worker's prompt is built from,

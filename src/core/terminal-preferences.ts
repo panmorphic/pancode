@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Nonempty NO_COLOR or a terminal declaring no capabilities disables color. */
 export function colorDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return (env.NO_COLOR?.length ?? 0) > 0 || env.TERM === "dumb" || env.TERM === "unknown";

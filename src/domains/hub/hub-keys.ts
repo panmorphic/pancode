@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The hub root public keys:
  * - `HUB_ROOT_PUBLIC_KEYS`: base64 raw 32-byte Ed25519 keys whose holder certifies the CI Ed25519 keys (`hub/keys/signing.json`).

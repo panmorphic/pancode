@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The values a diff and the arguments of its call hide by the name they are given, such as `DB_PASSWORD=x`, before they
  * leave the person's own terminal for an ACP client, a headless stream or an export. `isSecretName` alone decides which names are secret.

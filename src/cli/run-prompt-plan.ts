@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The system prompt part of `pancode run --dry-run` (#115): the text the run would send, cut into the units it is made
  * of. It composes what the run's own compile reads (settings, tools, route, handbook, rules, catalogs) and nothing that

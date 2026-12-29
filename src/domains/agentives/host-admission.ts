@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Checks on a host entry before it is appended. The host decided the fact; these refuse a fact the ledger contradicts
  * (an unknown seat, a stale base revision, a closed collective) and stamp the task revision it binds to.

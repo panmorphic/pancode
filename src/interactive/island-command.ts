@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The call under decision as the island draws it: every byte, one shell list step per row, each word in its role. */
 
 import { parseShellScript, type ShellSimpleCommand } from "../domains/safety/shell-syntax.js";

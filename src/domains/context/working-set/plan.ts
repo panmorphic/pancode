@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One eviction record from the stages a fold checkpoint reached (SPEC §2.4):
  * S0's superseded selection and S1's policy selection, priced once and

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * PanCode's agent loop: one run at a time over a transcript, each turn one model request and the tool calls it asks
  * for, with steering and follow-up queues drained where the turn engine expects them.

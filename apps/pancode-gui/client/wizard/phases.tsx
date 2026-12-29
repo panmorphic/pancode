@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The parts of the wizard that are not a prompt: waiting on the child, a finished connection, the
 // workspace step, and the ends that are not success.
 

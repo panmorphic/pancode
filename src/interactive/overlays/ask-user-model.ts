@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The ask_user interview's model: each question's state, the option items and the answer recorded from them, and
  * the question and option rows the card draws. The overlay in `ask-user.ts` owns the keyboard and the layout.

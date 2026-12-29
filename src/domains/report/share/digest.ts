@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { scanTelemetrySegment } from "../../../core/telemetry/segment.js";
 import { ALL_TOOL_NAMES } from "../../../core/tool-names.js";
 import { carriesPath, verifyShareArchive } from "../../telemetry/index.js";

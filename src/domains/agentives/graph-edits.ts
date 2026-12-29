@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Host graph-edit helpers for R3 (spec 5.2): atomic `graph.revise` application and `graph.propose` refusal on a held
  * ledger without mutating existing `host.ts` helpers.

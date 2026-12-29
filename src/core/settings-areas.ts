@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The settings taxonomy that /settings, `pancode configure` and the GUI share.
  * It groups the controls by what a person expects to find, so a schema prefix

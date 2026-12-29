@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `/arena` and `/climb`: the grammar `pancode arena` and `pancode climb` read too (`parseSlashArgv`), and a contest that
  * runs beside the chat. What a contest says is `src/cli/contest.ts`; the shell's side is `src/cli/contest-command.ts`.

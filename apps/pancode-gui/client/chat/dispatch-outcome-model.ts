@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Where a dispatch's runs stand, for the line under its transcript row. Pure; `DispatchOutcome.tsx` draws it.
 
 import type { TimelineItem } from "../../contracts/sessions.js";

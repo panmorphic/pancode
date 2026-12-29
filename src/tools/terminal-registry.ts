@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The owned-surface registry behind the terminal host port (`src/session-control/terminal-host.ts`): every PanTerm
  * tab and pane as one session addresses it, by name and never by PanTerm id.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `run --idempotency-key` (#106): one run per key. A start claims its key on disk before any model call, and a later
  * start with that key is answered from the claim, never by a second run.

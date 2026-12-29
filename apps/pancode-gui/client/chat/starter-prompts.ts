@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The four ways to start a task. Apart from chat-turn.ts so the new-task screen does not load the
 // transcript's presentation code just to print them.
 export const STARTER_PROMPTS = [

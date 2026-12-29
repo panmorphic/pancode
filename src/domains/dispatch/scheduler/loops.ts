@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ExecutionPlanLoop, ExecutionPlanStep } from "../execution-plan.js";
 import type { ExecutionLoopOutcome, ExecutionLoopReason, ExecutionStepResult } from "../execution-scheduler.js";
 import { recordCompletion, type SchedulerRun } from "./run.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The ownership claim PanCode writes beside the repository when it creates a task
  * worktree (`src/domains/dispatch/worktree/task-worktree.ts`), and the one question the claim lets

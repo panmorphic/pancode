@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What PanCode's footer says: the session's facts as the words of `stone.ts` and, opened, of `open-stone.ts`, each in
  * the one place it has there. The left end holds the most urgent thing PanCode has to say while there is one.

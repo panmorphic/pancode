@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ToolNames } from "../../core/tool-names.js";
 import type { AutonomyExposure, AutonomyMappingOptions } from "../../lib/autonomy/autonomy.js";
 import { DEFAULT_AUTONOMY_EXPOSURE } from "../../lib/autonomy/autonomy.js";

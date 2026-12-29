@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The route picker's form body, loaded only when the user opens the model chip (#61).
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

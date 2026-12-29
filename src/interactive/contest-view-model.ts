@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The rows of the contest screen, drawn from the facts `show` and `list` print (`src/cli/contest.ts`). Until a round has
  * its vote those facts leave out who built what, so nothing here has to hide it.

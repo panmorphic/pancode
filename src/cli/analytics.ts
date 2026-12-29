@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { compatibilityVersion, isDevVersion } from "../core/build-info.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { type ExtensionSessionOverlay, listExtensionRecords, listInstalledExtensions } from "../plugins/index.js";
 import type { ExtensionsContract } from "./contract.js";

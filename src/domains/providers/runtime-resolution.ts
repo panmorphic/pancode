@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
 import { modelRouteGuarded } from "../../core/response-model-id.js";
 import { runOverrides } from "../../core/run-overrides.js";

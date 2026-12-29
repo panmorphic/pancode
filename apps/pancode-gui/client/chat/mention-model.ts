@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The `@path` reference under the caret, by the grammar the agent expands (`src/tools/file-references.ts`):
  * an `@` at the start of the text or after whitespace, then a path that runs to the next whitespace,

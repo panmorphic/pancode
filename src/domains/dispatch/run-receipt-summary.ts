@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The safety rows a run receipt seals: permit, envelope, grant audit and protected-artifact summaries. */
 
 import { sha256Hex } from "../../core/hash.js";

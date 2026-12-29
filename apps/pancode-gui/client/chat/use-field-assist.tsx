@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The `@` file list and message recall for a plain message field, the new-task box. The conversation
  * composer wires the same models itself because its list also carries commands and running agents;

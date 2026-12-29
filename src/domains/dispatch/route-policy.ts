@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pure route-estimation, scoring, and plan-card forecast math. Measured ordering ranks only the operator's listed
  * targets; none of the values below can drop a listed target or trade an admission property for a better score.
