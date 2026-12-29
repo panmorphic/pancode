@@ -1569,6 +1569,46 @@ describe("loop guard scenarios", () => {
 	});
 	const pollGuard = { turnBlockBudget: 2, turnSynthesisLockout: true };
 
+	test("a changed limit cannot hide a tour of the same four grep results, but new pages and fresh evidence run", () => {
+		const tour = times(12, (i) => ({
+			tool: "grep",
+			args: { pattern: ".", path: `file${i % 4}`, limit: 100 + i },
+			result: { output: `file${i % 4}:1:contents` },
+		}));
+		const cycle = runGuardScenario(pollGuard, tour);
+		deepStrictEqual(cycle.admitted, [...each(8, true), ...each(4, false)]);
+		match(cycle.reasons[0] ?? "", /byte-identical/u);
+		match(cycle.reasons[1] ?? "", /disabled/u);
+		const pages = times(8, (i) => ({
+			tool: "read",
+			args: { path: "file", offset: 1 + i * 20 },
+			result: { output: `page ${i}` },
+		}));
+		deepStrictEqual(runGuardScenario(pollGuard, pages).admitted, each(8, true));
+		const changed = [...tour.slice(0, 8), { tool: "edit", args: { path: "file0" } }, ...tour.slice(8)];
+		deepStrictEqual(runGuardScenario(pollGuard, changed).admitted, each(13, true));
+	});
+
+	test("eviction and compaction retire both verbatim and size-only read repeats", () => {
+		const guard = createLoopGuardRegistration({ safety: loopSafety() });
+		const toolArgs = { path: "file", pattern: ".", limit: 20 };
+		const call = { toolName: "grep", toolArgs };
+		for (const stage of ["working_set_evict", "llm_summary"]) {
+			for (let i = 0; i < 2; i++) {
+				deepStrictEqual(
+					guard.evaluate({ ...call, hook: "before_tool", metadata: { callFingerprint: hashToolCall("grep", toolArgs) } }),
+					[],
+				);
+				guard.evaluate({ ...call, hook: "after_tool", metadata: { resultKind: "ok", resultFingerprint: "content" } });
+			}
+			guard.evaluate({ hook: "on_compaction", metadata: { stage } });
+		}
+		deepStrictEqual(
+			guard.evaluate({ ...call, hook: "before_tool", metadata: { callFingerprint: hashToolCall("grep", toolArgs) } }),
+			[],
+		);
+	});
+
 	test("settled check repeats use the host outcome on this tree, not the clock or the final echo's status", async () => {
 		const safety = createWorkerSafety();
 		const callFacts = createToolCallFacts();

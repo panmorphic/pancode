@@ -75,12 +75,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	const succeededFingerprints = new Map<string, number>();
 	// Last error text per call identity, so a blocked repeat can restate why it failed.
 	const failedResults = new Map<string, string>();
-	/**
-	 * Per-turn streak of consecutive same-shape calls (size args ignored) whose
-	 * outputs hashed identically. Only the latest streak per turn is tracked:
-	 * stagnation is a consecutive-call property, so any differently shaped or
-	 * differently answered call resets it.
-	 */
+	/** One bounded streak per visible file read shape; other tools share a single consecutive streak per turn. */
 	const stagnationByTurn = new Map<string, { reducedFingerprint: string; resultFingerprint: string; streak: number }>();
 	const crossArgumentResultsByTurn = new Map<
 		string,
@@ -294,8 +289,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	// after_tool touchpoint: extend or reset the per-turn stagnation streak. A
 	// result without a fingerprint (errors, non-string outputs) breaks the
 	// streak rather than extending it.
-	const recordResultForStagnation = (input: MiddlewareHookInput): void => {
-		const turnKey = input.turnId ?? NO_TURN_BUCKET;
+	const recordResultForStagnation = (input: MiddlewareHookInput, turnKey: string, readShape: string | null): void => {
 		const tool = input.toolName;
 		const resultFingerprint = input.metadata?.resultFingerprint;
 		if (
@@ -313,7 +307,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 			stagnationByTurn.delete(turnKey);
 			return;
 		}
-		const reducedFingerprint = stagnationFingerprint(tool, input.toolArgs);
+		const reducedFingerprint = readShape ?? stagnationFingerprint(tool, input.toolArgs);
 		const previous = stagnationByTurn.get(turnKey);
 		if (
 			previous !== undefined &&

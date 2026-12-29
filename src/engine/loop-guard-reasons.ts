@@ -26,13 +26,13 @@ export function stagnationBlockReason(
 	const sizeKeys = [...SIZE_ONLY_ARG_KEYS].filter((key) => call.args?.[key] !== undefined);
 	if (sizeKeys.length > 0) {
 		return (
-			`loop detected: the last ${identicalResults} ${tool} calls returned byte-identical results even though ` +
+			`loop detected: the last ${identicalResults} matching ${tool} calls returned byte-identical results even though ` +
 			`size arguments (${sizeKeys.join("/")}) changed. Raising them is not producing new information. ` +
 			`Re-read the result above, change the query or tool, or answer from what you have.`
 		);
 	}
 	return (
-		`loop detected: the last ${identicalResults} ${tool} calls with the same arguments returned byte-identical results. ` +
+		`loop detected: the last ${identicalResults} matching ${tool} calls returned byte-identical results. ` +
 		`Repeating the call is not producing new information. ` +
 		`Re-read the result above, change the query or tool, or answer from what you have.`
 	);
