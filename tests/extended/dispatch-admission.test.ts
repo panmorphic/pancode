@@ -538,6 +538,25 @@ describe("dispatch admission boundary", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
+	it("publishes all lanes of a prefix release before the first follower can start", async () => {
+		const limits = localLimits(4);
+		const leases = withAdmissionLockSync(() =>
+			["one", "two", "three", "four"].map((assignmentId) =>
+				acquireCapacityLeaseUnsafe({ assignmentId, hostId: "local", limits }),
+			),
+		);
+		strictEqual(claimMainCacheLane({ key: "shared", conversation: "main" }), 0);
+		const claims = leases.map((lease, i) => claimLeaseCacheLane(lease.leaseId, i === 2 ? "other" : "shared"));
+		const missing = claimLeaseCacheLane("no-longer-held", "shared");
+		await Promise.race(claims);
+		deepStrictEqual(
+			readCapacityStateUnsafe().leases.map((lease) => lease.cacheLane?.lane),
+			[1, 2, 0, 3],
+		);
+		deepStrictEqual(await Promise.all(claims), [1, 2, 0, 3]);
+		strictEqual(await missing, null);
+	});
+
 	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async (t) => {
 		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
 		t.after(() => child.kill("SIGKILL"));
