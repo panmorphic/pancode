@@ -19,6 +19,7 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
+	canonicalDeliveryJson,
 	DELIVERY_ID_RE,
 	type DeliveryKeys,
 	parseStrictJsonObject,
@@ -43,12 +44,14 @@ import {
 	type DeliveryFaultHook,
 	ensureOwnedPrivateDirSync,
 	type HomeDeliveryIo,
+	type HomeDeliveryWorkSnapshot,
 	homeDeliveryPaths,
 	readOwnedRegularFileSync,
 	resolveHomeDeliveryIo,
 	writeAtomicHomeFileSync,
 } from "./delivery-state.js";
 import type { TaskWorktree } from "./worktree/task-worktree.js";
+import { assertOwnership } from "./worktree/task-worktree-ownership.js";
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
@@ -91,17 +94,20 @@ export interface StagedReturnedFile {
 	mode: number;
 }
 
-export interface ImportStagedWorkBundleInput {
+interface StagedWorkInput {
 	stateDir: string;
 	runId: string;
 	deliveryId: string;
-	worktree: Pick<TaskWorktree, "root" | "runId" | "path" | "branch" | "base">;
+	worktree: TaskWorktree;
+	rootDigest: string;
 	policy: WorkReturnPolicy;
 	manifest: WorkManifest;
 	bundleBytes: Buffer | null;
 	filePayloads: ReadonlyMap<string, Buffer>;
 	writeRoots: ReadonlyArray<string>;
 	protectedPaths: ReadonlyArray<string>;
+	allowMutate?: boolean;
+	holdReason?: string;
 	runGit?: DeliveryGitRunner;
 	io?: Partial<HomeDeliveryIo>;
 	fault?: DeliveryFaultHook;
@@ -146,27 +152,6 @@ export interface ApplyIntentRecord {
 	files: ApplyIntentFileEntry[];
 	phase: ApplyIntentPhase;
 	reason?: string;
-}
-
-export interface ApplyOrReconcileStagedWorkInput {
-	stateDir: string;
-	runId: string;
-	deliveryId: string;
-	rootDigest: string;
-	worktree: Pick<TaskWorktree, "root" | "runId" | "path" | "branch" | "base">;
-	tip: string;
-	ref: string;
-	manifest: WorkManifest;
-	filePayloads: ReadonlyMap<string, Buffer>;
-	policyDigest: string;
-	/** When false (failure, cancel, unaccounted work, incomplete), hold cleanly without mutating the worktree. */
-	allowMutate?: boolean;
-	holdReason?: string;
-	writeRoots?: ReadonlyArray<string>;
-	protectedPaths?: ReadonlyArray<string>;
-	io?: Partial<HomeDeliveryIo>;
-	fault?: DeliveryFaultHook;
-	runGit?: DeliveryGitRunner;
 }
 
 export interface ApplyOrReconcileStagedWorkResult {
@@ -557,6 +542,8 @@ interface ParsedStatusEntry {
 	path: string;
 }
 
+const STATUS_ARGS = ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"];
+
 function parsePorcelainStatusZ(raw: string): ParsedStatusEntry[] {
 	const tokens = raw.split("\0");
 	const entries: ParsedStatusEntry[] = [];
@@ -565,9 +552,6 @@ function parsePorcelainStatusZ(raw: string): ParsedStatusEntry[] {
 		if (token === undefined || token.length < 4) continue;
 		const code = token.slice(0, 2);
 		const filePath = token.slice(3);
-		if (code[0] === "R" || code[0] === "C" || code[1] === "R" || code[1] === "C") {
-			i += 1;
-		}
 		entries.push({ code, path: filePath });
 	}
 	return entries;
@@ -581,14 +565,14 @@ function hashWorktreeRegularFile(
 	let cursor = worktreePath;
 	for (let i = 0; i < segments.length - 1; i += 1) {
 		cursor = join(cursor, segments[i] as string);
-		if (!existsSync(cursor)) return { ok: true, hash: null };
-		const st = lstatSync(cursor);
+		const st = lstatSync(cursor, { throwIfNoEntry: false });
+		if (st === undefined) return { ok: true, hash: null };
 		if (st.isSymbolicLink()) return { ok: false, reason: `symlink directory segment along '${relPath}'` };
 		if (!st.isDirectory()) return { ok: false, reason: `non-directory segment along '${relPath}'` };
 	}
 	const target = join(cursor, segments[segments.length - 1] as string);
-	if (!existsSync(target)) return { ok: true, hash: null };
-	const st = lstatSync(target);
+	const st = lstatSync(target, { throwIfNoEntry: false });
+	if (st === undefined) return { ok: true, hash: null };
 	if (st.isSymbolicLink() || !st.isFile()) {
 		return { ok: false, reason: `target '${relPath}' in local worktree is not a regular file` };
 	}
@@ -679,37 +663,13 @@ function writeAtomicWorktreeFileSync(
 	}
 }
 
-function assertWorktreeNoSymlinkParents(worktreePath: string, relPath: string): string {
-	const segments = relPath.split("/");
-	let cursor = worktreePath;
-	for (let i = 0; i < segments.length - 1; i += 1) {
-		cursor = join(cursor, segments[i] as string);
-		if (existsSync(cursor)) {
-			const st = lstatSync(cursor);
-			if (st.isSymbolicLink() || !st.isDirectory()) {
-				throw new Error(`SSH work return: unsafe parent directory for '${relPath}'`);
-			}
-		}
-	}
-	const target = join(cursor, segments[segments.length - 1] as string);
-	if (existsSync(target)) {
-		const st = lstatSync(target);
-		if (st.isSymbolicLink() || !st.isFile()) {
-			throw new Error(`SSH work return: target '${relPath}' is a symlink or non-regular file`);
-		}
-	}
-	return target;
-}
-
 /**
  * Verify and import a locally assembled Git bundle into `refs/pancode/remote/<runId>`
  * and stage verified non-Git `declaredOutputs` into `<stateDir>/runs/<runId>/returned-files/`.
  *
  * Uses ONLY `src/core/internal-git-run.ts` (Rule 24) with zero post-run SSH Git fetches.
  */
-export async function importStagedWorkBundle(
-	input: ImportStagedWorkBundleInput,
-): Promise<ImportStagedWorkBundleResult> {
+async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportStagedWorkBundleResult> {
 	if (!DETACH_RUN_ID_RE.test(input.runId)) throw new Error("importStagedWorkBundle: invalid runId");
 	if (!DELIVERY_ID_RE.test(input.deliveryId)) throw new Error("importStagedWorkBundle: invalid deliveryId");
 
@@ -718,6 +678,9 @@ export async function importStagedWorkBundle(
 	const io = resolveHomeDeliveryIo(input.io);
 	const runGit = input.runGit ?? defaultDeliveryGitRunner;
 	const { worktree } = input;
+	assertOwnership(worktree);
+	if (policy.worktreePath !== worktree.path)
+		throw new Error("SSH work return: local worktree disagrees with frozen work-return policy");
 
 	if (manifest.deliveryId !== input.deliveryId) {
 		throw new Error("SSH work return: WorkManifest deliveryId disagrees with delivery");
@@ -759,12 +722,14 @@ export async function importStagedWorkBundle(
 	if (localHead !== worktree.base && !alreadyAtTip) {
 		throw new Error("SSH work return: local task worktree HEAD moved from approved baseline; preserved");
 	}
-	const localPorcelain = await requireGit(runGit, worktree.path, ["status", "--porcelain", "-z"], "local-status");
+	const localPorcelain = await requireGit(runGit, worktree.path, STATUS_ARGS, "local-status");
 	const allowedOutputPaths = new Set(
 		manifest.entries.filter((entry) => entry.source === "files").map((entry) => entry.path),
 	);
 	for (const entry of parsePorcelainStatusZ(localPorcelain)) {
-		const isAllowedReturnedOutput = alreadyAtTip && entry.code === "??" && allowedOutputPaths.has(entry.path);
+		// A files-only delivery has no Git tip. After a crash its published files are beside the base.
+		const isAllowedReturnedOutput =
+			localHead === expectedTip && entry.code === "??" && allowedOutputPaths.has(entry.path);
 		if (!isAllowedReturnedOutput) {
 			throw new Error("SSH work return: local task worktree is dirty; preserved");
 		}
@@ -989,35 +954,44 @@ export async function importStagedWorkBundle(
  *   - Mixed, dirty, drifted, or withheld (`allowMutate === false`, unaccounted/incomplete) -> persists
  *     `phase: "held"` with clear drift reason, preserving BOTH copies without reset/stash/overwrite.
  */
-export async function applyOrReconcileStagedWork(
-	input: ApplyOrReconcileStagedWorkInput,
+async function applyOrReconcileStagedWork(
+	input: StagedWorkInput,
+	{ tip, ref }: ImportStagedWorkBundleResult,
 ): Promise<ApplyOrReconcileStagedWorkResult> {
-	if (!DETACH_RUN_ID_RE.test(input.runId)) throw new Error("applyOrReconcileStagedWork: invalid runId");
-	if (!DELIVERY_ID_RE.test(input.deliveryId)) throw new Error("applyOrReconcileStagedWork: invalid deliveryId");
-	if (!SHA256_HEX_RE.test(input.rootDigest)) throw new Error("applyOrReconcileStagedWork: invalid rootDigest");
-	if (!SHA256_HEX_RE.test(input.policyDigest)) throw new Error("applyOrReconcileStagedWork: invalid policyDigest");
-
 	const io = resolveHomeDeliveryIo(input.io);
 	const runGit = input.runGit ?? defaultDeliveryGitRunner;
 	const { worktree, manifest } = input;
 	const base = worktree.base;
-	const tip = input.tip;
+	const policyDigest = sha256Hex(canonicalDeliveryJson(input.policy));
 
 	const existing = readApplyIntent(input.stateDir, input.runId);
 	if (
 		existing !== null &&
-		(existing.deliveryId !== input.deliveryId || existing.rootDigest !== input.rootDigest || existing.tip !== tip)
+		(existing.deliveryId !== input.deliveryId ||
+			existing.rootDigest !== input.rootDigest ||
+			existing.tip !== tip ||
+			existing.base !== base ||
+			existing.ref !== ref ||
+			existing.branch !== worktree.branch ||
+			existing.worktreePath !== worktree.path ||
+			existing.policyDigest !== policyDigest)
 	) {
-		const reason = "conflicting existing apply-intent.json for a different delivery or tip";
+		const reason = "conflicting existing apply-intent.json for a different delivery, worktree or policy";
 		return { phase: "held", intent: existing, alreadyApplied: false, reason };
 	}
+	if (existing?.phase === "held")
+		return { phase: "held", intent: existing, alreadyApplied: false, reason: existing.reason ?? "work was already held" };
 
-	const expectedTree = (await requireGit(runGit, worktree.root, ["rev-parse", `${base}^{tree}`], "base-tree")).trim();
-	const targetTree = (await requireGit(runGit, worktree.root, ["rev-parse", `${tip}^{tree}`], "tip-tree")).trim();
-	const currentSymRef = (await requireGit(runGit, worktree.path, ["symbolic-ref", "HEAD"], "current-branch")).trim();
-	const currentHead = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD"], "current-head")).trim();
-	const currentTree = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD^{tree}"], "current-tree")).trim();
-	const porcelain = await requireGit(runGit, worktree.path, ["status", "--porcelain", "-z"], "current-status");
+	const readHead = () =>
+		requireGit(runGit, worktree.path, ["rev-parse", "HEAD", "HEAD^{tree}", "--symbolic-full-name", "HEAD"], "task-head");
+	const [trees, head, porcelain] = await Promise.all([
+		requireGit(runGit, worktree.root, ["rev-parse", `${base}^{tree}`, `${tip}^{tree}`], "apply-trees"),
+		readHead(),
+		requireGit(runGit, worktree.path, STATUS_ARGS, "current-status"),
+	]);
+	const [expectedTree, targetTree] = trees.trim().split(/\r?\n/u);
+	if (!expectedTree || !targetTree) throw new Error("SSH work return: missing base or target tree");
+	const [currentHead, currentTree, currentSymRef] = head.trim().split(/\r?\n/u);
 
 	const separateEntries = manifest.entries.filter((entry) => entry.source === "files");
 	const existingBeforeByPath = new Map<string, string | null>(
@@ -1035,7 +1009,8 @@ export async function applyOrReconcileStagedWork(
 	for (const entry of separateEntries) {
 		const inspected = hashWorktreeRegularFile(worktree.path, entry.path);
 		const actualHash = inspected.ok ? inspected.hash : null;
-		const beforeHash = existingBeforeByPath.has(entry.path) ? (existingBeforeByPath.get(entry.path) ?? null) : actualHash;
+		// A local file predating the first intent is not ours to overwrite, even if Git ignores it.
+		const beforeHash = existingBeforeByPath.get(entry.path) ?? null;
 		inspectedFiles.push({
 			entry,
 			pathId: stablePathId(entry.path),
@@ -1082,13 +1057,13 @@ export async function applyOrReconcileStagedWork(
 		rootDigest: input.rootDigest,
 		base,
 		tip,
-		ref: input.ref,
+		ref,
 		worktreePath: worktree.path,
 		branch: worktree.branch,
 		expectedHead: base,
 		expectedTree,
 		targetTree,
-		policyDigest: input.policyDigest,
+		policyDigest,
 		files: inspectedFiles.map((item) => ({
 			pathId: item.pathId,
 			relPath: item.entry.path,
@@ -1127,6 +1102,7 @@ export async function applyOrReconcileStagedWork(
 		allFilesPost &&
 		(hasWorkMutation ? tip !== base || existing !== null || !withholdRequested : !withholdRequested);
 	if (alreadyAppliedOnDisk) {
+		if (existing?.phase === "applied") return { phase: "applied", intent: existing, alreadyApplied: true };
 		const appliedIntent = writeApplyIntent(
 			input.stateDir,
 			makeIntent("applied", () => "applied"),
@@ -1136,6 +1112,7 @@ export async function applyOrReconcileStagedWork(
 		);
 		return { phase: "applied", intent: appliedIntent, alreadyApplied: true };
 	}
+	if (existing?.phase === "applied") return hold("local work changed after application; preserved both copies");
 
 	// 2. Withhold mutation on failure, cancel, unaccounted work, or incomplete export.
 	if (withholdRequested) {
@@ -1157,8 +1134,7 @@ export async function applyOrReconcileStagedWork(
 		return hold(`local task worktree has dirty or drifted path '${unexpectedDirtyPath}'; preserved both copies`);
 	}
 
-	const normalizedProtected = normalizeProtectedBoundaries(worktree, input.protectedPaths ?? []);
-	const writeRoots = input.writeRoots ?? [];
+	const normalizedProtected = normalizeProtectedBoundaries(worktree, input.protectedPaths);
 
 	const publishRemainingFiles = (): void => {
 		for (const item of inspectedFiles) {
@@ -1166,7 +1142,8 @@ export async function applyOrReconcileStagedWork(
 			assertPathAllowedInWorktree({
 				relPath: item.entry.path,
 				worktreePath: worktree.path,
-				writeRoots,
+				policy: input.policy,
+				writeRoots: input.writeRoots,
 				normalizedProtected,
 			});
 			const payload = input.filePayloads.get(item.entry.path);
@@ -1177,16 +1154,18 @@ export async function applyOrReconcileStagedWork(
 			if (payload.byteLength !== item.entry.bytes || digest !== item.afterHash) {
 				throw new Error(`SSH work return: payload hash mismatch before publishing '${item.entry.path}'`);
 			}
-			const targetAbs = assertWorktreeNoSymlinkParents(worktree.path, item.entry.path);
+			const current = hashWorktreeRegularFile(worktree.path, item.entry.path);
+			if (!current.ok || current.hash !== item.beforeHash)
+				throw new Error(`SSH work return: local target '${item.entry.path}' changed during apply; preserved`);
+			const targetAbs = join(worktree.path, item.entry.path);
 			input.fault?.("apply.file", { runId: input.runId, pathId: item.pathId, relPath: item.entry.path });
 			writeAtomicWorktreeFileSync(worktree.path, targetAbs, payload, item.entry.mode, io, input.fault);
 		}
 	};
 
 	const verifyPostImage = async (): Promise<string | null> => {
-		const postHead = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD"], "post-head")).trim();
-		const postTree = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD^{tree}"], "post-tree")).trim();
-		if (postHead !== tip || postTree !== targetTree) {
+		const [postHead, postTree, postRef] = (await readHead()).trim().split(/\r?\n/u);
+		if (postHead !== tip || postTree !== targetTree || postRef !== currentSymRef) {
 			return `post-apply worktree HEAD/tree (${postHead}) disagrees with target (${tip})`;
 		}
 		for (const item of inspectedFiles) {
@@ -1198,8 +1177,16 @@ export async function applyOrReconcileStagedWork(
 		return null;
 	};
 
-	// 3. Exact pre-image -> write-ahead `planned` intent BEFORE mutating worktree.
-	if (currentHead === base && currentTree === expectedTree && allFilesPre) {
+	const starting = currentHead === base && currentTree === expectedTree && allFilesPre;
+	const resuming =
+		existing?.phase === "planned" && currentHead === tip && currentTree === targetTree && allFilesPreOrPost;
+	if (!starting && !resuming)
+		return hold(
+			`local task worktree drifted (HEAD=${currentHead}, expected base=${base} or tip=${tip}); preserved both copies`,
+		);
+
+	assertOwnership(worktree);
+	if (starting) {
 		writeApplyIntent(
 			input.stateDir,
 			makeIntent("planned", () => "pending"),
@@ -1209,40 +1196,39 @@ export async function applyOrReconcileStagedWork(
 		);
 		if (tip !== base) {
 			input.fault?.("apply.ff", { runId: input.runId, tip });
-			await requireGit(runGit, worktree.path, ["merge", "--ff-only", "--no-edit", tip], "ff-only-merge");
+			await requireGit(
+				runGit,
+				worktree.path,
+				["merge", "--no-autostash", "--no-overwrite-ignore", "--ff-only", "--no-edit", tip],
+				"ff-only-merge",
+			);
 		}
-		publishRemainingFiles();
-		const postErr = await verifyPostImage();
-		if (postErr !== null) return hold(postErr);
-		const appliedIntent = writeApplyIntent(
-			input.stateDir,
-			makeIntent("applied", () => "applied"),
-			io,
-			input.fault,
-			"apply.record",
-		);
-		return { phase: "applied", intent: appliedIntent, alreadyApplied: false };
 	}
-
-	// 4. Partial crash recovery: `planned` intent where Git ff-only succeeded and some files remain at pre-image.
-	if (existing?.phase === "planned" && currentHead === tip && currentTree === targetTree && allFilesPreOrPost) {
-		publishRemainingFiles();
-		const postErr = await verifyPostImage();
-		if (postErr !== null) return hold(postErr);
-		const appliedIntent = writeApplyIntent(
-			input.stateDir,
-			makeIntent("applied", () => "applied"),
-			io,
-			input.fault,
-			"apply.record",
-		);
-		return { phase: "applied", intent: appliedIntent, alreadyApplied: false };
-	}
-
-	// 5. Mixed / drifted state -> hold and preserve both copies.
-	return hold(
-		`local task worktree drifted (HEAD=${currentHead}, expected base=${base} or tip=${tip}); preserved both copies`,
+	publishRemainingFiles();
+	const postErr = await verifyPostImage();
+	if (postErr !== null) return hold(postErr);
+	const appliedIntent = writeApplyIntent(
+		input.stateDir,
+		makeIntent("applied", () => "applied"),
+		io,
+		input.fault,
+		"apply.record",
 	);
+	return { phase: "applied", intent: appliedIntent, alreadyApplied: false };
+}
+
+/** Live return and restart recovery use the same import, intent and durable work state. */
+export async function returnStagedWork(input: StagedWorkInput) {
+	if (!SHA256_HEX_RE.test(input.rootDigest)) throw new Error("SSH work return: invalid rootDigest");
+	const imported = await importStagedWorkBundle(input);
+	const reconciled = await applyOrReconcileStagedWork(input, imported);
+	const work = {
+		intentRef: "apply-intent.json",
+		state: reconciled.phase,
+		unaccountedWork: imported.unaccountedWork,
+		unreturnedCount: imported.unreturned.length,
+	} satisfies Omit<HomeDeliveryWorkSnapshot, "policyRef">;
+	return { imported, reconciled, work };
 }
 
 /**

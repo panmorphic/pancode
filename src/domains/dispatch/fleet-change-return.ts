@@ -13,17 +13,11 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { canonicalDeliveryJson, deriveDeliveryKeys } from "../../lib/worker-wire/delivery-codec.js";
 import type { WorkManifest } from "../../lib/worker-wire/delivery-work.js";
-import {
-	applyOrReconcileStagedWork,
-	assembleStagedWorkArtifacts,
-	type DeliveryGitRunner,
-	importStagedWorkBundle,
-} from "./delivery-return.js";
+import { assembleStagedWorkArtifacts, type DeliveryGitRunner, returnStagedWork } from "./delivery-return.js";
 import {
 	type DeliveryFaultHook,
 	type HomeDeliveryIo,
 	homeDeliveryPaths,
-	readHomeDeliveryRecord,
 	readHomeReceiptPrivateKeyPem,
 	readHomeWorkReturnSidecar,
 	readOwnedRegularFileSync,
@@ -338,63 +332,20 @@ export async function importStagedFleetChanges(input: ImportStagedFleetChangesIn
 		...(input.expectedManifest !== undefined ? { expectedManifest: input.expectedManifest } : {}),
 	});
 
-	const imported = await importStagedWorkBundle({
-		stateDir: input.stateDir,
-		runId: input.runId,
-		deliveryId: input.deliveryId,
-		worktree: wt,
+	const { imported, reconciled, work } = await returnStagedWork({
+		...input,
 		policy: sidecar.policy,
 		manifest: assembled.manifest,
 		bundleBytes: assembled.bundleBytes,
 		filePayloads: assembled.filePayloads,
-		writeRoots: input.writeRoots,
-		protectedPaths: input.protectedPaths,
-		...(input.runGit !== undefined ? { runGit: input.runGit } : {}),
-		...(input.io !== undefined ? { io: input.io } : {}),
-		...(input.fault !== undefined ? { fault: input.fault } : {}),
 	});
 
-	const policyDigest = sha256Hex(canonicalDeliveryJson(sidecar.policy));
-	const reconciled = await applyOrReconcileStagedWork({
-		stateDir: input.stateDir,
-		runId: input.runId,
-		deliveryId: input.deliveryId,
-		rootDigest: input.rootDigest,
-		worktree: wt,
-		tip: imported.tip,
-		ref: imported.ref,
-		manifest: assembled.manifest,
-		filePayloads: assembled.filePayloads,
-		policyDigest,
-		...(input.allowMutate !== undefined ? { allowMutate: input.allowMutate } : {}),
-		...(input.holdReason !== undefined ? { holdReason: input.holdReason } : {}),
-		writeRoots: input.writeRoots,
-		protectedPaths: input.protectedPaths,
-		...(input.runGit !== undefined ? { runGit: input.runGit } : {}),
-		...(input.io !== undefined ? { io: input.io } : {}),
-		...(input.fault !== undefined ? { fault: input.fault } : {}),
-	});
-
-	if (readHomeDeliveryRecord(input.stateDir, input.runId) !== null) {
-		updateHomeDeliveryRecord(
-			input.stateDir,
-			input.runId,
-			(current) => ({
-				...current,
-				work: {
-					...current.work,
-					intentRef: "apply-intent.json",
-					state: reconciled.phase,
-					unaccountedWork: imported.unaccountedWork,
-					unreturnedCount: imported.unreturned.length,
-				},
-			}),
-			{
-				...(input.io !== undefined ? { io: input.io } : {}),
-				...(input.fault !== undefined ? { fault: input.fault } : {}),
-			},
-		);
-	}
+	updateHomeDeliveryRecord(
+		input.stateDir,
+		input.runId,
+		(current) => ({ ...current, work: { ...current.work, ...work } }),
+		input,
+	);
 
 	const unreturnedPaths = imported.unreturned.slice(0, LEFT_UNCOMMITTED_LIST_LIMIT).map((entry) => entry.pathId);
 	return {

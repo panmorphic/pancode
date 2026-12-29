@@ -6,10 +6,12 @@ import { mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { sha256Hex } from "../../src/core/hash.js";
 import { mainAgent } from "../../src/core/telemetry/context.js";
 import { newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import { readApplyIntent, returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { readRunLanding, recordRunLanding } from "../../src/domains/dispatch/run-directory-records.js";
 import { attemptChain, keptTaskRun } from "../../src/domains/dispatch/run-result-facts.js";
@@ -138,6 +140,73 @@ test("a kept landing refuses to autostash an operator edit and report a conflict
 	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
 	strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "operator\n");
 	strictEqual(git(worktree.path, "rev-parse", "HEAD"), plan.tip);
+});
+
+async function filesOnlyDelivery() {
+	const worktree = await createTaskWorktree(repository(), "run-outputs");
+	const deliveryId = "a".repeat(32);
+	const declaredOutputs = ["reports/first.txt", "reports/second.txt"];
+	const filePayloads = new Map(declaredOutputs.map((path) => [path, Buffer.from(path)]));
+	const { base: baseCommit, branch, path: worktreePath, runId } = worktree;
+	return {
+		stateDir: pancodeStateDir(),
+		runId,
+		deliveryId,
+		rootDigest: "b".repeat(64),
+		worktree,
+		policy: { baseCommit, branch, worktreePath, writeRoots: ["reports/"], protectedPaths: [], declaredOutputs },
+		manifest: {
+			version: 1,
+			deliveryId,
+			baseCommit,
+			branch,
+			tip: null,
+			bundle: null,
+			entries: [...filePayloads].map(([path, bytes]) => ({
+				path,
+				bytes: bytes.length,
+				sha256: sha256Hex(bytes),
+				kind: "output" as const,
+				mode: 0o644,
+				source: "files" as const,
+			})),
+			unaccountedWork: false,
+			unreturned: [],
+			complete: true,
+		},
+		bundleBytes: null,
+		filePayloads,
+		writeRoots: [join(worktreePath, "reports")],
+		protectedPaths: [],
+	} as const;
+}
+
+test("files-only delivery resumes between nested outputs and never publishes a completed file twice", async () => {
+	const input = await filesOnlyDelivery();
+	const writes: unknown[] = [];
+	const attempt = () =>
+		returnStagedWork({
+			...input,
+			fault(point, context) {
+				if (point === "apply.file") writes.push(context?.relPath);
+				if (point === "apply.file.dirsync" && writes.length === 1) throw new Error("interrupted");
+			},
+		});
+	await rejects(attempt(), /interrupted/u);
+	strictEqual(readApplyIntent(input.stateDir, input.runId)?.phase, "planned");
+	strictEqual((await attempt()).work.state, "applied");
+	strictEqual((await attempt()).reconciled.alreadyApplied, true);
+	deepStrictEqual(writes, input.policy.declaredOutputs);
+	for (const [path, bytes] of input.filePayloads) deepStrictEqual(readFileSync(join(input.worktree.path, path)), bytes);
+});
+
+test("recovery preserves edits after delivery instead of treating local content as a new pre-image", async () => {
+	const input = await filesOnlyDelivery();
+	await returnStagedWork(input);
+	const edited = join(input.worktree.path, "reports/first.txt");
+	writeFileSync(edited, "operator\n");
+	strictEqual((await returnStagedWork(input)).work.state, "held");
+	strictEqual(readFileSync(edited, "utf8"), "operator\n");
 });
 
 const PROMPT = "PROMPT-TEXT rename the widget";
