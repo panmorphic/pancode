@@ -177,6 +177,8 @@ function independentCheckouts() {
 		ssh,
 		`#!/usr/bin/env node
 const fs = require("node:fs"), cp = require("node:child_process");
+// The host has no system Git config of its own; GitHub's runners set the Git LFS filter there, which a host check refuses.
+process.env.GIT_CONFIG_NOSYSTEM = "1";
 const [host, command] = process.argv.slice(-2);
 const root = ${JSON.stringify(root)}, remote = ${JSON.stringify(dir)} + "/" + host;
 const mapped = command.replaceAll(root, remote);
@@ -1231,6 +1233,7 @@ test("project verification ignores login banners, checks filters before shared s
 		`#!/bin/sh
 echo shared=yes
 echo clean=yes
+export GIT_CONFIG_NOSYSTEM=1
 for command do :; done
 exec sh -c "$command"
 `,
