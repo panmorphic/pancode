@@ -12,9 +12,7 @@ import {
 	WORKER_EXTENSION_HOOKS_MAX,
 	type WorkerExtensionHook,
 } from "../../lib/worker-wire/protocol.js";
-import type { AgentRecipe } from "../agents/recipe.js";
 import {
-	type AgentSpec,
 	agentSpecFingerprint,
 	isUserVisibleAgent,
 	normalizeAgentSpec,
@@ -40,15 +38,15 @@ import {
 	UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD,
 	withoutDelegationStandInModel,
 } from "./bundle-support.js";
-import { assessCapabilityMismatch, type CapabilityMismatch } from "./capability-match.js";
-import { enforceCapabilityGate, resolveDispatchConnection } from "./connection-resolution.js";
+import { assessCapabilityMismatch } from "./capability-match.js";
+import { enforceCapabilityGate, type ResolvedConnection, resolveDispatchConnection } from "./connection-resolution.js";
 import type { DispatchDerivedGrants, DispatchPlanTaskResolution, DispatchRequest } from "./contract.js";
 import { withheldLines, writeModeLine } from "./envelope.js";
 import { type EffectiveSettings, judgeRoutedPermit, resolveDispatchEnvelopeStage } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { architectPlanOutsideWriteRoots, isSelectableArchitectPlan } from "./intent-compatibility.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
-import { resolveDispatchHosts } from "./placement.js";
+import { type FleetPlacementPreview, resolveDispatchHosts } from "./placement.js";
 import { parseRouteOriginString, routeResolutionSummary } from "./route-decision.js";
 import { planCardLimits, resolveRunWall, runWallCapMs } from "./run-limits.js";
 import {
@@ -64,7 +62,7 @@ import {
 } from "./runtime-enforceability.js";
 import { assertTurnConstraintCompatibility } from "./tool-constraints.js";
 import { validateJobSpec } from "./validation.js";
-import { assertWorkerContextRequest, hasCallerPersonaOverride } from "./worker-dynamic-prompt.js";
+import { assertWorkerContextRequest, hasCallerPersonaOverride, withoutBoundSkill } from "./worker-dynamic-prompt.js";
 import { workerMcpRuntimeRefusal } from "./worker-mcp.js";
 import {
 	hookExtensionIds,
@@ -74,6 +72,7 @@ import {
 	resolveEffectiveWorkerBudget,
 	unhookedWorkerHooks,
 } from "./worker-spec.js";
+import type { CheckoutRootLookup } from "./worktree/task-worktree.js";
 
 export function createRoutePreview(rt: DispatchRuntime) {
 	const { options } = rt;
@@ -113,11 +112,13 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	 * Refuses a recipe the request may not run, before any route is resolved, and answers the capability mismatch it
 	 * only flags. Dispatch and preview share it, so a plan never shows a run admission refuses.
 	 */
-	function assertRecipeAdmissible(
-		req: DispatchRequest,
-		recipe: AgentRecipe,
-		settings: EffectiveSettings,
-	): { spec: AgentSpec; capabilityMismatch: CapabilityMismatch | null } {
+	function admitRecipe(req: DispatchRequest, settings: EffectiveSettings, placed?: FleetPlacementPreview) {
+		const declared = agents.get(req.agentId);
+		if (!declared)
+			throw new Error(
+				`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
+			);
+		const recipe = req.withoutSkill === undefined ? declared : withoutBoundSkill(declared, req.withoutSkill);
 		// Resolve the applied contract once here so a caller's summary allowance
 		// on a recipe that carries no summary or an invalid architect plan intent
 		// fails before any model boots.
@@ -167,7 +168,57 @@ export function createRoutePreview(rt: DispatchRuntime) {
 						isSelectableArchitectPlan(req, recipe),
 					);
 		if (planOutside !== null) throw new Error(planOutside);
-		return { spec, capabilityMismatch };
+		const placement = placed ?? previewHost(req);
+		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
+		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, {
+			noMcp: options?.noMcp === true,
+			spec,
+			contract,
+		});
+		return {
+			req,
+			settings,
+			recipe,
+			spec,
+			capabilityMismatch,
+			appliedResultContract: contract ?? null,
+			placement,
+			pathScope,
+			admission,
+		};
+	}
+
+	// Reject an incompatible runtime before asking the operator to install its SDK.
+	function assertWorkerRuntime(input: ReturnType<typeof admitRecipe>, runtime: RuntimeDescriptor): void {
+		const refusal = workerMcpRuntimeRefusal(input.req.agentId, input.admission.allowedTools, runtime);
+		if (refusal !== null) throw new Error(refusal);
+		assertWorkerContextRequest(input.req, runtime.kind === "http");
+	}
+
+	/** Launch reruns these decisions after metadata and placement settle; a preview never authorizes a later run. */
+	function admitEnvelope(
+		input: ReturnType<typeof admitRecipe>,
+		connection: ResolvedConnection,
+		checkoutRoot?: CheckoutRootLookup,
+	) {
+		const { req, spec, settings, placement } = input;
+		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);
+		assertDenyToolsEnforceable(connection.runtime, req.denyTools);
+		const stage = resolveDispatchEnvelopeStage({
+			...input,
+			connection,
+			liveSettings: withLiveAutonomy(settings),
+			judgeSeated: options?.workerAskJudge !== undefined,
+			...(checkoutRoot === undefined ? {} : { checkoutRoot }),
+		});
+		assertPostRuntimeToolCompatibility(req.agentId, spec, stage.envelope, connection);
+		if (req.turnConstraints !== undefined)
+			assertTurnConstraintCompatibility(req, stage.tools, connection.runtime.kind === "http", agents.listSpecs());
+		if (!judgeRoutedPermit(stage.permit, settings))
+			assertMainGrantRoutable(req, connection.runtime, stage.permit, placement.host);
+		const workerPermissionMode = workerPermissionModeForPermit(stage.permit.allowance);
+		assertRuntimeCanHonorWorkerPermissionMode(connection.runtime, workerPermissionMode);
+		return { ...stage, workerPermissionMode };
 	}
 
 	function describeHostOrigin(origin: RouteOrigin | null): string {
@@ -361,44 +412,17 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			return { resolution, grants: null, pricing: null };
 		}
 
-		const recipe = agents.get(req.agentId);
-		if (!recipe)
-			throw new Error(
-				`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
-			);
-		const { spec: agentSpec } = assertRecipeAdmissible(req, recipe, settings);
-		const placement = previewHost(req);
-		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
-		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
+		const admitted = admitRecipe(req, settings);
+		const { recipe, spec: agentSpec, placement, admission } = admitted;
 		const connection = resolveDispatchConnection(req, recipe, settings, providers, {
 			measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor },
 			live: rt.route.liveContextFor(req, settings, placement.host.id, effectiveReads, waveView),
 		});
-		assertWorkerContextRequest(req, connection.runtime.kind === "http");
-		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);
-		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, connection.runtime);
-		if (mcpRuntimeRefusal !== null) throw new Error(mcpRuntimeRefusal);
-		assertDenyToolsEnforceable(connection.runtime, req.denyTools);
+		assertWorkerRuntime(admitted, connection.runtime);
 		// Preview resolves the envelope the run will: one function, so the card shows what the run gets (M7).
-		const stage = resolveDispatchEnvelopeStage({
-			req,
-			recipe,
-			spec: agentSpec,
-			admission,
-			connection,
-			settings,
-			liveSettings: withLiveAutonomy(settings),
-			pathScope,
-			judgeSeated: options?.workerAskJudge !== undefined,
-			placement,
-			...(checkoutRoot === undefined ? {} : { checkoutRoot }),
-		});
+		const stage = admitEnvelope(admitted, connection, checkoutRoot);
 		const effectiveTools = stage.tools;
 		const previewPermit = stage.permit;
-		assertPostRuntimeToolCompatibility(req.agentId, agentSpec, stage.envelope, connection);
-		assertTurnConstraintCompatibility(req, effectiveTools, connection.runtime.kind === "http", agents.listSpecs());
-		if (!judgeRoutedPermit(previewPermit, settings)) assertMainGrantRoutable(req, connection.runtime, previewPermit);
-		assertRuntimeCanHonorWorkerPermissionMode(connection.runtime, workerPermissionModeForPermit(previewPermit.allowance));
 		assertResponseSchemaEnforceable(
 			connection.runtime,
 			connection.modelCapabilities,
@@ -481,7 +505,9 @@ export function createRoutePreview(rt: DispatchRuntime) {
 
 	return {
 		assertAcpDelegationAdmissible,
-		assertRecipeAdmissible,
+		admitRecipe,
+		assertWorkerRuntime,
+		admitEnvelope,
 		assertWorkerHooksCarried,
 		previewFixed,
 		previewFixedStages,
