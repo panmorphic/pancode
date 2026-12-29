@@ -4,8 +4,20 @@
 /** A worker's contract report in the words it holds, for every surface that prints a run's answer. */
 
 import { jsonObject } from "../../core/json-payload.js";
+import type { RunSettled } from "../../core/telemetry/run-schemas.js";
 import { isPartialWorkOutcomeCode, PARTIAL_WORK_SHORT_LABEL, runRecordWord } from "../../core/views/run-lifecycle.js";
 import type { RunEnvelope, RunResult } from "./types.js";
+
+/** Placement and model routing are independent: a worker here can use a model served by another machine. */
+export function runPlacement(
+	run:
+		| Pick<RunEnvelope, "agentId" | "host" | "connectionId" | "wireModelId">
+		| Pick<RunSettled, "agentId" | "host" | "route">,
+): string {
+	const { connectionId, wireModelId } = "route" in run ? run.route : run;
+	const where = run.host?.kind === "ssh" ? run.host.id : "this machine";
+	return `agent=${run.agentId} on ${where}, ${connectionId}/${wireModelId}`;
+}
 
 /** A cancellation or declared partial work with kept changes is not a crash. */
 export function runResultWord(run: RunEnvelope | RunResult | null): string {

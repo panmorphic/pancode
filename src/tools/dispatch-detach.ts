@@ -40,6 +40,7 @@ import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisio
 import { launchDispatchPlan } from "../domains/dispatch/launch-dispatch-plan.js";
 import type { LiveCollectiveHandle } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
+import { runPlacement } from "../domains/dispatch/report-words.js";
 import type { DispatchPlanOptions } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { gitHeadCommit } from "../domains/dispatch/worktree/task-worktree.js";
@@ -702,6 +703,20 @@ async function registerBatchRecord(
 	}
 }
 
+function detachedRunLines(dispatch: DispatchContract, runs: readonly DetachedBatchRun[], stepIds?: readonly string[]) {
+	let checksWithheld = false;
+	const lines = runs.map((run, index) => {
+		const admitted = dispatch.getRun(run.runId);
+		const withheld = admitted?.projection?.withheld ?? [];
+		checksWithheld ||= withheld.some((entry) => entry.reason === "write-roots-unconfined");
+		const step = stepIds?.[index];
+		const placement = admitted ? runPlacement(admitted) : "placement unavailable";
+		return `- ${run.assignmentId}${step ? ` task=${step}` : ""} ${placement}${withheld.length ? ` [withheld: ${withheld.map((e) => e.capability).join(", ")}]` : ""}`;
+	});
+	if (checksWithheld) lines.push(CHECKS_WITHHELD_DETACHED);
+	return lines;
+}
+
 export async function runDetached(input: DispatchPlanLaunchInput, onStarted?: () => void): Promise<ToolResult> {
 	const { deps } = input;
 	if (!deps.dispatch.detached) return { kind: "error", message: "dispatch: detach is not supported in this context" };
@@ -725,18 +740,11 @@ export async function runDetached(input: DispatchPlanLaunchInput, onStarted?: ()
 		await launch.done;
 		return { kind: "ok", output: batchId };
 	}
-	const withheldOf = (run: DetachedBatchRun) => deps.dispatch.getRun(run.runId)?.projection?.withheld ?? [];
 	const head = `dispatch (detached) batch=${batchId}${collective ? ` collective=${collective.collective}` : ""} started ${runs.length} run(s)${canceledStepIds.length ? ` (${canceledStepIds.length} queued canceled: ${canceledStepIds.join(", ")})` : ""}`;
 	const lines = [
 		...(ledgerUnavailable !== undefined ? [`[warning] ${ledgerUnavailable}`] : []),
 		head,
-		...runs.map((run, i) => {
-			const w = withheldOf(run);
-			return `- ${run.assignmentId} task=${stepIds[i]} agent=${run.agentId}${w.length ? ` [withheld: ${w.map((e) => e.capability).join(", ")}]` : ""}`;
-		}),
-		...(runs.some((r) => withheldOf(r).some((e) => e.reason === "write-roots-unconfined"))
-			? [CHECKS_WITHHELD_DETACHED]
-			: []),
+		...detachedRunLines(deps.dispatch, runs, stepIds),
 		"",
 		detachedNextStep(batchId),
 	];
@@ -830,12 +838,12 @@ export async function backgroundedDispatchResult(
 			: `dispatch (${mode}): the wait ended; workers keep running in the background. ${tail}`;
 	const lines = [
 		head,
-		...live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
+		...detachedRunLines(deps.dispatch, live),
 		...converted.pending.map((id) => `- ${id} (waiting)`),
 		...(yielded.length ? ["", ...yielded.flatMap(grantRequestLines)] : []),
 		...(settled.length
 			? [
-					`${settled.length} earlier ${mode} step(s) had already finished: ${settled.map((r) => r.receipt.runId).join(", ")}. Read them with monitor(action="record", target=<id>).`,
+					`${settled.length} earlier ${mode} step(s) had already finished: ${settled.map(({ receipt }) => `${receipt.runId} ${runPlacement(receipt)}`).join("; ")}. Read them with monitor(action="record", target=<id>).`,
 				]
 			: []),
 		"",
