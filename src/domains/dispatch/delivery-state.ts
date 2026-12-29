@@ -42,6 +42,7 @@ import { readDeliveryFile } from "../../lib/worker-wire/delivery-log.js";
 import { validateWorkReturnPolicy, type WorkReturnPolicy } from "../../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../../lib/worker-wire/spec-contract.js";
 import type { RunLimits } from "./run-limits.js";
+import { helperContract, type WorkerHelperContext } from "./worker-helper-result.js";
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const AES_GCM_IV_BYTES = 12;
@@ -211,6 +212,7 @@ export interface HomeRecoverySeed {
 	deadlineMs: number | null;
 	cancelRequested: boolean;
 	resultContractKind: string | null;
+	helper?: WorkerHelperContext;
 	checkIds: ReadonlyArray<string>;
 	baseline: string | null;
 	parentRunId: string | null;
@@ -936,6 +938,25 @@ function parseHomeDeliveryRecord(value: unknown, source = "delivery.json"): Home
 	};
 }
 
+function parseRecoveryHelper(value: unknown, kind: unknown, source: string): WorkerHelperContext {
+	if (!isRecord(value)) throw new Error(`${source} must be an object`);
+	assertExactKeys(value, ["contract", "networkAllowed", "gitHelpers", "scratchRoots"], source);
+	const contract = helperContract(value.contract, `${source}.contract`);
+	if (contract.kind !== kind) throw new Error(`${source}.contract disagrees with the admitted result contract`);
+	if (
+		typeof value.networkAllowed !== "boolean" ||
+		typeof value.gitHelpers !== "boolean" ||
+		!Array.isArray(value.scratchRoots)
+	)
+		throw new Error(`${source} has invalid validation inputs`);
+	return {
+		contract,
+		networkAllowed: value.networkAllowed,
+		gitHelpers: value.gitHelpers,
+		scratchRoots: value.scratchRoots.map((root) => assertNonEmptyString(root, `${source}.scratchRoots`)),
+	};
+}
+
 function parseRecoverySeed(value: unknown, source = "seed.enc"): HomeRecoverySeed {
 	if (!isRecord(value)) throw new Error(`${source} must be an object`);
 	assertExactKeys(
@@ -958,6 +979,7 @@ function parseRecoverySeed(value: unknown, source = "seed.enc"): HomeRecoverySee
 			"deadlineMs",
 			"cancelRequested",
 			"resultContractKind",
+			"helper",
 			"checkIds",
 			"baseline",
 			"parentRunId",
@@ -1005,6 +1027,9 @@ function parseRecoverySeed(value: unknown, source = "seed.enc"): HomeRecoverySee
 		deadlineMs: value.deadlineMs === null ? null : assertNonNegSafeInt(value.deadlineMs, `${source}.deadlineMs`),
 		cancelRequested: value.cancelRequested,
 		resultContractKind: assertNullableString(value.resultContractKind, `${source}.resultContractKind`, 128),
+		...(value.helper === undefined
+			? {}
+			: { helper: parseRecoveryHelper(value.helper, value.resultContractKind, `${source}.helper`) }),
 		checkIds: [...value.checkIds],
 		baseline: assertNullableString(value.baseline, `${source}.baseline`, 128),
 		parentRunId: assertNullableString(value.parentRunId, `${source}.parentRunId`, 128),
