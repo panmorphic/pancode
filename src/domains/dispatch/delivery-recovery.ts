@@ -56,8 +56,9 @@ import {
 import { readRunJournalRecords, readSettledRun, telemetryRunDirectory } from "../telemetry/index.js";
 import { markDeliveryControlConsumed, readPendingDeliveryControls } from "./delivery-controls.js";
 import { deliverSignedHomeReceipt, verifyLocalSealedDelivery } from "./delivery-receipt.js";
-import { assembleStagedWorkArtifacts, type DeliveryGitRunner, returnStagedWork } from "./delivery-return.js";
+import { type DeliveryGitRunner, returnStagedWork } from "./delivery-return.js";
 import {
+	assembleStagedWorkArtifacts,
 	type ReconstructedStage,
 	reconstructContiguousCursors,
 	type StageDeliveryRecordResult,
@@ -693,13 +694,7 @@ async function completeFromFinalMeta(
 		try {
 			workSidecar = readHomeWorkReturnSidecar(rt.stateDir, rt.runId, delivery.deliveryId, rt.privateKeyPem);
 			if (workSidecar === null) throw new Error("SSH work return: frozen stage/return.enc work-return policy is missing");
-			const assembled = assembleStagedWorkArtifacts({
-				stateDir: rt.stateDir,
-				runId: rt.runId,
-				deliveryId: delivery.deliveryId,
-				keys: rt.keys,
-				expectedManifest: verified.workManifest,
-			});
+			const assembled = assembleStagedWorkArtifacts(verified.reconstructed, delivery.deliveryId, verified.workManifest);
 			const holdReason = verifiedDelivery.cancelRequested
 				? "run was canceled; automatic worktree apply withheld"
 				: verified.meta.exitCode !== 0
@@ -712,9 +707,7 @@ async function completeFromFinalMeta(
 				rootDigest: verified.rootDigest,
 				worktree: { ...workSidecar.taskWorktree, parent: dirname(workSidecar.taskWorktree.path) },
 				policy: workSidecar.policy,
-				manifest: assembled.manifest,
-				bundleBytes: assembled.bundleBytes,
-				filePayloads: assembled.filePayloads,
+				...assembled,
 				// The frozen policy enforces the original roots and protected paths on restart.
 				writeRoots: [],
 				protectedPaths: [],

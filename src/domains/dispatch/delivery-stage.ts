@@ -35,6 +35,7 @@ import {
 	verifyMetaMac,
 } from "../../lib/worker-wire/delivery-codec.js";
 import {
+	computeWorkManifestDigest,
 	EMPTY_SHA256_HEX,
 	parseWorkChunkPayload,
 	summarizeWorkManifest,
@@ -426,15 +427,18 @@ function spansEqual(actual: FileSpan, expected: FileSpan): boolean {
 	);
 }
 
-function verifyWorkPayloadCoverage(input: {
-	deliveryId: string;
-	meta: FinalSpoolMeta;
-	workBundleRecords: ReadonlyArray<StagedRecord>;
-	workFileRecords: ReadonlyArray<StagedRecord>;
-}): { ok: true; manifest: WorkManifest } | { ok: false; reason: string } {
-	if (input.meta.work === null || input.meta.lanes.work === null) {
-		return { ok: false, reason: "final metadata missing work summary or work spans" };
-	}
+interface WorkPayloads {
+	bundleBytes: Buffer | null;
+	filePayloads: Map<string, Buffer>;
+}
+
+/** Stream the same checks for final metadata and import, retaining bytes only for the latter. */
+function verifyWorkPayloadCoverage(
+	input: ReconstructedStage,
+	deliveryId: string,
+	expected: FinalSpoolMeta["work"],
+	payloads?: WorkPayloads,
+): { ok: true; manifest: WorkManifest } | { ok: false; reason: string } {
 	if (input.workFileRecords.length < 1) {
 		return { ok: false, reason: "work-files.enc missing encrypted WorkManifest record" };
 	}
@@ -456,21 +460,21 @@ function verifyWorkPayloadCoverage(input: {
 		};
 	}
 
-	if (manifest.deliveryId !== input.deliveryId) {
+	if (manifest.deliveryId !== deliveryId) {
 		return { ok: false, reason: "WorkManifest deliveryId mismatch" };
 	}
 
 	const summary = summarizeWorkManifest(manifest);
-	const expected = input.meta.work;
 	if (
-		summary.manifestDigest !== expected.manifestDigest ||
-		summary.baseCommit !== expected.baseCommit ||
-		summary.tip !== expected.tip ||
-		summary.fileCount !== expected.fileCount ||
-		summary.plainBytes !== expected.plainBytes ||
-		summary.unaccountedWork !== expected.unaccountedWork ||
-		summary.unreturnedCount !== expected.unreturnedCount ||
-		summary.complete !== expected.complete
+		expected !== null &&
+		(summary.manifestDigest !== expected.manifestDigest ||
+			summary.baseCommit !== expected.baseCommit ||
+			summary.tip !== expected.tip ||
+			summary.fileCount !== expected.fileCount ||
+			summary.plainBytes !== expected.plainBytes ||
+			summary.unaccountedWork !== expected.unaccountedWork ||
+			summary.unreturnedCount !== expected.unreturnedCount ||
+			summary.complete !== expected.complete)
 	) {
 		return { ok: false, reason: "recomputed WorkSummary disagrees with final metadata" };
 	}
@@ -482,6 +486,7 @@ function verifyWorkPayloadCoverage(input: {
 		}
 	} else {
 		const bundleHash = createHash("sha256");
+		const chunks: Buffer[] = [];
 		let bundleOffset = 0;
 		for (const rec of input.workBundleRecords) {
 			let chunk: WorkChunkPayload;
@@ -508,6 +513,8 @@ function verifyWorkPayloadCoverage(input: {
 			const decoded = Buffer.from(chunk.contentBase64, "base64");
 			bundleHash.update(decoded);
 			bundleOffset += decoded.byteLength;
+			if (bundleOffset > manifest.bundle.bytes) return { ok: false, reason: "bundle exceeds declared bytes" };
+			if (payloads) chunks.push(decoded);
 		}
 		if (bundleOffset !== manifest.bundle.bytes) {
 			return {
@@ -519,14 +526,15 @@ function verifyWorkPayloadCoverage(input: {
 		if (actualBundleSha !== manifest.bundle.sha256) {
 			return { ok: false, reason: "work.bundle plaintext sha256 disagrees with WorkManifest" };
 		}
+		if (payloads) payloads.bundleBytes = Buffer.concat(chunks, bundleOffset);
 	}
 
 	// Verify separate `source === "files"` entries from remaining workFileRecords.
-	const fileTrackers = new Map<number, { offset: number; hash: Hash }>();
+	const fileTrackers = new Map<number, { offset: number; hash: Hash; chunks: Buffer[]; bytes: number }>();
 	for (let idx = 0; idx < manifest.entries.length; idx += 1) {
 		const entry = manifest.entries[idx];
 		if (entry !== undefined && entry.source === "files") {
-			fileTrackers.set(idx, { offset: 0, hash: createHash("sha256") });
+			fileTrackers.set(idx, { offset: 0, hash: createHash("sha256"), chunks: [], bytes: entry.bytes });
 		}
 	}
 
@@ -563,6 +571,8 @@ function verifyWorkPayloadCoverage(input: {
 		const decoded = Buffer.from(chunk.contentBase64, "base64");
 		tracker.hash.update(decoded);
 		tracker.offset += decoded.byteLength;
+		if (tracker.offset > tracker.bytes) return { ok: false, reason: "file exceeds declared bytes" };
+		if (payloads) tracker.chunks.push(decoded);
 	}
 
 	for (const [entryIndex, tracker] of fileTrackers.entries()) {
@@ -581,9 +591,32 @@ function verifyWorkPayloadCoverage(input: {
 				reason: `work file entry[${entryIndex}] '${entry.path}' sha256 disagrees with manifest`,
 			};
 		}
+		if (payloads) payloads.filePayloads.set(entry.path, Buffer.concat(tracker.chunks, tracker.offset));
 	}
 
 	return { ok: true, manifest };
+}
+
+export function assembleStagedWorkArtifacts(
+	reconstructed: ReconstructedStage,
+	deliveryId: string,
+	expectedManifest?: WorkManifest,
+): WorkPayloads & { manifest: WorkManifest } {
+	if (reconstructed.corrupt !== null) {
+		const { lane, seq, reason } = reconstructed.corrupt;
+		throw new Error(`corrupt staged work record (${lane}#${seq}): ${reason}`);
+	}
+	const extra = reconstructed.extraRecords[0];
+	if (extra) throw new Error(`unexpected extra staged record (${extra.lane}#${extra.seq})`);
+	const payloads: WorkPayloads = { bundleBytes: null, filePayloads: new Map() };
+	const checked = verifyWorkPayloadCoverage(reconstructed, deliveryId, null, payloads);
+	if (!checked.ok) throw new Error(checked.reason);
+	if (
+		expectedManifest !== undefined &&
+		computeWorkManifestDigest(checked.manifest) !== computeWorkManifestDigest(expectedManifest)
+	)
+		throw new Error("assembled WorkManifest digest disagrees with verified metadata");
+	return { manifest: checked.manifest, ...payloads };
 }
 
 /**
@@ -681,12 +714,9 @@ export function stageAndVerifyFinalMeta(input: StageAndVerifyFinalMetaInput): St
 		if (!spansEqual(reconstructed.spans.workFiles, parsed.lanes.work.files)) {
 			return { ok: false, conflict: false, reason: "staged work-files span disagrees with final metadata" };
 		}
-		const workCheck = verifyWorkPayloadCoverage({
-			deliveryId: delivery.deliveryId,
-			meta: parsed,
-			workBundleRecords: reconstructed.workBundleRecords,
-			workFileRecords: reconstructed.workFileRecords,
-		});
+		if (parsed.work === null)
+			return { ok: false, conflict: false, reason: "final metadata missing work summary or work spans" };
+		const workCheck = verifyWorkPayloadCoverage(reconstructed, delivery.deliveryId, parsed.work);
 		if (!workCheck.ok) {
 			return { ok: false, conflict: false, reason: workCheck.reason };
 		}

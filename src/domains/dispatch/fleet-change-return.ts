@@ -10,12 +10,8 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { canonicalDeliveryJson, deriveDeliveryKeys } from "../../lib/worker-wire/delivery-codec.js";
 import type { WorkManifest } from "../../lib/worker-wire/delivery-work.js";
-import {
-	assembleStagedWorkArtifacts,
-	type DeliveryGitRunner,
-	returnStagedWork,
-	verifyReturnedCommit,
-} from "./delivery-return.js";
+import { type DeliveryGitRunner, returnStagedWork, verifyReturnedCommit } from "./delivery-return.js";
+import { assembleStagedWorkArtifacts, reconstructContiguousCursors } from "./delivery-stage.js";
 import {
 	type DeliveryFaultHook,
 	type HomeDeliveryIo,
@@ -306,20 +302,16 @@ export async function importStagedFleetChanges(input: ImportStagedFleetChangesIn
 		throw new Error("SSH work return: local task worktree identity disagrees with frozen stage/return.enc");
 	}
 
-	const assembled = assembleStagedWorkArtifacts({
-		stateDir: input.stateDir,
-		runId: input.runId,
-		deliveryId: input.deliveryId,
-		keys,
-		...(input.expectedManifest !== undefined ? { expectedManifest: input.expectedManifest } : {}),
-	});
+	const assembled = assembleStagedWorkArtifacts(
+		reconstructContiguousCursors(input.stateDir, input.runId, input.deliveryId, keys),
+		input.deliveryId,
+		input.expectedManifest,
+	);
 
 	const { imported, reconciled, work } = await returnStagedWork({
 		...input,
 		policy: sidecar.policy,
-		manifest: assembled.manifest,
-		bundleBytes: assembled.bundleBytes,
-		filePayloads: assembled.filePayloads,
+		...assembled,
 	});
 
 	updateHomeDeliveryRecord(

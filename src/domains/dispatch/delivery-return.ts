@@ -21,16 +21,13 @@ import { isRecord } from "../../core/type-guards.js";
 import {
 	canonicalDeliveryJson,
 	DELIVERY_ID_RE,
-	type DeliveryKeys,
 	parseStrictJsonObject,
 	SHA256_HEX_RE,
 } from "../../lib/worker-wire/delivery-codec.js";
 import {
-	computeWorkManifestDigest,
 	EMPTY_SHA256_HEX,
 	isPathPermittedByWorkReturn,
 	normalizeWorkRelativePath,
-	parseWorkChunkPayload,
 	parseWorkManifest,
 	validateWorkReturnPolicy,
 	type WorkManifest,
@@ -39,7 +36,6 @@ import {
 	type WorkUnreturnedEntry,
 } from "../../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../../lib/worker-wire/spec-contract.js";
-import { type ReconstructedStage, reconstructContiguousCursors } from "./delivery-stage.js";
 import {
 	type DeliveryFaultHook,
 	ensureOwnedPrivateDirSync,
@@ -71,21 +67,6 @@ export interface DeliveryGitResult {
 
 /** Injectable Git runner; production defaults strictly to `gitVia` (`src/core/internal-git-run.ts`, Rule 24). */
 export type DeliveryGitRunner = (cwd: string, args: ReadonlyArray<string>) => Promise<DeliveryGitResult>;
-
-export interface AssembleStagedWorkInput {
-	stateDir: string;
-	runId: string;
-	deliveryId: string;
-	keys: DeliveryKeys;
-	expectedManifest?: WorkManifest;
-}
-
-export interface AssembledStagedWork {
-	manifest: WorkManifest;
-	bundleBytes: Buffer | null;
-	filePayloads: Map<string, Buffer>;
-	reconstructed: ReconstructedStage;
-}
 
 export interface StagedReturnedFile {
 	pathId: string;
@@ -335,132 +316,6 @@ function writeApplyIntent(
 	const paths = homeDeliveryPaths(stateDir, validated.runId);
 	writeAtomicHomeFileSync(paths.applyIntentPath, `${JSON.stringify(validated, null, "\t")}\n`, io, fault, faultPrefix);
 	return validated;
-}
-
-/**
- * Decrypt and assemble staged work artifacts from `runs/<runId>/stage/<deliveryId>/work/*.rec`:
- *   - Reconstructs `work.bundle.enc` chunks into exact binary bundle bytes, verifying `bytes` and `sha256`.
- *   - Parses `work-files.enc` record 0 as `WorkManifest` and remaining file chunks into `filePayloads`,
- *     verifying every entry's `bytes` and `sha256` against `WorkManifest`.
- */
-export function assembleStagedWorkArtifacts(input: AssembleStagedWorkInput): AssembledStagedWork {
-	if (!DELIVERY_ID_RE.test(input.deliveryId)) {
-		throw new Error("assembleStagedWorkArtifacts: invalid deliveryId");
-	}
-	const reconstructed = reconstructContiguousCursors(input.stateDir, input.runId, input.deliveryId, input.keys);
-	if (reconstructed.corrupt !== null) {
-		throw new Error(
-			`corrupt staged work record (${reconstructed.corrupt.lane}#${reconstructed.corrupt.seq}): ${reconstructed.corrupt.reason}`,
-		);
-	}
-	if (reconstructed.extraRecords.length > 0) {
-		const first = reconstructed.extraRecords[0];
-		throw new Error(`unexpected extra staged record (${first?.lane}#${first?.seq})`);
-	}
-	if (reconstructed.workFileRecords.length < 1) {
-		throw new Error("staged work delivery is missing encrypted WorkManifest");
-	}
-
-	const firstFileRec = reconstructed.workFileRecords[0];
-	if (firstFileRec === undefined) {
-		throw new Error("staged work delivery is missing encrypted WorkManifest");
-	}
-	const firstChunk = parseWorkChunkPayload(
-		parseStrictJsonObject(firstFileRec.plaintext.toString("utf8").trim(), "work-files#0"),
-		"work-files#0",
-	);
-	if (firstChunk.kind !== "manifest") {
-		throw new Error("first work-files record is not a WorkManifest");
-	}
-	const manifest = firstChunk.manifest;
-	if (manifest.deliveryId !== input.deliveryId) {
-		throw new Error("WorkManifest deliveryId mismatch");
-	}
-	if (
-		input.expectedManifest !== undefined &&
-		computeWorkManifestDigest(manifest) !== computeWorkManifestDigest(input.expectedManifest)
-	) {
-		throw new Error("assembled WorkManifest digest disagrees with verified metadata");
-	}
-
-	let bundleBytes: Buffer | null = null;
-	if (manifest.bundle === null) {
-		if (reconstructed.workBundleRecords.length !== 0) {
-			throw new Error("unexpected bundle chunks present when WorkManifest.bundle is null");
-		}
-	} else {
-		const chunks: Buffer[] = [];
-		let offset = 0;
-		for (const rec of reconstructed.workBundleRecords) {
-			const chunk = parseWorkChunkPayload(
-				parseStrictJsonObject(rec.plaintext.toString("utf8").trim(), `work.bundle#${rec.seq}`),
-				`work.bundle#${rec.seq}`,
-			);
-			if (chunk.kind !== "bundle") {
-				throw new Error(`work.bundle record #${rec.seq} is not a bundle chunk`);
-			}
-			if (chunk.offset !== offset) {
-				throw new Error(`work.bundle chunk #${rec.seq} offset ${chunk.offset} disagrees with expected ${offset}`);
-			}
-			const decoded = Buffer.from(chunk.contentBase64, "base64");
-			chunks.push(decoded);
-			offset += decoded.byteLength;
-		}
-		bundleBytes = Buffer.concat(chunks, offset);
-		if (bundleBytes.byteLength !== manifest.bundle.bytes) {
-			throw new Error(
-				`assembled git bundle bytes ${bundleBytes.byteLength} disagrees with manifest ${manifest.bundle.bytes}`,
-			);
-		}
-		if (sha256Hex(bundleBytes) !== manifest.bundle.sha256) {
-			throw new Error("assembled git bundle sha256 disagrees with WorkManifest");
-		}
-	}
-
-	const collectors = new Map<number, { entry: WorkManifestEntry; offset: number; chunks: Buffer[] }>();
-	for (let idx = 0; idx < manifest.entries.length; idx += 1) {
-		const entry = manifest.entries[idx];
-		if (entry !== undefined && entry.source === "files") {
-			collectors.set(idx, { entry, offset: 0, chunks: [] });
-		}
-	}
-
-	for (let i = 1; i < reconstructed.workFileRecords.length; i += 1) {
-		const rec = reconstructed.workFileRecords[i];
-		if (rec === undefined) continue;
-		const chunk = parseWorkChunkPayload(
-			parseStrictJsonObject(rec.plaintext.toString("utf8").trim(), `work-files#${rec.seq}`),
-			`work-files#${rec.seq}`,
-		);
-		if (chunk.kind !== "file") {
-			throw new Error(`work-files record #${rec.seq} must be a file chunk`);
-		}
-		const collector = collectors.get(chunk.entryIndex);
-		if (collector === undefined) {
-			throw new Error(`work-files chunk #${rec.seq} references non-file entryIndex ${chunk.entryIndex}`);
-		}
-		if (chunk.offset !== collector.offset) {
-			throw new Error(`work-files chunk #${rec.seq} offset ${chunk.offset} disagrees with expected ${collector.offset}`);
-		}
-		const decoded = Buffer.from(chunk.contentBase64, "base64");
-		collector.chunks.push(decoded);
-		collector.offset += decoded.byteLength;
-	}
-
-	const filePayloads = new Map<string, Buffer>();
-	for (const { entry, offset, chunks } of collectors.values()) {
-		const payload = Buffer.concat(chunks, offset);
-		if (payload.byteLength !== entry.bytes) {
-			throw new Error(`assembled file '${entry.path}' bytes ${payload.byteLength} disagrees with manifest ${entry.bytes}`);
-		}
-		const digest = payload.byteLength === 0 ? EMPTY_SHA256_HEX : sha256Hex(payload);
-		if (digest !== entry.sha256) {
-			throw new Error(`assembled file '${entry.path}' sha256 disagrees with WorkManifest`);
-		}
-		filePayloads.set(entry.path, payload);
-	}
-
-	return { manifest, bundleBytes, filePayloads, reconstructed };
 }
 
 function normalizeProtectedBoundaries(
