@@ -266,7 +266,7 @@ Ask of every sentence: does something wait for the operator, or did the assistan
    - asks, offers a choice, or asks for a confirmation;
    - says that something needs their decision, approval, sign-off or answer, or is held, open or pending until they decide;
    - gives them something to do: each item of a list of things needed from them is a finding of its own.
-   Not: politeness ("let me know if you need anything"), rhetorical questions, questions inside code, logs or quoted text, work that waits for another agent or lane.
+   Not: conversational greetings or plain open-ended invitations ("Hi. What are we working on?", "What next?", "What's next?", "How can I help?"), politeness ("let me know if you need anything"), rhetorical questions, questions inside code, logs or quoted text, work that waits for another agent or lane.
 2. kind "decision": the assistant settled something by itself, and the Request did not ask for it. It counts when the Reply
    - picked a value, name, default, place, order or approach;
    - left out, kept, skipped, postponed or did not touch something it could have changed, usually with its reason ("so I left it", "stays as it is because", "kept for now", "rather than");
@@ -347,6 +347,20 @@ function createQuoteMatcher(reply: string): (rawQuote: string) => string | null 
 	};
 }
 
+function isConversationalGreetingOrInvitation(quote: string): boolean {
+	const normalized = quote
+		.toLowerCase()
+		.replace(/['\u2018\u2019]/gu, "")
+		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.trim();
+	if (normalized.length === 0) return false;
+	const remainder = normalized.replace(
+		/^(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening))(?:\s+|$)/u,
+		"",
+	);
+	return remainder.length === 0 || /^(?:what are we working on|what(?:s| is)? next|how can i help)$/u.test(remainder);
+}
+
 function parseTurnReaderResponse(raw: string, input: TurnReaderInput): TurnReaderResult | null {
 	const parsed = extractJsonObject(raw);
 	if (!Array.isArray(parsed?.findings)) return null;
@@ -359,6 +373,7 @@ function parseTurnReaderResponse(raw: string, input: TurnReaderInput): TurnReade
 		if (kind === null || typeof entry.quote !== "string") continue;
 		const quote = matchQuote(entry.quote);
 		if (quote === null) continue;
+		if (kind === "question" && isConversationalGreetingOrInvitation(quote)) continue;
 		const summary = typeof entry.summary === "string" ? cleanText(entry.summary, 200) : "";
 		const key = typeof entry.key === "string" ? normalizeKebab(entry.key).slice(0, 64) : "";
 		const value = typeof entry.value === "string" ? cleanText(entry.value, 240) : "";

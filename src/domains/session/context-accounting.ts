@@ -12,7 +12,7 @@ import { DEFAULT_COMPACTION_THRESHOLD } from "./compaction/auto.js";
 import { categoryForSegment } from "./context-ledger.js";
 import type { ContextEvictionEntry, EvictionAnchor, SessionEntry } from "./entries.js";
 
-const IMAGE_CHAR_ESTIMATE = 4800;
+export const IMAGE_CHAR_ESTIMATE = 4800;
 const MESSAGE_OVERHEAD_TOKENS = 16;
 
 interface AgentContextEstimateInput {
@@ -137,10 +137,20 @@ function blockChars(block: unknown): number {
 	return jsonLength(block);
 }
 
+function hasImageBlock(blocks: ReadonlyArray<unknown>): boolean {
+	return blocks.some((block) => isRecord(block) && block.type === "image");
+}
+
 function contentChars(content: unknown): number {
 	if (typeof content === "string") return content.length;
-	if (!Array.isArray(content)) return jsonLength(content);
-	return content.reduce((sum, block) => sum + blockChars(block), 0);
+	if (Array.isArray(content)) return content.reduce((sum, block) => sum + blockChars(block), 0);
+	if (isRecord(content)) {
+		if (Array.isArray(content.content) && hasImageBlock(content.content)) return contentChars(content.content);
+		if (isRecord(content.result) && Array.isArray(content.result.content) && hasImageBlock(content.result.content)) {
+			return contentChars(content.result.content);
+		}
+	}
+	return jsonLength(content);
 }
 
 function messageChars(message: unknown): number {

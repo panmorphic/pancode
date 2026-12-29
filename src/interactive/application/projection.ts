@@ -30,6 +30,8 @@ import {
 	threadForMember,
 } from "../../domains/session/index.js";
 import { operatorTypedText } from "../../domains/session/listing-scan.js";
+import { suggestSessionName } from "../../domains/session/names.js";
+import { isSubstantiveUserTurn } from "../../domains/skills/index.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { recordedTurn } from "../../session-control/turn-record.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
@@ -67,6 +69,21 @@ function isGeneratedSessionName(meta: SessionMeta, name: string): boolean {
 		// Unreadable goal header proves nothing, so keep operator ownership.
 		return false;
 	}
+}
+
+const isSubstantiveTitle = (text: string): boolean =>
+	isSubstantiveUserTurn(text) && !/^what(?:['’]?s)?\s+next[?!.\s]*$/iu.test(text.trim());
+
+function firstTaskTitle(path: readonly SessionEntry[], turnId: string): string | null {
+	let sawEarlier = false;
+	for (const entry of path) {
+		const text = entry.kind === "message" && entry.role === "user" ? operatorTypedText(entry.payload) : null;
+		if (!text) continue;
+		if (entry.turnId === turnId) return sawEarlier && isSubstantiveTitle(text) ? suggestSessionName([entry]) : null;
+		if (isSubstantiveTitle(text)) return null;
+		sawEarlier = true;
+	}
+	return null;
 }
 
 function extractTurnForReader(active: readonly SessionEntry[], turnId: string) {
@@ -132,6 +149,24 @@ export function createAppProjection(scope: ApplicationScope) {
 	const operatorOwnedTitles = new Set<string>();
 	const seenTitleSessions = new Set<string>();
 	const lastTitledAt = new Map<string, number>();
+	const applyTitle = (sessionId: string, title: string, goal: MemberRef | null, state?: string): void => {
+		try {
+			deps.session?.setName(title, sessionId);
+		} catch {
+			// Title persistence failure never interrupts the UI.
+		}
+		try {
+			if (goal !== null) editMemberGoal(goal, { kind: "semantic", title });
+		} catch {
+			// Goal may have moved or been named by the operator meanwhile.
+		}
+		deps.bus?.emit("session.title_changed", {
+			sessionId,
+			title,
+			...(state !== undefined ? { state } : {}),
+			source: "memory",
+		});
+	};
 	/** Monotonic generation invalidating deferred post-turn reader work across new turns, aborts, session changes, and dispose. */
 	let suggestionSettleGeneration = 0;
 	const invalidatePendingSuggestionSettle = (): void => {
@@ -187,6 +222,11 @@ export function createAppProjection(scope: ApplicationScope) {
 							if (summary !== null) {
 								const cwd = deps.session?.current()?.cwd ?? process.cwd();
 								chatRenderer.mutate(() => chatPanel.appendReplayBlock((width) => renderAwayBlock(summary, width, cwd)));
+							}
+							const meta = deps.session?.current();
+							if (meta?.name && !operatorOwnedTitles.has(sessionId) && isGeneratedSessionName(meta, meta.name)) {
+								const title = firstTaskTitle(activePath(entries, deps.session?.leafId() ?? undefined), turnId);
+								if (title && title !== meta.name) applyTitle(sessionId, title, founderGoalRef(deps.session, sessionId));
 							}
 						} catch {
 							// Best effort: an unreadable ledger must never block the live turn.
@@ -366,24 +406,7 @@ export function createAppProjection(scope: ApplicationScope) {
 							const { result } = outcome;
 							if (result.title && needTitle && !operatorOwnedTitles.has(currentSessionId)) {
 								lastTitledAt.set(currentSessionId, Date.now());
-								try {
-									deps.session?.setName(result.title.title, currentSessionId);
-								} catch {
-									// Title persistence failure never interrupts the UI.
-								}
-								if (goal !== null) {
-									try {
-										editMemberGoal(goal, { kind: "semantic", title: result.title.title });
-									} catch {
-										// Goal may have moved or been named by the operator meanwhile.
-									}
-								}
-								deps.bus?.emit("session.title_changed", {
-									sessionId: currentSessionId,
-									title: result.title.title,
-									...(result.title.state !== undefined ? { state: result.title.state } : {}),
-									source: "memory",
-								});
+								applyTitle(currentSessionId, result.title.title, goal, result.title.state);
 							}
 							if (result.nextSteps.length > 0) {
 								scope.suggestionController?.setSuggestions(currentSessionId, result.nextSteps);
