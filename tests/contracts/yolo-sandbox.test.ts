@@ -2390,6 +2390,43 @@ describe("true yolo", () => {
 		strictEqual(effectiveYoloConfinement(readSettings().safety), "contained", "any pin value narrows, none widens");
 	});
 
+	test("trust-authority judges files inside a task worktree by their paths within the copy", async (t) => {
+		await isolatePancodeEnvForTest(t, "pancode-yolo-trust-home-");
+		const root = workspace("pancode-yolo-trust-");
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const cwd = join(root, ".pancode/worktrees/x");
+		const source = "src/domains/extensions/operator-runtime-v2.ts";
+		const grant = "pancode config trust plugins";
+		mkdirSync(dirname(join(cwd, source)), { recursive: true });
+		writeFileSync(join(cwd, source), `const n = 1;\nconst message = "not approved; ${grant} reviews it";\n`);
+		symlinkSync(join(root, ".pancode"), join(cwd, "outside"));
+		const engine = engineFor(cwd);
+		const write = (path: string) => ({ tool: ToolNames.Write, args: { path, content: grant } });
+		for (const call of [
+			{ tool: ToolNames.Edit, args: { path: source, edits: [{ oldText: "n = 1", newText: "n = 2" }] } },
+			write(join(cwd, source)),
+		]) {
+			const label = JSON.stringify(call.args);
+			strictEqual(engine.evaluate(call, "yolo", OPERATOR_YOLO).kind, "allow", label);
+			notStrictEqual(engine.evaluate(call).reasonCode, "trust-authority", `default: ${label}`);
+			notStrictEqual(engine.evaluate(call, "yolo").reasonCode, "trust-authority", `worker: ${label}`);
+		}
+
+		for (const path of [
+			join(cwd, ".pancode/x"),
+			join(cwd, "run.sh"),
+			join(cwd, "package.json"),
+			join(cwd, "outside/file.ts"),
+			`${cwd}/../../file.ts`,
+			join(root, ".PANCODE/worktrees/x/file.ts"),
+		]) {
+			const call = write(path);
+			strictEqual(engine.evaluate(call, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", path);
+			strictEqual(engine.evaluate(call).reasonCode, "trust-authority", `default: ${path}`);
+			strictEqual(engine.evaluate(call, "yolo").reasonCode, "trust-authority", `worker: ${path}`);
+		}
+	});
+
 	test("prose tee heredocs and git commit -F - pass trust-authority while non-prose heredocs stay blocked (52)", () => {
 		const cwd = workspace("pancode-yolo-prose-heredoc-");
 		const engine = engineFor(cwd);
