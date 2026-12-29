@@ -1382,7 +1382,7 @@
 					"timeout": 10
 				},
 				{
-					"type": "Match the year too, so q=1818 finds Frankenstein."
+					"type": "Match the year too, so q=1818 works."
 				},
 				{
 					"shot": "tui-worker-list"
@@ -2588,8 +2588,8 @@
 						},
 						{ "keys": ["Down"] },
 						{ "wait": "Running", "pause": 0.6, "keys": ["Space"] },
-						{ "wait": "Steer coder", "type": "Match the year too, so q=1818 finds Frankenstein." },
-						{ "wait": "Steer coder.*1818 finds Frankenstein" }
+						{ "wait": "Steer coder", "type": "Match the year too: q=1818." },
+						{ "wait": "Steer coder.*Match the year too: q=1818\\." }
 					]
 				}
 			]

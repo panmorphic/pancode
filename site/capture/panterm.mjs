@@ -264,15 +264,22 @@ function extractPancodeArgs(progArgs) {
 	return progArgs.slice(1);
 }
 
-function startControlProxy(getRealSock, proxySock, tabLauncher) {
+async function startControlProxy(getRealSock, proxySock, tabLauncher) {
 	if (existsSync(proxySock)) unlinkSync(proxySock);
+	const sockets = new Set();
+	function track(socket) {
+		sockets.add(socket);
+		socket.once("close", () => sockets.delete(socket));
+	}
 	const server = createServer((client) => {
+		track(client);
 		const realSock = getRealSock();
 		if (!realSock) {
 			client.end();
 			return;
 		}
 		const upstream = createConnection({ path: realSock });
+		track(upstream);
 		let buf = Buffer.alloc(0);
 		client.on("data", (chunk) => {
 			buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
@@ -300,10 +307,17 @@ function startControlProxy(getRealSock, proxySock, tabLauncher) {
 		client.on("end", () => upstream.end());
 		upstream.on("end", () => client.end());
 	});
-	return new Promise((resolveServer, rejectServer) => {
-		server.once("error", rejectServer);
-		server.listen(proxySock, () => resolveServer(server));
-	});
+	server.listen(proxySock);
+	await once(server, "listening");
+	return {
+		close() {
+			// A running worker can keep its control connection open after PanTerm exits.
+			return new Promise((done) => {
+				server.close(done);
+				for (const socket of sockets) socket.destroy();
+			});
+		},
+	};
 }
 
 export class PantermSession {
@@ -684,14 +698,14 @@ export class PantermSession {
 		} catch {
 			// ignore
 		}
-		if (this.controlProxy) {
-			await new Promise((done) => this.controlProxy.close(() => done()));
-			this.controlProxy = null;
-		}
 		if (this.pt && this.pt.exitCode === null) {
 			this.pt.kill("SIGTERM");
 			await sleep(300);
 			if (this.pt.exitCode === null) this.pt.kill("SIGKILL");
+		}
+		if (this.controlProxy) {
+			await this.controlProxy.close();
+			this.controlProxy = null;
 		}
 		if (this.sockPath) rmSync(this.sockPath, { force: true });
 		if (this.xvfb && this.xvfb.exitCode === null) {
