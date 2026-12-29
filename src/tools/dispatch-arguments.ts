@@ -24,7 +24,7 @@ import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/ha
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
-import { protectedDispatchPath } from "../domains/dispatch/path-scope.js";
+import { DispatchPathWalk } from "../domains/dispatch/path-scope.js";
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
@@ -332,6 +332,7 @@ export function timeoutMsArg(args: Record<string, unknown>): number | undefined 
 function dispatchRequestFromArgs(
 	args: Record<string, unknown>,
 	options: DispatchArgumentParserOptions,
+	walk: DispatchPathWalk,
 	resultSummaryScope: "task" | "batch" = "task",
 ): { ok: true; request: DispatchRequest } | { ok: false; message: string; reason?: string } {
 	const task = stringArg(args, "task");
@@ -459,6 +460,7 @@ function dispatchRequestFromArgs(
 	const repairs: string[] = [];
 	const workspace = scoutReadWorkspace({
 		agentId,
+		walk,
 		repairs,
 		workspaceRoot: options.workspaceRoot ?? process.cwd(),
 		readOnlyScout: options.isReadOnlyScout?.(agentId) === true,
@@ -525,8 +527,8 @@ function dispatchRequestFromArgs(
 		if (repairs.length) {
 			const { readRoots, writeRoots, relevantPaths, expectedOutputs } = resolved.intent;
 			for (const path of [...readRoots, ...writeRoots, ...relevantPaths, ...expectedOutputs]) {
-				const target = canonicalizeRawPath(path, cwd);
-				if (!target || !isSameOrDescendant(target, cwd) || protectedDispatchPath(target, cwd))
+				const target = canonicalizeRawPath(path, cwd, walk.memo);
+				if (!target || !isSameOrDescendant(target, cwd) || walk.protectedPath(target, cwd))
 					return { ok: false, message: `intent_path_protected: cannot repair a call containing '${path}'.` };
 			}
 		}
@@ -592,7 +594,13 @@ export function dispatchRequestsFromArgs(
 	options: DispatchArgumentParserOptions,
 	refused: ReadonlyArray<DispatchRejectedTask> = [],
 ):
-	| { ok: true; requests: DispatchRequest[]; positions: number[]; rejectedTasks: DispatchRejectedTask[] }
+	| {
+			ok: true;
+			requests: DispatchRequest[];
+			positions: number[];
+			rejectedTasks: DispatchRejectedTask[];
+			walk: DispatchPathWalk;
+	  }
 	| { ok: false; message: string } {
 	if (args.record !== undefined && typeof args.record !== "boolean")
 		return { ok: false, message: "dispatch: record must be a boolean" };
@@ -611,6 +619,7 @@ export function dispatchRequestsFromArgs(
 	const requests: DispatchRequest[] = [];
 	const positions: number[] = [];
 	const rejectedTasks: DispatchRejectedTask[] = [...refused];
+	const walk = new DispatchPathWalk();
 	const isPipeline = args.mode === "pipeline";
 	// A member that writes nothing drops an inherited apply, and a read-only one an inherited worktree, so one
 	// shared worktree/apply covers a mixed batch (329). A single task keeps its own; compete refuses apply.
@@ -656,10 +665,11 @@ export function dispatchRequestsFromArgs(
 		const sharedIntent = isRecord(shared.intent) ? shared.intent : null;
 		const itemIntent = isRecord(item) && Object.hasOwn(item, "intent") && isRecord(item.intent) ? item.intent : null;
 		const parsed = withinSharedIntent(
-			dispatchRequestFromArgs(itemArgs, options, resultSummaryScope),
+			dispatchRequestFromArgs(itemArgs, options, walk, resultSummaryScope),
 			sharedIntent,
 			itemIntent,
 			options,
+			walk,
 		);
 		if (parsed.ok) {
 			requests.push(parsed.request);
@@ -692,7 +702,7 @@ export function dispatchRequestsFromArgs(
 	// M3: the admitted runs share one answer budget, fixed here before any of them starts and told to each worker.
 	const answerBudgetBytes = answerBudgetForBatch(requests.length);
 	for (const request of requests) request.answerBudgetBytes = answerBudgetBytes;
-	return { ok: true, requests, positions, rejectedTasks };
+	return { ok: true, requests, positions, rejectedTasks, walk };
 }
 
 /** Hold a parsed member inside the batch's own intent, which is a ceiling on every member's. */
@@ -701,6 +711,7 @@ function withinSharedIntent(
 	sharedIntent: Record<string, unknown> | null,
 	itemIntent: Record<string, unknown> | null,
 	options: DispatchArgumentParserOptions,
+	walk: DispatchPathWalk,
 ): ReturnType<typeof dispatchRequestFromArgs> {
 	if (!parsed.ok) return parsed;
 	const { request } = parsed;
@@ -717,6 +728,7 @@ function withinSharedIntent(
 	if (options.resolveIntent === undefined) return { ok: false, message: "intent resolver is unavailable" };
 	const sharedWorkspace = scoutReadWorkspace({
 		agentId: request.agentId,
+		walk,
 		workspaceRoot: options.workspaceRoot ?? process.cwd(),
 		readOnlyScout: options.isReadOnlyScout?.(request.agentId) === true,
 		...(request.cwd ? { cwd: request.cwd } : {}),

@@ -495,6 +495,7 @@ function prepareWithoutRefused(
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
+		walk: parsed.walk,
 		requests: parsed.requests,
 		positions: parsed.positions,
 		mode,

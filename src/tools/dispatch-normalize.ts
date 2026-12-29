@@ -26,6 +26,7 @@ import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, requestRunRole } from "../domains/dispatch/execution-role.js";
 import {
+	DispatchPathWalk,
 	declaredScopeReplacementDiagnostic,
 	relativizeWorkspaceAbsoluteTokens,
 	resolveDispatchPathScope,
@@ -121,6 +122,7 @@ interface DispatchNormalizeInput {
 	readonly positions: ReadonlyArray<number>;
 	readonly mode: DispatchMode;
 	readonly specs: ReadonlyArray<AgentSpec>;
+	readonly walk?: DispatchPathWalk;
 	/** Collective additions keep undeclared builders as writers (skip row-146 parallel read-only narrowing). */
 	readonly skipParallelReadOnlyNarrowing?: boolean;
 }
@@ -135,15 +137,16 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	const memberArgs = (index: number): Record<string, unknown> | null =>
 		dispatchTaskArgs(args, (positions[index] ?? index + 1) - 1);
 
+	const walk = input.walk ?? new DispatchPathWalk();
 	for (const [index, request] of requests.entries()) {
 		if (request.externalReadRoot !== undefined) continue;
 		const repairs = dispatchPathRepairs.get(request) ?? [];
 		const cwd = request.cwd ?? process.cwd();
-		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd);
+		const task = relativizeWorkspaceAbsoluteTokens(request.task, cwd, walk);
 		const briefing =
 			request.intent || request.briefing === undefined
 				? undefined
-				: relativizeWorkspaceAbsoluteTokens(request.briefing, cwd);
+				: relativizeWorkspaceAbsoluteTokens(request.briefing, cwd, walk);
 		const rewrites = [...task.rewrites, ...(briefing?.rewrites ?? [])];
 		if (!repairs.length && !rewrites.length) continue;
 		requests[index] = { ...request, task: task.text, ...(briefing !== undefined ? { briefing: briefing.text } : {}) };

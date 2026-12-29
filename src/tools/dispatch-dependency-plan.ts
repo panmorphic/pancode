@@ -12,7 +12,7 @@ import type { DispatchPlanTaskResolution, DispatchPreviewWave, DispatchRequest }
 import { compileExecutionPlan, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../domains/dispatch/writer-set.js";
 import {
-	type DispatchRejectedTask,
+	type dispatchRequestsFromArgs,
 	RefusedTasksError,
 	resolveEachTask,
 	taskForbidsWritesRefusal,
@@ -23,6 +23,7 @@ import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
 
 type ResolvedPlanTask = ResolvedDispatchPlanArtifact["tasks"][number];
+type ParsedTasks = Extract<ReturnType<typeof dispatchRequestsFromArgs>, { ok: true }>;
 type DispatchSnapshotFields = Pick<
 	DispatchExecutionSnapshot & { kind: "dispatch" },
 	"requests" | "positions" | "rejectedTasks" | "notices" | "mode"
@@ -171,12 +172,13 @@ function automationAuthority(capabilityClass: string): AgentAutomationAuthority 
 
 function normalizeAndEnforceWriteRules(
 	args: Record<string, unknown>,
-	parsed: { requests: DispatchRequest[]; positions: number[] },
+	parsed: ParsedTasks,
 	specs: ReadonlyArray<ReturnType<DispatchToolDeps["getAgentSpecs"]>[number]>,
 	options?: { skipParallelReadOnlyNarrowing?: boolean },
 ): string[] {
 	const notices = normalizeDispatchAdmission({
 		args,
+		walk: parsed.walk,
 		requests: parsed.requests,
 		positions: parsed.positions,
 		mode: "parallel",
@@ -229,7 +231,7 @@ function resolvePlanTasks(
 export function admitDependencyPlan(
 	admission: DependencyPlanAdmission,
 	args: Record<string, unknown>,
-	parsed: { requests: DispatchRequest[]; positions: number[]; rejectedTasks: DispatchRejectedTask[] },
+	parsed: ParsedTasks,
 	refs: ReadonlyArray<DependencyTaskRef>,
 ): Record<string, unknown> {
 	try {
@@ -401,7 +403,7 @@ function collectiveAdditionTaskRefs(
 export function admitCollectiveAddition(
 	admission: DependencyPlanAdmission,
 	args: Record<string, unknown>,
-	parsed: { requests: DispatchRequest[]; positions: number[] },
+	parsed: ParsedTasks,
 	collective: string,
 	admitProposal?: string,
 ): Record<string, unknown> {
