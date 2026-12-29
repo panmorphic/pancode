@@ -135,7 +135,7 @@ const NO_CHECK_APPLIES =
 
 /** A request names a command, never a claim that it passed. Resolve bare ids as verify does, at the same root. */
 export function requestedCheckCommand(name: string, cwd: string): string | null {
-	const command = reportedCheckCommand(name.split(/\s+[—–]\s+/u, 1)[0] ?? "");
+	const command = reportedCheckCommand(name.split(/\s+[—–]\s+|,\s*(?:intentionally\s+)?not run\b/iu, 1)[0] ?? "");
 	const id = command.replace(/^verify\s+/u, "");
 	if (!isProjectVerifierCheckId(id)) return command;
 	try {

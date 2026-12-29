@@ -68,7 +68,7 @@ import {
 import type { SessionContract, SessionEntryInput } from "../../src/domains/session/contract.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
-import { recoveryAttemptHasOutput } from "../../src/domains/session/retry.js";
+import { recoveryRequestHasOutput } from "../../src/domains/session/retry.js";
 import { openCallJournal, readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import {
 	freshShareSource,
@@ -751,8 +751,76 @@ describe("context fold witnesses", () => {
 			// A later attempt that fails before any output judges only itself; the submit still holds the step.
 			log.beginAttempt();
 			log.record({ role: "assistant", content: [], stopReason: "error", errorMessage: "Connection error." } as never);
-			strictEqual(recoveryAttemptHasOutput(log.attempt()), false);
-			ok(recoveryAttemptHasOutput(submit.messages()));
+			strictEqual(log.attempt().some(recoveryRequestHasOutput), false);
+			ok(submit.messages().some(recoveryRequestHasOutput));
+		});
+
+		it("retries only the empty LiteLLM request after a completed tool round", { timeout: 30_000 }, async (t) => {
+			const server = await captureServer(t, (_request, index) => {
+				if (index === 0)
+					return {
+						reasoning: "Read first.",
+						text: "Checking the intro.",
+						calls: [{ id: "c1", name: READ, arguments: { path: "src/intro.md" } }],
+					};
+				return index === 1 ? { drop: true } : { text: "Read once." };
+			});
+			const harness = chatHarness({ server });
+			try {
+				harness.session.create({ cwd: process.cwd() });
+				await harness.submit("Read the intro.");
+				strictEqual(server.requests.length, 3);
+				const [, dropped, retried] = server.requests;
+				ok(dropped && retried);
+				deepStrictEqual(retried.body.messages, dropped.body.messages);
+				strictEqual(wireElements(retried).filter((part) => part.startsWith("result:")).length, 1);
+				strictEqual(harness.events.filter((event) => event.type === "tool_execution_start").length, 1);
+				ok(harness.events.some((event) => event.type === "message_end" && event.retryPending?.attempt === 1));
+				ok(harness.events.some((event) => event.type === "retry_status" && event.status.phase === "recovered"));
+			} finally {
+				await harness.close();
+			}
+		});
+
+		it("a worker can lose the connection again after its retry ran a tool without replaying it", {
+			timeout: 30_000,
+		}, async (t) => {
+			const config = process.env.PANCODE_CONFIG_DIR;
+			ok(config);
+			mkdirSync(config, { recursive: true });
+			writeFileSync(path.join(config, "settings.yaml"), "version: 2\nchat:\n  retry:\n    baseDelayMs: 1\n");
+			writeFileSync("intro.md", "Only once.\n");
+			const server = await captureServer(t, (_request, index) => {
+				if (index === 0 || index === 2) return { drop: true };
+				if (index === 1) return { calls: [{ id: "c1", name: READ, arguments: { path: "intro.md" } }] };
+				return { text: "Read once." };
+			});
+			const events: string[] = [];
+			const worker = startWorkerRun(
+				{
+					agentId: "scout",
+					systemPrompt: "Read the requested file.",
+					task: "Read intro.md.",
+					connection: { id: "capture", runtime: "litellm", url: server.url },
+					runtime: litellm,
+					wireModelId: "capture-model",
+					apiKey: "fixture",
+					allowedTools: [READ],
+					budget: { mode: "advisory", toolCalls: 18, synthesis: true, hardCap: 150 },
+					noSkills: true,
+					cwd: process.cwd(),
+				},
+				(event) => events.push(event.type),
+			);
+			const result = await worker.promise;
+			strictEqual(result.exitCode, 0);
+			strictEqual(server.requests.length, 4);
+			const [, , dropped, retried] = server.requests;
+			ok(dropped && retried);
+			deepStrictEqual(retried.body.messages, dropped.body.messages);
+			strictEqual(wireElements(retried).filter((part) => part.startsWith("result:")).length, 1);
+			for (const type of ["tool_execution_start", "agent_start", "agent_end"])
+				strictEqual(events.filter((event) => event === type).length, 1, type);
 		});
 
 		/** One tool round, a thinking-only length stop, then a dropped rerun. */

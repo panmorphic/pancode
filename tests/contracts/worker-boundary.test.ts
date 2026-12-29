@@ -1726,31 +1726,29 @@ describe("bulk-lane backpressure", { concurrency: 3 }, () => {
 	});
 });
 
-// Keep #425 out of the concurrent block above: stallUntilExited blocks this
-// process's event loop with Atomics.wait for 2-3 s, which would starve the
+// Keep #425 out of the concurrent block above: the simulated reader stall
+// blocks this process's event loop for 5 s, which would starve the
 // sibling Stop cleanup-bound assertions.
 describe("bulk-lane backpressure (stalled drain)", () => {
-	// #425: in 0.6.3 two detached coders finished while the orchestrator's main
-	// thread was starved. Each gave up its stdout drain after 2 s and exited 0,
-	// the final frames were lost, and dispatch sealed the clean exit as a
-	// missing final result that was never retried. Blocking this process from
-	// the admit until the worker exits reproduces that stall.
-	it("fails a finished worker whose output the orchestrator could not drain", {
+	// #425: a starved orchestrator used to lose the tail after 2 s even when the worker
+	// had finished successfully. Block the reader, not the worker or its clock.
+	it("delivers the completed answer after the orchestrator stops reading for five seconds", {
 		timeout: 90_000,
 		skip: process.platform !== "linux",
 	}, async () => {
 		const env = await isolatePancodeEnv("pancode-worker-starved-drain-");
 		try {
 			process.env.PANCODE_WORKER_FAUX = "1";
-			// message_end and agent_end each carry the whole answer, more than a
+			// message_end and turn_end each carry the whole answer, more than a
 			// stdio socket buffers, so the tail waits in the worker for a reader.
-			process.env.PANCODE_WORKER_FAUX_TEXT = "final answer ".repeat(9000);
+			const answer = "final answer ".repeat(9000).trim();
+			process.env.PANCODE_WORKER_FAUX_TEXT = answer;
 			await withModelFixture(async (url, requests) => {
 				const settings = structuredClone(DEFAULT_SETTINGS);
 				settings.fleet.retry.maxRetries = 0;
 				settings.connections = [{ id: "fixture", runtime: "litellm", url, defaultModel: "fixture" }];
 				settings.routes.agents = "fixture/fixture";
-				let exitedWhileStalled = false;
+				let stalled = false;
 				const bundle = makeDispatchBundle(dispatchStubContext({ settings, runtime: litellm }), {
 					spawnWorker: (spec, options) => {
 						const worker = spawnWorkerProcess(process.execPath, [WORKER_ENTRY], spec, {
@@ -1759,7 +1757,8 @@ describe("bulk-lane backpressure (stalled drain)", () => {
 								options?.onAnnounce?.(attestation);
 								// The admit is written in this tick; the stall starts in the next.
 								setImmediate(() => {
-									exitedWhileStalled = stallUntilExited(worker.pid as number, 12_000);
+									Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_000);
+									stalled = true;
 								});
 							},
 						});
@@ -1777,11 +1776,12 @@ describe("bulk-lane backpressure (stalled drain)", () => {
 						resultContractOverride: { kind: "external-delegation" },
 					});
 					const receipt = await run.finalPromise;
-					ok(exitedWhileStalled, "the worker exits on its own drain bound while nothing reads it");
+					ok(stalled);
 					strictEqual(requests(), 0);
-					strictEqual(receipt.outcome, "failed");
-					strictEqual(receipt.exitCode, 1);
-					match(receipt.outcomeDetail ?? "", /bulk output incomplete: stdout did not drain within 2000 ms/u);
+					strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+					strictEqual(receipt.exitCode, 0);
+					strictEqual(receipt.output?.state, "final");
+					strictEqual(receipt.output?.bytes, Buffer.byteLength(answer));
 					strictEqual(isDeterministicOutcomeCode(receipt.outcomeCode), false);
 				} finally {
 					await bundle.extension.stop?.();
@@ -1792,26 +1792,6 @@ describe("bulk-lane backpressure (stalled drain)", () => {
 		}
 	});
 });
-
-/**
- * Hold this thread the way a saturated orchestrator did, reading nothing,
- * until `pid` is a zombie. Returns false when `capMs` passes first.
- */
-function stallUntilExited(pid: number, capMs: number): boolean {
-	const startedAt = performance.now();
-	const pause = new Int32Array(new SharedArrayBuffer(4));
-	while (performance.now() - startedAt < capMs) {
-		let state: string | undefined;
-		try {
-			state = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0];
-		} catch {
-			return true;
-		}
-		if (state === "Z") return true;
-		Atomics.wait(pause, 0, 0, 25);
-	}
-	return false;
-}
 
 describe("worker admission", () => {
 	it("uses faux responses through dispatch only when the env flag is enabled", { timeout: 90_000 }, async () => {

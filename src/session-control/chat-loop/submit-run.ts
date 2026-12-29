@@ -4,11 +4,7 @@ import type { ThinkingLevel } from "../../core/defaults.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { toContextOverflowError } from "../../domains/providers/errors.js";
 import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/autonomy-window.js";
-import {
-	classifyRecoveryFailure,
-	isRetryableRecoveryFailure,
-	recoveryAttemptHasOutput,
-} from "../../domains/session/retry.js";
+import { classifyRecoveryFailure, isRetryableRecoveryFailure } from "../../domains/session/retry.js";
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
 import {
 	anchorContextAtInputTokens,
@@ -431,7 +427,7 @@ export async function runSubmittedTurn(
 				// watchdog's abort retries and an operator cancel still does not.
 				const failure = reclassifyStallAbort(state, settled);
 				recovery.ensureFailureVisibleAndPersisted(failure);
-				await recovery.runTransientRetryChain(agentRuntime, runtimePromptText, failure, state.runEvidence.attempt());
+				await recovery.runTransientRetryChain(agentRuntime, runtimePromptText, failure);
 			}
 		}
 	} catch (err) {
@@ -447,7 +443,7 @@ export async function runSubmittedTurn(
 				message,
 				runtimeId: agentRuntime.runtimeId,
 				contextOverflow: false,
-				hasAttemptOutput: recoveryAttemptHasOutput(state.runEvidence.attempt()),
+				failedResponse: agentRuntime.agent.state.streamingMessage,
 				cause: err,
 				...(typeof err === "object" && err !== null && "status" in err ? { status: err.status } : {}),
 			});
@@ -471,7 +467,6 @@ export async function runSubmittedTurn(
 						errorMessage: message,
 						message: failureMessage,
 					},
-					undefined,
 					classification,
 				);
 				if (handled) return;

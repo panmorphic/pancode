@@ -16,7 +16,6 @@ import {
 	failureRetryAfterMs,
 	isRetryableRecoveryFailure,
 	RATE_LIMIT_WAIT_BUDGET_MS,
-	recoveryAttemptHasOutput,
 	recoveryRetryDelayMs,
 	statedRetryWaitMs,
 } from "../../domains/session/retry.js";
@@ -40,13 +39,12 @@ const stopped = (scope: WorkerRunScope): boolean =>
 function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delayMs: number } | null {
 	const retry = scope.workerSettings.chat.retry;
 	if (!retry.enabled || scope.recoveryAttempts >= retry.maxRetries || stopped(scope)) return null;
-	const messages = scope.agent.state.messages;
-	const tail = messages.at(-1);
+	const tail = scope.agent.state.messages.at(-1);
 	if (tail?.role !== "assistant" || tail.stopReason !== "error" || !tail.errorMessage) return null;
 	const failure = classifyRecoveryFailure({
 		message: tail.errorMessage,
 		runtimeId: scope.input.runtime.id,
-		hasAttemptOutput: recoveryAttemptHasOutput(messages.slice(scope.recoveryAttemptFrom ?? messages.length - 1)),
+		failedResponse: tail,
 		status: scope.callTracking?.httpStatus(),
 	});
 	if (!isRetryableRecoveryFailure(failure)) return null;
@@ -131,10 +129,7 @@ export async function recoverWorkerRun(scope: WorkerRunScope): Promise<void> {
 		agent.state.errorMessage = undefined;
 		scope.recoveryResuming = true;
 		try {
-			const resumed = continueFailedRound(agent);
-			// After the answers it wrote for calls that never ran, which are no output of this attempt.
-			scope.recoveryAttemptFrom = agent.state.messages.length;
-			await resumed;
+			await continueFailedRound(agent);
 			await agent.waitForIdle();
 		} catch (error) {
 			// The loop refuses before its run starts, so nothing went out: the run ends on the failure it held.

@@ -27,7 +27,6 @@ import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { flushStdout } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	type AttachHandshakeRequest,
@@ -62,6 +61,7 @@ import {
 	verifyTombstoneMac,
 } from "../lib/worker-wire/delivery-codec.js";
 import type { WorkChunkPayload, WorkReturnPolicy, WorkSummary } from "../lib/worker-wire/delivery-work.js";
+import { flushWorkerOutput } from "../lib/worker-wire/ndjson.js";
 import {
 	encodeControlFrame,
 	WORKER_DETACH_EXITED_MARKER,
@@ -218,34 +218,13 @@ function isRunningWorkerLive(running: RunningSpoolMeta, clock: SpoolClock): bool
 	return true;
 }
 
-async function writeStreamLine(stream: NodeJS.WritableStream, line: string): Promise<boolean> {
+async function writeStreamLine(
+	stream: NodeJS.WritableStream,
+	line: string,
+	shouldAbort?: () => boolean,
+): Promise<boolean> {
 	if (stream.write(line)) return true;
-	if (stream === process.stdout) {
-		return (await flushStdout(process.stdout, 2_000)).kind === "flushed";
-	}
-	return new Promise<boolean>((resolve) => {
-		const timer = setTimeout(() => {
-			cleanup();
-			resolve(false);
-		}, 2_000);
-		const onDrain = (): void => {
-			cleanup();
-			resolve(true);
-		};
-		const onError = (): void => {
-			cleanup();
-			resolve(false);
-		};
-		const cleanup = (): void => {
-			clearTimeout(timer);
-			stream.off("drain", onDrain);
-			stream.off("error", onError);
-			stream.off("close", onError);
-		};
-		stream.once("drain", onDrain);
-		stream.once("error", onError);
-		stream.once("close", onError);
-	});
+	return (await flushWorkerOutput(stream, shouldAbort)).kind === "flushed";
 }
 
 async function replayEncryptedFileToStream(input: {
@@ -283,7 +262,7 @@ async function replayEncryptedFileToStream(input: {
 			file: input.file,
 			record,
 		});
-		const written = await writeStreamLine(input.stream, `${prefix}${wire}\n`);
+		const written = await writeStreamLine(input.stream, `${prefix}${wire}\n`, input.shouldAbort);
 		if (!written) return { ok: false, lastSeq };
 		lastSeq = record.seq;
 	}
@@ -586,7 +565,7 @@ function createIncrementalEnvelopeTail(input: {
 					file: input.file,
 					record,
 				});
-				if (!(await writeStreamLine(stream, `${prefix}${wire}\n`))) return false;
+				if (!(await writeStreamLine(stream, `${prefix}${wire}\n`, shouldAbort))) return false;
 				lastSeq = record.seq;
 			}
 			return true;
@@ -1218,7 +1197,7 @@ async function handleAttachReplayHandshake(input: {
 					if (!filesRes.ok) return rejectedAck ? ATTACH_EXIT_REFUSED : 255;
 				}
 
-				if (stdout === process.stdout && (await flushStdout(process.stdout, 2_000)).kind !== "flushed") {
+				if (stdout === process.stdout && (await flushWorkerOutput(stdout, shouldAbortFinished)).kind !== "flushed") {
 					stderr.write("[worker] detached replay did not flush\n");
 					return 255;
 				}

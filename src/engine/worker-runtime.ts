@@ -106,7 +106,6 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		permissionFailure: false,
 		activeEscalation: null,
 		recoveryAttempts: 0,
-		recoveryAttemptFrom: null,
 		recoveryWaitedMs: 0,
 		heldRunEnd: null,
 		recoveryResuming: false,
