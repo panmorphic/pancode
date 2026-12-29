@@ -22,6 +22,7 @@ import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
 import { checkoutRootLookup } from "../domains/dispatch/worktree/task-worktree.js";
 import { judgedFileSha256, readJudgedFile } from "../domains/safety/checks/judge.js";
 import { declaredCheckRoot, runnableChecksAtRoot } from "../domains/safety/checks/resolve.js";
+import { unusedOperatorTargets } from "./dispatch-admission/operator-targets.js";
 import { type NormalizedArgumentScope, prepareNormalizedArguments } from "./dispatch-admission/prepare.js";
 import {
 	type DispatchRejectedTask,
@@ -34,7 +35,7 @@ import { deepFreeze } from "./dispatch-dependency-plan.js";
 import { derivedGrantsNarrow, dispatchInputChangesOnlyIntent, dispatchRewriteNarrows } from "./dispatch-narrowing.js";
 import { type DispatchPlanView, describeDispatchPlan, type ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
-import type { HostEffectCall } from "./registry/contract.js";
+import type { HostEffectCall, ToolInvokeOptions } from "./registry/contract.js";
 
 /**
  * The five identity-sensitive stores which bind synchronous admission to the
@@ -52,9 +53,15 @@ export interface DispatchAdmissionState {
 
 interface DispatchAdmissionController {
 	readonly state: DispatchAdmissionState;
-	prepareAdmissionArguments(args: Record<string, unknown>): Record<string, unknown>;
+	prepareAdmissionArguments(
+		args: Record<string, unknown>,
+		operator?: ToolInvokeOptions["dispatchOperator"],
+	): Record<string, unknown>;
 	disposeAdmissionArguments(args: Record<string, unknown>): void;
-	prepareArguments(args: Record<string, unknown>): Record<string, unknown>;
+	prepareArguments(
+		args: Record<string, unknown>,
+		operator?: ToolInvokeOptions["dispatchOperator"],
+	): Record<string, unknown>;
 	describeDispatchPlan(args: Record<string, unknown>): DispatchPlanView;
 	hostEffectCalls(args: Record<string, unknown>): ReadonlyArray<HostEffectCall>;
 	rewriteNarrows(original: Record<string, unknown>, rewritten: Record<string, unknown>): boolean;
@@ -236,7 +243,11 @@ export function resolveDispatchIntent(
 }
 
 /** Live inputs belong to one synchronous preparation, never to a later call or a hook rewrite. */
-function admissionScope(source: DispatchToolDeps, state: DispatchAdmissionState): NormalizedArgumentScope {
+function admissionScope(
+	source: DispatchToolDeps,
+	state: DispatchAdmissionState,
+	checkTargets: (args: Record<string, unknown>, requests: DispatchRequest[], positions: number[]) => string | null,
+): NormalizedArgumentScope {
 	let specs: ReturnType<DispatchToolDeps["getAgentSpecs"]> | undefined;
 	let parent: ReturnType<NonNullable<DispatchToolDeps["captureWorkerContext"]>> | undefined;
 	const deps: DispatchToolDeps = {
@@ -267,7 +278,7 @@ function admissionScope(source: DispatchToolDeps, state: DispatchAdmissionState)
 		};
 		let mentions: string[] | undefined;
 		const named = new Map<string | undefined, string[]>();
-		return dispatchRequestsFromArgs(
+		const parsed = dispatchRequestsFromArgs(
 			args,
 			{
 				workspaceRoot: sessionWorkspace,
@@ -298,6 +309,11 @@ function admissionScope(source: DispatchToolDeps, state: DispatchAdmissionState)
 			},
 			refused,
 		);
+		if (parsed.ok && refused.length === 0 && args.mode !== "council") {
+			const message = checkTargets(args, parsed.requests, parsed.positions);
+			if (message) return { ok: false as const, message };
+		}
+		return parsed;
 	};
 	const trustExecution = (args: Record<string, unknown>, snapshot: DispatchExecutionSnapshot) => {
 		state.trustedExecutionSnapshots.set(args, deepFreeze(structuredClone(snapshot)));
@@ -524,16 +540,39 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			return null;
 		}
 	};
-	const prepareAdmissionArguments = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
+	// A complete assignment covers the message's targets for later calls. An incomplete one
+	// gets a single correction, even if the operator's words were a false positive.
+	const checkedMessages = new WeakSet<object>();
+	const prepareAdmissionArguments = (
+		rawArgs: Record<string, unknown>,
+		operator?: ToolInvokeOptions["dispatchOperator"],
+	): Record<string, unknown> => {
 		const args = prepareDispatchArguments(rawArgs);
 		const input = deepFreeze(structuredClone(args));
-		const prepared = prepareNormalizedArguments(admissionScope(deps, state), args);
+		const scope = admissionScope(deps, state, (call, requests, positions) => {
+			if (!operator || checkedMessages.has(operator.message)) return null;
+			const refusal = unusedOperatorTargets(operator, call, requests, positions);
+			if (refusal) checkedMessages.add(operator.message);
+			return refusal;
+		});
+		const prepared = prepareNormalizedArguments(scope, args);
+		const snapshot = state.trustedExecutionSnapshots.get(prepared);
+		if (
+			operator &&
+			args.mode !== "council" &&
+			Array.isArray(args.tasks) &&
+			(snapshot?.kind === "dispatch" || snapshot?.kind === "collective-add")
+		)
+			checkedMessages.add(operator.message);
 		preparedInputs.set(prepared, input);
 		return prepared;
 	};
 
-	const prepareArguments = (args: Record<string, unknown>): Record<string, unknown> =>
-		state.trustedExecutionSnapshots.has(args) ? args : prepareAdmissionArguments(args);
+	const prepareArguments = (
+		args: Record<string, unknown>,
+		operator?: ToolInvokeOptions["dispatchOperator"],
+	): Record<string, unknown> =>
+		state.trustedExecutionSnapshots.has(args) ? args : prepareAdmissionArguments(args, operator);
 
 	return {
 		state,

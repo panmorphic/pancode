@@ -166,6 +166,26 @@ export function toolInvokeOptions(
 	if (turnId) options.turnId = turnId;
 	if (state.currentPendingSkillPolicy) options.pendingSkillPolicy = state.currentPendingSkillPolicy;
 	if (state.currentTurnConstraints) options.turnConstraints = state.currentTurnConstraints;
+	if (
+		state.currentOperatorMessage &&
+		state.machineTurnRunning === null &&
+		(callMatch?.toolCall.name === ToolNames.Dispatch || callMatch?.toolCall.name === ToolNames.Gateway)
+	) {
+		options.dispatchOperator = {
+			message: state.currentOperatorMessage,
+			knownHost: (id) => deps.getSettings().fleet.hosts.some((host) => host.id === id),
+			knownRoute(connection, model) {
+				const status = deps.providers.list().find((entry) => entry.connection.id === connection);
+				return (
+					status !== undefined &&
+					(status.discoveredModels.includes(model) ||
+						status.connection.defaultModel === model ||
+						status.connection.wireModels?.includes(model) === true ||
+						status.runtime?.knownModels?.includes(model) === true)
+				);
+			},
+		};
+	}
 	if (state.currentAskUserPolicy) options.askUserPolicy = state.currentAskUserPolicy;
 	return options;
 }

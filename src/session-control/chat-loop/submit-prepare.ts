@@ -49,6 +49,7 @@ import type { SubmitTurn } from "./submit-turn.js";
 interface SubmitPrepareInput {
 	options: ChatSubmitOptions;
 	text: string;
+	typedWords: string | null;
 	owner: AbortController;
 	generation: number;
 	ticketSeq: number | undefined;
@@ -216,6 +217,8 @@ export async function prepareSubmittedTurn(
 				? state.currentTurnConstraints
 				: snapshotTurnConstraints(narrowTurnConstraints(state.currentTurnConstraints, options.constraints))
 			: snapshotTurnConstraints(narrowTurnConstraints(state.promptToolLimits, options.constraints));
+	// Take only the submitted words, before hooks, vision, and prompt scaffolding can add targets.
+	state.currentOperatorMessage = input.typedWords ? { text: input.typedWords } : undefined;
 	const previousRunSnapshot = state.lastRunSnapshot;
 	let previousThinkingLevel: string | undefined = previousRunSnapshot?.runtimeResolution?.effectiveThinkingLevel;
 	let previousModel: { connectionId: string; modelId: string } | undefined = previousRunSnapshot

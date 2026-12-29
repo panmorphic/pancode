@@ -358,6 +358,74 @@ async function settledWithin<T>(promise: Promise<T>, turns: number): Promise<boo
 }
 
 describe("dispatch admission boundary", () => {
+	it("refuses the s6 batch once per operator message, with its unused placements and indexed assignments", () => {
+		const admission = createDispatchAdmissionController({
+			dispatch: {} as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const hosts = ["blade", "mini", "dragon", "dynamo"];
+		const routes = ["mini", "dynamo"].map((host) => `litellm/${host}/qwen4-35b-a3b`);
+		const files = ["parse", "total", "format", "median"].map((name) => `src/${name}.mjs`);
+		const text = `Dispatch one batch of four coders, one per file: ${files.map((file, i) => `${file} on host ${hosts[i]} with model ${routes[Math.floor(i / 2)]}`).join(", ")}. Each works in its own task worktree.`;
+		const operator = {
+			message: { text },
+			knownHost: (id: string) => hosts.includes(id),
+			knownRoute: (connection: string, model: string) => routes.includes(`${connection}/${model}`),
+		};
+		const tasks = files.map((file) => ({
+			agent: "coder",
+			task: `Fix the single bug in ${file} in this repo`,
+			intent: { write_roots: [file] },
+		}));
+		const args = { mode: "parallel", worktree: true, apply: "merge", tasks };
+		const prepare = (input: Record<string, unknown>, message = operator.message) =>
+			refusalOf(admission, admission.prepareAdmissionArguments(input, { ...operator, message }));
+		const first = prepare(args);
+		ok(first);
+		for (const [i, host] of hosts.entries()) {
+			ok(first.includes(`${host} with model ${routes[Math.floor(i / 2)]}`), first);
+			ok(first.includes(`tasks[${i}] "Fix the single bug in ${files[i]}`), first);
+		}
+		match(first, /tasks\[i\]\.host.*tasks\[i\]\.route/u);
+		strictEqual(prepare(args), undefined);
+		const next = { text };
+		const pinned = tasks.map((task, i) => ({ ...task, host: hosts[i], route: routes[Math.floor(i / 2)] }));
+		strictEqual(prepare({ ...args, tasks: pinned }, next), undefined);
+		strictEqual(prepare(args, next), undefined);
+		match(prepare({ tasks, detach: true }, { text }) ?? "", /blade.*tasks\[i\]\.route.*worktree: true/u);
+	});
+
+	it("uses only operator target positions and positive worktree requests, including on graph additions", () => {
+		const admission = createDispatchAdmissionController({
+			dispatch: {} as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const prepare = (text: string, extra: Record<string, unknown> = {}) =>
+			refusalOf(
+				admission,
+				admission.prepareAdmissionArguments(
+					{ task: "Fix a mini issue on dragon in an isolated worktree", agent: "coder", ...extra },
+					{
+						message: { text },
+						knownHost: (host) => ["mini", "blade", "dragon"].includes(host),
+						knownRoute: (connection, model) => connection === "lab" && model === "mini/qwen",
+					},
+				),
+			);
+		for (const text of [
+			"Make a mini fix in src/mini/x.mjs. Work on mini.js and on mini/file.",
+			"Run git worktree list. Do not use an isolated worktree.",
+			"Read src/worktree/x.mjs without using a task worktree.",
+			"Use lab/mini/unknown on missing.",
+		])
+			strictEqual(prepare(text), undefined, text);
+		match(prepare("Use hosts blade, mini and dragon.", { collective: "c1" }) ?? "", /blade, mini, dragon/u);
+		match(prepare("Run auf mini in a task worktree.") ?? "", /mini.*worktree: true/u);
+		match(prepare("Use an isolated worktree.") ?? "", /worktree: true/u);
+		match(prepare("Model lab/mini/qwen.") ?? "", /tasks\[i\]\.route.*lab\/mini\/qwen/u);
+		strictEqual(prepare("On mini using lab/mini/qwen", { host: "mini", route: "lab/mini/qwen:high" }), undefined);
+	});
+
 	it("seals the operator's checks and fork from one turn and never drops a check above the cap", () => {
 		withTmpDir("dispatch-checks-", (cwd) => {
 			const verification = Array.from({ length: 8 }, (_, i) => ({ check: `test:${i}` }));

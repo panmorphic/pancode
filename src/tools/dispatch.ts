@@ -181,7 +181,7 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 				() => deps.playbooks?.workspaceRoot() ?? deps.getWorkspaceRoot?.() ?? process.cwd(),
 			),
 		async run(rawArgs, options) {
-			const args = admission.prepareArguments(rawArgs);
+			const args = admission.prepareArguments(rawArgs, options?.dispatchOperator);
 			const snapshot = admission.state.trustedExecutionSnapshots.get(args);
 			if (snapshot?.kind === "refused") return admissionFailureResult(snapshot.message);
 			let runner: DispatchRunnerModule;

@@ -18,7 +18,7 @@ import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { DEFAULT_TOOL_RESULT_MAX_BYTES } from "../result-shaping.js";
 import { movedLanding, pathToolLanding } from "../tool-landing.js";
 import type { ToolSpec } from "../tool-spec.js";
-import type { OutboundFile } from "./contract.js";
+import type { OutboundFile, ToolInvokeOptions } from "./contract.js";
 
 /**
  * Run a tool's optional `prepareArguments` normalizer before its body. A
@@ -130,10 +130,17 @@ export function movedElsewhere(spec: ToolSpec, call: ClassifierCall, judged: str
 	return movedLanding(spec.name, now ?? admittedPathLanding(spec, call)?.path?.path ?? String(call.args?.path), judged);
 }
 
-export function prepareAdmissionCall(spec: ToolSpec | undefined, call: ClassifierCall): ClassifierCall {
+export function prepareAdmissionCall(
+	spec: ToolSpec | undefined,
+	call: ClassifierCall,
+	options?: ToolInvokeOptions,
+): ClassifierCall {
 	if (!spec?.prepareAdmissionArguments) return call;
 	try {
-		const prepared = spec.prepareAdmissionArguments(call.args ?? {});
+		const prepared = spec.prepareAdmissionArguments(
+			call.args ?? {},
+			spec.name === ToolNames.Dispatch ? options?.dispatchOperator : undefined,
+		);
 		if (prepared === null || typeof prepared !== "object" || Array.isArray(prepared)) return call;
 		return { ...call, args: prepared };
 	} catch {

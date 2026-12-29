@@ -750,7 +750,7 @@ export function createRegistryRun(reg: RegistryScope) {
 		const factCall = factSpec?.resolveAdmissionFacts
 			? { ...call, args: await factSpec.resolveAdmissionFacts(call.args ?? {}) }
 			: call;
-		const admissionCall = prepareAdmissionCall(factSpec, factCall);
+		const admissionCall = prepareAdmissionCall(factSpec, factCall, options);
 		const outcome = reg.admit(admissionCall, undefined, options);
 		if (outcome.kind === "terminal") {
 			disposeAdmissionArgs(tools.get(admissionCall.tool as ToolName), admissionCall.args ?? {});

@@ -448,6 +448,8 @@ export interface ChatTurnState {
 	turnReplied: boolean;
 	currentPendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	currentTurnConstraints: TurnConstraints | undefined;
+	/** Identity is per submission, including when the operator repeats the same words. */
+	currentOperatorMessage: { readonly text: string } | undefined;
 	/** Who started the current submitted turn; hooks read it on prompt_submit, turn_start and turn_end. */
 	currentTurnOrigin: TurnOrigin | null;
 	/** Who started the prompt a yolo continuation's chain belongs to, which decides whether it is watched (CLI-P46). */
@@ -648,6 +650,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "continuation"
 	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
+	| "currentOperatorMessage"
 	| "currentTurnConstraints"
 	| "lastRunSnapshot"
 	| "moveForeground"
@@ -759,6 +762,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "budgetRoll"
 	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
+	| "currentOperatorMessage"
 	| "currentTurnConstraints"
 	| "currentTurnOrigin"
 	| "finishRoundSpent"
@@ -827,6 +831,7 @@ export type ChatLoopToolOptionsState = TurnStateView<
 	| "continuation"
 	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
+	| "currentOperatorMessage"
 	| "currentTurnConstraints"
 	| "lastTurnId"
 	| "machineTurnRunning"
@@ -883,6 +888,7 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "budgetRoll"
 	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
+	| "currentOperatorMessage"
 	| "currentTurnConstraints"
 	| "lastHistoricalImageNoticeKey"
 	| "lastRunSnapshot"
@@ -982,6 +988,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		turnReplied: false,
 		currentPendingSkillPolicy: undefined,
 		currentTurnConstraints: undefined,
+		currentOperatorMessage: undefined,
 		currentTurnOrigin: null,
 		promptOrigin: null,
 		activeSkillSurface: undefined,
