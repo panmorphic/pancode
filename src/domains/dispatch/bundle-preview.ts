@@ -12,6 +12,7 @@ import {
 	WORKER_EXTENSION_HOOKS_MAX,
 	type WorkerExtensionHook,
 } from "../../lib/worker-wire/protocol.js";
+import { isHoareResultContract } from "../agents/result-contract-types.js";
 import {
 	agentSpecFingerprint,
 	isUserVisibleAgent,
@@ -45,6 +46,7 @@ import { withheldLines, writeModeLine } from "./envelope.js";
 import { type EffectiveSettings, judgeRoutedPermit, resolveDispatchEnvelopeStage } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { architectPlanOutsideWriteRoots, isSelectableArchitectPlan } from "./intent-compatibility.js";
+import { requestedWriteNone } from "./obligation.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
 import { type FleetPlacementPreview, resolveDispatchHosts } from "./placement.js";
 import { parseRouteOriginString, routeResolutionSummary } from "./route-decision.js";
@@ -65,6 +67,7 @@ import { validateJobSpec } from "./validation.js";
 import { assertWorkerContextRequest, hasCallerPersonaOverride, withoutBoundSkill } from "./worker-dynamic-prompt.js";
 import { workerMcpRuntimeRefusal } from "./worker-mcp.js";
 import {
+	buildWorkReturnPolicy,
 	hookExtensionIds,
 	hooksMatchingTools,
 	isBlockingHook,
@@ -72,7 +75,7 @@ import {
 	resolveEffectiveWorkerBudget,
 	unhookedWorkerHooks,
 } from "./worker-spec.js";
-import type { CheckoutRootLookup } from "./worktree/task-worktree.js";
+import { type CheckoutRootLookup, gitHeadCommit, WORKTREE_UNBORN_HEAD_MESSAGE } from "./worktree/task-worktree.js";
 
 export function createRoutePreview(rt: DispatchRuntime) {
 	const { options } = rt;
@@ -86,6 +89,28 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		safety,
 		withLiveAutonomy,
 	} = rt.core;
+
+	function independentWorktreeHost(req: DispatchRequest, placed?: FleetPlacementPreview): string | null {
+		if (req.worktree || req.taskWorktree || req.readOnly || req.turnConstraints?.readOnly || req.delegationAgentId)
+			return null;
+		if (!placed && !options?.previewHost && !getEffectiveSettings()?.fleet.hosts.length) return null;
+		const placement = placed ?? previewHost(req);
+		if (!placement.independentCheckout || placement.host.kind !== "ssh") return null;
+		const recipe = agents.get(req.agentId);
+		if (
+			!recipe ||
+			requestedWriteNone({
+				readOnly: req.readOnly,
+				capabilityClass: normalizeAgentSpec(recipe).capabilityClass,
+				hoareContract: isHoareResultContract(dispatchResultContract(req, recipe)),
+				resultContractKind: recipe.resultContract?.kind,
+			})
+		)
+			return null;
+		if (req.rootsInPlace || req.candidateWorktree || req.gate?.role === "candidate")
+			throw new Error(`dispatch: ${placement.host.id} has its own checkout and cannot write this in-place task`);
+		return placement.host.id;
+	}
 
 	/**
 	 * The user-facing stand-in a shadow refusal may name, or null. The stand-in
@@ -169,6 +194,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 					);
 		if (planOutside !== null) throw new Error(planOutside);
 		const placement = placed ?? previewHost(req);
+		if (independentWorktreeHost(req, placement)) req = { ...req, worktree: true };
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, {
 			noMcp: options?.noMcp === true,
@@ -417,6 +443,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		}
 
 		const admitted = admitRecipe(req, settings);
+		req = admitted.req;
 		const { recipe, spec: agentSpec, placement, admission } = admitted;
 		const connection = resolveDispatchConnection(req, recipe, settings, providers, {
 			measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor },
@@ -425,6 +452,24 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		assertWorkerRuntime(admitted, connection.runtime);
 		// Preview resolves the envelope the run will: one function, so the card shows what the run gets (M7).
 		const stage = admitEnvelope(admitted, connection, checkoutRoot);
+		const independentWorktree = placement.independentCheckout && !stage.readOnly;
+		if (independentWorktree) {
+			// Preview the same return boundary before a sibling can start. The actual worktree and
+			// its frozen commit are checked again at spawn, including any inherited pipeline tip.
+			const root = req.taskWorktree?.root ?? checkoutRoot(req.cwd ?? process.cwd());
+			if (!root)
+				throw new Error(`dispatch: ${placement.host.id} has its own checkout; worktree: true requires a Git checkout`);
+			const base = req.taskWorktree?.startCommit ?? req.taskWorktree?.base ?? req.taskWorktreeBase ?? gitHeadCommit(root);
+			if (!base) throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
+			buildWorkReturnPolicy({
+				taskWorktree: req.taskWorktree
+					? { ...req.taskWorktree, base }
+					: { root, path: root, base, branch: "pancode/task/preview" },
+				writeRoots: stage.envelope.write.roots,
+				protectedPaths: getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
+				expectedOutputs: req.intent?.expectedOutputs ?? [],
+			});
+		}
 		const effectiveTools = stage.tools;
 		const previewPermit = stage.permit;
 		assertResponseSchemaEnforceable(
@@ -465,6 +510,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const resolution: DispatchPlanTaskResolution = {
 			agentId: req.agentId,
 			writeNone: stage.readOnly,
+			...(independentWorktree ? { independentWorktree: true } : {}),
 			...(admission.mcp?.tools.some((tool) => tool.network) ? { mcpNetworkGranted: true } : {}),
 			specFingerprint: agentSpecFingerprint(agentSpec),
 			connectionId: connection.connection.id,
@@ -521,6 +567,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	}
 
 	return {
+		independentWorktreeHost,
 		assertAcpDelegationAdmissible,
 		admitRecipe,
 		assertWorkerRuntime,

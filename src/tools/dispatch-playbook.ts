@@ -275,7 +275,7 @@ export function playbookHookLanding(
 					cwd,
 					writeRoots,
 					writeBoundaries: writeRoots.map((root) => canonicalizeExistingPath(resolve(cwd, root))),
-					worktree,
+					worktree: worktree || step.route?.independentWorktree === true,
 					readOnly,
 				},
 			];

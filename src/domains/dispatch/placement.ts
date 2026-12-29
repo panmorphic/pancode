@@ -38,6 +38,7 @@ interface FleetPlacementDeps {
 /** Side-effect-free placement used to build an immutable approval plan. */
 export interface FleetPlacementPreview {
 	host: RunHostIdentity;
+	independentCheckout?: true;
 	/** An SSH host's recorded OS sandbox, null when it has none; absent for local placement. */
 	sandbox?: FleetHostSandbox | null;
 }
@@ -107,7 +108,7 @@ export function dispatchProjectRoot(req: DispatchRequest): string {
 function selectFleetHost(
 	req: DispatchRequest,
 	deps: FleetPlacementDeps,
-): { config: FleetHostSettings; sandbox: FleetHostSandbox | null } | null | undefined {
+): { config: FleetHostSettings; sandbox: FleetHostSandbox | null; independentCheckout: boolean } | null | undefined {
 	const settings = deps.getSettings();
 	const hosts = settings?.fleet?.hosts ?? [];
 	const fleet = deps.fleet;
@@ -151,7 +152,11 @@ function selectFleetHost(
 				firstRefusal ??= admissionError(preflight.reason ?? `host '${host.id}' is not preflighted`);
 				continue;
 			}
-			return { config: host, sandbox: (deps.hostSandbox ?? fleetHostSandbox)(host.id, projectRoot, records) };
+			return {
+				config: host,
+				sandbox: (deps.hostSandbox ?? fleetHostSandbox)(host.id, projectRoot, records),
+				independentCheckout: preflight.project?.kind === "independent",
+			};
 		}
 		throw firstRefusal ?? firstUnavailable ?? admissionError("no eligible fleet host");
 	}
@@ -200,6 +205,7 @@ export function createFleetPlacementPreviewResolver(
 		if (selected === undefined || selected === null) return { host: localHostIdentity() };
 		return {
 			host: { id: selected.config.id, kind: "ssh", host: selected.config.host },
+			...(selected.independentCheckout ? { independentCheckout: true } : {}),
 			sandbox: selected.sandbox,
 		};
 	};

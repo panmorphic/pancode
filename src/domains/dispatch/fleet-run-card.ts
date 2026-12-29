@@ -104,7 +104,7 @@ function cardStep(
 		stepId: cardField(step.stepId),
 		kind: step.kind === "code" ? "code" : "agent",
 		scope: step.scope,
-		scopeText: executionPlanStepScope(preview.plan, step.scope),
+		scopeText: step.route?.independentWorktree ? "worktree" : executionPlanStepScope(preview.plan, step.scope),
 		...(step.agentId !== undefined ? { agentId: cardField(step.agentId) } : {}),
 		...(step.route !== undefined
 			? {
@@ -162,7 +162,11 @@ export function resumedWorktree(preview: FleetRunPreview): string | null {
 
 /** Where the run writes, the isolation fact every tier pins. */
 export function isolationText(preview: FleetRunPreview): string {
-	if (preview.plan.isolation !== "worktree") return "every step runs in this checkout";
+	if (preview.plan.isolation !== "worktree") {
+		if (preview.waves.some((wave) => wave.steps.some((step) => step.route?.independentWorktree)))
+			return "writers on independent hosts use task worktrees and return changes to this checkout";
+		return "every step runs in this checkout";
+	}
 	if (resumedWorktree(preview) !== null)
 		return "every step runs in the task worktree the resumed run kept; this checkout does not change until it lands";
 	return executionPlanIsolationText();

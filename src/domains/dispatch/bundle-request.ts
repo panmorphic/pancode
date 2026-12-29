@@ -59,6 +59,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			const recipe = agents.get(req.agentId);
 			if (!recipe) return false;
 			const placement = previewHost(req);
+			if (rt.preview.independentWorktreeHost(req, placement)) return true;
 			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 			if (pathScope.writeBoundaries.length === 0) return false;
 			const settings = getEffectiveSettings();

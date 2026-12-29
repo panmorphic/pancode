@@ -58,6 +58,7 @@ export interface FleetRunPreviewRoute {
 	connectionId: string;
 	wireModelId: string;
 	hostId: string;
+	independentWorktree?: true;
 	endpoint?: { key: string; label: string; limit: number; foregroundHeld?: number };
 }
 
@@ -480,6 +481,7 @@ export function fleetRouteResolver(
 			connectionId: resolution.connectionId,
 			wireModelId: resolution.wireModelId,
 			hostId: resolution.host.id,
+			...(resolution.independentWorktree ? { independentWorktree: true } : {}),
 			...(resolution.endpoint !== undefined
 				? { endpoint: { ...resolution.endpoint, ...(foregroundHeld > 0 ? { foregroundHeld } : {}) } }
 				: {}),

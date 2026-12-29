@@ -32,6 +32,7 @@ import {
 	councilSeatRequests,
 	type DispatchRejectedTask,
 	type dispatchRequestsFromArgs,
+	dispatchTaskArgs,
 	gateDeciderScope,
 	RefusedTasksError,
 	resolveEachTask,
@@ -443,6 +444,29 @@ function prepareWithoutRefused(
 	});
 	const writesArtifact = (id: string) => specs.find((spec) => spec.id === id)?.capabilityClass === "artifact-write";
 	try {
+		// Resolve the operator's and the call's pins before deciding which writers share a checkout.
+		// Council members are read-only and compete owns its candidate trees.
+		if (mode !== "council" && mode !== "compete" && deps.dispatch.independentWorktreeHost) {
+			let precedingTree = false;
+			resolveEachTask(args, parsed, (request, position) => {
+				const host = deps.dispatch.independentWorktreeHost?.(request);
+				if (host) {
+					if (dispatchTaskArgs(args, position - 1)?.worktree === false)
+						throw new Error(
+							`dispatch: ${host} has its own checkout; replace worktree: false with worktree: true on this writing task`,
+						);
+					request.worktree = true;
+					if (mode === "pipeline") request.apply ??= "preserve";
+					notices.push(
+						`[dispatch normalize] task ${position} (${request.agentId}): worktree: true, because ${host} has its own checkout.`,
+					);
+				}
+				if (request.worktree && (mode === "sequential" || mode === "pipeline")) {
+					if (precedingTree) request.checkoutExposure = "inherited";
+					precedingTree = true;
+				}
+			});
+		}
 		const parentCheckout =
 			mode !== "compete" && parsed.requests.some((request) => request.worktree) ? scope.checkoutRoot(process.cwd()) : null;
 		const unborn = parentCheckout !== null && gitHeadIsUnborn(parentCheckout);
