@@ -4,19 +4,21 @@
 
 ### What's new
 
-- **Esc gives you Panos back.** One Esc while Panos waits for workers frees the conversation, and the workers go on. A second Esc within three seconds stops them.
-- **Doubts are said in one line.** When a turn ends with a failed check, an unchecked change or something else still open, one line under the reply says so. `Alt+V` sends Panos back with exactly those facts, `Alt+H` shows the full record of the turn. A turn nobody watches is sent back once by itself.
-- **Nothing gets lost in a long reply.** Under it stands how many questions it asks and how many decisions Panos made without you. `Alt+F` opens them, and you answer, keep or change each one. The session list says when one waits.
-- **A second reader for self-written checks.** When the only checks of a worker or an unattended turn are ones it wrote itself, your judge model, or the same model without the history, compares them with the task once. If that reader finds a rule missing, a worker's result does not count as done and is not merged.
-- **Work survives a crash.** After a crash or a kill, Enter on the empty input box goes on with an interrupted plan, council, competition or review, and finished workers do not run again. Jobs and `pancode run` in that session go on by themselves.
-- **Councils on all your computers.** Each member of a council can run on another machine, with `host` in the roster or in the call. Councils, competitions, pipelines and reviews can run in the background now.
-- **One card for an install.** It lists what a package brings and asks a yes for each line: its program, its servers, the network, your model, your credentials. What you do not allow stays off, and `pancode hub allow` turns it on later.
-- **While you were away.** When Panos worked by itself, the next thing you write is met with a short summary: changed files, checks, open questions and what still runs.
-- **Less to read for the model.** Every rule of the instructions stands in one place now, so a session starts with a clearly smaller first request.
+- **Esc gives you Panos back.** Press Esc while Panos waits for workers, and you can talk to it again while they keep working. Press Esc again within three seconds to stop the workers.
+- **Panos tells you when something is not finished.** If a check failed, a change was not checked or something else is still open, one line under the reply says so. `Alt+V` sends Panos back to deal with it, and `Alt+H` shows the full record of the turn. When nobody is watching, PanCode sends it back once by itself.
+- **Long replies show how many open questions they contain.** They also show how many decisions Panos made without asking you. Press `Alt+F` to answer a question, or to keep or change a decision. The session list shows which sessions wait for you.
+- **A second look at self-written tests.** If a worker checked its work only with tests it wrote itself, another reader compares those tests with your task. That is your judge model, or the same model with a fresh start. If the tests miss a requirement, the work does not count as done and is not merged. Turns that run without you get the same second look.
+- **Work survives a crash.** After a crash, press Enter in the empty input box to continue an interrupted plan, council, competition or review. Workers that had finished do not run again. Jobs and `pancode run` continue by themselves.
+- **Councils can use all your computers.** Choose a computer for each member with `host`, in the roster or in the call. Councils, competitions, pipelines and reviews can also run in the background.
+- **You decide what a package may do.** An install shows one card and asks about each permission: its own program, its servers, the network, your model and your credentials. Whatever you do not allow stays off. You can allow it later with `pancode hub allow`.
+- **See what happened while you were away.** If Panos worked without you, your next message brings up a short summary: changed files, checks, open questions and what is still running.
+- **A lighter start.** PanCode sends the model much shorter instructions, so the first request of a session is clearly smaller.
 
 ### Changed, look here first
 
-- Install your extensions again, once: `pancode hub install extension:<name>`. This version keeps one list for plugins and extensions and does not read the old one, so an extension from before shows as `invalid` and does not load. Plugins stay installed.
+- Your extensions need your permission again, once. The upgrade installs those from PanHub again and updates your other packages. The installer asks for each permission when you run it in a terminal. Otherwise an extension stays off, and `pancode upgrade` prints the `pancode hub allow` command for it. After an update in the background, `/extensions` shows that command.
+- Some extensions you have to install again yourself: those from a folder, for which the upgrade prints the command, and those in a project's `.pancode/`. If you update PanCode with npm, run `pancode upgrade --post-install` afterwards. An install from a bundle file only prints the commands, because it uses no network.
+- An upgrade that cannot ask you leaves a package as it is when the new version needs a permission you gave before, and prints the command to update it.
 - `pancode config trust extensions` is gone. `pancode config trust plugins` covers both, and a project's extensions need that yes again.
 - `pancode hub install` without a terminal, or with `--yes`, accepts text only. Name the rest with `--allow program,servers,network,model,credentials`.
 - `--from <index>` in `pancode hub` reads only the index you name.
@@ -26,7 +28,7 @@
 - `pancode run` exits with 1 and `verify_failed` when a check your task names failed and did not pass afterwards. With `--exit-code`, a failed check without a declared end counts too.
 - `pancode run` no longer exits with 1 because an early dispatch was refused, when a later one ran.
 - `fleet.concurrency: auto` counts the places on your SSH hosts on top of those on this machine.
-- If you go back to 0.9.18, it does not load extensions installed with this version, and it cannot read some of the newer run results.
+- If you go back to 0.9.18, your extensions from before work there as they did. One that got a newer version in the upgrade needs `pancode hub update extension:<name> --force` there. Enable extensions you disabled in this version before you go back, because 0.9.18 loads no plugin while one is listed as disabled. It also cannot read some of the newer run results.
 - We did not try this version on a Mac before the release. If something breaks there, `/report` reaches us.
 
 ### Safety
