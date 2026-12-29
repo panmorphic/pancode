@@ -11,11 +11,11 @@ import { asciiOnly, type ColorDepth, screenReaderMode } from "../../core/termina
 import { rgbXterm, sgrFor } from "../../core/theme-sgr.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "./glyphs.js";
-import { CHROME_LIGHT, STONE_TONES } from "./tokens.js";
+import { CHROME_LIGHT, STONE_INKS, STONE_TONES } from "./tokens.js";
 
 export type Ink = readonly [number, number, number];
 /** Words in one ink; the third part is bold. */
-export type Run = readonly [text: string, ink: Ink | "error", bold?: boolean];
+export type Run = readonly [text: string, ink: Ink | keyof typeof STONE_INKS, bold?: boolean];
 
 /** From this width on the words stand in their long forms. */
 const WIDE = 118;
@@ -53,6 +53,7 @@ export function decisionKeys(enter: string | null, esc: string): StoneAsk["keys"
 
 export interface StoneFacts {
 	readonly tasks: { readonly done: number; readonly total: number } | null;
+	readonly inbox: number;
 	/** Stands in the place of the tasks' words while it lasts, in its longest form that fits. */
 	readonly notice: { readonly forms: readonly string[]; readonly alarm: boolean } | null;
 	readonly activity: readonly string[];
@@ -191,10 +192,11 @@ export class Sheet {
 
 	lines(): string[] {
 		const { depth, light } = this.colours;
-		const edge = sgrFor({ fg: "error" }, depth, light ? "light" : "dark").open;
+		const named = (ink: keyof typeof STONE_INKS) => sgrFor({ fg: STONE_INKS[ink] }, depth, light ? "light" : "dark").open;
+		const inks = { error: named("error"), inbox: named("inbox") };
 		const part = (plane: 38 | 48, ink: Run[1] | null): string => {
 			if (ink === null || depth === "none") return "";
-			if (ink === "error") return `;${edge}`;
+			if (typeof ink === "string") return `;${inks[ink]}`;
 			if (depth === "16") return "";
 			return depth === "truecolor" ? `;${plane};2;${ink.join(";")}` : `;${plane};5;${rgbXterm(ink)}`;
 		};
@@ -258,6 +260,40 @@ export function drawActivity(
 	if (end) sheet.words(3 + room - end.length, 1, [[end, k.ink, true]]);
 	else if (running && !clock && space >= visibleWidth(label) + count.length + 2)
 		sheet.words(3 + room - count.length, 1, [[count, k.ink]]);
+}
+
+/** Reserve the warning and model first. The inbox stands before the model, never shortening it. */
+export function shoulder(
+	{ model, inbox, level, autonomy, ask, yolo }: StoneFacts,
+	k: Tones,
+	room: number,
+	warning: string,
+	form: "open" | "closed" | "compact",
+): Run[] {
+	const runs: Run[] = warning ? [[`${warning}  `, k.ink, true]] : [];
+	const space = room - wide(runs);
+	const name = inbox > 0 && model.find((text) => visibleWidth(text) <= space);
+	const inboxGap = name ? Math.min(5, space - visibleWidth(`${inbox} inbox${name}`)) : 0;
+	if (inboxGap >= 2) runs.push([String(inbox), "inbox", true], [` inbox${" ".repeat(inboxGap)}`, k.ink]);
+	const free = room - wide(runs);
+	const opened = form === "open";
+	const tails: [string, number][] = [];
+	if (opened && level) tails.push([` ${level}`, Infinity]);
+	if (form === "closed" && !yolo && !ask) {
+		if (level) tails.push([` ${[level, autonomy].filter(Boolean).join(", ")}`, 8]);
+		if (autonomy) tails.push([` ${autonomy}`, 4]);
+	}
+	tails.push(["", opened ? 1 : yolo ? 4 : ask ? Infinity : 1]);
+	for (const [tail, least] of tails) {
+		const available = free - visibleWidth(tail);
+		const full = model.find((text) => visibleWidth(text) <= available);
+		if (inboxGap >= 2 && full !== name) continue;
+		const text = full ?? cut(model.at(-1) ?? "", available);
+		if (!full && visibleWidth(text) < least) continue;
+		runs.push([text, k.ink, true], [tail, opened ? k.ink : k.mid]);
+		return runs;
+	}
+	return warning ? [[warning, k.ink, true]] : [];
 }
 
 /** The three rows. `glint` is where the light stands on the finished part, 0 at its left end and 1 at its right. */
@@ -389,38 +425,8 @@ export function drawStone(
 		}
 	}
 
-	const rest = (...parts: string[]): string => {
-		const words = parts.filter(Boolean).join(", ");
-		return words === "" ? "" : ` ${words}`;
-	};
-	const each = (form: (model: string) => Run[]): Run[][] => facts.model.map(form);
-	/** Every name in full, then the last one cut, as long as `least` cells of it stay. */
-	const names = (room: number, least: number): string[] => {
-		const short = cut(name, room);
-		return [...facts.model, ...(visibleWidth(short) >= least ? [short] : [])];
-	};
-	const named = (tail: string, least: number): Run[][] =>
-		names(span - visibleWidth(tail), least).map((model) => [
-			[model, k.ink, true],
-			[tail, k.mid],
-		]);
-	if (yolo) {
-		const warning = crowded ? exposed : warnings;
-		const gap = warning ? "  " : "";
-		const room = span - visibleWidth(warning + gap);
-		const model = names(room, 4).find((form) => visibleWidth(form) <= room);
-		word([[warning + (model ? gap + model : ""), k.ink, true]], far);
-	} else {
-		const forms: Run[][] =
-			compact && !ask
-				? named("", 1)
-				: ask !== null
-					? small
-						? []
-						: each((model) => [[model, k.ink, true]])
-					: [...named(rest(facts.level, facts.autonomy), 8), ...named(rest(facts.autonomy), 4), ...named("", 1)];
-		word(fitting(forms, span), far);
-	}
+	if (yolo || !ask || !small)
+		word(shoulder(facts, k, span, crowded ? exposed : warnings, compact ? "compact" : "closed"), far);
 	word([[percent, k.ink, true]], percentAt);
 	return sheet.lines();
 }

@@ -64,6 +64,7 @@ const stoneTones = (light: boolean) => ({
 	dark: hexRgb("#06120f"),
 });
 export const STONE_TONES = { light: stoneTones(true), dark: stoneTones(false) };
+export const STONE_INKS = { error: "error", inbox: "cyanStrong" } as const;
 
 const PALETTES = new Map<string, Record<PaletteColor, ProjectedColor>>();
 let palettesVersion = terminalColorVersion();

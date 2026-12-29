@@ -347,6 +347,7 @@ function stoneFacts(
 	const ask = state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state));
 	return {
 		tasks,
+		inbox: state.agent.operatorInboxWaiting ?? 0,
 		notice: leftNotice(state, tasks !== null, opened),
 		activity: activityWords(state, work.workers.length, ask),
 		running: work.workers.length + work.shells.length + (opened ? (state.loops?.length ?? 0) : 0),

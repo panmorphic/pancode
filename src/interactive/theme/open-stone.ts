@@ -11,7 +11,6 @@ import { visibleWidth } from "../../engine/tui.js";
 import {
 	cut,
 	drawActivity,
-	fitting,
 	type Ink,
 	mixInk,
 	noticeRuns,
@@ -20,6 +19,7 @@ import {
 	Sheet,
 	type StoneColours,
 	type StoneFacts,
+	shoulder,
 	tonesOn,
 	wide,
 } from "./stone.js";
@@ -178,19 +178,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		if (facts.footChosen) chosenMark(last);
 	}
 
-	const exposed = yolo?.exposed ?? "";
-	const nameRoom = room(1) - (exposed ? visibleWidth(exposed) + 2 : 0);
-	const name = fitting(
-		[facts.level && ` ${facts.level}`, ""].flatMap((tail) =>
-			facts.model.map((model): Run[] => [
-				[model, ink, true],
-				[tail, ink],
-			]),
-		),
-		nameRoom,
-	);
-	const model: readonly Run[] = name.length > 0 ? name : [[cut(facts.model.at(-1) ?? "", nameRoom), ink, true]];
-	onRight(1, [[exposed, ink, true], [exposed && wide(model) ? "  " : "", ink], ...model]);
+	onRight(1, shoulder(facts, k, room(1), yolo?.exposed ?? "", "open"));
 	const percent = (at: number, share: number, of: string) =>
 		onRight(at, [
 			[`${Math.round(share * 100)}%`, ink, true],
