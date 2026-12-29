@@ -289,7 +289,7 @@ export function buildPanesManagerRows(
 					tabTitle: rawTabTitle,
 					cwd: pane.cwd,
 					status: meta.status,
-					focused: tab.focused || pane.focused,
+					focused: tab.focused && pane.focused,
 					hidden: isTabHidden || pane.hidden === true,
 					floating: false,
 					exited: pane.exited !== undefined,

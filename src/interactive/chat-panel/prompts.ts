@@ -35,7 +35,7 @@ export function promptFacts(entry: UserEntry, interactive: boolean) {
 	return {
 		number: prompt.number,
 		time: clockLocal(entry.at).slice(0, 5),
-		words: entry.text.match(/\S+/gu)?.filter((word) => /\p{L}/u.test(word)).length ?? 0,
+		words: entry.text.match(/\S+/gu)?.length ?? 0,
 		actions,
 		copied: prompt.copied === true,
 	};

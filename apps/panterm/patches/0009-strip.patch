@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: unified top bar, vertical sidebar, strip marks, menus 
 
 diff --git a/frontends/rioterm/src/panterm_tab.rs b/frontends/rioterm/src/panterm_tab.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9fec8a8a50
+index 0000000000000000000000000000000000000000..c4447e2704172c00846895003981744370ed5749
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_tab.rs
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,134 @@
 +//! Tab decorations shared by the picker and control channel, separate from the title.
 +
 +pub const SWATCHES: [(&str, [f32; 4]); 6] = [
@@ -31,6 +31,14 @@ index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9f
 +}
 +
 +impl TabStatus {
++    pub fn needs_attention(self) -> bool {
++        matches!(self, Self::Waiting | Self::Failed)
++    }
++
++    pub fn entered_attention(self, previous: &mut Self) -> bool {
++        std::mem::replace(previous, self) != self && self.needs_attention()
++    }
++
 +    /// The state that most needs the person: waiting, then failed, working,
 +    /// done. A tab shows this over its panes, a stack over its tabs.
 +    pub fn most_urgent(states: impl IntoIterator<Item = TabStatus>) -> TabStatus {
@@ -137,7 +145,7 @@ index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9f
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/badge.rs b/frontends/rioterm/src/renderer/island/panterm/badge.rs
 new file mode 100644
-index 0000000..f995a24
+index 0000000000000000000000000000000000000000..f995a243cccdd54bf22ff924bfa36fa55af9dc18
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/badge.rs
 @@ -0,0 +1,427 @@
@@ -568,9 +576,751 @@ index 0000000..f995a24
 +            .draw(text_x, cy - BADGE_FONT_SIZE / 2.0, &chip.text, &opts);
 +    }
 +}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137700a7c2f
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
+@@ -0,0 +1,482 @@
++use super::*;
++use crate::panterm_control::lists::{safe, Question, Row};
++use rio_window::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
++use rio_window::keyboard::{Key, NamedKey};
++
++mod draw;
++
++const STEP: f32 = 32.0;
++const TOP: f32 = 82.0;
++const FOOT: f32 = 42.0;
++
++pub(super) struct Bounds {
++    pub x: f32,
++    pub y: f32,
++    pub w: f32,
++    pub h: f32,
++    count: usize,
++}
++
++pub(crate) enum Choice {
++    Stay,
++    Close,
++    Island,
++    Local(String),
++}
++
++#[derive(Default)]
++pub(crate) struct Chooser {
++    pub question: Question,
++    active: String,
++    active_host: String,
++    home: String,
++    host: String,
++    text: String,
++    rows: Vec<Row>,
++    lines: Vec<Row>,
++    selected: usize,
++    start: usize,
++    moved: bool,
++    pending: bool,
++    naming: bool,
++}
++
++fn path(text: &str) -> bool {
++    text.starts_with('/')
++        || text.starts_with("~/")
++        || text.starts_with("~\\")
++        || matches!(
++            text.as_bytes(),
++            [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
++        )
++}
++
++fn parent(text: &str) -> &str {
++    let trimmed = text.trim_end_matches(['/', '\\']);
++    trimmed.rfind(['/', '\\']).map_or("", |i| &text[..=i])
++}
++
++fn line(title: &str, icon: &str) -> Row {
++    Row {
++        title: title.into(),
++        icon: icon.into(),
++        ..Row::default()
++    }
++}
++
++impl Chooser {
++    pub fn new(active: String, active_host: String, home: String) -> Self {
++        let mut list = Self {
++            active,
++            active_host,
++            home,
++            ..Self::default()
++        };
++        list.ask();
++        list
++    }
++
++    pub fn ask(&mut self) {
++        if self.naming {
++            return;
++        }
++        self.pending = true;
++        self.rows.clear();
++        let place = serde_json::json!({
++            "host": self.host, "path": if path(&self.text) { &self.text } else { "" },
++            "active": self.active, "activeHost": self.active_host,
++        });
++        self.question.ask("new-tab", place.to_string());
++        self.filter();
++    }
++
++    pub fn replace(&mut self, rows: Vec<Row>) {
++        self.pending = false;
++        self.rows = rows;
++        self.filter();
++    }
++
++    fn filter(&mut self) {
++        let keep = self
++            .lines
++            .get(self.selected)
++            .filter(|_| self.moved)
++            .map(|r| r.id.clone());
++        let browsing = path(&self.text);
++        let root = !browsing && self.host.is_empty();
++        let search = if browsing {
++            self.text.rsplit(['/', '\\']).next().unwrap_or("")
++        } else {
++            &self.text
++        }
++        .to_lowercase();
++        let matches = |r: &Row| {
++            search.is_empty()
++                || r.title.to_lowercase().contains(&search)
++                || (!browsing
++                    && [&r.note, &r.right, &r.id]
++                        .iter()
++                        .any(|s| s.to_lowercase().contains(&search)))
++        };
++        let mut lines = Vec::new();
++        if root {
++            let title = self
++                .active
++                .trim_end_matches(['/', '\\'])
++                .rsplit(['/', '\\'])
++                .next()
++                .filter(|s| !s.is_empty())
++                .unwrap_or(&self.active);
++            let current = Row {
++                id: ":active".into(),
++                inside: true,
++                note: if self.active_host.is_empty() {
++                    "the folder of this tab".into()
++                } else {
++                    format!("on {}", self.active_host)
++                },
++                ..line(if title.is_empty() { "Home" } else { title }, "folder")
++            };
++            let home = Row {
++                id: ":home".into(),
++                inside: true,
++                note: "~".into(),
++                ..line("Home", "home")
++            };
++            if (!self.active.is_empty() || !self.active_host.is_empty())
++                && matches(&current)
++            {
++                lines.push(current);
++            }
++            if matches(&home) {
++                lines.push(home);
++            }
++            if !lines.is_empty() {
++                lines.insert(0, line("Start here", "heading"));
++            }
++        }
++        let mut section = "";
++        for row in &self.rows {
++            if row.id == ":island" {
++                if matches(row) {
++                    lines.push(row.clone());
++                }
++                continue;
++            }
++            if row.icon == "hint" {
++                if row.id == ":setup" && section != "Other computers" {
++                    if !search.is_empty() {
++                        continue;
++                    }
++                    lines.push(line("Other computers", "heading"));
++                }
++                lines.push(line(&row.title, "hint"));
++                continue;
++            }
++            if row.icon == "create" {
++                if !lines.is_empty() {
++                    continue;
++                }
++            } else if !matches(row) {
++                continue;
++            }
++            let group = match row.icon.as_str() {
++                "create" => "Not there yet",
++                "computer" => "Other computers",
++                _ if root => "Recent projects",
++                _ if browsing => "Folders in",
++                _ => "On",
++            };
++            if group != section {
++                section = group;
++                let heading = match group {
++                    "Folders in" => {
++                        let dir = self
++                            .text
++                            .rfind(['/', '\\'])
++                            .map_or("", |i| &self.text[..=i]);
++                        format!("{group} {dir}")
++                    }
++                    "On" => format!("On {}", self.host),
++                    _ => group.into(),
++                };
++                lines.push(line(&heading, "heading"));
++            }
++            lines.push(row.clone());
++        }
++        if lines.is_empty() {
++            lines.push(line(
++                if self.pending {
++                    "Looking…"
++                } else {
++                    "No matches"
++                },
++                "hint",
++            ));
++        }
++        self.selected = lines
++            .iter()
++            .position(|r| Some(&r.id) == keep.as_ref())
++            .or_else(|| lines.iter().position(|r| !r.id.is_empty()))
++            .unwrap_or(0);
++        self.lines = lines;
++    }
++
++    fn edit(&mut self, text: String) {
++        if !safe(&text) {
++            return;
++        }
++        if self.naming {
++            self.text = text;
++            return;
++        }
++        let ask = path(&text) || path(&self.text);
++        self.text = text;
++        self.start = 0;
++        self.moved = false;
++        if ask {
++            self.ask();
++        } else {
++            self.filter();
++        }
++    }
++
++    fn up(&mut self) {
++        if self.naming {
++            return;
++        }
++        if path(&self.text) {
++            self.edit(parent(&self.text).to_owned());
++        } else if !self.host.is_empty() {
++            self.host.clear();
++            self.edit(String::new());
++            self.ask();
++        }
++    }
++
++    fn choose(&mut self, inside: bool) -> Choice {
++        if self.naming {
++            if inside || self.text.trim().is_empty() {
++                return Choice::Stay;
++            }
++            crate::sidebar_state::edit(|s| {
++                s.create_island(&self.text);
++                s.set_visible(true);
++            });
++            return Choice::Close;
++        }
++        let Some(row) = self.lines.get(self.selected).filter(|r| !r.id.is_empty()) else {
++            return Choice::Stay;
++        };
++        if inside && !row.inside {
++            return Choice::Stay;
++        }
++        let folder = match row.id.as_str() {
++            ":island" => return Choice::Island,
++            ":home" => self.home.clone(),
++            ":active" => self.active.clone(),
++            _ => row.id.clone(),
++        };
++        if inside {
++            if row.icon == "computer" {
++                self.host = row.id.clone();
++                self.edit(String::new());
++                self.ask();
++            } else {
++                if row.id == ":active" {
++                    self.host = self.active_host.clone();
++                }
++                let delimiter = if folder.contains('\\') { '\\' } else { '/' };
++                let folder = if folder.is_empty() { "~" } else { &folder };
++                self.edit(format!(
++                    "{}{delimiter}",
++                    folder.trim_end_matches(['/', '\\'])
++                ));
++            }
++            Choice::Stay
++        } else if row.id == ":home"
++            || (row.id == ":active" && self.active_host.is_empty())
++        {
++            Choice::Local(folder)
++        } else if self.question.action(&row.id) {
++            Choice::Close
++        } else {
++            self.ask();
++            Choice::Stay
++        }
++    }
++
++    // The sidebar's inline editor is unavailable in compact mode.
++    pub fn name_island(&mut self) {
++        *self = Self {
++            naming: true,
++            lines: vec![line("Enter a name for the island", "hint")],
++            ..Self::default()
++        };
++    }
++
++    pub(super) fn bounds(&self, (width, height): (f32, f32)) -> Bounds {
++        let w = (width - 24.0).clamp(0.0, 520.0);
++        let top = ISLAND_HEIGHT + 6.0;
++        let count = self
++            .lines
++            .len()
++            .min((((height - TOP - FOOT - top - 12.0) / STEP) as usize).clamp(1, 14));
++        let h = (TOP + STEP * count as f32 + FOOT).min((height - 24.0).max(0.0));
++        Bounds {
++            x: (width - w) * 0.5,
++            y: (height * 0.145).max(top).min(height - h - 12.0).max(0.0),
++            w,
++            h,
++            count,
++        }
++    }
++
++    fn reveal(&mut self, count: usize) {
++        self.start = self
++            .start
++            .min(self.selected)
++            .max((self.selected + 1).saturating_sub(count))
++            .min(self.lines.len().saturating_sub(count));
++    }
++
++    fn step(&mut self, down: bool, count: usize) {
++        let mut index = self.selected;
++        for _ in 0..count {
++            let next = if down {
++                (index + 1..self.lines.len()).find(|i| !self.lines[*i].id.is_empty())
++            } else {
++                (0..index).rev().find(|i| !self.lines[*i].id.is_empty())
++            };
++            let Some(i) = next else {
++                break;
++            };
++            index = i;
++        }
++        self.selected = index;
++        self.moved = true;
++    }
++
++    pub fn input(
++        &mut self,
++        event: &WindowEvent,
++        (x, y): (f32, f32),
++        size: (f32, f32),
++    ) -> Choice {
++        let b = self.bounds(size);
++        self.reveal(b.count);
++        match event {
++            WindowEvent::KeyboardInput { event, .. }
++                if event.state == ElementState::Pressed =>
++            {
++                match &event.logical_key {
++                    Key::Named(NamedKey::Escape) => return Choice::Close,
++                    Key::Named(NamedKey::Enter) if !event.repeat => {
++                        return self.choose(false)
++                    }
++                    Key::Named(NamedKey::ArrowRight) if !event.repeat => {
++                        return self.choose(true)
++                    }
++                    Key::Named(NamedKey::ArrowLeft) => self.up(),
++                    Key::Named(NamedKey::ArrowDown) => self.step(true, 1),
++                    Key::Named(NamedKey::ArrowUp) => self.step(false, 1),
++                    Key::Named(NamedKey::PageDown) => self.step(true, b.count),
++                    Key::Named(NamedKey::PageUp) => self.step(false, b.count),
++                    Key::Named(NamedKey::Home) => self.step(false, self.lines.len()),
++                    Key::Named(NamedKey::End) => self.step(true, self.lines.len()),
++                    Key::Named(NamedKey::Backspace) => {
++                        let mut text = self.text.clone();
++                        text.pop();
++                        self.edit(text);
++                    }
++                    _ => {
++                        if let Some(text) = &event.text {
++                            self.edit(format!("{}{text}", self.text));
++                        }
++                    }
++                }
++            }
++            WindowEvent::Ime(Ime::Commit(text)) => {
++                self.edit(format!("{}{text}", self.text))
++            }
++            WindowEvent::MouseWheel { delta, .. } => {
++                let dy = match delta {
++                    MouseScrollDelta::LineDelta(_, y) => *y,
++                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
++                };
++                if dy != 0.0 {
++                    self.start = self
++                        .start
++                        .saturating_add_signed(if dy > 0.0 { -1 } else { 1 })
++                        .min(self.lines.len().saturating_sub(b.count));
++                    let range = self.start..self.start + b.count;
++                    if !range.contains(&self.selected) {
++                        let mut rows = range.filter(|i| !self.lines[*i].id.is_empty());
++                        if let Some(i) = if dy < 0.0 {
++                            rows.next()
++                        } else {
++                            rows.next_back()
++                        } {
++                            self.selected = i;
++                        }
++                    }
++                    self.moved = true;
++                }
++            }
++            WindowEvent::CursorMoved { .. }
++            | WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                ..
++            } => {
++                let click = matches!(event, WindowEvent::MouseInput { .. });
++                if x < b.x || x >= b.x + b.w || y < b.y || y >= b.y + b.h {
++                    if click {
++                        return Choice::Close;
++                    }
++                } else if y >= b.y + TOP && y < b.y + TOP + b.count as f32 * STEP {
++                    let index = self.start + ((y - b.y - TOP) / STEP) as usize;
++                    if self.lines.get(index).is_some_and(|r| !r.id.is_empty()) {
++                        self.selected = index;
++                        self.moved = true;
++                        if let WindowEvent::MouseInput {
++                            button: MouseButton::Left,
++                            ..
++                        } = event
++                        {
++                            return self.choose(
++                                x > b.x + b.w - 32.0 && self.lines[index].inside,
++                            );
++                        }
++                    }
++                }
++            }
++            _ => {}
++        }
++        Choice::Stay
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn first_frame_and_filtered_selection_survive_late_rows() {
++        let mut c = Chooser::new("/work/api".into(), String::new(), "/home/me".into());
++        assert!(matches!(c.choose(false), Choice::Local(p) if p == "/work/api"));
++        c.edit("led".into());
++        c.replace(vec![Row {
++            id: "/work/ledger".into(),
++            inside: true,
++            ..line("ledger", "recent")
++        }]);
++        c.choose(true);
++        assert_eq!(c.text, "/work/ledger/");
++        c.up();
++        assert_eq!(c.text, "/work/");
++        c.edit("C:\\data\\logs\\".into());
++        c.up();
++        assert_eq!(c.text, "C:\\data\\");
++        assert_eq!(c.bounds((330.0, 360.0)).w, 306.0);
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd3b8f7569b056c7ad1634d8af72a1be0935f15d
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
+@@ -0,0 +1,248 @@
++use super::*;
++
++type Ink = [f32; 4];
++
++struct Canvas<'a, 'window> {
++    sl: &'a mut Sugarloaf<'window>,
++    scratch: String,
++}
++
++impl Canvas<'_, '_> {
++    fn label(
++        &mut self,
++        text: &str,
++        x: f32,
++        cy: f32,
++        budget: f32,
++        size: f32,
++        ink: Ink,
++        bold: bool,
++    ) -> f32 {
++        let opts = DrawOpts {
++            font_size: size,
++            color: color_u8(ink),
++            bold,
++            ..DrawOpts::default()
++        };
++        let width = fit_text_opts(self.sl, text, budget.abs(), &opts, &mut self.scratch);
++        if width > 0.0 {
++            let left = if budget < 0.0 { x - width } else { x };
++            self.sl
++                .text_mut()
++                .draw(left, cy - size * 0.5, &self.scratch, &opts);
++        }
++        width
++    }
++
++    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: Ink, radius: f32) {
++        self.sl.rounded_rect(None, x, y, w, h, ink, 0.0, radius, 14);
++    }
++}
++
++impl Chooser {
++    pub(in crate::renderer::island::panterm) fn draw(
++        &mut self,
++        sl: &mut Sugarloaf,
++        size: (f32, f32),
++        p: Palette,
++    ) {
++        let Bounds { x, y, w, h, count } = self.bounds(size);
++        if w < 70.0 || h < TOP + STEP {
++            return;
++        }
++        self.reveal(count);
++        let mut c = Canvas {
++            sl,
++            scratch: String::new(),
++        };
++        let left = x + 18.0;
++        let right = x + w - 18.0;
++        let room = right - left;
++        let mut raised = p.raised;
++        raised[3] = if p.light { 0.8 } else { 0.42 };
++        c.rect(
++            0.0,
++            0.0,
++            size.0,
++            size.1,
++            [0.0, 0.0, 0.0, if p.light { 0.22 } else { 0.42 }],
++            0.0,
++        );
++        let mut edge = p.line_strong;
++        edge[3] = 0.2;
++        c.rect(x, y, w, h, edge, 12.0);
++        c.rect(x + 10.0, y, w - 20.0, 1.0, p.line_strong, 0.0);
++        c.rect(x + 10.0, y + h - 1.0, w - 20.0, 1.0, p.line_strong, 0.0);
++        c.rect(x, y + 10.0, 1.0, h - 20.0, p.line_strong, 0.0);
++        c.rect(x + w - 1.0, y + 10.0, 1.0, h - 20.0, p.line_strong, 0.0);
++        c.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, raised, 11.0);
++        c.label(
++            if self.naming { "New island" } else { "New tab" },
++            left,
++            y + 23.0,
++            room,
++            14.0,
++            p.ink,
++            true,
++        );
++        if room > 160.0 && !self.naming {
++            let location = if !self.host.is_empty() {
++                format!("{} · keeps running when you leave", self.host)
++            } else if path(&self.text) {
++                "this computer".into()
++            } else {
++                String::new()
++            };
++            c.label(
++                &location,
++                right,
++                y + 23.0,
++                90.0 - room,
++                11.5,
++                p.muted,
++                false,
++            );
++        }
++        let mut focus = p.accent;
++        focus[3] = 0.6;
++        c.rect(x + 14.0, y + 42.0, w - 28.0, 33.0, focus, 7.0);
++        c.rect(
++            x + 15.0,
++            y + 43.0,
++            w - 30.0,
++            31.0,
++            if p.light { p.paper } else { p.on_fill },
++            6.0,
++        );
++        let field = room - 20.0;
++        if self.text.is_empty() {
++            c.label(
++                if self.naming {
++                    "Island name"
++                } else {
++                    "Type a folder, a project or a computer"
++                },
++                left + 9.0,
++                y + 58.0,
++                field,
++                13.0,
++                p.muted,
++                false,
++            );
++        } else {
++            let start = self
++                .text
++                .char_indices()
++                .rev()
++                .nth((field / 8.0) as usize)
++                .map_or(0, |(i, ch)| i + ch.len_utf8());
++            let width = c.label(
++                &self.text[start..],
++                left + 9.0,
++                y + 58.0,
++                field,
++                13.0,
++                p.ink,
++                false,
++            );
++            c.rect(left + 10.0 + width, y + 50.0, 1.5, 17.0, p.accent, 0.0);
++        }
++        for (i, r) in self.lines.iter().enumerate().skip(self.start).take(count) {
++            let top = y + TOP + (i - self.start) as f32 * STEP;
++            let cy = top + STEP * 0.5;
++            if top + STEP > y + h {
++                break;
++            }
++            if r.id.is_empty() {
++                c.label(&r.title, left, cy, room, 11.5, p.muted, r.icon == "heading");
++                continue;
++            }
++            let selected = i == self.selected;
++            if selected {
++                c.rect(x + 10.0, top, w - 20.0, STEP, p.accent_soft, 7.0);
++                c.rect(x + 10.0, top + 6.0, 3.5, STEP - 12.0, p.accent, 0.0);
++            }
++            let glyph = match r.icon.as_str() {
++                "home" => "\u{f015}",
++                "computer" => "\u{f108}",
++                "island" | "create" => "+",
++                _ => "\u{f07b}",
++            };
++            c.label(
++                glyph,
++                left + 5.0,
++                cy,
++                18.0,
++                13.0,
++                if selected { p.accent } else { p.muted },
++                false,
++            );
++            let tone = match r.state.as_str() {
++                "ready" => p.done,
++                "offline" => p.waiting,
++                _ => p.muted,
++            };
++            let badge =
++                c.label(&r.right, right - 4.0, cy, -room * 0.38, 11.5, tone, false);
++            let available =
++                (room - 34.0 - badge - if badge > 0.0 { 10.0 } else { 0.0 }).max(0.0);
++            let name = c.label(
++                &r.title,
++                left + 30.0,
++                cy,
++                available,
++                13.0,
++                if selected { p.ink } else { p.ink_soft },
++                selected,
++            );
++            if available > name + 20.0 {
++                c.label(
++                    &r.note,
++                    left + 42.0 + name,
++                    cy,
++                    available - name - 12.0,
++                    11.5,
++                    p.muted,
++                    false,
++                );
++            }
++        }
++        if self.lines.len() > count {
++            let track = STEP * count as f32;
++            let unit = track / self.lines.len() as f32;
++            c.rect(
++                x + w - 6.0,
++                y + TOP + self.start as f32 * unit,
++                2.5,
++                (count as f32 * unit).max(4.0),
++                p.control,
++                1.0,
++            );
++        }
++        if h < TOP + count as f32 * STEP + FOOT {
++            return;
++        }
++        c.rect(x + 1.0, y + h - 34.0, w - 2.0, 1.0, p.line, 0.0);
++        let mut at = left;
++        let back = if path(&self.text) {
++            ("←", "up")
++        } else if !self.host.is_empty() {
++            ("←", "back")
++        } else {
++            ("Esc", "close")
++        };
++        let hints = if self.naming {
++            [("Enter", "create"), ("Esc", "close"), ("", "")]
++        } else {
++            [("Enter", "open"), ("→", "look inside"), back]
++        };
++        for (key, action) in hints {
++            if right - at < (key.len() + action.len()) as f32 * 7.0 + 5.0 {
++                break;
++            }
++            at += c.label(key, at, y + h - 17.0, right - at, 11.5, p.accent, true) + 7.0;
++            at += c.label(action, at, y + h - 17.0, right - at, 11.5, p.muted, false)
++                + 20.0;
++        }
++    }
++}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 new file mode 100644
-index 0000000..847868a
+index 0000000000000000000000000000000000000000..847868a2a4bdae24fcea5d91d803e641c88d75ce
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 @@ -0,0 +1,1061 @@
@@ -1637,10 +2387,10 @@ index 0000000..847868a
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 new file mode 100644
-index 0000000..3513950
+index 0000000000000000000000000000000000000000..d0b9658c08c9b8b99f41092f23be76599ebdae7f
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,667 @@
 +use super::*;
 +use crate::context::panterm::{PaneId, Placement};
 +use rio_window::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -1649,7 +2399,6 @@ index 0000000..3513950
 +use crate::sidebar_state::{Accent, IslandIcon, ProjectKey};
 +
 +pub(crate) enum SidebarAction {
-+    NewSession,
 +    NewIsland,
 +    Rename(String),
 +    Colors(String),
@@ -1691,7 +2440,7 @@ index 0000000..3513950
 +
 +pub(crate) struct Menu {
 +    title: String,
-+    anchor: Option<(f32, f32)>,
++    pub(crate) anchor: Option<(f32, f32)>,
 +    rows: Vec<(String, MenuAction)>,
 +    selected: Option<usize>,
 +    start: usize,
@@ -2311,10 +3060,10 @@ index 0000000..3513950
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000..c96e59f
+index 0000000000000000000000000000000000000000..636436be85910896b1faad21f7c9f9b147c075f5
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,3114 @@
+@@ -0,0 +1,3129 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -2324,6 +3073,7 @@ index 0000000..c96e59f
 +// which is licensed under MIT license.
 +
 +mod badge;
++mod chooser;
 +mod geometry;
 +mod menu;
 +mod picker;
@@ -2341,6 +3091,7 @@ index 0000000..c96e59f
 +    GraphicOverlay,
 +};
 +use badge::*;
++pub(crate) use chooser::{Chooser, Choice};
 +pub use geometry::*;
 +pub(crate) use menu::*;
 +pub use picker::*;
@@ -3132,12 +3883,16 @@ index 0000000..c96e59f
 +    compact_title_slots: Vec<TextFitSlot>,
 +    drag_title_slot: TextFitSlot,
 +    color_picker_tab: Option<TabId>,
++    pub(crate) editor_anchor: Option<(f32, f32)>,
++    rename_cursor: usize,
++    rename_selected: bool,
 +    rename_edited: bool,
 +    pinned_drag: bool,
 +    pub(crate) drag_tab: Option<TabId>,
 +    pub(crate) captured_button: Option<rio_window::event::MouseButton>,
 +    pub(crate) captured_key: Option<rio_window::keyboard::PhysicalKey>,
 +    pub(crate) menu: Option<Menu>,
++    pub(crate) chooser: Option<Chooser>,
 +    pub(crate) menu_owner: Option<(TabId, Option<crate::context::panterm::PaneId>)>,
 +}
 +
@@ -3190,12 +3945,16 @@ index 0000000..c96e59f
 +            compact_title_slots: Vec::new(),
 +            drag_title_slot: TextFitSlot::default(),
 +            color_picker_tab: None,
++            editor_anchor: None,
++            rename_cursor: 0,
++            rename_selected: false,
 +            rename_edited: false,
 +            pinned_drag: false,
 +            drag_tab: None,
 +            captured_button: None,
 +            captured_key: None,
 +            menu: None,
++            chooser: None,
 +            menu_owner: None,
 +        }
 +    }
@@ -3222,7 +3981,8 @@ index 0000000..c96e59f
 +    }
 +
 +    fn header_hover_suppressed(&self) -> bool {
-+        self.menu.is_some()
++        self.chooser.is_some()
++            || self.menu.is_some()
 +            || self.is_color_picker_open()
 +            || self.is_dragging()
 +            || self.sidebar.capturing()
@@ -4115,9 +4875,9 @@ index 0000000..c96e59f
 +        });
 +        let tiles = sl.image_overlays.entry(usize::MAX).or_default();
 +        tiles.clear();
-+        let mut fill = |top: usize, right: usize, bottom: usize| {
++        let mut fill = |left: usize, top: usize, right: usize, bottom: usize| {
 +            for y in (top..bottom).step_by(TILE) {
-+                for x in (0..right).step_by(TILE) {
++                for x in (left..right).step_by(TILE) {
 +                    let width = (right - x).min(TILE) as f32;
 +                    let height = (bottom - y).min(TILE) as f32;
 +                    tiles.push(GraphicOverlay {
@@ -4133,8 +4893,17 @@ index 0000000..c96e59f
 +            }
 +        };
 +        let bar = (ISLAND_HEIGHT * scale).round() as usize;
-+        fill(0, w as usize, bar);
-+        fill(bar, (sidebar * scale).round() as usize, h as usize);
++        fill(0, 0, w as usize, bar);
++        fill(0, bar, (sidebar * scale).round() as usize, h as usize);
++        if let Some(list) = &self.chooser {
++            let b = list.bounds((w / scale, h / scale));
++            fill(
++                ((b.x + 3.0) * scale) as usize,
++                ((b.y + 3.0) * scale) as usize,
++                ((b.x + b.w - 3.0) * scale) as usize,
++                ((b.y + b.h - 3.0) * scale) as usize,
++            );
++        }
 +    }
 +
 +    /// Render the top strip and sidebar in a single geometry pass per mode.
@@ -4278,32 +5047,14 @@ index 0000000..c96e59f
 +            }
 +            self.window_chrome
 +                .draw(sugarloaf, dimensions, bg_color, self.window_hover);
-+            if self.color_picker_tab.is_some() && self.menu.is_none() {
-+                let (picker_slots, picker_geo) = strip(
-+                    window_width,
-+                    scale_factor,
-+                    self.max_tab_width,
-+                    self.strip_insets(),
-+                    context_manager,
-+                );
-+                self.render_overlays(
-+                    sugarloaf,
-+                    dimensions,
-+                    context_manager,
-+                    bg_color,
-+                    &picker_geo,
-+                    &picker_slots,
-+                );
-+            } else {
-+                self.render_overlays(
-+                    sugarloaf,
-+                    dimensions,
-+                    context_manager,
-+                    bg_color,
-+                    &geometry,
-+                    &[],
-+                );
-+            }
++            self.render_overlays(
++                sugarloaf,
++                dimensions,
++                context_manager,
++                bg_color,
++                &geometry,
++                &[],
++            );
 +            return;
 +        }
 +
@@ -4968,6 +5719,14 @@ index 0000000..c96e59f
 +        geometry: &StripGeometry,
 +        slots: &[StripSlot],
 +    ) {
++        if let Some(list) = &mut self.chooser {
++            list.draw(
++                sugarloaf,
++                (window_width / scale_factor, window_height / scale_factor),
++                Palette::new(bg_color),
++            );
++            return;
++        }
 +        if let Some(menu) = &self.menu {
 +            menu.draw(
 +                sugarloaf,
@@ -4976,13 +5735,18 @@ index 0000000..c96e59f
 +            );
 +            return;
 +        }
++        let size = (window_width / scale_factor, window_height / scale_factor);
++        if self.sidebar.editing() {
++            self.draw_editor(sugarloaf, self.editor_bounds(size, None), None, bg_color);
++            return;
++        }
 +        if let Some(id) = self.color_picker_tab {
 +            if let Some(picker_tab) = context_manager.visible_index(id) {
-+                let x = geometry.picker_x(slots, picker_tab, window_width / scale_factor);
-+                self.render_color_picker(
++                let x = geometry.picker_x(slots, picker_tab, size.0);
++                self.draw_editor(
 +                    sugarloaf,
-+                    x,
-+                    context_manager.tab_style(picker_tab),
++                    self.editor_bounds(size, Some(x)),
++                    Some(context_manager.tab_style(picker_tab)),
 +                    bg_color,
 +                );
 +                return;
@@ -5431,27 +6195,47 @@ index 0000000..c96e59f
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2b7f90d9c
+index 0000000000000000000000000000000000000000..4b1c481b94f71d203934ea97fd1b9b2e7f2485cd
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,534 @@
 +use super::*;
++use rio_backend::clipboard::{Clipboard, ClipboardType};
++use rio_window::keyboard::{Key, ModifiersState, NamedKey};
 +
 +pub enum ColorPickerOutcome {
 +    Consumed,
 +    Ignored,
 +}
 +
-+const PICKER_WIDTH: f32 =
-+    SWATCHES.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP) + PICKER_SWATCH_SIZE;
-+const PICKER_PIN_Y: f32 = ISLAND_HEIGHT
-+    + PICKER_TOP_PADDING
-+    + PICKER_SWATCH_SIZE
-+    + PICKER_PADDING * 2.0
-+    + PICKER_INPUT_MARGIN_TOP
-+    + PICKER_INPUT_HEIGHT;
-+const PICKER_HEIGHT: f32 =
-+    PICKER_PIN_Y - ISLAND_HEIGHT + PICKER_INPUT_HEIGHT + PICKER_PADDING;
++const PICKER_WIDTH: f32 = 226.0;
++const PAD: f32 = 10.0;
++const FIELD: f32 = 30.0;
++const FONT: f32 = 13.0;
++const SWATCH: f32 = 22.0;
++
++pub(super) struct EditorBounds {
++    x: f32,
++    y: f32,
++    width: f32,
++    height: f32,
++}
++
++impl EditorBounds {
++    fn contains(&self, (x, y): (f32, f32)) -> bool {
++        (self.x..=self.x + self.width).contains(&x)
++            && (self.y..=self.y + self.height).contains(&y)
++    }
++
++    fn swatch(&self, i: usize) -> (f32, f32, f32) {
++        let inner = self.width - 2.0 * PAD;
++        let size =
++            (inner / (SWATCHES.len() + 1) as f32 - PICKER_SWATCH_GAP).clamp(0.0, SWATCH);
++        let x = self.x + PAD + (inner - size) * i as f32 / SWATCHES.len() as f32;
++        (x, self.y + 2.0 * PAD + FIELD, size)
++    }
++}
++
 +impl StripGeometry {
 +    pub(super) fn picker_x(
 +        &self,
@@ -5460,10 +6244,7 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +        logical_width: f32,
 +    ) -> f32 {
 +        let (x, width) = self.place(slots, tab).unwrap_or((0.0, logical_width));
-+        (x + (width - PICKER_WIDTH) / 2.0).clamp(
-+            PICKER_PADDING,
-+            (logical_width - PICKER_WIDTH - PICKER_PADDING).max(PICKER_PADDING),
-+        )
++        (x + (width - PICKER_WIDTH) / 2.0).max(PICKER_PADDING)
 +    }
 +}
 +
@@ -5476,16 +6257,19 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +    /// Reuse the strip's single text buffer and printable/IME input policy.
 +    pub(crate) fn edit_island(&mut self, target: IslandEdit, name: String) {
 +        self.dismiss_color_picker();
-+        self.rename_input = name;
++        self.start_name(name);
 +        self.sidebar.editor = Some(target);
 +    }
 +
 +    pub(crate) fn island_editor_input(
 +        &mut self,
 +        event: &rio_window::event::WindowEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
++        pointer: (f32, f32),
++        size: (f32, f32),
 +    ) -> bool {
 +        use rio_window::event::{ElementState, Ime, WindowEvent};
-+        use rio_window::keyboard::{Key, NamedKey};
 +        if !self.sidebar.editing() {
 +            return false;
 +        }
@@ -5515,14 +6299,7 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                            }
 +                        }
 +                    }
-+                    Key::Named(NamedKey::Backspace) => {
-+                        self.rename_input.pop();
-+                    }
-+                    _ => {
-+                        if let Some(text) = event.text.as_ref() {
-+                            self.append_rename_text(text.as_str());
-+                        }
-+                    }
++                    _ => self.edit_name(event, mods, clipboard),
 +                }
 +            }
 +            WindowEvent::KeyboardInput { event, .. } => {
@@ -5540,7 +6317,9 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                ..
 +            } => {
 +                self.captured_button = Some(*button);
-+                self.sidebar.cancel_edit();
++                if !self.editor_bounds(size, None).contains(pointer) {
++                    self.sidebar.cancel_edit();
++                }
 +            }
 +            _ => return false,
 +        }
@@ -5559,13 +6338,11 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +            self.color_picker_tab = None;
 +        } else {
 +            self.color_picker_tab = Some(id);
-+            self.rename_edited = false;
-+            // Initialize rename input with custom title or current displayed title
-+            self.rename_input = context_manager
++            let name = context_manager
 +                .custom_title(tab_index)
 +                .map(str::to_string)
 +                .unwrap_or_else(|| current_title.to_string());
-+            self.rename_caret_time = Instant::now();
++            self.start_name(name);
 +        }
 +    }
 +
@@ -5605,10 +6382,11 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +    pub fn handle_rename_input(
 +        &mut self,
 +        key_event: &rio_window::event::KeyEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
 +        context_manager: &mut ContextManager<EventProxy>,
 +    ) {
 +        use rio_window::event::ElementState;
-+        use rio_window::keyboard::{Key, NamedKey};
 +
 +        if key_event.state != ElementState::Pressed {
 +            return; // consume release events too
@@ -5624,51 +6402,137 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                self.apply_rename(context_manager);
 +                self.color_picker_tab = None;
 +            }
-+            Key::Named(NamedKey::Backspace) => {
-+                self.rename_input.pop();
-+                self.rename_edited = true;
-+                self.rename_caret_time = Instant::now();
-+            }
-+            _ => {
-+                if let Some(text) = key_event.text.as_ref() {
-+                    self.append_rename_text(text.as_str());
-+                }
-+            }
++            _ => self.edit_name(key_event, mods, clipboard),
 +        }
 +    }
 +
-+    /// Append committed or typed text to the rename input, applying
-+    /// the shared overlay input policy (`is_printable_text`) so the
-+    /// key path and the IME commit path can never drift. Returns
-+    /// whether text was actually appended (same contract as
-+    /// `CommandPalette::append_query`).
++    fn start_name(&mut self, name: String) {
++        self.rename_cursor = name.len();
++        self.rename_selected = !name.is_empty();
++        self.rename_input = name;
++        self.rename_edited = false;
++    }
++
++    fn edit_name(
++        &mut self,
++        event: &rio_window::event::KeyEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
++    ) {
++        use NamedKey::*;
++        let shortcut = mods.super_key() || (mods.control_key() && !mods.alt_key());
++        let ctrl_w = mods.control_key()
++            && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("w"));
++        let word = mods.control_key() || (cfg!(target_os = "macos") && mods.alt_key());
++        let pos = self.rename_cursor;
++        let text = &self.rename_input;
++        let prev = || text[..pos].char_indices().next_back().map_or(0, |(i, _)| i);
++        let next = || pos + text[pos..].chars().next().map_or(0, char::len_utf8);
++        let selected = self.rename_selected;
++        match &event.logical_key {
++            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("a") => {
++                self.rename_selected = !text.is_empty();
++                return;
++            }
++            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("v") => {
++                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
++                return;
++            }
++            Key::Named(Insert) if mods.shift_key() => {
++                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
++                return;
++            }
++            Key::Named(Home) => self.rename_cursor = 0,
++            Key::Named(End) => self.rename_cursor = text.len(),
++            Key::Named(ArrowLeft) => {
++                self.rename_cursor = if selected { 0 } else { prev() }
++            }
++            Key::Named(ArrowRight) => {
++                self.rename_cursor = if selected { text.len() } else { next() }
++            }
++            _ if ctrl_w
++                || matches!(event.logical_key, Key::Named(Backspace | Delete)) =>
++            {
++                let range = if selected {
++                    0..text.len()
++                } else if event.logical_key == Key::Named(Delete) {
++                    pos..next()
++                } else if word {
++                    let prefix = text[..pos].trim_end();
++                    prefix.trim_end_matches(|c: char| !c.is_whitespace()).len()..pos
++                } else {
++                    prev()..pos
++                };
++                if !range.is_empty() {
++                    self.rename_cursor = range.start;
++                    self.rename_input.replace_range(range, "");
++                    self.rename_edited = true;
++                }
++            }
++            _ => {
++                if !shortcut {
++                    if let Some(text) = event.text.as_deref() {
++                        self.append_rename_text(text);
++                    }
++                }
++                return;
++            }
++        }
++        self.rename_selected = false;
++    }
++
++    pub(crate) fn paste_name(&mut self, text: &str) {
++        self.append_rename_text(
++            &text.replace("\r\n", " ").replace(['\n', '\r', '\t'], " "),
++        );
++    }
++
 +    pub fn append_rename_text(&mut self, text: &str) -> bool {
 +        if (self.color_picker_tab.is_none() && !self.sidebar.editing())
 +            || !crate::renderer::is_printable_text(text)
 +        {
 +            return false;
 +        }
-+        self.rename_input.push_str(text);
++        if self.rename_selected {
++            self.rename_input.clear();
++            self.rename_cursor = 0;
++            self.rename_selected = false;
++        }
++        let pos = self.rename_cursor;
++        self.rename_input.insert_str(pos, text);
++        self.rename_cursor += text.len();
 +        self.rename_edited = true;
-+        self.rename_caret_time = Instant::now();
 +        true
 +    }
 +
-+    pub(super) fn picker_anchor(
++    pub(super) fn editor_bounds(
 +        &self,
-+        window_width: f32,
-+        scale_factor: f32,
-+        picker_tab: usize,
-+        context_manager: &ContextManager<EventProxy>,
-+    ) -> f32 {
-+        let (slots, geometry) = strip(
-+            window_width,
-+            scale_factor,
-+            self.max_tab_width,
-+            self.strip_insets(),
-+            context_manager,
-+        );
-+        geometry.picker_x(&slots, picker_tab, window_width / scale_factor)
++        (w, h): (f32, f32),
++        tab_x: Option<f32>,
++    ) -> EditorBounds {
++        let sidebar = self.sidebar.width(w);
++        let width = PICKER_WIDTH.min((w - 8.0).max(0.0));
++        let height = if tab_x.is_some() {
++            4.0 * PAD + FIELD * 2.0 + SWATCH
++        } else {
++            2.0 * PAD + FIELD
++        };
++        let (x, y) = if sidebar > 0.0 {
++            let (x, y) = self.editor_anchor.unwrap_or((sidebar, ISLAND_HEIGHT));
++            (x.max(sidebar) + 4.0, y - PAD - FIELD / 2.0)
++        } else {
++            (tab_x.unwrap_or_default(), ISLAND_HEIGHT + 4.0)
++        };
++        EditorBounds {
++            x: x.clamp(4.0, (w - width - 4.0).max(4.0)),
++            y: y.max(ISLAND_HEIGHT + 4.0).min((h - height - 4.0).max(0.0)),
++            width,
++            height,
++        }
++    }
++
++    pub(super) fn picker_over_sidebar(&self, size: (f32, f32), width: f32) -> bool {
++        self.is_color_picker_open() && self.editor_bounds(size, Some(0.0)).x < width
 +    }
 +
 +    pub fn handle_strip_picker_click(
@@ -5677,7 +6541,7 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +        mouse_y: f32,
 +        scale_factor: f32,
 +        window_width: f32,
-+        _num_tabs: usize,
++        window_height: f32,
 +        context_manager: &mut ContextManager<EventProxy>,
 +    ) -> ColorPickerOutcome {
 +        let Some(id) = self.color_picker_tab else {
@@ -5688,32 +6552,27 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +            return ColorPickerOutcome::Consumed;
 +        };
 +
-+        let mouse_x_unscaled = mouse_x / scale_factor;
-+        let mouse_y_unscaled = mouse_y / scale_factor;
-+
-+        // Compute the exact same reserved geometry and anchor as render_overlays().
-+        let picker_start_x =
-+            self.picker_anchor(window_width, scale_factor, picker_tab, context_manager);
-+
-+        // Picker is rendered just below the island
-+        let picker_y = ISLAND_HEIGHT;
-+
-+        // Check if click is within picker vertical range
-+        if mouse_y_unscaled < picker_y
-+            || mouse_y_unscaled > picker_y + PICKER_HEIGHT
-+            || !(picker_start_x - PICKER_PADDING
-+                ..=picker_start_x + PICKER_WIDTH + PICKER_PADDING)
-+                .contains(&mouse_x_unscaled)
-+        {
++        let (x, y) = (mouse_x / scale_factor, mouse_y / scale_factor);
++        let size = (window_width / scale_factor, window_height / scale_factor);
++        let (slots, geometry) = strip(
++            window_width,
++            scale_factor,
++            self.max_tab_width,
++            self.strip_insets(),
++            context_manager,
++        );
++        let b =
++            self.editor_bounds(size, Some(geometry.picker_x(&slots, picker_tab, size.0)));
++        if !b.contains((x, y)) {
 +            // Click outside picker — apply rename and close
 +            self.apply_rename(context_manager);
 +            self.color_picker_tab = None;
 +            return ColorPickerOutcome::Ignored;
 +        }
 +
-+        if (picker_start_x..=picker_start_x + PICKER_WIDTH).contains(&mouse_x_unscaled)
-+            && (PICKER_PIN_Y..=PICKER_PIN_Y + PICKER_INPUT_HEIGHT)
-+                .contains(&mouse_y_unscaled)
++        let pin_y = b.y + b.height - PAD - FIELD;
++        if (b.x + PAD..=b.x + b.width - PAD).contains(&x)
++            && (pin_y..=pin_y + FIELD).contains(&y)
 +        {
 +            let mut style = context_manager.tab_style(picker_tab);
 +            style.pinned = !style.pinned;
@@ -5724,78 +6583,149 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +            return ColorPickerOutcome::Consumed;
 +        }
 +
-+        // Rio draws one reset swatch immediately after the colours.
-+        let swatch_y = picker_y + PICKER_PADDING + PICKER_TOP_PADDING;
-+        let offset = mouse_x_unscaled - picker_start_x;
-+        let pitch = PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP;
-+        if (swatch_y..=swatch_y + PICKER_SWATCH_SIZE).contains(&mouse_y_unscaled)
-+            && (0.0..=PICKER_WIDTH).contains(&offset)
-+            && offset % pitch <= PICKER_SWATCH_SIZE
-+        {
-+            let color = SWATCHES
-+                .get((offset / pitch) as usize)
-+                .map(|&(_, color)| color);
-+            context_manager.set_custom_color(picker_tab, color);
-+            self.close_color_picker(context_manager);
++        for i in 0..=SWATCHES.len() {
++            let (sx, sy, size) = b.swatch(i);
++            if (sx..=sx + size).contains(&x) && (sy..=sy + size).contains(&y) {
++                context_manager
++                    .set_custom_color(picker_tab, SWATCHES.get(i).map(|s| s.1));
++                self.close_color_picker(context_manager);
++                break;
++            }
 +        }
 +        ColorPickerOutcome::Consumed
 +    }
 +
-+    pub(super) fn render_color_picker(
-+        &mut self,
-+        sugarloaf: &mut Sugarloaf,
-+        content_x: f32,
-+        style: TabStyle,
++    pub(super) fn draw_editor(
++        &self,
++        sl: &mut Sugarloaf,
++        b: EditorBounds,
++        style: Option<TabStyle>,
 +        bg: [f32; 4],
 +    ) {
-+        let palette = Palette::new(bg);
-+        let text_inset = PICKER_PADDING;
-+        let inner_width = PICKER_WIDTH;
-+        sugarloaf.rounded_rect(
-+            None,
-+            content_x - PICKER_PADDING - 1.0,
-+            ISLAND_HEIGHT - 1.0,
-+            inner_width + 2.0 * PICKER_PADDING + 2.0,
-+            PICKER_HEIGHT + 2.0,
-+            palette.control,
-+            0.0,
-+            6.0,
-+            10,
++        let p = Palette::new(bg);
++        let (x, y, w) = (b.x + PAD, b.y + PAD, b.width - 2.0 * PAD);
++        if w < 20.0 {
++            return;
++        }
++        let mut panel =
++            |x, y, w, h, color, r| sl.rounded_rect(None, x, y, w, h, color, 0.0, r, 10);
++        panel(
++            b.x - 1.0,
++            b.y - 1.0,
++            b.width + 2.0,
++            b.height + 2.0,
++            p.line_strong,
++            9.0,
 +        );
-+        sugarloaf.rounded_rect(
-+            None,
-+            content_x - PICKER_PADDING,
-+            ISLAND_HEIGHT,
-+            inner_width + 2.0 * PICKER_PADDING,
-+            PICKER_HEIGHT,
-+            palette.overlay,
-+            0.0,
-+            5.0,
-+            10,
-+        );
-+        self.rio
-+            .render_color_picker(sugarloaf, content_x, inner_width, style.color);
-+        sugarloaf.rounded_rect(
-+            None,
-+            content_x,
-+            PICKER_PIN_Y,
-+            inner_width,
-+            PICKER_INPUT_HEIGHT,
-+            palette.sunk,
-+            0.0,
-+            4.0,
-+            10,
-+        );
-+        sugarloaf.text_mut().draw(
-+            content_x + text_inset,
-+            PICKER_PIN_Y + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0,
-+            if style.pinned { "Unpin tab" } else { "Pin tab" },
-+            &DrawOpts {
-+                font_size: PICKER_INPUT_FONT_SIZE,
-+                color: color_u8(palette.ink),
-+                ..DrawOpts::default()
-+            },
-+        );
++        panel(b.x, b.y, b.width, b.height, p.overlay, 8.0);
++        panel(x - 1.0, y - 1.0, w + 2.0, FIELD + 2.0, p.accent, 6.0);
++        panel(x, y, w, FIELD, p.paper, 5.0);
++        let mut opts = DrawOpts {
++            font_size: FONT,
++            color: color_u8(p.ink),
++            ..DrawOpts::default()
++        };
++        if let Some(style) = style {
++            let pin_y = b.y + b.height - PAD - FIELD;
++            panel(x, pin_y, w, FIELD, p.sunk, 5.0);
++            let label = if style.pinned { "Unpin tab" } else { "Pin tab" };
++            if sl.text_mut().measure(label, &opts) <= w - 16.0 {
++                sl.text_mut()
++                    .draw(x + 8.0, pin_y + (FIELD - FONT) / 2.0, label, &opts);
++            }
++            for i in 0..=SWATCHES.len() {
++                let (sx, sy, size) = b.swatch(i);
++                let color = SWATCHES.get(i).map(|s| s.1);
++                if color == style.color {
++                    sl.rounded_rect(
++                        None,
++                        sx - 2.0,
++                        sy - 2.0,
++                        size + 4.0,
++                        size + 4.0,
++                        p.ink,
++                        0.0,
++                        6.0,
++                        10,
++                    );
++                }
++                sl.rounded_rect(
++                    None,
++                    sx,
++                    sy,
++                    size,
++                    size,
++                    color.unwrap_or(p.paper),
++                    0.0,
++                    4.0,
++                    10,
++                );
++                if color.is_none() {
++                    sl.line(
++                        sx + 4.0,
++                        sy + size - 4.0,
++                        sx + size - 4.0,
++                        sy + 4.0,
++                        1.5,
++                        0.0,
++                        p.failed,
++                        10,
++                    );
++                }
++            }
++        }
++
++        let value = if self.rename_input.is_empty() {
++            opts.color = color_u8(p.muted);
++            if style.is_some() {
++                "Tab title"
++            } else {
++                "Island name"
++            }
++        } else {
++            &self.rename_input
++        };
++        let caret = if self.rename_selected {
++            0
++        } else {
++            self.rename_cursor
++        };
++        let budget = w - 16.0;
++        let mut start = caret;
++        let mut end = caret;
++        for (i, _) in value[..caret].char_indices().rev() {
++            if sl.text_mut().measure(&value[i..caret], &opts) > budget {
++                break;
++            }
++            start = i;
++        }
++        for c in value[caret..].chars() {
++            let next = end + c.len_utf8();
++            if sl.text_mut().measure(&value[start..next], &opts) > budget {
++                break;
++            }
++            end = next;
++        }
++        let text = &value[start..end];
++        if self.rename_selected {
++            let width = sl.text_mut().measure(text, &opts);
++            sl.rect(
++                None,
++                x + 7.0,
++                y + 5.0,
++                width + 2.0,
++                FIELD - 10.0,
++                p.accent,
++                0.0,
++                10,
++            );
++            opts.color = color_u8(p.on_fill);
++        } else {
++            let cx = x + 8.0 + sl.text_mut().measure(&value[start..caret], &opts);
++            sl.rect(None, cx, y + 5.0, 1.5, FIELD - 10.0, p.accent, 0.0, 10);
++        }
++        sl.text_mut()
++            .draw(x + 8.0, y + (FIELD - FONT) / 2.0, text, &opts);
 +    }
 +
 +    /// Whether the color picker is currently open
@@ -5913,14 +6843,14 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..5d838fa
+index 0000000000000000000000000000000000000000..816a7e7454543eb695fac0dd1e21d07607386e0e
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5317 @@
+@@ -0,0 +1,5290 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
-+    compact_count, draw_planned_badges, fit_text_opts, Badges, FitKey, PlannedBadge,
++    compact_count, draw_planned_badges, Badges, FitKey, PlannedBadge,
 +    TextFitSlot, BADGE_FONT_SIZE, MIN_PROJECT_LABEL, MIN_TAB_LABEL,
 +};
 +use super::*;
@@ -7601,18 +8531,16 @@ index 0000000..5d838fa
 +        self.rehit_hover(self.viewport_width, height);
 +    }
 +
-+    fn sync_with_state<
-+        T: EventListener + Clone + Send + 'static,
-+        S: SidebarStateAccess,
-+    >(
++    fn sync_model<T: EventListener + Clone + Send + 'static>(
 +        &mut self,
 +        tabs: &ContextManager<T>,
 +        now: Instant,
 +        expanded: bool,
-+        height: f32,
-+        store: &mut S,
-+    ) -> Option<&Breadcrumb> {
-+        let active = tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id);
++        store: &mut impl SidebarStateAccess,
++    ) {
++        if !self.cache.needs_sync(tabs, expanded, now) {
++            return;
++        }
 +        let mut needs_count = 0;
 +        let mut shortcuts_changed = false;
 +        // The clock follows the tab even while folded, parked or in strip mode.
@@ -7660,7 +8588,6 @@ index 0000000..5d838fa
 +        if self.states.len() > tabs.tabs().len() + tabs.hidden_tabs().len() {
 +            self.states.retain(|id, _| tabs.grid(*id).is_some());
 +        }
-+        self.age_deadline = None;
 +        let delta = self.projection.sync_from_tabs_at(
 +            tabs,
 +            &mut self.cache,
@@ -7678,6 +8605,19 @@ index 0000000..5d838fa
 +        if delta.projection_changed || shortcuts_changed {
 +            self.projection_gen = self.projection_gen.wrapping_add(1);
 +        }
++    }
++
++    fn sync_with_state<T: EventListener + Clone + Send + 'static>(
++        &mut self,
++        tabs: &ContextManager<T>,
++        now: Instant,
++        expanded: bool,
++        height: f32,
++        store: &mut impl SidebarStateAccess,
++    ) -> Option<&Breadcrumb> {
++        self.sync_model(tabs, now, expanded, store);
++        self.age_deadline = None;
++        let active = tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id);
 +        if !expanded {
 +            self.capture = None;
 +            self.cancel_edit();
@@ -7764,7 +8704,7 @@ index 0000000..5d838fa
 +                    &mut self.fit_scratch,
 +                    |s| measure(s, PROJECT_FONT, true),
 +                );
-+            } else if !self.editing() {
++            } else {
 +                let title_font = HEADER_FONT;
 +                let create = new_button_rect(width);
 +                let title_budget = create.x - padding(width) - 25.0;
@@ -8311,12 +9251,13 @@ index 0000000..5d838fa
 +            return 0.0;
 +        }
 +        let palette = Palette::new(bg);
-+        let menu_occlusion = self
-+            .menu
-+            .as_ref()
-+            .and_then(|m| m.sidebar_occlusion((window_w, height), width))
++        let menu_occlusion = self.chooser.as_ref().and_then(|list| {
++            let b = list.bounds((window_w, height));
++            (b.x < width).then_some((b.y - 8.0)..(b.y + b.h + 8.0))
++        })
++            .or_else(|| self.menu.as_ref().and_then(|m| m.sidebar_occlusion((window_w, height), width)))
 +            .or_else(|| self.header_hint_sidebar_occlusion(geometry, window_w, height, width));
-+        let picker_open = self.is_color_picker_open();
++        let picker_open = self.picker_over_sidebar((window_w, height), width);
 +        self.sidebar.prepare_visible_fits(
 +            width,
 +            height,
@@ -8373,49 +9314,7 @@ index 0000000..5d838fa
 +        let sticky_occluded =
 +            picker_open || menu_occlusion.is_some_and(|m| m.contains(&cy));
 +
-+        if self.sidebar.editing() {
-+            let field_w = (width - 16.0).max(0.0);
-+            sl.rounded_rect(
-+                None,
-+                8.0,
-+                cy - 14.0,
-+                field_w,
-+                28.0,
-+                palette.accent,
-+                0.0,
-+                6.0,
-+                5,
-+            );
-+            sl.rounded_rect(
-+                None,
-+                10.0,
-+                cy - 12.0,
-+                (field_w - 4.0).max(0.0),
-+                24.0,
-+                palette.raised,
-+                0.0,
-+                4.0,
-+                6,
-+            );
-+            if !sticky_occluded {
-+                let (value, color) = if self.rename_input.is_empty() {
-+                    ("Island name".to_owned(), palette.muted)
-+                } else {
-+                    (format!("{}|", self.rename_input), palette.ink)
-+                };
-+                let opts = DrawOpts {
-+                    font_size: PROJECT_FONT,
-+                    color: color_u8(color),
-+                    ..DrawOpts::default()
-+                };
-+                let mut scratch = String::new();
-+                fit_text_opts(sl, &value, (width - 32.0).max(0.0), &opts, &mut scratch);
-+                if !scratch.is_empty() {
-+                    sl.text_mut()
-+                        .draw(16.0, cy - PROJECT_FONT / 2.0, &scratch, &opts);
-+                }
-+            }
-+        } else if self.sidebar.is_moving_project_out() {
++        if self.sidebar.is_moving_project_out() {
 +            let band_w = (width - 16.0).max(0.0);
 +            let hot = matches!(
 +                drop_site,
@@ -10058,7 +10957,11 @@ index 0000000..5d838fa
 +        assert_eq!(sidebar.needs[0].detail.as_deref(), Some("Retry?"));
 +        cm.set_progress_status(route, TabStatus::Failed);
 +        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
-+        assert_eq!(sidebar.needs[0].detail.as_deref(), Some("Review the error"));
++        assert!(sidebar.needs[0].detail.is_none());
++        cm.grid_mut(id).unwrap().current_mut().exit_status =
++            Some(crate::panterm_exit::ChildExitStatus::Code(1));
++        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
++        assert_eq!(sidebar.needs[0].detail.as_deref(), Some("exit code 1"));
 +        assert!(cm.grid(id).unwrap().current().waiting_on.is_none());
 +        cm.set_progress_status(route, TabStatus::Done);
 +        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
@@ -11767,10 +12670,10 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000..0465257
+index 0000000000000000000000000000000000000000..5fd8674483496958756c617d1fe52207cba2cd4a
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1410 @@
+@@ -0,0 +1,1420 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -11899,7 +12802,13 @@ index 0000000..0465257
 +            return false;
 +        };
 +        let _ = strip.sidebar.take_damage();
-+        if strip.island_editor_input(event) {
++        if strip.island_editor_input(
++            event,
++            self.modifiers.state(),
++            clipboard,
++            (self.mouse.x as f32 / scale, self.mouse.y as f32 / scale),
++            (size.width / scale, height),
++        ) {
 +            self.mark_dirty();
 +            return true;
 +        }
@@ -12311,7 +13220,7 @@ index 0000000..0465257
 +                        damage = Some(SidebarDamage::Overlay);
 +                    }
 +                    (MouseButton::Left, SidebarTarget::New) => {
-+                        self.open_sidebar_new(width);
++                        self.request_new_tab(clipboard);
 +                        damage = Some(SidebarDamage::Overlay);
 +                    }
 +                    (MouseButton::Left, SidebarTarget::ProjectAdd(key)) => {
@@ -12369,13 +13278,6 @@ index 0000000..0465257
 +            }
 +            _ => return false,
 +        }
-+    }
-+
-+    fn open_sidebar_new(&mut self, width: f32) {
-+        let mut menu = Menu::new("New".into(), Some((width, ISLAND_HEIGHT)));
-+        menu.add("New session", MenuAction::Sidebar(Action::NewSession));
-+        menu.add("New island", MenuAction::Sidebar(Action::NewIsland));
-+        self.open_strip_menu(menu, None);
 +    }
 +
 +    fn sidebar_click(&mut self, row: SidebarRow, clipboard: &mut Clipboard) {
@@ -12518,7 +13420,6 @@ index 0000000..0465257
 +        let scale = self.sugarloaf.scale_factor();
 +        let anchor = Some((self.mouse.x as f32 / scale, self.mouse.y as f32 / scale));
 +        match action {
-+            Action::NewSession => self.request_new_tab(clipboard),
 +            Action::NewIsland => {
 +                if let Some(strip) = &mut self.renderer.island {
 +                    strip.edit_island(IslandEdit::Create, String::new());
@@ -12621,6 +13522,18 @@ index 0000000..0465257
 +                    let mut config = self.context_manager.config.clone();
 +                    config.working_dir = Some(cwd.into());
 +                    config.cwd = false;
++                    #[cfg(not(windows))]
++                    {
++                        config.use_fork = false;
++                    }
++                    if config.shell.program.as_deref() == Some("wsl.exe") {
++                        if let Some(dir) = config.shell.args.windows(2)
++                            .position(|args| args[0] == "--cd")
++                        {
++                            config.shell.args[dir + 1] = cwd.into();
++                            config.working_dir = None;
++                        }
++                    }
 +                    let (id, _) = self.context_manager.launch_placed(
 +                        Placement::Tile {
 +                            near: None,
@@ -12638,7 +13551,7 @@ index 0000000..0465257
 +                    self.select_strip_id(id, clipboard);
 +                    self.reveal_sidebar_tab();
 +                } else {
-+                    self.request_new_tab(clipboard);
++                    self.create_tab(clipboard);
 +                    self.reveal_sidebar_tab();
 +                }
 +            }
@@ -13183,10 +14096,10 @@ index 0000000..0465257
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000..b1ff253
+index 0000000000000000000000000000000000000000..b29fbeb8ee319a0765ce5806f7312581d20c38f5
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,862 @@
+@@ -0,0 +1,866 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -13329,6 +14242,7 @@ index 0000000..b1ff253
 +                }
 +                MenuOutcome::Action(action) => {
 +                    let overlay_only = menu_action_is_overlay_only(&action);
++                    strip.editor_anchor = menu.anchor;
 +                    strip.menu = None;
 +                    strip.menu_owner = None;
 +                    strip.clear_header_hover();
@@ -13592,6 +14506,9 @@ index 0000000..b1ff253
 +        }
 +        if self.modifiers.state().control_key() {
 +            if let StripHit::Tab(id) | StripHit::Close(id) = hit {
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.editor_anchor = Some((x, y));
++                }
 +                if let Err(err) = self.strip_action(MenuAction::Edit(id), clipboard) {
 +                    log::error!("{err}");
 +                }

@@ -183,6 +183,11 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		)
 			return;
 		pantermWorkspaceStarted = true;
+		const lists = new AbortController();
+		termination.onDrain(() => lists.abort());
+		void import("../../domains/dispatch/panterm-tab-lists.js")
+			.then(({ startTabLists }) => startTabLists(lists.signal, deliverHostWarning))
+			.catch(() => deliverHostWarning("Window folder lists are unavailable."));
 		const getCurrentTarget = () => {
 			const current = session?.current();
 			return current ? { cwd: current.cwd, session: current.id } : null;
