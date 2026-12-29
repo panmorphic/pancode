@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { REVIEW_FAILURE_RULE } from "./result-contract-gate.js";
+import { INITIAL_REVIEW_FAILURE_RULE } from "./result-contract-gate.js";
 import type { ResultContract } from "./result-contract-types.js";
 import { AGENT_AUTOMATION_AUTHORITIES } from "./spec.js";
 
@@ -47,18 +47,18 @@ const COMPLETION_SCHEMA: Record<string, unknown> = {
  */
 export const MUTATION_FAILURE_RULE =
 	'List in validations only checks run against your final tree (plus optional baseline:true pre-change red runs); put fixed intermediate retries in observations or summary. Every passed:false entry must carry "baseline": true for a deliberate run before the change, such as a red test-first baseline, e.g. {"name":"npm test","passed":false,"evidence":"exit 1 before the fix","baseline":true}; false for a failure still standing on the final tree, e.g. {"name":"npm test","passed":false,"evidence":"exit 1","baseline":false}. Report the run after the change as its own entry.';
-const BASELINE_SCHEMA = { type: "boolean", description: "True only for a deliberate run before the change." };
+const BASELINE_SCHEMA = { type: "boolean", description: MUTATION_FAILURE_RULE };
 
 /** A packet judges an existing subject. Only a standalone inspection can report a pre-change baseline. */
-function gateCheckSchema(packet: ReadonlyArray<string> | undefined): Record<string, unknown> {
+function gateCheckSchema(packet: ReadonlyArray<string> | undefined, initialReview = false): Record<string, unknown> {
 	const text = { type: "string", minLength: 1 };
 	const properties: Record<string, unknown> = { name: text, passed: { type: "boolean" }, evidence: text };
 	const required = Object.keys(properties);
 	if (packet?.length) {
 		properties.cites = { type: "array", items: { type: "string", enum: [...packet] } };
 		required.push("cites");
-	} else {
-		properties.baseline = { ...BASELINE_SCHEMA, description: REVIEW_FAILURE_RULE };
+	} else if (initialReview) {
+		properties.baseline = { ...BASELINE_SCHEMA, description: INITIAL_REVIEW_FAILURE_RULE };
 	}
 	return { type: "object", properties, required, additionalProperties: false };
 }
@@ -94,7 +94,7 @@ export function internalHelperResultSchema(contract: ResultContract): Record<str
 								name: text,
 								passed: { type: "boolean", enum: [false] },
 								evidence: text,
-								baseline: { ...BASELINE_SCHEMA, description: MUTATION_FAILURE_RULE },
+								baseline: BASELINE_SCHEMA,
 							}),
 						],
 					}),
@@ -179,7 +179,7 @@ export function resultContractResponseSchema(contract: ResultContract): Record<s
 			const packet = contract.kind === "review-verdict" ? contract.packet : undefined;
 			return object({
 				verdict: { type: "string", enum: ["pass", "fail"] },
-				checks: { type: "array", minItems: 1, items: gateCheckSchema(packet) },
+				checks: { type: "array", minItems: 1, items: gateCheckSchema(packet, contract.initialReview) },
 			});
 		}
 		case "judge-verdict":

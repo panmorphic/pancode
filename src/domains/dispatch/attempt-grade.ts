@@ -429,30 +429,24 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 	}
 	// A model can name a red, never establish the tree it ran on. Keep the failure in the worker facts and receipt.
 	const reds = observedRunEffects.failedWorkerChecks;
+	const taskGates = contractDeclaresTaskGates(appliedResultContract?.kind) ? extractTaskGates(req.task) : undefined;
 	let reviewBaseline: ((name: string) => boolean) | undefined;
 	if (
 		attempt.preparation?.onInitialReviewTree &&
-		reds?.size &&
 		lifecycle.readOnly &&
 		gradeContract.role === "checker" &&
 		gradeContract.toolLaneObserved &&
-		(appliedResultContract?.kind === "review-verdict" || appliedResultContract?.kind === "verifier-report") &&
+		(attempt.spec.resultContract?.kind === "review-verdict" || attempt.spec.resultContract?.kind === "verifier-report") &&
+		attempt.spec.resultContract.initialReview &&
 		!req.gate &&
-		!req.predecessorHandoffs?.length &&
-		!req.pipelineInput &&
-		!req.expect &&
-		!req.resolvedVerification?.length &&
-		!req.intent?.verification.length &&
-		!observedRunEffects.mutationObserved
+		!observedRunEffects.mutationObserved &&
+		(await attempt.preparation.onInitialReviewTree(lifecycle.cwd))
 	) {
-		const { gates, rejected } = extractTaskGates(req.task);
-		if (!gates.length && !rejected.length && (await attempt.preparation.onInitialReviewTree(lifecycle.cwd))) {
-			reviewBaseline = (name) => {
-				const label = name.trim();
-				const id = /\(verify check=([a-zA-Z0-9][\w.:-]*)\)$/u.exec(label)?.[1];
-				return reds.has(id ? `verify ${id}` : label);
-			};
-		}
+		reviewBaseline = (name) => {
+			const label = name.trim();
+			const id = /\(verify check=([a-zA-Z0-9][\w.:-]*)\)$/u.exec(label)?.[1];
+			return reds?.has(id ? `verify ${id}` : label) === true;
+		};
 	}
 	const resultContract = validateRecipeResult(
 		{
@@ -498,7 +492,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		executedCheckingCalls: countCheckingCalls(attempt.workerFacts.calls),
 		toolLaneObserved: gradeContract.toolLaneObserved,
 		// The worker derived the same gates from the same task text.
-		...(contractDeclaresTaskGates(appliedResultContract?.kind) ? { taskGates: extractTaskGates(req.task).gates } : {}),
+		...(taskGates ? { taskGates: taskGates.gates } : {}),
 		readOnly: lifecycle.readOnly,
 	};
 	const validationGrounding = groundClaimedValidations(groundingInput);

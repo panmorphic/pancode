@@ -656,6 +656,14 @@ function parseContract(
 			throw new Error(`agent recipe: ${sourcePath}: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
+	// This is a worker-side shape hint, not a recipe setting or authority to accept a baseline.
+	if (
+		callerBoundArtifacts &&
+		(record.kind === "review-verdict" || record.kind === "verifier-report") &&
+		record.initialReview === true &&
+		only("kind", "initialReview")
+	)
+		return { kind: record.kind, initialReview: true };
 	// A gate's packet ids are coordinator-authored (M10): a WorkerSpec may carry them, a recipe may not.
 	const packetIds = (): string[] | null | undefined => {
 		const packet = record.packet;

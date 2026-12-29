@@ -88,6 +88,7 @@ import { shareWorktreeDependencies } from "./worktree/task-worktree-dependencies
 
 interface DispatchWorkerSpecInput {
 	req: DispatchRequest;
+	initialReview?: true;
 	/** The shared names of an SSH run's granted tags, which the receiving worker verifies. */
 	sharedStoreGrant?: SharedStoreGrant;
 	/** The member seat this attempt was assigned on its collective; absent when the run has no ledger seat. */
@@ -583,7 +584,14 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// nothing had asked it for. A caller's summary allowance is folded in by
 	// the same resolver the seal uses, so the two never disagree.
 	const workerResultContract = dispatchResultContract(input.req, input.recipe);
-	if (workerResultContract) spec.resultContract = workerResultContract;
+	if (workerResultContract) {
+		spec.resultContract =
+			input.initialReview &&
+			((workerResultContract.kind === "review-verdict" && !workerResultContract.packet) ||
+				(workerResultContract.kind === "verifier-report" && !workerResultContract.assurance))
+				? { ...workerResultContract, initialReview: true }
+				: workerResultContract;
+	}
 	if (
 		(workerResultContract?.kind === "mutation-report" ||
 			input.recipe?.audience === "shadow" ||

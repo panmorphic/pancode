@@ -22,6 +22,7 @@ import { telemetryJournalPath, telemetryRunDirectory } from "../../core/telemetr
 import { sumPricing, sumRunSpend, sumRunTokens } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { normalizeLedgerId } from "../agentives/index.js";
+import { extractTaskGates } from "../safety/index.js";
 import { activeDecisionRefs } from "../session/decision-board.js";
 import { fleetAdmissionRefusal } from "./capacity-lease.js";
 import { snapshotCheckout, takeCheckoutBaseline } from "./checkout-changes.js";
@@ -56,7 +57,7 @@ import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
 import { isWorkspaceMutator } from "./scheduler/run.js";
-import { type FleetRunRecord, writeFleetRun } from "./state.js";
+import { type FleetRunRecord, readFleetRun, writeFleetRun } from "./state.js";
 import type { RunResult } from "./types.js";
 import { gitCheckoutRootAsync, type TaskWorktree } from "./worktree/task-worktree.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
@@ -297,9 +298,10 @@ function stepCoverage(
 		ranStepCount: steps.filter((step) => result.results.has(step.id)).length,
 	};
 }
-/** Only an opening inspection that a later writer depends on is pre-build, never a gate or a resumed step. */
+
+/** Only an opening inspection that a later writer depends on is pre-build. A resume cannot mint a new base. */
 async function openingReview(input: ExecuteFleetRunInput, root: string) {
-	if (input.resume || input.intent?.verification.length) return;
+	if (input.intent?.verification.length) return;
 	const readers = input.plan.steps.filter(
 		(step) =>
 			step.kind === "agent" &&
@@ -319,13 +321,45 @@ async function openingReview(input: ExecuteFleetRunInput, root: string) {
 		if (!isWorkspaceMutator(step)) continue;
 		const prior = executionPlanAncestors(input.plan, step.id);
 		for (const reader of readers) if (prior.has(reader.id)) beforeBuild.add(reader.id);
+		if (beforeBuild.size === readers.length) break;
 	}
 	if (!beforeBuild.size) return;
 	const start = await takeCheckoutBaseline(root);
 	if (!start?.cleanHead) return;
+	if (input.resume) {
+		const prior = readFleetRun(input.resume.record.id);
+		if (
+			!prior ||
+			prior.dispatch ||
+			prior.openingReviewHead !== start.cleanHead ||
+			prior.cwd !== input.workspaceRoot ||
+			prior.planIdentityHash !== executionPlanIdentityHash(input.plan) ||
+			prior.steps.some(({ stepId }) => {
+				const step = input.plan.steps.find((entry) => entry.id === stepId);
+				return !step || step.kind === "code" || isWorkspaceMutator(step);
+			})
+		)
+			return;
+	}
 	let open = true;
 	return {
-		beforeBuild,
+		head: start.cleanHead,
+		eligible(id: string, request: DispatchRequest) {
+			if (
+				!open ||
+				!beforeBuild.has(id) ||
+				!request.readOnly ||
+				request.gate ||
+				request.predecessorHandoffs?.length ||
+				request.pipelineInput ||
+				request.expect ||
+				request.resolvedVerification?.length ||
+				request.intent?.verification.length
+			)
+				return false;
+			const { gates, rejected } = extractTaskGates(request.task);
+			return !gates.length && !rejected.length;
+		},
 		close() {
 			open = false;
 		},
@@ -387,6 +421,7 @@ async function runFleetHoldingWorkspace(
 		startedAt: new Date().toISOString(),
 		endedAt: null,
 		resumedFrom: input.resume?.record.id ?? null,
+		...(opening ? { openingReviewHead: opening.head } : {}),
 		...(place.taskWorktree !== undefined ? { worktree: place.taskWorktree.runId } : {}),
 		...(input.intent !== undefined ? { intent: input.intent } : {}),
 		steps: [...replayed].map(([stepId, result]) => ({ stepId, result })),
@@ -401,6 +436,13 @@ async function runFleetHoldingWorkspace(
 		const digest = sha256Hex(writeFleetRun(fleetRunRecord));
 		manifestDigest = digest;
 		return digest;
+	};
+	const closeOpening = () => {
+		if (!fleetRunRecord.openingReviewHead) return;
+		// A kill after launch but before the step verdict must never make the writer look unstarted.
+		opening?.close();
+		delete fleetRunRecord.openingReviewHead;
+		writeManifest();
 	};
 	const events = createFleetEventJournal(fleetRootId);
 	// A code step's record is its `code_step.settled` in this root's journal (#434).
@@ -721,9 +763,7 @@ async function runFleetHoldingWorkspace(
 				beforeDispatch: ({ step, signal }, request) => prepareFleetAgent(fleet, step, request, signal),
 				preparation: ({ step, signal }, request) => ({
 					...(signal ? { signal } : {}),
-					...(opening?.beforeBuild.has(step.id) && !request.gate && !request.predecessorHandoffs?.length
-						? { onInitialReviewTree: opening.onInitialReviewTree }
-						: {}),
+					...(opening?.eligible(step.id, request) ? { onInitialReviewTree: opening.onInitialReviewTree } : {}),
 				}),
 				register: (handle, _request, step) => registerFleetAgent(fleet, step, handle),
 				complete: ({ step, signal }, completion, succeeded) =>
@@ -735,8 +775,11 @@ async function runFleetHoldingWorkspace(
 				verifyWriteBoundary: (window, stepIds) => boundaryEnforcer.verify(window, stepIds),
 				drainMember: (assignmentId) => dispatch.drainMember?.(assignmentId) ?? Promise.resolve(),
 				beforeWriters(stepIds) {
-					opening?.close();
+					closeOpening();
 					starts?.begin(stepIds);
+				},
+				beforeLaunch(steps) {
+					if (opening && steps.some((step) => step.kind === "code")) closeOpening();
 				},
 				async onStepSettled(step, stepResult) {
 					await onFleetStepSettled(fleet, step, stepResult);

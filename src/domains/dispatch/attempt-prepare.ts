@@ -98,6 +98,12 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			attempt.directives = createDirectiveRecorder({ ledger, collective: ref.collective, member });
 		}
 		const remoteTree = attempt.remoteReturn?.worktree;
+		const initialReview =
+			lifecycle.runRole === "checker" &&
+			lifecycle.readOnly &&
+			!req.gate &&
+			lifecycle.runtimeKind === "http" &&
+			(await preparation?.onInitialReviewTree?.(lifecycle.cwd));
 		buildSpec = () =>
 			buildDispatchWorkerSpec(
 				{
@@ -106,6 +112,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					...(sharedStoreGrant !== null ? { sharedStoreGrant } : {}),
 					...(ledgerMember !== undefined ? { ledgerMember } : {}),
 					role: lifecycle.runRole,
+					...(initialReview ? { initialReview: true } : {}),
 					pathScope: lifecycle.pathScope,
 					connection: lifecycle.connection,
 					admission: lifecycle.admission,

@@ -30,7 +30,9 @@ import { createCrossProcessFleet } from "../../src/domains/dispatch/cross-proces
 import { drainDeferredWritesSync } from "../../src/domains/dispatch/deferred-writes.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { hostComponentRemedyEvent } from "../../src/domains/dispatch/failure-classification.js";
+import { planFleetResume } from "../../src/domains/dispatch/fleet-resume.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import { decideReviewGate } from "../../src/domains/dispatch/gate-decisions.js";
 import {
 	effectiveWorkerPermissionMode,
 	evaluateJudgedGrant,
@@ -44,7 +46,7 @@ import {
 } from "../../src/domains/dispatch/grant-broker.js";
 import { writeGrantAnswerRecord } from "../../src/domains/dispatch/run-directory-records.js";
 import { scoutReadWorkspace } from "../../src/domains/dispatch/scout-workspace.js";
-import { newRunId } from "../../src/domains/dispatch/state.js";
+import { newRunId, readFleetRun } from "../../src/domains/dispatch/state.js";
 import { spawnWorkerProcess } from "../../src/domains/dispatch/worker-spawn.js";
 import { taskWorktreeManifestsChanged } from "../../src/domains/dispatch/worktree/task-worktree-dependencies.js";
 import { evaluateWriteRootGrant } from "../../src/domains/dispatch/write-root-requests.js";
@@ -1782,13 +1784,18 @@ export function query({ options, prompt }) {
 	});
 
 	/** Drive both the worker's one return round and the host's independent final-tree grade. */
-	async function dispatchReview(replies: Round[], testExit = 0, phase?: "before" | "after" | "required") {
+	async function dispatchReview(
+		replies: Round[],
+		testExit = 0,
+		phase?: "before" | "resumed" | "after" | "required" | "changed" | "new-head",
+		agentId: "reviewer" | "verifier" = "reviewer",
+	) {
 		const env = await isolatePancodeEnv("pancode-review-check-");
 		const bodies: Body[] = [];
 		const model = await startScriptedModel(replies, (body) => bodies.push(body as Body));
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.connections = [{ ...model.input.connection, defaultModel: "fixture" }];
-		settings.routes.reviewer = "fixture/fixture";
+		settings.routes[agentId] = "fixture/fixture";
 		const entry = fileURLToPath(new URL("../../dist/worker/entry.js", import.meta.url));
 		const ctx = dispatchStubContext({ settings, runtime: litellm });
 		const bundle = makeDispatchBundle(ctx, {
@@ -1822,10 +1829,10 @@ export function query({ options, prompt }) {
 				const review = {
 					kind: "agent",
 					id: "tests",
-					agentId: "reviewer",
+					agentId,
 					scope: "readonly",
 					executionRole: "checker",
-					expectedResultContract: "review-verdict",
+					expectedResultContract: agentId === "reviewer" ? "review-verdict" : "verifier-report",
 					requestedAuthority: "verification",
 					approvedAuthority: "verification",
 					task: phase === "required" ? "Read plan.md.\ncheck: npm test" : "Read plan.md and say what each test expects.",
@@ -1845,21 +1852,49 @@ export function query({ options, prompt }) {
 					maxWorkers: 1,
 					steps: phase === "after" ? [writer, review] : [review, writer],
 				});
-				const outcome = await executeFleetRun({
+				const input = {
 					plan,
 					agents,
 					settings,
 					workspaceRoot: cwd,
-					fleetRootId: newRunId(),
 					playbookName: "baseline",
-					commands: { version: 1, path: join(cwd, "commands.yaml"), commands: new Map([[build.id, build]]) },
+					commands: { version: 1 as const, path: join(cwd, "commands.yaml"), commands: new Map([[build.id, build]]) },
 					attributionEnabled: false,
 					dispatch: bundle.contract,
+				};
+				let resume: Parameters<typeof executeFleetRun>[0]["resume"];
+				if (phase === "resumed" || phase === "new-head") {
+					const first = newRunId();
+					await rejects(
+						executeFleetRun({
+							...input,
+							fleetRootId: first,
+							onStarted() {
+								throw new Error("interrupted before build");
+							},
+						}),
+						/interrupted before build/,
+					);
+					const record = readFleetRun(first);
+					ok(record?.openingReviewHead);
+					if (phase === "new-head") git("commit", "--allow-empty", "-qm", "different base");
+					const resumed = planFleetResume(record, plan, { name: input.playbookName }, {}, cwd, { verifySealed: true });
+					ok(resumed.ok);
+					resume = { record, replayed: resumed.replayed };
+				}
+				const fleetRootId = newRunId();
+				const outcome = await executeFleetRun({
+					...input,
+					fleetRootId,
+					...(resume ? { resume } : {}),
+					onStepDispatched({ stepId }) {
+						if (phase === "changed" && stepId === "tests") writeFileSync(join(cwd, "external-change"), "changed");
+						if (stepId === "build") strictEqual(readFleetRun(fleetRootId)?.openingReviewHead, undefined);
+					},
 				});
 				const receipt = outcome.receipts[0];
 				ok(receipt);
-				if (phase === "before") ok(existsSync(join(cwd, "built")), receipt.outcomeDetail ?? "build did not run");
-				if (phase === "required") ok(!existsSync(join(cwd, "built")));
+				if (phase !== "after") strictEqual(existsSync(join(cwd, "built")), receipt.outcome === "succeeded");
 				return { receipt, bodies };
 			}
 			const handle = await bundle.contract.dispatch({
@@ -1899,23 +1934,63 @@ export function query({ options, prompt }) {
 		timeout: 30_000,
 	}, async () => {
 		const report = inspection(true);
-		const { receipt, bodies } = await dispatchReview([read, verifyTest, report], 1, "before");
-		strictEqual(bodies.length, 3);
-		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
-		strictEqual(receipt.output?.text, report.text);
-		ok(receipt.quality.typedValidations.some((fact) => !fact.passed && fact.sourceId.includes("test")));
-		strictEqual(receipt.quality.resultContract?.quality, "pass");
-		strictEqual(receipt.verification.state, "unverified");
+		for (const agent of ["reviewer", "verifier"] as const) {
+			const { receipt, bodies } = await dispatchReview([read, verifyTest, report], 1, "resumed", agent);
+			strictEqual(bodies.length, 3);
+			match(JSON.stringify(bodies[2]?.messages).replaceAll('\\"', '"'), /"baseline":true/);
+			strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+			strictEqual(receipt.output?.text, report.text);
+			ok(receipt.quality.typedValidations.some((fact) => !fact.passed && fact.sourceId.includes("test")));
+			strictEqual(receipt.quality.resultContract?.quality, agent === "verifier" ? "unmeasured" : "pass");
+			doesNotMatch(receipt.outcomeDetail ?? "", /no command ran/);
+			if (agent === "verifier") match(receipt.outcomeDetail ?? "", /a check ran and failed/);
+			strictEqual(receipt.verification.state, "unverified");
+		}
 	});
 
 	test("a baseline label cannot excuse a red on the reviewed tree or a required playbook check", {
 		timeout: 60_000,
 	}, async () => {
-		for (const phase of ["after", "required"] as const) {
-			const { receipt } = await dispatchReview([read, verifyTest, inspection(true)], 1, phase);
+		for (const phase of ["after", "required", "changed", "new-head"] as const) {
+			const { receipt } = await dispatchReview([read, verifyTest, inspection(true), inspection(true)], 1, phase);
 			strictEqual(receipt.outcome, "failed", phase);
 			match(receipt.outcomeDetail ?? "", /No confirmed pre-build failure/);
 		}
+	});
+
+	test("a plain reviewer gets one repair to report the red as a failing verdict", { timeout: 30_000 }, async () => {
+		const correction = { text: JSON.stringify({ verdict: "fail", checks: [baselineCheck] }) };
+		const { receipt, bodies } = await dispatchReview([read, verifyTest, inspection(true), correction], 1);
+		strictEqual(bodies.length, 4);
+		doesNotMatch(JSON.stringify(bodies[2]?.messages).replaceAll('\\"', '"'), /"baseline":true/);
+		const repair = JSON.stringify(bodies[3]?.messages.at(-1)).replaceAll('\\"', '"');
+		match(repair, /observed red stays "passed":false/);
+		match(repair, /"verdict":"fail"/);
+		doesNotMatch(repair, /"baseline":true/);
+		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+		strictEqual(receipt.output?.text, correction.text);
+		strictEqual(receipt.quality.resultContract?.quality, "fail");
+	});
+
+	test("the report cannot invent a pre-build failure", { timeout: 30_000 }, async () => {
+		const { receipt } = await dispatchReview([read, inspection(true)], 1, "before");
+		strictEqual(receipt.outcome, "failed");
+		match(receipt.outcomeDetail ?? "", /No confirmed pre-build failure/);
+	});
+
+	test("a gate judging a subject never takes a baseline claim as a pass, even on replay", () => {
+		const decision = decideReviewGate({
+			group: "review",
+			cycle: 1,
+			terminalCycle: true,
+			subjects: [{ runId: "builder", digest: "a".repeat(64) }],
+			decider: { runId: "reviewer", digest: "b".repeat(64) },
+			correlation: { agent: false, connection: false, modelFamily: false, runtime: false, host: false, independent: true },
+			reviewer: { obligationUnmet: false },
+			output: inspection(true).text,
+		});
+		strictEqual(decision.draft.outcome, "exhausted");
+		strictEqual(decision.verdict, null);
 	});
 
 	test("an unmarked red gets one repair naming the two honest alternatives", { timeout: 30_000 }, async () => {

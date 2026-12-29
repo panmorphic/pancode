@@ -7,14 +7,14 @@ import type { AgentAutomationAuthority } from "./spec.js";
 export type ResultContract =
 	| { kind: "architect-plan"; path: string }
 	| { kind: "scout-report" }
-	| { kind: "verifier-report"; assurance?: HoareAssurance }
+	| { kind: "verifier-report"; assurance?: HoareAssurance; initialReview?: true }
 	/**
 	 * A reviewer's verdict on one subject: the review gate's own shape,
 	 * `{verdict, checks}`, declared by the builtin `reviewer` so a direct review
 	 * run is validated against the answer the gate asks for. No assurance level:
 	 * a review judges a subject, it does not mechanize proofs.
 	 */
-	| { kind: "review-verdict"; packet?: string[] }
+	| { kind: "review-verdict"; packet?: string[]; initialReview?: true }
 	/**
 	 * A judge's verdict (fleet design 4.8, M9): the gate's own answer, so V2 conformance applies to judges as it does
 	 * to reviewers. With `candidates` it is a compete judge's `{winner, checks}`, the winner one of that many subjects;

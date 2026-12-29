@@ -464,7 +464,7 @@ export function groundGateCheck(
 }
 
 /**
- * The note a read-only verifier report seals when its run executed no checking call and none of its claims names a
+ * The note a read-only verifier report seals when no checking call passed and none of its passing claims names a
  * run: the report did its read-only job, so the run succeeds, but its pass rests on what it read and not on a check,
  * so its quality seals unmeasured instead of reading as checks passed. Null for any other run or report.
  */
@@ -475,6 +475,8 @@ export function readOnlyObservationNote(
 	if (input.contractKind !== "verifier-report" || input.readOnly !== true) return null;
 	if (grounding !== null || input.executedCheckingCalls > 0 || input.toolLaneObserved === false) return null;
 	if (parseVerifierResult(input.output)?.assurance !== undefined) return null;
+	if (input.currentChecks?.some((check) => !check.passed))
+		return "a check ran and failed: the read-only verdict reports what was inspected, not a passing validation";
 	const observed = claimedValidations(input.output).length;
 	return observed === 0
 		? "no command ran: a read-only check reports what it read"
