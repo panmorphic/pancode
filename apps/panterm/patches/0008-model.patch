@@ -2061,11 +2061,16 @@ index 0000000000000000000000000000000000000000..e601d092d67bab52d6ce585cbeb663e4
 +}
 diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b64a63fc96
+index 0000000000000000000000000000000000000000..e1002b5c3f4e339862300c449ae71c060a152847
 --- /dev/null
 +++ b/frontends/rioterm/src/context/recovery.rs
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,405 @@
 +use super::*;
++
++pub(super) struct Restore {
++    config: ContextManagerConfig,
++    tabs: std::collections::VecDeque<usize>,
++}
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
 +    pub(super) fn configured_launcher_config(
@@ -2263,6 +2268,7 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +        index: usize,
 +        config: &ContextManagerConfig,
 +        sugarloaf: Option<&mut Sugarloaf>,
++        automatic: bool,
 +    ) -> Result<bool, String> {
 +        let keys = self.contexts[index].drawable_panes();
 +        let mut any = false;
@@ -2271,9 +2277,24 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +                continue;
 +            };
 +            let old = item.context();
++            // A manual resume may already have run (and even failed)
++            // between frames. Only an explicit retry can re-open a failure.
++            if automatic && !matches!(old.workspace, Binding::Offered(_)) {
++                continue;
++            }
 +            let Some(target) = old.workspace.offer().cloned() else {
 +                continue;
 +            };
++            if !target.session.is_empty()
++                && self.tabs().iter().chain(self.hidden_tabs()).any(|grid| {
++                    grid.contexts().values().any(|item| {
++                        matches!(&item.val.workspace, Binding::Opening(t) | Binding::Bound(t)
++                            if t.session == target.session && t.host == target.host)
++                    })
++                })
++            {
++                continue;
++            }
 +            any = true;
 +            let initial_binding = if !target.cwd.is_empty() || target.host.is_some() {
 +                Binding::Opening(target)
@@ -2315,6 +2336,7 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +            self.current_index,
 +            &config,
 +            Some(sugarloaf),
++            false,
 +        )?;
 +        if !any {
 +            return Err("not a saved tab".into());
@@ -2324,8 +2346,7 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +        Ok(())
 +    }
 +
-+    /// Automatically activate all offered tabs when `window.restoreOnLaunch`
-+    /// (`<config-dir>/restore-on-launch`) is enabled, refocusing `active_tab`.
++    /// The complete layout is already present. Only PTY creation is deferred.
 +    pub fn auto_restore_workspace(
 +        &mut self,
 +        restored_count: usize,
@@ -2342,7 +2363,7 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +        self.auto_restore_workspace_with_config(
 +            restored_count,
 +            active_tab,
-+            &config,
++            config,
 +            sugarloaf,
 +        );
 +    }
@@ -2351,59 +2372,102 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +        &mut self,
 +        restored_count: usize,
 +        active_tab: Option<usize>,
-+        config: &ContextManagerConfig,
++        config: ContextManagerConfig,
 +        mut sugarloaf: Option<&mut Sugarloaf>,
-+    ) -> usize {
++    ) {
 +        let limit = restored_count.min(self.contexts.len());
-+        let mut activated = 0usize;
-+        for index in 0..limit {
-+            match self.resume_tab_at_with_config(
-+                index,
-+                config,
-+                sugarloaf.as_deref_mut(),
-+            ) {
-+                Ok(true) => activated += 1,
-+                Ok(false) => {}
-+                Err(err) => {
-+                    log::warn!(
-+                        "auto-restore could not start saved tab {index}: {err}"
-+                    );
-+                    for item in self.contexts[index].contexts_mut().values_mut() {
-+                        let pane = item.context_mut();
-+                        if let Some(target) = pane.workspace.offer().cloned() {
-+                            pane.workspace = Binding::Failed(target);
-+                            pane.status = crate::panterm_tab::TabStatus::Failed;
-+                        }
++        if limit == 0 {
++            return;
++        }
++        let active = active_tab.unwrap_or(0).min(limit - 1);
++        let tabs: std::collections::VecDeque<_> = self.contexts[..limit]
++            .iter()
++            .enumerate()
++            .filter(|(i, grid)| {
++                *i != active
++                    && grid
++                        .contexts()
++                        .values()
++                        .any(|p| matches!(p.val.workspace, Binding::Offered(_)))
++            })
++            .map(|(_, grid)| grid.tab_id)
++            .collect();
++        let started = self.restore_tab(active, &config, sugarloaf.as_deref_mut());
++        if !tabs.is_empty() {
++            self.restore = Some(Box::new(Restore { config, tabs }));
++        } else if !started {
++            return;
++        }
++        if self
++            .contexts
++            .get(limit)
++            .is_some_and(|g| g.startup && !g.style.pinned)
++        {
++            if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
++                self.contexts[limit].remove_from_sugarloaf(sugarloaf);
++            }
++            let mut removed = self.contexts.remove(limit);
++            for item in removed.contexts_mut().values_mut() {
++                let pane = item.context_mut();
++                pane.messenger.shutdown();
++                self.routes.remove(&pane.route_id);
++            }
++        }
++        self.set_current(active);
++        if let Some(sugarloaf) = sugarloaf {
++            self.keep_only_active_context_visible(sugarloaf);
++        }
++        self.request_render();
++    }
++
++    fn restore_tab(
++        &mut self,
++        index: usize,
++        config: &ContextManagerConfig,
++        sugarloaf: Option<&mut Sugarloaf>,
++    ) -> bool {
++        match self.resume_tab_at_with_config(index, config, sugarloaf, true) {
++            Ok(started) => started,
++            Err(err) => {
++                log::warn!("auto-restore could not start saved tab {index}: {err}");
++                for item in self.contexts[index].contexts_mut().values_mut() {
++                    let pane = item.context_mut();
++                    if let Some(target) = pane.workspace.offer().cloned() {
++                        pane.workspace = Binding::Failed(target);
++                        pane.status = crate::panterm_tab::TabStatus::Failed;
 +                    }
 +                }
++                false
 +            }
 +        }
-+        if activated > 0 {
-+            if self
-+                .contexts
-+                .get(limit)
-+                .is_some_and(|grid| grid.startup && !grid.style.pinned)
-+            {
-+                if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
-+                    self.contexts[limit].remove_from_sugarloaf(sugarloaf);
-+                }
-+                let mut removed = self.contexts.remove(limit);
-+                for item in removed.contexts_mut().values_mut() {
-+                    let pane = item.context_mut();
-+                    pane.messenger.shutdown();
-+                    self.routes.remove(&pane.route_id);
++    }
++
++    pub fn restoring_workspace(&self) -> bool {
++        self.restore.is_some()
++    }
++
++    pub fn restore_batch(&mut self, mut sugarloaf: Option<&mut Sugarloaf>) -> bool {
++        let Some(mut restore) = self.restore.take() else {
++            return false;
++        };
++        // A tab can move, close or be resumed by hand after the last frame.
++        for _ in 0..2 {
++            let Some(id) = restore.tabs.pop_front() else {
++                break;
++            };
++            if let Some(index) = self.visible_index(id) {
++                if self.restore_tab(index, &restore.config, sugarloaf.as_deref_mut())
++                    && index == self.current_index
++                {
++                    self.sync_current_route();
 +                }
 +            }
-+            let target_active = active_tab
-+                .unwrap_or(0)
-+                .min(self.contexts.len().saturating_sub(1));
-+            self.set_current(target_active);
-+            if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
-+                self.keep_only_active_context_visible(sugarloaf);
-+            }
-+            self.request_render();
 +        }
-+        activated
++        if !restore.tabs.is_empty() {
++            self.restore = Some(restore);
++        }
++        crate::panterm_control::changed();
++        true
 +    }
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
@@ -3526,10 +3590,10 @@ index 0000000000000000000000000000000000000000..a87867481a9dfe0bc0bc939785af186e
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710aa72426c
+index 0000000000000000000000000000000000000000..463a0618a0563819fd05ea7f5e9ddf7f2431351c
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,1033 @@
+@@ -0,0 +1,1099 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume. The file is data, never a launch command, ticket, or
 +//! environment.
@@ -4229,6 +4293,14 @@ index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710
 +    }
 +
 +    pub fn save(router: &mut Router<'_>) {
++        // Keep the last complete checkpoint even if the window closes mid-restore.
++        if router
++            .routes
++            .values()
++            .any(|r| r.window.screen.ctx().restoring_workspace())
++        {
++            return;
++        }
 +        *DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 +        let Some(workspace) = &mut router.workspace else {
 +            return;
@@ -4485,6 +4557,56 @@ index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710
 +    }
 +
 +    #[test]
++    fn queued_restore_follows_tab_ids_and_does_not_reopen_the_active_session() {
++        let mut saved = vec![read(V3).unwrap().tabs[0].clone(); 5];
++        for (i, tab) in saved.iter_mut().enumerate() {
++            tab.layout = SavedNode::Pane {
++                target: SavedPaneTarget::Local {
++                    cwd: "/work".into(),
++                    session: format!("session-{}", i % 4),
++                },
++            };
++        }
++        let mut tabs =
++            ContextManager::start_with_capacity(6, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        tabs.contexts_mut()[0].startup = true;
++        tabs.offer_workspace(&saved).unwrap();
++        let moved = tabs.tabs()[1].tab_id;
++        tabs.auto_restore_workspace_with_config(
++            saved.len(),
++            Some(4),
++            crate::context::ContextManagerConfig {
++                dead_pty: true,
++                ..Default::default()
++            },
++            None,
++        );
++        let active_route = tabs.current_route();
++        assert_eq!(tabs.current_index(), 4);
++        tabs.move_tab(moved, "last", "").unwrap();
++        tabs.set_current(1);
++        assert!(tabs.restore_batch(None));
++        assert!(tabs.tabs()[0].current().workspace.offer().is_some());
++        assert!(tabs.current().workspace.offer().is_some());
++        assert!(matches!(
++            tabs.grid(moved).unwrap().current().workspace,
++            Binding::Opening(_)
++        ));
++        assert!(tabs.restore_batch(None));
++        assert_eq!(tabs.current_index(), 1);
++        assert_eq!(tabs.tabs()[3].current().route_id, active_route);
++        assert!(!tabs.restoring_workspace());
++        assert_eq!(
++            tabs.tabs()
++                .iter()
++                .filter(|g| matches!(g.current().workspace, Binding::Opening(_)))
++                .count(),
++            4
++        );
++    }
++
++    #[test]
 +    fn auto_restore_activates_offered_tabs_splits_hosts_and_focuses_active_tab() {
 +        let json = r#"{"version":3,"active_tab":1,"tabs":[
 +          {"title":"Repo A","custom":true,"color":"blue","pinned":true,"group":null,"floats":[],
@@ -4509,13 +4631,21 @@ index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710
 +            dead_pty: true,
 +            ..crate::context::ContextManagerConfig::default()
 +        };
-+        let activated = tabs.auto_restore_workspace_with_config(
++        tabs.auto_restore_workspace_with_config(
 +            saved.tabs.len(),
 +            saved.active_tab,
-+            &test_cfg,
++            test_cfg,
 +            None,
 +        );
-+        assert_eq!(activated, 2);
++        assert!(tabs.restoring_workspace());
++        assert!(tabs.tabs()[0].current().workspace.offer().is_some());
++        assert!(matches!(
++            tabs.tabs()[1].current().workspace,
++            Binding::Opening(_)
++        ));
++        assert!(tabs.restore_batch(None));
++        assert!(!tabs.restore_batch(None));
++        assert!(!tabs.restoring_workspace());
 +        // Untouched startup tab removed once saved tabs activated; active_tab restored to 1.
 +        assert_eq!(tabs.len(), 2);
 +        assert_eq!(tabs.current_index(), 1);
