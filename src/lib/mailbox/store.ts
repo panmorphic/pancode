@@ -71,8 +71,8 @@ export const RECEIPT_TTL_MS = 48 * 60 * 60 * 1000;
 export const ROUTED_OUTBOX_TTL_MS = 24 * 60 * 60 * 1000;
 /** A launch nobody claimed within a day is a child that never started. */
 export const LAUNCH_TTL_MS = 24 * 60 * 60 * 1000;
-/** Stepped receipt poll: catches nudged answers quickly without spinning CPU. */
-const RECEIPT_BACKOFF_MS = [2, 4, 8, 15, 20] as const;
+/** A lost watch event or an exited mailbox owner still wakes a foreground sender. */
+const RECEIPT_RECHECK_MS = 250;
 /** sun_path holds 108 bytes on Linux and 104 on macOS, the terminating NUL included. */
 const SOCKET_PATH_MAX_BYTES = 103;
 const ENVELOPE_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/u;
@@ -299,10 +299,10 @@ export interface OpenMailbox {
 	isCurrentOwner(): boolean;
 	/** Take every envelope waiting in `incoming/`, plus any a crashed predecessor claimed and never released. */
 	take(): ClaimedMail[];
-	/** The ledger recorded it: forget the claim. */
+	/** The ledger and receipt are durable: forget the claim. */
 	release(id: string): void;
-	/** Answer the sender. */
-	answer(receipt: MailReceipt): void;
+	/** False leaves the claim for the next wake to retry. */
+	answer(receipt: MailReceipt): boolean;
 	/** Stop listening; `remove` deletes owner/incoming/claimed/control while keeping receipts until TTL. */
 	close(remove: boolean): void;
 }
@@ -441,10 +441,14 @@ export function openMailbox(
 		}));
 	};
 
-	const answer = (receipt: MailReceipt): void => {
+	let nextPrune = 0;
+	const answer = (receipt: MailReceipt): boolean => {
 		const receipts = join(dir, "receipts");
-		writeFirstWinsReceipt(receipts, receipt);
-		const cutoff = Date.now() - RECEIPT_TTL_MS;
+		if (!writeFirstWinsReceipt(receipts, receipt)) return false;
+		const now = Date.now();
+		if (now < nextPrune) return true;
+		nextPrune = now + 60 * 60_000;
+		const cutoff = now - RECEIPT_TTL_MS;
 		for (const name of entryNames(receipts)) {
 			if (!ENVELOPE_FILE.test(name)) continue;
 			try {
@@ -453,6 +457,7 @@ export function openMailbox(
 				// Removed concurrently.
 			}
 		}
+		return true;
 	};
 
 	return {
@@ -721,42 +726,107 @@ function outboxHasEnvelope(peerId: string, id: string, root: string, senderId?: 
 	return false;
 }
 
-/** The receiver's answer to one envelope, waiting up to `timeoutMs`; null when still waiting. */
+interface ReceiptDirectory {
+	watcher: FSWatcher;
+	waiters: Map<string, Set<() => void>>;
+}
+
+const receiptDirectories = new Map<string, ReceiptDirectory>();
+
+/** One watch per active receiver, not one descriptor per envelope. The file, not the event, is authoritative. */
+function subscribeReceipt(dir: string, id: string, wake: () => void): (() => void) | null {
+	let directory = receiptDirectories.get(dir);
+	if (directory === undefined) {
+		const waiters = new Map<string, Set<() => void>>();
+		try {
+			const watcher = watch(dir, { persistent: false }, (_, name) => {
+				if (name === null) {
+					for (const group of waiters.values()) for (const notify of group) notify();
+				} else {
+					for (const notify of waiters.get(name) ?? []) notify();
+				}
+			});
+			watcher.on("error", () => {
+				watcher.close();
+				if (receiptDirectories.get(dir)?.watcher === watcher) receiptDirectories.delete(dir);
+			});
+			directory = { watcher, waiters };
+			receiptDirectories.set(dir, directory);
+		} catch {
+			// The first routed receipt may not have created the directory yet.
+			return null;
+		}
+	}
+	const file = `${id}.json`;
+	const group = directory.waiters.get(file) ?? new Set();
+	group.add(wake);
+	directory.waiters.set(file, group);
+	return () => {
+		group.delete(wake);
+		if (group.size === 0) directory.waiters.delete(file);
+		if (directory.waiters.size === 0) {
+			directory.watcher.close();
+			if (receiptDirectories.get(dir) === directory) receiptDirectories.delete(dir);
+		}
+	};
+}
+
+/** The receiver's answer to one envelope. A background wait is cancellable and never keeps the process alive. */
 export async function awaitReceipt(
 	sessionId: string,
 	id: string,
 	timeoutMs: number,
 	root: string = mailboxRoot(),
 	senderId?: string,
+	background?: AbortSignal,
 ): Promise<MailReceipt | null> {
 	const dir = mailboxDir(sessionId, root);
-	const path = join(dir, "receipts", `${id}.json`);
 	const deadline = performance.now() + timeoutMs;
-	let step = 0;
-	for (;;) {
-		const receipt = parseMailReceipt(readBoundedJsonFile(path, 4096));
-		if (receipt !== null && receipt.id === id) return receipt;
-		if (
-			readOwnerFromDir(dir) === null &&
-			lstatSync(join(dir, "incoming", `${id}.json`), { throwIfNoEntry: false }) === undefined &&
-			lstatSync(join(dir, "claimed", `${id}.json`), { throwIfNoEntry: false }) === undefined &&
-			!outboxHasEnvelope(sessionId, id, root, senderId)
-		) {
-			const late = parseMailReceipt(readBoundedJsonFile(path, 4096));
-			if (late !== null && late.id === id) return late;
-			return {
-				v: 1,
-				id,
-				status: "refused",
-				reason: `session ${sessionId} closed before admitting the envelope`,
-				at: new Date().toISOString(),
-			};
+	let resume: (() => void) | undefined;
+	const wake = () => resume?.();
+	const stop = timeoutMs > 0 ? subscribeReceipt(join(dir, "receipts"), id, wake) : null;
+	background?.addEventListener("abort", wake);
+	try {
+		while (!background?.aborted) {
+			const receipt = readReceipt(sessionId, id, root);
+			if (receipt !== null) return receipt;
+			const owner = readOwnerFromDir(dir);
+			const exited = owner !== null && sessionOwnerState(owner) === "gone";
+			if ((owner === null || exited) && !outboxHasEnvelope(sessionId, id, root, senderId)) {
+				// Close removes owner.json before answering unread mail. A crashed owner instead leaves
+				// its identity and files behind; do not mistake either for a live receiver or a remote outbox.
+				if (
+					exited ||
+					(lstatSync(join(dir, "incoming", `${id}.json`), { throwIfNoEntry: false }) === undefined &&
+						lstatSync(join(dir, "claimed", `${id}.json`), { throwIfNoEntry: false }) === undefined)
+				) {
+					return (
+						readReceipt(sessionId, id, root) ??
+						refusedReceipt(
+							id,
+							exited
+								? `session ${sessionId} mailbox owner exited before confirming delivery; admission is unconfirmed`
+								: `session ${sessionId} closed before admitting the envelope`,
+						)
+					);
+				}
+			}
+			const left = deadline - performance.now();
+			if (left <= 0) return null;
+			const waitMs = background ? left : Math.min(stop === null ? 20 : RECEIPT_RECHECK_MS, left);
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, waitMs);
+				if (background) timer.unref();
+				resume = () => {
+					clearTimeout(timer);
+					resolve();
+				};
+			});
 		}
-		const left = deadline - performance.now();
-		if (left <= 0) return null;
-		const waitMs = RECEIPT_BACKOFF_MS[Math.min(step, RECEIPT_BACKOFF_MS.length - 1)] ?? 20;
-		step += 1;
-		await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs, left)));
+		return null;
+	} finally {
+		stop?.();
+		background?.removeEventListener("abort", wake);
 	}
 }
 
@@ -1171,7 +1241,7 @@ export function settleRouted(
 	return true;
 }
 
-function refusedReceipt(id: string, reason: string): MailReceipt {
+export function refusedReceipt(id: string, reason: string): MailReceipt {
 	return { v: 1, id, status: "refused", reason: reason.slice(0, 400), at: new Date().toISOString() };
 }
 

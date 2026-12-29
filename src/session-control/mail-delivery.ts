@@ -40,7 +40,7 @@ import { randomUUID } from "node:crypto";
 import { turnAuthoredChecks } from "../core/call-fact.js";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
-import { COMPLETION_FACT_NOTES, type TurnEnd } from "../core/turn-end.js";
+import type { TurnEnd } from "../core/turn-end.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
@@ -260,19 +260,23 @@ function recordedEnd(entry: unknown, turnId?: string): TurnEnd | undefined {
 
 function queuedTasks(deps: MailDeliveryDeps) {
 	const inRun = new Map<string, QueuedTask>();
-	const carry = (task: string) => {
-		const spent = deps.readEntries().some((entry) => {
+	const carry = (tasks: readonly string[]) => {
+		if (!tasks.length) return;
+		const spent = new Set<string>();
+		for (const entry of deps.readEntries()) {
 			const end = recordedEnd(entry);
-			return end?.mailTasks?.includes(task) && (end.doubtReturned || end.review);
-		});
-		deps.carryTask(task, spent);
+			if (end?.mailTasks && (end.doubtReturned || end.review)) {
+				for (const key of end.mailTasks) spent.add(key);
+			}
+		}
+		for (const task of tasks) deps.carryTask(task, spent.has(task));
 	};
 	const onQueueEvent = (event: QueueEvent) => {
 		if (event.type !== "injected" && !(event.type === "removed" && event.reason === "resubmitted")) return;
 		for (const [task, info] of inRun) {
 			if (info.entry !== event.entry.id) continue;
 			info.phase = event.type === "injected" ? "injected" : "resubmitting";
-			if (info.phase === "injected") carry(task);
+			if (info.phase === "injected") carry([task]);
 		}
 	};
 	return { inRun, carry, onQueueEvent };
@@ -346,28 +350,11 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		for (const [task, info] of inRun) if (task !== expired && info.phase === "injected") spared.add(task);
 	};
 	/** Settle a task whose turn ended, or hand a spared one back to the model as still open. */
-	const settle = (owner: MailHost, task: string, end: TurnEnd | null, ok: boolean, fallback: string): void => {
+	const settle = (owner: MailHost, task: string, end: TurnEnd | null, failure: string | null): void => {
 		const held = heldNotes.get(task);
 		heldNotes.delete(task);
 		if (!spared.delete(task)) {
-			if (!end?.mailTasks?.includes(task)) {
-				owner.settled(task, "failed", ok ? "missing settled task evidence" : fallback);
-				return;
-			}
-			const { facts, status } = end.assessment;
-			const review = end.review?.status;
-			const done =
-				ok &&
-				end.terminal.kind === "completed" &&
-				status === "settled" &&
-				(end.claim.kind === "none" || end.claim.state === "done") &&
-				!facts.some((fact) => fact === "failed_check" || fact === "missing_output") &&
-				(review !== "failed" || (end.doubtReturned && !facts.includes("unvalidated_mutation")));
-			const notes = [`turn_end=${end.id}`, ...facts.map((fact) => COMPLETION_FACT_NOTES[fact])];
-			if (review) notes.push("checks were self-written");
-			if (review && review !== "passed" && review !== "failed") notes.push(`nobody read it (${review})`);
-			if (done && held) notes.push(held);
-			owner.settled(task, done ? "done" : "failed", notes.join("\n"));
+			owner.settled(task, end, failure, held);
 			return;
 		}
 		pending.push({
@@ -404,9 +391,9 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		waiting = [];
 		taken.push(...pending.filter((delivery) => delivery.task === undefined || current.taskOpen(delivery.task)));
 		pending = [];
+		carry(taken.flatMap(({ task }) => (task === undefined ? [] : [task])));
 		for (const delivery of taken) {
 			if (delivery.task === undefined) continue;
-			carry(delivery.task);
 			const info = inRun.get(delivery.task);
 			// The tool's result carries the task into the run in flight, so it settles with that run as an injected one.
 			if (info !== undefined) info.phase = "injected";
@@ -517,11 +504,13 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 			return;
 		}
 		if (event.type === "agent_start") {
+			const resubmitted: string[] = [];
 			for (const [task, info] of inRun)
 				if (info.phase === "resubmitting") {
 					info.phase = "injected";
-					carry(task);
+					resubmitted.push(task);
 				}
+			carry(resubmitted);
 			if (!disposed && pending.length > 0) setImmediate(pump);
 			return;
 		}
@@ -536,8 +525,14 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		const event = lastEnd;
 		lastEnd = null;
 		if (host === null || deps.sessionId() !== host.sessionId) return;
+		if (!inRun.size && !afterCancel.length) {
+			if (pending.length) setImmediate(pump);
+			return;
+		}
 		const failure = runFailureNote(event);
-		const end = deps.api().lastTurnEnd?.() ?? null;
+		const end = [...inRun.values()].some((info) => info.phase === "injected")
+			? (deps.api().lastTurnEnd?.() ?? null)
+			: null;
 		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 		const stillQueued = new Set(
 			deps
@@ -548,7 +543,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		for (const [task, info] of [...inRun]) {
 			if (info.phase === "injected") {
 				inRun.delete(task);
-				settle(host, task, end, failure === null, failure ?? "missing settled task evidence");
+				settle(host, task, end, failure);
 				continue;
 			}
 			if (stillQueued.has(info.entry)) {
@@ -557,7 +552,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 			}
 			if (info.phase !== "queued") continue;
 			inRun.delete(task);
-			settle(host, task, null, false, unrunNote);
+			settle(host, task, null, unrunNote);
 		}
 		pending.push(...afterCancel);
 		afterCancel = [];
@@ -613,7 +608,15 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 					turnAuthoredCheckLine: () =>
 						sessionId === current && !disposed ? turnAuthoredChecks(deps.readEntries(), process.cwd()).doubt : null,
 					holdTaskDone: (task, note) => {
-						if (sessionId === current && !disposed) heldNotes.set(task, note?.slice(0, 2000) ?? "");
+						if (sessionId !== current || disposed || !deps.isStreaming()) return false;
+						if (!inTurn.has(task) && inRun.get(task)?.phase !== "injected") {
+							// A later turn can resume blocked work, but cannot finish mail it has not read.
+							if (inRun.has(task) || pending.some((item) => item.task === task)) return false;
+							carry([task]);
+							inRun.set(task, { entry: randomUUID(), phase: "injected" });
+						}
+						heldNotes.set(task, note?.slice(0, 2000) ?? "");
+						return true;
 					},
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
 					readMail: () => new Set(deps.readEntries().flatMap((entry) => mailIdsIn(JSON.stringify(entry)))),
@@ -719,10 +722,8 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 					expiredBeforeStart = true;
 					return false;
 				}
-				for (const task of tasks) {
-					current.claimed(task);
-					carry(task);
-				}
+				for (const task of tasks) current.claimed(task);
+				carry(tasks);
 				return true;
 			},
 		};
@@ -745,7 +746,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 						const entries = deps.readEntries();
 						for (let i = entries.length - 1; i >= 0 && !end; i--) end = recordedEnd(entries[i], result.turnId);
 					}
-					for (const task of tasks) settle(current, task, end ?? null, result.status === "succeeded", fallback);
+					for (const task of tasks) settle(current, task, end ?? null, result.status === "succeeded" ? null : fallback);
 				},
 				() => {
 					refused = true;

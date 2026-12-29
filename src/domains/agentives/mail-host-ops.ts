@@ -23,15 +23,22 @@ import { type HostPin, listRegisteredHostIds, registeredEndpoint, sameHostPin } 
 import {
 	awaitReceipt,
 	enqueueRoutedEnvelope,
+	isMailboxOwnerAlive,
 	type MailRoute,
 	mailRoute,
 	mailRoutes,
 	postLocalEnvelope,
 	RETURN_ROUTE_HOST_ID,
+	readMailboxOwner,
 } from "../../lib/mailbox/store.js";
-import type { AgentLedger } from "./ledger.js";
 import type { MailHost } from "./mail-host.js";
-import type { AssignedTask, HeldTask, MailRecord, MailState } from "./mail-lines.js";
+import {
+	type AssignedTask,
+	assignedTaskIdInUse,
+	type HeldTask,
+	type MailRecord,
+	type MailState,
+} from "./mail-lines.js";
 import type {
 	AgentCommsOps,
 	AgentListing,
@@ -106,14 +113,13 @@ export interface MailOpsCore {
 	}>;
 	serial<T>(work: () => Promise<T> | T): Promise<T>;
 	record(rec: MailRecord): Promise<void>;
-	writer(): Promise<AgentLedger>;
+	flushWriter(): Promise<void>;
 	resolveLaunches(): Promise<void>;
 	move(task: HeldTask, next: MailTaskState, note?: string): Promise<{ sent: Promise<MailSendResult> } | null>;
-	holdDone?(task: HeldTask, note?: string): boolean;
+	holdDone(task: HeldTask, note?: string): boolean;
 	openGates(): Promise<void>;
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[], via?: HostPin): void;
-	recordAccepted(envelopeId: string): Promise<void>;
-	recordForegroundRefusal(envelopeId: string, reason: string): Promise<void>;
+	recordDecision(id: string, refusal: string | null, notify: boolean): Promise<void>;
 	watchReceipt(receiverId: string, envelopeId: string, hostId?: string): void;
 }
 
@@ -399,13 +405,96 @@ async function ensureLeadRouteReady(
 	}
 }
 
+interface StagedMail {
+	envelope: Envelope;
+	route: MailRoute | null;
+	hostId?: string;
+}
+
+/** Called inside the host's serial queue, including when staging final task receipts at shutdown. */
+async function stageMail(
+	core: MailOpsCore,
+	target: ResolvedTarget,
+	draft: EnvelopeDraft,
+	preserve?: PostOptions["preserveEnvelope"],
+): Promise<StagedMail | Extract<MailSendResult, { status: "refused" }>> {
+	const { me, sessionId, mailRoot, state, peerLeases, explicitCwd } = core;
+	const { to } = draft;
+	const hostId = target.kind === "remote-lead" || target.kind === "refused" ? target.hostId : undefined;
+	const refuse = (reason: string) => ({
+		status: "refused" as const,
+		id: null,
+		to,
+		...(hostId !== undefined ? { hostId } : {}),
+		reason,
+	});
+	if (target.kind === "refused") return refuse(target.reason);
+	if (to !== target.address) return refuse("mail target does not match the envelope");
+	if (to === me) return refuse("a session does not send mail to itself");
+
+	let route: MailRoute | null = null;
+	if (target.kind !== "local") {
+		// A routed send never carries operator mail and never falls back to the local mailbox.
+		if (draft.operator === true) return refuse("a relay carries agent mail only, never operator mail");
+		if (target.kind === "remote-lead") {
+			const reg = registeredEndpoint(target.hostId);
+			if (!reg.ok) return refuse(reg.reason);
+			if (!sameHostPin(reg.value.pin, target.pin))
+				return refuse(`fleet host "${target.hostId}" registration changed; refusing mail to ${to}`);
+		}
+		const side = target.kind === "remote-lead" ? "lead" : "return";
+		route = mailRoute(addressedSession(to), sessionId, mailRoot, side);
+		if (route === null || route.side !== side || !sameHostPin(route, target.pin))
+			return refuse(`no active mail route to ${displayAddress(to, hostId)}`);
+	}
+	if (!(draft.kind === "message" && draft.operator === true)) {
+		const tree =
+			route === null
+				? core.treeOf()
+				: createRoutedCreationTree({
+						me,
+						other: to,
+						state,
+						route,
+						myCwd: resolveSessionCwd(sessionId, explicitCwd),
+						peerLease: peerLeases.get(to),
+					});
+		const unreachable = core.sendRefusal(tree, to, reachOp(draft.kind, draft.body, me));
+		if (unreachable !== null) return refuse(unreachable);
+	}
+
+	const parsed = parseEnvelope({
+		...draft,
+		v: 1,
+		from: me,
+		id: preserve?.id ?? randomUUID(),
+		createdAt: preserve?.createdAt ?? new Date().toISOString(),
+	});
+	if (!parsed.ok) return refuse(parsed.reason);
+	await core.record({ kind: "out", env: parsed.value, ...(target.kind === "local" ? {} : { via: target.pin }) });
+	return { envelope: parsed.value, route, ...(hostId === undefined ? {} : { hostId }) };
+}
+
+/** Only publish after the matching out record has been flushed. */
+function publishMail(core: MailOpsCore, { envelope, route, hostId }: StagedMail): string | null {
+	const problem =
+		route === null ? postLocalEnvelope(envelope, core.mailRoot) : enqueueRoutedEnvelope(envelope, route, core.mailRoot);
+	if (problem !== null) return problem;
+	if (hostId !== undefined) nudgeHostRelay(core.sessionId, hostId);
+	// Snapshot completed prerequisites while still serialized with incoming status changes. A later
+	// settlement forwards itself; waiting for the admission receipt here would send both notices.
+	if (envelope.kind === "task.assign" && envelope.body.dependsOn.length)
+		core.forwardSettledDeps(envelope.to, envelope.body.dependsOn, core.state.outMeta.get(envelope.id)?.via);
+	return null;
+}
+
 async function postMail(
 	core: MailOpsCore,
 	target: ResolvedTarget,
 	draftOrBuild: EnvelopeDraft | (() => Promise<EnvelopeDraft | MailSendResult> | EnvelopeDraft | MailSendResult),
 	postOptions?: PostOptions,
 ): Promise<MailSendResult> {
-	const { me, sessionId, mailRoot, state, peerLeases, explicitCwd } = core;
+	const { me, sessionId, mailRoot } = core;
 	if (target.kind === "refused") {
 		return {
 			status: "refused",
@@ -426,153 +515,21 @@ async function postMail(
 		}
 	}
 
-	const staged = await core.serial(
-		async (): Promise<
-			{ envelope: Envelope; problem: string | null; hostId?: string; routed: boolean } | MailSendResult
-		> => {
-			const draft = typeof draftOrBuild === "function" ? await draftOrBuild() : draftOrBuild;
-			if ("status" in draft) return draft;
-			const to = draft.to;
-			const hostId = target.kind === "remote-lead" ? target.hostId : undefined;
-			if (to === me) {
-				return {
-					status: "refused",
-					id: null,
-					to,
-					...(hostId !== undefined ? { hostId } : {}),
-					reason: "a session does not send mail to itself",
-				};
-			}
-
-			if (target.kind === "local") {
-				if (!(draft.kind === "message" && draft.operator === true)) {
-					const unreachable = core.sendRefusal(core.treeOf(), to, reachOp(draft.kind, draft.body, me));
-					if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
-				}
-				const envelope = {
-					...draft,
-					v: 1,
-					id: postOptions?.preserveEnvelope?.id ?? randomUUID(),
-					from: me,
-					createdAt: postOptions?.preserveEnvelope?.createdAt ?? new Date().toISOString(),
-				};
-				const parsed = parseEnvelope(envelope);
-				if (!parsed.ok) return { status: "refused", id: null, to, reason: parsed.reason };
-				await core.record({ kind: "out", env: parsed.value });
-				await (await core.writer()).flush();
-				const why = postLocalEnvelope(parsed.value, mailRoot);
-				if (why !== null) {
-					await core.record({ kind: "refused", id: parsed.value.id, reason: why.slice(0, 400) });
-					await (await core.writer()).flush();
-				}
-				return { envelope: parsed.value, problem: why, routed: false };
-			}
-
-			// Remote routed send (lead or return): never operator mail, never falls back to local mailbox.
-			if (draft.operator === true) {
-				return {
-					status: "refused",
-					id: null,
-					to,
-					...(hostId !== undefined ? { hostId } : {}),
-					reason: "a relay carries agent mail only, never operator mail",
-				};
-			}
-			if (target.kind === "remote-lead") {
-				const reg = registeredEndpoint(target.hostId);
-				if (!reg.ok) return { status: "refused", id: null, to, hostId: target.hostId, reason: reg.reason };
-				if (!sameHostPin(reg.value.pin, target.pin)) {
-					return {
-						status: "refused",
-						id: null,
-						to,
-						hostId: target.hostId,
-						reason: `fleet host "${target.hostId}" registration changed; refusing mail to ${to}`,
-					};
-				}
-			}
-
-			const expectedSide = target.kind === "remote-lead" ? "lead" : "return";
-			const route = mailRoute(addressedSession(to), sessionId, mailRoot, expectedSide);
-			if (
-				route === null ||
-				route.side !== expectedSide ||
-				route.hostId !== target.pin.hostId ||
-				route.endpointHash !== target.pin.endpointHash
-			) {
-				return {
-					status: "refused",
-					id: null,
-					to,
-					...(hostId !== undefined ? { hostId } : {}),
-					reason: `no active mail route to ${displayAddress(to, hostId)}`,
-				};
-			}
-
-			const routedTree = createRoutedCreationTree({
-				me,
-				other: to,
-				state,
-				route,
-				myCwd: resolveSessionCwd(sessionId, explicitCwd),
-				peerLease: peerLeases.get(to),
-			});
-			const unreachable = reachRefusal(
-				me,
-				to,
-				kinOf(routedTree, to),
-				reachOp(draft.kind, draft.body, me),
-				routedTree.creatorOf(to),
-				state.creator,
-			);
-			if (unreachable !== null) {
-				return {
-					status: "refused",
-					id: null,
-					to,
-					...(hostId !== undefined ? { hostId } : {}),
-					reason: unreachable,
-				};
-			}
-
-			const envelope = {
-				...draft,
-				v: 1,
-				id: postOptions?.preserveEnvelope?.id ?? randomUUID(),
-				from: me,
-				createdAt: postOptions?.preserveEnvelope?.createdAt ?? new Date().toISOString(),
-			};
-			const parsed = parseEnvelope(envelope);
-			if (!parsed.ok) {
-				return {
-					status: "refused",
-					id: null,
-					to,
-					...(hostId !== undefined ? { hostId } : {}),
-					reason: parsed.reason,
-				};
-			}
-
-			await core.record({ kind: "out", env: parsed.value, via: target.pin });
-			await (await core.writer()).flush();
-			const why = enqueueRoutedEnvelope(parsed.value, route, mailRoot);
-			if (why !== null) {
-				await core.record({ kind: "refused", id: parsed.value.id, reason: why.slice(0, 400) });
-				await (await core.writer()).flush();
-			} else if (target.kind === "remote-lead") {
-				nudgeHostRelay(sessionId, target.hostId);
-			}
-			return {
-				envelope: parsed.value,
-				problem: why,
-				...(hostId !== undefined ? { hostId } : {}),
-				routed: true,
-			};
-		},
-	);
+	const notify = postOptions?.preserveEnvelope !== undefined;
+	const staged = await core.serial(async () => {
+		const draft = typeof draftOrBuild === "function" ? await draftOrBuild() : draftOrBuild;
+		if ("status" in draft) return draft;
+		const item = await stageMail(core, target, draft, postOptions?.preserveEnvelope);
+		if ("status" in item) return item;
+		await core.flushWriter();
+		const problem = publishMail(core, item);
+		if (problem !== null) await core.recordDecision(item.envelope.id, problem, notify);
+		return { ...item, problem };
+	});
 
 	if ("status" in staged) return staged;
-	const { envelope, problem, hostId, routed } = staged;
+	const { envelope, problem, hostId } = staged;
+	const routed = staged.route !== null;
 	if (problem !== null) {
 		return {
 			status: "refused",
@@ -598,7 +555,7 @@ async function postMail(
 	}
 	if (receipt.status === "refused") {
 		const reason = receipt.reason ?? "refused";
-		await core.recordForegroundRefusal(envelope.id, reason);
+		await core.serial(() => core.recordDecision(envelope.id, reason, notify));
 		return {
 			status: "refused",
 			id: envelope.id,
@@ -608,7 +565,7 @@ async function postMail(
 		};
 	}
 	if (routed) {
-		await core.recordAccepted(envelope.id).catch(() => undefined);
+		await core.serial(() => core.recordDecision(envelope.id, null, false)).catch(() => undefined);
 	}
 	return {
 		status: "accepted",
@@ -663,6 +620,12 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 		const route = routesByPeer.get(address) ?? null;
 		const isKnownRemote = childPin !== undefined || creatorPin !== null || route !== null;
 		const view = isKnownRemote ? undefined : byAddress.get(address);
+		const localId = addressedSession(address);
+		const owner = isKnownRemote || view !== undefined ? null : readMailboxOwner(localId, mailRoot);
+		const ended =
+			!isKnownRemote &&
+			view === undefined &&
+			(owner === null || owner.sessionId !== localId || !isMailboxOwnerAlive(owner));
 		const remoteHostId =
 			childPin !== undefined && childPin.hostId !== RETURN_ROUTE_HOST_ID
 				? childPin.hostId
@@ -697,17 +660,15 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 		const orphaned = view !== undefined && createdBy !== null && createdBy !== me && !byAddress.has(createdBy);
 		const activeTool =
 			!isKnownRemote && relation === "child" && view !== undefined && !view.stale && ownerOnThisHost(view) === "alive"
-				? readActiveToolSidecar(addressedSession(address), view.record, mailRoot)
+				? readActiveToolSidecar(localId, view.record, mailRoot)
 				: null;
 		const teamRoutes = relation === "child" ? teamRoutesOf(core, address, view?.record) : undefined;
 		const heartbeatState = view?.record.activity?.state;
 		const listingState: AgentListing["state"] =
 			view === undefined
-				? route === null && !isKnownRemote
+				? ended
 					? "ended"
-					: route === null && childPin === undefined && creatorPin === null
-						? "ended"
-						: undefined
+					: undefined
 				: activeTool !== null && (heartbeatState === undefined || heartbeatState === "idle")
 					? "working"
 					: heartbeatState;
@@ -723,7 +684,7 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 		return {
 			address,
 			relation,
-			reachable: relation !== "foreign",
+			reachable: relation !== "foreign" && !ended,
 			...(createdBy !== null ? { createdBy } : {}),
 			...(orphaned ? { orphaned: true as const } : {}),
 			...(view?.record.name !== undefined ? { name: view.record.name } : {}),
@@ -848,7 +809,7 @@ function createTeamRouteOps(core: MailOpsCore, post: MailOpsPost) {
 			// Keys changed together are one change: only the last table is kept and sent.
 			if (state.team.own !== own) return;
 			await core.record({ kind: "routes", ...own });
-			await (await core.writer()).flush();
+			await core.flushWriter();
 			sendTeamRoutes();
 		});
 		void keep.catch(() => undefined);
@@ -863,11 +824,14 @@ export interface MailOpsResult extends ReturnType<typeof createTeamRouteOps> {
 	watchRemote: MailHost["watchRemote"];
 	registeredHosts: MailHost["registeredHosts"];
 	post: MailOpsPost;
+	postReceipt(target: ResolvedTarget, draft: EnvelopeDraft): Promise<{ sent: Promise<MailSendResult> } | null>;
+	publishShutdownReceipts(): void;
 }
 
 export function createMailOps(core: MailOpsCore): MailOpsResult {
 	const { me, sessionId, mailRoot, state } = core;
 	const post: MailOpsPost = (target, draftOrBuild, postOptions) => postMail(core, target, draftOrBuild, postOptions);
+	const shutdownReceipts: StagedMail[] = [];
 
 	const operatorSend: MailHost["operatorSend"] = async (input) => {
 		await core.serial(core.resolveLaunches);
@@ -1033,17 +997,16 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 				}
 			}
 
-			let dependsOn: string[] = [];
-			const result = await post(
+			return post(
 				target,
 				async (): Promise<EnvelopeDraft | MailSendResult> => {
 					await core.resolveLaunches();
 					let taskId = input.taskId;
 					if (taskId === undefined) {
 						let n = state.assigned.size + 1;
-						while (state.assigned.has(`t${n}`)) n += 1;
+						while (assignedTaskIdInUse(state, `t${n}`)) n += 1;
 						taskId = `t${n}`;
-					} else if (state.assigned.has(taskId)) {
+					} else if (assignedTaskIdInUse(state, taskId)) {
 						return {
 							status: "refused",
 							id: null,
@@ -1052,7 +1015,7 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 							reason: `task id ${taskId} is already used by this session; pick another`,
 						};
 					}
-					dependsOn = [...new Set(input.dependsOn ?? [])];
+					const dependsOn = [...new Set(input.dependsOn ?? [])];
 					const unknown = dependsOn.filter((dep) => !state.assigned.has(dep));
 					if (unknown.length > 0) {
 						return {
@@ -1093,12 +1056,6 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 				},
 				{ opHint: "assign" },
 			);
-
-			if (result.status !== "refused") {
-				const via = target.kind === "local" ? undefined : target.pin;
-				core.forwardSettledDeps(target.address, dependsOn, via);
-			}
-			return result;
 		},
 		async reply(input) {
 			await core.serial(core.resolveLaunches);
@@ -1111,7 +1068,7 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 					reason: `no mail ${input.inReplyTo} reached this session; reply names the id a delivered mail shows`,
 				};
 			}
-			const via = state.receivedVia.get(original.id);
+			const via = state.inDecisions.get(original.id)?.via;
 			const target = resolveProvenanceTarget(original.from, via);
 			return post(target, {
 				to: original.from,
@@ -1124,17 +1081,16 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 		async withdraw(input): Promise<MailWithdrawResult> {
 			await core.serial(core.resolveLaunches);
 			const mailId = input.mailId.trim();
-			const sent = state.sent.get(mailId);
-			if (sent === undefined) {
-				const task = [...state.assigned.values()].find((assigned) => assigned.envelope === mailId);
+			const sent = state.outMeta.get(mailId);
+			if (sent?.kind !== "message" && sent?.kind !== "reply") {
 				return {
 					status: "refused",
 					mailId,
-					to: task?.to ?? null,
+					to: sent?.taskId === undefined ? null : sent.to,
 					reason:
-						task === undefined
+						sent?.taskId === undefined
 							? `this session sent no message or reply ${mailId}; withdraw names the id a send or reply returned`
-							: `mail ${mailId} assigned task ${task.taskId}; only a message or a reply can be withdrawn`,
+							: `mail ${mailId} assigned task ${sent.taskId}; only a message or a reply can be withdrawn`,
 				};
 			}
 			const { to } = sent;
@@ -1201,25 +1157,37 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 				};
 			}
 			const task = matches[0] as HeldTask;
-			if (TASK_TERMINAL_STATES.has(task.state)) {
-				return { state: task.state, receipt: null, reason: `task ${task.taskId} is already ${task.state}` };
-			}
-			if (task.state === "waiting") {
-				return {
-					state: task.state,
-					receipt: null,
-					reason: `task ${task.taskId} is waiting on dependencies (${task.def.dependsOn.join(", ")}) and has not started yet`,
-				};
-			}
-			if (input.state === "done" && core.holdDone?.(task, input.note)) {
-				return { state: "done", receipt: null, reason: null, held: true as const };
-			}
 			const moved = await core.serial(async () => {
+				// Check under the same lock as the transition: another report, deadline or turn end can win the race.
+				if (core.isClosed() || TASK_TERMINAL_STATES.has(task.state)) {
+					return {
+						state: task.state,
+						receipt: null,
+						reason: core.isClosed() ? "mail host is closed" : `task ${task.taskId} is already ${task.state}`,
+					};
+				}
+				if (task.state === "waiting") {
+					return {
+						state: task.state,
+						receipt: null,
+						reason: `task ${task.taskId} is waiting on dependencies (${task.def.dependsOn.join(", ")}) and has not started yet`,
+					};
+				}
+				if (input.state === "done") {
+					if (!core.holdDone(task, input.note)) {
+						return {
+							state: task.state,
+							receipt: null,
+							reason: `task ${task.taskId} needs a turn to settle its evidence and review`,
+						};
+					}
+					return { state: input.state, receipt: null, reason: null, held: true as const };
+				}
 				const sent = await core.move(task, input.state, input.note);
 				if (TASK_TERMINAL_STATES.has(input.state)) await core.openGates();
-				return sent;
+				return { state: input.state, receipt: sent?.sent ?? null, reason: null };
 			});
-			return { state: input.state, receipt: moved === null ? null : await moved.sent, reason: null };
+			return { ...moved, receipt: await moved.receipt };
 		},
 		tasks() {
 			const claimed = core.peekClaimedLaunches();
@@ -1296,5 +1264,19 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 		watchRemote,
 		registeredHosts: () => listRegisteredHostIds(),
 		post,
+		async postReceipt(target, draft) {
+			if (core.isClosed()) {
+				// Close owns the serial queue. Flush the final task transitions and their receipts as one batch.
+				const staged = await stageMail(core, target, draft);
+				if (!("status" in staged)) shutdownReceipts.push(staged);
+				return null;
+			}
+			const sent = post(target, draft);
+			void sent.catch(() => undefined);
+			return { sent };
+		},
+		publishShutdownReceipts() {
+			for (const item of shutdownReceipts) publishMail(core, item);
+		},
 	};
 }
