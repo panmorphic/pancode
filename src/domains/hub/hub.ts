@@ -322,6 +322,7 @@ function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<HubEntry
 
 export interface HubInstallPlan {
 	entry: HubEntry;
+	candidate: HubValidationResult;
 	path: string;
 	sha256: string;
 	/** Plugin source retained until acceptance; release a cancelled plan. */
@@ -527,6 +528,7 @@ export function planHubInstall(
 		}
 		return {
 			entry: { ...entry, ...(candidate.manifest.version ? { version: candidate.manifest.version } : {}) },
+			candidate,
 			path: path.join(packageBaseDir(entry.kind, options.scope ?? "user", options.cwd ?? process.cwd()), entry.name),
 			sha256,
 			sourceRoot: fetched.root,

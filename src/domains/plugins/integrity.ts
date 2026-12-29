@@ -268,21 +268,19 @@ export function pluginContentDigest(root: string): string {
 	return pluginContentDigestWithCapture(root).digest;
 }
 
-const ROOT_TEXT_FILE = /^(?:README|CHANGELOG|LICENSE|NOTICE)(?:\.(?:md|txt|rst))?$/iu;
-const EXT_MANIFEST_FILE = /^pancode-extension\.(?:yaml|yml|json)$/u;
+const ROOT_TEXT_FILE = /^(?:README|CHANGELOG|LICENSE|NOTICE)(?:\.md)?$/u;
 
-/**
- * Digest of an extension's executable files (everything except root doc files,
- * `docs/*.md`, and the manifest file itself whose runtime fields are hashed
- * separately). Changing code invalidates approval; editing docs/description alone does not.
- */
-export function extensionFilesDigest(root: string, expected: string, entrypoint?: string): string {
+/** Only the active manifest's runtime fields are hashed separately. Other files, even docs, can be program inputs. */
+export function extensionFilesDigest(
+	root: string,
+	expected: string,
+	manifestName: string,
+	entrypoint?: string,
+): string {
 	return verifiedCodeDigest(
 		root,
 		expected,
-		(rel) =>
-			rel !== entrypoint?.replace(/^\.\//u, "") &&
-			(ROOT_TEXT_FILE.test(rel) || EXT_MANIFEST_FILE.test(rel) || /^docs\/.*\.md$/iu.test(rel)),
+		(rel) => rel !== entrypoint?.replace(/^\.\//u, "") && (ROOT_TEXT_FILE.test(rel) || rel === manifestName),
 	);
 }
 
@@ -293,28 +291,20 @@ function verifiedCodeDigest(root: string, expected: string, textFile: (rel: stri
 }
 
 /**
- * Digest of a plugin's MCP declaration and non-text files. Excludes declared text
- * resource folders (unless an MCP server references them) and root docs, so a
- * text-only skill/agent/prompt/playbook update keeps unchanged server trust.
+ * The MCP declaration is compared per server. A resource directory can also
+ * hold scripts or data; only its actual text components may be left out.
  */
 export function pluginServerFilesDigest(
 	root: string,
 	expected: string,
-	resourceDirs: ReadonlyArray<string>,
+	textComponents: ReadonlySet<string>,
 	referencedText: string,
 ): string {
-	const textDirs = resourceDirs
-		.map((dir) => dir.replaceAll("\\", "/").replace(/^\.\//u, "").replace(/\/+$/u, ""))
-		.filter(Boolean);
 	return verifiedCodeDigest(
 		root,
 		expected,
 		(rel) =>
 			!referencedText.includes(path.posix.basename(rel)) &&
-			(rel === "plugin.json" ||
-				rel === "mcp.json" ||
-				rel === "SKILL.md" ||
-				ROOT_TEXT_FILE.test(rel) ||
-				(/\.(?:md|mdx|txt|yaml|yml)$/iu.test(rel) && textDirs.some((dir) => rel === dir || rel.startsWith(`${dir}/`)))),
+			(rel === "plugin.json" || rel === "mcp.json" || ROOT_TEXT_FILE.test(rel) || textComponents.has(rel)),
 	);
 }

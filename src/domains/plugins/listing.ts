@@ -208,15 +208,24 @@ function recordRefusal(
 
 /**
  * Digest binding an extension's program approval to both its capability envelope
- * and its executable files. Undefined when the extension carries no program.
+ * and its executable files.
  */
-export function extensionProgramDigest(root: string, loaded: PancodeExtensionManifest, expected: string): string {
+export function extensionProgramDigest(
+	manifestPath: string,
+	loaded: PancodeExtensionManifest,
+	expected: string,
+): string {
 	return sha256Hex(
 		JSON.stringify({
 			runtime: loaded.runtimeV2 ?? null,
 			capabilities: loaded.capabilities ?? null,
 			plugin: loaded.plugin ?? null,
-			files: extensionFilesDigest(root, expected, loaded.runtimeV2?.entrypoint),
+			files: extensionFilesDigest(
+				path.dirname(manifestPath),
+				expected,
+				path.basename(manifestPath),
+				loaded.runtimeV2?.entrypoint,
+			),
 		}),
 	);
 }
