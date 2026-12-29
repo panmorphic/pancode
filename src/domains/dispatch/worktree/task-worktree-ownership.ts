@@ -21,7 +21,8 @@ export function claimPathFor(root: string, runId: string): string {
 	return join(diskWorktreeParent(root), `${runId}${OWNER_FILE_SUFFIX}`);
 }
 
-export function assertOwnership(worktree: TaskWorktree): Record<string, unknown> {
+/** Identity facts shared by the host claim and the worker's wire spec. */
+function ownedMarker(worktree: TaskWorktree): Record<string, unknown> {
 	const parent = worktree.parent ?? diskWorktreeParent(worktree.root);
 	const expected = join(parent, worktree.runId);
 	if (resolve(worktree.path) !== resolve(expected) || !isCanonicalWorktreePathInside(parent, worktree.path)) {
@@ -44,12 +45,18 @@ export function assertOwnership(worktree: TaskWorktree): Record<string, unknown>
 		marker.runId !== worktree.runId ||
 		marker.branch !== worktree.branch ||
 		marker.base !== worktree.base ||
-		marker.startCommit !== worktree.startCommit ||
 		marker.ownerToken !== worktree.ownerToken ||
 		marker.path !== worktree.path
 	) {
 		throw new Error(`task worktree ${worktree.runId} ownership facts do not match`);
 	}
+	return marker;
+}
+
+export function assertOwnership(worktree: TaskWorktree): Record<string, unknown> {
+	const marker = ownedMarker(worktree);
+	if (marker.startCommit !== worktree.startCommit)
+		throw new Error(`task worktree ${worktree.runId} starting commit does not match the claim`);
 	return marker;
 }
 
@@ -80,6 +87,10 @@ export function checkTaskWorktreeHead(worktree: TaskWorktree): TaskHeadCheck {
 
 export function* taskWorktreeHeadSteps(worktree: TaskWorktree): GitSteps<TaskHeadCheck> {
 	assertOwnership(worktree);
+	return yield* checkoutHeadSteps(worktree);
+}
+
+function* checkoutHeadSteps(worktree: TaskWorktree): GitSteps<TaskHeadCheck> {
 	let headCommit: string | null = null;
 	const moved = (actual: string): TaskHeadCheck => ({
 		ok: false,
@@ -135,7 +146,9 @@ export function attestTaskWorktreeCwd(
 		}
 		const cwdTop = canonicalOrResolved(git(at, ["rev-parse", "--show-toplevel"]));
 		if (cwdTop !== top) return { ok: false, detail: `cwd ${cwd} belongs to the working tree ${cwdTop}, not ${top}` };
-		const head = checkTaskWorktreeHead(worktree);
+		// The pinned predecessor is a home-side delivery fact, not a field of the worker Git permit.
+		ownedMarker(worktree);
+		const head = runGitSteps(checkoutHeadSteps(worktree));
 		return head.ok ? { ok: true } : { ok: false, detail: head.detail };
 	} catch (error) {
 		return {

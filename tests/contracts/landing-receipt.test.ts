@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, notStrictEqual, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, notStrictEqual, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +26,10 @@ import {
 	settleTaskWorktree,
 } from "../../src/domains/dispatch/worktree/task-worktree.js";
 import { pruneMergedTaskWorktrees } from "../../src/domains/dispatch/worktree/task-worktree-claims.js";
+import {
+	attestTaskWorktreeCwd,
+	checkTaskWorktreeHead,
+} from "../../src/domains/dispatch/worktree/task-worktree-ownership.js";
 import type { TaskWorktreePreview } from "../../src/domains/dispatch/worktree/task-worktree-preview.js";
 import { fastForwardReturnedWork } from "../../src/domains/dispatch/worktree/worktree-merge.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
@@ -268,6 +272,18 @@ test("recovery preserves edits after delivery instead of treating local content 
 	strictEqual(readFileSync(edited, "utf8"), "operator\n");
 });
 
+test("chained worker Git attests the wire identity while the home still enforces its pinned predecessor", async () => {
+	const root = repository();
+	const base = git(root, "rev-parse", "HEAD");
+	git(root, "commit", "--allow-empty", "-qm", "predecessor");
+	const tree = await createTaskWorktree(root, "run-chain", git(root, "rev-parse", "HEAD"), "preserve", undefined, base);
+	const { startCommit: _home, sourceBranch: _branch, ...wire } = tree;
+	strictEqual(attestTaskWorktreeCwd(wire, tree.path).ok, true);
+	strictEqual(attestTaskWorktreeCwd({ ...wire, ownerToken: "wrong" }, tree.path).ok, false);
+	strictEqual(checkTaskWorktreeHead(tree).ok, true);
+	throws(() => checkTaskWorktreeHead({ ...tree, startCommit: base }), /starting commit/u);
+});
+
 test("a refused SSH fast-forward preserves tracked and untracked work arriving after its snapshot", async () => {
 	const root = repository();
 	const worktree = await createTaskWorktree(root, "run-late");
@@ -310,7 +326,7 @@ test("a checkout write failure rolls back exact incoming files but keeps other e
 			writeFileSync(join(cwd, "new/first"), "one\n");
 			writeFileSync(join(cwd, "new/second"), "late edit\n");
 			writeFileSync(join(cwd, "new/other"), "not part of the merge\n");
-			throw new Error("error: unable to create file new/second: Permission denied");
+			throw new Error("SSH work return (ff-only-merge): error: unable to create file new/second: Permission denied");
 		}),
 		/preserved.*new\/second/u,
 	);

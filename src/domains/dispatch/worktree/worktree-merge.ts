@@ -20,7 +20,9 @@ import { git, gitBytes, gitErrorOutput, gitFailureReason } from "./worktree-git.
 
 /** Git refuses local edits before checkout. An unknown failure is not evidence it began writing either. */
 function checkoutWriteFailed(error: unknown): boolean {
-	const diagnostic = gitErrorOutput(error, "stderr") || (error instanceof Error ? error.message : "");
+	const diagnostic =
+		gitErrorOutput(error, "stderr") ||
+		(error instanceof Error ? error.message.replace(/^SSH (?:work return \(ff-only-merge\)|change return): /u, "") : "");
 	return /(?:^|\n)(?:error|fatal): (?:unable to (?:create|write|unlink) (?:old |new )?file |cannot create directory at |unable to unlink old ')/u.test(
 		diagnostic,
 	);
@@ -34,10 +36,9 @@ function onDisk(path: string): boolean {
 /** A clean diff can hide filter conversions, file modes and symlinks. Require the exact incoming blob on disk. */
 function matchesCheckoutWrite(top: string, entry: string, target: string): boolean {
 	const path = join(top, entry);
-	if (realpathSync(dirname(path)) !== dirname(path)) return false;
-	const before = lstatSync(path, { bigint: true });
-	if (!before.isFile() || before.nlink !== 1n) return false;
-	const mode = (before.mode & 0o777n).toString(8);
+	const before = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+	if (!before?.isFile() || before.nlink !== 1n || realpathSync(dirname(path)) !== dirname(path)) return false;
+	const mode = (before.mode & 0o7777n).toString(8);
 	if (mode !== "644" && mode !== "755") return false;
 	const oid = git(top, ["hash-object", "--no-filters", "--", entry]);
 	const tree = git(top, ["ls-tree", "-z", target, "--", `:(literal)${entry}`]);
@@ -52,7 +53,7 @@ function matchesCheckoutWrite(top: string, entry: string, target: string): boole
  * which every later landing refuses over. A path changing after this snapshot alone proves nothing: another
  * writer may have arrived before Git. Preserve anything we cannot attribute to an interrupted checkout.
  */
-function prepareCheckoutMerge(top: string, head: string, target: string, options: string[]) {
+function prepareCheckoutMerge(top: string, head: string, ref: string, target: string, options: string[]) {
 	const args = [
 		"merge",
 		// An autostash merges over the operator's WIP, exits 0 and leaves the restore conflicted; refuse instead.
@@ -78,7 +79,8 @@ function prepareCheckoutMerge(top: string, head: string, target: string, options
 	};
 	const undo = (error: unknown) => {
 		try {
-			if (git(top, ["rev-parse", "HEAD"]) !== head) return `HEAD changed; preserved the checkout in ${top}`;
+			if (git(top, ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]) !== `${head}\n${ref}`)
+				return `HEAD changed; preserved the checkout in ${top}`;
 			let left = remaining();
 			if (left.length && checkoutWriteFailed(error)) {
 				// A partial checkout leaves the old index. Never restore from a different or newly staged index.
@@ -115,7 +117,9 @@ export async function fastForwardReturnedWork(
 		throw new Error("SSH work return: task branch moved before import; preserved");
 	const busy = gitOperationInProgress(git(worktree.path, ["rev-parse", "--absolute-git-dir"]));
 	if (busy !== null) throw new Error(`SSH work return: a ${busy} is in progress; preserved`);
-	const { args, undo } = prepareCheckoutMerge(worktree.path, head.commit, target, ["--ff-only"]);
+	const { args, undo } = prepareCheckoutMerge(worktree.path, head.commit, `refs/heads/${worktree.branch}`, target, [
+		"--ff-only",
+	]);
 	try {
 		await run(worktree.path, args);
 	} catch (error) {
@@ -247,6 +251,7 @@ export function landWorktreeCommit(root: string, target: string, operation: Land
 		const prepared = prepareCheckoutMerge(
 			top,
 			headBefore,
+			ref,
 			targetCommit,
 			planned ? ["--ff-only", "--quiet"] : operation.message !== undefined ? ["-m", operation.message] : [],
 		);
