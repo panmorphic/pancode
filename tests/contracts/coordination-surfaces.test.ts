@@ -2,13 +2,19 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, rejects, strictEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import type { TurnEnd } from "../../src/core/turn-end.js";
-import { heldLedger, type MailHost, openMailHost, prepareSessionLaunch } from "../../src/domains/agentives/index.js";
+import {
+	heldLedger,
+	type MailHost,
+	openMailHost,
+	prepareSessionLaunch,
+	readAgentLedgerFiles,
+} from "../../src/domains/agentives/index.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
@@ -24,8 +30,11 @@ import {
 	openMailbox,
 	postLocalEnvelope,
 	readMailboxOwner,
+	readReceipt,
 	refusedReceipt,
 	settleRouted,
+	stageLaunch,
+	sweepMailboxes,
 	writeMailRoute,
 } from "../../src/lib/mailbox/store.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
@@ -141,6 +150,26 @@ describe("mailed task settlement", () => {
 		deepStrictEqual(lines, ["ready", "failed"]);
 	});
 
+	it("a later blocked report supersedes held done until the task is explicitly resumed", async () => {
+		const key = await assign("check");
+		const next = await assign("next", ["check"]);
+		child.claimed(key);
+		strictEqual((await child.report({ taskId: "check", state: "done", note: "premature" })).held, true);
+		await child.report({ taskId: "check", state: "blocked", note: "need input" });
+		child.settled(key, evidence(key, "passed"), null);
+		await lead.send({ to: "session:child", text: "input" });
+		deepStrictEqual(
+			child.tasks().held.map((task) => task.state),
+			["blocked", "waiting"],
+		);
+		deepStrictEqual(delivered, [key]);
+		strictEqual((await child.report({ taskId: "check", state: "done", note: "confirmed" })).held, true);
+		child.settled(key, evidence(key, "passed"), null);
+		await lead.send({ to: "session:child", text: "confirm" });
+		deepStrictEqual(delivered, [key, next]);
+		match(child.tasks().held[0]?.note ?? "", /confirmed/);
+	});
+
 	it("reserves a staged launch's task id before claim, including against auto-generated ids", async () => {
 		const first = {
 			kind: "task.assign" as const,
@@ -152,6 +181,29 @@ describe("mailed task settlement", () => {
 		strictEqual((await lead.assign({ ...input, taskId: "t1" })).status, "refused");
 		strictEqual((await lead.assign(input)).status, "accepted");
 		deepStrictEqual(delivered, ["session:lead\nt2"]);
+	});
+
+	it("cancels only a proven unpublished launch reservation across restarts", async () => {
+		const first = {
+			kind: "task.assign" as const,
+			body: { taskId: "retry", title: "launch", note: "first", dependsOn: [], reportTo: "session:lead", notifyOn: [] },
+		};
+		await rejects(
+			prepareSessionLaunch("lead", first, async () => {
+				throw new Error("before publication");
+			}),
+			/before publication/,
+		);
+		await lead.close();
+		lead = await openMailHost({ sessionId: "lead", deliver: () => undefined });
+		await rejects(
+			prepareSessionLaunch("lead", first, async (record, root) => {
+				stageLaunch(record, root);
+				throw new Error("after publication");
+			}),
+			/after publication/,
+		);
+		await rejects(prepareSessionLaunch("lead", first), /task id retry is already used/);
 	});
 
 	it("stops advertising a closed child as reachable", async () => {
@@ -181,7 +233,7 @@ describe("mailed task settlement", () => {
 		strictEqual(receipts?.length, 2);
 	});
 
-	it("notices a dead mailbox with unread mail, but never overturns a durable answer", async () => {
+	it("keeps unread mail pending after owner death until restart answers the original UUID", async () => {
 		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
 		try {
 			const id = randomUUID();
@@ -202,13 +254,86 @@ describe("mailed task settlement", () => {
 			strictEqual(box.answer({ v: 1, id: answered, status: "accepted", at }), true);
 			const owner = readMailboxOwner("lost");
 			writeFileSync(join(mailboxRoot(), "lost", "owner.json"), JSON.stringify({ ...owner, pid: 2147483647 }));
-			const receipt = await awaitReceipt("lost", id, 0);
-			strictEqual(receipt?.status, "refused");
-			match(receipt?.reason ?? "", /owner exited/);
+			strictEqual(await awaitReceipt("lost", id, 0), null);
 			strictEqual((await awaitReceipt("lost", answered, 0))?.status, "accepted");
+			box.close(false);
+			sweepMailboxes();
+			const resumed = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+			try {
+				deepStrictEqual(
+					resumed.take().map((claim) => claim.id),
+					[id],
+				);
+				strictEqual(resumed.answer({ v: 1, id, status: "accepted", at }), true);
+				resumed.release(id);
+				strictEqual((await awaitReceipt("lost", id, 0))?.status, "accepted");
+			} finally {
+				resumed.close(true);
+			}
 		} finally {
 			box.close(false);
 		}
+	});
+
+	it("retries the admitted decision on close after a receipt write failure", async (t) => {
+		const receipts = join(mailboxRoot(), "child", "receipts");
+		const id = randomUUID();
+		renameSync(receipts, `${receipts}.saved`);
+		writeFileSync(receipts, "not a directory");
+		try {
+			strictEqual(
+				postLocalEnvelope({
+					v: 1,
+					id,
+					from: "session:lead",
+					to: "session:child",
+					createdAt: new Date().toISOString(),
+					kind: "task.assign",
+					body: { taskId: "retry", title: "retry", note: "work", reportTo: "session:lead", dependsOn: [], notifyOn: [] },
+				}),
+				null,
+			);
+			await t.waitFor(() => deepStrictEqual(delivered, ["session:lead\nretry"]));
+			strictEqual(readReceipt("child", id), null);
+		} finally {
+			unlinkSync(receipts);
+			renameSync(`${receipts}.saved`, receipts);
+		}
+		await child.close();
+		strictEqual(readReceipt("child", id)?.status, "accepted");
+	});
+
+	it("replays a flushed terminal receipt under its original UUID until the assigner accepts it", async (t) => {
+		const result = await lead.assign({ to: "session:child", taskId: "cut", title: "cut", note: "work" });
+		strictEqual(result.status, "accepted");
+		const owner = join(mailboxRoot(), "lead", "owner.json");
+		renameSync(owner, `${owner}.saved`);
+		let id: string;
+		try {
+			await child.close();
+			const out = readAgentLedgerFiles("child").mail.flatMap(({ rec }) =>
+				rec.kind === "out" && rec.env.kind === "task.status" ? [rec.env.id] : [],
+			);
+			strictEqual(out.length, 1);
+			id = out[0] as string;
+			strictEqual(readReceipt("lead", id), null);
+			child = await openMailHost({ sessionId: "child", deliver: () => undefined, wake: { pollMs: 50 } });
+			strictEqual(lead.tasks().assigned[0]?.state, "waiting");
+		} finally {
+			renameSync(`${owner}.saved`, owner);
+		}
+		await t.waitFor(() => strictEqual(lead.tasks().assigned[0]?.state, "failed"));
+		await t.waitFor(() =>
+			strictEqual(
+				heldLedger("child")?.mail.some(({ rec }) => rec.kind === "accepted" && rec.id === id),
+				true,
+			),
+		);
+		strictEqual(readReceipt("lead", id)?.status, "accepted");
+		await child.close();
+		child = await openMailHost({ sessionId: "child", deliver: () => undefined });
+		const sent = readAgentLedgerFiles("child").mail.filter(({ rec }) => rec.kind === "out");
+		strictEqual(sent.length, 1);
 	});
 
 	it("does not transmit mail that was settled before its durable attempt mark", () => {

@@ -14,6 +14,7 @@ import { addressedSession, type SessionAddress } from "../../lib/mailbox/envelop
 import {
 	awaitReceipt,
 	listOutboxPairs,
+	localEnvelopePending,
 	mailRoute,
 	RETURN_ROUTE_HOST_ID,
 	readReceipt,
@@ -67,6 +68,8 @@ export interface ReceiptWatcherDeps {
 	mailRoot: string;
 	pollMs: number;
 	isClosed(): boolean;
+	pendingLocalReceipts: MailState["pendingLocalReceipts"];
+	retryLocalReceipt(id: string): boolean;
 	/** Persist terminal acceptance in the sender's ledger (serial + flush); throw on failure to retry. */
 	onAccepted(envelopeId: string): Promise<void>;
 	/**
@@ -117,6 +120,17 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 			while (!signal.aborted && !deps.isClosed()) {
 				maybeSweep();
 				try {
+					// The sender can stop after flushing out but before posting. Only the original, host-authored
+					// local terminal receipt is replayable; never replay a message, assignment or routed payload.
+					if (
+						deps.pendingLocalReceipts.has(envelopeId) &&
+						!localEnvelopePending(receiverId, envelopeId, deps.mailRoot) &&
+						!readReceipt(receiverId, envelopeId, deps.mailRoot) &&
+						!deps.retryLocalReceipt(envelopeId)
+					) {
+						await delay(deps.pollMs, undefined, { ref: false, signal });
+						continue;
+					}
 					const receipt = await awaitReceipt(receiverId, envelopeId, deps.pollMs, deps.mailRoot, deps.sessionId, signal);
 					if (signal.aborted || deps.isClosed()) return;
 					if (receipt === null) continue;
@@ -163,6 +177,10 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 		for (const { id, to, via } of pending) {
 			if (deps.isClosed()) return;
 			const peerId = addressedSession(to);
+			if (state.pendingLocalReceipts.has(id)) {
+				watch(peerId, id);
+				continue;
+			}
 			const isPinnedRouted = via !== undefined;
 			const pinnedSide = via === undefined ? undefined : via.hostId === RETURN_ROUTE_HOST_ID ? "return" : "lead";
 			const inOutbox =

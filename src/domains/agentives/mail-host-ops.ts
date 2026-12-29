@@ -494,7 +494,7 @@ async function postMail(
 	draftOrBuild: EnvelopeDraft | (() => Promise<EnvelopeDraft | MailSendResult> | EnvelopeDraft | MailSendResult),
 	postOptions?: PostOptions,
 ): Promise<MailSendResult> {
-	const { me, sessionId, mailRoot } = core;
+	const { me } = core;
 	if (target.kind === "refused") {
 		return {
 			status: "refused",
@@ -528,9 +528,23 @@ async function postMail(
 	});
 
 	if ("status" in staged) return staged;
+	return awaitAnswer(core, staged, notify);
+}
+
+async function awaitAnswer(
+	core: MailOpsCore,
+	staged: StagedMail & { problem: string | null },
+	notify: boolean,
+): Promise<MailSendResult> {
+	const { sessionId, mailRoot } = core;
 	const { envelope, problem, hostId } = staged;
 	const routed = staged.route !== null;
+	const localReceipt = core.state.pendingLocalReceipts.has(envelope.id);
 	if (problem !== null) {
+		if (localReceipt) {
+			core.watchReceipt(addressedSession(envelope.to), envelope.id);
+			return { status: "pending", id: envelope.id, to: envelope.to, reason: `${problem}; retrying the task receipt` };
+		}
 		return {
 			status: "refused",
 			id: envelope.id,
@@ -564,7 +578,7 @@ async function postMail(
 			reason,
 		};
 	}
-	if (routed) {
+	if (routed || localReceipt) {
 		await core.serial(() => core.recordDecision(envelope.id, null, false)).catch(() => undefined);
 	}
 	return {
@@ -825,6 +839,7 @@ export interface MailOpsResult extends ReturnType<typeof createTeamRouteOps> {
 	registeredHosts: MailHost["registeredHosts"];
 	post: MailOpsPost;
 	postReceipt(target: ResolvedTarget, draft: EnvelopeDraft): Promise<{ sent: Promise<MailSendResult> } | null>;
+	retryLocalReceipt(id: string): boolean;
 	publishShutdownReceipts(): void;
 }
 
@@ -1265,15 +1280,32 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 		registeredHosts: () => listRegisteredHostIds(),
 		post,
 		async postReceipt(target, draft) {
-			if (core.isClosed()) {
-				// Close owns the serial queue. Flush the final task transitions and their receipts as one batch.
+			const closing = core.isClosed();
+			if (
+				closing ||
+				(target.kind === "local" && draft.kind === "task.status" && TASK_TERMINAL_STATES.has(draft.body.state))
+			) {
+				// Stage before yielding the serial queue, alongside the task transition. Close flushes its entire batch.
 				const staged = await stageMail(core, target, draft);
-				if (!("status" in staged)) shutdownReceipts.push(staged);
-				return null;
+				if ("status" in staged) return { sent: Promise.resolve(staged) };
+				if (closing) {
+					shutdownReceipts.push(staged);
+					return null;
+				}
+				await core.flushWriter();
+				const sent = awaitAnswer(core, { ...staged, problem: publishMail(core, staged) }, false);
+				void sent.catch(() => undefined);
+				return { sent };
 			}
 			const sent = post(target, draft);
 			void sent.catch(() => undefined);
 			return { sent };
+		},
+		retryLocalReceipt(id) {
+			const envelope = state.pendingLocalReceipts.get(id);
+			if (!envelope || envelope.from !== me || state.creatorVia !== null || core.isClosed()) return false;
+			if (core.sendRefusal(core.treeOf(), envelope.to, "receipt") !== null) return false;
+			return publishMail(core, { envelope, route: null }) === null;
 		},
 		publishShutdownReceipts() {
 			for (const item of shutdownReceipts) publishMail(core, item);

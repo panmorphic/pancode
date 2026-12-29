@@ -34,6 +34,7 @@ import {
 	type EnvelopeDraft,
 	isSessionAddress,
 	type LaunchRecord,
+	type MailReceipt,
 	parseEnvelope,
 	type SessionAddress,
 	sessionAddress,
@@ -53,6 +54,7 @@ import {
 	type ClaimedMail,
 	forgetLaunch,
 	launchedSession,
+	launchUnpublished,
 	mailboxRoot,
 	mailRoute,
 	newLaunchToken,
@@ -161,9 +163,9 @@ export interface MailHost extends AgentCommsOps {
 	/** The seam handed this task to the model. */
 	claimed(task: string): void;
 	/** Record a launch this session staged, so the child that claims it is recognised as created here. */
-	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
+	noteLaunch(line: Extract<MailRecord, { kind: "launch" | "launch.cancel" }>): Promise<void>;
 	/** Only the settled turn that carried the task can authorize a successful receipt. */
-	settled(task: string, end: TurnEnd | null, failure: string | null, heldNote?: string): void;
+	settled(task: string, end: TurnEnd | null, failure: string | null): void;
 	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
 	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
@@ -195,7 +197,7 @@ interface MailHostOptions {
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
 	turnAuthoredCheckLine?(): string | null;
-	holdTaskDone?(task: string, note?: string): boolean;
+	holdTaskDone?(task: string): boolean;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -428,8 +430,14 @@ export async function prepareSessionLaunch(
 		throw new Error("the launch's first mail is not a valid envelope");
 	}
 	await host.noteLaunch({ kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) });
-	if (stage === undefined) stageLaunch(record, hostMailRoots.get(host));
-	else await stage(record, hostMailRoots.get(host) ?? mailboxRoot());
+	const root = hostMailRoots.get(host) ?? mailboxRoot();
+	try {
+		if (stage === undefined) stageLaunch(record, root);
+		else await stage(record, root);
+	} catch (error) {
+		await host.noteLaunch({ kind: "launch.cancel", token });
+		throw error;
+	}
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
 }
 
@@ -562,6 +570,17 @@ interface AdmitDecision {
 	added: boolean;
 	needsFlush: boolean;
 	outcome?: WithdrawOutcome;
+}
+
+function admissionReceipt(id: string, { refusal, outcome }: Pick<AdmitDecision, "refusal" | "outcome">): MailReceipt {
+	return {
+		v: 1,
+		id,
+		status: refusal === null ? "accepted" : "refused",
+		...(refusal === null ? {} : { reason: refusal }),
+		...(outcome === undefined ? {} : { outcome }),
+		at: new Date().toISOString(),
+	};
 }
 
 /**
@@ -1353,6 +1372,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const receipts = createReceiptWatcher({
 		sessionId: options.sessionId,
 		mailRoot,
+		pendingLocalReceipts: state.pendingLocalReceipts,
+		retryLocalReceipt: (id) => ops.retryLocalReceipt(id),
 		pollMs: Math.min(LATE_RECEIPT_POLL_MS, Math.max(50, options.wake?.pollMs ?? LATE_RECEIPT_POLL_MS)),
 		isClosed: () => closed || closing,
 		onAccepted: (id) => serial(() => recordDecision(id, null, false)),
@@ -1444,14 +1465,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
 		});
 		if (decision.needsFlush) await flushWriter();
-		const answered = inbox?.answer({
-			v: 1,
-			id: claim.id,
-			status: decision.refusal === null ? "accepted" : "refused",
-			...(decision.refusal === null ? {} : { reason: decision.refusal }),
-			...(decision.outcome === undefined ? {} : { outcome: decision.outcome }),
-			at: new Date().toISOString(),
-		});
+		const answered = inbox?.answer(admissionReceipt(claim.id, decision));
 		if (decision.added && decision.envelope !== null) await after(decision.envelope, claim.relayed?.kind);
 		// Keep the claim until the answer is durable. Replay reuses the decision without another delivery.
 		if (answered) inbox?.release(claim.id);
@@ -1490,7 +1504,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		flushWriter,
 		resolveLaunches,
 		move,
-		holdDone: (task, note) => options.holdTaskDone?.(taskKey(task.assigner, task.taskId), note) ?? false,
+		holdDone(task, note) {
+			if (!options.holdTaskDone?.(taskKey(task.assigner, task.taskId))) return false;
+			task.pendingDone = note?.slice(0, 2000) ?? "";
+			return true;
+		},
 		openGates,
 		forwardSettledDeps,
 		recordDecision,
@@ -1528,26 +1546,38 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		},
 		noteLaunch(line) {
 			return serial(async () => {
-				if (line.first?.kind === "task.assign" && assignedTaskIdInUse(state, line.first.body.taskId)) {
-					throw new Error(`task id ${line.first.body.taskId} is already used by this session; pick another`);
+				if (line.kind === "launch.cancel") {
+					const pending = state.launches.get(line.token);
+					if (!pending || pending.via || !launchUnpublished(line.token, mailRoot)) return;
+				} else {
+					if (state.launches.has(line.token) || [...state.children.values()].includes(line.token))
+						throw new Error("launch token is already used by this session");
+					if (line.first?.kind === "task.assign" && assignedTaskIdInUse(state, line.first.body.taskId))
+						throw new Error(`task id ${line.first.body.taskId} is already used by this session; pick another`);
 				}
 				await record(line);
 				await flushWriter();
+				if (line.kind === "launch.cancel") for (const done of launchWaiters.get(line.token) ?? []) done(null);
 			});
 		},
 		claimed(task) {
 			void serial(async () => {
 				const held = state.held.get(task);
 				if (held?.state === "ready") await move(held, "claimed");
+				else if (held?.state === "claimed") delete held.pendingDone;
 			}).catch(() => undefined);
 		},
 		inbox: () => options.takeWaiting?.() ?? [],
-		settled(task, end, failure, heldNote) {
+		settled(task, end, failure) {
 			void serial(async () => {
 				const held = state.held.get(task);
-				if (held?.state !== "claimed" && held?.state !== "ready" && !(held?.state === "blocked" && heldNote !== undefined))
+				if (
+					held?.state !== "claimed" &&
+					held?.state !== "ready" &&
+					!(held?.state === "blocked" && held.pendingDone !== undefined)
+				)
 					return;
-				const { outcome, note } = taskSettlement(task, end, failure, heldNote);
+				const { outcome, note } = taskSettlement(task, end, failure, held.pendingDone);
 				await move(held, outcome, note);
 				await openGates();
 			}).catch(() => undefined);
@@ -1621,7 +1651,10 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				if (held !== undefined) await held.flush();
 				ops.publishShutdownReceipts();
 				activeToolWriter?.close();
-				mailbox?.close(true);
+				mailbox?.close(true, (id) => {
+					const prior = state.inDecisions.get(id);
+					return prior && admissionReceipt(id, prior);
+				});
 				if (held !== undefined) await releaseHostLedger(ledgerId, options.root?.ledger);
 			})
 				.catch(() => undefined)
