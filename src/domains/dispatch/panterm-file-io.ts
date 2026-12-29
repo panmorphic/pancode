@@ -10,6 +10,7 @@ import { buildSshArgs } from "./transport.js";
 
 export interface FilePlace {
 	pane: string;
+	focused: boolean;
 	session: string;
 	host: string;
 	cwd: string;

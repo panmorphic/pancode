@@ -20,17 +20,84 @@ const status = ["status", "--porcelain=v1", "-z", "--no-renames", "--ignored=mat
 const prefix = ["rev-parse", "--show-prefix"];
 const port = parentPort;
 const live = new Map<string, AbortController>();
+const BACKGROUND_MS = 15_000;
 
-async function localEntries(dir: string): Promise<Entry[]> {
+interface Repository {
+	controller: AbortController;
+	listeners: Set<(changes: string) => void>;
+	changes?: string;
+}
+const repositories = new Map<string, Repository>();
+
+function gitPause(focused: boolean, started: number) {
+	return Math.max(focused ? 3000 : BACKGROUND_MS, 20 * (performance.now() - started));
+}
+
+async function pollRepository(repo: Repository, root: string, focused: boolean) {
+	const { signal } = repo.controller;
+	const { localGit } = await import("./panterm-file-io.js");
+	while (!signal.aborted) {
+		const started = performance.now();
+		const changes = await localGit(root, status, signal).catch(() => "");
+		if (signal.aborted) return;
+		const pause = gitPause(focused, started);
+		if (changes !== repo.changes) {
+			repo.changes = changes;
+			for (const update of repo.listeners) update(changes);
+		}
+		await delay(pause, undefined, { signal }).catch(() => undefined);
+	}
+}
+
+// Discover each worktree once per open folder. Its status is root-relative even
+// for a subfolder, so all the questions in this pane can share one read.
+async function followGit(
+	dir: string,
+	place: FilePlace,
+	signal: AbortSignal,
+	update: (git: Map<string, string>) => void,
+) {
+	const { localGit } = await import("./panterm-file-io.js");
+	if (signal.aborted) return;
+	const location = await localGit(dir, ["rev-parse", "--show-toplevel", "--show-prefix"], signal).catch(() => "");
+	const [root, base] = location.split(/\r?\n/u);
+	if (!root || base === undefined || !path.isAbsolute(root) || signal.aborted) return;
+	const key = JSON.stringify([place.pane, place.focused, root]);
+	let repo = repositories.get(key);
+	if (!repo) {
+		repo = { controller: new AbortController(), listeners: new Set() };
+		repositories.set(key, repo);
+		void pollRepository(repo, root, place.focused);
+	}
+	const listener = (changes: string) => update(marks(base, changes));
+	repo.listeners.add(listener);
+	signal.addEventListener(
+		"abort",
+		() => {
+			repo.listeners.delete(listener);
+			if (!repo.listeners.size) {
+				repo.controller.abort();
+				repositories.delete(key);
+			}
+		},
+		{ once: true },
+	);
+	if (repo.changes !== undefined) listener(repo.changes);
+}
+
+async function localEntries(dir: string, signal: AbortSignal): Promise<Entry[]> {
 	const entries = await readdir(dir, { withFileTypes: true });
+	signal.throwIfAborted();
 	const root = await realpath(dir);
 	const rows: Entry[] = [];
 	for (const entry of entries) {
 		let inside = entry.isDirectory();
 		let link = false;
 		if (entry.isSymbolicLink()) {
+			signal.throwIfAborted();
 			const name = path.join(dir, entry.name);
 			inside = (await stat(name).catch(() => null))?.isDirectory() ?? false;
+			signal.throwIfAborted();
 			const target = await realpath(name).catch(() => "");
 			link = !target.startsWith(path.join(root, path.sep));
 		}
@@ -41,6 +108,7 @@ async function localEntries(dir: string): Promise<Entry[]> {
 
 async function remote(place: FilePlace, signal: AbortSignal) {
 	const { hostGit, onHost } = await import("./panterm-file-io.js");
+	signal.throwIfAborted();
 	const target = place.path ? shellQuote(place.path) : '"$HOME"';
 	const command = [
 		`cd ${target} || exit 1`,
@@ -68,7 +136,8 @@ function marks(base: string, changes: string): Map<string, string> {
 	const root = base.replace(/\n$/u, "");
 	for (const field of changes.split("\0")) {
 		const file = field.slice(3);
-		if (field.startsWith("!! ") && file.endsWith("/") && root.startsWith(file)) result.set("", "!");
+		if ((field.startsWith("!! ") || field.startsWith("?? ")) && file.endsWith("/") && root.startsWith(file))
+			result.set("", field[0] ?? "");
 		if (!file.startsWith(root)) continue;
 		const name = file.slice(root.length).split("/")[0];
 		const code = field.slice(0, 2).trim();
@@ -139,8 +208,9 @@ async function watch(seq: string, place: FilePlace, signal: AbortSignal) {
 	let stamp = -1;
 	let entries: Entry[] = [];
 	let git = new Map<string, string>();
-	let nextGit = 0;
+	let following = false;
 	while (!signal.aborted) {
+		const started = performance.now();
 		try {
 			if (place.host) {
 				const result = await remote(place, signal);
@@ -148,27 +218,28 @@ async function watch(seq: string, place: FilePlace, signal: AbortSignal) {
 			} else {
 				const dir = place.path || homedir();
 				const modified = (await stat(dir)).mtimeMs;
+				if (signal.aborted) return;
 				if (stamp !== modified) {
-					entries = await localEntries(dir);
+					entries = await localEntries(dir, signal);
+					if (signal.aborted) return;
 					stamp = modified;
 					send(page(place, dir, homedir(), entries, git));
-					nextGit = 0;
-				}
-				if (!signal.aborted && performance.now() >= nextGit) {
-					const { localGit } = await import("./panterm-file-io.js");
-					if (signal.aborted) return;
-					const base = await localGit(dir, prefix, signal).catch(() => "");
-					const changes = base ? await localGit(dir, status, signal).catch(() => "") : "";
-					git = marks(base, changes);
-					send(page(place, dir, homedir(), entries, git));
-					nextGit = performance.now() + 3000;
+					if (!following) {
+						following = true;
+						void followGit(dir, place, signal, (marks) => {
+							git = marks;
+							if (stamp !== -1) send(page(place, dir, homedir(), entries, git));
+						});
+					}
 				}
 			}
 		} catch {
+			if (signal.aborted) return;
 			stamp = -1;
 			send([{ id: ":error", title: "Cannot read folder", icon: "hint", note: "", right: "", state: "", inside: false }]);
 		}
-		if (!signal.aborted) await delay(place.host ? 5000 : 850, undefined, { signal }).catch(() => undefined);
+		const pause = place.host ? Math.max(5000, gitPause(place.focused, started)) : place.focused ? 850 : BACKGROUND_MS;
+		if (!signal.aborted) await delay(pause, undefined, { signal }).catch(() => undefined);
 	}
 }
 

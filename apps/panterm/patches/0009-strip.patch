@@ -11800,7 +11800,7 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..23b78f65827c8b4d0551ae38d80d164b98636144
+index 0000000000000000000000000000000000000000..13ffd5895f4806ada7870cd163849915d691ec7f
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 @@ -0,0 +1,1457 @@
@@ -11952,7 +11952,7 @@ index 0000000000000000000000000000000000000000..23b78f65827c8b4d0551ae38d80d164b
 +                _ => (self.mouse.x, self.mouse.y),
 +            };
 +            let point = (mx as f32 / scale, my as f32 / scale);
-+            if strip.files.input(event, point, width, height) {
++            if strip.files.input(event, self.modifiers.state(), point, width, height) {
 +                if matches!(event, WindowEvent::CursorMoved { .. }) {
 +                    self.mouse.x = mx;
 +                    self.mouse.y = my;
@@ -14874,17 +14874,18 @@ index 0000000000000000000000000000000000000000..38ebb3e3a6c1a2e934589981d3cebf03
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/files.rs b/frontends/rioterm/src/renderer/island/panterm/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d096a6b7128fb2f9a12bb97220b86ded2118f78a
+index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008facc65950
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/files.rs
-@@ -0,0 +1,847 @@
+@@ -0,0 +1,886 @@
 +//! The window owns expansion and selection. Each expanded folder owns one
 +//! private question, dropped (and therefore cancelled) when it leaves the tree.
 +use super::{chooser::draw::Canvas, *};
 +use crate::panterm_control::lists::{safe, Question, Row};
 +use crate::sidebar_state::{self, FilesState};
 +use rio_window::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-+use rio_window::keyboard::{Key, NamedKey};
++use rio_window::keyboard::{Key, ModifiersState, NamedKey};
++use rio_window::platform::modifier_supplement::KeyEventExtModifierSupplement;
 +use std::collections::BTreeMap;
 +use std::ops::Range;
 +
@@ -14926,6 +14927,7 @@ index 0000000000000000000000000000000000000000..d096a6b7128fb2f9a12bb97220b86ded
 +#[derive(Default)]
 +pub(crate) struct Files {
 +    owner: Owner,
++    window_focus: Option<bool>,
 +    state: FilesState,
 +    root: String,
 +    folders: BTreeMap<String, Folder>,
@@ -14955,6 +14957,30 @@ index 0000000000000000000000000000000000000000..d096a6b7128fb2f9a12bb97220b86ded
 +}
 +
 +impl Files {
++    // No paint is guaranteed after a hide. Drop the questions, not the tree.
++    pub(crate) fn set_activity(&mut self, focus: Option<bool>) {
++        if self.window_focus == focus {
++            return;
++        }
++        self.window_focus = focus;
++        if focus.is_none() {
++            for folder in self.folders.values_mut() {
++                folder.question = Question::default();
++            }
++        } else {
++            self.requery();
++        }
++    }
++
++    pub(crate) fn blur(&mut self) -> bool {
++        self.menu = None;
++        self.pressed = false;
++        self.focused = false;
++        self.hover = None;
++        self.wheel = 0.0;
++        self.drag.take().is_some()
++    }
++
 +    pub(crate) fn top(&self, height: f32) -> f32 {
 +        split(height, self.state)
 +    }
@@ -15041,7 +15067,11 @@ index 0000000000000000000000000000000000000000..d096a6b7128fb2f9a12bb97220b86ded
 +    }
 +
 +    fn ask(&mut self, path: &str) {
++        let Some(focused) = self.window_focus else {
++            return;
++        };
 +        let place = serde_json::json!({
++            "focused": focused,
 +            "pane": self.owner.pane.to_string(), "host": self.owner.host,
 +            "cwd": self.owner.cwd, "session": self.owner.session,
 +            "path": path, "hidden": self.state.hidden, "filter": self.filter,
@@ -15077,7 +15107,9 @@ index 0000000000000000000000000000000000000000..d096a6b7128fb2f9a12bb97220b86ded
 +    }
 +
 +    pub(crate) fn refresh(&mut self) -> bool {
-+        if self.folders.values().any(|f| f.question.changed()) {
++        if self.window_focus.is_some()
++            && self.folders.values().any(|f| f.question.changed())
++        {
 +            self.menu = None;
 +            self.requery();
 +            return true;
@@ -15289,10 +15321,24 @@ index 0000000000000000000000000000000000000000..d096a6b7128fb2f9a12bb97220b86ded
 +    pub(crate) fn input(
 +        &mut self,
 +        event: &WindowEvent,
++        mods: ModifiersState,
 +        (x, y): (f32, f32),
 +        width: f32,
 +        height: f32,
 +    ) -> bool {
++        if let WindowEvent::KeyboardInput { event, .. } = event {
++            // Some layouts present AltGr as Ctrl+Alt. Plain shortcut keys can
++            // also have text, but AltGr actually changes the typed character.
++            let altgr = mods.control_key()
++                && mods.alt_key()
++                && event.text.as_ref().is_some_and(|text| {
++                    text.chars().any(|ch| !ch.is_control())
++                        && !matches!(event.key_without_modifiers(), Key::Character(base) if text.eq_ignore_ascii_case(&base))
++                });
++            if mods.super_key() || ((mods.control_key() || mods.alt_key()) && !altgr) {
++                return false;
++            }
++        }
 +        let top = self.top(height);
 +        let count = self.count(height);
 +        let inside = x >= 0.0 && x < width - RESIZE_GRIP && y >= top && y < height;
@@ -15355,13 +15401,6 @@ index 0000000000000000000000000000000000000000..d096a6b7128fb2f9a12bb97220b86ded
 +            }
 +        }
 +        match event {
-+            WindowEvent::Focused(false) => {
-+                self.drag = None;
-+                self.pressed = false;
-+                self.menu = None;
-+                self.focused = false;
-+                return false;
-+            }
 +            WindowEvent::CursorMoved { .. } => {
 +                if let Some(grab) = self.drag {
 +                    self.state.height =

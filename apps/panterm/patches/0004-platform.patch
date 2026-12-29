@@ -1223,3 +1223,64 @@ index f5d03ca2199e651a2f54e00a050816c187225363..86450f8a08ed883a1b7ccb6dc9c38166
      /// Turn window decorations on or off.
      ///
      /// Enable/disable window decorations provided by the server or Winit.
+diff --git a/rio-window/src/platform_impl/linux/wayland/state.rs b/rio-window/src/platform_impl/linux/wayland/state.rs
+index 62ff02b1f408f44574e780c58195fd049bee1401..8ecaa45956b5a15e5e03911914dbdc9ef5d251bd 100644
+--- a/rio-window/src/platform_impl/linux/wayland/state.rs
++++ b/rio-window/src/platform_impl/linux/wayland/state.rs
+@@ -345,14 +345,22 @@ impl WindowHandler for WinitState {
+         };
+
+         // Populate the configure to the window.
+-        self.window_compositor_updates[pos].resized |= self
++        let mut state = self
+             .windows
+             .get_mut()
+             .get_mut(&window_id)
+             .expect("got configure for dead window.")
+             .lock()
+-            .unwrap()
+-            .configure(configure, &self.shm, &self.subcompositor_state);
++            .unwrap();
++        let suspended = sctk::reexports::csd_frame::WindowState::SUSPENDED;
++        let was_hidden = state.last_configure.as_ref().is_some_and(|c| c.state.contains(suspended));
++        let hidden = configure.state.contains(suspended);
++        if hidden != was_hidden {
++            self.events_sink.push_window_event(crate::event::WindowEvent::Occluded(hidden), window_id);
++        }
++        self.window_compositor_updates[pos].resized |=
++            state.configure(configure, &self.shm, &self.subcompositor_state);
++        drop(state);
+
+         // NOTE: configure demands wl_surface::commit, however winit doesn't commit on behalf of the
+         // users, since it can break a lot of things, thus it'll ask users to redraw instead.
+diff --git a/rio-window/src/platform_impl/linux/x11/event_processor.rs b/rio-window/src/platform_impl/linux/x11/event_processor.rs
+index bc41b63ad1590ed91bb337463e091452a0f235bf..ba9e6c78bb03e46345803b4a55b382dfee27c6d2 100644
+--- a/rio-window/src/platform_impl/linux/x11/event_processor.rs
++++ b/rio-window/src/platform_impl/linux/x11/event_processor.rs
+@@ -871,19 +871,17 @@ impl EventProcessor {
+         wt.update_refresh_loop(WindowId(window as _));
+     }
+
+-    fn unmap_notify<T: 'static, F>(&self, xev: &XUnmapEvent, _callback: F)
++    fn unmap_notify<T: 'static, F>(&self, xev: &XUnmapEvent, mut callback: F)
+     where
+         F: FnMut(&RootAEL, Event<T>),
+     {
+         let window = xev.window as xproto::Window;
+-        // Window is unmapped → tear down the per-window vsync timer
+-        // by flipping the mapped bit. We don't fire
+-        // `WindowEvent::Occluded` here — that's reserved for
+-        // `VisibilityNotify` per X11 semantics. We also leave
+-        // `is_fully_obscured` untouched: when the window is mapped
+-        // again, the next `VisibilityNotify` will report the real
+-        // state (and `update_refresh_loop` keeps the timer torn down
+-        // until then if the window comes back obscured).
++        // Minimization can unmap without a VisibilityNotify. Tell the app
++        // now; the first VisibilityNotify after remapping restores visibility.
++        callback(&self.target, Event::WindowEvent {
++            window_id: mkwid(window),
++            event: WindowEvent::Occluded(true),
++        });
+         self.with_window(window, |window| {
+             window
+                 .is_mapped

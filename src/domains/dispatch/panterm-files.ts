@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 import { resolveExternalEditor } from "../../core/external-editor.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
-import { launchDetached } from "../../core/safe-exec.js";
+import { launchDetached, runCommandVector } from "../../core/safe-exec.js";
 import { shellLikeArgv } from "../../core/shell-argv.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { readSessionMeta } from "../../engine/session.js";
@@ -16,6 +16,7 @@ import { listPantermSurfaces, placePantermPane, sendPantermText } from "../../li
 import type { PantermListQuery, PantermListRow } from "../../lib/panterm/control-types.js";
 import { type FileSelection, fileViewSocket } from "../../lib/panterm/file-view.js";
 import { pantermTabLaunch } from "../../lib/panterm/thread-tabs.js";
+import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { sourceWorkerUrl } from "../context/index.js";
 import type { MemberRef, SessionMeta } from "../session/index.js";
 import { editMemberGoal, threadForMember } from "../session/index.js";
@@ -44,6 +45,31 @@ function editorCommand(): string[] | null {
 	if (!command) return null;
 	const words = shellLikeArgv(command);
 	return words instanceof Error ? null : words;
+}
+
+async function showFolder(folder: string) {
+	const { WSL_DISTRO_NAME, WSL_INTEROP } = process.env;
+	if (process.platform === "linux" && (WSL_DISTRO_NAME || WSL_INTEROP)) {
+		const options = {
+			timeoutMs: 5000,
+			maxOutputBytes: 32 * 1024,
+			env: { ...(WSL_INTEROP ? { WSL_INTEROP } : {}), ...(WSL_DISTRO_NAME ? { WSL_DISTRO_NAME } : {}) },
+		};
+		const wslpath = findExecutableOnPath("wslpath") ?? "/usr/bin/wslpath";
+		const converted = await runCommandVector(wslpath, ["-w", folder], options);
+		const path = converted.stdout.replace(/\r?\n$/u, "");
+		if (converted.exitCode !== 0 || converted.timedOut || !path || /[\r\n]/u.test(path))
+			throw new Error("Could not convert folder to a Windows path");
+		const explorer = findExecutableOnPath("explorer.exe") ?? "/mnt/c/Windows/explorer.exe";
+		const result = await runCommandVector(explorer, [path], options);
+		// Explorer also returns 1 when an existing Explorer window takes the request.
+		if (result.timedOut || (result.exitCode !== 0 && result.exitCode !== 1)) throw new Error("Could not show folder");
+		return;
+	}
+	const program = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+	launchDetached(program, [folder], {
+		passThrough: ["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XAUTHORITY"],
+	});
 }
 
 async function replace(pane: string, file: FileSelection): Promise<void> {
@@ -134,12 +160,7 @@ export function fileLists(open: (place: { host: string; cwd: string }) => Promis
 				const current = namedThread(place);
 				if (current?.threadId === member.threadId) editMemberGoal(current, { kind: "attach", folder: row.id });
 			}
-			if (verb === "show" && !place.host && (await stat(row.id)).isDirectory()) {
-				const program = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
-				launchDetached(program, [row.id], {
-					passThrough: ["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XAUTHORITY"],
-				});
-			}
+			if (verb === "show" && !place.host && (await stat(row.id)).isDirectory()) await showFolder(row.id);
 		} else if (verb === "open") {
 			opening = opening.then(() => openBeside(place, row)).catch(() => warn("Could not open the file view."));
 		} else if (verb === "mention") {
