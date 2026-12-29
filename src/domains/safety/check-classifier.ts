@@ -396,12 +396,24 @@ function shellCheckReading(
 	};
 }
 
+/**
+ * `agents` actions that only read or carry text back (`src/tools/agents-surface.ts`, which a domain may not import);
+ * `send`, `assign`, `withdraw` and any unrecognized action stay a change because the recipient may work in this tree.
+ * `job` (`src/tools/job.ts`) declares only mutating actions (`create`, `pause`, `resume`, `cancel`); job reads live on
+ * `monitor`.
+ */
+const AGENTS_INSPECTION_ACTIONS: ReadonlySet<string> = new Set(["list", "inbox", "status", "reply"]);
+
+function isAgentsInspection(toolName: string, args: Record<string, unknown> | undefined): boolean {
+	return toolName === ToolNames.Agents && typeof args?.action === "string" && AGENTS_INSPECTION_ACTIONS.has(args.action);
+}
+
 /** A tool other than bash: verify and typed validation check, named paths change, an unregistered tool is unknown. */
 function toolVerdict(toolName: string, args: Record<string, unknown> | undefined, paths: number): CallVerdict {
 	if (toolName === ToolNames.Verify) return isVerifyListing(args) ? "inspection" : "check";
 	if (typedValidationSummary(toolName, { args: args ?? {} }) !== null) return "check";
 	if (paths > 0) return "mutation";
-	if (!toolWritesOpaquely(toolName)) return "inspection";
+	if (isAgentsInspection(toolName, args) || !toolWritesOpaquely(toolName)) return "inspection";
 	return toolBaseActionClass(toolName) === "unknown" ? "unknown" : "mutation";
 }
 
@@ -515,8 +527,11 @@ export function classifyCall(
 		changedPaths,
 		shellCommand,
 		shell: command === null ? null : shellCheckReading(command, base, cwd, declaredSteps, declaredRuns, gitHelpers),
-		// A verify call that only lists the declared checks runs nothing, so it leaves the write record whole.
-		opaque: toolWritesOpaquely(toolName) && !(toolName === ToolNames.Verify && isVerifyListing(rawArgs ?? {})),
+		// A verify listing or read/reply agents action touches no tree path, so it leaves the write record whole.
+		opaque:
+			toolWritesOpaquely(toolName) &&
+			!(toolName === ToolNames.Verify && isVerifyListing(rawArgs ?? {})) &&
+			!isAgentsInspection(toolName, rawArgs),
 		shape,
 		check,
 		name: verdict === "check" && command !== null ? observedCheckName(command, base, cwd) : check,
