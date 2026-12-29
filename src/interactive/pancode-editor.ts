@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
-import { asciiOnly } from "../core/terminal-preferences.js";
 import {
 	type ApplicationInputTui,
 	copyMark,
@@ -41,6 +40,7 @@ import {
 } from "./editor-completion.js";
 import { parseEditorSteerMention, steerDraftToken } from "./editor-steer.js";
 import { type FileView, lastFileViewTop, loadFileView, renderFileView } from "./file-viewer.js";
+import { focusedComponent } from "./keyboard-owner.js";
 import { centeredWindow, fitHintEntries, type HintEntry } from "./overlay-frame.js";
 import type { EditorChrome, EditorSuggestionChrome } from "./pancode-editor-model.js";
 import {
@@ -55,7 +55,7 @@ import {
 } from "./pancode-editor-model.js";
 import type { LoopWords } from "./renderers/loop-rail.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
-import { type BoxInk, boxInk, drawBox } from "./theme/box.js";
+import { type BoxInk, boxInk, cutRule, drawBox } from "./theme/box.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { edgeRow, editorTheme, fitPathLabel, GLYPH, onRaisedTheme, padAnsi, pancodeTheme } from "./theme/index.js";
 import { LOOP_INK, skinEpoch } from "./theme/tokens.js";
@@ -69,8 +69,6 @@ function loopRule(loop: LoopWords, width: number, line: BoxInk["line"]): string 
 	const theme = pancodeTheme();
 	const tint = (text: string) => theme.paint(text, LOOP_INK[state]);
 	const mark = state === "failing" ? "!" : state === "paused" ? GLYPH.phaseBlocked : GLYPH.loop;
-	const { laneRule: heavy, meterHalf: stop, meterEmpty: thin } = GLYPH;
-	const start = asciiOnly() ? heavy : "╺";
 	const runsOnly = share === null && more && mark === GLYPH.loop && (theme.truecolor || theme.depth === "256");
 	const facts = (runsOnly ? "" : `${tint(state.padEnd(7))}  `) + theme.fg("body", count + more);
 	// Reserve the same cut for "next HH:MM" and faults so pausing never moves the progress boundary.
@@ -84,16 +82,8 @@ function loopRule(loop: LoopWords, width: number, line: BoxInk["line"]): string 
 	const nameRoom = room - 2 - Math.floor(width / 4);
 	const name = nameRoom > 0 ? truncateToWidth(loop.name, nameRoom, GLYPH.ellipsis) : "";
 	const left = `${tint(mark)} ${name ? `${theme.fg("body", name)}  ` : ""}${facts}`;
-	const at = 5 + visibleWidth(left);
-	const cells = width - at - 1 - tail;
-	const full = share === null || share >= 1;
-	const fill = !full && share > 0 ? heavy.repeat(Math.round((cells - 1) * share)) + stop : "";
-	const track = start + fill.padEnd(cells + (detail ? 0 : tail), full ? heavy : thin);
-	const lead = `${line(heavy + heavy + stop, 0, width)} ${left} `;
-	if (!detail) return lead + line(track, at, width);
-	const end = start + heavy.repeat(tail - detail.length - 4);
-	const right = state === "failing" ? tint(detail) : theme.fg("body", detail);
-	return `${lead}${line(track + stop, at, width)} ${right} ${line(end, width - end.length, width)}`;
+	const right = detail && (state === "failing" ? tint(detail) : theme.fg("body", detail));
+	return cutRule(line, width, left, share ?? 1, tail, right);
 }
 
 function sanitizeDictationText(text: string): string {
@@ -247,7 +237,7 @@ export class PancodeEditor extends Editor {
 			!this.bracketedPasteActive &&
 			this.voicePreview === null &&
 			dockTop(this.dockHost) === null &&
-			composerMode(this.chrome, false) === "MESSAGE"
+			composerMode(this.chrome) === "MESSAGE"
 		);
 	}
 
@@ -302,7 +292,7 @@ export class PancodeEditor extends Editor {
 	steerTarget(
 		text = this.getTextForSubmit(),
 		operator = this.boardSteer && this.chrome.getDraftOperator?.(text),
-	): { agentId: string; live: boolean; queued: boolean } | null {
+	): { agentId: string; live: boolean; queued: boolean; runId?: string } | null {
 		if (this.boardSteer !== null) {
 			// A slash command or shell line runs as itself, so it never reads as addressed.
 			if (operator) return null;
@@ -312,7 +302,7 @@ export class PancodeEditor extends Editor {
 		const token = steerDraftToken(text);
 		if (token === null) return null;
 		const recipient = this.chrome.getSteerRecipient?.(token) ?? null;
-		return recipient !== null ? { agentId: recipient.agentId, live: true, queued: recipient.queued } : null;
+		return recipient && { ...recipient, live: true };
 	}
 
 	/** The line a submit hands on: a board-addressed draft gets its address back, and anything else passes untouched. */
@@ -406,10 +396,7 @@ export class PancodeEditor extends Editor {
 		}
 		if (this.parkedDraft !== null)
 			return `draft kept ${GLYPH.sep} back after this ${/^[/!]/u.test(this.getText()) ? "command" : "message"}`;
-		if (!this.restoredDraft) return "";
-		// Enter queues during a run, and the footer already says so.
-		const enter = this.chrome.getTurnPhase?.()?.kind === "streaming" ? "" : ` ${GLYPH.sep} Enter sends`;
-		return `restored${enter} ${GLYPH.sep} / keeps it aside`;
+		return this.restoredDraft ? `restored ${GLYPH.sep} / keeps it aside` : "";
 	}
 
 	override applyEdit(operation: Parameters<Editor["applyEdit"]>[0]): void {
@@ -621,54 +608,43 @@ export class PancodeEditor extends Editor {
 		return `${copyMark(kind, info.paddingX)}${line}`;
 	}
 
-	private readFrame() {
+	private readFrame(width: number, ownsEnter: boolean) {
 		const text = this.getText();
 		const submitted = this.getTextForSubmit(text);
 		const draftOp = this.chrome.getDraftOperator?.(submitted) ?? null;
-		const target = this.steerTarget(submitted, draftOp);
-		const willSteer = submitted.length > 0 && !draftOp && (target !== null || !parseEditorSteerMention(submitted));
-		const mode = composerMode(this.chrome, willSteer);
-		const steer = mode === "CONFIRM" ? null : target;
-		return { text, submitted, mode, steer, draftOp };
+		const mode = composerMode(this.chrome);
+		const steer = mode === "CONFIRM" ? null : this.steerTarget(submitted, draftOp);
+		const shell = draftOp === "shell" ? (submitted.startsWith("!!") ? "private" : "shared") : null;
+		const frame = { text, mode, steer, shell, enter: "" };
+		if (!ownsEnter || mode === "CONFIRM" || shell || draftOp === "command") return frame;
+		// A bare @name is chat; an exact run id without guidance stays in the editor.
+		if (steer?.runId && submitted === `@${steer.runId}`) return frame;
+		const short = width <= 80;
+		if ((this.boardSteer && !draftOp) || parseEditorSteerMention(submitted)) {
+			if (submitted && steer?.live && !steer.queued) frame.enter = `send to ${steer.agentId}`;
+		} else if (mode === "PREPARING" || mode === "COMPACTING")
+			frame.enter = short ? "hold" : "hold until preparation ends";
+		else if (mode === "STREAMING") {
+			if (draftOp === "follow-up") frame.enter = short ? "follow up" : "follow up after this run";
+			else frame.enter = short ? "steer" : "steer this run";
+		}
+		return frame;
 	}
 
-	/**
-	 * The last row of an open list, or the row over a draft that is no ordinary message: what it is, then the keys that
-	 * work on it. Null when the footer's keys say it all.
-	 */
 	private draftKeys(width: number, completing: boolean, frame: ReturnType<PancodeEditor["readFrame"]>): string | null {
-		const { submitted, steer, draftOp } = frame;
+		const { steer, text } = frame;
 		const theme = pancodeTheme();
-		const shell = draftOp === "shell" && !completing ? (submitted.startsWith("!!") ? "private" : "shared") : null;
-		const lead = steer
-			? !steer.live
-				? `${steer.agentId} ended`
-				: steer.queued
-					? `${steer.agentId} is queued`
-					: `to ${steer.agentId}`
-			: shell !== null
-				? `${shell} shell`
-				: this.draftNote(width);
-		const entries: readonly HintEntry[] = steer
-			? [
-					// Sending is what a typed steer is for, so a narrow row keeps it before it keeps the way out.
-					...(steer.live && !steer.queued
-						? [{ key: "Enter", verb: `send to ${steer.agentId}`, short: "send", critical: true }]
-						: []),
-					// A bare `cancel` beside a worker's name reads as stopping the worker, so the short form says back.
-					{ key: "Esc", verb: "cancel steer, keep text", short: "back" },
-				]
-			: completing
-				? this.suggestionKeys(frame.text)
-				: shell !== null
-					? [
-							{ key: "Enter", verb: "runs it", short: "runs", critical: true },
-							{
-								key: shell === "shared" ? "Panos" : "Output",
-								verb: shell === "shared" ? "sees the output" : "stays with you",
-							},
-						]
-					: [];
+		const shell = completing ? null : frame.shell;
+		let lead: string;
+		if (!steer) lead = shell ? `${shell} shell` : this.draftNote(width);
+		else if (!steer.live) lead = `${steer.agentId} ended`;
+		else if (steer.queued) lead = `${steer.agentId} is queued`;
+		else lead = `to ${steer.agentId}`;
+		let entries: readonly HintEntry[] = [];
+		if (completing) entries = this.suggestionKeys(text);
+		else if (steer) entries = [{ key: "Esc", verb: "cancel steer, keep text", short: "back" }];
+		else if (shell === "shared") entries = [{ key: "Panos", verb: "sees the output" }];
+		else if (shell === "private") entries = [{ key: "Output", verb: "stays with you" }];
 		if (!lead && entries.length === 0) return null;
 		const tone = steer && (!steer.live || steer.queued) ? "warning" : "draftState";
 		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
@@ -1046,8 +1022,9 @@ export class PancodeEditor extends Editor {
 			this.dockRows = page.length;
 			return page;
 		}
-		const frame = this.readFrame();
-		const { text, mode, steer } = frame;
+		const focus = focusedComponent(this.dockHost);
+		const frame = this.readFrame(width, docked === null && !completing && (!focus || focus === this));
+		const { text, mode, steer, enter } = frame;
 		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
 		const ghost =
 			docked === null &&
@@ -1070,6 +1047,7 @@ export class PancodeEditor extends Editor {
 				skinEpoch(),
 				mode,
 				steer,
+				enter,
 				this.dockHost.terminal?.rows,
 				this.revision,
 				this.focused,
@@ -1084,7 +1062,8 @@ export class PancodeEditor extends Editor {
 				return this.surfaceCache.lines;
 			}
 		}
-		const ink = boxInk(pancodeTheme());
+		const theme = pancodeTheme();
+		const ink = boxInk(theme);
 		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
 		const list = this.syncSuggestionArming() ? undefined : this.suggestionEngine().autocompleteList;
 		const keptIndex = list?.selectedIndex;
@@ -1122,7 +1101,7 @@ export class PancodeEditor extends Editor {
 		}
 		// One cursor on the screen: the surface above the box holds the keyboard.
 		if (docked !== null && !steerFocused) drafted = drafted.map(withoutFakeCursor);
-		const box = drawBox(drafted, width, ink);
+		const box = drawBox(drafted, width, ink, enter && theme.fg("body", enter));
 		if (loop) box[box.length - 1] = loopRule(loop, width, ink.line);
 		if (docked !== null) {
 			const above = docked.card

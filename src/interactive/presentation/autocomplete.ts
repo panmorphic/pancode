@@ -7,21 +7,19 @@ import { existsSync } from "node:fs";
 import { peekHarnessProfile } from "../../core/harness-profile.js";
 import { targetWithDefaultModel } from "../../core/route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "../../core/routes.js";
+import { templateTurnConstraints } from "../../core/turn-constraints.js";
 import { formatRouteSetAutocompleteDescription } from "../../core/views/route-set-preview.js";
 import { listPlaybooks } from "../../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { homeMapFolderCompletions } from "../../domains/context/index.js";
 import { thinkingLevelDisplayWord } from "../../domains/providers/index.js";
+import type { PromptTemplate } from "../../domains/skills/index.js";
 import { mcpPromptSlashRows } from "../../domains/skills/submit-expansion.js";
 import type { FileReferenceCompletionSource } from "../file-reference-completion.js";
 import { createFileReferenceCompletionSource } from "../file-reference-completion.js";
 import { resolveThinkingCapability } from "../interactive-slash-runtime.js";
 import { mcpPromptArgumentSource, mcpReferenceSource } from "../mcp-completion.js";
-import {
-	type CompletionValue,
-	createSlashCommandAutocompleteProvider,
-	type PromptCommandTemplate,
-} from "../slash-autocomplete.js";
+import { type CompletionValue, createSlashCommandAutocompleteProvider } from "../slash-autocomplete.js";
 import { GLYPH } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -42,7 +40,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 	const { dispatchBoardStore } = scope.panelsStage;
 	const { notify } = scope.factsStage;
 	const { editor } = scope.editorStage;
-	let promptCompletions: { cwd: string; at: number; items: ReadonlyArray<PromptCommandTemplate> } | undefined;
+	let promptCompletions: { cwd: string; at: number; items: readonly PromptTemplate[] } | undefined;
 	let skillCompletions: { cwd: string; at: number; items: CompletionValue[] } | undefined;
 	let playbookCompletions: { cwd: string; at: number; items: CompletionValue[] } | undefined;
 	let pathSource: { cwd: string; source: FileReferenceCompletionSource } | undefined;
@@ -69,30 +67,29 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				label: row.runId,
 				description: `${row.agentId} ${GLYPH.sep} ${row.status}${runAge(row.settledAtMs)}`,
 			}));
+	// Completion and the Enter hint share the display snapshot. Only submission verifies a template's tree.
+	const promptTemplates = () => {
+		const cwd = process.cwd();
+		const now = Date.now();
+		if (promptCompletions?.cwd === cwd && now - promptCompletions.at < COMPLETION_CACHE_TTL_MS)
+			return promptCompletions.items;
+		if (goneCwd !== cwd && !existsSync(cwd)) {
+			goneCwd = cwd;
+			notify(
+				"warning",
+				`The workspace directory no longer exists, so completion lists built-in commands only; restart PanCode in an existing directory (${cwd}).`,
+				"workspace:missing",
+			);
+		}
+		const items = deps.resources?.promptsForDisplay(cwd).items ?? [];
+		promptCompletions = { cwd, at: now, items };
+		return items;
+	};
 	const autocomplete = createSlashCommandAutocompleteProvider({
 		isTurnInFlight: () => deps.chat.turnInFlight(),
 		commandCounts: () => peekHarnessProfile().features,
-		// Completion runs per keystroke and only names templates, so it reads the
-		// committed plugin snapshot with the same short memo as skills and playbooks;
-		// submitting one verifies its tree first.
 		promptTemplates: () => {
-			const cwd = process.cwd();
-			const now = Date.now();
-			let templates: ReadonlyArray<PromptCommandTemplate>;
-			if (promptCompletions?.cwd === cwd && now - promptCompletions.at < COMPLETION_CACHE_TTL_MS) {
-				templates = promptCompletions.items;
-			} else {
-				if (goneCwd !== cwd && !existsSync(cwd)) {
-					goneCwd = cwd;
-					notify(
-						"warning",
-						`The workspace directory no longer exists, so completion lists built-in commands only; restart PanCode in an existing directory (${cwd}).`,
-						"workspace:missing",
-					);
-				}
-				templates = deps.resources?.promptsForDisplay(cwd).items ?? [];
-				promptCompletions = { cwd, at: now, items: templates };
-			}
+			const templates = promptTemplates();
 			return deps.mcpSubmit ? [...templates, ...mcpPromptSlashRows(deps.mcpSubmit, templates)] : templates;
 		},
 		...(deps.mcpSubmit
@@ -245,6 +242,20 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 	});
 	editor.setAutocompleteProvider(autocomplete);
 	return {
+		promptRoute(name: string): "prompt" | "follow-up" | "command" {
+			const template = promptTemplates().find((item) => item.name === name);
+			if (!template)
+				return deps.mcpSubmit?.promptCommands().some((row) => `${row.serverId}:${row.name}` === name)
+					? "prompt"
+					: "command";
+			if (!template.trusted || template.unavailable !== undefined || template.displayOnly) return "command";
+			const extensions = deps.extensionCommands?.();
+			if (
+				extensions?.some((row) => row.invocation === name && row.replaces === "prompt" && (row.available || row.transient))
+			)
+				return "command";
+			return templateTurnConstraints(template) ? "follow-up" : "prompt";
+		},
 		dispose: () => {
 			unsubscribePlugins?.();
 		},

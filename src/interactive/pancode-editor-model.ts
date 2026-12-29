@@ -18,10 +18,6 @@ import { GLYPH } from "./theme/index.js";
 const FAKE_CURSOR_BLANK = renderFakeCursor(" ");
 export const FAKE_CURSOR_START = FAKE_CURSOR_BLANK.slice(0, FAKE_CURSOR_BLANK.indexOf(" "));
 const FAKE_CURSOR_END = FAKE_CURSOR_BLANK.slice(FAKE_CURSOR_START.length + 1);
-const EMPTY_PROMPT = `Ask Panos${GLYPH.ellipsis}`;
-// The status line owns the word `preparing`; the row tail and this line each say their own fact once.
-const PREPARING_PROMPT = "PanCode has your prompt";
-const COMPACTING_PROMPT = "PanCode is compacting the session context";
 
 export interface EditorChrome {
 	/** Whether a permission prompt owns the keyboard. */
@@ -33,10 +29,10 @@ export interface EditorChrome {
 	/** What the conversation is doing: whether Enter steers a run, or waits behind a prompt being prepared (#251). */
 	getTurnPhase?: () => TurnPhase | null;
 	getLoop?: () => LoopWords | null;
-	/** The draft is a command or a shell line, which Enter never queues for the run. */
-	getDraftOperator?: (text: string) => "command" | "shell" | null;
+	/** Slash prompts submit as chat, but like commands they bypass a board address. */
+	getDraftOperator?: (text: string) => "command" | "shell" | "prompt" | "follow-up" | null;
 	/** The worker a draft's `@target` resolves to, by agent name, and whether it still waits for a slot; null when none. */
-	getSteerRecipient?: (token: string) => { agentId: string; queued: boolean } | null;
+	getSteerRecipient?: (token: string) => { agentId: string; queued: boolean; runId?: string } | null;
 }
 
 /** Inline next-prompt ghost suggestion hooks wired onto `PancodeEditor` (#55). */
@@ -53,24 +49,21 @@ export interface EditorSuggestionChrome {
 	onDraftMutation?: () => void;
 }
 
-type ComposerMode = "MESSAGE" | "FOLLOW-UP" | "STEER" | "CONFIRM" | "PREPARING" | "COMPACTING";
+type ComposerMode = "MESSAGE" | "STREAMING" | "CONFIRM" | "PREPARING" | "COMPACTING";
 
 /** Draft rows a decision card leaves visible under itself. */
 export const APPROVAL_DRAFT_ROWS = 2;
-export function composerMode(chrome: EditorChrome, willSteer: boolean): ComposerMode {
-	if (chrome.isAwaitingApproval?.() ?? false) return "CONFIRM";
-	const turn = chrome.getTurnPhase?.() ?? null;
-	// A prompt PanCode is holding is not an idle composer.
+export function composerMode(chrome: EditorChrome): ComposerMode {
+	if (chrome.isAwaitingApproval?.()) return "CONFIRM";
+	const turn = chrome.getTurnPhase?.();
 	if (turn?.kind === "preparing") return turn.compacting ? "COMPACTING" : "PREPARING";
-	if (turn?.kind !== "streaming") return "MESSAGE";
-	return willSteer ? "STEER" : "FOLLOW-UP";
+	return turn?.kind === "streaming" ? "STREAMING" : "MESSAGE";
 }
 
-/** The line the empty composer shows for the mode it is in. */
 export function emptyPromptFor(mode: ComposerMode): string {
-	if (mode === "PREPARING") return PREPARING_PROMPT;
-	if (mode === "COMPACTING") return COMPACTING_PROMPT;
-	return EMPTY_PROMPT;
+	if (mode === "PREPARING") return "PanCode has your prompt";
+	if (mode === "COMPACTING") return "PanCode is compacting the session context";
+	return `Ask Panos${GLYPH.ellipsis}`;
 }
 
 /** Quiet words after the cursor of an empty row, over its blank cells. */
