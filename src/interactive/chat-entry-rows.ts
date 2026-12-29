@@ -9,7 +9,7 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
  */
 import { clockLocal } from "../core/format-time.js";
 import { UNICODE_GLYPH } from "../core/glyphs.js";
-import { selfSentHeading, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
+import { MAIL_HOST_ORIGIN, selfSentHeading, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
 import { countNoun } from "../core/views/count-words.js";
 import {
 	COPY_END_MARK,
@@ -586,6 +586,22 @@ export function renderUserLines(
 	if (status === "queued") return [];
 	if (origin?.startsWith("job ")) return renderLoopRow(text, chatWidth, marks);
 	const width = readingWidth(chatWidth, marks);
+	const waitingMail = origin === MAIL_HOST_ORIGIN && text.endsWith(" until this turn ends");
+	if (waitingMail || (origin && /(?:^| \+ )(?:mail from |\d+ agent mails\b)/u.test(origin))) {
+		const theme = pancodeTheme();
+		return sanitizeMultilineDisplayText(text)
+			.text.split("\n")
+			.flatMap((line) => {
+				const body = line.startsWith(PROSE_GUTTER);
+				const indent = body ? PROSE_GUTTER + PROSE_GUTTER : PROSE_GUTTER;
+				const words = line.startsWith("Mail from ")
+					? `${dimText(`${GLYPH.subProcess} Mail from`)} ${theme.verb("delegate", line.slice("Mail from ".length))}`
+					: body
+						? line.slice(PROSE_GUTTER_WIDTH)
+						: line;
+				return renderUserPromptBodyLines(words, indent, indent.length, Math.max(1, width - indent.length), false, marks);
+			});
+	}
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
 	const speaker = userRowSpeaker(origin);
 	const committed = status === "committed";
