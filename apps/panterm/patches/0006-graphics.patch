@@ -557,7 +557,7 @@ index 0000000000000000000000000000000000000000..a8f9674cda5ceb9f466519d2362aa27c
 +    }
 +}
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
-index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc595232609a3292e 100644
+index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..6b3552376c904af98deb41132333aeb06465fe8b 100644
 --- a/sugarloaf/src/grid/vulkan.rs
 +++ b/sugarloaf/src/grid/vulkan.rs
 @@ -24,20 +24,14 @@ const TEXT_VERT_SPV: &[u8] =
@@ -919,8 +919,14 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
  pub struct VulkanGridRenderer {
      /// Shared device handle. Cloned from `VulkanContext` at
      /// construction so this renderer's `Drop` can call `destroy_*` on
-@@ -610,45 +621,25 @@ pub struct VulkanGridRenderer {
-     /// without needing a `&VulkanContext` borrow.
+@@ -605,50 +616,28 @@ pub struct VulkanGridRenderer {
+     /// `VulkanContext` still being alive — `vkDestroyDevice` runs
+     /// only when the last `Arc<VkShared>` clone (across all
+     /// renderers, buffers, images, atlases) is dropped. See
+-    /// `VkShared`. Also lets `resize` (which only has `&mut self`)
+-    /// allocate bg buffers via `allocate_host_visible_buffer_raw`
+-    /// without needing a `&VulkanContext` borrow.
++    /// `VkShared`.
      shared: Arc<VkShared>,
 
 -    cols: u32,
@@ -970,7 +976,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
 
      pub atlas_grayscale: VulkanGlyphAtlas,
      pub atlas_color: VulkanGlyphAtlas,
-@@ -669,12 +660,12 @@ impl VulkanGridRenderer {
+@@ -669,12 +658,12 @@ impl VulkanGridRenderer {
              )
          });
 
@@ -985,7 +991,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_bg_descriptor_set(
-@@ -684,30 +675,16 @@ impl VulkanGridRenderer {
+@@ -684,30 +673,16 @@ impl VulkanGridRenderer {
                  &bg_buffers[slot],
              );
          }
@@ -1018,7 +1024,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_text_uniform_descriptor_set(
-@@ -720,66 +697,29 @@ impl VulkanGridRenderer {
+@@ -720,66 +695,29 @@ impl VulkanGridRenderer {
          let atlas_grayscale = VulkanGlyphAtlas::new_grayscale(
              ctx,
              text_descriptor_pool,
@@ -1091,7 +1097,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -802,17 +742,15 @@ impl VulkanGridRenderer {
+@@ -802,125 +740,27 @@ impl VulkanGridRenderer {
      }
 
      pub fn resize(&mut self, cols: u32, rows: u32) {
@@ -1099,29 +1105,41 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
 +        if cols == self.cells.cols && rows == self.cells.rows {
              return;
          }
-         unsafe {
-             let _ = self.shared.device_wait_idle();
-         }
-
+-        unsafe {
+-            let _ = self.shared.device_wait_idle();
+-        }
+-
 -        self.cols = cols;
 -        self.rows = rows;
 -        let bg_len = (cols as usize) * (rows as usize);
 -        self.bg_cpu = vec![CellBg::TRANSPARENT; bg_len];
-+        self.cells = super::upload::UploadRows::new(cols, rows);
-+        let bg_len = self.cells.bg.len();
-
-         // Reallocate bg buffers via the cached `Arc<VkShared>` and
-         // re-wire descriptor sets to the new buffer handles.
-@@ -833,94 +771,23 @@ impl VulkanGridRenderer {
-                 &self.bg_buffers[slot],
-             );
-         }
+-
+-        // Reallocate bg buffers via the cached `Arc<VkShared>` and
+-        // re-wire descriptor sets to the new buffer handles.
+-        let bg_byte_size = (bg_len * std::mem::size_of::<CellBg>())
+-            .max(std::mem::size_of::<CellBg>()) as u64;
+-        self.bg_buffers = std::array::from_fn(|_| {
+-            allocate_host_visible_buffer_raw(
+-                &self.shared,
+-                bg_byte_size,
+-                vk::BufferUsageFlags::STORAGE_BUFFER,
+-            )
+-        });
+-        for slot in 0..FRAMES_IN_FLIGHT {
+-            update_bg_descriptor_set(
+-                &self.shared.raw,
+-                self.bg_descriptor_sets[slot],
+-                &self.uniform_buffers[slot],
+-                &self.bg_buffers[slot],
+-            );
+-        }
 -        self.bg_dirty = [true; FRAMES_IN_FLIGHT];
 -
 -        // Reset fg state — emit loop will re-populate after resize.
 -        self.fg_rows = init_fg_rows(rows);
 -        self.fg_dirty = [true; FRAMES_IN_FLIGHT];
 -        self.fg_live_count = [0; FRAMES_IN_FLIGHT];
++        self.cells = super::upload::UploadRows::new(cols, rows);
          self.needs_full_rebuild = true;
      }
 
@@ -1211,7 +1229,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
      }
 
      #[inline]
-@@ -939,8 +806,7 @@ impl VulkanGridRenderer {
+@@ -939,8 +779,7 @@ impl VulkanGridRenderer {
          self.atlas_grayscale.clear();
          self.atlas_color.clear();
          self.needs_full_rebuild = true;
@@ -1221,7 +1239,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
      }
 
      /// The atlas's own `insert` walks existing pages and appends a
-@@ -956,7 +822,7 @@ impl VulkanGridRenderer {
+@@ -956,7 +795,7 @@ impl VulkanGridRenderer {
          }
          self.atlas_grayscale.clear();
          self.needs_full_rebuild = true;
@@ -1230,7 +1248,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
          self.atlas_grayscale.insert(key, glyph)
      }
 
-@@ -970,7 +836,7 @@ impl VulkanGridRenderer {
+@@ -970,7 +809,7 @@ impl VulkanGridRenderer {
          }
          self.atlas_color.clear();
          self.needs_full_rebuild = true;
@@ -1239,13 +1257,36 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
          self.atlas_color.insert(key, glyph)
      }
 
-@@ -1006,16 +872,16 @@ impl VulkanGridRenderer {
+@@ -998,7 +837,7 @@ impl VulkanGridRenderer {
+     /// composited in between.
+     pub fn render_bg(
+         &mut self,
+-        _ctx: &VulkanContext,
++        ctx: &VulkanContext,
+         cmd: vk::CommandBuffer,
+         frame_slot: usize,
+         uniforms: &GridUniforms,
+@@ -1006,16 +845,30 @@ impl VulkanGridRenderer {
          debug_assert!(frame_slot < FRAMES_IN_FLIGHT);
          let slot = frame_slot;
 
 -        if self.bg_dirty[slot] {
 +        let dirty = std::mem::take(&mut self.cells.bg_dirty[slot]);
 +        if !dirty.is_empty() {
++            // Only this slot's fence has signalled. Other slots keep their
++            // old buffer and descriptor until their own next acquisition.
++            if self.bg_buffers[slot].size()
++                != std::mem::size_of_val(self.cells.bg.as_slice()) as u64
++            {
++                self.bg_buffers[slot] =
++                    alloc_bg_buffer(ctx, self.cells.cols, self.cells.rows);
++                update_bg_descriptor_set(
++                    &self.shared.raw,
++                    self.bg_descriptor_sets[slot],
++                    &self.uniform_buffers[slot],
++                    &self.bg_buffers[slot],
++                );
++            }
              unsafe {
                  let dst = self.bg_buffers[slot].as_mut_ptr() as *mut CellBg;
                  std::ptr::copy_nonoverlapping(
@@ -1261,7 +1302,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
          }
          unsafe {
              let dst = self.uniform_buffers[slot].as_mut_ptr() as *mut GridUniforms;
-@@ -1026,12 +892,12 @@ impl VulkanGridRenderer {
+@@ -1026,12 +879,12 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -1276,7 +1317,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
                  0,
                  &[self.bg_descriptor_sets[slot]],
                  &[],
-@@ -1040,10 +906,91 @@ impl VulkanGridRenderer {
+@@ -1040,10 +893,91 @@ impl VulkanGridRenderer {
          }
      }
 
@@ -1372,7 +1413,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
      pub fn render_text(
          &mut self,
          ctx: &VulkanContext,
-@@ -1054,59 +1001,8 @@ impl VulkanGridRenderer {
+@@ -1054,59 +988,8 @@ impl VulkanGridRenderer {
          debug_assert!(frame_slot < FRAMES_IN_FLIGHT);
          let slot = frame_slot;
 
@@ -1434,7 +1475,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
              return;
          }
 
-@@ -1114,13 +1010,13 @@ impl VulkanGridRenderer {
+@@ -1114,13 +997,13 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -1450,7 +1491,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
                  0,
                  &[self.text_uniform_descriptor_sets[slot]],
                  &[],
-@@ -1141,7 +1037,7 @@ impl VulkanGridRenderer {
+@@ -1141,7 +1024,7 @@ impl VulkanGridRenderer {
                  self.shared.cmd_bind_descriptor_sets(
                      cmd,
                      vk::PipelineBindPoint::GRAPHICS,
@@ -1459,7 +1500,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
                      1,
                      &[set],
                      &[],
-@@ -1153,7 +1049,7 @@ impl VulkanGridRenderer {
+@@ -1153,7 +1036,7 @@ impl VulkanGridRenderer {
                  };
                  self.shared.cmd_push_constants(
                      cmd,
@@ -1468,7 +1509,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
                      vk::ShaderStageFlags::FRAGMENT,
                      0,
                      &is_color.to_ne_bytes(),
-@@ -1268,29 +1164,12 @@ impl Drop for VulkanGridRenderer {
+@@ -1268,29 +1151,12 @@ impl Drop for VulkanGridRenderer {
              // underlying device alive across this whole Drop —
              // `vkDestroyDevice` runs only after every clone is gone.
              let _ = self.shared.device_wait_idle();
@@ -1500,7 +1541,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc5952326
          }
      }
  }
-@@ -1304,13 +1183,6 @@ fn alloc_bg_buffer(ctx: &VulkanContext, cols: u32, rows: u32) -> VulkanBuffer {
+@@ -1304,13 +1170,6 @@ fn alloc_bg_buffer(ctx: &VulkanContext, cols: u32, rows: u32) -> VulkanBuffer {
      ctx.allocate_host_visible_buffer(size, vk::BufferUsageFlags::STORAGE_BUFFER)
  }
 
