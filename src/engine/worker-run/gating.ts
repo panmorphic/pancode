@@ -154,6 +154,7 @@ export function createWorkerGating(scope: WorkerRunScope) {
 	} else {
 		clearTaskGates();
 	}
+	const mcp = input.mcp;
 	const registry = createWorkerToolRegistry(
 		input.middlewareSnapshot,
 		safety,
@@ -200,9 +201,9 @@ export function createWorkerGating(scope: WorkerRunScope) {
 			: undefined,
 		input.permitAllowance?.executeAutonomy,
 		workerFlow,
-		input.mcp !== undefined
+		mcp !== undefined
 			? (registry) => {
-					const { attestation: admitted, createSource } = input.mcp as NonNullable<WorkerRunInput["mcp"]>;
+					const { attestation: admitted, createSource } = mcp;
 					// Declarations and trust are read from the project root admission
 					// used, never from a task worktree that holds neither, and nothing
 					// this run observes is written back to the operator's catalog. The
